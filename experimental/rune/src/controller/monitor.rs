@@ -73,26 +73,34 @@ impl Control {
         self.installed = false;
         while self.returned.pop().is_ok() {}
         // Don't let control-side patch churn retain a queue of large voices.
+        let epoch = self.cancel.load(Ordering::Relaxed);
         ensure!(
-            self.tx.slots() == EVENTS,
+            self.tx.slots() == EVENTS
+                && self.tx.push((epoch, Message::Install(instrument))).is_ok(),
             "Finish the current keyboard block first"
         );
-        self.send(Message::Install(instrument))?;
         self.installed = true;
         Ok(())
     }
 
-    pub(super) fn input(&mut self, event: Input) -> Result<()> {
+    fn inputs(&mut self, inputs: &[Input]) -> Result<()> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
         ensure!(self.installed, "Choose an instrument first");
-        self.send(Message::Event(event))
-    }
-
-    fn send(&mut self, message: Message) -> Result<()> {
-        let epoch = self.cancel.load(Ordering::Relaxed);
-        if self.tx.push((epoch, message)).is_err() {
+        // Reserve before scanning, so even an oversized drain costs at most
+        // EVENTS checks. No prefix is visible until fill_from_iter commits
+        // the entire chunk (including both halves of a wrapping write).
+        let Ok(chunk) = self.tx.write_chunk_uninit(inputs.len()) else {
             self.silence();
             anyhow::bail!("Keyboard input full · released held notes");
+        };
+        if inputs.iter().any(|input| input.sample() != 0) {
+            self.silence();
+            anyhow::bail!("Live keyboard events must target the next block");
         }
+        let epoch = self.cancel.load(Ordering::Relaxed);
+        chunk.fill_from_iter(inputs.iter().map(|&input| (epoch, Message::Event(input))));
         Ok(())
     }
 }
@@ -192,11 +200,14 @@ impl super::DocumentController {
     }
 
     pub fn monitor_input(&mut self, input: Input) -> Result<()> {
-        if input.sample() != 0 {
-            self.audio.monitor.silence();
-            anyhow::bail!("Live keyboard events must target the next block");
-        }
-        self.audio.monitor.input(input)
+        self.monitor_inputs(&[input])
+    }
+
+    /// Publish one ordered batch for the next block. An empty drain is a
+    /// no-op; a nonzero offset or insufficient space cancels all held and
+    /// queued notes rather than losing a release.
+    pub fn monitor_inputs(&mut self, inputs: &[Input]) -> Result<()> {
+        self.audio.monitor.inputs(inputs)
     }
 
     pub fn panic_monitor(&self) {
@@ -207,6 +218,168 @@ impl super::DocumentController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::midi_input::{Input as Midi, Writer};
+    use std::time::Instant;
+
+    const TYPING_ON: Input = Input::NoteOn {
+        sample: 0,
+        channel: 0,
+        pitch: 60,
+        note_id: 0x10000,
+        velocity: 96. / 127.,
+    };
+
+    fn voice() -> Result<Voice> {
+        Ok(Voice::prepare(r#"{"version":1,"set":{}}"#, 48_000, BLOCK)?)
+    }
+
+    fn drain(midi: &mut Midi, writer: &mut Writer, packets: &[[u8; 3]]) -> Vec<Input> {
+        let now = Instant::now();
+        for packet in packets {
+            writer.receive(0, packet, now);
+        }
+        assert!(midi.poll(now, 120.));
+        midi.take_monitor_events().unwrap()
+    }
+
+    fn peak(audio: &mut Output) -> f32 {
+        let mut left = [0.; 1024];
+        let mut right = [0.; 1024];
+        audio.mix(&mut [&mut left, &mut right], 1024);
+        left.iter()
+            .chain(&right)
+            .map(|v| v.abs())
+            .fold(0., f32::max)
+    }
+
+    #[test]
+    fn midi_sustain_is_channel_local_and_pedal_lift_releases_the_voice() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        ctl.install(voice()?)?;
+        let mut midi = Midi::new();
+        let mut writer = midi.inject("two channels");
+        let attacks = drain(
+            &mut midi,
+            &mut writer,
+            &[[0xb0, 64, 127], [0x90, 60, 96], [0x91, 60, 96]],
+        );
+        let on = |channel| Input::NoteOn {
+            sample: 0,
+            channel,
+            pitch: 60,
+            note_id: 0x20000 + i32::from(channel) * 128 + 60,
+            velocity: 96. / 127.,
+        };
+        assert_eq!(attacks, [on(0), on(1)]);
+        ctl.inputs(&attacks)?;
+        assert!(peak(&mut audio) > 1e-6);
+
+        let releases = drain(&mut midi, &mut writer, &[[0x80, 60, 0], [0x81, 60, 0]]);
+        let off = |channel| Input::NoteOff {
+            sample: 0,
+            channel,
+            pitch: 60,
+            note_id: 0x20000 + i32::from(channel) * 128 + 60,
+        };
+        assert_eq!(releases, [off(1)]);
+        ctl.inputs(&releases)?;
+        // Beyond the unpedalled voice's release, channel 0 must still sound.
+        for _ in 0..12 {
+            assert!(peak(&mut audio) > 1e-6);
+        }
+        let lift = drain(&mut midi, &mut writer, &[[0xb0, 64, 0]]);
+        assert_eq!(lift, [off(0)]);
+        ctl.inputs(&lift)?;
+        assert!(peak(&mut audio) > 1e-6, "normal release has a tail");
+        for _ in 0..10 {
+            peak(&mut audio);
+        }
+        assert_eq!(peak(&mut audio), 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn midi_release_preserves_same_pitch_typing_key_after_voice_swap() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        ctl.install(voice()?)?;
+        assert_eq!(peak(&mut audio), 0.);
+        ctl.install(voice()?)?;
+        let mut midi = Midi::new();
+        let mut writer = midi.inject("unison");
+        ctl.inputs(&[TYPING_ON])?;
+        ctl.inputs(&drain(&mut midi, &mut writer, &[[0x90, 60, 96]]))?;
+        assert!(peak(&mut audio) > 1e-6);
+        assert!(ctl.returned.pop().is_ok(), "old voice returned off-thread");
+
+        ctl.inputs(&drain(&mut midi, &mut writer, &[[0x80, 60, 0]]))?;
+        for _ in 0..12 {
+            assert!(peak(&mut audio) > 1e-6);
+        }
+        ctl.inputs(&[Input::NoteOff {
+            sample: 0,
+            channel: 0,
+            pitch: 60,
+            note_id: 0x10000,
+        }])?;
+        for _ in 0..12 {
+            peak(&mut audio);
+        }
+        assert_eq!(peak(&mut audio), 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn midi_burst_with_one_slot_left_publishes_nothing_and_recovers() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        ctl.install(voice()?)?;
+        let mut midi = Midi::new();
+        let mut writer = midi.inject("chord");
+        let chord = drain(&mut midi, &mut writer, &[[0x90, 60, 96], [0x90, 64, 96]]);
+        ctl.inputs(&[TYPING_ON; 126])?; // Install occupies the first slot.
+        assert_eq!(audio.rx.slots(), 127);
+        assert!(ctl.inputs(&chord).is_err());
+        assert_eq!(audio.rx.slots(), 127, "no prefix of the chord was queued");
+        assert_eq!(peak(&mut audio), 0., "older attacks were cancelled");
+
+        ctl.inputs(&drain(&mut midi, &mut writer, &[[0x90, 67, 96]]))?;
+        assert!(peak(&mut audio) > 1e-6);
+        ctl.inputs(&drain(&mut midi, &mut writer, &[[0x90, 72, 96]]))?;
+        ctl.silence();
+        peak(&mut audio); // Allow the panic fade on the already sounding key.
+        assert_eq!(peak(&mut audio), 0., "queued MIDI attack did not restart");
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_batches_cancel_without_publishing_and_full_wrapped_batch_fits() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        ctl.inputs(&[])?;
+        assert!(ctl.inputs(&[TYPING_ON]).is_err());
+        ctl.install(voice()?)?;
+        ctl.inputs(&[TYPING_ON])?;
+        assert!(
+            ctl.inputs(&[TYPING_ON, Input::AllNotesOff { sample: 1 }])
+                .is_err()
+        );
+        assert_eq!(audio.rx.slots(), 2);
+        assert_eq!(peak(&mut audio), 0.);
+        assert!(ctl.inputs(&[TYPING_ON; 129]).is_err());
+        assert_eq!(audio.rx.slots(), 0);
+
+        // The tail is two slots past the physical start of the ring.
+        let mut full = [Input::Wheel {
+            sample: 0,
+            value: 0.,
+        }; 128];
+        full[127] = TYPING_ON;
+        ctl.inputs(&full)?;
+        ctl.inputs(&[])?;
+        assert_eq!(audio.rx.slots(), 128);
+        assert!(peak(&mut audio) > 1e-6, "last event reached the same block");
+        assert_eq!(audio.rx.slots(), 0);
+        Ok(())
+    }
+
     #[test]
     fn overflow_cancels_stale_attacks_and_recovers_on_next_block() -> Result<()> {
         let (mut ctl, mut audio) = channel();
@@ -221,22 +394,22 @@ mod tests {
             velocity: 0.8,
         };
         for _ in 1..EVENTS {
-            ctl.input(on)?;
+            ctl.inputs(&[on])?;
         }
         assert!(
-            ctl.input(Input::NoteOff {
+            ctl.inputs(&[Input::NoteOff {
                 sample: 0,
                 channel: 0,
                 pitch: 60,
                 note_id: 7
-            })
+            }])
             .is_err()
         );
         let mut l = [0.; 512];
         let mut r = [0.; 512];
         audio.mix(&mut [&mut l, &mut r], 512);
         assert!(l.iter().chain(&r).all(|&v| v == 0.));
-        ctl.input(on)?;
+        ctl.inputs(&[on])?;
         audio.mix(&mut [&mut l, &mut r], 512);
         assert!(l.iter().chain(&r).any(|&v| v.abs() > 1e-8));
         ctl.silence();

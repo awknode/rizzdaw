@@ -12,6 +12,8 @@
 //!   arriving mid-drain belong to the next interval
 //! - channels own independent state: pedal, controllers and sounding keys are
 //!   per-channel, and the same key on two channels is two independent gates
+//! - the UI projects effective gates to a bounded Forge batch, independently
+//!   of capture; the driver never builds monitor events
 //! - panic, reset and disconnect end the take as failed and release every
 //!   held gate; no stuck notes survive any of them
 
@@ -21,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rizz_core::time::{PPQ, TICKS_PER_BAR};
+use rizz_engine::forge_studio::Event as MonitorEvent;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 #[cfg(not(test))]
@@ -30,6 +33,7 @@ use midir::{Ignore, MidiInput, MidiInputConnection};
 /// slot for the first loss, so a full queue never loses the fact of loss
 /// itself: it surfaces as an ordered overflow marker.
 pub const CAPACITY: usize = 512;
+const MAX_MONITOR_EVENTS: usize = 128;
 /// Note ceiling for one take, matching the documented pattern ceiling.
 pub const MAX_TAKE_NOTES: usize = 4096;
 /// Manual takes fail at this many bars even if never stopped.
@@ -58,6 +62,7 @@ enum Packet {
     Key(Event),
     Control(u8, u8, u8, Instant),
     Bend(u8, i16),
+    Pressure(u8, u8),
     Reset(Instant),
     Overflow(Instant),
 }
@@ -91,12 +96,14 @@ impl Writer {
                 key: *k,
                 velocity: if *status < 0x90 { 0 } else { *v },
             }),
-            // MIDI 1.0 Tables 1 and 3: bend is LSB first, centred on 0x2000.
             [
                 status @ 0xb0..=0xbf,
                 cc @ (1 | 64 | 120 | 121 | 123..=127),
                 v @ 0..=127,
             ] => Packet::Control(status & 15, *cc, *v, self.timestamp(micros, now)),
+            // Pressure is monitor-only; leave the take clock anchor alone.
+            [status @ 0xd0..=0xdf, value @ 0..=127] => Packet::Pressure(status & 15, *value),
+            // MIDI 1.0 Tables 1 and 3: bend is LSB first, centred on 0x2000.
             [status @ 0xe0..=0xef, lo @ 0..=127, hi @ 0..=127] => {
                 self.timestamp(micros, now);
                 Packet::Bend(status & 15, i16::from(*hi) * 128 + i16::from(*lo) - 8192)
@@ -193,13 +200,88 @@ impl Take {
     }
 }
 
+/// Application-side projection. Forge expression is instrument-wide: each
+/// source keeps its last writer across batches, independently of note gates.
+#[derive(Default)]
+struct Monitor {
+    events: Vec<MonitorEvent>,
+    lost: bool,
+    bend_owner: Option<u8>,
+    wheel_owner: Option<u8>,
+    pressure_owner: Option<u8>,
+}
+
+impl Monitor {
+    fn push(&mut self, event: MonitorEvent) {
+        if self.lost {
+            return;
+        }
+        if self.events.len() == MAX_MONITOR_EVENTS {
+            // Never deliver a prefix that might omit a release.
+            self.events.clear();
+            self.lost = true;
+            return;
+        }
+        self.events.push(event);
+    }
+
+    fn gate(&mut self, e: Event, was_sounding: bool) {
+        let channel = e.channel;
+        let pitch = e.key;
+        let note_id = 0x20000 + i32::from(channel) * 128 + i32::from(pitch);
+        if was_sounding {
+            self.push(MonitorEvent::NoteOff {
+                sample: 0,
+                channel,
+                pitch,
+                note_id,
+            });
+        }
+        if e.velocity > 0 {
+            self.push(MonitorEvent::NoteOn {
+                sample: 0,
+                channel,
+                pitch,
+                note_id,
+                velocity: f32::from(e.velocity) / 127.,
+            });
+        }
+    }
+
+    fn reset_controllers(&mut self, channel: u8) {
+        if self.bend_owner == Some(channel) {
+            self.bend_owner = None;
+            self.push(MonitorEvent::Bend {
+                sample: 0,
+                value: 0.,
+            });
+        }
+        if self.wheel_owner == Some(channel) {
+            self.wheel_owner = None;
+            self.push(MonitorEvent::Wheel {
+                sample: 0,
+                value: 0.,
+            });
+        }
+        if self.pressure_owner == Some(channel) {
+            self.pressure_owner = None;
+            self.push(MonitorEvent::Pressure {
+                sample: 0,
+                value: 0.,
+            });
+        }
+    }
+}
+
 /// The MIDI input service: device lifecycle, per-channel ownership, bounded
 /// event semantics and take capture. Everything here is deterministic and
 /// test-injectable; only [`Input::scan`] and [`Input::connect`] touch the
 /// driver, and both are disabled in unit tests.
 pub struct Input {
     device: Option<Device>,
+    generation: u64,
     take: Option<Take>,
+    monitor: Monitor,
     wheels: [Wheels; 16],
     pedal: [bool; 16],
     /// Raw (channel, key) -> the key is physically down. Releases may be
@@ -220,7 +302,9 @@ impl Input {
     pub fn new() -> Self {
         Self {
             device: None,
+            generation: 0,
             take: None,
+            monitor: Monitor::default(),
             wheels: [Wheels::default(); 16],
             pedal: [false; 16],
             sounding: BTreeMap::new(),
@@ -247,6 +331,11 @@ impl Input {
         self.device.is_some()
     }
 
+    /// A port can be replaced between UI polls, even by a same-named port.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn recording(&self) -> bool {
         self.take.is_some()
     }
@@ -267,6 +356,22 @@ impl Input {
             .get(channel as usize)
             .copied()
             .unwrap_or_default()
+    }
+
+    /// Consume the complete monitor batch after `poll`. On loss the caller
+    /// must cancel audio out of band; a partial batch is never returned.
+    pub fn take_monitor_events(&mut self) -> Result<Vec<MonitorEvent>, String> {
+        if self.monitor.lost {
+            self.clear_monitor_events();
+            return Err("MIDI monitor overflow: cancel live audio".into());
+        }
+        Ok(std::mem::take(&mut self.monitor.events))
+    }
+
+    /// Discard projected events, expression ownership and pending loss at an
+    /// audio cancellation boundary. Never consume packets owed to the take.
+    pub fn clear_monitor_events(&mut self) {
+        self.monitor = Monitor::default();
     }
 
     /// Enumerate driver ports as (stable OS id, display name). May block
@@ -310,6 +415,8 @@ impl Input {
             )
             .map_err(|e| e.to_string())?;
         device.hold = Some(Box::new(connection));
+        self.fail_take("MIDI input replaced");
+        self.generation = self.generation.wrapping_add(1);
         self.release_all();
         self.device = Some(device);
         self.notice.clear();
@@ -325,6 +432,8 @@ impl Input {
     /// tests drive packets through the exact driver-callback path.
     pub fn inject(&mut self, label: &str) -> Writer {
         let (writer, device) = queue(label.to_owned());
+        self.fail_take("MIDI input replaced");
+        self.generation = self.generation.wrapping_add(1);
         self.release_all();
         self.device = Some(device);
         self.notice.clear();
@@ -347,6 +456,8 @@ impl Input {
     /// pedal state. The device stays connected; only musical state resets.
     pub fn panic(&mut self, why: &str) {
         self.fail_take(why);
+        // Consume the pre-panic prefix so it cannot retrigger on the next poll.
+        self.drain();
         self.release_all();
         self.notice = why.into();
     }
@@ -358,6 +469,7 @@ impl Input {
     }
 
     fn release_all(&mut self) {
+        self.clear_monitor_events();
         self.sounding.clear();
         self.pedal.fill(false);
         self.wheels.fill(Wheels::default());
@@ -377,6 +489,7 @@ impl Input {
             return Err("Invalid take position".into());
         }
         self.drain();
+        self.clear_monitor_events();
         self.take_failure = None;
         self.take = Some(Take {
             epoch: now,
@@ -396,6 +509,7 @@ impl Input {
     /// failure reason when overflow, reset, panic or disconnect broke it.
     pub fn stop_take(&mut self, now: Instant) -> Result<(i64, Vec<Taken>), String> {
         self.drain();
+        self.clear_monitor_events();
         let Some(mut take) = self.take.take() else {
             if let Some(reason) = self.take_failure.take() {
                 return Err(reason);
@@ -422,8 +536,9 @@ impl Input {
 
     /// Discard the in-flight take without committing anything.
     pub fn cancel_take(&mut self) {
-        self.release_all();
         self.take = None;
+        self.drain();
+        self.release_all();
     }
 
     /// The take span so far: arrangement start tick and current position in
@@ -475,6 +590,7 @@ impl Input {
                         "MIDI overflow: input lost"
                     };
                     self.reset(why);
+                    self.monitor.lost = true;
                     device.overflow.store(false, Ordering::Release);
                     ok = false;
                 }
@@ -486,8 +602,20 @@ impl Input {
                 Packet::Control(ch, cc, value, time) => self.control(ch, cc, value, time),
                 Packet::Bend(ch, bend) => {
                     self.wheels[ch as usize].bend = bend;
+                    self.monitor.bend_owner = Some(ch);
+                    self.monitor.push(MonitorEvent::Bend {
+                        sample: 0,
+                        value: f32::from(bend) / 8192.,
+                    });
                 }
-                Packet::Key(event) => self.event(event),
+                Packet::Pressure(ch, value) => {
+                    self.monitor.pressure_owner = Some(ch);
+                    self.monitor.push(MonitorEvent::Pressure {
+                        sample: 0,
+                        value: f32::from(value) / 127.,
+                    });
+                }
+                Packet::Key(event) => self.event(event, false),
             }
         }
         self.device = Some(device);
@@ -499,11 +627,17 @@ impl Input {
         match cc {
             1 => {
                 self.wheels[i].modulation = value;
+                self.monitor.wheel_owner = Some(channel);
+                self.monitor.push(MonitorEvent::Wheel {
+                    sample: 0,
+                    value: f32::from(value) / 127.,
+                });
                 return;
             }
             121 => {
                 self.wheels[i] = Wheels::default();
                 self.pedal[i] = false;
+                self.monitor.reset_controllers(channel);
             }
             64 => {
                 self.pedal[i] = value >= 64;
@@ -513,8 +647,8 @@ impl Input {
             }
             _ => (),
         }
-        // Pedal lift releases only the gates deferred beneath it; cc120/121
-        // and the channel modes close every sounding gate on the channel.
+        // Pedal lift and CC121 close only deferred gates. Channel modes
+        // release every key, but only CC120 bypasses a depressed pedal.
         let all = !matches!(cc, 64 | 121);
         let keys: Vec<_> = self
             .sounding
@@ -522,21 +656,22 @@ impl Input {
             .filter_map(|(&(_, key), &down)| (!down || all).then_some(key))
             .collect();
         for key in keys {
-            if cc == 120 {
-                self.sounding.remove(&(channel, key));
-            }
-            self.event(Event {
-                channel,
-                key,
-                velocity: 0,
-                time,
-            });
+            self.event(
+                Event {
+                    channel,
+                    key,
+                    velocity: 0,
+                    time,
+                },
+                cc == 120,
+            );
         }
     }
 
-    fn event(&mut self, e: Event) {
+    fn event(&mut self, e: Event, force_off: bool) {
         let id = (e.channel, e.key);
         if e.velocity == 0
+            && !force_off
             && self.pedal[e.channel as usize]
             && let Some(down) = self.sounding.get_mut(&id)
         {
@@ -544,11 +679,12 @@ impl Input {
             *down = false;
             return;
         }
-        if e.velocity == 0 {
-            self.sounding.remove(&id);
+        let previous = if e.velocity == 0 {
+            self.sounding.remove(&id)
         } else {
-            self.sounding.insert(id, true);
-        }
+            self.sounding.insert(id, true)
+        };
+        self.monitor.gate(e, previous.is_some());
         let Some(take) = &mut self.take else {
             return;
         };
@@ -603,6 +739,197 @@ mod tests {
         let now = Instant::now();
         input.start_take(now, 120., 0).unwrap();
         (input, writer, now)
+    }
+
+    #[test]
+    fn monitor_and_take_share_pedal_reattack_and_mixed_channel_gates() {
+        let (mut input, mut writer, epoch) = started();
+        for (at, bytes) in [
+            (0, [0x90, 60, 85]),
+            (0, [0xb0, 64, 127]),
+            (125, [0x9f, 60, 127]),
+            (250, [0x80, 60, 42]),
+            (375, [0x90, 60, 90]),
+            (500, [0x9f, 60, 0]),
+            (500, [0x80, 60, 0]),
+        ] {
+            ms(at, &bytes, &mut writer, epoch, at);
+        }
+        input.poll(epoch + Duration::from_millis(500), 120.);
+        let attack = |channel, note_id, velocity| MonitorEvent::NoteOn {
+            sample: 0,
+            channel,
+            pitch: 60,
+            note_id,
+            velocity,
+        };
+        let release = |channel, note_id| MonitorEvent::NoteOff {
+            sample: 0,
+            channel,
+            pitch: 60,
+            note_id,
+        };
+        assert_eq!(
+            input.take_monitor_events().unwrap(),
+            [
+                attack(0, 0x2003c, 85. / 127.),
+                attack(15, 0x207bc, 1.),
+                release(0, 0x2003c),
+                attack(0, 0x2003c, 90. / 127.),
+                release(15, 0x207bc),
+            ]
+        );
+        ms(625, &[0xb0, 64, 0], &mut writer, epoch, 625);
+        let now = epoch + Duration::from_millis(625);
+        input.poll(now, 120.);
+        assert_eq!(input.take_monitor_events().unwrap(), [release(0, 0x2003c)]);
+        assert!(input.take_monitor_events().unwrap().is_empty());
+        let (_, notes) = input.stop_take(now).unwrap();
+        let note = |start, duration, velocity| Taken {
+            start,
+            duration,
+            key: 60,
+            velocity,
+        };
+        assert_eq!(
+            notes,
+            [note(0, 720, 85), note(240, 720, 127), note(720, 480, 90)]
+        );
+    }
+
+    #[test]
+    fn monitor_pressure_bend_and_wheel_reset_only_their_last_writer() {
+        let mut input = Input::new();
+        let mut writer = input.inject("rig");
+        let now = Instant::now();
+        writer.receive(0, &[0xd0, 128], now);
+        writer.receive(0, &[0xdf, 64, 0], now);
+        writer.receive(0, &[0xd0, 127], now);
+        writer.receive(0, &[0xdf, 64], now);
+        writer.receive(0, &[0xe0, 0, 0], now);
+        writer.receive(0, &[0xe0, 1, 96], now);
+        writer.receive(0, &[0xb1, 1, 99], now);
+        input.poll(now, 120.);
+        let pressure = |value| MonitorEvent::Pressure { sample: 0, value };
+        let bend = |value| MonitorEvent::Bend { sample: 0, value };
+        let wheel = |value| MonitorEvent::Wheel { sample: 0, value };
+        assert_eq!(
+            input.take_monitor_events().unwrap(),
+            [
+                pressure(1.),
+                pressure(64. / 127.),
+                bend(-1.),
+                bend(4097. / 8192.),
+                wheel(99. / 127.),
+            ]
+        );
+        writer.receive(0, &[0xb0, 121, 0], now);
+        writer.receive(0, &[0xb0, 121, 0], now);
+        input.poll(now, 120.);
+        assert_eq!(input.take_monitor_events().unwrap(), [bend(0.)]);
+        writer.receive(0, &[0xbf, 121, 0], now);
+        writer.receive(0, &[0xb1, 121, 0], now);
+        input.poll(now, 120.);
+        assert_eq!(
+            input.take_monitor_events().unwrap(),
+            [pressure(0.), wheel(0.)]
+        );
+    }
+
+    #[test]
+    fn monitor_channel_modes_respect_pedal_except_all_sound_off() {
+        let (mut input, mut writer, now) = started();
+        for ch in 0..3 {
+            writer.receive(0, &[0xb0 | ch, 64, 127], now);
+            writer.receive(0, &[0x90 | ch, 60, 99], now);
+        }
+        input.poll(now, 120.);
+        assert_eq!(input.take_monitor_events().unwrap().len(), 3);
+        writer.receive(0, &[0xb0, 123, 0], now);
+        writer.receive(0, &[0xb1, 120, 0], now);
+        writer.receive(0, &[0xb2, 121, 0], now); // Physical key still down.
+        input.poll(now, 120.);
+        let off = |channel, note_id| MonitorEvent::NoteOff {
+            sample: 0,
+            channel,
+            pitch: 60,
+            note_id,
+        };
+        assert_eq!(input.take_monitor_events().unwrap(), [off(1, 0x200bc)]);
+        writer.receive(0, &[0xb2, 123, 0], now);
+        writer.receive(0, &[0xb0, 121, 0], now);
+        writer.receive(0, &[0x81, 60, 0], now); // No duplicate off after CC120.
+        input.poll(now, 120.);
+        assert_eq!(
+            input.take_monitor_events().unwrap(),
+            [off(2, 0x2013c), off(0, 0x2003c)]
+        );
+    }
+
+    #[test]
+    fn monitor_release_overflow_rejects_entire_batch_but_preserves_take() {
+        let (mut input, mut writer, now) = started();
+        for pitch in 0..128 {
+            writer.receive(0, &[0x90, pitch, 100], now);
+        }
+        assert!(input.poll(now, 120.));
+        assert_eq!(input.take_monitor_events().unwrap().len(), 128);
+        // Two packets expand to 129 events. The last release must not be lost silently.
+        writer.receive(0, &[0xd0, 55], now);
+        writer.receive(0, &[0xb0, 123, 0], now);
+        assert!(input.poll(now, 120.));
+        writer.receive(0, &[0xd0, 56], now);
+        input.poll(now, 120.);
+        assert!(
+            input
+                .take_monitor_events()
+                .unwrap_err()
+                .contains("overflow")
+        );
+        assert!(input.take_monitor_events().unwrap().is_empty());
+        assert_eq!(input.activity().0, 0);
+        writer.receive(0, &[0xd0, 127], now);
+        input.poll(now, 120.);
+        assert_eq!(
+            input.take_monitor_events().unwrap(),
+            [MonitorEvent::Pressure {
+                sample: 0,
+                value: 1.
+            }]
+        );
+        assert_eq!(input.stop_take(now).unwrap().1.len(), 128);
+    }
+
+    #[test]
+    fn monitor_clear_and_lifecycle_boundaries_discard_stale_batches() {
+        let mut input = Input::new();
+        let mut writer = input.inject("rig");
+        let now = Instant::now();
+        for _ in 0..129 {
+            writer.receive(0, &[0xd0, 44], now);
+        }
+        input.poll(now, 120.);
+        input.clear_monitor_events();
+        writer.receive(0, &[0xb0, 121, 0], now);
+        input.poll(now, 120.);
+        assert!(input.take_monitor_events().unwrap().is_empty());
+
+        writer.receive(0, &[0x90, 60, 85], now);
+        input.start_take(now, 120., 0).unwrap();
+        assert!(input.take_monitor_events().unwrap().is_empty());
+        writer.receive(0, &[0x90, 62, 85], now);
+        assert_eq!(input.stop_take(now).unwrap().1.len(), 1);
+        assert!(input.take_monitor_events().unwrap().is_empty());
+        writer.receive(0, &[0x90, 63, 85], now);
+        input.poll(now, 120.);
+        writer.receive(0, &[0x90, 64, 85], now);
+        input.panic("panic");
+        input.poll(now, 120.);
+        assert!(input.take_monitor_events().unwrap().is_empty());
+        writer.receive(0, &[0x90, 65, 85], now);
+        input.poll(now, 120.);
+        input.disconnect("lost");
+        assert!(input.take_monitor_events().unwrap().is_empty());
     }
 
     #[test]
@@ -695,6 +1022,12 @@ mod tests {
             ms(0, &[0x90, key, 60], &mut writer, epoch, 0);
         }
         input.poll(epoch + Duration::from_millis(10), 120.);
+        assert!(
+            input
+                .take_monitor_events()
+                .unwrap_err()
+                .contains("overflow")
+        );
         assert!(!input.recording(), "overflow ends the take");
         assert_eq!(input.activity().0, 0, "no gates survive overflow");
         assert!(
@@ -713,7 +1046,9 @@ mod tests {
         let (mut input, mut writer, epoch) = started();
         ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
         ms(10, &[0xff], &mut writer, epoch, 10);
-        input.poll(epoch + Duration::from_millis(20), 120.);
+        ms(15, &[0x91, 61, 90], &mut writer, epoch, 15);
+        assert!(!input.poll(epoch + Duration::from_millis(20), 120.));
+        assert!(input.take_monitor_events().unwrap().is_empty());
         assert!(!input.recording());
         assert_eq!(input.take_failure(), Some("MIDI system reset"));
     }
