@@ -338,7 +338,10 @@ The production native shell consumes this adapter in tests and through
 rather than plugin-local step conversion; Shift selects the canonical fine
 step, Ctrl/Command arrows remain host-reserved, and arrow key-up is consumed
 only when it matches the key code and modifier chord of a consumed key-down.
-Consumed ownership is tracked independently per arrow so overlapping presses
+Unmodified Delete resets the focused scalar through the canonical descriptor
+default in one balanced host gesture; Control/Alt/Command+Delete remains
+host-reserved and does not edit. Consumed ownership is tracked independently
+per arrow (and for Delete) so overlapping presses
 do not steal each other's releases, and focus loss clears stale ownership;
 key-up remains a no-op complement rather than another edit. Host-mediated VST3
 keyboard handling through `IPlugView` remains available so unhandled host
@@ -353,8 +356,8 @@ that browser-search focus before the following shortcut key can reach the
 child. Rotary keyboard traversal and other plugin keys remain host-mediated.
 Pointer capture
 is limited to an active left-button drag and is released on commit, cancel,
-focus loss or teardown. Pointer deltas are converted from physical pixels back
-to logical points before calling Interface reducers.
+focus loss, explicit capture loss or teardown. Pointer deltas are converted
+from physical pixels back to logical points before calling Interface reducers.
 
 ## Harness plan
 
@@ -417,9 +420,14 @@ Required cases:
 20. arrow-key input consumes canonical coarse and Shift-fine steps through
     balanced host begin/perform/end gestures, while Ctrl/Command arrows,
     unrelated keys and all key-up events remain host-available unless they are
-    no-op key/code-plus-chord complements to consumed arrow key-downs;
-    overlapping arrows keep independent release ownership and focus loss clears
-    stale consumed-key state.
+    no-op key/code-plus-chord complements to consumed key-downs; unmodified
+    Delete performs one balanced canonical reset while reserved Delete chords
+    remain host-owned; overlapping arrows keep independent release ownership
+    and focus loss clears stale consumed-key state;
+21. rotary drag continuity re-anchors Shift transitions and post-reserved
+    modifier noise without retroactive rescaling, and capture loss cancels a
+    fresh drag or closes a host-superseded drag exactly once without stale
+    writeback.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
