@@ -1957,6 +1957,51 @@ fn open_picker_keyboard_cursor_does_not_trap_reverse_tab_focus() {
 }
 
 #[test]
+fn unfiltered_picker_enter_activation_closes_and_disarms_row_preview() {
+    let draft = fixture();
+    let opening = draft.patch().clone();
+    let presets = bank(&draft);
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(4);
+    assert_eq!(h.state().1.name(), "Study 002");
+    assert_ne!(h.state().1.patch(), &opening);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.name(), "Study 002");
+    assert_eq!(
+        h.query_all_by_label("Study 003").count(),
+        0,
+        "confirmed unfiltered picker must close"
+    );
+    for _ in 0..3 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().1.name(), "Study 002");
+}
+
+#[test]
 fn compact_open_preset_list_accepts_arrow_navigation_without_search_focus() {
     let draft = fixture();
     let presets = bank(&draft);

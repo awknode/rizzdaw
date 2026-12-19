@@ -551,15 +551,18 @@ impl Editor {
                                                 );
                                             }
                                             if choice.clicked() {
-                                                self.error = self
-                                                    .browser
-                                                    .choose_match_named(
-                                                        draft,
-                                                        inputs.presets,
-                                                        row.match_index,
-                                                        &row.name,
-                                                    )
-                                                    .err();
+                                                match self.browser.choose_match_named(
+                                                    draft,
+                                                    inputs.presets,
+                                                    row.match_index,
+                                                    &row.name,
+                                                ) {
+                                                    Ok(_) => egui::Popup::close_id(
+                                                        ui.ctx(),
+                                                        picker_id.with("popup"),
+                                                    ),
+                                                    Err(error) => self.error = Some(error),
+                                                }
                                             }
                                         }
                                     }
