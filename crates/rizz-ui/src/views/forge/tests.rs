@@ -2223,6 +2223,51 @@ fn playable_audition_secondary_button_never_opens_repeated_holds() {
 }
 
 #[test]
+fn playable_audition_touch_cancel_releases_open_hold() {
+    use crate::vm::forge::touch::AuditionIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let pos = h.get_by_label("Audition hold C4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(7),
+            phase: egui::TouchPhase::Start,
+            pos,
+            force: None,
+        },
+    ]);
+    h.run_steps(2);
+    let intents = h.state_mut().0.take_audition_intents();
+    assert_eq!(intents.len(), 1);
+    let AuditionIntent::NoteOn { token, .. } = intents[0] else {
+        panic!("unexpected hold opening: {intents:?}");
+    };
+
+    // OS touch cancellation may arrive without a matching primary-button
+    // release, leaving egui's emulated primary button logically down.
+    h.event(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(7),
+        phase: egui::TouchPhase::Cancel,
+        pos,
+        force: None,
+    });
+    h.run_steps(3);
+    let intents = h.state_mut().0.take_audition_intents();
+    assert_eq!(intents, vec![AuditionIntent::NoteOff { token }]);
+    assert_eq!(h.state().0.audition_touch.held_count(), 0);
+}
+
+#[test]
 fn playable_audition_keyboard_repeat_does_not_toggle_latch() {
     use crate::vm::forge::touch::AuditionIntent;
 

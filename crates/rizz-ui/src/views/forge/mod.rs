@@ -109,6 +109,7 @@ pub struct Editor {
     audition_touch: AuditionTouch,
     audition_intents: Vec<AuditionIntent>,
     audition_pointer_holds: HashMap<egui::Id, AuditionHoldToken>,
+    audition_cancelled_pointer_ids: std::collections::HashSet<egui::Id>,
     audition_latched_hold: Option<(egui::Id, AuditionHoldToken)>,
     lfo: usize,
     env: usize,
@@ -157,6 +158,7 @@ impl Editor {
     /// already-released holds are idempotent no-ops in the canonical model.
     pub fn audition_host_blur(&mut self) {
         self.audition_pointer_holds.clear();
+        self.audition_cancelled_pointer_ids.clear();
         self.audition_latched_hold = None;
         let intents = self.audition_touch.blur();
         self.queue_audition_intents(intents);
@@ -167,6 +169,7 @@ impl Editor {
     /// hold token to cancel.
     pub fn audition_host_close(&mut self) {
         self.audition_pointer_holds.clear();
+        self.audition_cancelled_pointer_ids.clear();
         self.audition_latched_hold = None;
         let intents = self.audition_touch.close();
         self.queue_audition_intents(intents);
@@ -1004,10 +1007,43 @@ impl Editor {
                         );
                         let id = control_ui.scope_id();
                         let down = response.is_pointer_button_down_on();
-                        let primary_down = response.ctx.input(|input| input.pointer.primary_down());
+                        let (primary_down, primary_pressed, touch_cancelled) =
+                            response.ctx.input(|input| {
+                                let primary_pressed = input.events.iter().any(|event| {
+                                    matches!(
+                                        event,
+                                        egui::Event::PointerButton {
+                                            button: egui::PointerButton::Primary,
+                                            pressed: true,
+                                            ..
+                                        }
+                                    )
+                                });
+                                let touch_cancelled = input.events.iter().any(|event| {
+                                    matches!(
+                                        event,
+                                        egui::Event::Touch {
+                                            phase: egui::TouchPhase::Cancel,
+                                            ..
+                                        }
+                                    )
+                                });
+                                (
+                                    input.pointer.primary_down(),
+                                    primary_pressed,
+                                    touch_cancelled,
+                                )
+                            });
+                        if primary_pressed || !primary_down {
+                            self.audition_cancelled_pointer_ids.remove(&id);
+                        }
+                        if touch_cancelled {
+                            self.audition_cancelled_pointer_ids.insert(id);
+                        }
                         let mut pointer_released = false;
                         if down
                             && primary_down
+                            && !self.audition_cancelled_pointer_ids.contains(&id)
                             && self.audition_latched_hold.is_none()
                             && !self.audition_pointer_holds.contains_key(&id)
                         {
@@ -1018,7 +1054,10 @@ impl Editor {
                         // A click-only egui button stops being a potential click
                         // after movement or a long press, but the audition hold
                         // remains open until the physical primary button is up.
-                        if !primary_down
+                        // Touch cancellation has no token in egui's pointer
+                        // emulation, so it conservatively releases this hold
+                        // rather than risking a stuck note.
+                        if (!primary_down || touch_cancelled)
                             && let Some(token) = self.audition_pointer_holds.remove(&id)
                         {
                             pointer_released = true;
