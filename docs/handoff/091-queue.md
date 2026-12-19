@@ -22,7 +22,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | V | `535310dd3dc3d0841e90a678c73fd5733d298d9c` [IF-PAIR final](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732), VM `2002fba1a83c2e4f3e42645e53472b283f469fe6` only |
 | E | `0bd33652eb9f4c9449b6d8c09b479675eab87898` [corrected IF-VOICE-08](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867279821), VM `adff5fab8bbd34a0586ed6e8996c138c78afed0c` |
 | Q | `a5048ffe32d82e83d9149a7f08ed623b6dac8d06` Low Tide, gate-counting score worker and two pressure recipes |
-| T | `22c93038f259896e3110189e815e0c7b64fa8b74` native drum creation and variation, unique starter names, concise captions |
+| T | `ee161cdfba9433e7f185dc741d82415e18f11759` [QA and Baba production successor](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7874299996) with drum hit and template safeguards |
 | L | `ac6dc72d36d6b96960cb0f28da7011120b21aae7` [Studio picker](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867199708), I VM verified |
 | B | `9d94b55ba8bb29f84c408087e4ff136c84eb57bb` Interface touch |
 | M | `cf8f1c62ed9ce326edb71b51ed26ac2e41496fb6` Interface pedal HOLD, supersedes withdrawn 58b4efa2 |
@@ -69,6 +69,7 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | QA-DOCK-59 | ACTIVE | G | [Corrected dock](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7874084169) at `f72f0b13ed5d472999f64e55122a29a51b649857` visible Win32 click-through regression and Matrix second route plus Ctrl+Q. | Linux |
+| QA-AMBER-63 | READY | T | [Native production journey](091-live.md#round-3--kinetic-amber) from blank, two direct instruments, glide, independent drum variation, Save As, reopen and bounce stems. | Linux |
 | QA-HOLDS-60 | BLOCKED | V | Wait for accepted pedal successor before verifying mixed-token, pedal and blur. | Interface |
 | QA-MIDI-61 | READY | H | Verify pending take close and 16/17 bar split, overlap retry, real Record controls. | Integrator |
 | QA-INPUT-62 | READY | F | Native exact entry focus after rejection, Escape, resize; no implicit patch write. | Plugin |
@@ -119,16 +120,16 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-BEAT-162 | ACTIVE | T | [Successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874228347) native drum creation, append, edit, undo and save/reopen. | Linux |
-| RE-MIX-154 | READY | R | Direct MIDI alongside legacy and shared audio; default vs explicit compatibility flag. | Linux |
+| RE-MIX-154 | ACTIVE | R | [After BEAT-163](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874300666) direct MIDI alongside legacy and shared audio; default vs explicit compatibility flag. | Linux |
 | RE-FAIL-155 | READY | R | Stem write failure midway through second track under existing parent. No partial set or overwritten data. | Linux |
 | RE-RATE-156 | READY | R | Retained 44.1/48 kHz patch and note timing through CLI render after --rate, compare Studio. | Linux |
 | RE-LEGATO-157 | READY | R | Manual glide, M7 automation and unrelated patch edits across reopen and preset replacement. | Linux |
 | RE-ABORT-158 | READY | R | Multi-operation apply with invalid final patch; no original writes or orphan output. | Linux |
 | RE-CHOOSER-159 | READY | R | Delayed stem chooser return after project transition: refuse stale response. | Linux |
 | RE-CATALOG-160 | FALLBACK | R | Confirm help and plan diagnostics distinguish live MIDI, print and unsupported marker. | Linux |
-| RE-LOCK-133 | READY | O | Direct assignment and preset replacement with locked clip, locked lane, pending gesture, read-only and disabled slots. | Linux |
-| RE-COPY-134 | READY | O | Collect project to new folder, move originals away, reopen and edit direct MIDI; no lost media, stale prints or wrong bank. | Linux |
+| RE-TEMPLATE-164 | READY | T | Verify both Welcome templates and cancelled dirty prompt on T; separately exercise Linux without a portal if available. No changes to the real home directory. | Linux |
+| RE-KIT-165 | READY | T | Multi-track drum bounce with repeated variations, fresh media, saved seed, exact length, no key bleed, independent reopen edit. | Linux |
+| RE-GESTURE-166 | READY | T | [Remaining guard cases](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874252742) pending gesture and disabled instrument; no substitution or partial save. | Linux |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
 
 ### Linux Coordinator · #2
