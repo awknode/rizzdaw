@@ -536,7 +536,13 @@ fn narrow_editor_accessible_controls_and_cancel() {
             (Editor::default(), d, None),
         );
     h.run_steps(3);
-    h.get_by_label("Wobble Depth · matrix.1.depth");
+    let depth_control = h.get_by_label("Wobble Depth · matrix.1.depth");
+    depth_control.focus();
+    h.run_steps(2);
+    let depth_before = h.state().1.plain("matrix.1.depth").unwrap();
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.state().1.plain("matrix.1.depth").unwrap() > depth_before);
     h.get_by_label("Filter").click();
     h.run_steps(3);
     assert!(h.get_by_label("Cutoff · filter1.cutoff").rect().right() <= 440.);
@@ -624,6 +630,21 @@ fn full_bank_search_and_page_switches_keep_controls_reachable() {
         h.run_steps(3);
         assert_eq!(h.state().1.patch(), &original);
         assert_eq!(h.state().1.request().unwrap().grit, None);
+        for text in [
+            "lfo1.sync · 0.33→0.62 norm",
+            "matrix.1.depth · 0.50→0.75 norm",
+            "filter1.drive · 0.00→0.50 norm",
+            "osc1.pos · 0.00→1.00 norm",
+        ] {
+            assert!(h.query_all_by_label(text).count() > 0, "{text}");
+        }
+        assert!(
+            h.query_all_by_label(
+                "Current target is outside this performance span; editing starts at the nearest endpoint"
+            )
+            .count()
+                >= 2
+        );
         for label in [
             "Grit · filter1.drive",
             "Vowel/Table · osc1.pos",
@@ -1535,6 +1556,145 @@ fn cohesive_env1_adsr_section_exposes_feedback_precision_and_exact_entry() {
         h.state().1.patch()["set"]["env1.retrigger"] == json!("legato"),
         "retrigger did not remain canonical patch state"
     );
+}
+
+#[test]
+fn performance_macro_strip_exposes_mapping_ranges_unmapped_state_and_canonical_edits() {
+    let mut draft = fixture();
+    draft.set("macro1", json!(0.625)).unwrap();
+    draft.set("osc1.pos", json!(0.25)).unwrap();
+    draft
+        .route(
+            2,
+            Some(json!({"slot":2,"source":"macro1","dest":"osc1.pos","depth":-0.2})),
+        )
+        .unwrap();
+    draft
+        .route(
+            3,
+            Some(json!({"slot":3,"source":"macro2","via":"env1","dest":"filter1.cutoff","depth":0.5})),
+        )
+        .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+
+    let macro1 = h.get_by_label("Macro 1 · macro1");
+    let help = macro1.accesskit_node().description().unwrap();
+    assert!(help.contains("osc1.pos"), "{help}");
+    assert!(help.contains("0.25→0.05"), "{help}");
+    assert!(help.contains("isolated contribution"), "{help}");
+    let macro2 = h.get_by_label("Macro 2 · macro2");
+    let macro2_help = macro2.accesskit_node().description().unwrap();
+    assert!(macro2_help.contains("via env1"), "{macro2_help}");
+    assert!(macro2_help.contains("0.53→0.53–1.00"), "{macro2_help}");
+    let macro3_help = h
+        .get_by_label("Macro 3 · macro3")
+        .accesskit_node()
+        .description()
+        .unwrap();
+    assert!(macro3_help.contains("Unmapped"), "{macro3_help}");
+    assert!(
+        macro3_help.contains("no audible destination"),
+        "{macro3_help}"
+    );
+
+    macro1.click();
+    h.run_steps(2);
+    assert!(h.get_by_label("Macro 1 · macro1").is_focused());
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(
+        (h.state().1.patch()["set"]["macro1"].as_f64().unwrap() - 0.635).abs() < 1e-9,
+        "macro1 wire {}",
+        h.state().1.patch()["set"]["macro1"]
+    );
+}
+
+#[test]
+fn macro_strip_exact_entry_is_visible_retryable_and_cancellable() {
+    let mut draft = fixture();
+    draft.set("macro1", json!(0.625)).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    let label = "Macro 1 · macro1";
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("not a number".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!((h.state().1.patch()["set"]["macro1"].as_f64().unwrap() - 0.625).abs() < 1e-9);
+    assert_eq!(
+        h.query_all_by_label("Enter a number for macro1").count(),
+        1,
+        "malformed macro exact entry remains retryable"
+    );
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("0.75".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!((h.state().1.patch()["set"]["macro1"].as_f64().unwrap() - 0.75).abs() < 1e-9);
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("0.9".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!((h.state().1.patch()["set"]["macro1"].as_f64().unwrap() - 0.75).abs() < 1e-9);
+    assert_eq!(h.query_all_by_label("Enter a number for macro1").count(), 0);
+}
+
+#[test]
+fn compact_performance_macro_strip_wraps_without_shrinking_targets() {
+    let mut h = Harness::builder()
+        .with_size(vec2(320., 620.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.macro_strip_surface(ui, d, 300.);
+            },
+            (Editor::default(), fixture()),
+        );
+    h.run_steps(4);
+    let first = h.get_by_label("Macro 1 · macro1").rect();
+    let third = h.get_by_label("Macro 3 · macro3").rect();
+    let eighth = h.get_by_label("Macro 8 · macro8").rect();
+    assert!(first.width() >= 56., "{first:?}");
+    assert!(third.top() >= first.bottom(), "{first:?} / {third:?}");
+    assert!(eighth.bottom() <= 620., "{eighth:?}");
+    for index in 1..=8 {
+        let label = format!("Macro {index} · macro{index}");
+        assert_eq!(h.query_all_by_label(&label).count(), 1);
+    }
 }
 
 #[test]

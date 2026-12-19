@@ -2616,6 +2616,72 @@ fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_route
 }
 
 #[test]
+fn macro_strip_vectors_cover_destinations_endpoints_unmapped_and_reversible_edits() {
+    let report = vectors::validate_macro_strip_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert_eq!(report.compact_required_height, 578.);
+    assert_eq!(report.expanded_required_height, 286.);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert!(report.focus_order_valid);
+    assert_eq!(
+        report.focus_keys,
+        [
+            "macro1", "macro2", "macro3", "macro4", "macro5", "macro6", "macro7", "macro8"
+        ]
+    );
+    assert_eq!(report.empty_unmapped_count, 8);
+    assert!((report.macro1_normalized - 0.625).abs() < 1e-12);
+    assert_eq!(report.macro1_route_count, 2);
+    assert_eq!(report.macro1_first_destination, "filter1.cutoff");
+    assert!((report.macro1_first_start_normalized - 0.5).abs() < 1e-12);
+    assert!((report.macro1_first_end_normalized - 0.9).abs() < 1e-12);
+    assert!(report.macro1_second_reversed);
+    assert!((report.macro1_second_end_normalized - 0.05).abs() < 1e-12);
+    assert!((report.macro2_via_scaled_endpoint_min - 0.5).abs() < 1e-12);
+    assert_eq!(report.macro2_via_scaled_endpoint_max, 1.);
+    assert_eq!(report.macro2_via_use_count, 1);
+    assert!(report.macro3_unmapped);
+    assert!(report.macro3_unmapped_help_visible);
+    assert_eq!(report.typed_macro_normalized, 0.75);
+    assert!((report.keyboard_macro_step_normalized - 0.76).abs() < 1e-12);
+    assert!(report.malformed_macro_entry_nonmutating);
+    assert!(report.macro_cancel_restored_opening_patch);
+    assert!(report.committed_macro_edit_reverted_by_draft_cancel);
+    assert_eq!(report.reset_macro_normalized, 0.);
+    assert!(report.compact_hit_geometry_valid);
+    assert!(report.expanded_hit_geometry_valid);
+}
+
+#[test]
+fn performance_mapping_vectors_cover_endpoints_rate_unmapped_and_reversible_edits() {
+    let report = vectors::validate_performance_mapping_vectors(target()).unwrap();
+    assert_eq!(report.lane_count, 4);
+    assert_eq!(
+        report.labels,
+        ["Wobble Rate", "Wobble Depth", "Grit", "Vowel/Table"]
+    );
+    assert!(report.endpoints_increasing);
+    assert!((report.wobble_depth_start_normalized - 0.5).abs() < 1e-12);
+    assert!((report.wobble_depth_end_normalized - 0.75).abs() < 1e-12);
+    assert_eq!(report.grit_start_normalized, 0.);
+    assert!((report.grit_end_normalized - 0.5).abs() < 1e-12);
+    assert_eq!(report.vowel_start_normalized, 0.);
+    assert_eq!(report.vowel_end_normalized, 1.);
+    assert!(report.exact_depth_edit_changed);
+    assert!(report.exact_grit_entry_changed);
+    assert!((report.grit_position_after_typed_entry - 0.5).abs() < 1e-12);
+    assert!(report.malformed_entry_nonmutating);
+    assert!(report.continuous_transaction_cancel_restored);
+    assert!(report.wobble_rate_outside_range_detected);
+    assert_eq!(report.rate_position_edit_value, "1/16");
+    assert!(report.rate_pattern_cleared_by_rate_edit);
+    assert!(report.unsupported_mapping_disabled);
+    assert!(report.draft_cancel_restored_opening_patch);
+}
+
+#[test]
 fn oscillator_section_vectors_cover_source_frame_independence_reset_and_resize() {
     let report = vectors::validate_oscillator_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);

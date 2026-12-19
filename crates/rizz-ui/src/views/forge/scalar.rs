@@ -103,18 +103,30 @@ fn text_input(ui: &Ui) -> bool {
     })
 }
 
-fn primary_press_in(ui: &Ui, rect: egui::Rect) -> bool {
+fn primary_press_in(ui: &Ui, rect: egui::Rect) -> Option<Pos2> {
     ui.input(|input| {
-        input.raw.events.iter().any(|event| {
-            matches!(
-                event,
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed: true,
-                    ..
-                } if rect.contains(*pos)
-            )
+        input.raw.events.iter().find_map(|event| match event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                ..
+            } if rect.contains(*pos) => Some(*pos),
+            _ => None,
+        })
+    })
+}
+
+fn primary_release(ui: &Ui) -> Option<Pos2> {
+    ui.input(|input| {
+        input.raw.events.iter().find_map(|event| match event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                ..
+            } => Some(*pos),
+            _ => None,
         })
     })
 }
@@ -257,7 +269,7 @@ pub fn scalar_slider_with_travel(
     }
 
     if rail_response.drag_started()
-        || (rail_response.hovered() && primary_press_in(ui, rail_response.rect))
+        || (rail_response.hovered() && primary_press_in(ui, rail_response.rect).is_some())
     {
         ui.memory_mut(|memory| memory.request_focus(rail_response.id));
     }
@@ -863,6 +875,31 @@ pub fn rotary_control(
                     input.modifiers.command,
                 )
             });
+        let exact_press_key = id.with("exact-press-origin");
+        if let Some(pos) = primary_press_in(ui, response.rect) {
+            ui.memory_mut(|memory| memory.request_focus(id));
+            ui.data_mut(|data| {
+                if command_click {
+                    data.insert_persisted(exact_press_key, [pos.x, pos.y]);
+                } else {
+                    data.remove::<[f32; 2]>(exact_press_key);
+                }
+            });
+        }
+        let exact_click_release = primary_release(ui).is_some_and(|pos| {
+            ui.data_mut(|data| {
+                let origin = data.get_persisted::<[f32; 2]>(exact_press_key);
+                if origin.is_some() {
+                    data.remove::<[f32; 2]>(exact_press_key);
+                }
+                response.rect.contains(pos)
+                    && origin.is_some_and(|origin| {
+                        let dx = pos.x - origin[0];
+                        let dy = pos.y - origin[1];
+                        dx * dx + dy * dy <= 64.
+                    })
+            })
+        });
         if response.has_focus() {
             lock_arrows(ui, id);
             if !host_modified {
@@ -908,7 +945,7 @@ pub fn rotary_control(
                 Ok(next) => change = next,
                 Err(message) => one_shot_error = Some(message),
             }
-        } else if active.is_none() && response.clicked() && command_click {
+        } else if active.is_none() && exact_click_release {
             begin_exact_entry(
                 ui,
                 id,

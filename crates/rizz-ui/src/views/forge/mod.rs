@@ -10,8 +10,10 @@ use crate::vm::forge::{
     control as forge_control,
     envelope::{EnvelopeDrag, EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view},
     filter::FilterDrag,
+    macro_strip::{macro_strip_required_height, macro_strip_view},
     modulation::destinations,
     peak::OutputLevelMeasurement,
+    performance::performance_mapping_view,
 };
 use crate::{
     theme::{
@@ -821,33 +823,183 @@ impl Editor {
         card(ui, "PERFORMANCE", |ui| {
             ui.horizontal_wrapped(|ui| {
                 for m in macros {
-                    self.mapped_control(ui, draft, &m.key, &m.label, Some(m));
+                    if ui.available_size_before_wrap().x < 132. {
+                        ui.end_row();
+                    }
+                    let view = performance_mapping_view(draft, m).ok();
+                    ui.vertical(|ui| {
+                        if view.as_ref().is_some_and(|view| view.enabled) {
+                            self.mapped_control(ui, draft, &m.key, &m.label, Some(m));
+                        } else {
+                            ui.colored_label(theme::WARNING, &m.label);
+                            ui.colored_label(theme::TEXT_DIM, "Unmapped");
+                        }
+                        if let Some(view) = view {
+                            ui.set_max_width(126.);
+                            let range_color = if view.outside_range {
+                                theme::WARNING
+                            } else {
+                                theme::TEXT_DIM
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&view.range_text)
+                                        .font(theme::body(10.))
+                                        .color(range_color),
+                                )
+                                .wrap(),
+                            )
+                            .on_hover_text(&view.help);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · {:.2}→{:.2} norm",
+                                        view.key, view.start_normalized, view.end_normalized
+                                    ))
+                                    .font(theme::body(10.))
+                                    .color(range_color),
+                                )
+                                .wrap(),
+                            )
+                            .on_hover_text(&view.help);
+                            if view.outside_range || view.state_text.contains("Rate pattern") {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&view.state_text)
+                                            .font(theme::body(10.))
+                                            .color(theme::WARNING),
+                                    )
+                                    .wrap(),
+                                )
+                                .on_hover_text(&view.help);
+                            }
+                        }
+                    });
                 }
             });
         });
     }
 
-    fn macro_matrix_card(&mut self, ui: &mut Ui, draft: &mut Draft) {
-        card(ui, "MACROS  /  MATRIX SOURCES", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for i in 1..=8 {
-                    self.control_sized(ui, draft, &format!("macro{i}"), &format!("Macro {i}"), 54.);
+    fn macro_strip_surface(&mut self, ui: &mut Ui, draft: &mut Draft, width: f32) {
+        let Ok(required_height) = macro_strip_required_height(width) else {
+            ui.colored_label(theme::WARNING, "Unavailable performance macro layout");
+            return;
+        };
+        let Ok(view) = macro_strip_view(draft, width, required_height) else {
+            ui.colored_label(theme::WARNING, "Unavailable performance macro state");
+            return;
+        };
+        let (outer, _) = ui.allocate_exact_size(vec2(width, required_height), egui::Sense::hover());
+        for item in &view.items {
+            let control_rect = egui::Rect::from_min_size(
+                outer.min + vec2(item.bounds.x, item.bounds.y),
+                vec2(item.bounds.width, item.bounds.height),
+            );
+            let mut control_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(control_rect)
+                    .id_salt(("performance-macro", item.index)),
+            );
+            let mut active = self.rotary_transactions.remove(item.key.as_str());
+            let outcome = scalar::rotary_control(
+                &mut control_ui,
+                draft,
+                &item.key,
+                item.bounds.width,
+                &mut active,
+            );
+            if let Some(transaction) = active {
+                self.rotary_transactions
+                    .insert(item.key.clone(), transaction);
+            }
+            if let Some(outcome) = outcome {
+                let clear_error = outcome.clear_error;
+                let error = outcome.error.clone();
+                let changed = outcome.canonical_change == ScalarChange::Changed;
+                describe(
+                    outcome.response,
+                    &item.accessibility_label,
+                    &item.accessibility_help,
+                );
+                if clear_error {
+                    self.error = None;
+                } else if error.is_some() {
+                    self.error = error;
+                } else if changed {
+                    self.error = None;
                 }
-            });
-            let routed: Vec<String> = (1..=8)
-                .filter_map(|i| {
-                    let source = format!("macro{i}");
-                    let rows = source_rows(draft, &source);
-                    (!rows.is_empty()).then(|| format!("{source} → {}", rows.join(", ")))
-                })
-                .collect();
-            if !routed.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(theme::TEXT_DIM, "Macro routing");
-                    for row in routed {
-                        ui.colored_label(LILAC, row);
-                    }
-                });
+            }
+
+            let detail_rect = egui::Rect::from_min_size(
+                outer.min + vec2(item.detail_bounds.x, item.detail_bounds.y),
+                vec2(item.detail_bounds.width, item.detail_bounds.height),
+            );
+            let painter = ui.painter_at(detail_rect);
+            if item.unmapped {
+                painter.text(
+                    pos2(detail_rect.left(), detail_rect.top()),
+                    Align2::LEFT_TOP,
+                    "Unmapped",
+                    theme::medium(9.5),
+                    theme::WARNING.gamma_multiply(0.82),
+                );
+                painter.text(
+                    pos2(detail_rect.left(), detail_rect.top() + 12.),
+                    Align2::LEFT_TOP,
+                    "no audible destination",
+                    theme::body(9.5),
+                    theme::TEXT_DIM,
+                );
+            } else {
+                let mut lines: Vec<(String, Color32)> = item
+                    .routes
+                    .iter()
+                    .map(|route| (route.compact_summary.clone(), LILAC))
+                    .collect();
+                lines.extend(
+                    item.via_uses
+                        .iter()
+                        .map(|route| (route.summary.clone(), AQUA)),
+                );
+                let total = lines.len();
+                for (row, (text, color)) in lines.into_iter().take(2).enumerate() {
+                    painter.text(
+                        pos2(detail_rect.left(), detail_rect.top() + row as f32 * 12.),
+                        Align2::LEFT_TOP,
+                        text,
+                        theme::body(9.5),
+                        color,
+                    );
+                }
+                if total > 2 {
+                    painter.text(
+                        pos2(detail_rect.left(), detail_rect.top() + 24.),
+                        Align2::LEFT_TOP,
+                        format!("+{} more", total - 2),
+                        theme::body(9.5),
+                        theme::TEXT_DIM,
+                    );
+                }
+            }
+        }
+    }
+
+    fn macro_matrix_card(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        card(ui, "PERFORMANCE MACROS  /  MATRIX SOURCES", |ui| {
+            let viewport_width = ui.available_width();
+            // Use the canonical wrapping compact layout whenever the host
+            // column can fit minimum-size targets. Only extremely narrow host
+            // columns scroll horizontally rather than shrinking hit targets.
+            let strip_width = viewport_width.max(280.);
+            if viewport_width < 280. {
+                egui::ScrollArea::horizontal()
+                    .id_salt("forge-performance-macros")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.macro_strip_surface(ui, draft, strip_width);
+                    });
+            } else {
+                self.macro_strip_surface(ui, draft, strip_width);
             }
         });
     }

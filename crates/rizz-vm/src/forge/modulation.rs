@@ -104,7 +104,7 @@ fn multiply_range((a_lo, a_hi): (f64, f64), (b_lo, b_hi): (f64, f64)) -> (f64, f
 }
 
 impl Draft {
-    fn modulation_source_range(&self, source: &str) -> Option<(f64, f64)> {
+    pub(crate) fn modulation_source_range(&self, source: &str) -> Option<(f64, f64)> {
         if let Some(n) = source.strip_prefix("lfo")
             && matches!(n, "1" | "2" | "3" | "4")
         {
