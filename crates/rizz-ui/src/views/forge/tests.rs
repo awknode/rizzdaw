@@ -2103,6 +2103,43 @@ fn playable_audition_touch_selects_velocity_compares_and_releases_on_blur() {
 }
 
 #[test]
+fn playable_audition_batched_mouse_click_is_complete_tap_not_orphaned_hold() {
+    use crate::vm::forge::touch::AuditionIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let pos = h.get_by_label("Audition hold C4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(3);
+    let intents = h.state_mut().0.take_audition_intents();
+    assert_eq!(
+        intents.len(),
+        2,
+        "batched click should emit one complete tap"
+    );
+    let AuditionIntent::NoteOn { token, .. } = intents[0] else {
+        panic!("unexpected tap opening: {intents:?}");
+    };
+    assert_eq!(intents[1], AuditionIntent::NoteOff { token });
+    assert_eq!(h.state().0.audition_touch.held_count(), 0);
+    assert!(h.state().0.audition_latched_hold.is_none());
+}
+
+#[test]
 fn playable_rotary_invalid_exact_entry_stays_retryable_and_escape_cancels() {
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);

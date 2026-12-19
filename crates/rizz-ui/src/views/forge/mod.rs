@@ -998,9 +998,16 @@ impl Editor {
                             let intents = self.audition_touch.release(token);
                             self.queue_audition_intents(intents);
                         }
-                        // Keyboard and assistive-technology activation toggles a
-                        // sustained hold; pointer activation remains momentary.
-                        if response.clicked() && !pointer_released {
+                        // A press+release batched into one frame is still a
+                        // complete momentary touch, never a stuck latched note.
+                        let pointer_clicked = response.clicked_by(egui::PointerButton::Primary);
+                        if pointer_clicked && !pointer_released {
+                            let (token, on) = self.audition_touch.press();
+                            let off = self.audition_touch.release(token);
+                            self.queue_audition_intents(on.into_iter().chain(off));
+                        } else if response.clicked() && !pointer_clicked && !pointer_released {
+                            // Keyboard and assistive-technology activation toggles a
+                            // sustained hold; pointer activation remains momentary.
                             let intents =
                                 if let Some((_, token)) = self.audition_latched_hold.take() {
                                     self.audition_touch.release(token)
