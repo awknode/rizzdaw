@@ -235,6 +235,65 @@ the shortest transitions trade better harmonic retention for a much steeper
 change. These are numerical models with constant width and time-varying
 pitch, not evidence for continuously moving pulse width.
 
+### Equal-storage Rust trial
+
+`Tables::build_static_pulse_dense` prepares exact limits 1–16 followed by
+25 geometric limits up to 1024. Each limit has its own fully faded interval.
+The grid has a distinct mip-cache tag and shares the earlier 41-level stride.
+Use `forge_pulse_frames` above to generate a fresh directory; run both
+`forge_pulse_frames.py` and `forge_pulse_glide.py` on that same directory.
+
+| Rust comparison | Quarter-octave | Exact 1–16 + geometric |
+|---|---:|---:|
+| Static oscillator median error (48 cases) | 5.986% | 2.494% |
+| Static worst error | 32.403% | 30.344% |
+| Median upper deviation | −1.102 dB | −0.899 dB |
+| Median fold | −120.31 dB | −120.29 dB |
+| Maximum absolute sample | 1.843 | 1.884 |
+| Slow sweep median error | 11.168% | 7.637% |
+| Fast sweep median error | 11.183% | 7.671% |
+
+The dense grid had the lowest error in 36/48 static cases across all five
+paths. Some cases slightly worsened, e.g. the extreme square at 64.45 Hz
+went from 3.87% to 4.23%. Sweeps use `TableBank::sample` at an analytic phase;
+they check Rust lookup rather than the oscillator's phase accumulator. Maximum
+absolute difference between dense Rust reads and the model was 0.000160.
+The 196 existing frame exports were byte-identical to the previous probe.
+These include four sources and 192 rendered arrays, separate from the VST3
+parity corpus. An independent source review found no cache or realtime blocker.
+
+`CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo run --offline --locked -p rizz-dsp --example forge_pulse_cost`
+times `Osc::next` over 16,384 frames, moving through the same phase curve via
+integrated increments. Basic at position 0.4375 and PW amount 0.875; 8 alternating
+pairs following one warm-up per bank, repeated PCM checked within each bank.
+The numbers below are medians in ns per output frame on the shared VPS.
+
+| Input | Unison lanes | Quarter-octave | Dense | Median paired ratio |
+|---|---:|---:|---:|---:|
+| 440 Hz | 1 | 31.89 | 31.57 | 1.010 |
+| 440 Hz | 16 | 551.09 | 549.32 | 0.997 |
+| Fast glide | 1 | 52.36 | 84.04 | 1.621 |
+| Fast glide | 16 | 848.50 | 1344.26 | 1.584 |
+
+The new grid incurs a substantial per-lane search cost on changing pitch.
+Keep it experimental. A follow-up should check the previous interval before
+searching and compare against this exact implementation for bit parity.
+These are oscillator costs, not DAW callback budgets or target guarantees.
+
+Checks under the serialized quick slot (dev and test opt-level 2):
+
+```sh
+cargo test --offline --locked -p rizz-dsp --lib -- forge::tables forge::osc --test-threads=1
+cargo clippy --locked --offline -p rizz-dsp --no-deps --example forge_pulse_frames --example forge_pulse_cost -- -D warnings
+cargo test --locked --offline -p rizz-dsp --lib -- forge::tables --test-threads=1
+```
+
+22 focused tests passed. After replacing a range-indexed worker loop flagged
+by Clippy, both examples linted cleanly, all 292 exported arrays matched the
+pre-refactor outputs byte-for-byte, and the five table tests passed again.
+`rustfmt --edition 2024 --check` passed on the three changed Rust files.
+Windows PowerShell gate unavailable on Linux; no native consumer adoption.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.

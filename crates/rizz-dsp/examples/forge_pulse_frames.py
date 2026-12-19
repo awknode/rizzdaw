@@ -63,6 +63,9 @@ def grid_model(coeff, b, bands):
 def analyze(folder):
     grids = {bands: [] for bands in (4, 8, 12, 16)}
     results = []
+    methods = [('legacy', 1), ('baked', 1), ('high', 2), ('high', 4)]
+    if (folder / 'saw-4-11-dense-1.f32').exists():
+        methods.append(('dense', 1))
     for label in ('saw', 'square', 'vowel', 'phased'):
         def read(tag):
             return np.fromfile(folder/f'{label}-{tag}.f32', '<f4').astype(float)
@@ -77,14 +80,14 @@ def analyze(folder):
                 for bands, observations in grids.items():
                     observations.append(grid_model(ref[bins], b, bands))
                 modes = {}
-                for tag, rate in [('legacy', 1), ('baked', 1), ('high', 2), ('high', 4)]:
+                for tag, rate in methods:
                     y = read(f'{eighths}-{b}-{tag}-{rate}')
                     assert len(y) == N * rate
                     if rate != 1:
                         y = decimate(y.astype(np.float32), fir(rate, 16), rate).astype(float)
                     modes[tag if rate == 1 else f'{rate}x'] = compare(y, ref, bins)
                 results.append(dict(frame=label, amount=eighths/8, bin=b, ideal_dc=c[0].real, modes=modes))
-    for name in ('legacy', 'baked', '2x', '4x'):
+    for name in results[0]['modes']:
         def column(key):
             return np.array([r['modes'][name][key] for r in results])
         errors = column('error_pct')

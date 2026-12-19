@@ -13,6 +13,28 @@ pub trait TableBank: Send + Sync + Sized {
 const LEVELS: usize = CYCLE.ilog2() as usize;
 const PULSE_BANDS: u8 = 4;
 const PULSE_LEVELS: usize = 1 + (LEVELS - 1) * PULSE_BANDS as usize;
+// Distinct cache tag for the irregular grid; not a bands-per-octave count.
+const DENSE_PULSE: u8 = u8::MAX;
+// Exact first 16 partial limits, then round(16 * 2^(i * 6/25)), i=1..25.
+const LIMITS: [usize; PULSE_LEVELS] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 22, 26, 31, 37, 43, 51, 61, 72, 84,
+    100, 118, 139, 164, 194, 229, 271, 320, 377, 446, 526, 622, 734, 867, 1024,
+];
+
+// Fade a new band in only *after* its highest partial becomes legal. The
+// last fade ends one geometric interval above the final limit, including DC
+// playback (zero rate). At the Nyquist endpoint retain the fundamental.
+#[inline]
+fn dense_coordinates(rate: f64) -> (u8, f32) {
+    let h = 0.5 / rate.abs();
+    let count = LIMITS.partition_point(|&k| k as f64 <= h);
+    if count < 2 {
+        return (0, 0.);
+    }
+    let lo = LIMITS[count - 1] as f64;
+    let hi = LIMITS.get(count).map_or(1209., |&k| k as f64);
+    ((count - 2) as u8, ((h - lo) / (hi - lo)).min(1.) as f32)
+}
 // Bound the footprint of the faster representation per immutable bank. For
 // larger morph sets keep the original four-tap representation instead.
 const POLYNOMIAL_BUDGET: usize = 4 << 20;
@@ -62,7 +84,7 @@ impl MorphCache {
     pub(super) fn resolve(&mut self, tables: &Tables, pos: f32) -> Morph {
         // Frame numbers are nonnegative, so the sign bit distinguishes
         // the two bank strides without enlarging the cache.
-        let grid = u32::from(tables.bands == PULSE_BANDS) << 31;
+        let grid = u32::from(tables.stride == PULSE_LEVELS) << 31;
         let key = [pos.to_bits(), tables.last_frame.to_bits() | grid];
         if self.key != key {
             self.value = tables.morph(pos);
@@ -199,6 +221,16 @@ impl Tables {
     /// morph frames. Render through Warp::None: the warp is already present.
     /// Removing DC changes the waveform; leave legacy projects on build().
     pub fn build_static_pulse(frames: &[[f32; CYCLE]], amount: f32) -> Option<Arc<Self>> {
+        Self::bake_pulse(frames, amount, PULSE_BANDS)
+    }
+
+    /// Worker-only comparison with the same sample budget and fixed width
+    /// as `build_static_pulse`, spending repeated levels on distinct limits.
+    pub fn build_static_pulse_dense(frames: &[[f32; CYCLE]], amount: f32) -> Option<Arc<Self>> {
+        Self::bake_pulse(frames, amount, DENSE_PULSE)
+    }
+
+    fn bake_pulse(frames: &[[f32; CYCLE]], amount: f32, grid: u8) -> Option<Arc<Self>> {
         if !(1..=9).contains(&frames.len())
             || !(0.0..=1.0).contains(&amount)
             || frames
@@ -236,7 +268,7 @@ impl Tables {
             inverse.process(&mut bins);
             warped.push(bins.map(|z| (z.re / N as f64) as f32));
         }
-        Self::prepare_levels(&warped, 0, PULSE_BANDS, PULSE_LEVELS)
+        Self::prepare_levels(&warped, 0, grid, PULSE_LEVELS)
     }
 
     fn prepare(frames: &[[f32; CYCLE]], budget: usize) -> Option<Arc<Self>> {
@@ -266,11 +298,11 @@ impl Tables {
         for frame in frames {
             let mut bins = frame.map(|x| Complex::from(f64::from(x)));
             forward.process(&mut bins);
-            for level in 0..stride {
-                let limit = if bands == 1 {
-                    1 << level
-                } else {
-                    (level as f64 / f64::from(bands)).exp2().floor() as usize
+            for (level, &dense_limit) in LIMITS[..stride].iter().enumerate() {
+                let limit = match bands {
+                    1 => 1 << level,
+                    DENSE_PULSE => dense_limit,
+                    _ => (level as f64 / f64::from(bands)).exp2().floor() as usize,
                 };
                 let mut filtered = bins;
                 if limit < CYCLE / 2 {
@@ -345,13 +377,18 @@ impl Tables {
         // One-sample control quantum: both levels are always Nyquist-safe.
         // Fade the richer one out before its highest partial crosses Nyquist.
         if mip.bands != self.bands || mip.rate != cycles_per_sample {
-            let octave = ((0.5 / cycles_per_sample.abs()).log2() * f64::from(self.bands))
-                .clamp(1., self.stride as f64)
-                - 1.;
+            let (level, mix) = if self.bands == DENSE_PULSE {
+                dense_coordinates(cycles_per_sample)
+            } else {
+                let octave = ((0.5 / cycles_per_sample.abs()).log2() * f64::from(self.bands))
+                    .clamp(1., self.stride as f64)
+                    - 1.;
+                (octave as u8, octave.fract() as f32)
+            };
             *mip = Mip {
                 rate: cycles_per_sample,
-                level: octave as u8,
-                mix: octave.fract() as f32,
+                level,
+                mix,
                 bands: self.bands,
             };
         }
@@ -398,12 +435,13 @@ fn prepared_pulse_is_dc_free_and_cached_reads_follow_bank_changes() {
     assert!(Tables::build_static_pulse(&frames, f32::NAN).is_none());
     assert!(Tables::build_static_pulse(&[sine; 10], 1.).is_none());
     let pulse = Tables::build_static_pulse(&frames, 1.).unwrap();
+    let dense = Tables::build_static_pulse_dense(&frames, 1.).unwrap();
     let regular = Tables::build(&frames).unwrap();
     let mut morph = MorphCache::default();
     let mut mip = Mip::default();
     let rate = 137. / 8192.;
     crate::alloc_guard::assert_no_alloc(|| {
-        for bank in [&pulse, &regular, &pulse] {
+        for bank in [&pulse, &dense, &regular, &dense, &pulse] {
             let mut sum = 0.;
             let mut energy = 0.;
             for i in 0..8192 {
@@ -418,6 +456,25 @@ fn prepared_pulse_is_dc_free_and_cached_reads_follow_bank_changes() {
             assert!(energy / 8192. > 0.05);
         }
     });
+}
+
+#[test]
+fn dense_pulse_glide_fades_in_only_legal_partials() {
+    let (level, mix) = dense_coordinates(0.);
+    assert_eq!(usize::from(level) + 1, LIMITS.len() - 1);
+    assert_eq!(mix, 1.);
+    for k in 2..=1024 {
+        let rate = 0.5 / f64::from(k);
+        let (level, mix) = dense_coordinates(rate);
+        assert_eq!(dense_coordinates(-rate), (level, mix));
+        let top = LIMITS[usize::from(level) + usize::from(mix > 1e-6)];
+        assert!(top < k as usize, "partial at or above Nyquist: {k}");
+        let coord = |r| {
+            let (l, t) = dense_coordinates(r);
+            f64::from(l) + f64::from(t)
+        };
+        assert!((coord(rate * (1. + 1e-9)) - coord(rate * (1. - 1e-9))).abs() < 1e-6);
+    }
 }
 
 #[inline]

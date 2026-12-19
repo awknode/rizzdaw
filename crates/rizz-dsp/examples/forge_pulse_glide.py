@@ -71,6 +71,8 @@ def render(c, speed, dense, fade):
 def main(folder):
     designs = [(0, 1.), (16, 1.), (16, .5), (16, .25), (20, .25)]
     metrics = {(speed, d): [] for speed in (1, 7) for d in designs}
+    exported = (folder / 'saw-4-glide-1-dense.f32').exists()
+    measured = {}
     for label in ('saw', 'square', 'vowel', 'phased'):
         frame = np.fromfile(folder/f'{label}-source.f32', '<f4').astype(float)
         for amount in (.5, .875, 1.):
@@ -86,10 +88,21 @@ def main(folder):
                     actual, step = render(c, speed, *design)
                     assert np.isfinite(actual).all()
                     metrics[speed, design].append((error(actual, ideal), step))
+                    if exported and design in ((0, 1.), (16, 1.)):
+                        tag = 'dense' if design[0] else 'baked'
+                        path = folder/f'{label}-{int(8*amount)}-glide-{speed}-{tag}.f32'
+                        rust = np.fromfile(path, '<f4').astype(float)
+                        assert rust.shape == actual.shape and np.isfinite(rust).all()
+                        measured.setdefault((speed, tag), []).append(
+                            (error(rust, ideal), np.max(abs(rust-actual))))
     for (speed, design), rows in metrics.items():
         e, jump = np.array(rows).T
         print(speed, design, f'error % median/max {np.median(e):.3f}/{e.max():.3f} '
               f'mip delta median/max {np.median(jump):.5f}/{jump.max():.5f}')
+    for key, rows in measured.items():
+        errors, diffs = np.array(rows).T
+        print('Rust', key, 'median/worst RMS error %', np.median(errors), errors.max(),
+              'peak delta vs model', diffs.max())
 
 
 if __name__ == '__main__':
