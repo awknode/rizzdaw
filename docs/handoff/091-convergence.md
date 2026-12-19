@@ -1,8 +1,8 @@
 # 0.9.1 private RC — one acceptance contract (C1)
 
 **Publication HOLD. C1 composition frozen.** [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
-records agreement and current assignments. Windows QA accepted the canonical
-ZIP in its assigned package and cloud-VM scope. See B for remaining gates.
+records agreement and current assignments. RE reconciled Windows QA's package
+and cloud-VM acceptance. Physical P2 needs a corrected capture; see B.
 
 **0.9.1 release notes — display requirements:** Recommended minimum display
 resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled
@@ -222,35 +222,55 @@ explicit delta review and corresponding witness update before use.
   dismissal preserves four checkpoints, transport stays stopped until Studio
   Space. Pointer recovery, guarded Ctrl+S, modified keys and compact 150% app
   zoom passed on the packaged executable.
-- [ ] **RE — receipt reconciliation**: QA reports eight events through `ACCEPTED`
-  and `local_match=true`. Ingest the completed logs and verify the handoff.
-  Use the [pinned §5 checks](https://github.com/mojomast/rizzdaw/blob/634de469273b40a2942c706f3cff3d8f92a8c9ab/docs/handoff/091-final-verifier-invocation.md#5-exact-artifact-transfer-evidence)
-  against the Windows verifier's local ZIP, frozen sender log and independent
-  receiver log: BUILD_COMPLETE → ARTIFACT_HASHED → TRANSFER_INITIATED →
+- [x] **RE — [receipt reconciliation](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859669545)**:
+  11/11 at `d07a3f9c`. RE checked the canonical local bytes against the frozen
+  sender log and [receiver record](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859532748):
+  `local_match=true`, eight events, `ACCEPTED` for the assigned QA scope.
+  BUILD_COMPLETE → ARTIFACT_HASHED → TRANSFER_INITIATED →
   AVAILABLE_TO_RECEIVER → RECEIVER_HASH_VERIFIED → VERIFICATION_CLAIMED →
-  VERIFICATION_COMPLETE → ACCEPTED/REJECTED. Receiver hashes actual local bytes.
-  Bind receiver, revision, tree, bytes, SHA-256, declared matrix and private route;
-  require complete cross-log check. No claim from a relay alone.
-- [ ] **RE**: reconcile QA's [complete Windows verifier](https://github.com/mojomast/rizzdaw/blob/8fcc13d04ffc9467128009ee7b72ac904e129bf1/docs/handoff/091-final-verifier-invocation.md#6-consolidated-final-artifact-verification)
-  output against the exact source, ZIP and inventories. The Windows result covers
-  the four CLI-dependent steps that could not pass on Linux.
+  VERIFICATION_COMPLETE → ACCEPTED/REJECTED. Linux matched the forwarded JSON,
+  frozen prefix and scope. `check_artifact_transfer.py` with the [§5 pins](https://github.com/mojomast/rizzdaw/blob/d07a3f9c916c5803f064df787853ca32c3e4ce75/docs/handoff/091-final-verifier-invocation.md#5-exact-artifact-transfer-evidence)
+  passed 29/29 on a local view derived from RE's initiation and receiver logs
+  using QA's report time (02:46:32 UTC). Linux reviewed records, not ZIP bytes.
+- [x] **Linux — [Windows verifier audit](https://github.com/mojomast/rizzdaw/blob/d07a3f9c916c5803f064df787853ca32c3e4ce75/docs/evidence/091-final-rc4-re-receipt-reconciliation.json)**:
+  reproduced CRLF and repository LF digests for all four QA evidence files.
+  Verified 16 unique checks by name, all exit 0, no skips, matching external
+  pins, repack size/digest and all three executable sizes and full SHA-256
+  values against the archive manifest. Windows ran the four CLI-dependent steps
+  unavailable on Linux. QA regenerated the inventories for the exact source.
 - [ ] **Windows Verification**: bind the exact native source gate and fault
   injection, extracted open/edit/save/export traversal, worker/session invalidation
   and rapid close/menu Quit evidence where outstanding. Record 7190s as such;
   do not claim that proves the ≥7200s age boundary. Reuse exact applicable rehearsal
   evidence; perform required final-artifact checks on final bytes.
-- [x] **Windows Integrator — physical 125%**: [producer evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859349346)
+- [ ] **Windows Integrator — physical 125%**: [producer evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859349346)
   for packaged `studio.exe`, SHA-256 `448523f683a25603b833d4388d73e0be182ea7f2106910c164ffb57bb52532fa`.
-  2560×1600 physical, system DPI 120, hardware GPU and physical endpoints
-  present. Clean launch without remembered-device notice, P1 pointer recovery
-  to 131 BPM with four originals unchanged, P2 long title, and E at 150%
-  application zoom. This covers startup and recovery at one OS scale.
+  [RE pre-review](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859678090)
+  confirms hardware and system DPI 120. Retain endpoint-present/no-notice,
+  P1 initial and 131 BPM recovery, and E at 150% app zoom as visual evidence.
+  Supply missing command, environment, outcome and original/checkpoint hash
+  records. Scripted `--scale 1.25` alone does not establish live monitor DPI.
+- [ ] **Physical P2 — [invalid fixture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859696693)**:
+  `longtitle/Song.rizz` was missing; the capture showed no modal. In an isolated
+  profile recapture the actual long-title project with its checkpoint on the
+  same executable. Require one offer, no notice and reachable Recover/dismiss.
+  [Linux's mocked harness probe](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859729047)
+  found ignored capture failures, a logged-only original mismatch and stale
+  output reuse. Require fresh outputs and nonzero exit for failed assertions.
+  Preserve valid rows; rerun only missing evidence. No product defect inferred.
 - [ ] **Windows Integrator** [remaining physical rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859378412): OS 150% and mixed DPI,
   native dialogs including redirected Documents and long paths, keyboard and
   recovery interaction with unsaved content preserved, physical MIDI/audio,
   audible default and remembered restart, rate switching, unplug during playback,
   visible default/null fallback, reconnect + Retry and audible restoration.
   Record rollback limits. WARP and simulated endpoints retain their own scope.
+- [ ] **RE / Integrator — distribution record**: distinguish byte-identical ZIP
+  repack from executable rebuild reproducibility. [Notice review](https://github.com/mojomast/rizzdaw/blob/237151fa8be699fe6e7746be8ca00db336317045/docs/evidence/091-final-rc4-license-notice-review.json)
+  reports 8/9: asset notices passed; the explicit MPL source statement is
+  external. Linux matched all 14 MPL source links to both locked inventories,
+  regenerated the draft byte-for-byte and confirmed `--final` refused four open
+  blockers. Preserve the statement, display wording, limitations and rollback
+  scope in [final notes](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859750361).
 - [ ] **Linux** reconcile independent reports in parallel with one report per
   verifier. Pass only after all mandatory gates; record **RC ACCEPTED — PRIVATE**
   and **PUBLICATION HOLD — OWNER AUTHORIZATION REQUIRED**, with limitations and
