@@ -14324,6 +14324,249 @@ fn rizzdaw_native_host_exact_input_glide_persistence_pressure_octave_matches_stu
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+enum StudioMonitorStep {
+    NoteOn {
+        sample: u32,
+        pitch: u8,
+        note_id: i32,
+        velocity: f32,
+    },
+    NoteOff {
+        sample: u32,
+        pitch: u8,
+        note_id: i32,
+    },
+    Pressure {
+        sample: u32,
+        value: f32,
+    },
+    Bend {
+        sample: u32,
+        value: f32,
+    },
+}
+
+#[cfg(target_os = "linux")]
+impl StudioMonitorStep {
+    fn sample(self) -> u32 {
+        match self {
+            Self::NoteOn { sample, .. }
+            | Self::NoteOff { sample, .. }
+            | Self::Pressure { sample, .. }
+            | Self::Bend { sample, .. } => sample,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn studio_monitor_segment(render: &mut RenderState, left: &mut [f32], right: &mut [f32]) {
+    if left.is_empty() {
+        return;
+    }
+    render.merge_and_convert(left.len() as i32);
+    render.adapter_events.clear();
+    render.automation.initial[SUSTAIN] = f64::from(render.lanes.sustain);
+    let base = render.frame;
+    assert!(render.render_live_block(base, left, right));
+}
+
+// Test-local projection of input X's Studio monitor contract: control steps
+// become constant levels at their event boundary, and same-sample gates enter
+// the following segment together. The staged native plug-in is the adapter under test.
+#[cfg(target_os = "linux")]
+fn studio_monitor_reference_render(
+    patch: &str,
+    steps: &[StudioMonitorStep],
+    frames: usize,
+) -> Stereo {
+    let mut banks = RecipeBanks::default();
+    let bound = banks.bind(patch).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let node = ForgeNode::prepare(map, bound, &[]).unwrap();
+    let mut render = RenderState::prepared(node, frames);
+    render.automation.initial = patch_parameters(patch);
+    let mut ordered = steps.to_vec();
+    ordered.sort_by_key(|step| step.sample());
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    let mut start = 0usize;
+    for group in ordered.chunk_by(|a, b| a.sample() == b.sample()) {
+        let at = group[0].sample() as usize;
+        assert!(at < frames);
+        if start < at {
+            studio_monitor_segment(&mut render, &mut left[start..at], &mut right[start..at]);
+        }
+        for &step in group {
+            match step {
+                StudioMonitorStep::NoteOn {
+                    pitch,
+                    note_id,
+                    velocity,
+                    ..
+                } => push_adapter(
+                    &mut render,
+                    AdapterEvent::NoteOn {
+                        sample: 0,
+                        channel: 0,
+                        pitch,
+                        note_id,
+                        velocity,
+                    },
+                ),
+                StudioMonitorStep::NoteOff { pitch, note_id, .. } => push_adapter(
+                    &mut render,
+                    AdapterEvent::NoteOff {
+                        sample: 0,
+                        channel: 0,
+                        pitch,
+                        note_id,
+                    },
+                ),
+                StudioMonitorStep::Pressure { value, .. } => {
+                    render.automation.initial[PRESSURE] = f64::from(value);
+                }
+                StudioMonitorStep::Bend { value, .. } => {
+                    render.automation.initial[BEND] = (f64::from(value) + 1.) * 0.5;
+                }
+            }
+        }
+        start = at;
+    }
+    studio_monitor_segment(&mut render, &mut left[start..], &mut right[start..]);
+    (left, right)
+}
+
+#[cfg(target_os = "linux")]
+fn studio_monitor_boundary_steps(
+    expression_at: u32,
+    note_at: u32,
+    note_off: u32,
+) -> Vec<StudioMonitorStep> {
+    vec![
+        StudioMonitorStep::Pressure {
+            sample: expression_at,
+            value: 0.25,
+        },
+        StudioMonitorStep::Bend {
+            sample: expression_at,
+            value: 0.5,
+        },
+        StudioMonitorStep::NoteOn {
+            sample: note_at,
+            pitch: 60,
+            note_id: 31,
+            velocity: midi_unit_velocity(96),
+        },
+        StudioMonitorStep::NoteOff {
+            sample: note_off,
+            pitch: 60,
+            note_id: 31,
+        },
+    ]
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_pressure_bend_note_on_boundary_matches_studio_monitor_adapter() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    const FRAMES: usize = 384;
+    const NOTE_AT: u32 = 64;
+    const NOTE_OFF: u32 = 256;
+    let patch = pressure_slur_patch();
+    let state = native_vst3_state_envelope(&interchange_state_bytes(&patch));
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+
+    let native_render = |host: &mut rizz_plugin_clap::host_service::PluginHostService,
+                         expression_at: u32,
+                         note_at: u32,
+                         note_off: u32,
+                         expression_first: bool| {
+        let instance = rizz_core::PluginInstanceId::new();
+        host.authorize_instrument(instance, FORGE_ID).unwrap();
+        assert_eq!(
+            host.restore_instance(FORGE_ID, "Forge", instance, Some(&state)),
+            rizz_plugin_clap::host_service::RestoreOutcome::Restored
+        );
+        let (mut processor, _) = host.checkout_processor(instance, 48_000, FRAMES).unwrap();
+        let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(8);
+        if expression_first {
+            events.parameter(expression_at, ID_PRESSURE, 0.25);
+            events.parameter(expression_at, ID_BEND, 0.75);
+        }
+        events.note_channel(note_at, 31, 0, 60, 96);
+        if !expression_first {
+            events.parameter(expression_at, ID_PRESSURE, 0.25);
+            events.parameter(expression_at, ID_BEND, 0.75);
+        }
+        events.note_channel(note_off, 31, 0, 60, 0);
+        let mut left = [0.; FRAMES];
+        let mut right = [0.; FRAMES];
+        processor.play(&mut left, &mut right, &events);
+        drop(processor);
+        host.poll();
+        host.remove_instance(instance);
+        (left.to_vec(), right.to_vec())
+    };
+
+    let mut outputs = Vec::new();
+    for (name, expression_at, note_at, note_off) in [
+        ("exact zero", 0, 0, 192),
+        ("one sample before", NOTE_AT - 1, NOTE_AT, NOTE_OFF),
+        ("exact note-on", NOTE_AT, NOTE_AT, NOTE_OFF),
+        ("one sample after", NOTE_AT + 1, NOTE_AT, NOTE_OFF),
+    ] {
+        let native = native_render(&mut host, expression_at, note_at, note_off, true);
+        let reference = studio_monitor_reference_render(
+            &patch,
+            &studio_monitor_boundary_steps(expression_at, note_at, note_off),
+            FRAMES,
+        );
+        assert_eq!(
+            stereo_bits(&native),
+            stereo_bits(&reference),
+            "{name}: native pressure/bend phase diverged from the Studio monitor adapter"
+        );
+        assert!(
+            native
+                .0
+                .iter()
+                .chain(&native.1)
+                .any(|sample| sample.abs() > 0.001),
+            "{name}: boundary comparison must render audible output"
+        );
+        outputs.push((name, native));
+    }
+
+    let before = stereo_bits(&outputs[1].1);
+    let exact = stereo_bits(&outputs[2].1);
+    let after = stereo_bits(&outputs[3].1);
+    assert_eq!(
+        before, exact,
+        "a step already active one sample before note-on must match a step exactly at note-on"
+    );
+    assert_ne!(
+        exact, after,
+        "the exact-boundary step must not be delayed until one sample after note-on"
+    );
+    let exact_note_first = native_render(&mut host, NOTE_AT, NOTE_AT, NOTE_OFF, false);
+    assert_eq!(
+        exact,
+        stereo_bits(&exact_note_first),
+        "same-sample note/parameter input order must not change the boundary phase"
+    );
+    host.poll();
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn rizzdaw_native_host_pressure_bend_manual_glide_slur_matches_shared_runtime() {
     const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";

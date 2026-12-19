@@ -405,6 +405,14 @@ Implemented and covered by the embedded host harness:
   while remaining distinct from holding glide open, and a post-reset restart
   after an audible pre-reset glide history is bit-identical to a clean
   instance after matched silent timeline advancement;
+- pressure/bend phase at a note-on boundary: the actual native Linux host
+  matches the Studio monitor adapter bit-exactly when pressure `0.25` and bend
+  `+0.5` (normalized host bend `0.75`) arrive at sample zero, exactly with the
+  note-on, one sample before it, or one sample after it. Because the native
+  host encodes interior parameter events as VST3 jumps, a step already active
+  one sample before onset is bit-identical to a step exactly at onset, while
+  delaying that step until one sample after onset is render-distinct.
+  Same-sample note/parameter input order does not change the boundary phase;
 - global synced LFO phase across a mid-note host cycle: at 100 BPM a held
   note uses the Studio live position sequence 28800..29999 followed by
   25680..29760. The adapter requests host cycle music, translates active valid
