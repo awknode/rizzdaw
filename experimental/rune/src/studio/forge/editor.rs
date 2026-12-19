@@ -422,18 +422,23 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     // The cohesive ADSR section has a canonical minimum height the shared
     // contract will not shrink below. Grow the panel so the outer viewport
     // scrolls the full section instead of clipping it.
-    if e.page == Page::Sound {
-        let group = s.forge.controls.group;
-        let cohesive = if super::adsr::envelope_number(group).is_some() {
-            Some(super::adsr::required_height(width - 16.))
+    let group = s.forge.controls.group;
+    let cohesive_section = e.page == Page::Sound
+        && (super::adsr::envelope_number(group).is_some()
+            || super::fresponse::filter_number(group).is_some()
+            || super::osection::oscillator_number(group).is_some());
+    if cohesive_section {
+        let needed = if super::adsr::envelope_number(group).is_some() {
+            super::adsr::required_height(width - 16.)
         } else if super::fresponse::filter_number(group).is_some() {
-            Some(super::fresponse::required_height(width - 16.))
+            super::fresponse::required_height(width - 16.)
         } else {
-            None
+            super::osection::required_height(width - 16.)
         };
-        if let Some(needed) = cohesive {
-            height = height.max(78. + needed);
-        }
+        // Content is the nav row (28 + 6 gap) above the cohesive section;
+        // omitting it clips the lowest lanes inside the panel no matter
+        // how far the outer viewport scrolls.
+        height = height.max(78. + 34. + needed);
     }
     let (bw, bh) = (width - 16., height - 78.);
     let content = if enlarge {
@@ -474,7 +479,14 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         .radius(t.panel_radius)
         .child(bar)
         .child(title)
-        .child(el().size(bw, bh).center().child(content));
+        .child(if cohesive_section {
+            // Cohesive sections are canonical full-width frames: top-aligned
+            // so the section reads as one instrument surface rather than
+            // floating in the middle of a tall editor.
+            el().size(bw, bh).child(content)
+        } else {
+            el().size(bw, bh).center().child(content)
+        });
     let panel = dock.finish(panel);
     if width > w || height > h {
         let inner = if width > w {
@@ -486,6 +498,16 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
             .key("forge-viewport")
             .size(w, h)
             .scroll(rune::ScrollSpec::default())
+            .on_layout_tx(|s: &mut Studio, _, tx| {
+                // The ring's active control must never hide: a dock or window
+                // resize reflows the content under a constant scroll offset,
+                // so re-reveal the selection whenever this viewport's own
+                // geometry changes. Scrolling inside the viewport does not
+                // move the viewport itself, so manual scrolls stay untouched.
+                if let Some(key) = s.forge.dock_cursor.clone() {
+                    tx.scroll_into_view(key);
+                }
+            })
             .child(inner)
     } else {
         panel
@@ -1044,6 +1066,11 @@ mod tests {
         assert_eq!(active_control(&rt), last);
         rt.set_viewport((911., 512.), 1.5);
         rt.frame(0.5);
+        // The resize reveal is issued from the viewport's layout callback,
+        // so it applies on the commit after the resize commit — in real use
+        // one frame later, imperceptibly. Let the harness settle the same
+        // cascade before asserting visibility.
+        rt.frame(0.016);
         budget.record("Sound after resize", &rt);
         assert_eq!(active_control(&rt), last);
         reach(&mut rt, "forge-tab-Matrix");
@@ -1222,9 +1249,24 @@ mod tests {
             key(&mut rt, Key::Tab);
             assert_eq!(rt.presented_focus_key(), Some(expected));
         }
-        key(&mut rt, Key::Enter);
+        // Paging mechanics are exercised on a Steps group: oscillator, filter
+        // and envelope groups are cohesive sections now (no pages), while the
+        // 64-descriptor step grid keeps the roving/paging contract honest.
+        rt.update(|s, _| s.forge.controls.group = 12);
+        rt.frame(0.016);
+        rt.frame(0.016);
         assert!(rt.find("forge-deep-next-page").is_some());
-        for _ in 0..3 {
+        // Land on the anchor knob before roving: the grid's single focusable
+        // slider is the anchor, wherever the chrome walk left focus.
+        for _ in 0..12 {
+            if rt.elements().into_iter().any(|e| {
+                e.focused
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("forge-deep-lfo1.step"))
+            }) {
+                break;
+            }
             key(&mut rt, Key::Tab);
         }
         let descriptors: Vec<_> = rt
@@ -2134,6 +2176,213 @@ mod tests {
         Ok(())
     }
 
+    /// WI oscillator phase: the cohesive oscillator source section — table
+    /// and warp choices, waveform sweep direct manipulation, canonical focus
+    /// order across eleven lanes, cancel and reopen.
+
+    #[test]
+    fn osc1_section_waveform_edits_cancel_reopen() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-osc1-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 900.),
+            (1100., 900.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 1);
+        rt.frame(0.016);
+        rt.frame(0.016);
+
+        // Canonical structure: title, status, table + warp choice lanes, the
+        // frame waveform, three primary rotary lanes and six tuning lanes.
+        for key in [
+            "forge-osc1",
+            "forge-osc1-title",
+            "forge-osc1-status",
+            "forge-osc1-choices",
+            "forge-osc1-waveform",
+            "forge-osc1-primary",
+            "forge-osc1-tuning",
+            "forge-deep-osc1.table",
+            "forge-deep-osc1.warp.mode",
+        ] {
+            assert!(rt.find(key).is_some(), "missing cohesive element {key}");
+        }
+        for control in [
+            "osc1.pos",
+            "osc1.level",
+            "osc1.warp.amount",
+            "osc1.unison",
+            "osc1.detune",
+            "osc1.curve",
+            "osc1.spread",
+            "osc1.blend",
+            "osc1.random",
+        ] {
+            assert!(
+                rt.find(&format!("forge-tile-{control}")).is_some(),
+                "missing rotary lane {control}"
+            );
+        }
+        assert!(rt.find("forge-viz-osc1").is_none());
+
+        let plain = |rt: &Runtime<Studio>, key: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.plain(key))
+                .unwrap_or_default()
+        };
+        let pos_original = plain(&rt, "osc1.pos");
+
+        // Canonical focus order: table is stop 1, so the roving anchor starts
+        // on the table choice lane even though position is first in catalog
+        // order. Two Page Downs rove to position (stop 3).
+        for _ in 0..60 {
+            if focused(&rt).as_deref() == Some("forge-deep-osc1.table") {
+                break;
+            }
+            send(&mut rt, rune::Key::Tab);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-osc1.table"),
+            "table lane is not the first keyboard stop"
+        );
+
+        // Table stepping cycles canonical recipe names.
+        let table_text = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-deep-osc1.table-value"))
+                .and_then(|e| e.text)
+                .unwrap_or_default()
+        };
+        let table0 = table_text(&rt);
+        send(&mut rt, rune::Key::Right);
+        let table1 = table_text(&rt);
+        assert_ne!(table0, table1, "table lane did not step the choice");
+        assert!(!table1.is_empty(), "table shows an empty alias");
+
+        // Position stepping through canonical focus order: stops 2 and 3.
+        send(&mut rt, rune::Key::PageDown);
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-osc1.warp.mode"));
+        send(&mut rt, rune::Key::PageDown);
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-osc1.pos"),
+            "position is not focus stop 3"
+        );
+        let pos0 = plain(&rt, "osc1.pos");
+        send(&mut rt, rune::Key::Up);
+        let pos1 = plain(&rt, "osc1.pos");
+        assert!(
+            pos1 > pos0,
+            "keyboard stepping did not preview into the draft: {pos0} -> {pos1}"
+        );
+
+        // Exact entry on level (focus stop 4).
+        send(&mut rt, rune::Key::PageDown);
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-osc1.level"));
+        send(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        send(&mut rt, rune::Key::Text("0.8".into()));
+        send(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let level = plain(&rt, "osc1.level");
+        assert!(
+            (level - 0.8).abs() < 0.02,
+            "exact entry did not land the canonical parse: {level}"
+        );
+
+        // Waveform sweep: dragging horizontally across the strip moves the
+        // frame position through one canonical transaction.
+        if let Some((x, y)) = rt.find("forge-osc1-waveform") {
+            let pre = plain(&rt, "osc1.pos");
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 60., y);
+            rt.frame(0.016);
+            rt.pointer_up(x + 60., y);
+            rt.frame(0.016);
+            let post = plain(&rt, "osc1.pos");
+            assert!(
+                (post - pre).abs() > 0.005,
+                "waveform sweep did not move the frame position: {pre} -> {post}"
+            );
+
+            // Cancel mid-sweep restores the baseline exactly.
+            let mid = plain(&rt, "osc1.pos");
+            rt.pointer_down(x, y);
+            rt.pointer_move(x - 30., y);
+            rt.frame(0.016);
+            rt.cancel_pointer();
+            rt.frame(0.016);
+            assert!(
+                (plain(&rt, "osc1.pos") - mid).abs() < 1e-6,
+                "cancel did not restore the pre-sweep position"
+            );
+        } else {
+            panic!("waveform strip missing");
+        }
+
+        // Draft-only until Apply; cancel discards everything; reopen shows
+        // the original sound.
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "preview edits leaked into the document before Apply"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "cancel mutated the document"
+        );
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 1);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(rt.find("forge-osc1-waveform").is_some());
+        assert_eq!(
+            plain(&rt, "osc1.pos"),
+            pos_original,
+            "reopen kept cancelled edits instead of the original sound"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        let _ = std::fs::remove_dir_all(&folder.0);
+        Ok(())
+    }
+
     #[test]
     fn viz_strip_renders_for_filter_envelope_and_osc_groups() -> anyhow::Result<()> {
         let folder = Folder(
@@ -2183,16 +2432,14 @@ mod tests {
             "cohesive envelope preview renders"
         );
 
-        // Osc 1: the table builds on a worker; the placeholder owns the strip
-        // key immediately, and the waveform lands after reap.
+        // Osc 1: the cohesive source section renders the canonical frame
+        // waveform directly.
         rt.update(|s, _| s.forge.controls.group = 1);
-        for _ in 0..40 {
-            rt.frame(0.016);
-            std::thread::sleep(std::time::Duration::from_millis(8));
-        }
+        rt.frame(0.016);
+        rt.frame(0.016);
         assert!(
-            rt.find("forge-viz-osc1").is_some(),
-            "oscillator waveform strip renders"
+            rt.find("forge-osc1-waveform").is_some(),
+            "cohesive oscillator waveform renders"
         );
 
         // Voice has no visualization and must not reserve one.

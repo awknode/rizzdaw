@@ -104,18 +104,34 @@ pub(super) fn ordered_items(section: usize) -> Vec<&'static Descriptor> {
         .iter()
         .filter(|d| group(d.key) == Some(section))
         .collect();
-    if !(3..=4).contains(&section) {
-        return items;
-    }
-    let suffixes = [
-        ".cutoff",
-        ".resonance",
-        ".mode",
-        ".cascade",
-        ".negative",
-        ".drive",
-        ".vowel",
-    ];
+    let suffixes: &[&str] = match section {
+        3 | 4 => &[
+            ".cutoff",
+            ".resonance",
+            ".mode",
+            ".cascade",
+            ".negative",
+            ".drive",
+            ".vowel",
+        ],
+        // Oscillator cohesive order: table, warp mode, position, level, warp
+        // amount, then the tuning lanes. Position/level sit early in catalog
+        // order but are focus stops 3 and 4 in the shared contract.
+        1 | 2 => &[
+            ".table",
+            ".warp.mode",
+            ".pos",
+            ".level",
+            ".warp.amount",
+            ".unison",
+            ".detune",
+            ".curve",
+            ".spread",
+            ".blend",
+            ".random",
+        ],
+        _ => return items,
+    };
     let mut out: Vec<&'static Descriptor> = Vec::with_capacity(items.len());
     for suffix in suffixes {
         if let Some(d) = items.iter().copied().find(|d| d.key.ends_with(suffix)) {
@@ -530,6 +546,14 @@ pub(super) fn view(
             .gap(6.);
         body = body.child(group_nav(s, t, w, enabled, dock));
         return body.child(super::adsr::view(s, draft, n, t, w, enabled, dock));
+    }
+    if let Some(n) = super::osection::oscillator_number(section) {
+        let nav_height = 28. + 6.;
+        let mut body = col()
+            .size(w, nav_height + super::osection::required_height(w))
+            .gap(6.);
+        body = body.child(group_nav(s, t, w, enabled, dock));
+        return body.child(super::osection::view(s, draft, n, t, w, enabled, dock));
     }
     if let Some(n) = super::fresponse::filter_number(section) {
         let nav_height = 28. + 6.;

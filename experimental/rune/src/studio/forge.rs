@@ -19,6 +19,8 @@ mod editor;
 mod fresponse;
 #[path = "forge/matrix.rs"]
 mod matrix;
+#[path = "forge/osection.rs"]
+mod osection;
 #[path = "forge/picker.rs"]
 pub(crate) mod picker;
 #[path = "forge/playable.rs"]
@@ -123,6 +125,11 @@ pub(super) fn open_first_editor_env1(s: &mut Studio) {
 /// Capture/verification entry: cohesive filter 1 response section.
 pub(super) fn open_first_editor_filter1(s: &mut Studio) {
     open_first_editor_group(s, 3);
+}
+
+/// Capture/verification entry: open the deep editor on the Osc 1 group.
+pub(super) fn open_first_editor_osc1(s: &mut Studio) {
+    open_first_editor_group(s, 1);
 }
 
 /// Capture/verification entry: open the playable surface with the preset

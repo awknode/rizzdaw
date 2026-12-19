@@ -60,6 +60,10 @@ impl Ring {
             select(s);
         }
         focus(s, tx, key);
+        // Cohesive sections are taller than a docked viewport: the ring must
+        // never adjust a control the musician cannot see, so selection
+        // scrolls the target into view first.
+        tx.scroll_into_view(key.clone());
     }
 
     fn handle(&self, s: &mut Studio, tx: &mut Tx, key: &Key, fallback: usize) -> bool {
