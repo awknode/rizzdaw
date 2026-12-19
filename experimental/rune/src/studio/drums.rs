@@ -506,11 +506,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             } else {
                 step % usize::from(pad.cycle)
             };
+            let committed = pad.page(source / 16)[source % 16];
             let value = stroke
                 .and_then(|stroke| stroke.value(pad_index, source))
-                .unwrap_or_else(|| pad.page(source / 16)[source % 16]);
+                .unwrap_or(committed);
             let hit = value != 0;
-            let target = if paint || !hit { velocity } else { 0 };
             let width = pitch - if col % 4 == 3 { 10. * u } else { 5. * u };
             let cell_h = height - 6. * u;
             let fill = if hit {
@@ -538,11 +538,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .focusable(false)
                 .hover_fill(fill.mix(color, 0.32))
                 .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    s.select_clip(lane, index);
-                    s.drums.row = row;
-                    s.drums.step = col;
-                    s.run(|ctl| ctl.set_drum_step(id, pad_index, step, target));
-                    tx.instant();
+                    // Rune also sends Press after a stationary Drag Up. The
+                    // stroke owns pointer edits; keep non-pointer activation.
+                    if tx.press_point().is_none() {
+                        activate_cell(s, context, pad_index, step, row, col);
+                        tx.instant();
+                    }
                 })
                 .on_secondary_press(move |s: &mut Studio, _, tx| {
                     if hit {
@@ -564,7 +565,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         s.drums.step = col;
                         s.drums.stroke = Some(Stroke {
                             clip: id,
-                            value: target,
+                            value: if paint || committed == 0 { velocity } else { 0 },
                             cells: Vec::new(),
                             last: (col, row),
                         });
@@ -920,7 +921,10 @@ mod tests {
         let variation = rt.state.selected().expect("variation selected").id();
         assert_ne!(beat, variation);
         assert_eq!((rt.state.anchor, rt.state.song.clips), (3840, 2));
-        rt.click("drum-step-0-0");
+        let (x, y) = rt.find("drum-step-0-0").expect("variation kick");
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_up(x, y);
         rt.frame(0.016);
         assert_eq!(step_value(&rt.state, variation, 0, 0), 0);
         assert_eq!(step_value(&rt.state, beat, 0, 0), 121);
@@ -966,6 +970,11 @@ mod tests {
         assert_eq!(step_value(&rt.state, id, 0, 1), 100);
         key(&mut rt, rune::Key::Delete);
         assert_eq!(step_value(&rt.state, id, 0, 1), 0);
+        key(&mut rt, rune::Key::Text(" ".into()));
+        assert_eq!(step_value(&rt.state, id, 0, 1), 100);
+        assert!(rt.accessibility_action("drum-step-0-1", rune::accesskit::Action::Click, None));
+        rt.frame(0.016);
+        assert_eq!(step_value(&rt.state, id, 0, 1), 0);
         key(&mut rt, rune::Key::Down);
         assert_eq!((rt.state.drums.row, rt.state.drums.step), (1, 1));
         assert_eq!(focused_key(&rt).as_deref(), Some("drum-steps"));
@@ -1007,6 +1016,71 @@ mod tests {
     }
 
     #[test]
+    fn paint_over_a_hit_and_toggle_erase_each_group_one_stroke() -> anyhow::Result<()> {
+        let (mut rt, _project) = studio_runtime()?;
+        rt.frame(0.0);
+        let (_, _, id) = drum_clip(&rt.state).expect("drum clip");
+        rt.click("drum-step-0-0");
+        rt.click("drum-velocity-40");
+        let row = |s: &Studio| [0, 1, 2].map(|step| step_value(s, id, 0, step));
+        assert_eq!(row(&rt.state), [100, 0, 0]);
+        for (mode, expected) in [("drum-paint", 40), ("drum-toggle", 0)] {
+            rt.click(mode);
+            let depth = rt.state.song.ctl.undo_stack().undo_len();
+            let (x, y) = rt.find("drum-step-0-0").expect("first kick");
+            let (end, _) = rt.find("drum-step-0-2").expect("third kick");
+            rt.pointer_down(x, y);
+            rt.frame(0.016);
+            rt.pointer_move(end, y);
+            rt.frame(0.016);
+            rt.pointer_up(end, y);
+            rt.frame(0.016);
+            assert_eq!(row(&rt.state), [expected; 3]);
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        }
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(row(&rt.state), [40; 3]);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(row(&rt.state), [100, 0, 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn stationary_toggle_commits_once_across_a_preview_frame() -> anyhow::Result<()> {
+        let (mut rt, _project) = studio_runtime()?;
+        rt.frame(0.0);
+        let (_, _, id) = drum_clip(&rt.state).expect("drum clip");
+        let cell = "drum-step-0-0";
+        let (x, y) = rt.find(cell).expect("first kick cell");
+        for (before, after) in [(0, 100), (100, 0)] {
+            let depth = rt.state.song.ctl.undo_stack().undo_len();
+            // Unlike Runtime::click, let Rune rebuild the cell and its handlers
+            // from the live preview before releasing at the same point.
+            rt.pointer_down(x, y);
+            rt.frame(0.016);
+            let preview = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some(cell))
+                .and_then(|el| el.label)
+                .expect("step label");
+            assert!(preview.ends_with(&format!("velocity {after}")), "{preview}");
+            assert_eq!(step_value(&rt.state, id, 0, 0), before);
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            assert_eq!(step_value(&rt.state, id, 0, 0), after);
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        }
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(step_value(&rt.state, id, 0, 0), 100);
+        assert!(rt.state.song.ctl.redo()?);
+        assert_eq!(step_value(&rt.state, id, 0, 0), 0);
+        Ok(())
+    }
+
+    #[test]
     fn click_toggles_one_step_without_a_stroke_edit() -> anyhow::Result<()> {
         let (mut rt, _project) = studio_runtime()?;
         rt.frame(0.0);
@@ -1040,6 +1114,7 @@ mod tests {
         let key = format!("drum-step-2-{hit_step}");
         let (x, y) = rt.find(&key).expect("hit cell");
         rt.secondary_down(x, y);
+        rt.frame(0.016);
         rt.secondary_up(x, y);
         rt.frame(0.016);
         assert_eq!(step_value(&rt.state, id, 2, hit_step), 0);
