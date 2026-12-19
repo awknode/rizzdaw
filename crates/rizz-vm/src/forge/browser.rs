@@ -498,7 +498,7 @@ impl PresetBrowser {
         }
     }
 
-    pub fn clear(&mut self) {
+    fn clear(&mut self) {
         self.query.clear();
         self.cursor = None;
     }
@@ -521,6 +521,7 @@ impl PresetBrowser {
     /// Clear the query and restore the keyboard cursor to the current
     /// selected preset identity when it exists in the supplied library. The
     /// draft is not mutated; clearing search is navigation, not selection.
+    /// This is the supported host-facing clear operation.
     pub fn clear_query_to_selection(
         &mut self,
         presets: &[Preset],
@@ -663,22 +664,5 @@ impl PresetBrowser {
             return Err("Stale Forge preset browser row".into());
         }
         self.choose(draft, preset)
-    }
-
-    /// Explicitly choose a row in the currently filtered match list. The row
-    /// index is validated before any draft mutation. Prefer
-    /// [`Self::choose_match_named`] for row activation; the name check also
-    /// rejects an index that remains in range but now identifies another row.
-    pub fn choose_match<'a>(
-        &mut self,
-        draft: &mut Draft,
-        presets: &'a [Preset],
-        match_index: usize,
-    ) -> Result<&'a Preset, String> {
-        let matches = self.matching_indices(presets);
-        let preset_index = *matches
-            .get(match_index)
-            .ok_or("Stale Forge preset browser row")?;
-        self.choose(draft, &presets[preset_index])
     }
 }

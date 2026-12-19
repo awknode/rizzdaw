@@ -2138,7 +2138,7 @@ fn preset_browser_cursor_wraps_and_query_edits_reset_browsing() {
     browser.set_query("wobble");
     assert_eq!(browser.cursor(), None);
     assert_eq!(browser.move_cursor(3, -1), Some(2));
-    browser.clear();
+    assert_eq!(browser.clear_query_to_selection(&[], ""), None);
     assert_eq!(browser.cursor(), None);
     assert_eq!(browser.move_cursor(0, 1), None);
 }
@@ -2376,7 +2376,7 @@ fn failed_preset_choice_preserves_browser_query_and_cursor() {
     };
     assert!(
         browser
-            .choose_match(&mut draft, std::slice::from_ref(&valid), 1)
+            .choose_match_named(&mut draft, std::slice::from_ref(&valid), 1, "Broken")
             .is_err()
     );
     assert_eq!(browser.query(), "broken");
