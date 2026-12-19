@@ -24,8 +24,8 @@ def loudness(path):
     return values
 
 
-def match(root, name, seconds):
-    paths = [root / label / (name + '.wav') for label in ('legacy', 'anchored')]
+def match(root, name, seconds, candidate='anchored'):
+    paths = [root / label / (name + '.wav') for label in ('legacy', candidate)]
     waves = []
     for path in paths:
         rate, data = wavfile.read(path)
@@ -68,6 +68,10 @@ def main(root, output):
         'Use clock_120-A/B as a steady-tempo control. A = legacy; B = anchored.\n'
         'Matched copies use fixed gain. Raw float files and event schedules are\n'
         'in legacy/ and anchored/. Patch and performance: forge_clock_listen.rs.\n')
+    pack(root, output)
+
+
+def pack(root, output):
     files = sorted(p for p in root.rglob('*') if p.is_file() and p.name != 'SHA256SUMS')
     checks = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in files}
@@ -80,7 +84,7 @@ def main(root, output):
         for key, digest in checks.items():
             if hashlib.sha256(archive.read(key)).hexdigest() != digest:
                 raise ValueError(f'{key}: archive checksum mismatch')
-    print(json.dumps(results))
+    print((root / 'comparison.json').read_text())
     print(output.stat().st_size, hashlib.sha256(output.read_bytes()).hexdigest())
 
 

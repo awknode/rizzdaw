@@ -140,7 +140,33 @@ unchanged pitch. A constant stereo source with filters disabled and ENV1 at
 sustain changed 0.16 → 0.02 at frame 512 on velocity 1 → 0.125, then back to
 0.16 at 1024 on held-note priority return. Equal velocities produced zero step.
 Both 64 and 257 frame partitions matched. A step is a potential click source;
-test a short ramp against fast articulations before changing any gain behavior.
+the following isolated study measures a short ramp against faster articulations.
+
+### Legato gain study · isolated, not for consumer import
+
+Applied only `2c23f901` to `6196e56ed10f8f8e0c94943e51b98c876b12ab3f` in a
+temporary archive. A single manager-local gain trajectory interpolates the
+legato slot's output velocity over ceil(rate / 1000) frames. Gate velocities,
+modulation sources and mono/poly behavior are not ramped. A new generation
+starts immediately; a redirect interpolates from the last emitted value.
+No heap storage or synchronization was introduced. Checked with:
+
+```sh
+python3 -B ../nl1/docs/next-level/build_slot.py --quick python3 -B crates/rizz-engine/examples/forge_legato_listen.py /home/mojo/forge-audio-afa7dc32/legato-02
+python3 -B ../nl1/docs/next-level/build_slot.py --quick python3 -B crates/rizz-engine/examples/forge_legato_match.py /home/mojo/forge-audio-afa7dc32/legato-02 /dev/shm/forge-private-0-afa7dc32/Forge-legato-02.zip
+```
+
+8/8 voice tests, including allocation guard, interrupted transitions, same-frame
+events and exact endpoints at 44.1/48/88.2/96 kHz. The 48 kHz isolated step
+fell from 0.14 to 0.002917. Six-second D–C–D bass performance: 24 retargets,
+127/512-frame partitions identical. Median maximum absolute sample step in the
+first 48 frames of each retarget fell 0.03454 → 0.001265; worst 0.07199 →
+0.002203. Exactly 1,128 frames differed (24 × 47), all inside the ramp windows.
+Equal-velocity WAVs were byte-identical. Both listening copies measured −20.00
+LUFS. These are sample-step measurements, not perceptual ratings. Class C:
+retain historical sound until listening, CPU and session compatibility review.
+
+### Filter headroom
 
 `forge_filter_probe` completed 24 mono cases with finite output. Minimum
 1 kHz tone headroom (dB), 0.125 input amplitude, 44.1/48/88.2/96 kHz:
