@@ -3682,6 +3682,7 @@ pub struct PeakIndicatorVectorReport {
     pub reset_status_text: String,
     pub reset_cleared_over_latch: bool,
     pub reset_does_not_hide_current_over: bool,
+    pub reset_over_baseline_survives_quieter_input: bool,
     pub full_scale_status: PeakIndicatorStatus,
     pub full_scale_status_text: String,
     pub invalid_negative_rejected: bool,
@@ -3778,7 +3779,9 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         return Err("reset incorrectly hid a currently over-range measurement".into());
     }
     current_over.observe(OutputLevelMeasurement::new(0.25, 0.2)?)?;
-    if current_over.status() != PeakIndicatorStatus::OverFullScale {
+    let reset_over_baseline_survives_quieter_input =
+        current_over.status() == PeakIndicatorStatus::OverFullScale;
+    if !reset_over_baseline_survives_quieter_input {
         return Err(
             "reset-time over-range baseline was inconsistently reported within range after quieter input"
                 .into(),
@@ -3894,6 +3897,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         reset_status_text: reset_view.status_text.clone(),
         reset_cleared_over_latch,
         reset_does_not_hide_current_over,
+        reset_over_baseline_survives_quieter_input,
         full_scale_status: full_scale_view.status,
         full_scale_status_text: full_scale_view.status_text.clone(),
         invalid_negative_rejected,
