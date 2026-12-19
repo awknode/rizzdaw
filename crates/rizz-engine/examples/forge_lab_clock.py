@@ -3,6 +3,7 @@ import csv
 from hashlib import sha256
 import io
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -22,6 +23,7 @@ PLUGIN = '44b09733b3876116c8040f48f740a809afed0ac5'
 HISTORY = {'gap': (5, 'c0bb2db72299d9c5'), 'all_valid': (5, 'c0bb2db72299d9c5'),
            'restart': (6, 'ee10f4a5719eaba5'), 'seek': (4, 'd2d2dff9d4ea5b81')}
 PROBE = 'clock_sequence'
+PASSING = 'ec05bd0aaca17876370079456e74d524b1160d39'
 DEV_CMD = ['cargo', 'build', '--locked', '--offline', '-p', 'rizz-engine', '--example', PROBE]
 PROBE_CMD = DEV_CMD + ['--config', 'profile.dev.package.rizz-engine.opt-level=2',
                        '--config', 'profile.dev.package.rizz-dsp.opt-level=2']
@@ -60,6 +62,41 @@ def inspect(data):
         if f'{h:016x}' != row['fnv64']:
             raise ValueError(f'Inconsistent stereo fingerprint: {name}')
     return timings
+
+
+def compare_passing(observation):
+    """Localize 48 kHz divergence without accepting a new historical hash."""
+    raw = git('show', PASSING+':plugins/forge-vst3/fixtures/clock-grid/passing-linux.json')
+    identity = sha256(raw).hexdigest()
+    if identity != '6cb2adacf81af7baa33de5ffcfa8e314996912cc1b11b814c41c9ca4ee45faad':
+        raise ValueError('Unexpected PL-GRID-25 reference')
+    reference = json.loads(raw)
+    capture = json.loads(observation.read_bytes())
+    inspect(capture)
+    if capture['table_blake3'] != [v['source_frames_blake3'] for v in reference['patch']['tables']]:
+        raise ValueError('Different table inputs')
+    report = dict(reference=identity, observed=digest(observation), cases={})
+    def samples(words):
+        return struct.unpack(f'<{len(words)}f',struct.pack(f'<{len(words)}I',*words))
+    for name, (blocks, historical) in HISTORY.items():
+        key = {'restart':'stopped_restart_48000', 'seek':'seek_48000'}.get(
+            name,'continuous_missing_recovered_ppq_48000')
+        ref = reference['sequences'][key]
+        n = blocks*64
+        if (ref['frames'] != n or ref['sample_rate'] != 48000
+                or ref['historical_hash_fnv1a64'] != historical):
+            raise ValueError(key)
+        words = capture['cases'][name]['stereo_bits']
+        text = ref['left_u32_hex']+ref['right_u32_hex']
+        expected = [int(text[i:i+8],16) for i in range(0,len(text),8)]
+        changed = [i for i in range(n) if words[i]!=expected[i] or words[n+i]!=expected[n+i]]
+        y = samples(expected)
+        delta = [a-b for a,b in zip(samples(words),y,strict=True)]
+        energy = sum(d*d for d in delta)
+        report['cases'][name] = dict(changed_frames=len(changed), first=changed[0] if changed else None,
+            peak_error=max(map(abs,delta)), relative_db=10*math.log10(energy/sum(s*s for s in y)) if energy else None,
+            first_words=[[hex(words[i]),hex(expected[i])] for i in (changed[0],changed[0]+n)] if changed else [])
+    return report
 
 
 def profiles(out, dev, opt):

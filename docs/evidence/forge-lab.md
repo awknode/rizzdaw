@@ -562,6 +562,16 @@ output metering and deliberate gain staging; do not rewrite factory presets.
 
 ### Additional host arithmetic
 
+PL-GRID-25 provided passing words in `ec05bd0a`. Call
+`forge_lab_clock.compare_passing(Path('dev-legacy.json'))` on each stored
+LX-GRID-13 observation. It checks the reference SHA, table fingerprints,
+local FNV, matrix size and onset before comparing planar f32 words. In four
+captures (dev and opt2, legacy and corrected) the 48 kHz all-valid and gap
+cases have 105/320 changed frames; restart 157/384, seek 96/256. In each,
+both channels first differ at frame 69 (`3ba4573b` vs `3ba4573c`). The
+largest absolute difference was 1.12e−8. The mismatch also occurs with a
+continuous valid transport. Preserve the historical pins.
+
 `python3 -B "$slot" --quick python3 -B "$lab" clock "$D/grid2"`: two tests passed.
 At 44.1 kHz, multiplying frame 106 by a precomputed PPQ increment also yields
 onset 367 in the earlier trial. Accepting exact round-trips through four host
