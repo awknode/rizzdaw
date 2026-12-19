@@ -1098,12 +1098,23 @@ mod tests {
         .unwrap();
         assert_ne!(plain.fingerprint, mapped.fingerprint);
 
-        let forward =
+        let mut alpha = entry("a", vec![]);
+        alpha.name = "Alpha".into();
+        let mut beta = entry("b", vec![]);
+        beta.name = "Beta".into();
+        let forward = PortableBank::new("bank", "Bank", vec![alpha.clone(), beta.clone()]).unwrap();
+        let reverse = PortableBank::new("bank", "Bank", vec![beta, alpha]).unwrap();
+        assert_ne!(forward.fingerprint, reverse.fingerprint);
+
+        let renamed_keys =
             PortableBank::new("bank", "Bank", vec![entry("a", vec![]), entry("b", vec![])])
                 .unwrap();
-        let reverse =
+        let reversed_identical_keys =
             PortableBank::new("bank", "Bank", vec![entry("b", vec![]), entry("a", vec![])])
                 .unwrap();
-        assert_ne!(forward.fingerprint, reverse.fingerprint);
+        assert_eq!(
+            renamed_keys.fingerprint, reversed_identical_keys.fingerprint,
+            "durable host keys are identity inputs, not portable sound content"
+        );
     }
 }
