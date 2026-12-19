@@ -1157,9 +1157,8 @@ impl GenerationExchange {
     /// prepared generation is dropped here because it never entered audio.
     pub fn publish(&self, control: &mut ControlState, mut prepared: Box<Generation>) {
         if prepared.carry_writeback_values {
-            prepared.carry_writeback_sequences = std::array::from_fn(|index| {
-                self.writeback_sequences[index].load(Acquire)
-            });
+            prepared.carry_writeback_sequences =
+                std::array::from_fn(|index| self.writeback_sequences[index].load(Acquire));
         }
         control.current_params = prepared.params.clone();
         let old = self.published.swap(Box::into_raw(prepared), AcqRel);
