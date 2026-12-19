@@ -4506,6 +4506,72 @@ fn checked_in_linux_vstpreset_fixture_restores_bit_exactly() {
 }
 
 #[test]
+fn factory_selection_during_active_scalar_gesture_preserves_replacement() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        assert_eq!(
+            edit.setComponentHandler(recorder.to_com_ptr::<IComponentHandler>().unwrap().as_ptr()),
+            kResultOk
+        );
+        let wobble = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Wobble 1/8T")
+            .unwrap();
+        let wobble_params = patch_parameters(&presets::ALL[wobble].patch_json());
+        assert_eq!(plugin.host_select_factory_preset("Rain Chain"), kResultOk);
+        recorder.0.borrow_mut().clear();
+
+        let view = recording_editor(&plugin);
+        assert_eq!(view.begin_scalar("osc1.pos"), kResultOk);
+        assert_eq!(view.change_scalar(0.62), kResultOk);
+        assert_eq!(plugin.host_select_factory_preset("Wobble 1/8T"), kResultOk);
+        assert_eq!(
+            view.change_scalar(0.8),
+            kResultFalse,
+            "post-replacement drag motion must not write into the new factory patch"
+        );
+        assert_eq!(
+            view.commit_scalar(),
+            kResultFalse,
+            "the pre-replacement transaction is stale, but it still must close its host gesture"
+        );
+
+        let scalar_events = recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_OSC1_POS)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            scalar_events
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>(),
+            [0, 1, 2],
+            "factory replacement must not strand or duplicate the active host gesture"
+        );
+        assert_eq!(scalar_events[1].2, 0.62);
+        assert_eq!(
+            scalar_events
+                .iter()
+                .filter(|(kind, _, _)| *kind == 2)
+                .count(),
+            1
+        );
+        assert_eq!(
+            plugin.value(2).to_bits(),
+            wobble_params[2].to_bits(),
+            "stale pre-replacement drag state must not roll back or overwrite the selected patch"
+        );
+        assert_eq!(plugin.value(PROGRAM), normalized_program(wobble));
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn two_instance_factory_modified_sessions_recall_independent_patches_and_audio() {
     unsafe {
         let rain = presets::ALL
