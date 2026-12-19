@@ -337,6 +337,7 @@ impl Studio {
             return;
         };
         let mut select = None;
+        let mut duplicates = Vec::new();
         if cmd == "paste" {
             let contents = self.edit.clipboard.clone();
             self.run(|c| {
@@ -396,7 +397,8 @@ impl Studio {
                     Ok(())
                 }
                 "duplicate" => {
-                    select = Some(c.duplicate_selection(&ids)?);
+                    duplicates = c.duplicate_selection_ids(&ids)?;
+                    select = duplicates.first().copied();
                     Ok(())
                 }
                 "split" => {
@@ -438,6 +440,11 @@ impl Studio {
                 .position(|c| c.id() == id)
         {
             self.select_clip(self.track, index);
+            // Select the whole copy after reindexing. Otherwise Delete removes
+            // just its first member, leaving the other tracks extended.
+            if duplicates.len() > 1 {
+                self.edit.group.extend(duplicates);
+            }
         }
     }
 }
@@ -610,6 +617,50 @@ pub fn transport(s: &Studio, p: &Palette) -> El {
             .label("Toggle loop")
             .absolute(78. * u, 0.),
         )
+}
+
+#[test]
+fn duplicate_then_delete_restores_sixteen_bars_across_tracks() -> anyhow::Result<()> {
+    use rizz_core::time::TICKS_PER_BAR as BAR;
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = Folder(std::env::temp_dir().join(format!("span-{}", rizz_core::ClipId::new())));
+    std::fs::create_dir(&dir.0)?;
+    let path = super::Controller::create(&dir.0.join("Span.rizz"))?;
+    let mut score = super::score::Score::load(&path, true)?;
+    let a = score.doc().tracks()[0].id();
+    let b = score.ctl.add_track("Bass")?;
+    let left = score.ctl.append_midi(a)?;
+    let right = score.ctl.append_midi(b)?;
+    for clip in [left, right] {
+        score.ctl.move_clip(clip, 15 * BAR)?;
+    }
+    score.reindex();
+    let mut studio = Studio::new(score);
+    for grouped in [false, true] {
+        studio.select_clip(0, 0);
+        if grouped {
+            studio.edit.group = BTreeSet::from([left, right]);
+        }
+        assert_eq!(studio.song.end, (16 * BAR) as f32);
+        studio.apply_action("duplicate");
+        assert_eq!(studio.song.end, (17 * BAR) as f32, "{}", studio.notice);
+        assert_eq!(studio.selected().unwrap().start().get(), 16 * BAR);
+        studio.apply_action("delete");
+        assert_eq!(studio.song.end, (16 * BAR) as f32, "{}", studio.notice);
+        assert_eq!(studio.song.clips, 2);
+        assert_eq!(studio.song.doc().tracks()[0].clips()[0].id(), left);
+        assert_eq!(studio.song.doc().tracks()[1].clips()[0].id(), right);
+        studio.run(|ctl| ctl.undo().map(drop));
+        assert_eq!(studio.song.end, (17 * BAR) as f32);
+        studio.run(|ctl| ctl.redo().map(drop));
+        assert_eq!(studio.song.end, (16 * BAR) as f32);
+    }
+    Ok(())
 }
 
 #[test]

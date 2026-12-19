@@ -319,6 +319,10 @@ impl DocumentController {
         self.duplicate_selection(&[clip])
     }
     pub fn duplicate_selection(&mut self, ids: &[ClipId]) -> Result<ClipId> {
+        Ok(self.duplicate_selection_ids(ids)?[0])
+    }
+    /// Same order as `ids`, including when the selection spans tracks.
+    pub fn duplicate_selection_ids(&mut self, ids: &[ClipId]) -> Result<Vec<ClipId>> {
         let selection = self.copy_selection(ids)?;
         ensure!(
             selection.len() == ids.len() && !selection.is_empty(),
@@ -329,12 +333,11 @@ impl DocumentController {
             self.check_end(self.arrange_clip(id, Change::Membership)?, span)?;
         }
         let new_ids: Vec<_> = ids.iter().map(|_| ClipId::new()).collect();
-        let id = new_ids[0];
         self.edit(EditCommand::DuplicateClips {
             clips: ids.to_vec(),
-            new_ids,
+            new_ids: new_ids.clone(),
         })?;
-        Ok(id)
+        Ok(new_ids)
     }
 
     pub fn delete_clip(&mut self, clip: ClipId) -> Result<()> {
