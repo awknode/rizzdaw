@@ -103,6 +103,8 @@ struct EditorViewState {
     consumed_arrow_keys: [Option<ConsumedArrowKey>; 4],
     escape_key_consumed: bool,
     parent: usize,
+    #[cfg(windows)]
+    native_event_liveness: Rc<()>,
     native: Option<Rc<NativeWindow>>,
     #[cfg(test)]
     paint_probe: Option<Rc<dyn Fn()>>,
@@ -207,6 +209,8 @@ impl EditorView {
                 consumed_arrow_keys: [None; 4],
                 escape_key_consumed: false,
                 parent: 0,
+                #[cfg(windows)]
+                native_event_liveness: Rc::new(()),
                 native: None,
                 #[cfg(test)]
                 paint_probe: None,
@@ -354,6 +358,7 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn visual_test_state(&self) -> (bool, u64, f64) {
         let state = self.state.lock().unwrap();
         let osc1 = Self::osc1_index();
@@ -365,11 +370,13 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn set_paint_probe(&self, probe: Rc<dyn Fn()>) {
         self.state.lock().unwrap().paint_probe = Some(probe);
     }
 
     #[cfg(test)]
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn last_paint_commands(&self) -> Vec<PaintCommand> {
         self.state
             .lock()
@@ -380,6 +387,7 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn visual_state_for_control(&self, index: usize) -> (bool, u64, f64) {
         let state = self.state.lock().unwrap();
         (
@@ -790,6 +798,46 @@ impl EditorView {
         }
     }
 
+    #[cfg(windows)]
+    fn install_native_event_handler(&self, native: Rc<NativeWindow>) {
+        let view = self as *const Self as usize;
+        let liveness = Rc::downgrade(&self.state.lock().unwrap().native_event_liveness);
+        native.set_event_handler(Rc::new(move |event| {
+            if liveness.upgrade().is_some() {
+                // The liveness token is stored inside `EditorViewState`; while it
+                // is strong-reachable the containing COM object storage is still
+                // live. Native teardown clears this handler before destruction.
+                let view = unsafe { &*(view as *const EditorView) };
+                view.handle_native_event(event);
+            }
+        }));
+    }
+
+    fn process_visual_timer(&self) {
+        let mut visual_states = [(0u64, 0f64, false); SCALAR_SURFACE_COUNT];
+        {
+            let scalar = self.scalar.lock().unwrap();
+            for (index, visual_state) in visual_states.iter_mut().enumerate() {
+                *visual_state = scalar.host_visual_state(index);
+            }
+        }
+        let refresh = {
+            let state = self.state.lock().unwrap();
+            visual_states
+                .iter()
+                .enumerate()
+                .any(|(index, (revision, value, writing))| {
+                    state.hit_regions[index].is_none()
+                        || state.last_visual_revisions[index] != *revision
+                        || state.last_visual_values[index].to_bits() != value.to_bits()
+                        || *writing
+                })
+        };
+        if refresh {
+            self.refresh_visual();
+        }
+    }
+
     fn logical_point(&self, x: i32, y: i32) -> LogicalPoint {
         let scale = self.state.lock().unwrap().scale_factor.max(0.01);
         LogicalPoint::new(x as f32 / scale, y as f32 / scale)
@@ -912,6 +960,15 @@ impl EditorView {
                 let _ = self.commit_scalar();
                 self.refresh_visual();
             }
+            #[cfg(windows)]
+            NativeInputEvent::CaptureLost if self.state.lock().unwrap().pointer_drag.is_some() => {
+                self.state.lock().unwrap().pointer_drag.take();
+                self.release_pointer_capture();
+                let _ = self.finish_gesture(true, false);
+                self.refresh_visual();
+            }
+            #[cfg(windows)]
+            NativeInputEvent::Timer => self.process_visual_timer(),
             _ => {}
         }
     }
@@ -978,28 +1035,7 @@ impl Linux::ITimerHandlerTrait for EditorView {
                 self.handle_native_event(event);
             }
         }
-        let mut visual_states = [(0u64, 0f64, false); SCALAR_SURFACE_COUNT];
-        {
-            let scalar = self.scalar.lock().unwrap();
-            for (index, visual_state) in visual_states.iter_mut().enumerate() {
-                *visual_state = scalar.host_visual_state(index);
-            }
-        }
-        let refresh = {
-            let state = self.state.lock().unwrap();
-            visual_states
-                .iter()
-                .enumerate()
-                .any(|(index, (revision, value, writing))| {
-                    state.hit_regions[index].is_none()
-                        || state.last_visual_revisions[index] != *revision
-                        || state.last_visual_values[index].to_bits() != value.to_bits()
-                        || *writing
-                })
-        };
-        if refresh {
-            self.refresh_visual();
-        }
+        self.process_visual_timer();
     }
 }
 
@@ -1067,10 +1103,13 @@ impl IPlugViewTrait for EditorView {
         let Some(native) = NativeWindow::create_child(parent, width, height) else {
             return kResultFalse;
         };
-        state.native = Some(Rc::new(native));
+        let native = Rc::new(native);
+        state.native = Some(Rc::clone(&native));
         state.attached = true;
         state.parent = parent as usize;
         drop(state);
+        #[cfg(windows)]
+        self.install_native_event_handler(native);
         self.register_run_loop();
         self.refresh_visual();
         kResultOk

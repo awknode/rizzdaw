@@ -42,6 +42,7 @@ pub(crate) enum PaintCommand {
 /// Native pointer/exposure events polled through the host-provided VST3 run
 /// loop. Keyboard input remains host-mediated through `IPlugView`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)]
 pub(crate) enum NativeInputEvent {
     Expose,
     ButtonPress {
@@ -61,6 +62,10 @@ pub(crate) enum NativeInputEvent {
         y: i32,
         state: u32,
     },
+    #[cfg(windows)]
+    CaptureLost,
+    #[cfg(windows)]
+    Timer,
 }
 
 #[cfg(target_os = "macos")]
@@ -72,13 +77,27 @@ pub(crate) use x11::NativeWindow;
 
 #[cfg(windows)]
 mod windows {
-    use windows_sys::Win32::Foundation::HWND;
-    #[cfg(test)]
-    use windows_sys::Win32::Foundation::RECT;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
+        CreateSolidBrush, DeleteDC, DeleteObject, Ellipse, EndPaint, FillRect, GetStockObject,
+        InvalidateRect, LineTo, MoveToEx, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY, ScreenToClient,
+        SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW, UpdateWindow,
+    };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetCapture, GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
+        VK_SHIFT,
+    };
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, IsWindow, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-        SetWindowPos, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+        CreateWindowExW, DestroyWindow, GetClientRect, IsWindow, KillTimer, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, WM_CANCELMODE, WM_CAPTURECHANGED,
+        WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+        WM_PAINT, WM_TIMER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
     };
     #[cfg(test)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -87,20 +106,342 @@ mod windows {
 
     const SS_CENTER: u32 = 1;
     const SS_CENTERIMAGE: u32 = 512;
+    const SUBCLASS_ID: usize = 0x464f_5247;
+    const TIMER_ID: usize = 1;
+    const TIMER_MS: u32 = 33;
+
+    thread_local! {
+        static WINDOW_STATES: RefCell<HashMap<usize, Rc<RefCell<WindowState>>>> =
+            RefCell::new(HashMap::new());
+    }
+
+    struct WindowState {
+        commands: Vec<super::PaintCommand>,
+        event_handler: Option<Rc<dyn Fn(super::NativeInputEvent)>>,
+    }
+
+    impl WindowState {
+        fn new() -> Self {
+            Self {
+                commands: Vec::new(),
+                event_handler: None,
+            }
+        }
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    fn window_state(hwnd: HWND) -> Option<Rc<RefCell<WindowState>>> {
+        WINDOW_STATES.with(|states| states.borrow().get(&(hwnd as usize)).cloned())
+    }
+
+    fn remove_window_state(hwnd: HWND) {
+        WINDOW_STATES.with(|states| {
+            states.borrow_mut().remove(&(hwnd as usize));
+        });
+    }
+
+    fn colorref(color: u32) -> COLORREF {
+        let red = (color >> 16) & 0xff;
+        let green = (color >> 8) & 0xff;
+        let blue = color & 0xff;
+        red | (green << 8) | (blue << 16)
+    }
+
+    unsafe fn delete_object(object: *mut std::ffi::c_void) {
+        if !object.is_null() {
+            unsafe {
+                DeleteObject(object);
+            }
+        }
+    }
+
+    unsafe fn draw_commands(hdc: *mut std::ffi::c_void, commands: &[super::PaintCommand]) {
+        for command in commands {
+            match command {
+                super::PaintCommand::FillRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color,
+                } => {
+                    let brush = unsafe { CreateSolidBrush(colorref(*color)) };
+                    if !brush.is_null() {
+                        let rect = RECT {
+                            left: *x,
+                            top: *y,
+                            right: x.saturating_add(i32::try_from(*width).unwrap_or(0)),
+                            bottom: y.saturating_add(i32::try_from(*height).unwrap_or(0)),
+                        };
+                        unsafe {
+                            FillRect(hdc, &rect, brush);
+                        }
+                    }
+                    unsafe { delete_object(brush) };
+                }
+                super::PaintCommand::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    width,
+                    color,
+                } => {
+                    let pen = unsafe {
+                        CreatePen(
+                            PS_SOLID,
+                            i32::try_from((*width).max(1)).unwrap_or(1),
+                            colorref(*color),
+                        )
+                    };
+                    if !pen.is_null() {
+                        unsafe {
+                            let old = SelectObject(hdc, pen);
+                            MoveToEx(hdc, *x1, *y1, std::ptr::null_mut());
+                            LineTo(hdc, *x2, *y2);
+                            SelectObject(hdc, old);
+                        }
+                    }
+                    unsafe { delete_object(pen) };
+                }
+                super::PaintCommand::FillArc {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color,
+                    ..
+                } => {
+                    let brush = unsafe { CreateSolidBrush(colorref(*color)) };
+                    if !brush.is_null() {
+                        unsafe {
+                            let null_pen = GetStockObject(NULL_PEN);
+                            let old_brush = SelectObject(hdc, brush);
+                            let old_pen = SelectObject(hdc, null_pen);
+                            Ellipse(
+                                hdc,
+                                *x,
+                                *y,
+                                x.saturating_add(i32::try_from(*width).unwrap_or(0)),
+                                y.saturating_add(i32::try_from(*height).unwrap_or(0)),
+                            );
+                            SelectObject(hdc, old_pen);
+                            SelectObject(hdc, old_brush);
+                        }
+                    }
+                    unsafe { delete_object(brush) };
+                }
+                super::PaintCommand::Text { x, y, text, color } => {
+                    let utf16 = text.encode_utf16().collect::<Vec<_>>();
+                    if utf16.len() <= i32::MAX as usize {
+                        unsafe {
+                            SetBkMode(hdc, TRANSPARENT as i32);
+                            SetTextColor(hdc, colorref(*color));
+                            TextOutW(hdc, *x, *y, utf16.as_ptr(), utf16.len() as i32);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe fn paint_window(hwnd: HWND) {
+        let commands = window_state(hwnd).map(|state| state.borrow().commands.clone());
+        let mut paint: PAINTSTRUCT = unsafe { std::mem::zeroed() };
+        let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+        if hdc.is_null() {
+            return;
+        }
+        let mut client = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        unsafe {
+            GetClientRect(hwnd, &mut client);
+        }
+        let width = client.right - client.left;
+        let height = client.bottom - client.top;
+        if width <= 0 || height <= 0 {
+            unsafe {
+                EndPaint(hwnd, &paint);
+            }
+            return;
+        }
+        let memory = unsafe { CreateCompatibleDC(hdc) };
+        if memory.is_null() {
+            unsafe {
+                EndPaint(hwnd, &paint);
+            }
+            return;
+        }
+        let bitmap = unsafe { CreateCompatibleBitmap(hdc, width, height) };
+        if bitmap.is_null() {
+            unsafe {
+                DeleteDC(memory);
+                EndPaint(hwnd, &paint);
+            }
+            return;
+        }
+        unsafe {
+            let old_bitmap = SelectObject(memory, bitmap);
+            if let Some(commands) = commands.as_deref() {
+                draw_commands(memory, commands);
+            }
+            BitBlt(hdc, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, old_bitmap);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            EndPaint(hwnd, &paint);
+        }
+    }
+
+    fn modifiers() -> u32 {
+        let mut state = 0;
+        unsafe {
+            if GetKeyState(VK_SHIFT as i32) < 0 {
+                state |= 1;
+            }
+            if GetKeyState(VK_CONTROL as i32) < 0 {
+                state |= 4;
+            }
+            if GetKeyState(VK_MENU as i32) < 0 {
+                state |= 8;
+            }
+            if GetKeyState(VK_LWIN as i32) < 0 || GetKeyState(VK_RWIN as i32) < 0 {
+                state |= 64;
+            }
+        }
+        state
+    }
+
+    fn signed_x(lparam: isize) -> i32 {
+        i32::from((lparam & 0xffff) as u16 as i16)
+    }
+
+    fn signed_y(lparam: isize) -> i32 {
+        i32::from(((lparam >> 16) & 0xffff) as u16 as i16)
+    }
+
+    fn dispatch(hwnd: HWND, event: super::NativeInputEvent) {
+        let handler =
+            window_state(hwnd).and_then(|state| state.borrow().event_handler.as_ref().cloned());
+        if let Some(handler) = handler {
+            handler(event);
+        }
+    }
+
+    fn wheel_point(hwnd: HWND, lparam: isize) -> (i32, i32) {
+        let mut point = POINT {
+            x: signed_x(lparam),
+            y: signed_y(lparam),
+        };
+        unsafe {
+            ScreenToClient(hwnd, &mut point);
+        }
+        (point.x, point.y)
+    }
+
+    unsafe extern "system" fn forge_subclass_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        _uid: usize,
+        _data: usize,
+    ) -> isize {
+        match message {
+            WM_PAINT => {
+                unsafe { paint_window(hwnd) };
+                0
+            }
+            WM_ERASEBKGND => 1,
+            WM_LBUTTONDOWN => {
+                dispatch(
+                    hwnd,
+                    super::NativeInputEvent::ButtonPress {
+                        x: signed_x(lparam),
+                        y: signed_y(lparam),
+                        button: 1,
+                        state: modifiers(),
+                    },
+                );
+                0
+            }
+            WM_LBUTTONUP => {
+                dispatch(
+                    hwnd,
+                    super::NativeInputEvent::ButtonRelease {
+                        x: signed_x(lparam),
+                        y: signed_y(lparam),
+                        button: 1,
+                        state: modifiers(),
+                    },
+                );
+                0
+            }
+            WM_MOUSEMOVE => {
+                dispatch(
+                    hwnd,
+                    super::NativeInputEvent::Motion {
+                        x: signed_x(lparam),
+                        y: signed_y(lparam),
+                        state: modifiers(),
+                    },
+                );
+                0
+            }
+            WM_MOUSEWHEEL => {
+                let (x, y) = wheel_point(hwnd, lparam);
+                let delta = ((wparam >> 16) & 0xffff) as u16 as i16;
+                dispatch(
+                    hwnd,
+                    super::NativeInputEvent::ButtonPress {
+                        x,
+                        y,
+                        button: if delta > 0 { 4 } else { 5 },
+                        state: modifiers(),
+                    },
+                );
+                0
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
+                dispatch(hwnd, super::NativeInputEvent::CaptureLost);
+                0
+            }
+            WM_TIMER if wparam == TIMER_ID => {
+                dispatch(hwnd, super::NativeInputEvent::Timer);
+                0
+            }
+            WM_NCDESTROY => {
+                if let Some(state) = window_state(hwnd) {
+                    state.borrow_mut().event_handler = None;
+                }
+                remove_window_state(hwnd);
+                unsafe {
+                    KillTimer(hwnd, TIMER_ID);
+                    DefSubclassProc(hwnd, message, wparam, lparam)
+                }
+            }
+            _ => unsafe { DefSubclassProc(hwnd, message, wparam, lparam) },
+        }
+    }
+
     pub(crate) struct NativeWindow {
         hwnd: HWND,
+        state: Rc<RefCell<WindowState>>,
     }
 
     impl NativeWindow {
         fn create(parent: HWND, width: u32, height: u32, style: u32) -> Option<Self> {
             // Use the system STATIC class rather than registering a custom class
             // whose window procedure would become invalid if the plugin module
-            // were unloaded while the class remained registered.
+            // were unloaded while the class remained registered. Input and paint
+            // are supplied by a window subclass removed before destruction.
             let static_class = wide("STATIC");
             let text = wide("Forge");
             let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -120,7 +461,30 @@ mod windows {
                     std::ptr::null(),
                 )
             };
-            (!hwnd.is_null()).then_some(Self { hwnd })
+            if hwnd.is_null() {
+                return None;
+            }
+            let state = Rc::new(RefCell::new(WindowState::new()));
+            let subclassed =
+                unsafe { SetWindowSubclass(hwnd, Some(forge_subclass_proc), SUBCLASS_ID, 0) != 0 };
+            if !subclassed {
+                unsafe {
+                    DestroyWindow(hwnd);
+                }
+                return None;
+            }
+            WINDOW_STATES.with(|states| {
+                states.borrow_mut().insert(hwnd as usize, Rc::clone(&state));
+            });
+            if unsafe { SetTimer(hwnd, TIMER_ID, TIMER_MS, None) } == 0 {
+                remove_window_state(hwnd);
+                unsafe {
+                    RemoveWindowSubclass(hwnd, Some(forge_subclass_proc), SUBCLASS_ID);
+                    DestroyWindow(hwnd);
+                }
+                return None;
+            }
+            Some(Self { hwnd, state })
         }
 
         pub(crate) fn runtime_available() -> bool {
@@ -146,6 +510,10 @@ mod windows {
                     | SS_CENTER
                     | SS_CENTERIMAGE,
             )
+        }
+
+        pub(crate) fn set_event_handler(&self, handler: Rc<dyn Fn(super::NativeInputEvent)>) {
+            self.state.borrow_mut().event_handler = Some(handler);
         }
 
         #[cfg(test)]
@@ -184,18 +552,39 @@ mod windows {
             unsafe { IsWindow(child as HWND) != 0 && GetParent(child as HWND) == self.hwnd }
         }
 
-        pub(crate) fn paint(&self, _: &[super::PaintCommand]) {
-            // The first visible-control checkpoint is validated in the available
-            // Linux host. Windows still receives a native child surface and
-            // placeholder identification; native Windows painting is a later
-            // platform backend task rather than a Linux evidence blocker.
+        pub(crate) fn paint(&self, commands: &[super::PaintCommand]) {
+            self.state.borrow_mut().commands = commands.to_vec();
+            unsafe {
+                if IsWindow(self.hwnd) != 0 {
+                    InvalidateRect(self.hwnd, std::ptr::null(), 0);
+                    UpdateWindow(self.hwnd);
+                }
+            }
+        }
+
+        #[cfg(test)]
+        #[allow(dead_code)]
+        pub(crate) fn last_paint_commands(&self) -> Vec<super::PaintCommand> {
+            self.state.borrow().commands.clone()
         }
 
         pub(crate) fn grab_pointer(&self) -> bool {
-            false
+            unsafe {
+                if IsWindow(self.hwnd) == 0 {
+                    return false;
+                }
+                SetCapture(self.hwnd);
+                GetCapture() == self.hwnd
+            }
         }
 
-        pub(crate) fn ungrab_pointer(&self) {}
+        pub(crate) fn ungrab_pointer(&self) {
+            unsafe {
+                if GetCapture() == self.hwnd {
+                    ReleaseCapture();
+                }
+            }
+        }
 
         pub(crate) fn poll_events(&self) -> Vec<super::NativeInputEvent> {
             Vec::new()
@@ -228,11 +617,15 @@ mod windows {
 
     impl Drop for NativeWindow {
         fn drop(&mut self) {
+            self.state.borrow_mut().event_handler = None;
             unsafe {
                 if IsWindow(self.hwnd) != 0 {
+                    KillTimer(self.hwnd, TIMER_ID);
+                    RemoveWindowSubclass(self.hwnd, Some(forge_subclass_proc), SUBCLASS_ID);
                     DestroyWindow(self.hwnd);
                 }
             }
+            remove_window_state(self.hwnd);
         }
     }
 }
