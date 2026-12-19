@@ -417,8 +417,9 @@ pub fn integer_stepper(
     let mut error = None;
     let mut change = ScalarChange::Idle;
     let exact_active = exact_entry_active(ui, id);
+    let mutation_enabled = ui.is_enabled();
 
-    if !exact_active {
+    if mutation_enabled && !exact_active {
         let (right, left, up, down, reset_key, enter_key, host_modified, command_click) =
             ui.input(|input| {
                 (
@@ -574,7 +575,7 @@ pub fn integer_stepper(
         }
     }
 
-    if exact_active {
+    if mutation_enabled && exact_active {
         let entry_rect =
             egui::Rect::from_center_size(body_rect.center(), vec2(body_rect.width().max(56.), 24.));
         let mut typed_text = String::new();

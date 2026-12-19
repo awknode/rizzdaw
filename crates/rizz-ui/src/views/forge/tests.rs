@@ -1247,6 +1247,26 @@ fn voice_harness_with_draft(
         )
 }
 
+fn voice_click_at(h: &mut Harness<'_, (Editor, Draft)>, pos: egui::Pos2) {
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+}
+
 #[test]
 fn voice_section_exposes_conditional_enabled_states_and_integer_keyboard_input() {
     let mut draft = fixture();
@@ -1303,6 +1323,128 @@ fn voice_section_exposes_conditional_enabled_states_and_integer_keyboard_input()
             .count()
             > 0
     );
+}
+
+#[test]
+fn inactive_voice_polyphony_rejects_reference_mutation_inputs() {
+    let mut draft = fixture();
+    draft.set("mode", json!("mono")).unwrap();
+    draft.set("polyphony", json!(5)).unwrap();
+    let opening = draft.patch().clone();
+    let mut h = voice_harness_with_draft(draft, 1280., 900.);
+    h.run_steps(4);
+    let label = "Polyphony · polyphony";
+    let node = h.get_by_label(label);
+    assert!(node.accesskit_node().is_disabled());
+    let rect = node.rect();
+    let body_top = rect.top() + 20.;
+
+    for pos in [
+        pos2(rect.center().x, body_top + 4.),
+        pos2(rect.center().x, rect.bottom() - 4.),
+    ] {
+        voice_click_at(&mut h, pos);
+        assert_eq!(h.state().1.patch(), &opening, "click at {pos:?} mutated");
+    }
+
+    let center = rect.center();
+    voice_click_at(&mut h, center);
+    voice_click_at(&mut h, center);
+    assert_eq!(h.state().1.patch(), &opening, "double-click reset mutated");
+
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(center),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0., 3.),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &opening, "wheel mutated");
+
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    for key in [
+        egui::Key::ArrowRight,
+        egui::Key::ArrowUp,
+        egui::Key::ArrowLeft,
+        egui::Key::ArrowDown,
+        egui::Key::PageUp,
+        egui::Key::PageDown,
+        egui::Key::Delete,
+        egui::Key::Enter,
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(h.state().1.patch(), &opening, "{key:?} mutated");
+    }
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &opening, "command exact entry mutated");
+
+    h.get_by_label(label).increment_accesskit();
+    h.get_by_label(label).decrement_accesskit();
+    h.get_by_label(label).set_value_accesskit(0.75);
+    h.run_steps(3);
+    assert_eq!(
+        h.state().1.patch(),
+        &opening,
+        "accessibility value writes mutated"
+    );
+}
+
+#[test]
+fn inactive_voice_glide_choices_stay_closed_and_positive_modulation_remains_editable() {
+    let mut h = voice_harness_with_draft(fixture(), 1280., 900.);
+    h.run_steps(4);
+    let opening = h.state().1.patch().clone();
+    for (label, menu_item) in [
+        ("Glide trigger · glide.trigger", "Legato only"),
+        ("Glide type · glide.type", "Constant rate"),
+    ] {
+        let node = h.get_by_label(label);
+        assert!(node.accesskit_node().is_disabled());
+        node.click();
+        h.run_steps(3);
+        assert_eq!(h.state().1.patch(), &opening, "{label} click mutated");
+        assert_eq!(
+            h.query_all_by_label(menu_item).count(),
+            0,
+            "{label} opened while inactive"
+        );
+        h.get_by_label(label).click_accesskit();
+        h.run_steps(3);
+        assert_eq!(
+            h.state().1.patch(),
+            &opening,
+            "{label} AccessKit activation mutated"
+        );
+    }
+
+    let base = fixture();
+    let mut positive_patch = base.patch().clone();
+    positive_patch["route"].as_array_mut().unwrap().push(json!({
+        "slot": 2,
+        "source": "constant",
+        "dest": "glide.time",
+        "depth": 0.2
+    }));
+    let positive = Draft::new(base.target(), positive_patch).unwrap();
+    let mut h = voice_harness_with_draft(positive, 1280., 900.);
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("glide.time"), Some(json!(0.)));
+    let trigger = h.get_by_label("Glide trigger · glide.trigger");
+    assert!(!trigger.accesskit_node().is_disabled());
+    trigger.click();
+    h.run_steps(3);
+    h.get_by_label("Legato only").click();
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["glide.trigger"], json!("legato"));
 }
 
 #[test]
