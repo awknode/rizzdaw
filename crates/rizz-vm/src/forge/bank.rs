@@ -220,26 +220,58 @@ fn valid_provenance_token(text: &str) -> bool {
     (1..=64).contains(&text.chars().count()) && !text.contains(['\r', '\n', '\u{2028}', '\u{2029}'])
 }
 
+fn comparison_target() -> Target {
+    Target {
+        track: rizz_core::TrackId::from_u128(0),
+        slot: rizz_core::DeviceId::from_u128(0),
+        revision: 0,
+    }
+}
+
+fn json_sound_values_equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => {
+            left == right || left.as_f64() == right.as_f64()
+        }
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| json_sound_values_equal(left, right))
+        }
+        (Value::Object(left), Value::Object(right)) => {
+            left.len() == right.len()
+                && left.iter().all(|(key, left)| {
+                    right
+                        .get(key)
+                        .is_some_and(|right| json_sound_values_equal(left, right))
+                })
+        }
+        _ => left == right,
+    }
+}
+
 /// Compare the self-contained sound portion of two validated patches using
 /// the canonical descriptor defaults and route representation, while ignoring
-/// top-level preset provenance. This is control-thread library matching only;
-/// it does not compile or evaluate audio.
+/// top-level preset provenance. Numeric JSON spellings that denote the same
+/// finite control value compare equal. This is control-thread library matching
+/// only; it does not compile or evaluate audio.
 pub fn portable_sound_semantically_equal(left: &PortablePatch, right: &PortablePatch) -> bool {
-    let target = Target {
-        track: rizz_core::TrackId::new(),
-        slot: rizz_core::DeviceId::new(),
-        revision: 0,
-    };
+    let target = comparison_target();
     let Ok(left) = Draft::new(target, left.patch.clone()) else {
         return false;
     };
     let Ok(right) = Draft::new(target, right.patch.clone()) else {
         return false;
     };
-    DESCRIPTORS
-        .iter()
-        .all(|descriptor| left.value(descriptor.key) == right.value(descriptor.key))
-        && left.routes() == right.routes()
+    DESCRIPTORS.iter().all(|descriptor| {
+        match (left.value(descriptor.key), right.value(descriptor.key)) {
+            (Some(left), Some(right)) => json_sound_values_equal(&left, &right),
+            (None, None) => true,
+            _ => false,
+        }
+    }) && left.routes() == right.routes()
 }
 
 /// Canonical decoded portable patch plus representation-independent digests.
@@ -401,11 +433,7 @@ fn semantically_equals_factory(patch: &Value, index: usize) -> bool {
     let Ok(factory_patch) = serde_json::from_str::<Value>(&factory.patch_json()) else {
         return false;
     };
-    let target = Target {
-        track: rizz_core::TrackId::new(),
-        slot: rizz_core::DeviceId::new(),
-        revision: 0,
-    };
+    let target = comparison_target();
     let Ok(draft) = Draft::new(target, patch.clone()) else {
         return false;
     };
@@ -681,9 +709,12 @@ fn normalized_name(text: &str) -> String {
 }
 
 impl PortableBankSet {
-    /// Build deterministic cross-bank labels. `favorite_keys` uses canonical
-    /// `identity_key` strings. Unknown favourites are preserved explicitly in
-    /// `missing_favorite_keys` rather than being rebound to a same-named row.
+    /// Build deterministic cross-bank labels for the caller-supplied bank and
+    /// entry order. Hosts that need stable duplicate ordinals must supply a
+    /// stable order; activation/favourite identity keys are stable regardless.
+    /// `favorite_keys` uses canonical `identity_key` strings. Unknown favourites
+    /// are preserved explicitly in `missing_favorite_keys` rather than being
+    /// rebound to a same-named row.
     pub fn new(banks: Vec<PortableBank>, favorite_keys: &[String]) -> Result<Self, String> {
         let mut bank_keys = BTreeSet::new();
         for bank in &banks {
@@ -862,7 +893,13 @@ impl PortableBankSet {
             });
         }
         for (entry_index, entry) in self.entries.iter().enumerate() {
-            if entry.name == name && !matches!(entry.kind, PortableEntryKind::Factory { .. }) {
+            let canonical_factory_row = match entry.kind {
+                PortableEntryKind::Factory { index } => rizz_dsp::forge::presets::ALL
+                    .get(index)
+                    .is_some_and(|factory| factory.name == entry.name),
+                _ => false,
+            };
+            if entry.name == name && !canonical_factory_row {
                 candidates.push(Candidate {
                     target: PortableReferenceTarget::BankEntry {
                         bank_key: entry.bank_key.clone(),
