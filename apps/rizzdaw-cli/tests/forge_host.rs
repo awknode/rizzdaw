@@ -80,12 +80,18 @@ fn conversion_preserves_rack_or_refuses_before_printing() {
     rack.validate().unwrap();
     let active = project(json!(rack));
     let malformed = project(json!({"version":1,"bypass":true}));
-    for doc in [&active, &malformed] {
+    for (doc, expected) in [
+        (
+            &active,
+            "Bypass Rizz Rack before converting to Forge. Use WAV export to include the rack.",
+        ),
+        (&malformed, "Unsupported rack:"),
+    ] {
         let plan = host.plan_conversion(doc, id, &slot, 48000).err().unwrap();
         let publish = host.convert(doc, id, slot.clone(), 48000).err().unwrap();
         assert_eq!(plan.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(plan.to_string(), publish.to_string());
-        assert!(plan.to_string().contains("rack") || plan.to_string().contains("Rack"));
+        assert!(plan.to_string().starts_with(expected), "{plan}");
         assert!(doc.track(id).unwrap().native_instrument().is_none());
     }
     assert_eq!(fs::read(&source).unwrap(), original);
@@ -101,13 +107,71 @@ fn conversion_preserves_rack_or_refuses_before_printing() {
     rack.bypass = true;
     let bypass = project(json!(rack));
     host.plan_conversion(&bypass, id, &slot, 48000).unwrap();
-    let live = host.convert(&bypass, id, slot, 48000).unwrap();
+    let live = host.convert(&bypass, id, slot.clone(), 48000).unwrap();
     let owner = live.track(id).unwrap();
     assert!(owner.native_instrument().is_some());
     let fields: serde_json::Value =
         serde_json::from_str(owner.passthrough().as_json().unwrap()).unwrap();
     assert_eq!(fields[MusicRack::KEY], json!(rack));
     assert_eq!(fields["vendor.keep"], 42);
+    let save = root.join("Rack/Converted.rizz");
+    save_atomic(
+        &save,
+        &live,
+        &Default::default(),
+        &host,
+        &SaveOptions::default(),
+    )
+    .unwrap();
+    let reopened = ProjectForge::new(&save, &NoCodec, &factory);
+    let loaded = open_project(&save, &reopened).unwrap();
+    let track = loaded.document.track(id).unwrap();
+    assert_eq!(track.native_instrument(), Some(&slot));
+    assert!(
+        reopened
+            .verify(&loaded.document, track, &slot)
+            .unwrap()
+            .is_some()
+    );
+    let again = reopened
+        .regenerate(&loaded.document, id, |_, _| Ok(()))
+        .unwrap();
+    let printed = again.track(id).unwrap();
+    let kept: serde_json::Value =
+        serde_json::from_str(printed.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(kept[MusicRack::KEY], json!(rack));
+    assert_eq!(kept["vendor.keep"], 42);
+    let cache = MediaCacheProvider::from(rizz_media::MediaCache::new());
+    let cfg = EngineConfig {
+        sample_rate: 48000,
+        max_block: 512,
+        ..Default::default()
+    };
+    let plan = compile(&again, &cache, &reopened, &NoPlugins, cfg).unwrap();
+    assert_eq!(plan.device_available(slot.id), Some(true));
+    let mut player = OfflineRenderer::new(Arc::new(plan), 512).unwrap();
+    let (mut left, mut right) = (vec![0.; 48000], vec![0.; 48000]);
+    player.render_into(&mut left, &mut right);
+    assert!(left.iter().chain(&right).any(|x| x.abs() > 0.001));
+
+    // New-conversion admission must not be the only protection: existing
+    // tracks bind without that guard. A malformed mapping must not disappear
+    // even when the underlying rack is bypassed.
+    let invalid_binding = |metadata: serde_json::Value| {
+        let changed = (**printed)
+            .clone()
+            .with_passthrough(Passthrough::from_json(metadata.to_string()));
+        reopened.bind(&changed, &slot).err().unwrap().to_string()
+    };
+    let mut bad_map = kept.clone();
+    bad_map["org.rizzdaw.forge-rack"] = json!({"version":1});
+    assert!(invalid_binding(bad_map).contains("mappings"));
+    let mut enabled = kept;
+    enabled[MusicRack::KEY]["bypass"] = json!(false);
+    assert_eq!(
+        invalid_binding(enabled),
+        "Expected an explicit Forge rack mapping"
+    );
     assert_eq!(fs::read(&source).unwrap(), original);
 }
 

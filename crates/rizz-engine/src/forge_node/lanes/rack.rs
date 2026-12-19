@@ -94,7 +94,10 @@ impl RackInputs {
     pub fn read(track: &Track) -> Result<Option<Self>, String> {
         let rack = MusicRack::read(track)?;
         let Some(map) = Mappings::read(track)? else {
-            if rack.is_some() {
+            // A validated, bypassed music rack without Forge mappings is
+            // dormant metadata. Preserve it on the track, but give it no
+            // instrument inputs. Re-enabling it must fail closed again.
+            if rack.is_some_and(|rack| !rack.bypass) {
                 return Err("Expected an explicit Forge rack mapping".into());
             }
             return Ok(None);
