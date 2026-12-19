@@ -63,8 +63,8 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-ALIAS-33 | ACTIVE | L | Open via a real Windows 8.3 parent, edit, Ctrl+S, Cancel and Save As to a new expanded destination. Check dirty retention, reopen and intact original. | Integrator |
-| QA-PRESS-32 | READY | H+Q | Native test host: load Breath, send channel pressure on held chord and after release. Confirm controls reach the intended slot and compare reset/recall with an unpressed control. | Plugin + Linux |
+| QA-PRESS-32 | ACTIVE | H+Q | Native test host: load Breath, send channel pressure on held chord and after release. Confirm controls reach the intended slot and compare reset/recall with an unpressed control. | Plugin + Linux |
+| QA-CURVES-34 | READY | L+I | On Studio successor `f5bc22bad3b0bf5c3655058c7fe3b29ecf5d507a` verify ENV1 and filter drag cancellation, independent tracks, exact entry and Apply/reload. | Integrator |
 | QA-MOVE-26 | READY | N | Drag clips between tracks with overlapping automation, inspect destination FX, undo and reopen; check original lane offsets. | Linux |
 | QA-MIDI-27 | READY | N | MIDI file with running status and mixed velocity-zero note-offs: import, transpose selection, export, compare timestamps and orphan keys. | Linux |
 | QA-SWITCH-20 | READY | U | Alternate instrument tracks during preview preparation with distinct edits. Invalidate one via removal; verify no stale audio or incorrect history using native handlers. | Integrator |
@@ -107,15 +107,16 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-GLIDE-30 | ACTIVE | O+E | Supply a zero-base modulation interchange vector with active and inverted glide routes. Confirm host-bound plain units, preserved trigger and no double normalization. | Both hosts |
-| RE-PRESS-31 | READY | O+G | Distinguish pressure track, velocity and aftertouch import/export capability in Studio and Plugin. Provide one exact MIDI pressure phrase and report unsupported or discarded events. | QA |
-| RE-ALIAS-32 | READY | O+N | Exercise project relocation with two same-name sample files and different hashes. Recover only exact references, preserve both originals. | Integrator |
-| RE-ADSR-33 | READY | O+I | Compare envelope seconds and retrigger labels with the recipe loader for all three envelopes. Preserve non-default shapes on round trip and report unrepresentable values. | Both hosts |
-| RE-SCORE-34 | READY | O+Q | Supply a portable score interchange fixture with staggered chord starts and same-key adjacent notes. Require exact ticks, lane ownership and off ordering through conversion. | QA |
-| RE-KEYS-35 | READY | O+H | Exercise typed display round-trips on unit conversion boundaries and half steps. Compare normalized precision separately from display string stability. | Plugin |
+| RE-KEYS-35 | ACTIVE | Z+O+H | Exercise typed display round-trips on unit conversion boundaries and half steps. Compare normalized precision separately from display string stability. | Plugin |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
 | RE-STEMS-36 | READY | O+N | Verify relocated stereo stem project with whole-song aligned clips and terminal silence. Check hashes and detect switched channel, sample rate or start. | Linux |
 | RE-TAIL-37 | READY | O+Q | Compute independent natural note-off and tail bounds across tempos from Low Tide recipes and schedules, distinguish envelope, voice retirement and actual PCM. | QA |
+| RE-SCENE-39 | READY | O+N | Round-trip a muted and soloed stem group through undo and Save As; compare content identity separately from transport and mixer state. | Integrator |
+| RE-TICKS-40 | READY | O+N | Build odd-rate clip end and silent preroll exchange vectors. Verify start, duration and half-open end across 44.1/48 kHz, inspect one-frame losses. | Linux |
+| RE-MACRO-41 | READY | O+E | Portable recipe vectors for eight macro values, via depth and disabled routes, compare defaults with explicit zeros and fail malformed slots. | Interface |
+| RE-SESSION-42 | READY | O+H | Decode disposable saved preset and session envelopes through supported loader, compare scalar, program and performance restoration scopes. Report differences with a reproducible fixture. | Plugin |
+| RE-RELATIVE-43 | READY | O+N | Test a relocated project when absolute fallback still exists but disagrees with relative media. Verify hash selection and reject missing/corrupt media without changing originals. | QA |
+| RE-NOTES-44 | READY | O+Q | Convert Low Tide to standard MIDI and round-trip running status and note-off order with equivalent absolute ticks and velocities. Identify unsupported lanes. | Linux |
 | RE-WAV-38 | FALLBACK | O | Disposable PCM24/float WAV duration and channel-order controls, reject short data, frame alignment errors and nonfinite audio. | Linux |
 
 ### Linux Coordinator · #2
@@ -129,10 +130,15 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | LX-PICKUP-60 | READY | Q | Shift the first lead pickup around the bass attack. Compare transient masking under matched levels with the two original solo stems. | Studio |
 | LX-ENV-61 | READY | Q | Test release-curve shaping at equal duration against overlapping chord attacks. Quantify decay midpoint and next attack separation. | Interface |
 | LX-HOLD-62 | READY | Q+H | Reproduce sparse point carry under pedal release in a new channel with note ID reuse and explicit pressure reset controls. | Plugin |
+| LX-SHADE-64 | READY | Q | Isolate oscillator frame versus cutoff motion at Prism's stronger accent. Measure melodic sidebands and upper-register headroom. | Interface |
+| LX-PULSE-65 | READY | Q | Compare bass pickup against sustained chord under two rhythmic subdivisions. Preserve dry controls and check mono transients. | Both hosts |
+| LX-PRIORITY-66 | READY | Q+H | Test voice retirement and key priority during simultaneous chord releases and new attacks with a bounded host event queue. | Plugin |
 | LX-GRID-13 | BLOCKED | W+A | Local control and candidate match but historical Plugin identity disagrees in both, awaiting passing-platform samples from PL-GRID-25. | Plugin |
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [QA-ALIAS-33](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7868392605) accepted safe Save As, cancel and unchanged originals on actual 8.3 paths. [RE-GLIDE-30 restart](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7868314498) followed by 30–34 complete through `0497be1d`; LX-CODEC-58 delivered 20 comparisons and 32 decoded previews privately.
 
 - [WI-FILTER-14](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7868298100) delivered, 236/236 reported. RE-ATOMIC-28 and [RE-PORTNAME-29](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7868264090) complete. [RE-GLIDE-30 dispatch](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7868306236) restores missed rows 30–35. LX-CODEC-58 verified six private previews.
 
