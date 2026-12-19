@@ -123,6 +123,36 @@ pub(crate) struct EditorView {
     state: Mutex<EditorViewState>,
 }
 
+pub(crate) fn scalar_control_bounds(
+    index: usize,
+    visible_count: usize,
+    logical_width: f32,
+    logical_height: f32,
+) -> LogicalRect {
+    const COLUMNS: usize = 4;
+    const GAP_X: f32 = 8.;
+    const GAP_Y: f32 = 12.;
+    let preferred = OSC1_POSITION_PREFERRED_SIZE;
+    let row = index / COLUMNS;
+    let column = index % COLUMNS;
+    let row_start = row * COLUMNS;
+    if visible_count == 1 {
+        return LogicalRect::new(
+            ((logical_width - preferred.width) * 0.5).max(0.),
+            ((logical_height - preferred.height) * 0.5).max(0.),
+            preferred.width,
+            preferred.height,
+        );
+    }
+    let row_count = (visible_count - row_start).min(COLUMNS);
+    let row_width = row_count as f32 * preferred.width + (row_count - 1) as f32 * GAP_X;
+    let grid_height = 2. * preferred.height + GAP_Y;
+    let x = ((logical_width - row_width) * 0.5).max(0.) + column as f32 * (preferred.width + GAP_X);
+    let y =
+        ((logical_height - grid_height) * 0.5).max(0.) + row as f32 * (preferred.height + GAP_Y);
+    LogicalRect::new(x, y, preferred.width, preferred.height)
+}
+
 impl EditorView {
     pub(crate) fn new(scalar: Arc<Mutex<HeadlessScalarAdapter>>) -> Self {
         Self {
@@ -435,13 +465,7 @@ impl EditorView {
         let (snapshot, _) = self.scalar.lock().unwrap().osc1_position_snapshot()?;
         let logical_width = width as f32 / scale;
         let logical_height = height as f32 / scale;
-        let preferred = OSC1_POSITION_PREFERRED_SIZE;
-        let bounds = LogicalRect::new(
-            ((logical_width - preferred.width) * 0.5).max(0.),
-            ((logical_height - preferred.height) * 0.5).max(0.),
-            preferred.width,
-            preferred.height,
-        );
+        let bounds = scalar_control_bounds(0, 1, logical_width, logical_height);
         let view = osc1_position_view(bounds, &snapshot, focused, gesture).ok()?;
         let mut commands = vec![PaintCommand::FillRect {
             x: 0,

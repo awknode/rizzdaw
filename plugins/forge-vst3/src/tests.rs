@@ -705,6 +705,45 @@ fn editor_registers_native_input_and_timer_with_host_run_loop() {
 }
 
 #[test]
+fn editor_scalar_grid_arranges_seven_controls_deterministically() {
+    let compact: Vec<_> = (0..7)
+        .map(|index| crate::editor::scalar_control_bounds(index, 7, 288., 224.))
+        .collect();
+    assert_eq!(compact[0].x, 12.);
+    assert_eq!(compact[0].y, 12.);
+    assert_eq!(compact[3].right(), 276.);
+    assert_eq!(compact[4].x, 46.);
+    assert_eq!(compact[4].y, 118.);
+    assert_eq!(compact[6].right(), 242.);
+    for rect in &compact {
+        assert_eq!(rect.width, 60.);
+        assert_eq!(rect.height, 94.);
+    }
+    for (left_index, left) in compact.iter().enumerate() {
+        for right in compact.iter().skip(left_index + 1) {
+            let separated = left.right() <= right.x
+                || right.right() <= left.x
+                || left.bottom() <= right.y
+                || right.bottom() <= left.y;
+            assert!(
+                separated,
+                "control bounds must not overlap: {left:?} {right:?}"
+            );
+        }
+    }
+
+    let expanded: Vec<_> = (0..7)
+        .map(|index| crate::editor::scalar_control_bounds(index, 7, 576., 448.))
+        .collect();
+    for (compact_rect, expanded_rect) in compact.iter().zip(&expanded) {
+        assert_eq!(compact_rect.width, expanded_rect.width);
+        assert_eq!(compact_rect.height, expanded_rect.height);
+        assert!(expanded_rect.x > compact_rect.x);
+        assert!(expanded_rect.y > compact_rect.y);
+    }
+}
+
+#[test]
 fn editor_content_scale_uses_shared_logical_geometry_before_frame() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
