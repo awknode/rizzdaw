@@ -291,16 +291,17 @@ impl PointerDrag {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct BrowserRowHit {
     match_index: usize,
+    name: String,
     bounds: LogicalRect,
 }
 
 enum BrowserPress {
     None,
     Swallow,
-    Row(usize, PresetBrowser),
+    Row(usize, String, PresetBrowser),
 }
 
 struct EditorViewState {
@@ -377,9 +378,11 @@ struct EditorViewState {
     browser: PresetBrowser,
     browser_open: bool,
     browser_scroll: f32,
+    browser_cursor_scroll_pending: bool,
     browser_search_focused: bool,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
+    browser_clear_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
     browser_panel_bounds: LogicalRect,
     browser_content_height: f32,
@@ -453,9 +456,12 @@ struct PaintedVisualScene {
     structural_sequence: u64,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
+    browser_clear_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
     browser_panel_bounds: LogicalRect,
     browser_content_height: f32,
+    browser_scroll: f32,
+    browser_cursor_scroll_pending: bool,
     browser_row_hits: Vec<BrowserRowHit>,
     revisions: [u64; SCALAR_SURFACE_COUNT],
     values: [f64; SCALAR_SURFACE_COUNT],
@@ -1067,9 +1073,11 @@ impl EditorView {
                 browser: PresetBrowser::new(),
                 browser_open: false,
                 browser_scroll: 0.,
+                browser_cursor_scroll_pending: false,
                 browser_search_focused: false,
                 browser_button_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_search_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_clear_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_list_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_content_height: 0.,
@@ -1210,6 +1218,27 @@ impl EditorView {
         } else {
             performed
         }
+    }
+
+    fn step_playable_focus(&self, reverse: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Play {
+            return false;
+        }
+        let current = state.focused_control;
+        let next = if current < ROTARY_HOST_BACKED_KEYS.len() {
+            if reverse {
+                current.checked_sub(1).unwrap_or(ROTARY_HOST_BACKED_KEYS.len() - 1)
+            } else {
+                (current + 1) % ROTARY_HOST_BACKED_KEYS.len()
+            }
+        } else if reverse {
+            ROTARY_HOST_BACKED_KEYS.len() - 1
+        } else {
+            0
+        };
+        state.focused_control = next;
+        true
     }
 
     fn step_oscillator_focus(&self, reverse: bool) -> bool {
@@ -3339,12 +3368,19 @@ impl EditorView {
         let (session_draft, local_changes) = session?;
         let filter_views = filter_views?;
         let oscillator_views = oscillator_views?;
-        let (browser, browser_open, browser_scroll, browser_search_focused) = {
+        let (
+            browser,
+            browser_open,
+            browser_scroll,
+            browser_cursor_scroll_pending,
+            browser_search_focused,
+        ) = {
             let state = self.state.lock().unwrap();
             (
                 state.browser.clone(),
                 state.browser_open,
                 state.browser_scroll,
+                state.browser_cursor_scroll_pending,
                 state.browser_search_focused,
             )
         };
@@ -3640,9 +3676,12 @@ impl EditorView {
         );
 
         let mut browser_search_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut browser_clear_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_list_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_content_height = 0.;
+        let mut scene_browser_scroll = browser_scroll;
+        let mut scene_browser_cursor_scroll_pending = browser_cursor_scroll_pending;
         let mut browser_row_hits = Vec::new();
         let mut browser_commands = Vec::new();
         if browser_open
@@ -3654,7 +3693,25 @@ impl EditorView {
             Self::push_rect_outline(&mut browser_commands, panel, 0x0039_434e, scale);
             let view = factory_browser_view(&browser, factory_library(), &session_draft, frame);
             browser_search_bounds = logical_offset_rect(frame.search_bounds, origin);
+            browser_clear_bounds = logical_offset_rect(frame.clear_bounds, origin);
             browser_list_bounds = logical_offset_rect(frame.list_bounds, origin);
+            browser_content_height = view.list_content_height;
+            let maximum_scroll = (view.list_content_height - browser_list_bounds.height).max(0.);
+            scene_browser_scroll = scene_browser_scroll.clamp(0., maximum_scroll);
+            if browser_cursor_scroll_pending {
+                if let Some(row) = view.rows.iter().find(|row| row.cursor) {
+                    let row_top = row.bounds.y;
+                    let row_bottom = row.bounds.bottom();
+                    let visible_bottom = scene_browser_scroll + browser_list_bounds.height;
+                    if row_top < scene_browser_scroll {
+                        scene_browser_scroll = row_top;
+                    } else if row_bottom > visible_bottom {
+                        scene_browser_scroll = row_bottom - browser_list_bounds.height;
+                    }
+                    scene_browser_scroll = scene_browser_scroll.clamp(0., maximum_scroll);
+                }
+                scene_browser_cursor_scroll_pending = false;
+            }
             push_logical_fill_rect(
                 &mut browser_commands,
                 browser_search_bounds,
@@ -3678,7 +3735,7 @@ impl EditorView {
             };
             push_left_text(
                 &mut browser_commands,
-                &clipped_text(query_text, frame.width - 18., 10.),
+                &clipped_text(query_text, frame.search_bounds.width - 18., 10.),
                 LogicalPoint::new(browser_search_bounds.x + 8., browser_search_bounds.y + 7.),
                 10.,
                 if view.query.is_empty() {
@@ -3708,13 +3765,36 @@ impl EditorView {
                     color: 0x0075_c7aa,
                 });
             }
-            browser_content_height = view.list_content_height;
+            push_logical_fill_rect(
+                &mut browser_commands,
+                browser_clear_bounds,
+                if view.clear.enabled {
+                    0x0027_313a
+                } else {
+                    0x0017_2027
+                },
+                scale,
+            );
+            Self::push_rect_outline(&mut browser_commands, browser_clear_bounds, 0x0039_434e, scale);
+            Self::push_centered_text(
+                &mut browser_commands,
+                &view.clear.label,
+                browser_clear_bounds.center(),
+                8.5,
+                if view.clear.enabled {
+                    0x00e5_f0ea
+                } else {
+                    0x0072_7f89
+                },
+                scale,
+            );
             push_logical_fill_rect(
                 &mut browser_commands,
                 browser_list_bounds,
                 0x0012_171d,
                 scale,
             );
+            push_logical_clip(&mut browser_commands, browser_list_bounds, scale);
             for item in &view.items {
                 let (item_bounds, group, row) = match item {
                     FactoryBrowserItem::Group(group) => (group.bounds, Some(group), None),
@@ -3727,12 +3807,12 @@ impl EditorView {
                 let translated = logical_offset_rect(item_bounds, content_origin);
                 let translated = LogicalRect::new(
                     translated.x,
-                    translated.y - browser_scroll,
+                    translated.y - scene_browser_scroll,
                     translated.width,
                     translated.height,
                 );
-                if translated.y < browser_list_bounds.y
-                    || translated.bottom() > browser_list_bounds.bottom()
+                if translated.bottom() < browser_list_bounds.y
+                    || translated.y > browser_list_bounds.bottom()
                 {
                     continue;
                 }
@@ -3778,12 +3858,33 @@ impl EditorView {
                         },
                         scale,
                     );
-                    browser_row_hits.push(BrowserRowHit {
-                        match_index: row.match_index,
-                        bounds: translated,
-                    });
+                    let hit_top = translated.y.max(browser_list_bounds.y);
+                    let hit_bottom = translated.bottom().min(browser_list_bounds.bottom());
+                    if hit_bottom > hit_top {
+                        browser_row_hits.push(BrowserRowHit {
+                            match_index: row.match_index,
+                            name: row.name.clone(),
+                            bounds: LogicalRect::new(
+                                translated.x,
+                                hit_top,
+                                translated.width,
+                                hit_bottom - hit_top,
+                            ),
+                        });
+                    }
                 }
             }
+            if view.rows.is_empty() {
+                Self::push_centered_text(
+                    &mut browser_commands,
+                    &clipped_text(&view.empty_text, browser_list_bounds.width - 16., 9.5),
+                    browser_list_bounds.center(),
+                    9.5,
+                    0x0072_7f89,
+                    scale,
+                );
+            }
+            browser_commands.push(PaintCommand::PopClip);
             let status_bounds = logical_offset_rect(frame.status_bounds, origin);
             push_logical_fill_rect(&mut browser_commands, status_bounds, 0x0017_2027, scale);
             push_left_text(
@@ -4052,9 +4153,12 @@ impl EditorView {
             structural_sequence,
             browser_button_bounds,
             browser_search_bounds,
+            browser_clear_bounds,
             browser_list_bounds,
             browser_panel_bounds,
             browser_content_height,
+            browser_scroll: scene_browser_scroll,
+            browser_cursor_scroll_pending: scene_browser_cursor_scroll_pending,
             browser_row_hits,
             revisions,
             values,
@@ -4142,9 +4246,12 @@ impl EditorView {
         state.matrix_focus_sequence = scene.matrix_focus_sequence;
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
+        state.browser_clear_bounds = scene.browser_clear_bounds;
         state.browser_list_bounds = scene.browser_list_bounds;
         state.browser_panel_bounds = scene.browser_panel_bounds;
         state.browser_content_height = scene.browser_content_height;
+        state.browser_scroll = scene.browser_scroll;
+        state.browser_cursor_scroll_pending = scene.browser_cursor_scroll_pending;
         state.browser_row_hits = scene.browser_row_hits;
         // Cache only host revisions/values represented by the commands just
         // emitted. A host write overlapping snapshot or paint leaves the scene
@@ -4344,10 +4451,12 @@ impl EditorView {
         const XK_ALT_R: u32 = 0xffea;
         const XK_SUPER_L: u32 = 0xffeb;
         const XK_SUPER_R: u32 = 0xffec;
+        const XK_HOME: u32 = 0xff50;
         const XK_LEFT: u32 = 0xff51;
         const XK_UP: u32 = 0xff52;
         const XK_RIGHT: u32 = 0xff53;
         const XK_DOWN: u32 = 0xff54;
+        const XK_END: u32 = 0xff57;
         const XK_KP_ENTER: u32 = 0xff8d;
         if matches!(
             keysym,
@@ -4378,10 +4487,12 @@ impl EditorView {
             XK_KP_ENTER => VirtualKeyCodes_::KEY_ENTER as int16,
             XK_ESCAPE => VirtualKeyCodes_::KEY_ESCAPE as int16,
             XK_DELETE => VirtualKeyCodes_::KEY_DELETE as int16,
+            XK_HOME => VirtualKeyCodes_::KEY_HOME as int16,
             XK_LEFT => VirtualKeyCodes_::KEY_LEFT as int16,
             XK_UP => VirtualKeyCodes_::KEY_UP as int16,
             XK_RIGHT => VirtualKeyCodes_::KEY_RIGHT as int16,
             XK_DOWN => VirtualKeyCodes_::KEY_DOWN as int16,
+            XK_END => VirtualKeyCodes_::KEY_END as int16,
             _ => 0,
         };
         let handled = self.browser_key_input(
@@ -4393,11 +4504,17 @@ impl EditorView {
         handled
     }
 
-    fn choose_browser_match(&self, match_index: usize, mut browser: PresetBrowser) -> bool {
+    fn choose_browser_match(
+        &self,
+        match_index: usize,
+        expected_name: &str,
+        mut browser: PresetBrowser,
+    ) -> bool {
         let selected = self.scalar.lock().unwrap().choose_factory_match(
             &mut browser,
             factory_library(),
             match_index,
+            expected_name,
         );
         {
             let mut state = self.state.lock().unwrap();
@@ -4405,6 +4522,7 @@ impl EditorView {
             if selected {
                 state.browser_open = false;
                 state.browser_scroll = 0.;
+                state.browser_cursor_scroll_pending = false;
                 state.browser_search_focused = false;
             }
         }
@@ -4430,15 +4548,24 @@ impl EditorView {
             }
             return false;
         }
+        let selected_name = self
+            .scalar
+            .lock()
+            .unwrap()
+            .factory_session_status()
+            .map(|(name, _, _)| name)
+            .unwrap_or_default();
         let (swallowed, choice) = {
             let mut state = self.state.lock().unwrap();
             if !state.browser_open || !state.browser_search_focused {
                 return false;
             }
             if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
-                state.browser_open = false;
+                let restored = state
+                    .browser
+                    .clear_query_to_selection(factory_library(), &selected_name);
                 state.browser_scroll = 0.;
-                state.browser_search_focused = false;
+                state.browser_cursor_scroll_pending = restored.is_some();
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_BACK as int16 {
                 let mut query = state.browser.query().to_owned();
@@ -4447,11 +4574,16 @@ impl EditorView {
                 state.browser_scroll = 0.;
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
-                state.browser.clear();
+                let restored = state
+                    .browser
+                    .clear_query_to_selection(factory_library(), &selected_name);
                 state.browser_scroll = 0.;
+                state.browser_cursor_scroll_pending = restored.is_some();
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_LEFT as int16
                 || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
+                || key_code == VirtualKeyCodes_::KEY_HOME as int16
+                || key_code == VirtualKeyCodes_::KEY_END as int16
             {
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_UP as int16
@@ -4463,16 +4595,22 @@ impl EditorView {
                     1
                 };
                 let matches = state.browser.matching_indices(factory_library()).len();
-                state.browser.move_cursor(matches, delta);
+                if state.browser.move_cursor(matches, delta).is_some() {
+                    state.browser_cursor_scroll_pending = true;
+                }
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_ENTER as int16
                 || key_code == VirtualKeyCodes_::KEY_RETURN as int16
             {
-                let matches = state.browser.matching_indices(factory_library()).len();
+                let matches = state.browser.matching_indices(factory_library());
                 let choice = state
                     .browser
-                    .submission_index(matches)
-                    .map(|index| (index, state.browser.clone()));
+                    .submission_index(matches.len())
+                    .and_then(|index| {
+                        factory_library().get(matches[index]).map(|preset| {
+                            (index, preset.name.clone(), state.browser.clone())
+                        })
+                    });
                 (choice.is_some(), choice)
             } else if let Some(character) = char::from_u32(u32::from(key))
                 && !character.is_control()
@@ -4488,8 +4626,8 @@ impl EditorView {
                 (false, None)
             }
         };
-        if let Some((match_index, browser)) = choice {
-            self.choose_browser_match(match_index, browser);
+        if let Some((match_index, expected_name, browser)) = choice {
+            self.choose_browser_match(match_index, &expected_name, browser);
             return true;
         }
         if swallowed {
@@ -4602,6 +4740,7 @@ impl EditorView {
                     true
                 } else {
                     state.browser_scroll = next;
+                    state.browser_cursor_scroll_pending = false;
                     true
                 }
             }
@@ -4787,11 +4926,19 @@ impl EditorView {
     }
 
     fn browser_pointer_press(&self, point: LogicalPoint) -> bool {
+        let selected_name = self
+            .scalar
+            .lock()
+            .unwrap()
+            .factory_session_status()
+            .map(|(name, _, _)| name)
+            .unwrap_or_default();
         let action = {
             let mut state = self.state.lock().unwrap();
             if state.browser_button_bounds.contains(point) {
                 state.browser_open = !state.browser_open;
                 state.browser_scroll = 0.;
+                state.browser_cursor_scroll_pending = state.browser_open;
                 state.browser_search_focused = false;
                 BrowserPress::Swallow
             } else if !state.browser_open {
@@ -4799,19 +4946,30 @@ impl EditorView {
             } else if state.browser_search_bounds.contains(point) {
                 state.browser_search_focused = true;
                 BrowserPress::Swallow
+            } else if state.browser_clear_bounds.contains(point) {
+                if !state.browser.query().is_empty() {
+                    let restored = state
+                        .browser
+                        .clear_query_to_selection(factory_library(), &selected_name);
+                    state.browser_scroll = 0.;
+                    state.browser_cursor_scroll_pending = restored.is_some();
+                    state.browser_search_focused = true;
+                }
+                BrowserPress::Swallow
             } else if let Some(row) = state
                 .browser_row_hits
                 .iter()
                 .find(|row| row.bounds.contains(point))
-                .copied()
+                .cloned()
             {
                 state.browser_search_focused = false;
-                BrowserPress::Row(row.match_index, state.browser.clone())
+                BrowserPress::Row(row.match_index, row.name, state.browser.clone())
             } else {
                 state.browser_search_focused = false;
                 if !state.browser_panel_bounds.contains(point) {
                     state.browser_open = false;
                     state.browser_scroll = 0.;
+                    state.browser_cursor_scroll_pending = false;
                 }
                 BrowserPress::Swallow
             }
@@ -4823,8 +4981,8 @@ impl EditorView {
                 self.sync_browser_keyboard_focus();
                 true
             }
-            BrowserPress::Row(match_index, browser) => {
-                self.choose_browser_match(match_index, browser);
+            BrowserPress::Row(match_index, expected_name, browser) => {
+                self.choose_browser_match(match_index, &expected_name, browser);
                 true
             }
         }
@@ -5508,6 +5666,17 @@ impl EditorView {
         self.state.lock().unwrap().browser_search_focused
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_browser_clear_center(&self) -> LogicalPoint {
+        self.state.lock().unwrap().browser_clear_bounds.center()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_browser_cursor_and_scroll(&self) -> (Option<usize>, f32) {
+        let state = self.state.lock().unwrap();
+        (state.browser.cursor(), state.browser_scroll)
+    }
+
     #[cfg(all(test, windows))]
     pub(crate) fn test_native_child_handle(&self) -> Option<usize> {
         self.state
@@ -5729,13 +5898,26 @@ impl EditorView {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_choose_factory_match(&self, query: &str, match_index: usize) -> bool {
+    pub(crate) fn test_choose_factory_match(
+        &self,
+        query: &str,
+        match_index: usize,
+        expected_name: Option<&str>,
+    ) -> bool {
         let mut browser = PresetBrowser::new();
         browser.set_query(query);
+        let matches = browser.matching_indices(factory_library());
+        let expected_name = expected_name.map(str::to_owned).unwrap_or_else(|| {
+            matches
+                .get(match_index)
+                .map(|index| factory_library()[*index].name.clone())
+                .unwrap_or_default()
+        });
         self.scalar.lock().unwrap().choose_factory_match(
             &mut browser,
             factory_library(),
             match_index,
+            &expected_name,
         )
     }
 
@@ -5980,7 +6162,9 @@ impl IPlugViewTrait for EditorView {
                 | KeyModifier_::kCommandKey as int16
                 | KeyModifier_::kAlternateKey as int16;
             if modifiers & host_reserved == 0
-                && (self.step_oscillator_focus(
+                && (self.step_playable_focus(
+                    modifiers & KeyModifier_::kShiftKey as int16 != 0,
+                ) || self.step_oscillator_focus(
                     modifiers & KeyModifier_::kShiftKey as int16 != 0,
                 ) || self.step_lfo_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_output_peak_focus())
@@ -6033,7 +6217,9 @@ impl IPlugViewTrait for EditorView {
                 return kResultOk;
             }
         }
-        if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
+        if key_code == VirtualKeyCodes_::KEY_DELETE as int16
+            || key_code == VirtualKeyCodes_::KEY_HOME as int16
+        {
             if modifiers != 0 {
                 return kResultFalse;
             }

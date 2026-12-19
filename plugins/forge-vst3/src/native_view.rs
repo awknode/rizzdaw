@@ -113,8 +113,8 @@ mod windows {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
         VK_BACK,
-        VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN,
-        VK_MENU, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_UP,
+        VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LMENU,
+        VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_UP,
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -482,10 +482,12 @@ mod windows {
             VK_RETURN => Some(0xff0d),
             VK_ESCAPE => Some(0xff1b),
             VK_DELETE => Some(0xffff),
+            VK_HOME => Some(0xff50),
             VK_LEFT => Some(0xff51),
             VK_UP => Some(0xff52),
             VK_RIGHT => Some(0xff53),
             VK_DOWN => Some(0xff54),
+            VK_END => Some(0xff57),
             VK_CONTROL | VK_LCONTROL => Some(0xffe3),
             VK_RCONTROL => Some(0xffe4),
             VK_MENU | VK_LMENU => Some(0xffe9),

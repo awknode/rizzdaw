@@ -1284,6 +1284,76 @@ fn overlapping_native_views_negotiate_nonunit_scale_independently() {
 }
 
 #[test]
+fn rotary_invalid_exact_entry_is_nonmutating_and_retryable_in_the_same_gesture() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let opening = plugin.value(index);
+
+        assert_eq!(view.begin_scalar("osc1.pos"), kResultOk);
+        assert_eq!(view.type_scalar("not a number"), kResultFalse);
+        assert_eq!(
+            plugin.value(index),
+            opening,
+            "invalid exact input must not mutate the host-backed value"
+        );
+        assert_eq!(
+            view.type_scalar("0.625"),
+            kResultOk,
+            "the rejected transaction must remain retryable"
+        );
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert!((plugin.value(index) - 0.625).abs() < 1e-12);
+
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn rotary_home_reset_matches_delete_and_modifier_chords_remain_host_owned() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.25), kResultOk);
+        let default = DESCRIPTORS[index]
+            .normalize(f64::from(DESCRIPTORS[index].default))
+            .unwrap();
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+            kResultOk
+        );
+        assert_eq!(plugin.value(index), default);
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_HOME as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultFalse
+        );
+        assert_eq!(plugin.value(index), default);
+
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_shared_plain_and_type_inputs_use_canonical_log_conversion() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
@@ -1360,6 +1430,53 @@ fn editor_wheel_uses_canonical_fractional_step_input() {
 }
 
 #[test]
+fn playable_rotary_tab_traversal_matches_canonical_cyclic_order() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        assert_eq!(
+            view.test_focused_control(),
+            2,
+            "initial playable focus must remain osc1.pos"
+        );
+        for expected in [3, 4, 5, 6, 0, 1, 2] {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+            assert_eq!(view.test_focused_control(), expected);
+        }
+        for expected in [1, 0, 6, 5, 4, 3, 2] {
+            assert_eq!(
+                view_ptr.onKeyDown(
+                    0,
+                    VirtualKeyCodes_::KEY_TAB as int16,
+                    KeyModifier_::kShiftKey as int16,
+                ),
+                kResultOk
+            );
+            assert_eq!(view.test_focused_control(), expected);
+        }
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kControlKey as int16,
+            ),
+            kResultFalse
+        );
+        assert_eq!(view.test_focused_control(), 2);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultFalse,
+            "Escape with no active rotary edit must remain available to leave the surface"
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_arrows_use_canonical_keyboard_step_input() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
@@ -1427,12 +1544,22 @@ fn editor_arrows_use_canonical_keyboard_step_input() {
         );
         assert_eq!(
             view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
-            kResultFalse
+            kResultOk
         );
+        assert_eq!(view.test_focused_control(), 3);
         assert_eq!(
             view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
             kResultFalse
         );
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), 2);
         assert_eq!(
             view_ptr.onKeyDown(
                 0,
@@ -2010,10 +2137,9 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
                 state: 0,
             });
         }
-        let (_, _, scrolled_row) = view.test_browser_geometry();
-        assert_ne!(
-            scrolled_row.expect("scrolled factory row").0,
-            first_match,
+        let (_, browser_scroll) = view.test_browser_cursor_and_scroll();
+        assert!(
+            browser_scroll > 0.,
             "mouse-wheel scrolling must move through the 128-program list"
         );
         assert!(
@@ -2127,7 +2253,7 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
 }
 
 #[test]
-fn editor_native_browser_search_editing_escape_and_reserved_chord_release() {
+fn editor_native_browser_search_editing_clear_escape_and_reserved_chord_release() {
     unsafe {
         let _native_window_serial = native_window_test_guard();
         let plugin = ComWrapper::new(Plugin::new());
@@ -2193,13 +2319,27 @@ fn editor_native_browser_search_editing_escape_and_reserved_chord_release() {
         let (_, search, _) = view.test_browser_geometry();
         press_point(search);
         assert!(view.test_browser_search_focused());
-        key(0xff1b, 0, 0);
-        let (open, _, _, _) = view.test_browser_state();
-        assert!(
-            !open,
-            "Escape must close the browser and release key capture"
+        let osc_before_home = plugin.value(param_index(ID_OSC1_POS).unwrap());
+        key(0xff50, 0, 0);
+        assert_eq!(
+            plugin.value(param_index(ID_OSC1_POS).unwrap()),
+            osc_before_home,
+            "browser-scoped Home must not reset the underlying rotary"
         );
-        assert!(!view.test_browser_search_focused());
+        key(0xff1b, 0, 0);
+        let (open, query, _, _) = view.test_browser_state();
+        assert!(
+            open,
+            "Escape must keep the browser open while clearing scoped navigation"
+        );
+        assert_eq!(query, "");
+        assert!(view.test_browser_search_focused());
+        let (cursor, _) = view.test_browser_cursor_and_scroll();
+        assert_eq!(
+            cursor,
+            Some(0),
+            "Escape must restore the keyboard cursor to the selected factory identity"
+        );
         assert!(
             recorder.0.borrow().is_empty(),
             "browser search keys must not create parameter gestures or automation"
@@ -2252,11 +2392,14 @@ fn windows_child_key_messages_drive_browser_search_and_release_focus() {
         let (_, query, _, _) = view.test_browser_state();
         assert_eq!(query, "rain", "native Backspace must edit browser search");
         SendMessageW(child as _, WM_KEYDOWN, VK_ESCAPE as usize, 0);
-        let (open, _, _, _) = view.test_browser_state();
-        assert!(!open, "native Escape must close the browser");
-        assert!(!view.test_browser_search_focused());
+        let (open, query, _, _) = view.test_browser_state();
+        assert!(open, "native Escape must keep the browser open while clearing search");
+        assert_eq!(query, "");
+        assert!(view.test_browser_search_focused());
 
         let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        assert!(!view.test_browser_state().0);
         press_point(button);
         let (_, search, _) = view.test_browser_geometry();
         press_point(search);
@@ -2362,6 +2505,133 @@ fn editor_compact_browser_overlay_intercepts_covered_rotary_input() {
 }
 
 #[test]
+fn factory_browser_zero_match_keeps_clear_and_status_then_clear_restores_selection() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let press_point = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let key = |keysym: u32, text: u8| {
+            view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+                keysym,
+                text,
+                state: 0,
+            });
+        };
+
+        let patch_before = plugin.control.lock().unwrap().patch_json.clone();
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        for character in "zzzz-none".chars() {
+            key(character as u32, character as u8);
+        }
+
+        let (open, query, matches, rows) = view.test_browser_state();
+        assert!(open);
+        assert_eq!(query, "zzzz-none");
+        assert_eq!(matches, 0);
+        assert_eq!(rows, 0);
+        assert!(view.test_paint_has_text("No presets match"));
+        assert!(view.test_paint_has_text("Clear"));
+        assert!(view.test_paint_has_text("0 /"));
+
+        press_point(view.test_browser_clear_center());
+        let (open, query, matches, _) = view.test_browser_state();
+        assert!(open);
+        assert_eq!(query, "");
+        assert!(matches > 0);
+        assert!(view.test_browser_search_focused());
+        let (cursor, _) = view.test_browser_cursor_and_scroll();
+        assert_eq!(
+            cursor,
+            Some(0),
+            "Clear must restore the cursor to the selected factory preset without mutating it"
+        );
+        assert_eq!(plugin.control.lock().unwrap().patch_json, patch_before);
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn factory_browser_cursor_scrolls_into_view_once_without_manual_snap_back() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let press_point = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        for _ in 0..12 {
+            view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+                keysym: 0xff54,
+                text: 0,
+                state: 0,
+            });
+        }
+        let (cursor, scrolled) = view.test_browser_cursor_and_scroll();
+        assert_eq!(cursor, Some(11));
+        assert!(
+            scrolled > 0.,
+            "moving the keyboard cursor below the viewport must scroll it into view once"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: search.x.round() as i32,
+            y: search.y.round() as i32,
+            button: 4,
+            state: 0,
+        });
+        let (_, manual_scroll) = view.test_browser_cursor_and_scroll();
+        assert!(
+            manual_scroll < scrolled,
+            "manual mouse-wheel scrolling must be able to move away from the cursor row"
+        );
+        view.handle_native_event(native_view::NativeInputEvent::Expose);
+        let (_, after_repaint) = view.test_browser_cursor_and_scroll();
+        assert_eq!(
+            after_repaint, manual_scroll,
+            "a repaint without cursor movement must not recenter or snap back"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn factory_browser_stale_row_indices_fail_before_patch_mutation() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
@@ -2370,11 +2640,21 @@ fn factory_browser_stale_row_indices_fail_before_patch_mutation() {
         let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
         assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
         let view = recording_editor(&plugin);
-        assert!(view.test_choose_factory_match("rain chain", 0));
+        assert!(view.test_choose_factory_match("rain chain", 0, None));
         let before = plugin.control.lock().unwrap().patch_json.clone();
-        assert!(!view.test_choose_factory_match("rain chain", 1));
+        assert!(!view.test_choose_factory_match("rain chain", 1, None));
         assert_eq!(plugin.control.lock().unwrap().patch_json, before);
-        assert!(!view.test_choose_factory_match("no such factory preset", 0));
+        assert!(!view.test_choose_factory_match(
+            "rain chain",
+            0,
+            Some("Wobble 1/8T")
+        ));
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            before,
+            "an in-range row with a stale identity must not activate a different preset"
+        );
+        assert!(!view.test_choose_factory_match("no such factory preset", 0, None));
         assert_eq!(plugin.control.lock().unwrap().patch_json, before);
         assert_eq!(plugin.terminate(), kResultOk);
     }
@@ -2516,6 +2796,39 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert_eq!(accessibility.controls.len(), 8);
     assert_eq!(accessibility.typed_entry_vectors.len(), 5);
     assert_eq!(accessibility.editable_value_vectors.len(), 5);
+    let rotary_keys = [
+        "filter1.cutoff",
+        "filter2.cutoff",
+        "osc1.pos",
+        "osc2.pos",
+        "osc1.level",
+        "osc2.level",
+        "glide.time",
+    ];
+    assert_eq!(accessibility.rotary_surface.ordered_keys, rotary_keys);
+    assert_eq!(accessibility.rotary_surface.controls.len(), 7);
+    for (index, control) in accessibility.rotary_surface.controls.iter().enumerate() {
+        assert_eq!(control.key, rotary_keys[index]);
+        assert_eq!(control.focus_index, index);
+        assert_eq!(
+            control.previous_focus_key,
+            rotary_keys[(index + rotary_keys.len() - 1) % rotary_keys.len()]
+        );
+        assert_eq!(
+            control.next_focus_key,
+            rotary_keys[(index + 1) % rotary_keys.len()]
+        );
+        assert!(!control.accessibility_label.is_empty());
+        assert!(!control.accessibility_help.is_empty());
+        assert!(!control.default_readout.is_empty());
+        assert!(!control.value_announcement.is_empty());
+        assert!(control.invalid_rejected);
+        assert!(control.invalid_retry_committed);
+        assert!(control.fine_step_is_tighter);
+        assert!(control.escape_cancel_restored);
+        assert!(control.reset_committed);
+        assert!(control.reset_restored_default);
+    }
 }
 
 #[test]

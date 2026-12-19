@@ -385,8 +385,10 @@ re-open, UI-thread confinement, parent-first destruction robustness,
 independent scalar-gesture lifetime and non-unit scale negotiation for
 simultaneous overlapping views, canonical keyboard/wheel scalar stepping,
 close-without-writeback for open scalar gestures, shared control
-geometry/text, browser overlay z-order/input interception, host-value visual
-invalidation, canonical ENV1 curve painting and ENV1 lane input, canonical
+geometry/text, browser overlay z-order/input interception, clipped
+scrolled browser rows, visible search/Clear/zero-match chrome,
+identity-guarded row activation and nonmutating clear-to-selection,
+host-value visual invalidation, canonical ENV1 curve painting and ENV1 lane input, canonical
 filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
 input, off-mode direct-manipulation rejection, exact direct-drag cancellation,
 atomic mixed-lane publication, canonical oscillator active-frame previews,
@@ -475,8 +477,9 @@ plugin harness validates the pinned eighteen scalar, nine direct and six
 structural/topology interaction vectors, the factory-browser vectors, the
 factory session workflow, the stale-Apply fixture, the ENV1 ADSR vector report
 the oscillator-section vector report, the measured-output peak vector report,
-the LFO-section vector report and the canonical accessibility-vector report including five editable-value
-vectors against a plugin conformance target.
+the LFO-section vector report and the canonical accessibility-vector
+report, including five editable-value vectors and the seven-control
+rotary-surface report, against a plugin conformance target.
 Production behavior still uses the underlying
 `ScalarControl`, transaction, embedding and direct-drag primitives rather than
 embedding vector replay or the example binary; structural vectors are shared
@@ -490,10 +493,10 @@ The production native shell consumes this adapter in tests and through
 rather than plugin-local step conversion; Shift selects the canonical fine
 step, Ctrl/Command arrows remain host-reserved, and arrow key-up is consumed
 only when it matches the key code and modifier chord of a consumed key-down.
-Unmodified Delete resets the focused scalar through the canonical descriptor
-default in one balanced host gesture; Control/Alt/Command+Delete remains
-host-reserved and does not edit. Consumed ownership is tracked independently
-per arrow (and for Delete) so overlapping presses
+Unmodified Delete or Home resets the focused scalar through the canonical
+descriptor default in one balanced host gesture; Control/Alt/Command+Delete
+or any modified Home remains host-reserved and does not edit. Consumed
+ownership is tracked independently per arrow and for reset keys so overlapping presses
 do not steal each other's releases, and focus loss clears stale ownership;
 key-up remains a no-op complement rather than another edit. Host-mediated VST3
 keyboard handling through `IPlugView` remains available so unhandled host
@@ -508,8 +511,11 @@ native parent when the field or browser closes. Pressing a host-reserved
 Control, Alt/Meta or Command/Super modifier—or receiving an already modified
 host-reserved chord—ends browser-search focus without editing; Windows waits
 for the actual chord so AltGr remains a typing modifier, then forwards that
-host-reserved chord toward its parent. Rotary keyboard traversal and other
-plugin keys remain host-mediated. Pointer capture
+host-reserved chord toward its parent. Unmodified Tab and Shift+Tab traverse
+the seven host-backed playable rotaries in the canonical cyclic order before
+adapter-owned section focus lanes; Escape with no active edit remains unhandled so the host focus chain
+can leave the surface. Rotary keyboard traversal and other plugin keys
+remain host-mediated. Pointer capture
 is limited to an active left-button drag and is released on commit, cancel,
 focus loss, explicit capture loss or teardown. Pointer deltas are converted
 from physical pixels back to logical points before calling Interface reducers.
@@ -637,7 +643,7 @@ named host on each supported OS.
   than scalar transactions. Deeper shared visual sections beyond those lane
   sets are not.
 - Structural patch editing UX beyond the ENV1/filter/oscillator/LFO lane sets,
-  visual modulation telemetry, accessibility and DPI-aware visual
+  visual modulation telemetry, OS accessibility exposure and DPI-aware visual
   content belong to the shared editor milestone. ENV1 direct graph-handle
   manipulation is not yet routed by the plugin even though the scalar lanes and
   canonical preview are bound.

@@ -328,11 +328,14 @@ impl HeadlessScalarAdapter {
         browser: &mut rizz_vm::forge::browser::PresetBrowser,
         presets: &[ForgePreset],
         match_index: usize,
+        expected_name: &str,
     ) -> bool {
         let Some((mut draft, _)) = self.mirrored_session_draft() else {
             return false;
         };
-        let Ok(preset) = browser.choose_match(&mut draft, presets, match_index) else {
+        let Ok(preset) =
+            browser.choose_match_named(&mut draft, presets, match_index, expected_name)
+        else {
             return false;
         };
         let name = preset.name.clone();
