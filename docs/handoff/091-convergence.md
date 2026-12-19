@@ -26,7 +26,7 @@ and a reviewed Welcome recovery surface only. Receipt IDs below are on PR #2.
 |Audio default `443e20fd214403cba4f31fed530755ca6edb4dae` → memory `36107ba33b7e951001ed7ed9beaadc98f4b5d6d3`|7852325480 / 7852835127: restart intent, silence, project transitions, missing output and Retry; union tests|Reuse isolated coverage. Verify combined settings/session effects and real endpoints. VM/null output cannot prove audibility.|
 |`7d8cb2f991aa178436334d2e64a0b902f4e5b7e7`, `0419f27bed343144aa083aaf69d6e5cfc160cbae`, `0b602facfc7cc86e0bc7fb0724dc89d666761d3b`|Rejected: overlap, unusable cap/probe, then test-only change (7853186352, 7854534198, 7854654852, 7854662508)|Ancestry and failure evidence only. Keep probe removal. No ZIP or repeat verification of these heads.|
 |`d016680d` → `251cba2f`|[Native parent rehearsal](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857476140): compact layout, focus, Enter, guarded Save and original integrity passed; Space failed.|Retain unaffected rows. VM client 1584×1120 does not establish primary desktop behavior. Validate the capture path on the successor.|
-|`9f932476`|[Outside admitted scope](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857631093): expands transport exemption to all Welcome states. Two overlay mismatches, 37/38 source checks.|Preserve improved capture-route, padding and directory-order tests as supplementary work. Use the exact reviewed source below, independent of branch tip.|
+|`9f932476`|[Outside admitted scope](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857631093): expands transport exemption to all Welcome states. Two overlay mismatches, 37/38 source checks.|[Producer captures](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857705323) and improved tests are supplementary. Keep the geometry evidence; the binary digest and Space results belong to that revision alone.|
 
 ## A. Before packaging — one development rehearsal
 
@@ -63,9 +63,15 @@ layout size separately. Use representative client sizes, not exact window border
   Linux independently replayed `check_composition_source.py` with the pinned
   inputs: 38/38 on `251cba2f`; negative control `d016680d` failed only the Space
   guard. The old `a2ff112f` mismatch is superseded by `69f23874` below.
-- [ ] **RE**: align the evidence validator and fixtures to this rubric; reconcile manifest,
-  composition source and Welcome rubric against the same pins; report differences
-  before assembly. Linux consolidates all four reports into one correction list.
+- [x] **RE tooling**: [rebinding](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857739633)
+  through `70116a9ec34626a031178ffd6532f4e627923798`. Linux compared both overlay
+  reports byte-for-byte with RE (admitted source and excluded tip), checked the
+  four pin groups in the manifest template, and replayed `python3 -B
+  test_welcome_recovery_successor.py` (34 passed) and `python3 -B
+  test_composition_manifest.py` (44 passed at `7425728d`, scripts unchanged).
+- [ ] **RE runtime**: reconcile the [v3 evidence](https://github.com/mojomast/rizzdaw/blob/70116a9ec34626a031178ffd6532f4e627923798/docs/handoff/091-welcome-recovery-evidence.template.json)
+  against exact source and executable identities. Keep inherited results attributed
+  separately. Linux consolidates the four reports before assembly.
 
 Use checker `69f2387435b2b0c764256d812196d655132ec087`, tree
 `32480559592ff84c92ef9e467b5648cffcf70f4d`, from the handoff branch, run in
