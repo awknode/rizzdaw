@@ -472,6 +472,17 @@ Implemented and covered by the embedded host harness:
   writes no other host-backed destination, completes as one balanced host
   gesture, and a compact-to-expanded drag lost with the view closes exactly one
   gesture without baseline/current writeback or stale reattached input;
+- literal mono `glide.time` 0 and 1.42-second (`0.71` normalized) comparison:
+  overlapping gates make `always` and `legato` triggers bit-identical and
+  1.42 seconds differ from zero; detached gates suppress travel for `legato`
+  so 0 and 1.42 seconds are bit-identical, while `always` carries the previous
+  pitch; sustain-deferred releases bridge the same overlap bit-identically;
+  the serial and parallel routing matrices both preserve those trigger/gate
+  relations while remaining render-distinct, positive macro7-to-`glide.time`
+  travel opens glide from a zero host-backed base, and unity macro7 with depth
+  -1 shadows the 1.42-second base back to the zero-glide render. Each case
+  records exact lane-gate conversion and renders bit-identically to the shared
+  Forge runtime;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all

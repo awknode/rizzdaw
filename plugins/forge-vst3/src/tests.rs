@@ -18998,6 +18998,360 @@ fn sustain_retrigger_release_matches_shared_runtime_bit_exactly() {
 
 type Stereo = (Vec<f32>, Vec<f32>);
 
+struct GlideCase {
+    output: Stereo,
+    live: Vec<LiveEvent>,
+    patch_json: String,
+}
+
+fn glide_overlap_live_events() -> Vec<LiveEvent> {
+    vec![
+        LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        },
+        LiveEvent {
+            sample: 128,
+            gate: LiveGate::NoteOn {
+                lane: 1,
+                key: 64,
+                velocity: 1.,
+            },
+        },
+        LiveEvent {
+            sample: 384,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+        LiveEvent {
+            sample: 384,
+            gate: LiveGate::NoteOff { lane: 1 },
+        },
+    ]
+}
+
+fn glide_detached_live_events() -> Vec<LiveEvent> {
+    vec![
+        LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        },
+        LiveEvent {
+            sample: 64,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+        LiveEvent {
+            sample: 128,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 64,
+                velocity: 1.,
+            },
+        },
+        LiveEvent {
+            sample: 384,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+    ]
+}
+
+static GLIDE_PEDAL_POINTS: &[(i32, f64)] = &[(0, 1.), (384, 0.)];
+
+fn glide_host_events(detached: bool, pedal: bool) -> Vec<Event> {
+    if detached {
+        vec![
+            note_on_id(1, 60, 1, 1.),
+            note_off_id(64, 60, 1),
+            note_on_id(128, 64, 2, 1.),
+            note_off_id(384, 64, 2),
+        ]
+    } else if pedal {
+        vec![
+            note_on_id(1, 60, 1, 1.),
+            note_off_id(64, 60, 1),
+            note_on_id(128, 64, 2, 1.),
+            note_off_id(256, 64, 2),
+        ]
+    } else {
+        vec![
+            note_on_id(1, 60, 1, 1.),
+            note_on_id(128, 64, 2, 1.),
+            note_off_id(384, 60, 1),
+            note_off_id(384, 64, 2),
+        ]
+    }
+}
+
+fn render_mono_glide_case(
+    glide: f64,
+    trigger: &str,
+    routing: &str,
+    detached: bool,
+    pedal: bool,
+    macro7_depth: Option<f64>,
+) -> GlideCase {
+    const FRAMES: i32 = 2048;
+    let rig = plugin_rig(FRAMES);
+    assert_eq!(
+        rig.plugin.host_select_factory_preset("Floor Pillow"),
+        kResultOk
+    );
+    {
+        let adapter = rig.plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        for (key, value) in [
+            ("mode", "mono"),
+            ("routing", routing),
+            ("glide.trigger", trigger),
+        ] {
+            assert_eq!(
+                scalar.set_local_choice_wire(key, &serde_json::json!(value)),
+                kResultOk
+            );
+        }
+        assert_eq!(scalar.begin("filter2.mode"), kResultOk);
+        assert_eq!(scalar.type_text("low"), kResultOk);
+        assert_eq!(scalar.commit(), kResultOk);
+        if let Some(depth) = macro7_depth {
+            assert_eq!(scalar.set_matrix_route_present(4, true), kResultOk);
+            assert_eq!(
+                scalar.set_matrix_route_field(
+                    4,
+                    rizz_vm::forge::modulation::RouteField::Source,
+                    &serde_json::json!("macro7"),
+                ),
+                kResultOk
+            );
+            assert_eq!(
+                scalar.set_matrix_route_field(
+                    4,
+                    rizz_vm::forge::modulation::RouteField::Destination,
+                    &serde_json::json!("glide.time"),
+                ),
+                kResultOk
+            );
+            assert_eq!(scalar.begin("macro7"), kResultOk);
+            assert_eq!(scalar.type_text("1"), kResultOk);
+            assert_eq!(scalar.commit(), kResultOk);
+            assert_eq!(scalar.begin("matrix.4.depth"), kResultOk);
+            assert_eq!(scalar.type_text(&depth.to_string()), kResultOk);
+            assert_eq!(scalar.commit(), kResultOk);
+        }
+    }
+    let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+    assert_eq!(
+        unsafe { edit.setParamNormalized(ID_GLIDE_TIME, glide) },
+        kResultOk
+    );
+    let input = ComWrapper::new(Events(glide_host_events(detached, pedal)))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let sustain = pedal.then(|| changes(ID_SUSTAIN, GLIDE_PEDAL_POINTS));
+    let automation = sustain
+        .as_ref()
+        .map_or(null_mut(), |events| events.as_ptr());
+    let output = process_with(&rig.processor, input.as_ptr(), automation, FRAMES);
+    let live = unsafe { &(*rig.plugin.exchange.generation_ptr()).render.live_events }.clone();
+    let control = rig.plugin.control.lock().unwrap();
+    let mut patch: serde_json::Value = serde_json::from_str(&control.patch_json).unwrap();
+    patch["set"]["glide.time"] = serde_json::json!(glide);
+    let patch_json = patch.to_string();
+    drop(control);
+    rig.shutdown();
+    GlideCase {
+        output,
+        live,
+        patch_json,
+    }
+}
+
+fn direct_glide_render(case: &GlideCase, live: &[LiveEvent], frames: usize) -> Stereo {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(&case.patch_json).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let positions: Vec<_> = (0..frames as i64).collect();
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    node.render_live(&positions, live, &mut left, &mut right, &mut ());
+    (left, right)
+}
+
+fn assert_glide_case_matches_shared_runtime(
+    case: &GlideCase,
+    expected_live: &[LiveEvent],
+    label: &str,
+) {
+    assert_eq!(
+        case.live, expected_live,
+        "{label}: host note/pedal routing must convert to the expected lane gates"
+    );
+    let direct = direct_glide_render(case, expected_live, case.output.0.len());
+    assert_eq!(
+        stereo_bits(&case.output),
+        stereo_bits(&direct),
+        "{label}: adapter output diverged from the shared Forge runtime"
+    );
+    assert!(
+        case.output
+            .0
+            .iter()
+            .chain(&case.output.1)
+            .any(|sample| sample.abs() > 0.001),
+        "{label}: test input must render audible output"
+    );
+}
+
+fn assert_mono_glide_matrix(routing: &str) -> GlideMatrix {
+    let overlap_zero = render_mono_glide_case(0., "legato", routing, false, false, None);
+    let overlap_slow = render_mono_glide_case(0.71, "legato", routing, false, false, None);
+    let overlap_always_slow = render_mono_glide_case(0.71, "always", routing, false, false, None);
+    let detached_zero = render_mono_glide_case(0., "legato", routing, true, false, None);
+    let detached_slow = render_mono_glide_case(0.71, "legato", routing, true, false, None);
+    let detached_always_slow = render_mono_glide_case(0.71, "always", routing, true, false, None);
+    let pedal_slow = render_mono_glide_case(0.71, "legato", routing, false, true, None);
+
+    let overlap_live = glide_overlap_live_events();
+    let detached_live = glide_detached_live_events();
+    assert_glide_case_matches_shared_runtime(&overlap_zero, &overlap_live, "overlap zero glide");
+    assert_glide_case_matches_shared_runtime(&overlap_slow, &overlap_live, "overlap 1.42s glide");
+    assert_glide_case_matches_shared_runtime(
+        &overlap_always_slow,
+        &overlap_live,
+        "overlap always-trigger 1.42s glide",
+    );
+    assert_glide_case_matches_shared_runtime(&detached_zero, &detached_live, "detached zero glide");
+    assert_glide_case_matches_shared_runtime(
+        &detached_slow,
+        &detached_live,
+        "detached 1.42s glide",
+    );
+    assert_glide_case_matches_shared_runtime(
+        &detached_always_slow,
+        &detached_live,
+        "detached always-trigger 1.42s glide",
+    );
+    assert_glide_case_matches_shared_runtime(
+        &pedal_slow,
+        &overlap_live,
+        "pedal-bridged 1.42s glide",
+    );
+
+    assert_eq!(
+        stereo_bits(&overlap_slow.output),
+        stereo_bits(&overlap_always_slow.output),
+        "overlapping gates make legato and always triggers equivalent"
+    );
+    assert_ne!(
+        stereo_bits(&overlap_zero.output),
+        stereo_bits(&overlap_slow.output),
+        "literal 1.42s must change overlapping mono travel relative to zero"
+    );
+    assert_eq!(
+        stereo_bits(&detached_zero.output),
+        stereo_bits(&detached_slow.output),
+        "legato trigger must suppress glide across detached gates"
+    );
+    assert_ne!(
+        stereo_bits(&detached_slow.output),
+        stereo_bits(&detached_always_slow.output),
+        "always trigger must carry previous pitch across detached gates"
+    );
+    assert_eq!(
+        stereo_bits(&overlap_slow.output),
+        stereo_bits(&pedal_slow.output),
+        "pedal-deferred releases must bridge the same overlap as held gates"
+    );
+    GlideMatrix {
+        overlap_zero,
+        overlap_slow,
+    }
+}
+
+struct GlideMatrix {
+    overlap_zero: GlideCase,
+    overlap_slow: GlideCase,
+}
+
+#[test]
+fn literal_zero_and_1_42_second_mono_glide_match_shared_runtime_across_gates_trigger_routing_and_m7()
+ {
+    const GLIDE_1_42_NORMALIZED: f64 = 0.71;
+    assert_eq!(
+        GLIDE_1_42_NORMALIZED * 2.,
+        1.42,
+        "the host-backed normalized glide value must denote exactly 1.42 seconds"
+    );
+    let serial = assert_mono_glide_matrix("serial");
+    let parallel = assert_mono_glide_matrix("parallel");
+    assert_ne!(
+        stereo_bits(&serial.overlap_slow.output),
+        stereo_bits(&parallel.overlap_slow.output),
+        "serial and parallel filter routing must remain audible distinct patch structure"
+    );
+
+    let unmapped_zero = render_mono_glide_case(0., "legato", "serial", false, false, None);
+    let macro_positive_zero =
+        render_mono_glide_case(0., "legato", "serial", false, false, Some(1.));
+    let macro_negative_slow = render_mono_glide_case(
+        GLIDE_1_42_NORMALIZED,
+        "legato",
+        "serial",
+        false,
+        false,
+        Some(-1.),
+    );
+    let overlap_live = glide_overlap_live_events();
+    assert_glide_case_matches_shared_runtime(&unmapped_zero, &overlap_live, "unmapped zero glide");
+    assert_glide_case_matches_shared_runtime(
+        &macro_positive_zero,
+        &overlap_live,
+        "positive macro7 glide travel",
+    );
+    assert_glide_case_matches_shared_runtime(
+        &macro_negative_slow,
+        &overlap_live,
+        "negative macro7 glide shadowing",
+    );
+    assert_ne!(
+        stereo_bits(&unmapped_zero.output),
+        stereo_bits(&macro_positive_zero.output),
+        "positive macro7 modulation must open glide travel even when the host-backed literal is zero"
+    );
+    assert_eq!(
+        stereo_bits(&unmapped_zero.output),
+        stereo_bits(&macro_negative_slow.output),
+        "macro7 at unity with depth -1 must shadow the 1.42s host-backed base back to zero"
+    );
+    assert_eq!(
+        stereo_bits(&serial.overlap_zero.output),
+        stereo_bits(&unmapped_zero.output),
+        "the repeated unmapped serial baseline must remain deterministic"
+    );
+    assert_eq!(
+        stereo_bits(&serial.overlap_slow.output),
+        stereo_bits(
+            &render_mono_glide_case(
+                GLIDE_1_42_NORMALIZED,
+                "legato",
+                "serial",
+                false,
+                false,
+                None,
+            )
+            .output
+        ),
+        "the repeated unmapped serial 1.42s baseline must remain deterministic"
+    );
+}
+
 static MATCHED_PRESSURE_POINTS: &[(i32, f64)] = &[(4, 0.25), (80, 0.9), (180, 0.5)];
 static MATCHED_SUSTAIN_POINTS: &[(i32, f64)] = &[(0, 1.), (32, 0.)];
 
