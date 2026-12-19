@@ -86,7 +86,48 @@ impl Voice {
     }
 }
 
+// Lab comparison: one gain trajectory for the single legato slot. Keep the
+// gate velocity exact for modulation, held-note priority and fresh attacks.
+struct LegatoGain {
+    current: f32,
+    target: f32,
+    step: f32,
+    remaining: u32,
+}
+
+impl LegatoGain {
+    fn start(velocity: f32) -> Self {
+        Self {
+            current: velocity,
+            target: velocity,
+            step: 0.,
+            remaining: 0,
+        }
+    }
+
+    #[inline]
+    fn advance(&mut self, target: f32, frames: u32) -> f32 {
+        // Resolve all edges for this sample before starting a transition.
+        if target != self.target {
+            self.target = target;
+            self.remaining = frames;
+            self.step = (target - self.current) / frames as f32;
+        }
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            self.current = if self.remaining == 0 {
+                target
+            } else {
+                target - self.remaining as f32 * self.step
+            };
+        }
+        self.current
+    }
+}
+
 pub struct Voices {
+    legato: Option<LegatoGain>,
+    ramp_frames: u32,
     occupied_end: usize,
     params: VoiceParams,
     rate: f64,
@@ -114,6 +155,8 @@ impl VoiceManager for Voices {
             1
         };
         Self {
+            legato: None,
+            ramp_frames: sample_rate.max(1).div_ceil(1000),
             occupied_end: 0,
             params,
             rate: f64::from(sample_rate.max(1)),
@@ -185,6 +228,7 @@ impl VoiceManager for Voices {
             self.previous.unwrap_or(key)
         };
         self.previous = Some(key);
+        self.legato = None;
         *entry = Some(Voice {
             id,
             note,
@@ -265,7 +309,14 @@ impl VoiceManager for Voices {
                     1.
                 };
             }
-            visit(v.id, (v.pitch() + f64::from(bend)) as f32, v.note.velocity);
+            let gain = if matches!(self.params.mode, Mode::Legato) {
+                self.legato
+                    .get_or_insert_with(|| LegatoGain::start(v.note.velocity))
+                    .advance(v.note.velocity, self.ramp_frames)
+            } else {
+                v.note.velocity
+            };
+            visit(v.id, (v.pitch() + f64::from(bend)) as f32, gain);
         }
     }
 }
@@ -305,6 +356,76 @@ impl StealFade for Fade {
         std::array::from_fn(|i| {
             (f64::from(self.from[i]) * (1. - t) + f64::from(incoming[i]) * t) as f32
         })
+    }
+}
+
+#[test]
+fn legato_gain_tracks_priority_without_resetting_attack_or_glide() {
+    fn next(v: &mut Voices) -> f32 {
+        let mut value = -1.;
+        v.advance(|_, _, gain| value = gain);
+        value
+    }
+    let key = Seed {
+        key: 60,
+        note_tick: 0,
+    };
+    let params = VoiceParams {
+        mode: Mode::Legato,
+        polyphony: 32,
+        glide_s: 0.01,
+        legato_only: true,
+        constant_rate: false,
+    };
+    for (rate, length) in [(44100, 45), (48000, 48), (88200, 89), (96000, 96)] {
+        let mut v = Voices::prepare(rate, params);
+        crate::alloc_guard::assert_no_alloc(|| {
+            v.on(0, key, 1.);
+            assert_eq!(next(&mut v), 1.);
+            v.on(1, key, 0.125);
+            for i in 1..=length {
+                let expected = 1. - 0.875 * i as f32 / length as f32;
+                assert!((next(&mut v) - expected).abs() < 2e-7);
+            }
+            assert_eq!(next(&mut v), 0.125);
+            v.off(1);
+            for i in 1..=length {
+                let expected = 0.125 + 0.875 * i as f32 / length as f32;
+                assert!((next(&mut v) - expected).abs() < 2e-7);
+            }
+            assert_eq!(next(&mut v), 1.);
+            // A return mid-ramp starts from the last emitted gain. Another
+            // on/off pair within that same frame must not restart the ramp.
+            v.on(1, key, 0.25);
+            let partial = next(&mut v);
+            v.off(1);
+            for i in 1..=length {
+                v.on(2, key, 0.1);
+                v.off(2);
+                let expected = partial + (1. - partial) * i as f32 / length as f32;
+                assert!((next(&mut v) - expected).abs() < 2e-7);
+            }
+            v.on(1, key, 0.125);
+            next(&mut v);
+            v.off(0);
+            v.off(1);
+            v.on(0, key, 0.625);
+            v.on(1, key, 0.375);
+            assert_eq!(next(&mut v), 0.375);
+        });
+    }
+    for mode in [Mode::Poly, Mode::Mono] {
+        let mut v = Voices::prepare(48000, VoiceParams { mode, ..params });
+        v.on(0, key, 1.);
+        assert_eq!(next(&mut v), 1.);
+        v.on(1, key, 0.125);
+        assert_eq!(next(&mut v), 0.125);
+        v.off(1);
+        v.advance(|id, _, gain| {
+            if id.slot == 0 {
+                assert_eq!(gain, 1.);
+            }
+        });
     }
 }
 
