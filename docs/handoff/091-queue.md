@@ -127,9 +127,8 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-DEVICE-127 | ACTIVE | O | [Null backend](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872468992) rate change and retry preserve direct MIDI slot identity, notes and source media. | Integrator |
-| RE-MIDI-137 | READY | H | [Integrated successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872483913) `d2ce06531798b76ad4073acaea8b71b521c854a1` warm compile and injected recording, empty starter and typing verification. | Linux |
-| RE-DUET-138 | READY | H | Record MIDI take and reassign preset with direct assignment on `d2ce06531798b76ad4073acaea8b71b521c854a1`; inspect clip identity, save and undo. | Linux |
+| RE-DUET-138 | ACTIVE | H | [After RE-MIDI 14/14](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872497996) record MIDI take and reassign preset with direct assignment on `d2ce06531798b76ad4073acaea8b71b521c854a1`; inspect clip identity, save and undo. | Linux |
+| RE-DEVICE-127 | BLOCKED | O | [Claim preserved](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872468992). Reconcile missing delivery at boundary: null backend rate change and retry preserve slot identity, notes and source media. | Integrator |
 | RE-FREEZE-139 | READY | O | Direct Freeze and thaw preserve editable MIDI slot, pattern and media. Verify actual production behavior and guarded refusals. | Linux |
 | RE-OVERLAP-140 | READY | O | Direct adjacent clips, trim boundaries and coincident starts; no duplicated synth or silent clipping; single undo. | Linux |
 | RE-RELOCATE-141 | READY | O | Move an instrument project with starter media and reopen; test actual recall after folder rename, including external source. | Linux |
