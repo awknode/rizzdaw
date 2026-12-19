@@ -1350,6 +1350,93 @@ fn keyboard_preset_browsing_previews_and_cancel_restores_opening_sound() {
 }
 
 #[test]
+fn save_custom_preset_returns_validated_candidate_without_mutating_draft() {
+    let mut draft = fixture();
+    draft.set_plain("osc1.pos", 0.625).unwrap();
+    let before = draft.patch().clone();
+    let presets = bank(&draft);
+    let mappings = mappings();
+    let expected_mappings = mappings.clone();
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(900., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d, action): &mut (Editor, Draft, Option<Action>)| {
+                if let Some(next) = e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        mappings: &mappings,
+                    },
+                ) {
+                    *action = Some(next);
+                }
+            },
+            (Editor::default(), draft, None),
+        );
+    h.run_steps(4);
+    h.get_by_label("Custom preset name").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("  My Bass  ".into()));
+    h.run_steps(3);
+    h.get_by_label("Save custom preset").click();
+    h.run_steps(3);
+
+    let Some(Action::SavePreset(preset)) = h.state().2.clone() else {
+        panic!("expected SavePreset action, got {:?}", h.state().2);
+    };
+    assert_eq!(preset.name, "My Bass");
+    assert_eq!(preset.patch["preset"], json!("My Bass"));
+    assert_eq!(preset.patch["set"]["osc1.pos"], before["set"]["osc1.pos"]);
+    assert_eq!(preset.mappings, expected_mappings);
+    assert_eq!(h.state().1.patch(), &before);
+    assert_eq!(h.state().1.name(), "Wobble 1/8T");
+}
+
+#[test]
+fn custom_preset_name_conflicts_disable_host_save_request() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(900., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d, action): &mut (Editor, Draft, Option<Action>)| {
+                if let Some(next) = e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                ) {
+                    *action = Some(next);
+                }
+            },
+            (Editor::default(), draft, None),
+        );
+    h.run_steps(4);
+    h.get_by_label("Custom preset name").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("wobble 1/8t".into()));
+    h.run_steps(3);
+    assert!(
+        h.query_all_by_label("Forge preset name conflicts with the factory library")
+            .count()
+            > 0,
+        "factory conflict warning"
+    );
+    h.get_by_label("Save custom preset").click();
+    h.run_steps(2);
+    assert_eq!(h.state().2, None);
+}
+
+#[test]
 fn enter_previews_first_preset_match() {
     let draft = fixture();
     let presets = bank(&draft);

@@ -2059,6 +2059,54 @@ fn preset_browser_keyboard_preview_and_explicit_choice_use_canonical_selection()
 }
 
 #[test]
+fn custom_preset_capture_validates_names_conflicts_patch_and_mappings() {
+    let mut draft = Draft::new(
+        target(),
+        json!({"version":1,"preset":"Wobble 1/8T","set":{"osc1.pos":0.25},"route":[]}),
+    )
+    .unwrap();
+    draft.set_plain("osc1.pos", 0.625).unwrap();
+    let factory =
+        Preset::from_factory(rizz_dsp::forge::presets::find("Wobble 1/8T").unwrap()).unwrap();
+    let mappings = vec![
+        super::Mapping {
+            label: "Vowel/Table".into(),
+            key: "osc1.pos".into(),
+        },
+        super::Mapping {
+            label: "Grit".into(),
+            key: "filter1.drive".into(),
+        },
+    ];
+    let library = vec![factory];
+    let before = draft.patch().clone();
+
+    let custom =
+        browser::custom_preset_from_draft("  My Bass  ", &draft, &mappings, &library).unwrap();
+    assert_eq!(custom.name, "My Bass");
+    assert_eq!(custom.patch["preset"], json!("My Bass"));
+    assert_eq!(custom.patch["set"]["osc1.pos"], before["set"]["osc1.pos"]);
+    assert_eq!(custom.mappings, mappings);
+    assert_eq!(draft.patch(), &before);
+
+    assert!(
+        browser::new_custom_preset_name("wobble 1/8t", &library)
+            .unwrap_err()
+            .contains("factory")
+    );
+    let mut library = library;
+    library.push(custom);
+    assert!(
+        browser::new_custom_preset_name("my bass", &library)
+            .unwrap_err()
+            .contains("already exists")
+    );
+    for invalid in ["", "   ", "line\nbreak", &"x".repeat(65)] {
+        assert!(browser::new_custom_preset_name(invalid, &library).is_err());
+    }
+}
+
+#[test]
 fn preset_browser_submit_establishes_cursor_for_the_next_keyboard_step() {
     let presets = ["Wobble 1/8T", "Deep Diction", "Cloud Map"]
         .into_iter()

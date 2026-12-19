@@ -2,7 +2,7 @@
 use crate::vm::forge::{
     Mapping, WOBBLE_RATES,
     analysis::LfoShape,
-    browser::{PresetBrowseKey, PresetBrowser},
+    browser::{PresetBrowseKey, PresetBrowser, custom_preset_from_draft, new_custom_preset_name},
     control as forge_control,
     envelope::{EnvelopeDrag, EnvelopeHandle},
     filter::FilterDrag,
@@ -82,6 +82,7 @@ pub struct Editor {
     pub page: Page,
     error: Option<String>,
     browser: PresetBrowser,
+    save_name: String,
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
@@ -163,7 +164,7 @@ impl Editor {
                 .id_salt(("forge-page", self.page))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.page {
-                    Page::Instrument => self.instrument_page(ui, draft, inputs),
+                    Page::Instrument => self.instrument_page(ui, draft, inputs, &mut action),
                     Page::Playable => self.playable_page(ui, draft),
                     Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
                     Page::Mod => self.modulation(ui, draft),
@@ -346,7 +347,13 @@ impl Editor {
         });
     }
 
-    fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
+    fn instrument_page(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        inputs: Inputs<'_>,
+        action: &mut Option<Action>,
+    ) {
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let narrow = ui.available_width() < 540.;
@@ -474,6 +481,51 @@ impl Editor {
                             ui.ctx().memory_mut(|memory| memory.request_focus(search_id));
                         }
                     }
+                }
+                ui.separator();
+                ui.label("Save as");
+                let name_edit = egui::TextEdit::singleline(&mut self.save_name)
+                    .desired_width(if narrow { 104. } else { 148. })
+                    .hint_text("Custom preset");
+                let name_response = ui.add(name_edit);
+                describe(
+                    name_response,
+                    "Custom preset name",
+                    "Capture the current local draft as a new custom preset candidate. Names are trimmed, limited to 64 characters, cannot contain line breaks, and cannot replace factory or existing library presets.",
+                );
+                let validation = new_custom_preset_name(&self.save_name, inputs.presets);
+                let valid = validation.is_ok();
+                let save_help = match &validation {
+                    Ok(name) => format!(
+                        "Capture the current local draft as custom preset {name}. The host owns library persistence and document publication."
+                    ),
+                    Err(error) => error.clone(),
+                };
+                let save = describe(
+                    ui.add_enabled(valid, egui::Button::new("Save preset")),
+                    "Save custom preset",
+                    &save_help,
+                );
+                if save.clicked()
+                    && let Ok(ref name) = validation
+                {
+                    match custom_preset_from_draft(
+                        &name,
+                        draft,
+                        draft.mappings(inputs.mappings),
+                        inputs.presets,
+                    ) {
+                        Ok(preset) => {
+                            *action = Some(Action::SavePreset(preset));
+                            self.error = None;
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+                if !self.save_name.trim().is_empty()
+                    && let Err(error) = validation
+                {
+                    ui.colored_label(theme::WARNING, error);
                 }
             });
         });

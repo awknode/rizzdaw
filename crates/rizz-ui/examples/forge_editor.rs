@@ -15,7 +15,13 @@ use rizz_dsp::forge::{presets, recipes};
 use rizz_ui::{
     theme,
     views::forge::Editor,
-    vm::forge::{Action, Inputs, Mapping, Preset, analysis::Frames, editor::SlotEditor, embedding},
+    vm::forge::{
+        Action, Inputs, Mapping, Preset,
+        analysis::Frames,
+        browser::{PresetNameConflict, custom_preset_name_conflict},
+        editor::SlotEditor,
+        embedding,
+    },
 };
 use serde_json::Value;
 
@@ -122,6 +128,25 @@ impl App {
         ))
     }
 
+    fn save_custom_preset(&mut self, preset: Preset) -> String {
+        match custom_preset_name_conflict(&preset.name, &self.presets) {
+            None => {
+                let name = preset.name.clone();
+                self.presets.push(preset);
+                format!("Saved custom preset {name} · document publication unchanged")
+            }
+            Some(PresetNameConflict::Factory) => {
+                format!(
+                    "Save rejected: {preset_name} conflicts with the factory library",
+                    preset_name = preset.name
+                )
+            }
+            Some(PresetNameConflict::Library { .. }) => {
+                format!("Save rejected: {} already exists", preset.name)
+            }
+        }
+    }
+
     fn update_waveform(&mut self) {
         let table = self.session.draft().value("osc1.table");
         let Some(recipe) = table
@@ -169,6 +194,7 @@ impl eframe::App for App {
                     Ok(message) => message,
                     Err(error) => format!("Apply rejected before host mutation: {error}"),
                 },
+                Action::SavePreset(preset) => self.save_custom_preset(preset),
                 Action::Cancel => "Cancelled · native slot unchanged".into(),
             };
         }
@@ -179,6 +205,32 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_preset_save_inserts_once_and_rechecks_conflicts() {
+        let mut app = App::new().unwrap();
+        app.session
+            .draft_mut()
+            .set_plain("osc1.pos", 0.625)
+            .unwrap();
+        let library_len = app.presets.len();
+        let preset = rizz_ui::vm::forge::browser::custom_preset_from_draft(
+            "Harness Bass",
+            app.session.draft(),
+            &app.mappings,
+            &app.presets,
+        )
+        .unwrap();
+
+        let notice = app.save_custom_preset(preset.clone());
+        assert!(notice.contains("Saved custom preset Harness Bass"));
+        assert_eq!(app.presets.len(), library_len + 1);
+        assert_eq!(app.presets.last().unwrap().patch, preset.patch);
+
+        let duplicate = app.save_custom_preset(preset);
+        assert!(duplicate.contains("already exists"));
+        assert_eq!(app.presets.len(), library_len + 1);
+    }
 
     #[test]
     fn performance_mappings_follow_preset_across_apply() {

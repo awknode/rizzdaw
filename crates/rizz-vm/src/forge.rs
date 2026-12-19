@@ -21,13 +21,13 @@ pub struct Target {
     pub revision: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mapping {
     pub label: String,
     pub key: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub name: String,
     pub patch: Value,
@@ -173,6 +173,10 @@ pub struct Request {
 pub enum Action {
     Apply(Request),
     Cancel,
+    /// A validated custom preset candidate captured from the current draft.
+    /// The host owns duplicate rechecks, library insertion, persistence and
+    /// any document publication; receiving this action does not mutate either.
+    SavePreset(Preset),
 }
 
 /// Maximum serialized canonical patch payload accepted for one preview copy.
