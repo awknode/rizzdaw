@@ -16,7 +16,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | O | `4f9ccfa92ca69f6f0e7c0910af5c95319457a985` [QA and Baba checkpoint](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7872377720), task/rune-live-integration. Verify by SHA, not moving tip. |
 | F | `6fabb945c3eec84633e748f14f521bc725bd1d6c` Plugin through sustained recall |
 | P | `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b` two-instance overflow isolation and suspend/resume |
-| H | `21e6bbcc2468f09e5c55914d6c53e2a0c56e676f` [accepted unit matrix and seven typed edits](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867842235), I VM |
+| H | `47387a8d1badc51cded6e0c3b198b6a2e1783943` [Windows MIDI lifecycle](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7872420008), 247 Studio tests |
 | D | `0b91a25b01ec93a4d83bce4cce0e9ddd8d27798f` playable Studio including viewport and voice/glide |
 | V | `535310dd3dc3d0841e90a678c73fd5733d298d9c` [IF-PAIR final](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732), VM `2002fba1a83c2e4f3e42645e53472b283f469fe6` only |
 | E | `0bd33652eb9f4c9449b6d8c09b479675eab87898` [corrected IF-VOICE-08](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867279821), VM `adff5fab8bbd34a0586ed6e8996c138c78afed0c` |
@@ -45,9 +45,9 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-MIDI-26 | ACTIVE | D+N | [Native MIDI](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871832450): port choice, bounded events, sustain, disconnect, reselect. | Linux |
+| WI-DOCK-36 | ACTIVE | H | [BABA2-06](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7872445118): two matrix rows, dock overflow, keep tabs and Apply visible at 1080p. | QA |
+| WI-TAKE-40 | READY | H | Native record 16/17/128 bars vs editor limits, overlap and lossless retry. Compare Linux starter acceptance before choosing native remedy. | Linux |
 | WI-KEYBED-25 | BLOCKED | O | [Voice engine now supplied](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7872377758). Await final IF-KEYBED contract, then wire pointer/QWERTY cancellation and holds. | QA |
-| WI-DOCK-36 | READY | D | BABA2-06 two matrix rows, dock overflow, keep tabs and Apply visible at 1080p. | QA |
 | WI-CHOICES-37 | READY | D | BABA2-07 verify choice order, correct Up/Down across popup and inline values. | QA |
 | WI-LABELS-38 | READY | D | BABA2-08 remove oscillator and envelope label overlaps, minimum and preferred widths. | QA |
 | WI-QUIT-39 | READY | D | BABA2-09 Automation Ctrl+Q clean/dirty, ordinary focus and active pass. Preserve unsaved work. | QA |
@@ -127,16 +127,17 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-QUARTET-125 | ACTIVE | O | [After RE-KEYS-129](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872362261) add four independent Forge instruments, edit each, automate one, save/reopen and render through controller. | Linux |
-| RE-SPACE-130 | READY | O | Test-only successor `6d9c56ab78835a54027ae431a96db30e671e26b8` text_focus_keeps_window_shortcuts_out_of_browser_and_palette + quartet_reopens. | Linux |
-| RE-SPIKE-131 | READY | O | Same test successor `6d9c56ab78835a54027ae431a96db30e671e26b8`: classify over-deadline blocks by attack/release/between, release capacity 256. | Linux |
+| RE-DEVICE-127 | ACTIVE | O | [Null backend](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872468992) rate change and retry preserve direct MIDI slot identity, notes and source media. | Integrator |
+| RE-MIDI-137 | READY | H | [Integrated successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872483913) `d2ce06531798b76ad4073acaea8b71b521c854a1` warm compile and injected recording, empty starter and typing verification. | Linux |
+| RE-DUET-138 | READY | H | Record MIDI take and reassign preset with direct assignment on `d2ce06531798b76ad4073acaea8b71b521c854a1`; inspect clip identity, save and undo. | Linux |
+| RE-FREEZE-139 | READY | O | Direct Freeze and thaw preserve editable MIDI slot, pattern and media. Verify actual production behavior and guarded refusals. | Linux |
+| RE-OVERLAP-140 | READY | O | Direct adjacent clips, trim boundaries and coincident starts; no duplicated synth or silent clipping; single undo. | Linux |
+| RE-RELOCATE-141 | READY | O | Move an instrument project with starter media and reopen; test actual recall after folder rename, including external source. | Linux |
 | RE-BACKUP-132 | READY | O | Check recovery opens direct pattern and slot, retains dirty edit and does not replace original or recent pointer. | Linux |
 | RE-LOCK-133 | READY | O | Direct assignment and preset replacement with locked clip, locked lane, pending gesture, read-only and disabled slots. | Linux |
 | RE-COPY-134 | READY | O | Collect project to new folder, move originals away, reopen and edit direct MIDI; no lost media, stale prints or wrong bank. | Linux |
-| RE-LIFT-126 | READY | O | Cross-loader migration fixture: old unknown marker passthrough, current effective slot and unsupported future versions. | Linux |
-| RE-DEVICE-127 | READY | O | Null backend rate change and retry preserve direct MIDI slot identity, notes and source media. | Integrator |
 | RE-INVERSE-128 | READY | O | BABA2-01 remaining literal CLI invocation and matched rendered PCM on sparse depth override project. | Linux |
-| RE-CHANNEL-122 | FALLBACK | O | Export multi-channel passage and identify irrecoverable fields on reimport. | Linux |
+| RE-MAP-142 | FALLBACK | O | Trace rack M1 vs GUI zero-based SetMacro, reconstruct matching plain cutoff in a direct project and compare persisted points. | Linux |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
 
 ### Linux Coordinator · #2
@@ -145,11 +146,11 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-VIEW-100 | ACTIVE | R+D | Combine both refreshed inputs on task/rune-live-integration. Verify viewport, grouped editing and save/reopen before single pin to Windows QA and Baba. | QA |
+| LX-MIDI-108 | ACTIVE | H | [Integrate MIDI](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7872451685) with direct instrument starter and 16-bar editability. QA/Baba pin remains O. | QA |
 | LX-MONITOR-106 | READY | O | Compare the monitored dry patch with the bound arrangement including macros and transport restart. | Integrator |
 | LX-QUARTET-107 | READY | O | Four independent editable instrument parts, insert FX, automation and retained note render inspection. | QA |
-| LX-RANGE-103 | READY | R | BABA2-10 user-selected export path, range, cancellation and original preservation. | QA |
-| LX-SPACE-104 | READY | R | BABA2-12 trace Space from OS text input through search and commands, check actual field text. | QA |
+| LX-IDLE-109 | READY | O | Measure post-panic dry monitor idle, prove no lost note or release from any idle fast path. | Integrator |
+| LX-INPUT-110 | READY | H+O | Adapt native input events to shared monitor IDs with exact release, channel scope and disconnection safety. | Integrator |
 | LX-CLIPBOARD-95 | READY | R | Check cross-clip note paste across different snap grids, repeated duplication and off-grid pickups; prove untouched source and atomic refusal on a short target. | Integrator |
 | LX-TOUCH-84 | READY | Q | Test Lift at `8dfa64becb4b65a5ab81d770f275d03ff6f7ae93` in a two-hand chord phrase. Check voice balance, transient peaks, first release and mono loss. | Interface |
 | LX-GRID-13 | BLOCKED | W+A | Matched first difference at sample 69 on all local profiles vs `ec05bd0aaca17876370079456e74d524b1160d39`. Pin retained; paired intermediate signals needed for root attribution. | Plugin |

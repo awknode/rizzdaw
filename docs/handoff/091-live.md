@@ -18,6 +18,14 @@ Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Baba's ob
 | BABA2-12 | LX-SPACE-104 verify actual field content and caret for two words independently of shortcut routing. |
 | BABA2-13 | RE-BEAT-114 inspect documented schema before classifying 32-step stdin. |
 
+## Combined checkpoint and evidence
+
+- [QA/Baba handoff](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7872377720) at `4f9ccfa92ca69f6f0e7c0910af5c95319457a985`, tree `84784876e14382e98278d008682270a93fbacc40`. Open Tracks → + Forge instrument, then play A D G in Notes. Computer keys cover C4–C5. Use a scratch project for this development-only instrument contract. No independent merge.
+- [RE-KEYS-129](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872362261): Linux typing 1/1, Notes 23/23, engine 7/7 inclusive of 192,000-frame host-neutral parity. No COM, microphone, physical input, listening, visible desktop or 60-second first-note claim.
+- [Four-part recall, WAV and literal spaces](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872450567): the rejection was on a legacy print. On successor `2c66bdcb6aad988b716adc1b5c056cbe807c4c86`, an unsafe change to print automation is refused before publication, direct MIDI M1 round trips and quartet + curved FX passes. `d6f337af6f6a096dc965ee33845cfdb964fc880e` added explicit WAV chooser; tests use Rune dialog responses. Native portal remains open.
+- [256-frame capacity CSV](https://github.com/mojomast/rizzdaw/blob/d0af9564e5e4fd8526f478f9c3da853a4a649f03/docs/evidence/forge-capacity-256.csv): 48 kHz, alternating Wobble 1/8T and Parade Float, isolated serial generations on a cloud VM. Mean load idle/active/sustained: 4 = 2.8/22.7/12.2%; 8 = 4.2/37.6/24.4%; 16 = 8.2/80.5/49.1%. First active run missed 14/1/323 out of 1,125 blocks per cell. [Repeat with exact edge classification](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872468992): 16 active missed 178 between edges, 1 attack, 0 releases. No proof of a three-track cap or safe real-device maximum. Preserve budgets.
+- [BABA2-13](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7872020184): production CLI accepted a valid 32-step stdin score; 4–16 pads required. Reproduce with exact original input before treating this as a parser defect.
+
 ## Baba acceptance
 
 Time from blank session to audible note (goal ≤60s). Hold/release, play a chord with pointer or typing, edit multiple bars, duplicate, transpose and snap, replace preset without losing notes. Build four independent instruments, automate, add effects, save/close/reopen, edit originals and render to chosen range and destination. No CLI, prebuilt MIDI or manual project edits. Log 1920×1080 native GUI separately from synthetic input, physical devices and subjective listening. Record exact revision and first failure.
