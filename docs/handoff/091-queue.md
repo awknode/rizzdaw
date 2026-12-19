@@ -68,8 +68,9 @@ case at the next boundary. One result batch per new question; mark absent hardwa
 |---|---|---|---|---|
 | QA-MIDI-01 | COMPLETED | M | [Native automation accepted](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861027668): 59 focused tests including collisions, focus loss and wrap. | Linux |
 | QA-QUIT-01 | COMPLETED | C | [7,440 s cloud supplement accepted](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7861027789). | RE + Linux |
-| QA-G1-02 | ACTIVE | L | Pressure Lock seed 7: switch preview before ready, cancel generation, create, edit percussion and reopen copy. Retain project/captures; distinguish null output from physical listening. | Linux |
-| QA-PDC-03 | READY | N+D | Native delayed gain/plugin changes across rapid tempo edits; record sample alignment and delay-limit rejection on the temporary projection. No merge. | Linux + RE |
+| QA-G1-02 | COMPLETED | L | [Pressure Lock seed 7](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861119118): native automated edits, reopen and null output. Physical listening NOT RUN. | Linux |
+| QA-PDC-03 | ACTIVE | N+D | Native delayed gain/plugin changes across rapid tempo edits; record sample alignment and delay-limit rejection on the temporary projection. No merge. | Linux + RE |
+| QA-EXPR-10 | READY | N | Verify existing K4 catalog expression boundaries, unsupported inputs and persisted note data on Windows. Report unsupported editor features separately. | Linux |
 | QA-ARR-04 | READY | N | Edit sequencer pattern, duplicate arrangement region, adjust automation, undo/redo and render reopened edit; compare positions, duration and selected-section PCM. | Linux |
 | QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
 | QA-G7-06 | READY | L | Capture G7 creation and drop evidence and D1 guided bass journey on matching preview. Label physical listening NOT RUN if unavailable. | Linux |
@@ -120,8 +121,9 @@ existing checklist; preserve gates and final-note refusal until dispositions. No
 |---|---|---|---|---|
 | RE-WININV-01 | COMPLETED | W+R | [Locked Windows runtime inventory](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860788660): Linux checked inventory and lock hashes. Actual module/notice comparison awaits a bundle. | Plugin + QA |
 | RE-XPLAT-02 | COMPLETED | R+W | [Windows/Linux checker fixtures](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860881863): swapped platform, missing module, identity and case collision. Linux verified both evidence hashes, synthetic Windows scope. | Plugin |
-| RE-PORT-03 | ACTIVE | P+S | Independently map portable fixtures to canonical patch/program/version evidence. Detect lost non-scalar routes and stale fingerprints without editing adapter tests. | Plugin + Integrator |
-| RE-ROLLBACK-04 | READY | L+N | Offline project compatibility fixture: valid older input, separately upgraded copy, corrupt/future rejection and original hash restoration; preserve different GUI/CLI scope. | QA |
+| RE-PORT-03 | COMPLETED | P+S | [352 canonical patch matches](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7861077982); via scaling and depth override coverage still open. | Plugin + Integrator |
+| RE-ROLLBACK-04 | ACTIVE | L+N | Offline project compatibility fixture: valid older input, separately upgraded copy, corrupt/future rejection and original hash restoration; preserve different GUI/CLI scope. | QA |
+| RE-ROUTE-10 | READY | P+S | Extend offline compatibility checker with synthetic via-scaled route and depth override round trips. Detect stripped via and stale depth independently. No adapter edits. | Plugin + Integrator |
 | RE-NL-05 | READY | N+L | Review sequencer and dynamics telemetry compatibility with NL1 routing and print. Return specific uncovered signal paths or approval with pinned test references. | Linux |
 | RE-AUTO-06 | READY | R | Reusable evidence check: bind toolchain, lock, commit, tree and module identity; reject stale/mixed input and suppress unchanged work without accepting missing rows. | Linux + QA |
 | RE-SCOPE-09 | READY | R+W | Derive notice scope deltas from locked Windows inventory. Distinguish missing runtime licenses from build-only differences; test one missing runtime and one build-only row. | Plugin + Linux |
