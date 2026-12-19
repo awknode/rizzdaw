@@ -2120,6 +2120,96 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
 }
 
 #[test]
+fn editor_compact_browser_overlay_intercepts_covered_rotary_input() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 720,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+
+        let control_bounds = crate::editor::scalar_control_bounds(2, 7, 720., 532.);
+        let covered_point = rizz_vm::forge::control::LogicalPoint::new(
+            control_bounds.center().x,
+            control_bounds.y + 40.,
+        );
+        assert_eq!(control_bounds.center().x, 276.);
+        assert_eq!(control_bounds.y + 40., 260.);
+        assert!(
+            (8. ..=308.).contains(&covered_point.x) && (252. ..=272.).contains(&covered_point.y),
+            "test point must be inside the compact browser status overlay"
+        );
+
+        let press = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let release = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let (button, _, _) = view.test_browser_geometry();
+        press(button);
+        assert!(view.test_browser_state().0);
+
+        let osc1 = param_index(ID_OSC1_POS).unwrap();
+        recorder.0.borrow_mut().clear();
+        press(covered_point);
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "covered rotary input reached the scalar adapter through the browser overlay"
+        );
+        assert_eq!(plugin.value(osc1), 0.5);
+        assert!(
+            view.test_browser_state().0,
+            "status-panel input must remain inside the open browser"
+        );
+
+        let (button, _, _) = view.test_browser_geometry();
+        press(button);
+        assert!(!view.test_browser_state().0);
+        recorder.0.borrow_mut().clear();
+        press(covered_point);
+        release(covered_point);
+        let events = recorder.0.borrow();
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[0].0, 0,
+            "uncovered rotary press must begin one gesture"
+        );
+        assert_eq!(events[1].0, 2, "rotary release must end that gesture");
+        assert!(events.iter().all(|(_, id, _)| *id == ID_OSC1_POS));
+        drop(events);
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn factory_browser_stale_row_indices_fail_before_patch_mutation() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
