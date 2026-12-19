@@ -9800,6 +9800,14 @@ fn factory_bus_mapping_and_parameter_contracts() {
             prefetch.getPrefetchableSupport(null_mut()),
             kInvalidArgument
         );
+        let requirements = c.cast::<IProcessContextRequirements>().unwrap();
+        assert_ne!(
+            requirements.getProcessContextRequirements()
+                & crate::processor::process_context_flags_to_ffi(
+                    IProcessContextRequirements_::Flags_::kNeedCycleMusic
+                ),
+            0
+        );
         assert_eq!(c.terminate(), kResultOk);
     }
 }
@@ -14791,6 +14799,23 @@ fn transport_music_at(sample: i64, tempo: f64) -> f64 {
     sample as f64 * tempo / (60. * 48000.)
 }
 
+fn cycled_transport_context(
+    sample: i64,
+    music: f64,
+    tempo: f64,
+    cycle_start: i64,
+    cycle_end: i64,
+) -> ProcessContext {
+    let mut context = continuous_transport_context(sample, music, tempo);
+    context.state |= states_and_flags_to_ffi(
+        ProcessContext_::StatesAndFlags_::kCycleActive
+            | ProcessContext_::StatesAndFlags_::kCycleValid,
+    );
+    context.cycleStartMusic = transport_music_at(cycle_start, tempo);
+    context.cycleEndMusic = transport_music_at(cycle_end, tempo);
+    context
+}
+
 fn transport_loop_cases() -> [(&'static str, u8, f32); 3] {
     [
         ("Wobble 1/8T", 60, 1.),
@@ -14865,6 +14890,240 @@ fn host_transport_loop_matches_shared_runtime_bit_exactly() {
             "{preset} key {key} velocity {velocity}"
         );
     }
+}
+
+fn synced_lfo_wrap_patch() -> String {
+    let mut patch: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+    let set = patch["set"].as_object_mut().unwrap();
+    set.insert("osc1.level".into(), serde_json::json!(0.));
+    set.insert("osc2.level".into(), serde_json::json!(0.));
+    set.insert("filter1.mode".into(), serde_json::json!("off"));
+    set.insert("env1.sustain".into(), serde_json::json!(1.));
+    set.insert("lfo1.global".into(), serde_json::json!(true));
+    set.insert("lfo1.sync".into(), serde_json::json!("1/32"));
+    patch["route"] = serde_json::json!([{
+        "slot": 1,
+        "source": "lfo1",
+        "dest": "osc1.level",
+        "depth": 0.45,
+    }]);
+    let patch = patch.to_string();
+    let bound = RecipeBanks::default().bind(&patch).unwrap();
+    let route = bound.routes[0].expect("synced LFO wrap route");
+    assert!(matches!(route.source, Source::Lfo(1)));
+    assert_eq!(route.dest, control_id("osc1.level").unwrap());
+    assert_eq!(route.depth, 0.45);
+    patch
+}
+
+fn wrap_transport_blocks() -> [(i64, i32); 3] {
+    [(28_800, 1200), (25_680, 3120), (28_800, 960)]
+}
+
+fn continuous_transport_blocks() -> [(i64, i32); 3] {
+    [(28_800, 1200), (30_000, 3120), (33_120, 960)]
+}
+
+fn direct_synced_lfo_render(raw: &str, blocks: &[(i64, i32)], retrigger_at_wrap: bool) -> Stereo {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(raw).unwrap();
+    let tempo = TempoBpm::new(100.).unwrap();
+    let map = ConstantTempoMap::new(tempo, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let mut direct_l = Vec::new();
+    let mut direct_r = Vec::new();
+    for (block_index, &(base, frames)) in blocks.iter().enumerate() {
+        let positions: Vec<_> = (base..base + i64::from(frames)).collect();
+        let mut events = Vec::new();
+        if block_index == 0 {
+            events.push(LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 69,
+                    velocity: 1.,
+                },
+            });
+        }
+        if retrigger_at_wrap && block_index == 1 {
+            events.push(LiveEvent {
+                sample: 0,
+                gate: LiveGate::NoteOff { lane: 0 },
+            });
+            events.push(LiveEvent {
+                sample: 0,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 69,
+                    velocity: 1.,
+                },
+            });
+        }
+        let mut left = vec![0.; frames as usize];
+        let mut right = vec![0.; frames as usize];
+        node.render_live(&positions, &events, &mut left, &mut right, &mut ());
+        direct_l.extend(left);
+        direct_r.extend(right);
+    }
+    (direct_l, direct_r)
+}
+
+fn plugin_synced_lfo_render(raw: &str, blocks: &[(i64, i32)]) -> Stereo {
+    unsafe {
+        let c = instance();
+        restore_patch_on_instance(&c, raw);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 5280);
+        let mut plugin_l = Vec::new();
+        let mut plugin_r = Vec::new();
+        for (block_index, &(base, frames)) in blocks.iter().enumerate() {
+            let events = if block_index == 0 {
+                vec![note_on_id(1, 69, 1, 1.)]
+            } else {
+                Vec::new()
+            };
+            let input = ComWrapper::new(Events(events))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let mut context =
+                continuous_transport_context(base, transport_music_at(base, 100.), 100.);
+            let (left, right) = process_with_context(&p, input.as_ptr(), frames, &mut context);
+            plugin_l.extend(left);
+            plugin_r.extend(right);
+        }
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        (plugin_l, plugin_r)
+    }
+}
+
+fn stereo_bits_from(stereo: &Stereo, start: usize) -> (Vec<u32>, Vec<u32>) {
+    (
+        stereo.0[start..].iter().map(|x| x.to_bits()).collect(),
+        stereo.1[start..].iter().map(|x| x.to_bits()).collect(),
+    )
+}
+
+#[test]
+fn synced_global_lfo_mid_note_host_cycle_matches_studio_positions_without_gate_reset() {
+    let patch = synced_lfo_wrap_patch();
+    let wrap = wrap_transport_blocks();
+    let plugin = plugin_synced_lfo_render(&patch, &wrap);
+    let studio = direct_synced_lfo_render(&patch, &wrap, false);
+    assert!(
+        plugin
+            .0
+            .iter()
+            .chain(&plugin.1)
+            .any(|sample| sample.abs() > 0.001),
+        "synced LFO wrap comparison must be audible"
+    );
+    assert_eq!(
+        stereo_bits(&plugin),
+        stereo_bits(&studio),
+        "mid-note host cycle diverged from Studio live positions"
+    );
+
+    let continuous = direct_synced_lfo_render(&patch, &continuous_transport_blocks(), false);
+    assert_ne!(
+        stereo_bits_from(&studio, 1200),
+        stereo_bits_from(&continuous, 1200),
+        "the looped clock discontinuity had no audible phase effect"
+    );
+    let retriggered = direct_synced_lfo_render(&patch, &wrap, true);
+    assert_ne!(
+        stereo_bits_from(&studio, 1200),
+        stereo_bits_from(&retriggered, 1200),
+        "the correct clock-jump render is indistinguishable from a gate reset"
+    );
+}
+
+#[test]
+fn synced_global_lfo_inside_one_host_block_cycle_matches_studio_positions() {
+    let patch = synced_lfo_wrap_patch();
+    unsafe {
+        let c = instance();
+        restore_patch_on_instance(&c, &patch);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 5280);
+        let input = ComWrapper::new(Events(vec![note_on_id(1, 69, 1, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut context = cycled_transport_context(28_800, 1., 100., 25_680, 30_000);
+        let plugin = process_with_context(&p, input.as_ptr(), 5280, &mut context);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let studio = direct_synced_lfo_render(&patch, &wrap_transport_blocks(), false);
+        assert_eq!(
+            stereo_bits(&plugin),
+            stereo_bits(&studio),
+            "an unsplit host block containing the cycle diverged from Studio live positions"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_synced_global_lfo_mid_note_cycle_matches_studio_positions() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    let patch = synced_lfo_wrap_patch();
+    let state = native_vst3_state_envelope(&interchange_state_bytes(&patch));
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+    let instance = rizz_core::PluginInstanceId::new();
+    host.authorize_instrument(instance, FORGE_ID).unwrap();
+    assert_eq!(
+        host.restore_instance(FORGE_ID, "Forge", instance, Some(&state)),
+        rizz_plugin_clap::host_service::RestoreOutcome::Restored
+    );
+    let (mut processor, _) = host.checkout_processor(instance, 48_000, 5280).unwrap();
+    let tempo = TempoBpm::new(100.).unwrap();
+    let map = ConstantTempoMap::new(tempo, 48000).unwrap();
+    let mut plugin_l = Vec::new();
+    let mut plugin_r = Vec::new();
+    let wrap = wrap_transport_blocks();
+    for (block_index, &(base, frames)) in wrap.iter().enumerate() {
+        let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(1);
+        if block_index == 0 {
+            events.note_channel(1, 1, 0, 69, 127);
+        }
+        let mut left = vec![0.; frames as usize];
+        let mut right = vec![0.; frames as usize];
+        let time = rizz_plugin_clap::PluginTransport::new(&map, base, true, Some((25_680, 30_000)));
+        processor.play_at(&mut left, &mut right, &events, time);
+        plugin_l.extend(left);
+        plugin_r.extend(right);
+    }
+    drop(processor);
+    host.poll();
+    assert!(!host.is_active(instance));
+    host.remove_instance(instance);
+
+    let plugin = (plugin_l, plugin_r);
+    let studio = direct_synced_lfo_render(&patch, &wrap, false);
+    assert!(
+        plugin
+            .0
+            .iter()
+            .chain(&plugin.1)
+            .any(|sample| sample.abs() > 0.001),
+        "native host synced LFO cycle comparison must be audible"
+    );
+    assert_eq!(
+        stereo_bits(&plugin),
+        stereo_bits(&studio),
+        "native host mid-note cycle diverged from Studio live positions"
+    );
 }
 
 #[test]

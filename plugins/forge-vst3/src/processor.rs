@@ -149,7 +149,19 @@ unsafe fn stereo_output(data: &mut ProcessData) -> Option<(*mut f32, *mut f32)> 
     (!pair[0].is_null() && !pair[1].is_null() && pair[0] != pair[1]).then_some((pair[0], pair[1]))
 }
 
-fn process_context_flags_to_ffi(flags: IProcessContextRequirements_::Flags) -> u32 {
+pub(crate) fn process_context_flags_to_ffi(flags: IProcessContextRequirements_::Flags) -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        flags as u32
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        flags
+    }
+}
+
+#[allow(clippy::unnecessary_cast)]
+fn process_context_state_to_ffi(flags: ProcessContext_::StatesAndFlags) -> u32 {
     #[cfg(target_os = "windows")]
     {
         flags as u32
@@ -176,10 +188,45 @@ impl IProcessContextRequirementsTrait for Plugin {
     unsafe fn getProcessContextRequirements(&self) -> u32 {
         process_context_flags_to_ffi(
             IProcessContextRequirements_::Flags_::kNeedProjectTimeMusic
+                | IProcessContextRequirements_::Flags_::kNeedCycleMusic
                 | IProcessContextRequirements_::Flags_::kNeedTempo
                 | IProcessContextRequirements_::Flags_::kNeedTransportState,
         )
     }
+}
+
+fn process_context_cycle_samples(context: &ProcessContext, base: i64) -> Option<(i64, i64)> {
+    let required = process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kCycleActive)
+        | process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kCycleValid)
+        | process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kTempoValid);
+    if context.state & required != required
+        || !context.tempo.is_finite()
+        || context.tempo <= 0.
+        || !context.sampleRate.is_finite()
+        || context.sampleRate <= 0.
+    {
+        return None;
+    }
+    let scale = context.sampleRate * 60. / context.tempo;
+    let convert = |music: f64| {
+        let samples = music * scale;
+        (samples.is_finite() && samples.abs() < 9.0e18).then(|| samples.round() as i64)
+    };
+    let length = convert(context.cycleEndMusic - context.cycleStartMusic)?;
+    if length <= 0 {
+        return None;
+    }
+    let end = if context.state
+        & process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid)
+        != 0
+    {
+        let until_end = convert(context.cycleEndMusic - context.projectTimeMusic)?;
+        base.checked_add(until_end)?
+    } else {
+        convert(context.cycleEndMusic)?
+    };
+    let start = end.checked_sub(length)?;
+    Some((start, end))
 }
 
 impl IAudioProcessorTrait for Plugin {
@@ -395,7 +442,12 @@ impl IAudioProcessorTrait for Plugin {
                 node.set_live_tempo(context.tempo);
             }
         }
-        if !render.render_live_block(base, left, right) {
+        let cycle = if playing {
+            context.and_then(|context| process_context_cycle_samples(context, base))
+        } else {
+            None
+        };
+        if !render.render_live_block_with_cycle(base, left, right, cycle) {
             left.fill(0.);
             right.fill(0.);
             self.output_peak_feed.publish_output_block(left, right);

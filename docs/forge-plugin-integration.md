@@ -405,6 +405,18 @@ Implemented and covered by the embedded host harness:
   while remaining distinct from holding glide open, and a post-reset restart
   after an audible pre-reset glide history is bit-identical to a clean
   instance after matched silent timeline advancement;
+- global synced LFO phase across a mid-note host cycle: at 100 BPM a held
+  note uses the Studio live position sequence 28800..29999 followed by
+  25680..29760. The adapter requests host cycle music, translates active valid
+  VST3 cycle fields into an exclusive sample range, and emits the jump inside
+  one unsplit 5280-sample host block rather than requiring the host to split at
+  the boundary. That embedded render is bit-identical to direct shared Forge
+  rendering at those positions, and the actual native host remains bit-identical
+  across its transport-split segment sequence. Repeated short cycles and invalid
+  cycle ranges are covered at the position-generator level. The post-wrap
+  output is distinct from both a continuous-clock reference and an explicit
+  gate retrigger reference, identifying the audible change as the transport
+  clock discontinuity rather than a gate reset;
 - block-size-independent rendering across uniform 32-1024 sample blocks and
   irregular changing block sizes;
 - pitch bend through the shared voice path;

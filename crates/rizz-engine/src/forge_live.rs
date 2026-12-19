@@ -449,6 +449,32 @@ impl Default for RenderState {
     }
 }
 
+fn fill_live_positions(positions: &mut [i64], base: i64, cycle: Option<(i64, i64)>) -> i64 {
+    let valid_cycle = cycle.filter(|&(start, end)| end > start);
+    let mut position = if let Some((start, end)) = valid_cycle
+        && base >= end
+    {
+        let cycle_len = i128::from(end) - i128::from(start);
+        let offset = (i128::from(base) - i128::from(end)) % cycle_len;
+        (i128::from(start) + offset) as i64
+    } else {
+        base
+    };
+    for slot in positions {
+        *slot = position;
+        position = if let Some((start, end)) = valid_cycle {
+            if position == end - 1 {
+                start
+            } else {
+                position.wrapping_add(1)
+            }
+        } else {
+            position.wrapping_add(1)
+        };
+    }
+    position
+}
+
 impl RenderState {
     pub fn new() -> Self {
         Self {
@@ -1091,14 +1117,25 @@ impl RenderState {
     /// live renderer. Positions are prepared storage owned by this state; no
     /// allocation occurs here.
     pub fn render_live_block(&mut self, base: i64, left: &mut [f32], right: &mut [f32]) -> bool {
+        self.render_live_block_with_cycle(base, left, right, None)
+    }
+
+    /// Render with an optional exclusive host cycle range in sample positions.
+    /// Hosts are not required to split processing at a cycle boundary, so live
+    /// modulation positions must reproduce the jump inside a larger block
+    /// without treating it as a note gate.
+    pub fn render_live_block_with_cycle(
+        &mut self,
+        base: i64,
+        left: &mut [f32],
+        right: &mut [f32],
+        cycle: Option<(i64, i64)>,
+    ) -> bool {
         let len = left.len();
         if len != right.len() || len > self.positions.len() {
             return false;
         }
-        for (index, position) in self.positions[..len].iter_mut().enumerate() {
-            *position = base + index as i64;
-        }
-        self.frame = base + len as i64;
+        self.frame = fill_live_positions(&mut self.positions[..len], base, cycle);
         let Some(node) = &mut self.node else {
             return false;
         };
@@ -1278,5 +1315,37 @@ impl GenerationExchange {
 
     pub fn live_reset_generation(&self) -> u64 {
         self.reset_generation.load(Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fill_live_positions;
+
+    #[test]
+    fn live_positions_wrap_inside_one_block_without_a_gate_event() {
+        let mut positions = vec![0; 5280];
+        let next = fill_live_positions(&mut positions, 28_800, Some((25_680, 30_000)));
+        assert_eq!(positions[0], 28_800);
+        assert_eq!(positions[1199], 29_999);
+        assert_eq!(positions[1200], 25_680);
+        assert_eq!(positions[5279], 29_759);
+        assert_eq!(next, 29_760);
+    }
+
+    #[test]
+    fn live_positions_repeat_short_cycles_and_normalize_late_starts() {
+        let mut positions = vec![0; 9];
+        let next = fill_live_positions(&mut positions, 14, Some((10, 12)));
+        assert_eq!(positions, [10, 11, 10, 11, 10, 11, 10, 11, 10]);
+        assert_eq!(next, 11);
+    }
+
+    #[test]
+    fn live_positions_ignore_invalid_cycles() {
+        let mut positions = vec![0; 4];
+        let next = fill_live_positions(&mut positions, 20, Some((22, 22)));
+        assert_eq!(positions, [20, 21, 22, 23]);
+        assert_eq!(next, 24);
     }
 }
