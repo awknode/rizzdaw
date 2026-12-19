@@ -194,6 +194,9 @@ def main():
     m = sub.add_parser('motion', help='Study moving pulse width on captured recipe frames')
     m.add_argument('frames', type=Path)
     m.add_argument('out', type=Path)
+    i = sub.add_parser('impact', help='Suggest focused development checks from pinned local Cargo inputs')
+    i.add_argument('before')
+    i.add_argument('after')
     r = sub.add_parser('render', help='Render selected factory programs; keep measurements by default')
     r.add_argument('worker', type=Path)
     r.add_argument('out', type=Path)
@@ -217,6 +220,9 @@ def main():
     elif args.cmd == 'clock':
         from forge_lab_clock import run
         run(args.out)
+    elif args.cmd == 'impact':
+        from forge_lab_impact import show
+        show(args.before, args.after)
     elif args.cmd == 'motion':
         script = HERE.parents[1] / 'rizz-dsp/examples/forge_pulse_motion.py'
         sp.run([sys.executable,'-B',script,args.frames,args.out], check=True,
