@@ -134,6 +134,7 @@ pub const FACTORY_BROWSER_GROUP_HEIGHT: f32 = 20.;
 pub const FACTORY_BROWSER_COMPACT_ROW_HEIGHT: f32 = 26.;
 pub const FACTORY_BROWSER_ROW_HEIGHT: f32 = 30.;
 pub const FACTORY_BROWSER_SPACING: f32 = 4.;
+pub const FACTORY_BROWSER_CLEAR_WIDTH: f32 = 56.;
 
 /// Total browser chrome geometry in logical points before host scale. Row and
 /// group rectangles in [`FactoryBrowserView`] use list-content coordinates:
@@ -144,6 +145,7 @@ pub struct FactoryBrowserFrame {
     pub height: f32,
     pub compact: bool,
     pub search_bounds: LogicalRect,
+    pub clear_bounds: LogicalRect,
     pub list_bounds: LogicalRect,
     pub status_bounds: LogicalRect,
     pub row_height: f32,
@@ -173,11 +175,18 @@ pub fn factory_browser_frame(width: f32, height: f32) -> Result<FactoryBrowserFr
     };
     let list_y = FACTORY_BROWSER_SEARCH_HEIGHT + FACTORY_BROWSER_SPACING;
     let list_height = height - list_y - FACTORY_BROWSER_STATUS_HEIGHT - FACTORY_BROWSER_SPACING;
+    let search_width = width - FACTORY_BROWSER_CLEAR_WIDTH - FACTORY_BROWSER_SPACING;
     Ok(FactoryBrowserFrame {
         width,
         height,
         compact,
-        search_bounds: LogicalRect::new(0., 0., width, FACTORY_BROWSER_SEARCH_HEIGHT),
+        search_bounds: LogicalRect::new(0., 0., search_width, FACTORY_BROWSER_SEARCH_HEIGHT),
+        clear_bounds: LogicalRect::new(
+            search_width + FACTORY_BROWSER_SPACING,
+            0.,
+            FACTORY_BROWSER_CLEAR_WIDTH,
+            FACTORY_BROWSER_SEARCH_HEIGHT,
+        ),
         list_bounds: LogicalRect::new(0., list_y, width, list_height),
         status_bounds: LogicalRect::new(
             0.,
@@ -187,6 +196,20 @@ pub fn factory_browser_frame(width: f32, height: f32) -> Result<FactoryBrowserFr
         ),
         row_height,
     })
+}
+
+/// Visible clear/reset control for scoped search. Clearing keeps keyboard
+/// navigation inside the browser and restores the cursor to the current
+/// selected identity when that preset exists in the supplied library.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserClearView {
+    pub label: String,
+    pub enabled: bool,
+    pub restore_match_index: Option<usize>,
+    pub bounds: LogicalRect,
+    pub focus_order: usize,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
 }
 
 /// A non-focusable hierarchy header inserted when the filtered match order
@@ -201,9 +224,10 @@ pub struct FactoryBrowserGroupView {
 }
 
 /// Paint/hit/accessibility state for one filtered preset row. `match_index`
-/// is the only activation index: pass it back to `choose_match` after checking
-/// that the browser query and library snapshot are unchanged. `focus_order`
-/// starts after search (`0`) and follows filtered match order.
+/// is the activation index within the current filtered list; pass it together
+/// with `name` to `choose_match_named` so a stale row cannot activate a
+/// different preset after the query or library changes. `focus_order`
+/// starts after search (`0`) and clear (`1`), then follows filtered match order.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FactoryBrowserRowView {
     pub match_index: usize,
@@ -230,15 +254,17 @@ pub enum FactoryBrowserItem {
 
 /// Reusable host-neutral browser presentation contract. It contains no host
 /// parameter IDs, pixels, platform handles, scroll position or focus objects.
-/// Search has focus order zero; row focus order follows filtered match order.
-/// Row activation is explicit selection through `choose_match`; keyboard
-/// preview remains the separate `preview_move`/`preview_key` semantic.
+/// Search has focus order zero and Clear focus order one; row focus order
+/// follows filtered match order after them. Row activation is explicit
+/// selection through `choose_match_named`; keyboard preview remains the
+/// separate `preview_move`/`preview_key` semantic.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FactoryBrowserView {
     pub frame: FactoryBrowserFrame,
     pub query: String,
     pub search_label: String,
     pub search_help: String,
+    pub clear: FactoryBrowserClearView,
     pub empty_text: String,
     pub status_text: String,
     pub status_accessibility: String,
@@ -326,7 +352,7 @@ pub fn factory_browser_view(
         rows.push(FactoryBrowserRowView {
             match_index,
             library_index,
-            focus_order: match_index + 1,
+            focus_order: match_index + 2,
             name: preset.name.clone(),
             hierarchy: format!("{group_title} / {}", preset.name),
             metadata_summary,
@@ -359,6 +385,23 @@ pub fn factory_browser_view(
         (bounds.y * 1000.) as i32
     });
 
+    let restore_match_index = presets
+        .iter()
+        .position(|preset| preset.name == draft.name());
+    let clear = FactoryBrowserClearView {
+        label: "Clear".into(),
+        enabled: !browser.query().is_empty(),
+        restore_match_index,
+        bounds: frame.clear_bounds,
+        focus_order: 1,
+        accessibility_label: "Clear preset search".into(),
+        accessibility_help: if restore_match_index.is_some() {
+            "Clear the search and restore the keyboard cursor to the current sound.".into()
+        } else {
+            "Clear the search. The current sound is not in the supplied preset library.".into()
+        },
+    };
+
     FactoryBrowserView {
         frame,
         query: browser.query().to_owned(),
@@ -368,6 +411,7 @@ pub fn factory_browser_view(
             "use bank, genre, character or tag scopes such as bank:\"Bass\" for exact metadata."
         )
         .into(),
+        clear,
         empty_text: "No presets match".into(),
         status_text,
         status_accessibility,
@@ -454,9 +498,37 @@ impl PresetBrowser {
         }
     }
 
-    pub fn clear(&mut self) {
+    fn clear(&mut self) {
         self.query.clear();
         self.cursor = None;
+    }
+
+    /// Restore the keyboard cursor to the current selected preset identity
+    /// when that identity is visible in the current filtered match list. This
+    /// does not alter the query or draft. Returns the restored match index.
+    pub fn restore_cursor_to_selection(
+        &mut self,
+        presets: &[Preset],
+        selected_name: &str,
+    ) -> Option<usize> {
+        let matches = self.matching_indices(presets);
+        self.cursor = matches
+            .iter()
+            .position(|index| presets[*index].name == selected_name);
+        self.cursor
+    }
+
+    /// Clear the query and restore the keyboard cursor to the current
+    /// selected preset identity when it exists in the supplied library. The
+    /// draft is not mutated; clearing search is navigation, not selection.
+    /// This is the supported host-facing clear operation.
+    pub fn clear_query_to_selection(
+        &mut self,
+        presets: &[Preset],
+        selected_name: &str,
+    ) -> Option<usize> {
+        self.query.clear();
+        self.restore_cursor_to_selection(presets, selected_name)
     }
 
     /// Cursor within the filtered match list, not the unfiltered preset list.
@@ -559,8 +631,9 @@ impl PresetBrowser {
     /// Explicitly choose a preset known to the host, such as a row activated
     /// outside the filtered browser. A successful selection clears the query
     /// and cursor; failure preserves them for correction or cancellation.
-    /// Rows inside the filtered browser should normally use `choose_match` so
-    /// stale row indices cannot select a hidden preset.
+    /// Rows inside the filtered browser should normally use
+    /// `choose_match_named` so stale row indices cannot select a hidden or
+    /// different preset.
     pub fn choose<'a>(
         &mut self,
         draft: &mut Draft,
@@ -571,19 +644,25 @@ impl PresetBrowser {
         Ok(preset)
     }
 
-    /// Explicitly choose a row in the currently filtered match list. The row
-    /// index is validated before any draft mutation, so a stale click after
-    /// the query or library changed cannot select the wrong preset.
-    pub fn choose_match<'a>(
+    /// Explicitly choose a row in the currently filtered match list. Both
+    /// the row index and expected row identity are validated before any draft
+    /// mutation, so a stale click after the query or library changed cannot
+    /// select a different preset. Failure preserves query and cursor.
+    pub fn choose_match_named<'a>(
         &mut self,
         draft: &mut Draft,
         presets: &'a [Preset],
         match_index: usize,
+        expected_name: &str,
     ) -> Result<&'a Preset, String> {
         let matches = self.matching_indices(presets);
         let preset_index = *matches
             .get(match_index)
             .ok_or("Stale Forge preset browser row")?;
-        self.choose(draft, &presets[preset_index])
+        let preset = &presets[preset_index];
+        if preset.name != expected_name {
+            return Err("Stale Forge preset browser row".into());
+        }
+        self.choose(draft, preset)
     }
 }

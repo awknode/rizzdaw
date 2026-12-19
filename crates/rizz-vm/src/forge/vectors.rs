@@ -17,9 +17,9 @@ use super::control::{
     RotaryControlFlowLayout, RotaryControlLayout, RotaryPlayableFlowLayout, ScalarControl,
     ScalarGestureEnd, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
     rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_drag_begin,
-    rotary_control_drag_input, rotary_control_flow_layout, rotary_control_step,
-    rotary_control_type, rotary_control_view, rotary_input_modifiers, rotary_playable_flow_layout,
-    rotary_playable_flow_layout_auto,
+    rotary_control_drag_input, rotary_control_flow_layout, rotary_control_reset,
+    rotary_control_step, rotary_control_type, rotary_control_view, rotary_input_modifiers,
+    rotary_playable_flow_layout, rotary_playable_flow_layout_auto,
 };
 use super::editor::SlotEditor;
 use super::embedding::physical_to_logical_points;
@@ -1386,6 +1386,7 @@ pub struct FactoryBrowserResizeVector {
     pub compact: bool,
     pub row_height: f32,
     pub search_bounds: LogicalRect,
+    pub clear_bounds: LogicalRect,
     pub list_bounds: LogicalRect,
     pub status_bounds: LogicalRect,
     pub list_content_height: f32,
@@ -1428,6 +1429,7 @@ fn browser_resize_vector(
         compact: frame.compact,
         row_height: frame.row_height,
         search_bounds: frame.search_bounds,
+        clear_bounds: frame.clear_bounds,
         list_bounds: frame.list_bounds,
         status_bounds: frame.status_bounds,
         list_content_height: view.list_content_height,
@@ -1455,6 +1457,12 @@ pub struct FactoryBrowserVectorReport {
     pub previewed_status: String,
     pub explicit_choice_cleared_query: bool,
     pub explicit_choice_cleared_cursor: bool,
+    pub clear_restore_match_index: usize,
+    pub clear_restored_selected_cursor: bool,
+    pub clear_kept_draft_patch: bool,
+    pub stale_out_of_range_rejected: bool,
+    pub stale_mismatched_in_range_rejected: bool,
+    pub stale_rejection_preserved_patch: bool,
     pub edited_status: String,
     pub cancel_restored_opening_patch: bool,
     pub canceled_status: String,
@@ -1517,7 +1525,7 @@ pub fn validate_factory_browser_vectors(
         .iter()
         .map(|row| row.hierarchy.clone())
         .collect::<Vec<_>>();
-    if focus_order != [1, 2, 3] || hierarchy.iter().any(|path| !path.contains('/')) {
+    if focus_order != [2, 3, 4] || hierarchy.iter().any(|path| !path.contains('/')) {
         return Err("factory browser hierarchy/focus vector mismatch".into());
     }
 
@@ -1551,7 +1559,7 @@ pub fn validate_factory_browser_vectors(
     if !previewed_status.contains("local changes") {
         return Err("factory browser preview did not remain local-edit state".into());
     }
-    let chosen = browser.choose_match(&mut draft, &presets, 0)?;
+    let chosen = browser.choose_match_named(&mut draft, &presets, 0, &scoped_match_names[0])?;
     if chosen.name != scoped_match_names[0] {
         return Err("factory browser explicit row choice mismatch".into());
     }
@@ -1559,6 +1567,41 @@ pub fn validate_factory_browser_vectors(
     let explicit_choice_cleared_cursor = browser.cursor().is_none();
     if !explicit_choice_cleared_query || !explicit_choice_cleared_cursor {
         return Err("factory browser explicit choice did not clear query/cursor".into());
+    }
+
+    browser.set_query("deep");
+    if browser.matching_indices(&presets) != [1] {
+        return Err("factory browser clear fixture query mismatch".into());
+    }
+    let patch_before_clear = draft.patch().clone();
+    let clear_restore_match_index = browser
+        .clear_query_to_selection(&presets, draft.name())
+        .ok_or("factory browser clear did not restore selected identity")?;
+    let clear_kept_draft_patch = draft.patch() == &patch_before_clear;
+    let clear_view = factory_browser_view(&browser, &presets, &draft, frame);
+    let clear_restored_selected_cursor = clear_view
+        .rows
+        .get(clear_restore_match_index)
+        .is_some_and(|row| row.selected && row.cursor && row.name == draft.name());
+    if !browser.query().is_empty() || !clear_kept_draft_patch || !clear_restored_selected_cursor {
+        return Err("factory browser clear did not restore selection without mutation".into());
+    }
+
+    browser.set_query("deep");
+    let stale_patch = draft.patch().clone();
+    let stale_out_of_range_rejected = browser
+        .choose_match_named(&mut draft, &presets, 1, "Deep Diction")
+        .is_err();
+    browser.set_query("cloud");
+    let stale_mismatched_in_range_rejected = browser
+        .choose_match_named(&mut draft, &presets, 0, "Deep Diction")
+        .is_err();
+    let stale_rejection_preserved_patch = draft.patch() == &stale_patch;
+    if !stale_out_of_range_rejected
+        || !stale_mismatched_in_range_rejected
+        || !stale_rejection_preserved_patch
+    {
+        return Err("factory browser stale row activation was not rejected safely".into());
     }
 
     draft.set_plain("osc1.pos", 0.625)?;
@@ -1584,13 +1627,19 @@ pub fn validate_factory_browser_vectors(
         previewed_status,
         explicit_choice_cleared_query,
         explicit_choice_cleared_cursor,
+        clear_restore_match_index,
+        clear_restored_selected_cursor,
+        clear_kept_draft_patch,
+        stale_out_of_range_rejected,
+        stale_mismatched_in_range_rejected,
+        stale_rejection_preserved_patch,
         edited_status,
         cancel_restored_opening_patch,
         canceled_status,
         focus_order,
         hierarchy,
-        preview_contract: "keyboard preview_move/preview_key preview locally; explicit choose/choose_match commits the editor selection",
-        row_activation_contract: "row activation is immediate explicit choose_match selection, not hover preview",
+        preview_contract: "keyboard preview_move/preview_key preview locally; explicit choose/choose_match_named commits the editor selection",
+        row_activation_contract: "row activation is immediate explicit choose_match_named selection with row identity validation, not hover preview",
     })
 }
 
@@ -2715,6 +2764,52 @@ pub struct AccessibilityEditableValueVector {
     pub value_announcement: String,
 }
 
+/// Canonical keyboard, precision, exact-entry and announcement evidence for
+/// one control in the seven-control playable rotary surface. The vector uses
+/// logical host-neutral operations; native key delivery and focus objects are
+/// still consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryAccessibilityVector {
+    pub key: &'static str,
+    pub caption: &'static str,
+    pub focus_index: usize,
+    pub previous_focus_key: &'static str,
+    pub next_focus_key: &'static str,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+    pub normalized_step: f64,
+    pub default_readout: String,
+    pub typed_input: &'static str,
+    pub typed_readout: String,
+    pub value_announcement: String,
+    pub invalid_input: &'static str,
+    pub invalid_rejected: bool,
+    pub invalid_error: String,
+    pub invalid_readout: String,
+    pub invalid_retry_committed: bool,
+    pub invalid_retry_readout: String,
+    pub coarse_step_delta: f64,
+    pub coarse_step_readout: String,
+    pub fine_step_delta: f64,
+    pub fine_step_readout: String,
+    pub fine_step_is_tighter: bool,
+    pub escape_cancel_restored: bool,
+    pub escape_restored_readout: String,
+    pub reset_committed: bool,
+    pub reset_readout: String,
+    pub reset_restored_default: bool,
+}
+
+/// Canonical cyclic traversal order for the seven-control playable rotary
+/// surface. Hosts construct native tab chains, but must preserve this order
+/// and wrap at both ends.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryAccessibilitySurfaceVector {
+    pub ordered_keys: Vec<&'static str>,
+    pub tab_order: &'static str,
+    pub controls: Vec<RotaryAccessibilityVector>,
+}
+
 /// Boundary statement for host navigation implementations.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AccessibilityFocusContract {
@@ -2742,6 +2837,7 @@ pub struct AccessibilityVectorReport {
     pub controls: Vec<AccessibilityControlVector>,
     pub typed_entry_vectors: Vec<&'static str>,
     pub editable_value_vectors: Vec<AccessibilityEditableValueVector>,
+    pub rotary_surface: RotaryAccessibilitySurfaceVector,
     pub focus_contract: AccessibilityFocusContract,
     pub action_contract: AccessibilityActionContract,
     pub patch_fixture: &'static str,
@@ -2790,6 +2886,197 @@ const EDITABLE_VALUE_VECTOR_IDS: &[&str] = &[
     "scalar-typed-choice-retry",
     "scalar-reset-explicit",
 ];
+
+fn rotary_step_accessibility_state(
+    target: Target,
+    key: &'static str,
+    steps: f64,
+    fine: bool,
+) -> Result<(bool, String, f64), String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let before = ScalarControl::bind(&draft, key)
+        .ok_or_else(|| format!("missing rotary accessibility control {key}"))?
+        .normalized();
+    let mut transaction = rotary_control_begin(&draft, key)
+        .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+    rotary_control_step(&mut transaction, &mut draft, steps, fine)?;
+    let changed = matches!(
+        transaction.commit(&mut draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    );
+    let control = ScalarControl::bind(&draft, key)
+        .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+    Ok((
+        changed,
+        control.readout(),
+        (control.normalized() - before).abs(),
+    ))
+}
+
+fn validate_rotary_accessibility_surface(
+    target: Target,
+) -> Result<RotaryAccessibilitySurfaceVector, String> {
+    let keys = ROTARY_HOST_BACKED_KEYS;
+    let mut controls = Vec::with_capacity(keys.len());
+    for (index, &key) in keys.iter().enumerate() {
+        let draft = fresh_vector_draft(target)?;
+        let control = ScalarControl::bind(&draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+        let caption = rotary_control_caption(key)
+            .ok_or_else(|| format!("missing rotary accessibility caption {key}"))?;
+        let default_readout = control.readout();
+        let default_normalized = control.normalized();
+        let snapshot = ScalarSnapshot::bind(&draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility snapshot {key}"))?;
+        let view = rotary_control_view(
+            LogicalRect::new(
+                0.,
+                0.,
+                ROTARY_CONTROL_COMPACT_SIZE.width,
+                ROTARY_CONTROL_COMPACT_SIZE.height,
+            ),
+            &snapshot,
+            true,
+            super::control::ScalarGestureVisualState::Idle,
+        )?;
+        if view.text.caption != caption || !view.accessibility.label.starts_with(caption) {
+            return Err(format!("invalid rotary accessibility metadata for {key}"));
+        }
+
+        let typed_input = rotary_typed_entry(key)
+            .ok_or_else(|| format!("missing rotary accessibility typed input {key}"))?;
+        let (typed_changed, typed_readout) =
+            rotary_commit_readout(target, key, |transaction, draft| {
+                rotary_control_type(transaction, draft, typed_input)
+            })?;
+        if !typed_changed {
+            return Err(format!(
+                "rotary accessibility typed input did not mutate {key}"
+            ));
+        }
+
+        let invalid_input = "not a number";
+        let mut invalid_draft = fresh_vector_draft(target)?;
+        let mut invalid_transaction = rotary_control_begin(&invalid_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+        let invalid_result =
+            rotary_control_type(&mut invalid_transaction, &mut invalid_draft, invalid_input);
+        let invalid_error = match invalid_result {
+            Ok(_) => String::new(),
+            Err(error) => error,
+        };
+        let invalid_control = ScalarControl::bind(&invalid_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+        let invalid_readout = invalid_control.readout();
+        let invalid_rejected = !invalid_error.is_empty()
+            && invalid_readout == default_readout
+            && (invalid_control.normalized() - default_normalized).abs() < VECTOR_EPSILON;
+        if !invalid_rejected {
+            return Err(format!(
+                "rotary accessibility invalid input was not rejected without mutation for {key}"
+            ));
+        }
+        let retry_mutated =
+            rotary_control_type(&mut invalid_transaction, &mut invalid_draft, typed_input)?;
+        let retry_end = invalid_transaction.commit(&mut invalid_draft)?;
+        let invalid_retry_readout = rotary_readout(&invalid_draft, key)?;
+        let invalid_retry_committed = retry_mutated
+            && matches!(retry_end, ScalarGestureEnd::Commit { changed: true })
+            && invalid_retry_readout == typed_readout;
+        if !invalid_retry_committed {
+            return Err(format!(
+                "rotary accessibility invalid input was not retryable for {key}"
+            ));
+        }
+
+        let step_direction = if default_normalized > 0.5 { -1. } else { 1. };
+        let (coarse_changed, coarse_step_readout, coarse_step_delta) =
+            rotary_step_accessibility_state(target, key, step_direction, false)?;
+        let (fine_changed, fine_step_readout, fine_step_delta) =
+            rotary_step_accessibility_state(target, key, step_direction, true)?;
+        let fine_step_is_tighter = fine_step_delta < coarse_step_delta;
+        if !coarse_changed || !fine_changed || !fine_step_is_tighter {
+            return Err(format!(
+                "rotary accessibility coarse/fine keyboard steps invalid for {key}"
+            ));
+        }
+
+        let mut escape_draft = fresh_vector_draft(target)?;
+        let mut escape_transaction = rotary_control_begin(&escape_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+        rotary_control_type(&mut escape_transaction, &mut escape_draft, typed_input)?;
+        let escape_end = escape_transaction.cancel(&mut escape_draft)?;
+        let escape_control = ScalarControl::bind(&escape_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+        let escape_restored_readout = escape_control.readout();
+        let escape_cancel_restored =
+            matches!(escape_end, ScalarGestureEnd::Cancel { restored: true })
+                && escape_restored_readout == default_readout
+                && escape_draft.patch()["set"].get(key).is_none();
+        if !escape_cancel_restored {
+            return Err(format!(
+                "rotary accessibility Escape cancellation did not restore {key}"
+            ));
+        }
+
+        let mut reset_draft = fresh_vector_draft(target)?;
+        let mut typed_transaction = rotary_control_begin(&reset_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+        rotary_control_type(&mut typed_transaction, &mut reset_draft, typed_input)?;
+        typed_transaction.commit(&mut reset_draft)?;
+        let mut reset_transaction = rotary_control_begin(&reset_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility transaction {key}"))?;
+        rotary_control_reset(&mut reset_transaction, &mut reset_draft)?;
+        let reset_end = reset_transaction.commit(&mut reset_draft)?;
+        let reset_control = ScalarControl::bind(&reset_draft, key)
+            .ok_or_else(|| format!("missing rotary accessibility control {key}"))?;
+        let reset_readout = reset_control.readout();
+        let reset_committed = matches!(reset_end, ScalarGestureEnd::Commit { changed: true });
+        let reset_restored_default = reset_readout == default_readout
+            && (reset_control.normalized() - default_normalized).abs() < VECTOR_EPSILON;
+        if !reset_committed || !reset_restored_default {
+            return Err(format!(
+                "rotary accessibility reset did not restore the canonical default for {key}"
+            ));
+        }
+
+        controls.push(RotaryAccessibilityVector {
+            key,
+            caption,
+            focus_index: index,
+            previous_focus_key: keys[(index + keys.len() - 1) % keys.len()],
+            next_focus_key: keys[(index + 1) % keys.len()],
+            accessibility_label: view.accessibility.label,
+            accessibility_help: view.accessibility.help,
+            normalized_step: view.accessibility.numeric_step,
+            default_readout,
+            typed_input,
+            value_announcement: typed_readout.clone(),
+            typed_readout,
+            invalid_input,
+            invalid_rejected,
+            invalid_error,
+            invalid_readout,
+            invalid_retry_committed,
+            invalid_retry_readout,
+            coarse_step_delta,
+            coarse_step_readout,
+            fine_step_delta,
+            fine_step_readout,
+            fine_step_is_tighter,
+            escape_cancel_restored,
+            escape_restored_readout,
+            reset_committed,
+            reset_readout,
+            reset_restored_default,
+        });
+    }
+    Ok(RotaryAccessibilitySurfaceVector {
+        ordered_keys: keys.to_vec(),
+        tab_order: "ROTARY_HOST_BACKED_KEYS ascending; reverse traversal uses the reverse order; both directions wrap at the ends; Escape leaves the surface when no edit is active",
+        controls,
+    })
+}
 
 /// Validate and emit canonical accessibility vectors. This covers fallback
 /// labels, semantic focus membership/order and the typed-entry scalar vector
@@ -2900,6 +3187,7 @@ pub fn validate_accessibility_vectors(target: Target) -> Result<AccessibilityVec
         controls,
         typed_entry_vectors,
         editable_value_vectors,
+        rotary_surface: validate_rotary_accessibility_surface(target)?,
         focus_contract: AccessibilityFocusContract {
             section_order: "ControlSection::ALL ascending",
             within_section_order: "canonical descriptor registry order",

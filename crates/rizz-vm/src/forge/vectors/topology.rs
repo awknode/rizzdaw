@@ -481,7 +481,7 @@ fn apply_input(
                 .position(|index| factory_presets[index].name == name)
                 .ok_or_else(|| format!("Factory preset {name} is not a visible browser row"))?;
             preset_browser
-                .choose_match(draft, factory_presets, match_index)
+                .choose_match_named(draft, factory_presets, match_index, name)
                 .map(|_| ())
         }
         T::PerformanceFactoryMacro {
