@@ -2094,6 +2094,28 @@ fn playable_audition_touch_selects_velocity_compares_and_releases_on_blur() {
     };
     assert_eq!(h.state().0.audition_touch.held_count(), 1);
 
+    h.get_by_label("Audition hold C4").click();
+    h.run_steps(3);
+    let mouse_cleanup = h.state_mut().0.take_audition_intents();
+    assert_eq!(mouse_cleanup, vec![AuditionIntent::NoteOff { token }]);
+    assert_eq!(h.state().0.audition_touch.held_count(), 0);
+
+    let hold = h.get_by_label("Audition hold C4");
+    hold.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let intents = h.state_mut().0.take_audition_intents();
+    assert_eq!(
+        intents.len(),
+        1,
+        "second keyboard activation should latch again"
+    );
+    let AuditionIntent::NoteOn { token, .. } = intents[0] else {
+        panic!("unexpected second hold intents: {intents:?}");
+    };
+    assert_eq!(h.state().0.audition_touch.held_count(), 1);
+
     h.state_mut().0.page = Page::Instrument;
     h.run_steps(3);
     let cleanup = h.state_mut().0.take_audition_intents();

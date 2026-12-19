@@ -991,7 +991,10 @@ impl Editor {
                         let id = control_ui.scope_id();
                         let down = response.is_pointer_button_down_on();
                         let mut pointer_released = false;
-                        if down && !self.audition_pointer_holds.contains_key(&id) {
+                        if down
+                            && self.audition_latched_hold.is_none()
+                            && !self.audition_pointer_holds.contains_key(&id)
+                        {
                             let (token, intents) = self.audition_touch.press();
                             self.audition_pointer_holds.insert(id, token);
                             self.queue_audition_intents(intents);
@@ -1005,9 +1008,14 @@ impl Editor {
                         // complete momentary touch, never a stuck latched note.
                         let pointer_clicked = response.clicked_by(egui::PointerButton::Primary);
                         if pointer_clicked && !pointer_released {
-                            let (token, on) = self.audition_touch.press();
-                            let off = self.audition_touch.release(token);
-                            self.queue_audition_intents(on.into_iter().chain(off));
+                            if let Some((_, token)) = self.audition_latched_hold.take() {
+                                let intents = self.audition_touch.release(token);
+                                self.queue_audition_intents(intents);
+                            } else {
+                                let (token, on) = self.audition_touch.press();
+                                let off = self.audition_touch.release(token);
+                                self.queue_audition_intents(on.into_iter().chain(off));
+                            }
                         } else if response.clicked() && !pointer_clicked && !pointer_released {
                             // Keyboard and assistive-technology activation toggles a
                             // sustained hold; pointer activation remains momentary.
