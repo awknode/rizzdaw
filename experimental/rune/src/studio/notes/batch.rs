@@ -74,21 +74,31 @@ pub(super) fn enabled(notes: &[MidiNote], group: &[usize], end: i64, delta: Midi
 }
 
 pub(super) fn transform(s: &mut Studio, source: &Arc<Clip>, group: &[usize], delta: MidiTransform) {
-    if group.len() < 2
-        || current(s).is_none_or(|c| !Arc::ptr_eq(c, source))
-        || indices(s, source) != group
-    {
+    if group.len() < 2 || indices(s, source) != group {
         return;
     }
-    let Some(primary) = selected_note_index(s, source) else {
-        return;
-    };
-    super::edit(s, source, Some(primary), |ctl| {
-        ctl.transform_notes(source, group, delta)
+    edit_selection(s, source, |ctl, selected| {
+        ctl.transform_notes(source, selected, delta)
     });
+}
+
+// Grid changes and timing edits publish a fresh clip without reordering notes.
+// Keep the whole selection, so changing resolution never narrows the next edit.
+pub(super) fn edit_selection(
+    s: &mut Studio,
+    source: &Arc<Clip>,
+    command: impl FnOnce(&mut Controller, &[usize]) -> anyhow::Result<()>,
+) {
+    if current(s).is_none_or(|c| !Arc::ptr_eq(c, source)) {
+        return;
+    }
+    let group = indices(s, source);
+    let primary = selected_note_index(s, source);
+    super::edit(s, source, primary, |ctl| command(ctl, &group));
     // edit() follows the primary to its new immutable clip. Only restore the
     // other indices if that same order-preserving publication succeeded.
-    if s.notice.is_empty()
+    if let Some(primary) = primary
+        && s.notice.is_empty()
         && current(s)
             .is_some_and(|c| c.id() == source.id() && selected_note_index(s, c) == Some(primary))
     {
@@ -97,6 +107,19 @@ pub(super) fn transform(s: &mut Studio, source: &Arc<Clip>, group: &[usize], del
             .others
             .extend(group.iter().copied().filter(|&i| i != primary));
     }
+}
+
+pub(super) fn snap(s: &mut Studio, source: &Arc<Clip>, strength: u8) {
+    if selected_note_index(s, source).is_none() {
+        return;
+    }
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    edit_selection(s, source, |ctl, group| {
+        ctl.quantize_notes(source, group, strength)
+    });
 }
 
 fn replace(s: &mut Studio, mut next: impl Iterator<Item = usize>) {

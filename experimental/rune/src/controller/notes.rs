@@ -3,6 +3,9 @@
 #[cfg(test)]
 #[path = "notes/group_tests.rs"]
 mod group_tests;
+#[cfg(test)]
+#[path = "notes/quantize_tests.rs"]
+mod quantize_tests;
 mod smf;
 
 use super::{DocumentController, project};
@@ -15,7 +18,12 @@ use rizz_engine::{
 };
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use serde_json::{Value, json};
-use std::{collections::HashSet, fs, io::Write, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Write,
+    sync::Arc,
+};
 
 const PATTERN: &str = "org.rizzdaw.pattern";
 const MAX_BYTES: usize = 1024 * 1024;
@@ -466,6 +474,42 @@ impl DocumentController {
         })
     }
 
+    /// Move selected attacks 1–100% toward the nearest grid tick (ties later).
+    /// Preserve durations and reject the batch if distinct same-key attacks merge.
+    pub fn quantize_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        strength: u8,
+    ) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        ensure!(
+            (1..=100).contains(&strength),
+            "Quantize strength must be 1–100%"
+        );
+        self.change_midi(source, "Quantize notes", |grid| {
+            let selected = grid.selection_mask(indices)?;
+            let length = grid.bars * BAR;
+            let step = grid.step;
+            let mut origins = HashMap::with_capacity(grid.notes.len());
+            let mut changed = false;
+            for (note, moving) in grid.notes.iter_mut().zip(selected) {
+                let start = note.start;
+                if moving {
+                    let delta = (start + step / 2) / step * step - start;
+                    let distance = (delta.abs() * i64::from(strength) + 50) / 100;
+                    note.start += delta.signum() * distance;
+                    ensure!(note.fits(length), "Quantized note outside pattern");
+                    changed |= note.start != start;
+                }
+                // A shared destination is legal only for an existing double.
+                let origin = origins.entry((note.start, note.key)).or_insert(start);
+                ensure!(*origin == start, "A note already starts here at this pitch");
+            }
+            Ok(changed)
+        })
+    }
+
     pub fn quantize_midi(&mut self, source: &Arc<Clip>) -> Result<()> {
         self.change_midi(source, "Quantize pattern", |grid| {
             let length = grid.bars * BAR;
@@ -593,7 +637,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    struct Folder(PathBuf);
+    pub(super) struct Folder(pub(super) PathBuf);
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);

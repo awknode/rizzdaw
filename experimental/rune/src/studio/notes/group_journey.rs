@@ -1,4 +1,4 @@
-use super::tests::{cell_key, studio_runtime};
+use super::tests::{cell_key, key, studio_runtime};
 use super::{Controller, Studio, current, selected_note_index};
 use rune::{Mods, PhysicalInput, Runtime};
 use std::sync::Arc;
@@ -37,6 +37,41 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
         .iter()
         .map(|n| (n.key, n.start, n.duration, n.velocity))
         .collect()
+}
+
+#[test]
+fn change_grid_then_soft_and_full_snap_keep_only_selected_attacks() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = published(&rt.state);
+    rt.click("notes-grid-320");
+    rt.frame(0.016);
+    assert_eq!(published(&rt.state), original, "changing grid moved notes");
+    assert_pair_selected(&rt.state);
+    let unsnapped = rt.state.song.doc().clone();
+    rt.click("notes-snap-50");
+    rt.frame(0.016);
+    let notes = published(&rt.state);
+    assert_eq!(notes[..2], [(64, 280, 360, 87), (66, 680, 194, 96)]);
+    assert_eq!(notes[2..], original[2..]);
+    assert_pair_selected(&rt.state);
+    let half = rt.state.song.doc().clone();
+    rt.update(|_, tx| tx.focus("notes-toolbar", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Right);
+    assert_eq!(
+        rt.state.notes.toolbar_cursor.as_deref(),
+        Some("notes-snap-100")
+    );
+    key(&mut rt, rune::Key::Enter);
+    let notes = published(&rt.state);
+    assert_eq!(notes[..2], [(64, 320, 360, 87), (66, 640, 194, 96)]);
+    assert_eq!(notes[2..], original[2..]);
+    assert_pair_selected(&rt.state);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&half, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&unsnapped, rt.state.song.doc()));
+    Ok(())
 }
 
 #[test]
