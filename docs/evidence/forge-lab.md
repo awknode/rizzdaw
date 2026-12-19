@@ -175,6 +175,36 @@ session policy still need coverage. The experimental clock stays isolated.
 
 ## Private listening
 
+### Factory legato
+
+`python3 -B "$slot" --quick python3 -B "$lab" voice "$D/voice"` projects
+only `2c23f901`'s voice delta onto `6196e56e`. Each of the six legato presets
+changes 141 frames, all inside the three 1 ms gain transitions. A Long Chute
+derivative adds velocity → position and interrupts the ramp after 19 frames,
+returning 17 frames later: 130 changed frames inside the allowed windows.
+Poly control Wobble 1/8T is unchanged. Largest single-sample steps at note
+changes (not maximum step across the whole sound):
+
+| Program | Stock | Ramp |
+|---|---:|---:|
+| Long Chute | .04005 | .00076 |
+| Lip Slide | .05838 | .00118 |
+| Mud Skipper | .07451 | .00158 |
+| Ice Ramp | .04737 | .00098 |
+| Old Radio | .04150 | .00086 |
+| Slalom | .04351 | .00093 |
+| Interrupted derivative | .04324 | .00087 |
+
+16/16 render pairs matched at 127 and 511 frames. 24192 guarded 127-frame
+callbacks including short final blocks, zero allocations. Median CPU per
+worker process including binding and file output was 88.83 vs 93.60 ms on
+one VPS pass. Do not infer a callback regression or improvement from that.
+The private workbench contains eight matched/raw pairs, loops and ABX.
+Compare 0.50–0.85 s and 1.10–1.50 s before choosing an articulation.
+This Class C trial remains isolated pending listening and paired callback cost.
+
+### Preset exploration
+
 `python3 -B "$lab" gallery "$D/live" "$D/FactoryRoom"` checks all 128 original
 PCM hashes before producing 48 kHz PCM24 listening copies. A shared loudness
 target respects the most transient preset's peak margin. An 80 ms fade is applied
