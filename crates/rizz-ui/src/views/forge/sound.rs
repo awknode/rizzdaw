@@ -15,6 +15,13 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+pub(super) type OscillatorSectionCache = (
+    OscillatorSectionSettings,
+    u32,
+    u32,
+    Arc<OscillatorSectionView>,
+);
+
 #[derive(Clone, PartialEq)]
 pub(super) struct OscillatorSectionSettings([Value; OSCILLATOR_SECTION_VALUE_SUFFIXES.len()]);
 
@@ -32,12 +39,7 @@ pub(super) struct Cache {
     workers: [Option<JoinHandle<Frames>>; 2],
     pub(super) filters: [Option<(Response, ResponseCurve)>; 2],
     pub(super) filter_sections: [Option<(Response, u32, u32, FilterResponseSectionView)>; 2],
-    pub(super) oscillator_sections: [Option<(
-        OscillatorSectionSettings,
-        u32,
-        u32,
-        Arc<OscillatorSectionView>,
-    )>; 2],
+    pub(super) oscillator_sections: [Option<OscillatorSectionCache>; 2],
     pub(super) envelopes: [Option<(EnvelopeShape, Vec<f32>)>; 3],
 }
 
