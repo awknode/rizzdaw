@@ -84,6 +84,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let filter_response = match vectors::validate_filter_response_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -95,6 +102,7 @@ fn main() {
             "factory_browser_row_count": factory_browser.compact.row_count,
             "session_workflow_reopen_revision": session_workflow.reopened_revision,
             "envelope_adsr_focus_count": envelope_adsr.focus_order.len(),
+            "filter_response_focus_count": filter_response.focus_order.len(),
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
@@ -104,6 +112,7 @@ fn main() {
             "factory_browser": factory_browser,
             "session_workflow": session_workflow,
             "envelope_adsr": envelope_adsr,
+            "filter_response": filter_response,
         }))
         .expect("serialize vector reports")
     );

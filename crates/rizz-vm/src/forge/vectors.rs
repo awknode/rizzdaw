@@ -26,6 +26,10 @@ use super::embedding::physical_to_logical_points;
 use super::envelope::{
     EnvelopeAdsrSectionView, EnvelopeAdsrTaper, env1_adsr_view, envelope_adsr_required_height,
 };
+use super::filter::{
+    FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
+    filter_response_required_height, filter1_response_view,
+};
 use super::{Draft, Preset, Target, json};
 use rizz_core::{NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
@@ -1774,6 +1778,324 @@ pub fn validate_envelope_adsr_vectors(target: Target) -> Result<EnvelopeAdsrVect
         preview_sample_count: updated.preview.samples.len(),
         preview_peak,
         preview_contract: "samples come from the canonical Forge envelope processor over gate-on/hold/gate-off; sustain markers and handles share normalized preview time",
+        entry_contract: "exact entry is physical-unit canonical scalar input; coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
+    })
+}
+
+/// Canonical machine-readable result of the cohesive filter-response section
+/// vectors. The views are serializable host-neutral state; native painting,
+/// scrolling, focus delivery, undo and publication remain consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterResponseVectorReport {
+    pub compact: FilterResponseSectionView,
+    pub expanded: FilterResponseSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub typed_min_cutoff_wire: Value,
+    pub typed_min_cutoff_normalized: f64,
+    pub typed_max_cutoff_wire: Value,
+    pub typed_max_cutoff_normalized: f64,
+    pub min_cutoff_x: f32,
+    pub max_cutoff_x: f32,
+    pub fine_cutoff_delta: f64,
+    pub typed_max_resonance_wire: Value,
+    pub typed_max_resonance_normalized: f64,
+    pub max_resonance_handle: f32,
+    pub reset_cutoff_normalized: f64,
+    pub reset_cutoff_text: String,
+    pub reset_resonance_normalized: f64,
+    pub reset_preserved_mode: String,
+    pub reset_preserved_cascade: bool,
+    pub resonance_cancel_restored_opening_patch: bool,
+    pub off_preview_flat: bool,
+    pub off_direct_manipulation_enabled: bool,
+    pub stock_resonance_peak_db: f32,
+    pub cascade_peak_db: f32,
+    pub cascade_peak_delta_db: f32,
+    pub extreme_peak_db: f32,
+    pub extreme_peak_x: f32,
+    pub extreme_positive_peak_clamped: bool,
+    pub extreme_feedback: String,
+    pub preview_sample_count: usize,
+    pub preview_matches_canonical_analysis: bool,
+    pub preview_contract: &'static str,
+    pub entry_contract: &'static str,
+}
+
+fn commit_rotary_type(draft: &mut Draft, key: &str, text: &str) -> Result<f64, String> {
+    let mut transaction = rotary_control_begin(draft, key)
+        .ok_or_else(|| format!("filter response vector missing control {key}"))?;
+    rotary_control_type(&mut transaction, draft, text)?;
+    transaction.commit(draft)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("filter response vector missing committed control {key}"))
+}
+
+fn commit_rotary_reset(draft: &mut Draft, key: &str) -> Result<f64, String> {
+    let mut transaction = rotary_control_begin(draft, key)
+        .ok_or_else(|| format!("filter response vector missing control {key}"))?;
+    transaction.change(draft, Gesture::Reset)?;
+    transaction.commit(draft)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("filter response vector missing reset control {key}"))
+}
+
+fn commit_scalar_type(draft: &mut Draft, key: &str, text: &str) -> Result<(), String> {
+    let mut transaction = ScalarTransaction::begin(draft, key)
+        .ok_or_else(|| format!("filter response vector missing control {key}"))?;
+    transaction.change(draft, Gesture::Type(text.into()))?;
+    transaction.commit(draft)?;
+    Ok(())
+}
+
+/// Validate compact/expanded geometry, focus order, canonical tapers, physical
+/// endpoints, fine keyboard precision, safe reset/cancellation, off-state
+/// preview truthfulness and unclamped cascade peak feedback for Filter 1.
+pub fn validate_filter_response_vectors(
+    target: Target,
+) -> Result<FilterResponseVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty)?;
+    let compact_height = filter_response_required_height(true);
+    let expanded_height = filter_response_required_height(false);
+    let compact = filter1_response_view(&draft, 300., compact_height)?;
+    let expanded = filter1_response_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || compact.preview.samples.len() != super::analysis::Response::POINTS
+        || compact.mode.choices.len() != 9
+    {
+        return Err("compact filter response section shape mismatch".into());
+    }
+    if expanded.frame.compact
+        || expanded.frame.preview_bounds.height <= compact.frame.preview_bounds.height
+        || expanded.cutoff.bounds.width <= compact.cutoff.bounds.width
+        || (expanded.mode.bounds.y - expanded.cascade.bounds.y).abs() > 1e-6
+        || (compact.mode.bounds.y - compact.cascade.bounds.y).abs() < 1.
+        || compact.frame.axis_bounds.y < compact.frame.preview_bounds.bottom()
+        || compact.frame.feedback_bounds.y < compact.frame.axis_bounds.bottom()
+        || compact.frame.cutoff_control_bounds.y < compact.frame.feedback_bounds.bottom()
+    {
+        return Err("expanded filter response resize geometry mismatch".into());
+    }
+    if compact.cutoff.taper != FilterResponseTaper::Log
+        || compact.resonance.taper != FilterResponseTaper::Linear
+        || compact.cutoff.unit != "Hz"
+        || compact.resonance.unit != "r"
+    {
+        return Err("filter response canonical taper/unit mismatch".into());
+    }
+    let focus_keys = [
+        compact.cutoff.key.clone(),
+        compact.resonance.key.clone(),
+        compact.mode.key.clone(),
+        compact.cascade.key.clone(),
+        compact.negative.key.clone(),
+    ]
+    .into_iter()
+    .collect::<Vec<_>>();
+    let focus_order = [
+        compact.cutoff.focus_order,
+        compact.resonance.focus_order,
+        compact.mode.focus_order,
+        compact.cascade.focus_order,
+        compact.negative.focus_order,
+    ]
+    .into_iter()
+    .collect::<Vec<_>>();
+    if focus_keys
+        != [
+            "filter1.cutoff",
+            "filter1.resonance",
+            "filter1.mode",
+            "filter1.cascade",
+            "filter1.negative",
+        ]
+        || focus_order != [1, 2, 3, 4, 5]
+    {
+        return Err("filter response compact focus vector mismatch".into());
+    }
+    if (compact.cutoff.keyboard_step - 0.01).abs() > VECTOR_EPSILON
+        || (compact.cutoff.keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
+        || (compact.resonance.keyboard_step - 0.01).abs() > VECTOR_EPSILON
+        || (compact.resonance.keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
+    {
+        return Err("filter response keyboard precision vector mismatch".into());
+    }
+
+    let default_cutoff = compact.cutoff.normalized;
+    let mut fine = rotary_control_begin(&draft, "filter1.cutoff")
+        .ok_or("filter response vector missing fine cutoff control")?;
+    let gesture = fine.control().step_gesture(1., true);
+    fine.change(&mut draft, gesture)?;
+    fine.commit(&mut draft)?;
+    let fine_cutoff_delta = ScalarControl::bind(&draft, "filter1.cutoff")
+        .ok_or("filter response vector missing fine cutoff result")?
+        .normalized()
+        - default_cutoff;
+    if (fine_cutoff_delta - 0.001).abs() > VECTOR_EPSILON {
+        return Err(format!(
+            "filter response fine cutoff delta mismatch: {fine_cutoff_delta}"
+        ));
+    }
+    commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+
+    let typed_min_cutoff_normalized = commit_rotary_type(&mut draft, "filter1.cutoff", "20 Hz")?;
+    let typed_min_cutoff_wire = draft.patch()["set"]
+        .get("filter1.cutoff")
+        .cloned()
+        .ok_or("filter response minimum cutoff did not write canonical wire state")?;
+    let min_view = filter1_response_view(&draft, 300., compact_height)?;
+    let min_cutoff_x = min_view.preview.cutoff_x;
+    if typed_min_cutoff_normalized != 0. || min_cutoff_x != 0. {
+        return Err("filter response minimum cutoff endpoint mismatch".into());
+    }
+
+    let typed_max_cutoff_normalized = commit_rotary_type(&mut draft, "filter1.cutoff", "20 kHz")?;
+    let typed_max_cutoff_wire = draft.patch()["set"]
+        .get("filter1.cutoff")
+        .cloned()
+        .ok_or("filter response maximum cutoff did not write canonical wire state")?;
+    let max_view = filter1_response_view(&draft, 300., compact_height)?;
+    let max_cutoff_x = max_view.preview.cutoff_x;
+    if typed_max_cutoff_normalized != 1. || max_cutoff_x != 1. {
+        return Err("filter response maximum cutoff endpoint mismatch".into());
+    }
+    commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+
+    let typed_max_resonance_normalized = commit_rotary_type(&mut draft, "filter1.resonance", "1")?;
+    let typed_max_resonance_wire = draft.patch()["set"]
+        .get("filter1.resonance")
+        .cloned()
+        .ok_or("filter response maximum resonance did not write canonical wire state")?;
+    let resonance_view = filter1_response_view(&draft, 300., compact_height)?;
+    let max_resonance_handle = resonance_view.preview.resonance;
+    if typed_max_resonance_normalized != 1. || max_resonance_handle != 1. {
+        return Err("filter response maximum resonance endpoint mismatch".into());
+    }
+
+    let opening_after_endpoints = draft.patch().clone();
+    let mut cancel = rotary_control_begin(&draft, "filter1.resonance")
+        .ok_or("filter response vector missing resonance cancellation control")?;
+    let gesture = cancel.control().step_gesture(-2., false);
+    cancel.change(&mut draft, gesture)?;
+    let end = cancel.cancel(&mut draft)?;
+    let resonance_cancel_restored_opening_patch = draft.patch() == &opening_after_endpoints;
+    if end != (ScalarGestureEnd::Cancel { restored: true })
+        || !resonance_cancel_restored_opening_patch
+    {
+        return Err("filter response resonance cancellation did not restore exact state".into());
+    }
+
+    commit_scalar_type(&mut draft, "filter1.mode", "off")?;
+    let off_view = filter1_response_view(&draft, 300., compact_height)?;
+    let off_preview_flat = off_view.preview.samples.iter().all(|sample| *sample == 0.);
+    if !off_preview_flat
+        || off_view.preview.direct_manipulation_enabled
+        || off_view.preview.peak_db.is_some()
+    {
+        return Err("filter response off preview is not truthful".into());
+    }
+    commit_scalar_type(&mut draft, "filter1.mode", "low")?;
+
+    commit_rotary_type(&mut draft, "filter1.resonance", "0.47")?;
+    let stock_view = filter1_response_view(&draft, 300., compact_height)?;
+    let stock_resonance_peak_db = stock_view
+        .preview
+        .peak_db
+        .ok_or("filter response stock resonance peak missing")?;
+
+    let mut cascade = ScalarTransaction::begin(&draft, "filter1.cascade")
+        .ok_or("filter response vector missing cascade control")?;
+    cascade.change(&mut draft, Gesture::SetPosition(1.))?;
+    cascade.commit(&mut draft)?;
+    let cascade_view = filter1_response_view(&draft, 300., compact_height)?;
+    let cascade_peak_db = cascade_view
+        .preview
+        .peak_db
+        .ok_or("filter response cascade peak missing")?;
+    let cascade_peak_delta_db = cascade_peak_db - stock_resonance_peak_db;
+    if cascade_peak_db < stock_resonance_peak_db * 1.9
+        || cascade_peak_db > stock_resonance_peak_db * 2.1
+    {
+        return Err(format!(
+            "filter response cascade peak mismatch: {stock_resonance_peak_db} -> {cascade_peak_db}"
+        ));
+    }
+
+    commit_rotary_type(&mut draft, "filter1.resonance", "1")?;
+    let extreme_view = filter1_response_view(&draft, 300., compact_height)?;
+    let extreme_peak_db = extreme_view
+        .preview
+        .peak_db
+        .ok_or("filter response extreme peak missing")?;
+    let extreme_peak_x = extreme_view
+        .preview
+        .peak_x
+        .ok_or("filter response extreme peak position missing")?;
+    if extreme_peak_db <= super::analysis::Response::RANGE_DB as f32
+        || !extreme_view.preview.positive_peak_clamped
+        || !extreme_view
+            .gain_text
+            .contains("display clamps above +36 dB")
+    {
+        return Err("filter response extreme cascade peak feedback mismatch".into());
+    }
+    let canonical = super::analysis::Response::read(&draft, 1).curve();
+    let preview_matches_canonical_analysis = extreme_view.preview.samples == canonical;
+    if !preview_matches_canonical_analysis {
+        return Err("filter response preview diverged from canonical analysis".into());
+    }
+
+    let reset_cutoff_normalized = commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+    let reset_resonance_normalized = commit_rotary_reset(&mut draft, "filter1.resonance")?;
+    let reset_view = filter1_response_view(&draft, 300., compact_height)?;
+    if (reset_cutoff_normalized - default_cutoff).abs() > VECTOR_EPSILON
+        || reset_resonance_normalized != 0.
+        || reset_view.mode.value != "low"
+        || !reset_view.cascade.value
+    {
+        return Err("filter response safe reset did not preserve independent state".into());
+    }
+
+    Ok(FilterResponseVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: filter_response_frame(279., compact_height).is_err(),
+        short_height_rejected: filter_response_frame(300., compact_height - 1.).is_err(),
+        focus_order,
+        focus_keys,
+        typed_min_cutoff_wire,
+        typed_min_cutoff_normalized,
+        typed_max_cutoff_wire,
+        typed_max_cutoff_normalized,
+        min_cutoff_x,
+        max_cutoff_x,
+        fine_cutoff_delta,
+        typed_max_resonance_wire,
+        typed_max_resonance_normalized,
+        max_resonance_handle,
+        reset_cutoff_normalized,
+        reset_cutoff_text: reset_view.cutoff.value_text,
+        reset_resonance_normalized,
+        reset_preserved_mode: reset_view.mode.value,
+        reset_preserved_cascade: reset_view.cascade.value,
+        resonance_cancel_restored_opening_patch,
+        off_preview_flat,
+        off_direct_manipulation_enabled: off_view.preview.direct_manipulation_enabled,
+        stock_resonance_peak_db,
+        cascade_peak_db,
+        cascade_peak_delta_db,
+        extreme_peak_db,
+        extreme_peak_x,
+        extreme_positive_peak_clamped: extreme_view.preview.positive_peak_clamped,
+        extreme_feedback: extreme_view.gain_text,
+        preview_sample_count: extreme_view.preview.samples.len(),
+        preview_matches_canonical_analysis,
+        preview_contract: "samples come from the canonical Forge filter analysis at 48 kHz over a 20 Hz–20 kHz log axis; samples are normalized to ±36 dB while peak_db/peak_x remain unclamped truthful gain feedback",
         entry_contract: "exact entry is physical-unit canonical scalar input; coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
     })
 }
