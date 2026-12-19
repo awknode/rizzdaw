@@ -391,8 +391,18 @@ def main():
                 break
         if not contention_triggered:
             raise RuntimeError("contention automation was not triggered during an observed drag")
-        a11.wait_for_log(proc, log_path, r"^hostoverwrite frame=", 4)
-        trace.append({"event": "contention_envelope_armed_and_host_write_requested_while_held", "time": time.time()})
+        hostoverwrite, _ = a11.wait_for_log(proc, log_path, r"^hostoverwrite frame=", 4)
+        hostoverwrite_value_match = re.search(r"value=([0-9.eE+-]+)", hostoverwrite.group(0))
+        pre_release_hostoverwrite_value = (
+            float(hostoverwrite_value_match.group(1)) if hostoverwrite_value_match else None
+        )
+        trace.append(
+            {
+                "event": "contention_envelope_armed_and_host_write_requested_while_held",
+                "time": time.time(),
+                "hostoverwrite_value": pre_release_hostoverwrite_value,
+            }
+        )
         a11.xdotool("mouseup", 1)
         a11.xdotool("keyup", "Shift_L")
         trace.append({"event": "contention_drag_release", "time": time.time(), "steps": contention_motion_steps})
@@ -605,7 +615,9 @@ def main():
                 (event.get("steps") for event in trace if event.get("event") == "contention_drag_release"),
                 0,
             ),
-            "value_takeover_before_release": False,
+            "pre_release_hostoverwrite_value": pre_release_hostoverwrite_value,
+            "value_takeover_before_release": pre_release_hostoverwrite_value is not None
+            and abs(pre_release_hostoverwrite_value - 0.4) <= TOLERANCE,
             "postrelease_value": postrelease_contested,
             "boundary": "REAPER keeps the open VST3 editor gesture authoritative while the button is held; the envelope/host write is armed before release and the .40 takeover is read back freshly after release.",
         },
