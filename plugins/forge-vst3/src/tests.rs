@@ -4483,6 +4483,182 @@ fn checked_in_linux_vstpreset_fixture_restores_bit_exactly() {
 }
 
 #[test]
+fn two_instance_factory_modified_sessions_recall_independent_patches_and_audio() {
+    unsafe {
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let flood = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Flood Lock")
+            .unwrap();
+        let wobble = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Wobble 1/8T")
+            .unwrap();
+
+        let plugin_a = ComWrapper::new(Plugin::new());
+        let plugin_b = ComWrapper::new(Plugin::new());
+        let component_a = plugin_a.to_com_ptr::<IComponent>().unwrap();
+        let component_b = plugin_b.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component_a.initialize(null_mut()), kResultOk);
+        assert_eq!(component_b.initialize(null_mut()), kResultOk);
+        let processor_a = plugin_a.to_com_ptr::<IAudioProcessor>().unwrap();
+        let processor_b = plugin_b.to_com_ptr::<IAudioProcessor>().unwrap();
+        prepare(&component_a, &processor_a, 256);
+        prepare(&component_b, &processor_b, 256);
+        let edit_a = plugin_a.to_com_ptr::<IEditController>().unwrap();
+        let edit_b = plugin_b.to_com_ptr::<IEditController>().unwrap();
+        let recorder_a = ComWrapper::new(RecordingComponentHandler::default());
+        let recorder_b = ComWrapper::new(RecordingComponentHandler::default());
+        assert_eq!(
+            edit_a.setComponentHandler(
+                recorder_a
+                    .to_com_ptr::<IComponentHandler>()
+                    .unwrap()
+                    .as_ptr()
+            ),
+            kResultOk
+        );
+        assert_eq!(
+            edit_b.setComponentHandler(
+                recorder_b
+                    .to_com_ptr::<IComponentHandler>()
+                    .unwrap()
+                    .as_ptr()
+            ),
+            kResultOk
+        );
+
+        assert_eq!(plugin_a.host_select_factory_preset("Rain Chain"), kResultOk);
+        assert_eq!(plugin_b.host_select_factory_preset("Flood Lock"), kResultOk);
+        let rain_params = patch_parameters(&presets::ALL[rain].patch_json());
+        let flood_params = patch_parameters(&presets::ALL[flood].patch_json());
+        assert_eq!(plugin_a.value(PROGRAM), normalized_program(rain));
+        assert_eq!(plugin_b.value(PROGRAM), normalized_program(flood));
+        assert_eq!(plugin_a.value(2), rain_params[2]);
+        assert_eq!(plugin_b.value(0), flood_params[0]);
+        recorder_a.0.borrow_mut().clear();
+        recorder_b.0.borrow_mut().clear();
+
+        let view_a = recording_editor(&plugin_a);
+        let view_b = recording_editor(&plugin_b);
+        assert_eq!(view_a.begin_scalar("osc1.pos"), kResultOk);
+        assert_eq!(view_a.change_scalar(0.62), kResultOk);
+        assert_eq!(view_a.commit_scalar(), kResultOk);
+        assert_eq!(view_b.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view_b.change_scalar(0.35), kResultOk);
+        assert_eq!(view_b.commit_scalar(), kResultOk);
+        assert_eq!(
+            recorder_a
+                .0
+                .borrow()
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>(),
+            [0, 1, 2],
+            "instance A scalar edit must be one balanced host gesture"
+        );
+        assert_eq!(
+            recorder_b
+                .0
+                .borrow()
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>(),
+            [0, 1, 2],
+            "instance B scalar edit must be one balanced host gesture"
+        );
+        assert!(
+            recorder_a
+                .0
+                .borrow()
+                .iter()
+                .all(|(_, id, _)| *id == ID_OSC1_POS)
+        );
+        assert!(
+            recorder_b
+                .0
+                .borrow()
+                .iter()
+                .all(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+        );
+
+        assert_eq!(
+            plugin_a.host_select_factory_preset("Wobble 1/8T"),
+            kResultOk
+        );
+        let wobble_params = patch_parameters(&presets::ALL[wobble].patch_json());
+        assert_eq!(plugin_a.value(PROGRAM), normalized_program(wobble));
+        assert_eq!(
+            plugin_a.value(2).to_bits(),
+            wobble_params[2].to_bits(),
+            "switching factory selections must replace the prior edited patch"
+        );
+        assert_eq!(view_a.begin_scalar("osc1.pos"), kResultOk);
+        assert_eq!(view_a.change_scalar(0.66), kResultOk);
+        assert_eq!(view_a.commit_scalar(), kResultOk);
+
+        let saved_a = save_state_bytes(&component_a);
+        let saved_b = save_state_bytes(&component_b);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let expected_a = stereo_bits(&process(&processor_a, on.as_ptr(), 256));
+        let expected_b = stereo_bits(&process(&processor_b, on.as_ptr(), 256));
+
+        let restored_a = instance();
+        let restored_b = instance();
+        assert_eq!(restore_state_bytes(&restored_a, &saved_a), kResultOk);
+        assert_eq!(restore_state_bytes(&restored_b, &saved_b), kResultOk);
+        let restored_edit_a = restored_a.cast::<IEditController>().unwrap();
+        let restored_edit_b = restored_b.cast::<IEditController>().unwrap();
+        assert_eq!(
+            restored_edit_a
+                .getParamNormalized(ID_PROGRAM_CHANGE)
+                .to_bits(),
+            normalized_program(wobble).to_bits()
+        );
+        assert_eq!(
+            restored_edit_b
+                .getParamNormalized(ID_PROGRAM_CHANGE)
+                .to_bits(),
+            normalized_program(flood).to_bits()
+        );
+        assert_eq!(restored_edit_a.getParamNormalized(ID_OSC1_POS), 0.66);
+        assert_eq!(restored_edit_b.getParamNormalized(ID_FILTER1_CUTOFF), 0.35);
+        assert_ne!(
+            restored_edit_a.getParamNormalized(ID_OSC1_POS),
+            restored_edit_b.getParamNormalized(ID_OSC1_POS),
+            "independent instances must not share modified scalar state"
+        );
+
+        let restored_processor_a = restored_a.cast::<IAudioProcessor>().unwrap();
+        let restored_processor_b = restored_b.cast::<IAudioProcessor>().unwrap();
+        prepare(&restored_a, &restored_processor_a, 256);
+        prepare(&restored_b, &restored_processor_b, 256);
+        let recalled_a = stereo_bits(&process(&restored_processor_a, on.as_ptr(), 256));
+        let recalled_b = stereo_bits(&process(&restored_processor_b, on.as_ptr(), 256));
+        assert_eq!(recalled_a, expected_a, "instance A recalled audio diverged");
+        assert_eq!(recalled_b, expected_b, "instance B recalled audio diverged");
+        assert_ne!(
+            recalled_a, recalled_b,
+            "independent recalled patches rendered identically"
+        );
+
+        assert_eq!(processor_a.setProcessing(0), kResultOk);
+        assert_eq!(processor_b.setProcessing(0), kResultOk);
+        assert_eq!(restored_processor_a.setProcessing(0), kResultOk);
+        assert_eq!(restored_processor_b.setProcessing(0), kResultOk);
+        terminate_instance(&restored_a);
+        terminate_instance(&restored_b);
+        terminate_instance(&component_a);
+        terminate_instance(&component_b);
+    }
+}
+
+#[test]
 fn session_state_round_trip_preserves_patch_and_parameters() {
     unsafe {
         let stream = ComWrapper::new(Stream::new());
