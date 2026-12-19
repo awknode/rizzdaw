@@ -536,10 +536,10 @@ impl Editor {
                                                 &row.accessibility_help,
                                             );
                                             if row.cursor {
-                                                ui.ctx().memory_mut(|memory| {
-                                                    memory.request_focus(choice.id);
-                                                });
                                                 if scrolled_cursor != Some(row.match_index) {
+                                                    ui.ctx().memory_mut(|memory| {
+                                                        memory.request_focus(choice.id);
+                                                    });
                                                     choice.scroll_to_me(Some(egui::Align::Center));
                                                     scrolled_cursor = Some(row.match_index);
                                                 }
