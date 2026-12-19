@@ -838,6 +838,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
 
         // Fixed header: title and the always-visible dismiss control. Neither
         // ever scrolls — the body below them carries everything variable.
+        // The title is hard-bounded short of the dismiss slot and ellipsizes
+        // like every other over-long label in the app: a verbose project name
+        // can never crowd the dismissal target out of the header.
+        let title_w = (modal_w - pad * 2. - 22. * u - 8. * u).max(0.);
         dialog = dialog.child(
             p.label(
                 if single {
@@ -852,6 +856,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 650.,
                 p.accent,
             )
+            .key("welcome-recovery-title")
+            .size(title_w, 18. * u)
+            .truncate()
             .absolute(pad, 16. * u),
         );
         dialog = dialog.child(
@@ -906,6 +913,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                     500.,
                     p.dim,
                 )
+                .size(body_w, 14. * u)
+                .truncate()
                 .absolute(0., body_y),
             );
             let checkpoint = row.checkpoint.clone();
@@ -960,6 +969,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                         .child(
                             p.label(row.name.clone(), 13., 600., p.ink)
                                 .size(name_width, 15. * u)
+                                .truncate()
                                 .absolute(8. * u, 0.),
                         )
                         .child(
@@ -969,6 +979,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                                 500.,
                                 p.dim,
                             )
+                            .size(name_width, 14. * u)
+                            .truncate()
                             .absolute(8. * u, 15. * u),
                         )
                         .child(recover.absolute(body_w - 96. * u - 8. * u, 2. * u)),
@@ -1885,6 +1897,40 @@ mod tests {
             "dismiss clickable without scrolling at the hardest cell"
         );
         let _ = std::fs::remove_dir_all(root2);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_modal_long_project_title_never_crowds_the_dismiss() -> anyhow::Result<()> {
+        // P2 rubric row: a verbose project name must not push the dismiss
+        // control out of the header. The title is hard-bounded short of the
+        // dismiss slot; without that bound its centre would drift right with
+        // the natural text width and this test fails.
+        let long = "My Very Long Project Title That Tests The Recovery Modal Layout";
+        for size in [(682.6667f32, 426.6667f32), (1280., 720.), (2560., 1440.)] {
+            let (root, _projects, mut rt) = offers_runtime("modal-longtitle", &[long], size)?;
+            // The palette scale: compact viewports clamp to 1.0, large ones scale up.
+            let u = (size.0 / 1440.).min(size.1 / 860.).clamp(1., 1.55);
+            let (modal_w, _) = recovery_layout(1, true, size.0, size.1, u);
+            let pad = 16. * u;
+            let title_w = (modal_w - pad * 2. - 22. * u - 8. * u).max(0.);
+            let (title_x, _) = rt.find("welcome-recovery-title").expect("title exists");
+            let (dismiss_x, _) = rt.find("welcome-recovery-dismiss").expect("dismiss exists");
+            let title_right = title_x + title_w / 2.;
+            let dismiss_left = dismiss_x - 11. * u;
+            assert!(
+                title_right <= dismiss_left + 0.01,
+                "title never reaches the dismiss slot at {size:?}: right={title_right} dismiss_left={dismiss_left}"
+            );
+            // And the dismiss remains clickable through the production path.
+            rt.click("welcome-recovery-dismiss");
+            rt.frame(0.016);
+            assert!(
+                rt.find("welcome-recovery").is_none(),
+                "dismiss clickable with a long project title at {size:?}"
+            );
+            let _ = std::fs::remove_dir_all(root);
+        }
         Ok(())
     }
 
