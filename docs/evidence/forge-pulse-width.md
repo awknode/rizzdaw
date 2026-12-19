@@ -412,6 +412,27 @@ about 82% of a frame's 10.42 µs on this machine, before filters, modulation,
 effects and the rest of the host. Keep the feature experimental pending
 whole-instrument callback measurements and musical compatibility review.
 
+## Static phase and brightness check · 2026-12-19
+
+`OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-dsp/examples/forge_pulse_frames.py DENSE_EXPORTS NEW_JSON`
+now compares complex partials to the independent integral and reports the
+power-weighted centroid of legal harmonics. Reused the stored float exports;
+all previous metrics matched within 1e-7 across 48 cases and five methods.
+Medians below cover four recipe frames × four coherent bins per amount.
+
+| PW amount | Legacy → dense centroid error | Legacy → dense phase RMS | Peak maximum |
+|---|---:|---:|---:|
+| 0.50 | −28.52 → −2.22% | 17.02 → 0.0002° | 1.000 → 1.419 |
+| 0.875 | −54.28 → −0.95% | 33.75 → 0.0003° | 1.084 → 1.884 |
+| 1.00 | −66.49 → −1.74% | 70.98 → 0.0006° | 1.084 → 1.770 |
+
+Phase is relative to the analytic source at the same sample origin. Only
+partials above 1e−5 of the respective spectral norms on both sides enter
+the angle metric; weight by reference power. Coverage falls as low as 91.54%
+of legal power at extreme width. A low phase error does not imply all partials
+survive. The higher peaks, DC removal and the difference from saved sounds
+still rule out automatic replacement. This measures static widths only.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** evaluate `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.

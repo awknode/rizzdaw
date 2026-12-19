@@ -42,9 +42,22 @@ def compare(y, ref, bins):
         return 20 * np.log10(max(1e-20, ratio))
     upper_db = db(norm(spectrum[upper]) / norm(ref[upper]))
     signal = norm(spectrum[bins])
+    # Weight phase by legal reference power. Missing partials are already
+    # penalized by error_pct; do not interpret their noise-floor phases.
+    target = ref[bins]
+    actual = spectrum[bins]
+    audible = (abs(target) > 1e-5 * norm(target)) & (abs(actual) > 1e-5 * signal)
+    if not audible.any():
+        raise ValueError('No comparable harmonics')
+    angle = np.angle(actual[audible] * target[audible].conj(), deg=True)
+    phase_rms = np.sqrt(np.average(angle**2, weights=abs(target[audible])**2))
+    retained = 100 * (norm(target[audible]) / norm(target))**2
+    centroid = np.average(bins, weights=abs(actual)**2) / np.average(bins, weights=abs(target)**2)
     spectrum[bins] = 0
     return dict(error_pct=error(ac, ideal), upper_db=upper_db, fold_db=db(norm(spectrum)/signal),
-                ac_gain_db=db(norm(ac)/norm(ideal)), mean=y.mean(), peak=abs(y).max())
+                ac_gain_db=db(norm(ac)/norm(ideal)), mean=y.mean(), peak=abs(y).max(),
+                phase_rms_deg=phase_rms, compared_power_pct=retained,
+                legal_centroid_change_pct=100 * (centroid - 1))
 
 
 def grid_model(coeff, b, bands):
@@ -100,8 +113,10 @@ def analyze(folder):
         errors, upper = np.array(observations).T
         print('model bands/octave', bands, 'median/worst %', np.median(errors),
               max(errors), 'median upper dB', np.median(upper))
-    (folder/'analysis.json').write_text(json.dumps(results, indent=2, allow_nan=False))
+    return results
 
 
 if __name__ == '__main__':
-    analyze(Path(sys.argv[1]))
+    folder = Path(sys.argv[1])
+    output = Path(sys.argv[2]) if len(sys.argv) > 2 else folder/'analysis.json'
+    output.write_text(json.dumps(analyze(folder), indent=2, allow_nan=False))
