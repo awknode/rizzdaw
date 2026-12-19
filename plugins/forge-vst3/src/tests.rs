@@ -12328,6 +12328,205 @@ fn prepared_handoff_is_applied_on_callback_and_retired_off_callback() {
 }
 
 #[test]
+fn dense_generation_replacements_apply_without_callback_allocation_and_reclaim_off_callback() {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        prepare(&component, &processor, 64);
+        let events = ComWrapper::new(Events(vec![
+            note_on(1, 60, 1.),
+            note_on(17, 64, 0.75),
+            note_off(33, 60),
+            note_off(49, 64),
+        ]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        let automation = changes(
+            ID_FILTER1_CUTOFF,
+            &[(0, 0.2), (16, 0.9), (32, 0.4), (48, 0.8)],
+        );
+        let mut left = vec![0.; 64];
+        let mut right = vec![0.; 64];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: 64,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: events.as_ptr(),
+            inputParameterChanges: automation.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(processor.process(&mut data), kResultOk);
+        });
+        assert!(!plugin.exchange.has_published());
+        assert_eq!(plugin.exchange.retired_count(), 1);
+
+        for round in 0..12 {
+            let first = if round % 2 == 0 {
+                "Rain Chain"
+            } else {
+                "Flood Lock"
+            };
+            assert!(plugin.select_factory_preset(first));
+            if round == 0 {
+                assert!(plugin.select_factory_preset("Wobble 1/8T"));
+            }
+            assert!(
+                plugin.exchange.has_published(),
+                "control selection must leave a prepared generation for the next block"
+            );
+            assert_eq!(
+                plugin.exchange.retired_count(),
+                0,
+                "control selection must reclaim the prior retired generation before publishing"
+            );
+            rizz_engine::alloc_guard::assert_no_alloc(|| {
+                assert_eq!(processor.process(&mut data), kResultOk);
+            });
+            assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+            assert!(!plugin.exchange.has_published());
+            assert_eq!(
+                plugin.exchange.retired_count(),
+                1,
+                "each dense adoption must queue exactly one outgoing generation"
+            );
+            let expected = if round == 0 { "Wobble 1/8T" } else { first };
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            assert_eq!(
+                patch["preset"],
+                serde_json::json!(expected),
+                "control-visible patch must remain the newest prepared selection"
+            );
+            let program = presets::ALL
+                .iter()
+                .position(|preset| preset.name == expected)
+                .unwrap();
+            let active_generation = &*plugin.exchange.generation_ptr();
+            let active_program =
+                f64::from_bits(active_generation.params.values[PROGRAM].load(Relaxed));
+            assert_eq!(
+                active_program.to_bits(),
+                normalized_program(program).to_bits(),
+                "a superseded unconsumed prepared generation must not be adopted later"
+            );
+        }
+        drop(automation);
+        drop(events);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
+        assert_eq!(plugin.exchange.retired_count(), 0);
+    }
+}
+
+#[test]
+fn generation_retirement_ring_stays_bounded_through_reclaim_publication_interleaving() {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        prepare(&component, &processor, 64);
+        let mut left = vec![0.; 64];
+        let mut right = vec![0.; 64];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: 64,
+            numOutputs: 1,
+            outputs: &mut output,
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(processor.process(&mut data), kResultOk);
+        });
+        assert_eq!(plugin.exchange.retired_count(), 1);
+
+        let prepare_program = |control: &mut ControlState, program: usize| {
+            let preset = &presets::ALL[program];
+            let patch = preset.patch_json();
+            let mut params = patch_parameters(&patch);
+            params[PROGRAM] = normalized_program(program);
+            let values = std::array::from_fn(|index| normalized(index, params[index]));
+            let prepared = control
+                .prepare_generation(&patch, values)
+                .expect("factory replacement generation");
+            (patch, prepared)
+        };
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let wobble = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Wobble 1/8T")
+            .unwrap();
+        let ((rain_patch, rain_prepared), (wobble_patch, wobble_prepared)) = {
+            let mut control = plugin.control.lock().unwrap();
+            (
+                prepare_program(&mut control, rain),
+                prepare_program(&mut control, wobble),
+            )
+        };
+        {
+            let mut control = plugin.control.lock().unwrap();
+            control.patch_json = rain_patch;
+            control.dirty = true;
+            plugin.exchange.publish(&mut control, rain_prepared);
+        }
+
+        // A serialized control operation reclaims before its expensive preparation.
+        // While that preparation is conceptually still off the audio lane, the
+        // already-published Rain Chain generation is adopted at a block boundary.
+        plugin.exchange.reclaim_retired();
+        assert_eq!(plugin.exchange.retired_count(), 0);
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(processor.process(&mut data), kResultOk);
+        });
+        assert_eq!(plugin.exchange.retired_count(), 1);
+
+        // The newer publication can then be adopted before any further control
+        // operation runs, filling both bounded retirement slots without an
+        // audio-thread drop. The next control operation must reclaim them first.
+        {
+            let mut control = plugin.control.lock().unwrap();
+            control.patch_json = wobble_patch;
+            control.dirty = true;
+            plugin.exchange.publish(&mut control, wobble_prepared);
+        }
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(processor.process(&mut data), kResultOk);
+        });
+        assert_eq!(plugin.exchange.retired_count(), 2);
+        assert!(plugin.select_factory_preset("Flood Lock"));
+        assert_eq!(
+            plugin.exchange.retired_count(),
+            0,
+            "the next serialized control publication must reclaim both slots before preparing"
+        );
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(processor.process(&mut data), kResultOk);
+        });
+        assert_eq!(plugin.exchange.retired_count(), 1);
+        assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
+        assert_eq!(plugin.exchange.retired_count(), 0);
+    }
+}
+
+#[test]
 fn processing_teardown_retires_held_notes_before_restart() {
     unsafe {
         let c = instance();

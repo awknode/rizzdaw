@@ -208,14 +208,32 @@ Current implementation rules:
   generations through bounded atomic ownership handoff; the previous generation
   is moved to a bounded retirement ring and destroyed later on a control
   thread. The callback moves the shared parameter-bank ownership bitwise and
-  does not clone or drop its allocation;
+  does not clone or drop its allocation. A superseded still-unconsumed prepared
+  generation is dropped on the publishing control thread because it never
+  entered audio. Adapter publication paths reclaim the bounded retirement ring
+  before preparing/publishing again. A conforming dense replacement schedule
+  can fill at most both bounded slots when one already-published generation is
+  adopted while the next serialized control preparation is in flight and its
+  publication is adopted before another control operation; the following
+  control operation reclaims both before preparing again. If a nonconforming
+  caller bypassed that serialized control contract and
+  filled both retirement slots, the exchange intentionally leaks that outgoing
+  shell rather than deallocating heavyweight DSP state inside the audio
+  callback;
 - live rendering does not sort or scan the compiled-score prefix on transport
   jumps;
 - no file, network or logging calls exist in the processor path.
 
 The allocator-guard test covers the audio callback with simultaneous note,
 scalar automation and queue-only program input, including application of a
-prepared handoff. The machine-readable parity report additionally records
+prepared handoff. A dense replacement regression drives twelve successive
+adoption blocks with factory generations, supersedes one still-unconsumed
+preparation, and proves that every per-block adoption performs zero allocator
+calls, queues exactly one outgoing generation, and leaves that retirement to
+the next control-thread publication/teardown. A second interleaving regression
+fills both retirement slots across consecutive adoptions without an
+audio-thread drop, then proves the next serialized control publication reclaims
+both before preparing. The machine-readable parity report additionally records
 `callback_allocation_measurements` for note traffic with scalar automation,
 factory-program compatibility queue input, sustain/panic action parameters,
 zero-frame parameter flushes and a 4096-frame render. Each row counts
