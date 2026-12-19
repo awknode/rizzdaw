@@ -7,6 +7,7 @@ use crate::vm::forge::{
         factory_browser_frame, factory_browser_view, new_custom_preset_name,
         scoped_factory_metadata_query,
     },
+    compare::{DraftCompare, DraftComparePhase},
     control as forge_control,
     envelope::{EnvelopeDrag, EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view},
     filter::FilterDrag,
@@ -101,6 +102,8 @@ pub struct Editor {
     save_name: String,
     save_preset_request: Option<crate::vm::forge::Preset>,
     custom_preset_capture: bool,
+    draft_compare: DraftCompare,
+    pending_compare_restore_focus: bool,
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
@@ -274,6 +277,7 @@ impl Editor {
                     ui.colored_label(theme::WARNING, error);
                 }
             });
+            self.draft_compare_chrome(ui, draft);
             if self.direct_drag.is_some() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                 self.cancel_direct_drag(draft);
             }
@@ -289,6 +293,101 @@ impl Editor {
                 });
         });
         action
+    }
+
+    fn draft_compare_chrome(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        let view = match self.draft_compare.view(draft) {
+            Ok(view) => view,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        if !view.modified && view.phase == DraftComparePhase::Draft {
+            return;
+        }
+        let comparing = view.phase == DraftComparePhase::LoadedPatch;
+        card(ui, "COMPARE  /  LOADED PATCH", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let compare_help = "Inspect canonical differences from the loaded patch without changing, canceling or applying the draft.";
+                let compare_response = describe(
+                    ui.add_enabled(
+                        view.compare_enabled,
+                        egui::Button::new(RichText::new(&view.compare_label).color(AQUA)),
+                    ),
+                    &view.compare_label,
+                    compare_help,
+                );
+                if compare_response.clicked() {
+                    match self.draft_compare.begin(draft) {
+                        Ok(true) => self.pending_compare_restore_focus = true,
+                        Ok(false) => {}
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+                if comparing {
+                    let restore_help = "Return focus and inspection to the current draft. This does not cancel edits or apply the patch.";
+                    let restore = describe(
+                        ui.button(&view.restore_label),
+                        &view.restore_label,
+                        restore_help,
+                    );
+                    if self.pending_compare_restore_focus {
+                        restore.request_focus();
+                        self.pending_compare_restore_focus = false;
+                    }
+                    if restore.clicked()
+                        && let Err(error) = self.draft_compare.restore(draft)
+                    {
+                        self.error = Some(error);
+                    }
+                }
+                describe(
+                    ui.colored_label(theme::TEXT_DIM, &view.status_text),
+                    &view.status_text,
+                    &view.accessibility_text,
+                );
+            });
+            if comparing {
+                if view.changes.is_empty() {
+                    ui.colored_label(
+                        theme::TEXT_DIM,
+                        "No canonical scalar differences; topology or representation changed",
+                    );
+                } else {
+                    egui::Grid::new(ui.scope_id().with("draft-compare-values"))
+                        .num_columns(3)
+                        .spacing(vec2(14., 5.))
+                        .show(ui, |ui| {
+                            for change in &view.changes {
+                                ui.label(change.key);
+                                ui.colored_label(
+                                    theme::TEXT_DIM,
+                                    format!("loaded {}", change.loaded),
+                                );
+                                ui.colored_label(AQUA, format!("draft {}", change.draft));
+                                ui.end_row();
+                            }
+                        });
+                    if view.omitted_change_count > 0 {
+                        ui.colored_label(
+                            theme::TEXT_DIM,
+                            format!("+ {} more scalar changes", view.omitted_change_count),
+                        );
+                    }
+                }
+                let mut topology = Vec::new();
+                if view.route_change_count > 0 {
+                    topology.push(format!("{} route changes", view.route_change_count));
+                }
+                if view.preset_identity_changed {
+                    topology.push("preset identity changed".into());
+                }
+                if !topology.is_empty() {
+                    ui.colored_label(LILAC, topology.join(" · "));
+                }
+            }
+        });
     }
 
     fn shared_scalar(&mut self, ui: &mut Ui, draft: &mut Draft, key: &str, caption: &str) {

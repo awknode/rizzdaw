@@ -137,6 +137,71 @@ fn fixture() -> Draft {
         "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32}]})).unwrap()
 }
 
+fn compare_harness() -> Harness<'static, (Editor, Draft)> {
+    Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(ui, draft, Inputs::default());
+            },
+            (Editor::default(), fixture()),
+        )
+}
+
+#[test]
+fn draft_compare_inspects_loaded_patch_and_restores_focus_without_mutation() {
+    let mut h = compare_harness();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Compare loaded patch").count(), 0);
+
+    h.state_mut().1.set_plain("filter1.cutoff", 8800.).unwrap();
+    let before_patch = h.state().1.patch().clone();
+    let before_revision = h.state().1.edit_revision();
+    h.run_steps(3);
+    h.get_by_label("Compare loaded patch").click();
+    h.run_steps(4);
+
+    let restore = h.get_by_label("Back to draft");
+    assert!(restore.is_focused());
+    assert!(h.query_all_by_label("filter1.cutoff").count() > 0);
+    assert!(h.query_all_by_label("Compare loaded patch").count() == 0);
+    assert_eq!(h.state().1.patch(), &before_patch);
+    assert_eq!(h.state().1.edit_revision(), before_revision);
+    assert!(h.state().1.dirty());
+
+    restore.click();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Back to draft").count(), 0);
+    assert_eq!(h.query_all_by_label("Compare loaded patch").count(), 1);
+    assert_eq!(h.state().1.patch(), &before_patch);
+    assert_eq!(h.state().1.edit_revision(), before_revision);
+    assert!(h.state().1.dirty());
+}
+
+#[test]
+fn draft_compare_new_edit_exits_inspection_without_losing_it() {
+    let mut h = compare_harness();
+    h.state_mut().1.set_plain("filter1.cutoff", 8800.).unwrap();
+    h.run_steps(3);
+    h.get_by_label("Compare loaded patch").click();
+    h.run_steps(3);
+    h.get_by_label("Back to draft");
+
+    h.state_mut()
+        .1
+        .set_plain("filter1.resonance", 0.65)
+        .unwrap();
+    let edited_patch = h.state().1.patch().clone();
+    let edited_revision = h.state().1.edit_revision();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Back to draft").count(), 0);
+    assert_eq!(h.query_all_by_label("Compare loaded patch").count(), 1);
+    assert_eq!(h.state().1.patch(), &edited_patch);
+    assert_eq!(h.state().1.edit_revision(), edited_revision);
+    assert!(h.state().1.dirty());
+}
+
 fn factory_draft(name: &str) -> Draft {
     let factory = rizz_dsp::forge::presets::find(name).unwrap();
     Draft::new(
