@@ -2610,6 +2610,85 @@ fn editor_native_browser_search_editing_clear_escape_and_reserved_chord_release(
     }
 }
 
+#[test]
+fn editor_host_modifier_bits_distinguish_ctrl_escape_from_plain_escape() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let press_point = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        assert!(view.test_browser_search_focused());
+        for character in "rain".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_ESCAPE as int16,
+                KeyModifier_::kControlKey as int16,
+            ),
+            kResultFalse,
+            "explicit host Control bits must keep Ctrl+Escape host-owned"
+        );
+        assert!(
+            !view.test_browser_search_focused(),
+            "the host-reserved chord must still release browser keyboard capture"
+        );
+        let (_, query, _, _) = view.test_browser_state();
+        assert_eq!(
+            query, "rain",
+            "Ctrl+Escape must not be treated as plain scoped Escape input"
+        );
+
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        assert!(view.test_browser_search_focused());
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        let (_, query, _, _) = view.test_browser_state();
+        assert_eq!(query, "", "plain Escape must clear the non-empty query");
+        assert!(view.test_browser_search_focused());
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        assert!(
+            !view.test_browser_search_focused(),
+            "plain Escape with an empty query must release focus"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_child_key_messages_drive_browser_search_and_release_focus() {
@@ -2659,19 +2738,46 @@ fn windows_child_key_messages_drive_browser_search_and_release_focus() {
         );
         assert_eq!(query, "");
         assert!(view.test_browser_search_focused());
+        SendMessageW(child as _, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+        assert!(
+            !view.test_browser_search_focused(),
+            "plain Escape with an empty query must release search focus"
+        );
 
-        let (button, _, _) = view.test_browser_geometry();
-        press_point(button);
-        assert!(!view.test_browser_state().0);
-        press_point(button);
         let (_, search, _) = view.test_browser_geometry();
         press_point(search);
         assert!(view.test_browser_search_focused());
+        for character in "rain".bytes() {
+            SendMessageW(child as _, WM_CHAR, usize::from(character), 0);
+        }
+        native_view::set_test_key_modifier_state(Some(4));
         SendMessageW(child as _, WM_KEYDOWN, VK_CONTROL as usize, 0);
         assert!(
             view.test_browser_search_focused(),
             "a bare native modifier must keep search focused until an actual chord arrives"
         );
+        SendMessageW(child as _, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+        native_view::set_test_key_modifier_state(None);
+        assert!(
+            !view.test_browser_search_focused(),
+            "Ctrl+Escape must release keyboard capture back to the host"
+        );
+        let (_, query, _, _) = view.test_browser_state();
+        assert_eq!(
+            query, "rain",
+            "Ctrl+Escape must be classified as host-reserved and must not clear search text"
+        );
+
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        assert!(view.test_browser_search_focused());
+        SendMessageW(child as _, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+        let (_, query, _, _) = view.test_browser_state();
+        assert_eq!(
+            query, "",
+            "plain Escape separately clears the non-empty browser query"
+        );
+        assert!(view.test_browser_search_focused());
         SendMessageW(child as _, WM_KEYDOWN, VK_ESCAPE as usize, 0);
         assert!(!view.test_browser_search_focused());
 

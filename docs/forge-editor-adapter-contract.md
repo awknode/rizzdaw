@@ -531,7 +531,10 @@ shortcuts remain host-owned. On Linux the native X11 child additionally
 selects exposure, button, pointer-motion and key-press input and polls it
 through the host-provided `Linux::IRunLoop` on the UI thread. On Windows the
 child subclass receives printable `WM_CHAR` input and the browser-relevant
-`WM_KEYDOWN`/`WM_SYSKEYDOWN` keys directly. Native key presses are used only
+`WM_KEYDOWN`/`WM_SYSKEYDOWN` keys directly. Windows native key classification
+reads actual OS keyboard state at message time rather than maintaining shadow
+modifier state; host-mediated `IPlugView` input uses the explicit modifier
+bits supplied by the host. Native key presses are used only
 for the factory-browser search while that search field is explicitly focused
 or for transactional exact entry while an edit is active; the child requests
 keyboard focus for those fields and returns focus to its native parent when

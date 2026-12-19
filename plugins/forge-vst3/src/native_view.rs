@@ -92,11 +92,15 @@ pub(crate) enum NativeInputEvent {
 pub(crate) use macos::NativeWindow;
 #[cfg(windows)]
 pub(crate) use windows::NativeWindow;
+#[cfg(all(test, windows))]
+pub(crate) use windows::set_test_key_modifier_state;
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use x11::NativeWindow;
 
 #[cfg(windows)]
 mod windows {
+    #[cfg(test)]
+    use std::cell::Cell;
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
@@ -138,6 +142,16 @@ mod windows {
     thread_local! {
         static WINDOW_STATES: RefCell<HashMap<usize, Rc<RefCell<WindowState>>>> =
             RefCell::new(HashMap::new());
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        static TEST_KEY_MODIFIER_STATE: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_key_modifier_state(state: Option<u32>) {
+        TEST_KEY_MODIFIER_STATE.with(|current| current.set(state));
     }
 
     struct WindowState {
@@ -459,6 +473,10 @@ mod windows {
     }
 
     fn key_modifier_state() -> u32 {
+        #[cfg(test)]
+        if let Some(state) = TEST_KEY_MODIFIER_STATE.with(Cell::get) {
+            return state;
+        }
         effective_key_modifier_state(modifiers(), alt_gr_active())
     }
 
