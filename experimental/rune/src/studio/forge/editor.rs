@@ -418,7 +418,14 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let short = h < 182.;
     let enlarge = (narrow || short) && s.page != crate::Page::Devices;
     let width = w.max(if enlarge { 364. } else { 436. });
-    let height = h.max(if enlarge { 108. } else { 182. });
+    let mut height = h.max(if enlarge { 108. } else { 182. });
+    // The cohesive ADSR section has a canonical minimum height the shared
+    // contract will not shrink below. Grow the panel so the outer viewport
+    // scrolls the full section instead of clipping it.
+    if e.page == Page::Sound && super::adsr::envelope_number(s.forge.controls.group).is_some() {
+        let needed = 78. + super::adsr::required_height(width - 16.);
+        height = height.max(needed);
+    }
     let (bw, bh) = (width - 16., height - 78.);
     let content = if enlarge {
         let face = fx::button(
@@ -1605,8 +1612,8 @@ mod tests {
         rt.frame(0.016);
         rt.frame(0.016);
         assert!(
-            rt.find("forge-viz-env2").is_some(),
-            "envelope strip renders"
+            rt.find("forge-adsr2-preview").is_some(),
+            "cohesive envelope preview renders"
         );
         let plain = |rt: &Runtime<Studio>, key: &str| {
             rt.state
@@ -1620,7 +1627,7 @@ mod tests {
 
         // Drag the attack peak right: attack time grows.
         let (x, y) = rt
-            .find("forge-env-edit-attack-time")
+            .find("forge-adsr-handle-attack-time")
             .expect("attack handle present");
         rt.pointer_down(x, y);
         rt.pointer_move(x + 60., y);
@@ -1649,7 +1656,7 @@ mod tests {
         // The decay/sustain handle writes level on the vertical axis.
         let sustain0 = plain(&rt, "env2.sustain");
         let (dx_, dy_) = rt
-            .find("forge-env-edit-decay-time-and-sustain-level")
+            .find("forge-adsr-handle-decay-time-and-sustain-level")
             .expect("sustain handle present");
         rt.pointer_down(dx_, dy_);
         rt.pointer_move(dx_, dy_ - 20.);
@@ -1661,6 +1668,239 @@ mod tests {
             sustain1 > sustain0,
             "dragging up raised the sustain: {sustain0} -> {sustain1}"
         );
+        Ok(())
+    }
+
+    /// WI-ADSR-13: the cohesive ENV1 section — canonical curve and status,
+    /// direct-manipulation and lane edits previewing into the draft, retrigger
+    /// choice stepping, session cancel discarding every edit, and reopen
+    /// restoring the original sound.
+    #[test]
+    fn adsr1_section_curve_edits_cancel_reopen() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-adsr1-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 5);
+        rt.frame(0.016);
+        rt.frame(0.016);
+
+        // The cohesive section renders its canonical structure: title, DSP
+        // preview with the three direct-manipulation handles, the status
+        // line, seven scalar lanes in focus order and the retrigger lane.
+        for key in [
+            "forge-adsr1",
+            "forge-adsr1-title",
+            "forge-adsr1-preview",
+            "forge-adsr1-status",
+            "forge-adsr-handle-attack-time",
+            "forge-adsr-handle-decay-time-and-sustain-level",
+            "forge-adsr-handle-release-time",
+            "forge-adsr-lanes",
+            "forge-adsr-curve-lanes",
+            "forge-adsr-retrigger",
+        ] {
+            assert!(rt.find(key).is_some(), "missing cohesive element {key}");
+        }
+        for control in [
+            "env1.attack",
+            "env1.decay",
+            "env1.sustain",
+            "env1.release",
+            "env1.attack_curve",
+            "env1.decay_curve",
+            "env1.release_curve",
+        ] {
+            assert!(
+                rt.find(&format!("forge-tile-{control}")).is_some(),
+                "missing scalar lane {control}"
+            );
+        }
+        // The status line is the canonical compact readout, not host copy.
+        let status = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-adsr1-status"))
+            .and_then(|e| e.text)
+            .unwrap_or_default();
+        assert!(
+            status.starts_with("A ") && status.contains("· D ") && status.contains("· S "),
+            "status is not the canonical readout: {status:?}"
+        );
+        // Generic grid chrome is gone for envelope groups: no viz strip, no
+        // page buttons (every control of the section is visible at once).
+        assert!(rt.find("forge-viz-env1").is_none());
+        assert!(rt.find("forge-deep-next-page").is_none());
+
+        let plain = |rt: &Runtime<Studio>, key: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.plain(key))
+                .unwrap_or_default()
+        };
+        let attack0 = plain(&rt, "env1.attack");
+
+        // Edit 1 — rotary keyboard. The roving anchor starts on attack
+        // (canonical focus order 1), so the knob stop in the Tab ring is the
+        // attack lane; stepping it mutates the draft immediately, which is
+        // the audible preview path: the session auditions every draft
+        // revision through the instrument.
+        let tile = "forge-deep-env1.attack";
+        for _ in 0..60 {
+            if focused(&rt).as_deref() == Some(tile) {
+                break;
+            }
+            send(&mut rt, rune::Key::Tab);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some(tile),
+            "attack lane unreachable in the focus ring"
+        );
+        send(&mut rt, rune::Key::Up);
+        let attack1 = plain(&rt, "env1.attack");
+        assert!(
+            attack1 > attack0,
+            "keyboard stepping did not preview into the draft: {attack0} -> {attack1}"
+        );
+
+        // Edit 2 — exact entry on release. Page Down is the canonical
+        // control-selection gesture: three steps rove the anchor from attack
+        // (order 1) to release (order 4) with focus following.
+        for _ in 0..3 {
+            send(&mut rt, rune::Key::PageDown);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-env1.release"),
+            "Page Down did not rove focus to the release lane"
+        );
+        send(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert!(
+            rt.find("forge-entry-env1.release").is_some(),
+            "exact entry did not open"
+        );
+        send(&mut rt, rune::Key::Text("1.5".into()));
+        send(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let release = plain(&rt, "env1.release");
+        assert!(
+            (release - 1.5).abs() < 1e-3,
+            "exact entry did not land the canonical parse: {release}"
+        );
+
+        // Edit 3 — retrigger stepping cycles the canonical choice names.
+        // Four more Page Down steps rove from release (4) to retrigger (8).
+        let value_text = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-deep-env1.retrigger-value"))
+                .and_then(|e| e.text)
+                .unwrap_or_default()
+        };
+        let mode0 = value_text(&rt);
+        for _ in 0..4 {
+            send(&mut rt, rune::Key::PageDown);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-env1.retrigger"),
+            "Page Down did not rove focus to the retrigger lane"
+        );
+        send(&mut rt, rune::Key::Right);
+        let mode1 = value_text(&rt);
+        assert_ne!(mode0, mode1, "retrigger lane did not step the choice");
+        assert!(
+            ["restart", "legato", "reset-to-zero"].contains(&mode1.as_str()),
+            "retrigger shows a non-canonical alias: {mode1:?}"
+        );
+
+        // Edit 4 — direct manipulation: drag the attack handle right and the
+        // draft attack time grows.
+        let attack_pre_drag = plain(&rt, "env1.attack");
+        let (x, y) = rt
+            .find("forge-adsr-handle-attack-time")
+            .expect("attack handle present");
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 40., y);
+        rt.frame(0.016);
+        rt.pointer_up(x + 40., y);
+        rt.frame(0.016);
+        let attack_post = plain(&rt, "env1.attack");
+        assert!(
+            attack_post > attack_pre_drag,
+            "handle drag did not preview into the draft: {attack_pre_drag} -> {attack_post}"
+        );
+
+        // Every edit so far lives only in the draft: the document patch is
+        // byte-identical to the original.
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "preview edits leaked into the document before Apply"
+        );
+
+        // Cancel the session: the draft is discarded wholesale.
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.is_none(),
+            "cancel did not close the session"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "cancel mutated the document"
+        );
+
+        // Reopen: the section shows the original sound's values, not the
+        // cancelled edits.
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 5);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(rt.find("forge-adsr1-preview").is_some());
+        let reopened_attack = plain(&rt, "env1.attack");
+        assert!(
+            reopened_attack < attack_post,
+            "reopen kept cancelled edits: {reopened_attack} vs {attack_post}"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        let _ = std::fs::remove_dir_all(&folder.0);
         Ok(())
     }
 
@@ -1704,13 +1944,13 @@ mod tests {
             "filter response strip renders"
         );
 
-        // Env 2: envelope preview strip.
+        // Env 2: the cohesive ADSR section renders its canonical preview.
         rt.update(|s, _| s.forge.controls.group = 6);
         rt.frame(0.016);
         rt.frame(0.016);
         assert!(
-            rt.find("forge-viz-env2").is_some(),
-            "envelope strip renders"
+            rt.find("forge-adsr2-preview").is_some(),
+            "cohesive envelope preview renders"
         );
 
         // Osc 1: the table builds on a worker; the placeholder owns the strip

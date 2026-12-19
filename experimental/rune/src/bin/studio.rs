@@ -1203,6 +1203,14 @@ fn main() -> anyhow::Result<()> {
             ("devices", |s| s.switch(Page::Devices)),
             ("forge-editor", forge::open_first_editor),
             ("forge-playable", forge::open_first_playable),
+            ("forge-adsr1", |s| {
+                forge::open_first_editor_env1(s);
+                // The cohesive ENV1 section on the Devices page, where the
+                // deep editor has the height the canonical frame requires.
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
             ("forge-picker", |s| {
                 forge::open_first_picker(s);
                 if s.page != Page::Arrange {

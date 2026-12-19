@@ -1,6 +1,8 @@
 //! Forge instrument pedal. Patch gestures edit one bound VM draft until Apply.
 //! Rack macros remain direct controller commands outside the patch editor.
 
+#[path = "forge/adsr.rs"]
+mod adsr;
 #[path = "forge/audition.rs"]
 pub(crate) mod audition;
 #[path = "forge/controls.rs"]
@@ -97,6 +99,15 @@ pub(super) fn open_first_editor(s: &mut Studio) {
     });
     if let Some(target) = found {
         editor::open(s, target, None);
+    }
+}
+
+/// Capture/verification entry: open the deep editor on the first forge track
+/// with the cohesive ENV1 ADSR section selected.
+pub(super) fn open_first_editor_env1(s: &mut Studio) {
+    open_first_editor(s);
+    if s.forge.editor.is_some() {
+        s.forge.controls.group = 5;
     }
 }
 

@@ -40,7 +40,7 @@ pub(crate) fn cancel_entry(s: &mut Studio) -> bool {
 pub(super) struct State {
     pub(super) group: usize,
     // The roving keyboard stop is also the resize anchor, not the page start.
-    anchor: usize,
+    pub(super) anchor: usize,
     /// Exact numeric entry for one descriptor, typed straight at the knob.
     /// The descriptor key is stable across paging, unlike the tile index.
     pub(crate) entry: Option<(&'static str, rune::TextEdit)>,
@@ -49,17 +49,21 @@ pub(super) struct State {
     /// release or cancelled with exact baseline restoration. Shared with the
     /// playable surface: one pointer drag is live at a time across views.
     pub(super) transaction: Option<ScalarTransaction>,
+    /// Live envelope direct-manipulation gesture in the cohesive ADSR
+    /// section: one shared `EnvelopeDrag` at a time, committed or cancelled
+    /// with exact baseline restoration like the scalar transaction.
+    pub(super) env_drag: Option<rizz_vm::forge::envelope::EnvelopeDrag>,
 }
 
 #[derive(Clone, Copy)]
-struct Cursor {
-    section: usize,
-    index: usize,
-    selected: bool,
+pub(super) struct Cursor {
+    pub(super) section: usize,
+    pub(super) index: usize,
+    pub(super) selected: bool,
 }
 
 impl Cursor {
-    fn move_by(self, s: &mut Studio, tx: &mut rune::Tx, delta: isize) {
+    pub(super) fn move_by(self, s: &mut Studio, tx: &mut rune::Tx, delta: isize) {
         let state = &mut s.forge.controls;
         if state.group != self.section {
             return;
@@ -285,7 +289,7 @@ fn knob(
     })
 }
 
-fn tile(
+pub(super) fn tile(
     draft: &Draft,
     d: &'static Descriptor,
     t: Tokens,
@@ -411,6 +415,63 @@ fn tile(
         })
 }
 
+fn group_nav_row(
+    prev_group: El,
+    next_group: El,
+    prev_page: El,
+    next_page: El,
+    w: f32,
+    title: &str,
+    t: Tokens,
+) -> El {
+    row()
+        .center_y()
+        .gap(4.)
+        .child(prev_group)
+        .child(next_group)
+        .child(
+            el().w(w - 268.)
+                .center()
+                .child(text(title).font(LABEL).color(t.accent)),
+        )
+        .child(prev_page)
+        .child(next_page)
+}
+
+/// Group navigation for the cohesive sections: group stepping stays, paging
+/// does not exist because every control of the section is visible.
+pub(super) fn group_nav(s: &Studio, t: Tokens, w: f32, enabled: bool, dock: &Dock) -> El {
+    let section = s.forge.controls.group;
+    let group_button = |forward: bool| {
+        let (key, label) = if forward {
+            ("next", "Group ›")
+        } else {
+            ("prev", "‹ Group")
+        };
+        let key = format!("forge-deep-{key}-group");
+        let face = fx::button(t, key.clone(), label, 68., false, enabled, |_| {});
+        if !enabled {
+            return face;
+        }
+        dock.button(face, key, move |s, _| {
+            let state = &mut s.forge.controls;
+            let delta = if forward { 1 } else { GROUP_COUNT - 1 };
+            state.group = (state.group + delta) % GROUP_COUNT;
+            state.anchor = 0;
+        })
+    };
+    let spacer = |key: &str| el().w(58.).key(format!("forge-deep-nav-spacer-{key}"));
+    group_nav_row(
+        group_button(false),
+        group_button(true),
+        spacer("a"),
+        spacer("b"),
+        w,
+        group_title(section),
+        t,
+    )
+}
+
 pub(super) fn view(
     s: &Studio,
     draft: &Draft,
@@ -423,6 +484,17 @@ pub(super) fn view(
 ) -> El {
     let state = &s.forge.controls;
     let section = state.group;
+    // Envelope groups render as the cohesive shared ADSR section: canonical
+    // layout, DSP preview with direct manipulation, and the retrigger lane.
+    // The generic paged grid below remains for every other section.
+    if let Some(n) = super::adsr::envelope_number(section) {
+        let nav_height = 28. + 6.;
+        let mut body = col()
+            .size(w, nav_height + super::adsr::required_height(w))
+            .gap(6.);
+        body = body.child(group_nav(s, t, w, enabled, dock));
+        return body.child(super::adsr::view(s, draft, n, t, w, enabled, dock));
+    }
     let items: Vec<_> = DESCRIPTORS
         .iter()
         .filter(|d| group(d.key) == Some(section))
@@ -477,20 +549,15 @@ pub(super) fn view(
             }
         })
     };
-    let nav = row()
-        .center_y()
-        .gap(4.)
-        .child(group_button(false))
-        .child(group_button(true))
-        .child(
-            el().w(w - 268.).center().child(
-                text(format!("{} · {}/{}", group_title(section), page + 1, pages))
-                    .font(LABEL)
-                    .color(t.accent),
-            ),
-        )
-        .child(page_button(false))
-        .child(page_button(true));
+    let nav = group_nav_row(
+        group_button(false),
+        group_button(true),
+        page_button(false),
+        page_button(true),
+        w,
+        &format!("{} · {}/{}", group_title(section), page + 1, pages),
+        t,
+    );
     let mut body = col().size(w, h).gap(6.).child(nav);
     if let Some(strip) = strip {
         body = body.child(strip);
