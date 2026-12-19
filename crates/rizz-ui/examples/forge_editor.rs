@@ -21,6 +21,7 @@ use rizz_ui::{
         browser::{PresetNameConflict, custom_preset_name_conflict},
         editor::SlotEditor,
         embedding,
+        keybed::keybed_intent_summary,
         peak::OutputLevelMeasurement,
         touch::audition_intent_summary,
     },
@@ -90,6 +91,7 @@ impl App {
         Ok(Self {
             editor: Editor::default()
                 .with_custom_preset_capture(true)
+                .with_keybed(true)
                 .with_audition_touch(true),
             mappings: initial_mappings,
             session,
@@ -269,6 +271,17 @@ impl eframe::App for App {
         }
         if let Some(preset) = self.editor.take_save_preset_request() {
             self.notice = self.save_custom_preset(preset);
+        }
+        let keybed = self.editor.take_keybed_intents();
+        if !keybed.is_empty() {
+            self.notice = format!(
+                "Keybed intent · {} · host voice routing required",
+                keybed
+                    .iter()
+                    .map(keybed_intent_summary)
+                    .collect::<Vec<_>>()
+                    .join(" → ")
+            );
         }
         let audition = self.editor.take_audition_intents();
         if !audition.is_empty() {

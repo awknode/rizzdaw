@@ -13,14 +13,15 @@ use super::browser::{
 };
 use super::compare::{DraftCompare, DraftComparePhase};
 use super::control::{
-    ControlSection, DiscreteStepAccumulator, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
-    ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE, ROTARY_HOST_BACKED_KEYS, Role,
-    RotaryControlFlowLayout, RotaryControlLayout, RotaryPlayableFlowLayout, ScalarControl,
-    ScalarGestureEnd, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
-    rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_drag_begin,
-    rotary_control_drag_input, rotary_control_flow_layout, rotary_control_reset,
-    rotary_control_step, rotary_control_type, rotary_control_view, rotary_input_modifiers,
-    rotary_playable_flow_layout, rotary_playable_flow_layout_auto,
+    ControlSection, DiscreteStepAccumulator, Gesture, LogicalPoint, LogicalRect,
+    ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE,
+    ROTARY_HOST_BACKED_KEYS, Role, RotaryControlFlowLayout, RotaryControlLayout,
+    RotaryPlayableFlowLayout, ScalarControl, ScalarGestureEnd, ScalarSnapshot, ScalarTransaction,
+    control_section, knob_position_delta, rotary_control_begin, rotary_control_caption,
+    rotary_control_drag, rotary_control_drag_begin, rotary_control_drag_input,
+    rotary_control_flow_layout, rotary_control_reset, rotary_control_step, rotary_control_type,
+    rotary_control_view, rotary_input_modifiers, rotary_playable_flow_layout,
+    rotary_playable_flow_layout_auto,
 };
 use super::editor::SlotEditor;
 use super::embedding::physical_to_logical_points;
@@ -31,6 +32,11 @@ use super::envelope::{
 use super::filter::{
     FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
     filter_response_required_height, filter1_response_view,
+};
+use super::keybed::{
+    Keybed, KeybedHoldToken, KeybedIntent, KeybedOwner, KeybedPhysicalKey, KeybedPointerButton,
+    keybed_focus_order_valid, keybed_frame, keybed_hit_geometry_valid, keybed_hit_key,
+    keybed_required_height, keybed_view,
 };
 use super::lfo::{
     LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
@@ -5292,6 +5298,285 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
     {
         return Err(format!(
             "draft compare vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeybedVectorReport {
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub compact_white_key_count: usize,
+    pub compact_black_key_count: usize,
+    pub expanded_white_key_count: usize,
+    pub expanded_black_key_count: usize,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub compact_focus_order_valid: bool,
+    pub expanded_focus_order_valid: bool,
+    pub black_hit_priority_key: u8,
+    pub white_hit_key: u8,
+    pub view_ready: bool,
+    pub default_octave: i8,
+    pub default_velocity: u8,
+    pub octave_edges_clamped: bool,
+    pub velocity_edges_clamped: bool,
+    pub invalid_octave_rejected: bool,
+    pub invalid_velocity_rejected: bool,
+    pub invalid_key_rejected: bool,
+    pub overlap_tokens_distinct: bool,
+    pub secondary_press_ignored: bool,
+    pub secondary_release_ignored: bool,
+    pub first_release_exact: bool,
+    pub second_overlap_hold_retained: bool,
+    pub pointer_slide_order_exact: bool,
+    pub physical_note_key: u8,
+    pub physical_repeat_no_duplicate: bool,
+    pub physical_release_exact: bool,
+    pub held_velocity_captured: bool,
+    pub octave_shift_preserves_held_pitch: bool,
+    pub high_physical_rejected: bool,
+    pub cancel_exact_once: bool,
+    pub blur_release_count: usize,
+    pub blur_releases_all_exactly_once: bool,
+    pub close_after_blur_empty: bool,
+}
+
+fn single_keybed_on(
+    intents: &[KeybedIntent],
+) -> Result<(KeybedHoldToken, KeybedOwner, u8, u8), String> {
+    match intents {
+        [
+            KeybedIntent::NoteOn {
+                token,
+                owner,
+                key,
+                velocity,
+            },
+        ] => Ok((*token, *owner, *key, *velocity)),
+        _ => Err("expected exactly one keybed note-on".into()),
+    }
+}
+
+fn single_keybed_off(intents: &[KeybedIntent]) -> Result<KeybedHoldToken, String> {
+    match intents {
+        [KeybedIntent::NoteOff { token }] => Ok(*token),
+        _ => Err("expected exactly one keybed note-off".into()),
+    }
+}
+
+/// Validate compact/expanded black/white key geometry, octave/velocity state,
+/// primary-only pointer ownership, overlapping multi-pointer holds, physical
+/// key ownership and exact release-on-loss semantics.
+pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
+    let compact_required_height = keybed_required_height(420., 4)?;
+    let expanded_required_height = keybed_required_height(640., 4)?;
+    let compact = keybed_frame(420., compact_required_height, 4)?;
+    let expanded = keybed_frame(640., expanded_required_height, 4)?;
+    let black = compact
+        .black_keys
+        .first()
+        .ok_or("compact keybed is missing black keys")?;
+    let black_hit_priority_key = keybed_hit_key(&compact, black.bounds.center())
+        .map(|hit| hit.key)
+        .ok_or("black key center did not hit")?;
+    let white = compact
+        .white_keys
+        .first()
+        .ok_or("compact keybed is missing white keys")?;
+    let white_point = LogicalPoint::new(
+        white.bounds.x + white.bounds.width * 0.35,
+        white.bounds.y + white.bounds.height * 0.9,
+    );
+    let white_hit_key = keybed_hit_key(&compact, white_point)
+        .map(|hit| hit.key)
+        .ok_or("white key point did not hit")?;
+    let initial = Keybed::default();
+    let initial_view = keybed_view(&initial, 420., compact_required_height)?;
+
+    let mut edge = Keybed::default();
+    edge.select_octave(-1)?;
+    let low_clamped = !edge.octave_down() && edge.octave() == -1;
+    edge.select_octave(9)?;
+    let high_clamped = !edge.octave_up() && edge.octave() == 9;
+    edge.select_velocity(1)?;
+    let low_velocity_clamped = !edge.step_velocity(-1) && edge.velocity() == 1;
+    edge.select_velocity(127)?;
+    let high_velocity_clamped = !edge.step_velocity(1) && edge.velocity() == 127;
+
+    let invalid_octave_rejected = edge.select_octave(10).is_err();
+    let invalid_velocity_rejected =
+        edge.select_velocity(0).is_err() && edge.select_velocity(128).is_err();
+    let invalid_key_rejected = edge.press(KeybedOwner::Pointer(77), 200).is_err();
+
+    let mut overlap = Keybed::default();
+    let on1 = overlap.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (token1, owner1, key1, velocity1) = single_keybed_on(&on1)?;
+    let on2 = overlap.pointer_down(22, 60, KeybedPointerButton::Primary)?;
+    let (token2, owner2, key2, velocity2) = single_keybed_on(&on2)?;
+    let overlap_tokens_distinct = token1 != token2
+        && owner1 == KeybedOwner::Pointer(11)
+        && owner2 == KeybedOwner::Pointer(22)
+        && key1 == 60
+        && key2 == 60
+        && velocity1 == 100
+        && velocity2 == 100;
+    let holds_before_secondary = overlap.held_count();
+    let secondary_press_ignored = overlap
+        .pointer_down(33, 62, KeybedPointerButton::Secondary)?
+        .is_empty()
+        && overlap.held_count() == holds_before_secondary;
+    let secondary_release_ignored = overlap
+        .pointer_up(11, KeybedPointerButton::Secondary)
+        .is_empty()
+        && overlap.is_held(token1);
+    let off1 = overlap.pointer_up(11, KeybedPointerButton::Primary);
+    let first_release_exact = single_keybed_off(&off1)? == token1 && !overlap.is_held(token1);
+    let second_overlap_hold_retained = overlap.is_held(token2) && overlap.held_count() == 1;
+
+    let slide_down = overlap.pointer_down(44, 60, KeybedPointerButton::Primary)?;
+    let (slide_token, _, _, _) = single_keybed_on(&slide_down)?;
+    let slide = overlap.pointer_move(44, 62)?;
+    let pointer_slide_order_exact = matches!(
+        slide.as_slice(),
+        [
+            KeybedIntent::NoteOff { token: off },
+            KeybedIntent::NoteOn {
+                token: on,
+                owner: KeybedOwner::Pointer(44),
+                key: 62,
+                ..
+            },
+        ] if *off == slide_token && *on != slide_token
+    );
+
+    let mut physical = Keybed::default();
+    physical.select_velocity(48)?;
+    let physical_on = physical.press_physical(KeybedPhysicalKey::A)?;
+    let (physical_token, physical_owner, physical_note_key, physical_velocity) =
+        single_keybed_on(&physical_on)?;
+    let physical_repeat_no_duplicate =
+        physical.press_physical(KeybedPhysicalKey::A)?.is_empty() && physical.held_count() == 1;
+    let octave_changed = physical.octave_up();
+    let octave_shift_preserves_held_pitch = octave_changed
+        && physical
+            .held_for_owner(physical_owner)
+            .is_some_and(|held| held.key == physical_note_key && held.velocity == 48);
+    let held_velocity_captured = physical_velocity == 48 && {
+        physical.select_velocity(127)?;
+        physical
+            .held_for_owner(physical_owner)
+            .is_some_and(|held| held.velocity == 48)
+    };
+    let physical_off = physical.release_physical(KeybedPhysicalKey::A);
+    let physical_release_exact = single_keybed_off(&physical_off)? == physical_token;
+    let high_physical_rejected = {
+        let mut high = Keybed::default();
+        high.select_octave(9)?;
+        high.press_physical(KeybedPhysicalKey::Semicolon).is_err()
+    };
+
+    let cancel_down = overlap.pointer_down(55, 65, KeybedPointerButton::Primary)?;
+    let (cancel_token, _, _, _) = single_keybed_on(&cancel_down)?;
+    let cancel = overlap.pointer_cancel(55);
+    let cancel_exact_once = single_keybed_off(&cancel)? == cancel_token
+        && overlap.pointer_cancel(55).is_empty()
+        && !overlap.is_held(cancel_token);
+
+    let blur_tokens_before: Vec<KeybedHoldToken> = overlap.holds().map(|held| held.token).collect();
+    let blur = overlap.blur();
+    let blur_releases: Vec<KeybedHoldToken> = blur
+        .iter()
+        .filter_map(|intent| match intent {
+            KeybedIntent::NoteOff { token } => Some(*token),
+            _ => None,
+        })
+        .collect();
+    let blur_releases_all_exactly_once = blur.len() == blur_tokens_before.len()
+        && blur_releases == blur_tokens_before
+        && overlap.held_count() == 0;
+    let close_after_blur_empty = overlap.close().is_empty();
+
+    let report = KeybedVectorReport {
+        compact_required_height,
+        expanded_required_height,
+        compact_white_key_count: compact.white_keys.len(),
+        compact_black_key_count: compact.black_keys.len(),
+        expanded_white_key_count: expanded.white_keys.len(),
+        expanded_black_key_count: expanded.black_keys.len(),
+        compact_hit_geometry_valid: keybed_hit_geometry_valid(&compact),
+        expanded_hit_geometry_valid: keybed_hit_geometry_valid(&expanded),
+        compact_focus_order_valid: keybed_focus_order_valid(&compact),
+        expanded_focus_order_valid: keybed_focus_order_valid(&expanded),
+        black_hit_priority_key,
+        white_hit_key,
+        view_ready: initial_view.status_text.contains("Ready")
+            && initial_view.octave_control.focus_order == 1
+            && initial_view.velocity_control.focus_order == 2
+            && initial_view.white_keys.len() == 8
+            && initial_view.black_keys.len() == 5,
+        default_octave: initial.octave(),
+        default_velocity: initial.velocity(),
+        octave_edges_clamped: low_clamped && high_clamped,
+        velocity_edges_clamped: low_velocity_clamped && high_velocity_clamped,
+        invalid_octave_rejected,
+        invalid_velocity_rejected,
+        invalid_key_rejected,
+        overlap_tokens_distinct,
+        secondary_press_ignored,
+        secondary_release_ignored,
+        first_release_exact,
+        second_overlap_hold_retained,
+        pointer_slide_order_exact,
+        physical_note_key,
+        physical_repeat_no_duplicate,
+        physical_release_exact,
+        held_velocity_captured,
+        octave_shift_preserves_held_pitch,
+        high_physical_rejected,
+        cancel_exact_once,
+        blur_release_count: blur.len(),
+        blur_releases_all_exactly_once,
+        close_after_blur_empty,
+    };
+    if compact.white_keys.len() != 8
+        || compact.black_keys.len() != 5
+        || expanded.white_keys.len() != 15
+        || expanded.black_keys.len() != 10
+        || black_hit_priority_key != black.key
+        || white_hit_key != white.key
+        || !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.compact_focus_order_valid
+        || !report.expanded_focus_order_valid
+        || !report.view_ready
+        || report.default_octave != 4
+        || report.default_velocity != 100
+        || !report.octave_edges_clamped
+        || !report.velocity_edges_clamped
+        || !report.invalid_octave_rejected
+        || !report.invalid_velocity_rejected
+        || !report.invalid_key_rejected
+        || !report.overlap_tokens_distinct
+        || !report.secondary_press_ignored
+        || !report.secondary_release_ignored
+        || !report.first_release_exact
+        || !report.second_overlap_hold_retained
+        || !report.pointer_slide_order_exact
+        || report.physical_note_key != 60
+        || !report.physical_repeat_no_duplicate
+        || !report.physical_release_exact
+        || !report.held_velocity_captured
+        || !report.octave_shift_preserves_held_pitch
+        || !report.high_physical_rejected
+        || !report.cancel_exact_once
+        || !report.blur_releases_all_exactly_once
+        || !report.close_after_blur_empty
+    {
+        return Err(format!(
+            "keybed vector semantic mismatch: {}",
             serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
         ));
     }

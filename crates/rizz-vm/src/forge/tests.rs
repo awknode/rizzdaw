@@ -2625,6 +2625,11 @@ fn audition_touch_vectors_cover_velocity_compare_hold_release_and_cleanup() {
 }
 
 #[test]
+fn keybed_vectors_cover_geometry_ownership_primary_filter_and_loss_release() {
+    super::vectors::validate_keybed_vectors().unwrap();
+}
+
+#[test]
 fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_routes() {
     let report = vectors::validate_voice_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);

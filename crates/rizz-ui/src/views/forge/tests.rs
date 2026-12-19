@@ -18,7 +18,9 @@ fn forge_editor_pages_1280x720() {
     let folder = std::path::PathBuf::from(path);
     assert!(folder.is_absolute());
     std::fs::create_dir(&folder).expect("choose a fresh capture directory");
-    let mut editor = Editor::default().with_audition_touch(true);
+    let mut editor = Editor::default()
+        .with_keybed(true)
+        .with_audition_touch(true);
     let draft = fixture();
     let maps = mappings();
     let presets = bank(&draft);
@@ -2056,7 +2058,9 @@ fn playable_harness(size: egui::Vec2) -> Harness<'static, (Editor, Draft)> {
             (
                 Editor {
                     page: Page::Playable,
-                    ..Editor::default().with_audition_touch(true)
+                    ..Editor::default()
+                        .with_keybed(true)
+                        .with_audition_touch(true)
                 },
                 fixture(),
             ),
@@ -2184,7 +2188,9 @@ fn forge_playable_touch_capture_compact() {
             (
                 Editor {
                     page: Page::Playable,
-                    ..Editor::default().with_audition_touch(true)
+                    ..Editor::default()
+                        .with_keybed(true)
+                        .with_audition_touch(true)
                 },
                 fixture(),
             ),
@@ -2195,6 +2201,404 @@ fn forge_playable_touch_capture_compact() {
     frame
         .save(folder.join("playable-touch-420x520.png"))
         .unwrap();
+}
+
+fn keybed_key_event(key: egui::Key, pressed: bool, repeat: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn playable_keybed_is_hidden_until_host_opts_in() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Playable,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Keybed octave").count(), 0);
+    assert_eq!(h.query_all_by_label("White key C4").count(), 0);
+
+    let mut enabled = playable_harness(vec2(1280., 720.));
+    enabled.run_steps(3);
+    assert_eq!(enabled.query_all_by_label("Keybed octave").count(), 1);
+    assert_eq!(enabled.query_all_by_label("Keybed velocity").count(), 1);
+    assert_eq!(enabled.query_all_by_label("White key C4").count(), 1);
+}
+
+#[test]
+fn playable_keybed_exposes_compact_and_expanded_black_white_geometry() {
+    let mut expanded = playable_harness(vec2(1280., 720.));
+    expanded.run_steps(4);
+    assert_eq!(
+        expanded.query_all_by_label_contains("White key").count(),
+        15
+    );
+    assert_eq!(
+        expanded.query_all_by_label_contains("Black key").count(),
+        10
+    );
+    let white = expanded.get_by_label("White key C4").rect();
+    let black = expanded.get_by_label("Black key C#4").rect();
+    let next_white = expanded.get_by_label("White key D4").rect();
+    assert!(black.width() < white.width(), "{white:?} {black:?}");
+    assert!(black.height() < white.height(), "{white:?} {black:?}");
+    assert!(black.bottom() < white.bottom(), "{white:?} {black:?}");
+    assert!(white.center().x < black.center().x);
+    assert!(black.center().x < next_white.center().x);
+
+    let mut compact = playable_harness(vec2(420., 720.));
+    compact.run_steps(4);
+    assert_eq!(compact.query_all_by_label_contains("White key").count(), 8);
+    assert_eq!(compact.query_all_by_label_contains("Black key").count(), 5);
+}
+
+#[test]
+fn playable_keybed_primary_mouse_hold_is_exact_and_secondary_input_is_inert() {
+    use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    let opening_patch = h.state().1.patch().clone();
+    h.run_steps(4);
+    let pos = h.get_by_label("White key C4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let intents = h.state_mut().0.take_keybed_intents();
+    assert_eq!(intents.len(), 1, "primary press should open one hold");
+    let KeybedIntent::NoteOn {
+        token,
+        owner,
+        key: 60,
+        velocity: 100,
+    } = intents[0]
+    else {
+        panic!("unexpected keybed opening: {intents:?}");
+    };
+    assert_eq!(owner, KeybedOwner::Pointer(0));
+    assert_eq!(h.state().0.keybed.held_count(), 1);
+
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "secondary press must not alter the primary hold"
+    );
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "secondary release must not release the primary token"
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 1);
+
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token }]
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+    assert_eq!(h.state().1.patch(), &opening_patch);
+}
+
+#[test]
+fn playable_keybed_black_hit_and_mouse_slide_release_exact_tokens() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let black = h.get_by_label("Black key C#4").rect().center();
+    let white = h.get_by_label("White key D4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(black),
+        egui::Event::PointerButton {
+            pos: black,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: black_token,
+        key: 61,
+        ..
+    } = opening[0]
+    else {
+        panic!("black key hit priority failed: {opening:?}");
+    };
+
+    h.event(egui::Event::PointerMoved(white));
+    h.run_steps(2);
+    let slide = h.state_mut().0.take_keybed_intents();
+    assert_eq!(slide.len(), 2, "slide should close then open exactly");
+    assert_eq!(slide[0], KeybedIntent::NoteOff { token: black_token });
+    let KeybedIntent::NoteOn {
+        token: white_token,
+        key: 62,
+        ..
+    } = slide[1]
+    else {
+        panic!("unexpected slide opening: {slide:?}");
+    };
+    assert_ne!(black_token, white_token);
+
+    h.event(egui::Event::PointerButton {
+        pos: white,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token: white_token }]
+    );
+}
+
+#[test]
+fn playable_keybed_multitouch_overlap_and_cancel_use_distinct_exact_tokens() {
+    use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let pos = h.get_by_label("White key C4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(7),
+            phase: egui::TouchPhase::Start,
+            pos,
+            force: None,
+        },
+    ]);
+    h.run_steps(2);
+    let first = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        first.len(),
+        1,
+        "egui's synthesized primary pointer must not duplicate the touch hold"
+    );
+    let KeybedIntent::NoteOn {
+        token: first_token,
+        owner: first_owner,
+        key: 60,
+        ..
+    } = first[0]
+    else {
+        panic!("unexpected first touch opening: {first:?}");
+    };
+    assert_ne!(first_owner, KeybedOwner::Pointer(0));
+
+    h.event(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(8),
+        phase: egui::TouchPhase::Start,
+        pos,
+        force: None,
+    });
+    h.run_steps(2);
+    let second = h.state_mut().0.take_keybed_intents();
+    assert_eq!(second.len(), 1);
+    let KeybedIntent::NoteOn {
+        token: second_token,
+        owner: second_owner,
+        key: 60,
+        ..
+    } = second[0]
+    else {
+        panic!("unexpected overlapping touch opening: {second:?}");
+    };
+    assert_ne!(first_token, second_token);
+    assert_ne!(first_owner, second_owner);
+    assert_eq!(h.state().0.keybed.held_count(), 2);
+
+    h.event(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(7),
+        phase: egui::TouchPhase::Cancel,
+        pos,
+        force: None,
+    });
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token: first_token }]
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 1);
+
+    h.event(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(8),
+        phase: egui::TouchPhase::End,
+        pos,
+        force: None,
+    });
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff {
+            token: second_token
+        }]
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
+fn playable_keybed_accesskit_click_is_complete_tap_without_tab_stop() {
+    use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    h.get_by_label("White key C4").click_accesskit();
+    h.run_steps(3);
+    let intents = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        intents.len(),
+        2,
+        "accessibility activation should be one tap"
+    );
+    let KeybedIntent::NoteOn {
+        token,
+        owner,
+        key: 60,
+        velocity: 100,
+    } = intents[0]
+    else {
+        panic!("unexpected accessibility tap opening: {intents:?}");
+    };
+    assert_eq!(owner, KeybedOwner::Pointer(1));
+    assert_eq!(intents[1], KeybedIntent::NoteOff { token });
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
+fn playable_keybed_physical_keys_capture_velocity_ignore_repeat_and_release_on_loss() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    let opening_patch = h.state().1.patch().clone();
+    h.run_steps(4);
+    h.event(keybed_key_event(egui::Key::V, true, false));
+    h.run_steps(2);
+    assert_eq!(h.state().0.keybed.velocity(), 101);
+
+    h.event(keybed_key_event(egui::Key::A, true, false));
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    assert_eq!(opening.len(), 1);
+    let KeybedIntent::NoteOn {
+        token,
+        key: 60,
+        velocity: 101,
+        ..
+    } = opening[0]
+    else {
+        panic!("unexpected physical opening: {opening:?}");
+    };
+    h.event(keybed_key_event(egui::Key::A, true, true));
+    h.run_steps(2);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "physical key repeat must not duplicate or retrigger the hold"
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 1);
+
+    h.event(keybed_key_event(egui::Key::X, true, false));
+    h.run_steps(2);
+    assert_eq!(h.state().0.keybed.octave(), 5);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "octave shift must not release or retrigger the held pitch"
+    );
+    h.event(keybed_key_event(egui::Key::A, false, false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token }]
+    );
+
+    h.event(keybed_key_event(egui::Key::A, true, false));
+    h.run_steps(2);
+    let octave_opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: octave_token,
+        key: 72,
+        ..
+    } = octave_opening[0]
+    else {
+        panic!("octave shift should affect subsequent notes: {octave_opening:?}");
+    };
+    h.state_mut().0.page = Page::Instrument;
+    h.run_steps(3);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff {
+            token: octave_token
+        }]
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+    assert_eq!(h.state().1.patch(), &opening_patch);
+}
+
+#[test]
+fn playable_keybed_controls_precede_audition_controls_in_tab_order() {
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    h.get_by_label("Keybed octave").focus();
+    h.run_steps(2);
+    assert!(h.get_by_label("Keybed octave").is_focused());
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(h.get_by_label("Keybed velocity").is_focused());
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(h.get_by_label("Audition pitch").is_focused());
 }
 
 #[test]

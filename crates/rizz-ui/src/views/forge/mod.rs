@@ -11,6 +11,11 @@ use crate::vm::forge::{
     control as forge_control,
     envelope::{EnvelopeDrag, EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view},
     filter::FilterDrag,
+    keybed::{
+        Keybed, KeybedControlKind, KeybedControlView, KeybedFrame, KeybedIntent, KeybedKeyView,
+        KeybedOwner, KeybedPhysicalKey, KeybedPointerButton, keybed_frame, keybed_hit_key,
+        keybed_required_height, keybed_view,
+    },
     macro_strip::{macro_strip_required_height, macro_strip_view},
     modulation::destinations,
     peak::OutputLevelMeasurement,
@@ -109,6 +114,9 @@ pub struct Editor {
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
     output_peaks: crate::vm::forge::peak::OutputPeakMeter,
+    keybed_enabled: bool,
+    keybed: Keybed,
+    keybed_intents: Vec<KeybedIntent>,
     audition_touch_enabled: bool,
     audition_touch: AuditionTouch,
     audition_intents: Vec<AuditionIntent>,
@@ -140,6 +148,39 @@ impl Editor {
     /// `Apply`/`Cancel` routing.
     pub fn take_save_preset_request(&mut self) -> Option<crate::vm::forge::Preset> {
         self.save_preset_request.take()
+    }
+
+    /// Opt in to rendering the playable keybed. Hosts must only enable this
+    /// when they drain [`Self::take_keybed_intents`] and route the requests to
+    /// real Forge voice playback; the default hides it so an embedded host
+    /// cannot expose silently inert piano keys.
+    pub fn with_keybed(mut self, enabled: bool) -> Self {
+        self.keybed_enabled = enabled;
+        self
+    }
+
+    /// Drain host-consumable keybed voice intents in emission order. These are
+    /// not document edits, undo steps, patch mutations or scheduled audio.
+    pub fn take_keybed_intents(&mut self) -> Vec<KeybedIntent> {
+        std::mem::take(&mut self.keybed_intents)
+    }
+
+    /// Host focus/visibility loss must retire every open keybed hold. Unknown
+    /// or already-released owners are idempotent no-ops in the canonical model.
+    pub fn keybed_host_blur(&mut self) {
+        let intents = self.keybed.blur();
+        self.queue_keybed_intents(intents);
+    }
+
+    /// Host editor close/teardown uses the same deterministic all-holds-off
+    /// cleanup as blur.
+    pub fn keybed_host_close(&mut self) {
+        let intents = self.keybed.close();
+        self.queue_keybed_intents(intents);
+    }
+
+    fn queue_keybed_intents(&mut self, intents: impl IntoIterator<Item = KeybedIntent>) {
+        self.keybed_intents.extend(intents);
     }
 
     /// Opt in to rendering audition-touch controls. Hosts must only enable
@@ -198,6 +239,9 @@ impl Editor {
         output_levels: Option<OutputLevelMeasurement>,
     ) -> Option<Action> {
         let mut action = None;
+        if self.page != Page::Playable || !ui.input(|input| input.focused) {
+            self.keybed_host_blur();
+        }
         if self.page != Page::Playable {
             self.audition_host_blur();
         }
@@ -882,6 +926,11 @@ impl Editor {
     }
 
     fn playable_page(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        if self.keybed_enabled {
+            self.keybed_card(ui);
+        } else {
+            self.keybed_host_blur();
+        }
         if self.audition_touch_enabled {
             self.audition_touch_card(ui);
         } else {
@@ -992,6 +1041,407 @@ impl Editor {
                     destination_feedback(ui, draft, key);
                 }
             });
+        });
+    }
+
+    fn keybed_control_frame(
+        ui: &mut Ui,
+        outer: egui::Rect,
+        control: &KeybedControlView,
+    ) -> (egui::Rect, egui::Ui) {
+        let logical = control.bounds;
+        let rect = egui::Rect::from_min_size(
+            outer.min + vec2(logical.x, logical.y),
+            vec2(logical.width, logical.height),
+        );
+        let control_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .id_salt(("forge-keybed-control", control.focus_order)),
+        );
+        (rect, control_ui)
+    }
+
+    fn keybed_pointer_button(button: egui::PointerButton) -> KeybedPointerButton {
+        match button {
+            egui::PointerButton::Primary => KeybedPointerButton::Primary,
+            egui::PointerButton::Secondary => KeybedPointerButton::Secondary,
+            egui::PointerButton::Middle => KeybedPointerButton::Middle,
+            egui::PointerButton::Extra1 => KeybedPointerButton::Back,
+            egui::PointerButton::Extra2 => KeybedPointerButton::Extra,
+        }
+    }
+
+    fn keybed_physical_key(key: egui::Key) -> Option<KeybedPhysicalKey> {
+        match key {
+            egui::Key::A => Some(KeybedPhysicalKey::A),
+            egui::Key::W => Some(KeybedPhysicalKey::W),
+            egui::Key::S => Some(KeybedPhysicalKey::S),
+            egui::Key::E => Some(KeybedPhysicalKey::E),
+            egui::Key::D => Some(KeybedPhysicalKey::D),
+            egui::Key::F => Some(KeybedPhysicalKey::F),
+            egui::Key::T => Some(KeybedPhysicalKey::T),
+            egui::Key::G => Some(KeybedPhysicalKey::G),
+            egui::Key::Y => Some(KeybedPhysicalKey::Y),
+            egui::Key::H => Some(KeybedPhysicalKey::H),
+            egui::Key::U => Some(KeybedPhysicalKey::U),
+            egui::Key::J => Some(KeybedPhysicalKey::J),
+            egui::Key::K => Some(KeybedPhysicalKey::K),
+            egui::Key::O => Some(KeybedPhysicalKey::O),
+            egui::Key::L => Some(KeybedPhysicalKey::L),
+            egui::Key::P => Some(KeybedPhysicalKey::P),
+            egui::Key::Semicolon => Some(KeybedPhysicalKey::Semicolon),
+            _ => None,
+        }
+    }
+
+    fn keybed_key_at(frame: &KeybedFrame, outer: egui::Rect, pos: egui::Pos2) -> Option<u8> {
+        let local = forge_control::LogicalPoint::new(pos.x - outer.min.x, pos.y - outer.min.y);
+        keybed_hit_key(frame, local).map(|hit| hit.key)
+    }
+
+    fn process_keybed_input(&mut self, ui: &Ui, outer: egui::Rect, frame: &KeybedFrame) {
+        const MOUSE_POINTER: u64 = 0;
+        let events = ui.input(|input| input.events.clone());
+        // egui reports primary touch additionally as ordinary pointer input.
+        // When touch events are present, the explicit touch stream owns those
+        // contacts for this frame; otherwise one finger would open both the
+        // mouse owner and its multi-pointer owner. A plain mouse frame has no
+        // touch events and still uses the mouse path below.
+        let has_touch_events = events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Touch { .. }));
+        let primary_down = ui.input(|input| input.pointer.primary_down());
+        let window_focused = ui.input(|input| input.focused);
+        let text_editing = ui.ctx().text_edit_focused();
+        if !window_focused {
+            self.keybed_host_blur();
+            return;
+        }
+        for event in events {
+            match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    ..
+                } if !has_touch_events => {
+                    let button = Self::keybed_pointer_button(button);
+                    if pressed {
+                        if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                            match self.keybed.pointer_down(MOUSE_POINTER, key, button) {
+                                Ok(intents) => self.queue_keybed_intents(intents),
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
+                    } else {
+                        let intents = self.keybed.pointer_up(MOUSE_POINTER, button);
+                        self.queue_keybed_intents(intents);
+                    }
+                }
+                egui::Event::PointerMoved(pos) if primary_down && !has_touch_events => {
+                    if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                        match self.keybed.pointer_move(MOUSE_POINTER, key) {
+                            Ok(intents) => self.queue_keybed_intents(intents),
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
+                }
+                egui::Event::Touch {
+                    device_id,
+                    id,
+                    phase,
+                    pos,
+                    ..
+                } => {
+                    // Zero is the reference host's mouse owner. Shift mixed
+                    // device/touch ids into the high owner range so independent
+                    // touch points and the mouse cannot share ownership by accident.
+                    let mixed = id.0 ^ device_id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                    let pointer = (mixed & !(1_u64 << 63)) | (1_u64 << 63);
+                    match phase {
+                        egui::TouchPhase::Start => {
+                            if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                                match self.keybed.pointer_down(
+                                    pointer,
+                                    key,
+                                    KeybedPointerButton::Primary,
+                                ) {
+                                    Ok(intents) => self.queue_keybed_intents(intents),
+                                    Err(error) => self.error = Some(error),
+                                }
+                            }
+                        }
+                        egui::TouchPhase::Move => {
+                            if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                                match self.keybed.pointer_move(pointer, key) {
+                                    Ok(intents) => self.queue_keybed_intents(intents),
+                                    Err(error) => self.error = Some(error),
+                                }
+                            }
+                        }
+                        egui::TouchPhase::End => {
+                            let intents = self
+                                .keybed
+                                .pointer_up(pointer, KeybedPointerButton::Primary);
+                            self.queue_keybed_intents(intents);
+                        }
+                        egui::TouchPhase::Cancel => {
+                            let intents = self.keybed.pointer_cancel(pointer);
+                            self.queue_keybed_intents(intents);
+                        }
+                    }
+                }
+                egui::Event::Key {
+                    key,
+                    pressed,
+                    repeat,
+                    modifiers,
+                    ..
+                } => {
+                    if pressed && (modifiers.command || modifiers.ctrl || modifiers.alt) {
+                        continue;
+                    }
+                    if pressed && (repeat || text_editing) {
+                        continue;
+                    }
+                    if let Some(physical) = Self::keybed_physical_key(key) {
+                        if pressed {
+                            match self.keybed.press_physical(physical) {
+                                Ok(intents) => self.queue_keybed_intents(intents),
+                                Err(error) => self.error = Some(error),
+                            }
+                        } else {
+                            let intents = self.keybed.release_physical(physical);
+                            self.queue_keybed_intents(intents);
+                        }
+                        continue;
+                    }
+                    if pressed {
+                        match key {
+                            egui::Key::Z => {
+                                self.keybed.octave_down();
+                            }
+                            egui::Key::X => {
+                                self.keybed.octave_up();
+                            }
+                            egui::Key::C => {
+                                self.keybed.step_velocity(-1);
+                            }
+                            egui::Key::V => {
+                                self.keybed.step_velocity(1);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn keybed_accessibility_tap(&mut self, key: u8) {
+        // Zero is the mouse owner and high-bit owners are touch contacts in
+        // this reference host. Owner one is reserved for complete assistive
+        // technology taps, which have no meaningful hold duration.
+        const ACCESSIBILITY_OWNER: u64 = 1;
+        match self
+            .keybed
+            .press(KeybedOwner::Pointer(ACCESSIBILITY_OWNER), key)
+        {
+            Ok(mut intents) => {
+                if matches!(intents.first(), Some(KeybedIntent::NoteOn { .. })) {
+                    let release = self
+                        .keybed
+                        .pointer_up(ACCESSIBILITY_OWNER, KeybedPointerButton::Primary);
+                    intents.extend(release);
+                }
+                self.queue_keybed_intents(intents);
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn paint_keybed_key(ui: &mut Ui, outer: egui::Rect, key: &KeybedKeyView) -> Option<u8> {
+        let rect = egui::Rect::from_min_size(
+            outer.min + vec2(key.bounds.x, key.bounds.y),
+            vec2(key.bounds.width, key.bounds.height),
+        );
+        let mut sense = egui::Sense::click_and_drag();
+        sense -= egui::Sense::FOCUSABLE;
+        let response = ui.allocate_rect(rect, sense);
+        let response = describe(response, &key.accessibility_label, &key.accessibility_help);
+        response.ctx.accesskit_node_builder(response.id, |node| {
+            node.set_role(egui::accesskit::Role::Button);
+            node.set_bounds(egui::accesskit::Rect {
+                x0: rect.min.x.into(),
+                y0: rect.min.y.into(),
+                x1: rect.max.x.into(),
+                y1: rect.max.y.into(),
+            });
+            node.add_action(egui::accesskit::Action::Click);
+        });
+        let accesskit_click = ui.input(|input| {
+            input.has_accesskit_action_request(response.id, egui::accesskit::Action::Click)
+        });
+        let base = if key.black {
+            Color32::from_rgb(0x10, 0x13, 0x1A)
+        } else {
+            Color32::from_rgb(0xC9, 0xD1, 0xDE)
+        };
+        let fill = if key.held {
+            if key.black {
+                LILAC.gamma_multiply(0.58)
+            } else {
+                AQUA.gamma_multiply(0.62)
+            }
+        } else {
+            base
+        };
+        let stroke = if key.black {
+            theme::BG
+        } else {
+            Color32::from_rgb(0x5D, 0x66, 0x75)
+        };
+        ui.painter().rect(
+            rect.shrink(0.5),
+            if key.black { 2. } else { 1. },
+            fill,
+            Stroke::new(1., stroke),
+            egui::StrokeKind::Inside,
+        );
+        if !key.black && key.key % 12 == 0 {
+            ui.painter().text(
+                pos2(rect.center().x, rect.bottom() - 9.),
+                Align2::CENTER_CENTER,
+                &key.note_name,
+                theme::medium(9.),
+                theme::BG,
+            );
+        }
+        if key.held_count > 1 {
+            ui.painter().text(
+                pos2(rect.center().x, rect.top() + 10.),
+                Align2::CENTER_CENTER,
+                key.held_count.to_string(),
+                theme::medium(9.),
+                if key.black { theme::BG } else { theme::TEXT },
+            );
+        }
+        accesskit_click.then_some(key.key)
+    }
+
+    fn keybed_card(&mut self, ui: &mut Ui) {
+        card(ui, "KEYBED", |ui| {
+            ui.colored_label(
+                theme::TEXT_DIM,
+                "Primary-touch and multi-touch piano input · physical A W S E D F T G Y H U J K O L P ; keys · Z/X octave · C/V velocity · hosts route intents to real Forge voices",
+            );
+            let host_width = ui.available_width();
+            let width = host_width.max(crate::vm::forge::keybed::KEYBED_MINIMUM_WIDTH);
+            let Ok(required_height) = keybed_required_height(width, self.keybed.octave()) else {
+                ui.colored_label(theme::WARNING, "Unavailable keybed layout");
+                return;
+            };
+            let Ok(frame) = keybed_frame(width, required_height, self.keybed.octave()) else {
+                ui.colored_label(theme::WARNING, "Unavailable keybed geometry");
+                return;
+            };
+            let render = |ui: &mut Ui, editor: &mut Self| {
+                let (outer, _) = ui
+                    .allocate_exact_size(vec2(width, frame.required_height), egui::Sense::hover());
+                editor.process_keybed_input(ui, outer, &frame);
+                let Ok(view) = keybed_view(&editor.keybed, width, frame.required_height) else {
+                    ui.colored_label(theme::WARNING, "Unavailable keybed view");
+                    return;
+                };
+                let controls = [view.octave_control.clone(), view.velocity_control.clone()];
+                for control in &controls {
+                    let (_rect, mut control_ui) = Self::keybed_control_frame(ui, outer, control);
+                    control_ui.label(
+                        RichText::new(format!("{} · {}", control.label, control.value_text))
+                            .font(theme::medium(9.))
+                            .color(theme::TEXT_DIM),
+                    );
+                    match control.kind {
+                        KeybedControlKind::Octave => {
+                            let mut octave = i32::from(editor.keybed.octave());
+                            let response = describe(
+                                control_ui.add_sized(
+                                    control_ui.available_size(),
+                                    egui::DragValue::new(&mut octave)
+                                        .range(
+                                            i32::from(crate::vm::forge::keybed::KEYBED_MIN_OCTAVE)
+                                                ..=i32::from(
+                                                    crate::vm::forge::keybed::KEYBED_MAX_OCTAVE,
+                                                ),
+                                        )
+                                        .speed(0.04),
+                                ),
+                                &control.accessibility_label,
+                                &control.accessibility_help,
+                            );
+                            if response.changed()
+                                && let Err(error) = editor.keybed.select_octave(octave as i8)
+                            {
+                                editor.error = Some(error);
+                            }
+                        }
+                        KeybedControlKind::Velocity => {
+                            let mut velocity = i32::from(editor.keybed.velocity());
+                            let response = describe(
+                                control_ui.add_sized(
+                                    control_ui.available_size(),
+                                    egui::DragValue::new(&mut velocity)
+                                        .range(1..=127)
+                                        .speed(0.3),
+                                ),
+                                &control.accessibility_label,
+                                &control.accessibility_help,
+                            );
+                            if response.changed()
+                                && let Err(error) = editor.keybed.select_velocity(velocity as u8)
+                            {
+                                editor.error = Some(error);
+                            }
+                        }
+                    }
+                }
+                for key in &view.white_keys {
+                    if let Some(note) = Self::paint_keybed_key(ui, outer, key) {
+                        editor.keybed_accessibility_tap(note);
+                    }
+                }
+                for key in &view.black_keys {
+                    if let Some(note) = Self::paint_keybed_key(ui, outer, key) {
+                        editor.keybed_accessibility_tap(note);
+                    }
+                }
+                let status = view.frame.status_bounds;
+                let status_rect = egui::Rect::from_min_size(
+                    outer.min + vec2(status.x, status.y),
+                    vec2(status.width, status.height),
+                );
+                ui.painter().text(
+                    pos2(status_rect.left(), status_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    &view.status_text,
+                    theme::body(10.),
+                    if view.held_count > 0 {
+                        AQUA
+                    } else {
+                        theme::TEXT_DIM
+                    },
+                );
+            };
+            if host_width < crate::vm::forge::keybed::KEYBED_MINIMUM_WIDTH {
+                egui::ScrollArea::horizontal()
+                    .id_salt("forge-keybed")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| render(ui, self));
+            } else {
+                render(ui, self);
+            }
         });
     }
 
