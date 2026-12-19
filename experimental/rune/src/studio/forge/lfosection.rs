@@ -58,15 +58,26 @@ fn step_choice(s: &mut Studio, target: Target, n: usize, suffix: &'static str, d
         }
         let current = lane.choices.iter().position(|c| c.selected).unwrap_or(0) as isize;
         let step = if delta < 0. { -1isize } else { 1isize };
+        // Canonical scalar stepping clamps at the ends of the choice list:
+        // disabled options are skipped in the step direction, but the walk
+        // never wraps around to the opposite end. Every other choice surface
+        // reaches this same behavior through ScalarControl's clamped wire
+        // conversion; the custom path exists only for invariant-aware skips.
         let mut index = current;
-        for _ in 0..count {
-            index = (index + step).rem_euclid(count as isize);
+        loop {
+            let next = index + step;
+            if next < 0 || next >= count as isize {
+                break;
+            }
+            index = next;
             if lane.choices[index as usize].enabled {
                 break;
             }
         }
         if !lane.choices[index as usize].enabled || index == current {
-            return Err("No enabled Forge LFO choice in that direction".into());
+            // Clamped at the end (or every further choice disabled): the
+            // canonical no-op, exactly like a clamped scalar step.
+            return Ok(());
         }
         let key = lfo_key(n, suffix).ok_or_else(|| "Unsupported Forge LFO choice".to_owned())?;
         let control = ScalarControl::bind(draft, key)
@@ -128,7 +139,7 @@ fn choice(
         .help(format!(
             "{help} Page Up/Down selects a control. Arrows step the choice."
         ))
-        .child(chevron(id, &elem_key, "‹", -1., "back", t))
+        .child(chevron(id, &elem_key, "‹", -1., "back", cursor, t))
         .child(
             text(value_text)
                 .font(rizzdaw_rune::design::NUMBER)
@@ -136,7 +147,7 @@ fn choice(
                 .max_lines(1)
                 .key(format!("{elem_key}-value")),
         )
-        .child(chevron(id, &elem_key, "›", 1., "forward", t));
+        .child(chevron(id, &elem_key, "›", 1., "forward", cursor, t));
     finish_choice(face, elem_key, id, cursor, t, dock)
 }
 
@@ -158,14 +169,18 @@ fn chevron(
     glyph: &'static str,
     delta: f64,
     zone: &str,
+    cursor: Option<Cursor>,
     t: Tokens,
 ) -> El {
-    let lane_key = elem_key.to_string();
     rune::el()
         .key(format!("{elem_key}-{zone}"))
         .padding(4.)
         .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-            super::dock::focus(s, tx, lane_key.clone());
+            // Same keyboard seating as the lane body: a chevron click is a
+            // choice edit on this lane, so the anchor must follow.
+            if let Some(cursor) = cursor {
+                cursor.move_by(s, tx, 0);
+            }
             step_choice(s, id.target, id.n, id.suffix, delta);
             tx.instant();
         })
@@ -184,11 +199,12 @@ fn finish_choice(
     let Some(cursor) = cursor else {
         return face.disabled(true);
     };
-    let press_key = elem_key.clone();
     let face = face
         .focus_ring(2., 1., t.text)
         .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-            super::dock::focus(s, tx, press_key.clone());
+            // Seat the keyboard exactly like a wheel edit so arrows edit the
+            // lane just clicked rather than a stale neighbour or nothing.
+            cursor.move_by(s, tx, 0);
             step_choice(s, id.target, id.n, id.suffix, 1.);
             tx.instant();
         })

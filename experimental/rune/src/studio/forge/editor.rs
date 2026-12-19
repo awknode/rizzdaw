@@ -2465,6 +2465,154 @@ mod tests {
     }
 
     #[test]
+    fn choice_step_direction_order_and_end_behavior_are_canonical() -> anyhow::Result<()> {
+        // BABA2-07: choice stepping must follow the canonical descriptor
+        // order in both directions and clamp at the ends — never wrap — in
+        // every section, because the scalar conversion the keyboard, wheel
+        // and chevron gestures share clamps positions to the wire range.
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        s.switch(crate::Page::Devices);
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+
+        let mut value = |rt: &mut Runtime<Studio>, key: &str| {
+            let mut out = None;
+            rt.update(|s, _| {
+                out = s
+                    .forge
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .draft
+                    .value(key)
+                    .and_then(|v| v.as_str().map(str::to_owned));
+            });
+            out
+        };
+        let group = |rt: &mut Runtime<Studio>, g: usize| {
+            rt.update(|s, _| s.forge.controls.group = g);
+            rt.frame(0.016);
+        };
+        let step = |rt: &mut Runtime<Studio>, key: &str, forward: bool| {
+            let zone = if forward { "forward" } else { "back" };
+            rt.click(&format!("forge-deep-{key}-{zone}"));
+            rt.frame(0.016);
+        };
+
+        // Canonical item orders, straight from the descriptor catalog: the
+        // oracle is never derived from the implementation under test.
+        fn items_for(key: &str) -> &'static [&'static str] {
+            match key {
+                "filter1.mode" => &[
+                    "off", "low", "band", "high", "notch", "peak", "ladder", "comb", "formant",
+                ],
+                _ => &[
+                    "sine",
+                    "triangle",
+                    "saw-up",
+                    "saw-down",
+                    "square",
+                    "pulse",
+                    "hold",
+                    "smooth-random",
+                    "steps",
+                ],
+            }
+        }
+        let cases: [(usize, &str, &[&str]); 2] = [
+            (
+                3,
+                "filter1.mode",
+                &[
+                    "off", "low", "band", "high", "notch", "peak", "ladder", "comb", "formant",
+                ],
+            ),
+            (
+                8,
+                "lfo1.shape",
+                &[
+                    "sine",
+                    "triangle",
+                    "saw-up",
+                    "saw-down",
+                    "square",
+                    "pulse",
+                    "hold",
+                    "smooth-random",
+                    "steps",
+                ],
+            ),
+        ];
+        for (g, key, items) in cases {
+            group(&mut rt, g);
+            // Walk forward through the whole list plus extra presses: every
+            // step must produce the next canonical item, and the walk must
+            // stop at the final item instead of wrapping to the first.
+            let start = value(&mut rt, key).expect("choice must read back");
+            let start_index = items
+                .iter()
+                .position(|&i| i == start)
+                .unwrap_or_else(|| panic!("{key} value {start} must be a canonical item"));
+            for press in 1..=(items.len() + 2) {
+                step(&mut rt, key, true);
+                let now = value(&mut rt, key).unwrap();
+                let expected = items[(start_index + press).min(items.len() - 1)];
+                assert_eq!(
+                    now, expected,
+                    "{key} forward press {press} from {start}: canonical order clamps at the end"
+                );
+            }
+            // Backward the same way: reverse canonical order, clamped low.
+            let top = value(&mut rt, key).unwrap();
+            let top_index = items.iter().position(|&i| i == top).unwrap();
+            for press in 1..=(items.len() + 2) {
+                step(&mut rt, key, false);
+                let now = value(&mut rt, key).unwrap();
+                let expected = items[top_index.saturating_sub(press)];
+                assert_eq!(
+                    now, expected,
+                    "{key} backward press {press}: canonical reverse order clamps at the start"
+                );
+            }
+        }
+
+        // Keyboard direction agrees with the chevrons: Up steps forward
+        // through the canonical order, Down backward. The pointer press that
+        // focuses the lane itself advances once, which the oracle accounts
+        // for by reading after the click.
+        group(&mut rt, 3);
+        rt.click("forge-deep-filter1.mode-value");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let focused = value(&mut rt, "filter1.mode").unwrap();
+        let index = items_for("filter1.mode")
+            .iter()
+            .position(|&i| i == focused)
+            .unwrap();
+        key(&mut rt, Key::Up);
+        rt.frame(0.016);
+        let after_up = value(&mut rt, "filter1.mode").unwrap();
+        assert_eq!(
+            after_up,
+            items_for("filter1.mode")[(index + 1).min(8)],
+            "Up steps forward through the canonical order"
+        );
+        key(&mut rt, Key::Down);
+        rt.frame(0.016);
+        assert_eq!(
+            value(&mut rt, "filter1.mode").unwrap(),
+            focused,
+            "Down steps back to the pre-Up value"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn matrix_section_routes_depths_cancel_reopen() -> anyhow::Result<()> {
         use rizz_vm::forge::modulation::SOURCES;
         use rune::Key;
