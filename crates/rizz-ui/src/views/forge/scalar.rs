@@ -627,7 +627,10 @@ pub fn rotary_control(
 
         let mut one_shot_error = None;
 
-        if active.is_none() && (response.double_clicked() || (response.has_focus() && reset_key)) {
+        if active.is_none()
+            && !host_modified
+            && (response.double_clicked() || (response.has_focus() && reset_key))
+        {
             match rotary_one_shot(draft, key, |transaction, draft| {
                 rotary_control_reset(transaction, draft)
             }) {

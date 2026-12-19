@@ -2311,6 +2311,21 @@ fn osc1_position_control_fine_toggle_mid_drag_does_not_jump() {
 }
 
 #[test]
+fn osc1_position_control_host_reserved_delete_does_not_reset() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let label = "Position · osc1.pos";
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Delete);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.5));
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.pos"], json!(0.));
+}
+
+#[test]
 fn osc1_position_control_accesskit_actions_edit_canonical_value() {
     let mut h = oscillator_detail_harness();
     h.run_steps(4);
