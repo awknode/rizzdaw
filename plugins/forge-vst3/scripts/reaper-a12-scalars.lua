@@ -142,6 +142,10 @@ local function loop()
   if input_saved and not contention_started and exists(contentiontoken) then
     local value = param(tr1, fx1, 2)
     contention_started = true
+    local prior_automode = reaper.GetMediaTrackInfo_Value(tr1, 'I_AUTOMODE')
+    reaper.SetMediaTrackInfo_Value(tr1, 'I_AUTOMODE', 1)
+    log('automode before=' .. tostring(prior_automode) ..
+      ' after=' .. tostring(reaper.GetMediaTrackInfo_Value(tr1, 'I_AUTOMODE')))
     contention_envelope = reaper.GetFXEnvelope(tr1, fx1, 2, true)
     log('contentionenvelope=' .. tostring(contention_envelope ~= nil))
     if contention_envelope then
@@ -154,11 +158,11 @@ local function loop()
         ' start=' .. string.format('%.17g', value) ..
         ' end=0.4')
     end
-    -- REAPER touch automation does not override an open editor gesture merely
-    -- because a future envelope point exists. This direct host write is the
-    -- concurrent takeover being tested; the envelope then preserves that host
+    -- REAPER does not let this direct write override the open editor gesture
+    -- merely because a future envelope point exists. It is still the concurrent
+    -- host-write request exercised here; the envelope then preserves that host
     -- value after release.
-    reaper.TrackFX_SetParam(tr1, fx1, 2, 0.4)
+    reaper.TrackFX_SetParamNormalized(tr1, fx1, 2, 0.4)
     log('directtakeover frame=' .. tostring(frames) ..
       ' value=' .. string.format('%.17g', param(tr1, fx1, 2)))
     log('hostoverwrite frame=' .. tostring(frames) ..

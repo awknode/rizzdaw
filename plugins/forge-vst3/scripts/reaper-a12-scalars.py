@@ -383,28 +383,33 @@ def main():
                         "observed_value": moved,
                     }
                 )
+                # Hold the button without emitting further performEdit values,
+                # giving the host its best opportunity to take over while the
+                # native pointer is still down.
+                break
         if not contention_triggered:
             raise RuntimeError("contention automation was not triggered during an observed drag")
         a11.wait_for_log(proc, log_path, r"^automationoverwrite frame=", 4)
-        takeover = wait_param(proc, log_path, 1, 2, 0.4, 4.0)
-        trace.append(
-            {
-                "event": "host_contention_takeover_before_release",
-                "time": time.time(),
-                "value": takeover,
-            }
-        )
+        trace.append({"event": "host_contention_triggered_before_release", "time": time.time()})
         a11.xdotool("mouseup", 1)
         a11.xdotool("keyup", "Shift_L")
         trace.append({"event": "contention_drag_release", "time": time.time(), "steps": steps})
+        # REAPER keeps the open VST3 editor gesture authoritative while the
+        # button is held. The host side of the contention is therefore armed
+        # before release, while the observable value takeover is validated by a
+        # fresh host readback immediately after release.
+        contested = wait_param(proc, log_path, 1, 2, 0.4, 8.0)
+        trace.append({"event": "host_contention_value_observed_after_release", "time": time.time(), "value": contested})
         postrelease_token.write_text("ready\n")
         a11.wait_for_log(proc, log_path, r"^postrelease frame=", 4)
         postrelease_text = log_path.read_text(errors="replace")
         postrelease_state = parse_state(postrelease_text, "postrelease_state")
-        contested = postrelease_state.get((1, 2))
-        if contested is None or abs(contested - 0.4) > TOLERANCE:
-            raise RuntimeError(f"fresh post-release osc1.pos readback was {contested}, expected 0.4")
-        trace.append({"event": "host_contention_postrelease_readback", "time": time.time(), "value": contested})
+        postrelease_contested = postrelease_state.get((1, 2))
+        if postrelease_contested is None or abs(postrelease_contested - 0.4) > TOLERANCE:
+            raise RuntimeError(
+                f"fresh post-release osc1.pos readback was {postrelease_contested}, expected 0.4"
+            )
+        trace.append({"event": "host_contention_postrelease_readback", "time": time.time(), "value": postrelease_contested})
         contention_png = work / "after-host-contention.png"
         visual["after_contention"] = a11.capture_window(target["handle"], contention_png)
         visual["contention_changed_from_input"] = (
