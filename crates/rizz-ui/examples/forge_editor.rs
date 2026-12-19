@@ -319,9 +319,14 @@ fn main() -> eframe::Result<()> {
             .with_title("Forge shared editor harness")
             .with_inner_size([
                 embedding::EMBEDDING_PREFERENCE.preferred_logical_size.width,
+                // The embedding preference is the Forge editor's content size.
+                // This development harness adds its own measurement-fixture rows
+                // above the editor, so the outer window must budget for them
+                // instead of taking that space away from the embedded surface.
                 embedding::EMBEDDING_PREFERENCE
                     .preferred_logical_size
-                    .height,
+                    .height
+                    + 72.,
             ])
             .with_min_inner_size([
                 embedding::EMBEDDING_PREFERENCE.minimum_logical_size.width,
