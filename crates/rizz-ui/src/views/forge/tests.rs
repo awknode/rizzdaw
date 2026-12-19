@@ -219,6 +219,51 @@ fn forge_draft_compare_capture() {
 }
 
 #[test]
+fn draft_compare_detail_rows_scroll_at_minimum_height() {
+    let mut h = Harness::builder()
+        .with_size(vec2(420., 520.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(ui, draft, Inputs::default());
+            },
+            (Editor::default(), fixture()),
+        );
+    for key in [
+        "filter1.cutoff",
+        "filter2.cutoff",
+        "osc1.pos",
+        "osc2.pos",
+        "osc1.level",
+        "osc2.level",
+        "glide.time",
+        "env1.attack",
+    ] {
+        h.state_mut().1.set(key, json!(0.7)).unwrap();
+    }
+    h.run_steps(3);
+    h.get_by_label("Compare loaded patch").click();
+    h.run_steps(4);
+    let before = h.get_by_label("env1.attack").rect();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos2(210., 300.)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0., -8.),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(5);
+    let after = h.get_by_label("env1.attack").rect();
+    assert!(
+        after.top() < before.top() - 100.,
+        "compare rows must scroll within the page at minimum height: {before:?} {after:?}"
+    );
+}
+
+#[test]
 fn draft_compare_new_edit_exits_inspection_without_losing_it() {
     let mut h = compare_harness();
     h.state_mut().1.set_plain("filter1.cutoff", 8800.).unwrap();

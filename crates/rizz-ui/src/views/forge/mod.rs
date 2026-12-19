@@ -282,7 +282,6 @@ impl Editor {
                     ui.colored_label(theme::WARNING, error);
                 }
             });
-            self.draft_compare_panel(ui, draft);
             if self.direct_drag.is_some() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                 self.cancel_direct_drag(draft);
             }
@@ -290,11 +289,14 @@ impl Editor {
             egui::ScrollArea::vertical()
                 .id_salt(("forge-page", self.page))
                 .auto_shrink([false, false])
-                .show(ui, |ui| match self.page {
-                    Page::Instrument => self.instrument_page(ui, draft, inputs),
-                    Page::Playable => self.playable_page(ui, draft),
-                    Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
-                    Page::Mod => self.modulation(ui, draft),
+                .show(ui, |ui| {
+                    self.draft_compare_panel(ui, draft);
+                    match self.page {
+                        Page::Instrument => self.instrument_page(ui, draft, inputs),
+                        Page::Playable => self.playable_page(ui, draft),
+                        Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
+                        Page::Mod => self.modulation(ui, draft),
+                    }
                 });
         });
         action
