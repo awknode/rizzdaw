@@ -195,7 +195,9 @@ explicit delta review and corresponding witness update before use.
   “I explicitly ratify the Integrator's approval of the 22 pinned Rune packages at anomalyco/rune@be411453add75cc6c9fae62d627a54d7a4e9a8a3, as documented in PR #2 comment 7859868218. Record this decision against the exact reviewed revision. Publication authorization remains separate.”
   Exact review input: Windows Rune inventory SHA-256
   `840f5a2b031a86d2e3355be4b8b7850d293f148a7b81f652c23d26785a6ae21c`.
-  Retain cargo-deny evidence with the native gate.
+  Linux checked [RE readiness](https://github.com/mojomast/rizzdaw/blob/8bf6aad56a4d1a8c5389ffe03b6bf1bab59ad69f/docs/handoff/091-readiness.json#L1166-L1174):
+  `dep-rune-git-source-review` passed with both decision references and the
+  exact revision. Cargo-deny passed separately in the native gate.
 - [x] **Windows QA — control copy and preflight**: [QA control receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859338216)
   reports matching bytes and SHA-256 before and after transfer to QA control
   storage. All 517 names unique, raw POSIX paths in producer traversal order,
@@ -245,11 +247,33 @@ explicit delta review and corresponding witness update before use.
   pins, repack size/digest and all three executable sizes and full SHA-256
   values against the archive manifest. Windows ran the four CLI-dependent steps
   unavailable on Linux. QA regenerated the inventories for the exact source.
-- [ ] **Windows Verification**: bind the exact native source gate and fault
-  injection, extracted open/edit/save/export traversal, worker/session invalidation
-  and rapid close/menu Quit evidence where outstanding. Record 7190s as such;
-  do not claim that proves the ≥7200s age boundary. Reuse exact applicable rehearsal
-  evidence; perform required final-artifact checks on final bytes.
+- [x] **Windows Verification — [§7 source report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860078611)**:
+  `251cba2f` MSVC 19.44.35230, Rust 1.100.1. `scripts/check.ps1` **exit 1**:
+  1,452 passed, 25 ignored, five `rizz-ui` WARP pixel differences within the
+  [owner-accepted software-renderer exception](https://github.com/mojomast/rizzdaw/blob/c98e0b66d404d7e3655d8d6d4249781e28d41c6d/docs/handoff/091-readiness.md#L120).
+  Other steps including deny 0.22.3 passed. Separate locked persistence
+  fault-injection 88/88; five focused Rune tests passed for stale chooser,
+  vanished checkpoint, rapid close, recent-project persistence and dirty
+  close/Save As. Preserve the failure status and require real GPU review.
+  Linux inspected `studio/welcome.rs:71–98` and `studio/session.rs:242`:
+  the worker owns copied paths, and only its originating Welcome state owns
+  the join handle and collects results. Session replacement drops that state.
+  This is source evidence for worker isolation, not a timed race test.
+- [x] **Windows Verification — §7 runtime**: extracted CLI applied −3 dB to a
+  sibling, validated/reopened it and exported 260,339 frames of stereo 48 kHz
+  PCM24, zero clipped samples. Studio reopened the edit with null audio and
+  restored a non-first offer by Tab/Space at 150% app zoom, 96 DPI. Linux
+  matched source/tree, both executable identities, inherited Welcome blob,
+  fault totals and WAV size arithmetic in the report. RE receives log hashes.
+  Hands-on Studio editing and export remain in the musician session below.
+- [ ] **QA — [one combined probe](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860109413)**:
+  [original R4 pair](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877)
+  had a 7,190 s **gap**. §7 instead seeded a single checkpoint **age** of
+  7,190 s (7,194.05 at capture, “1 hr ago” correct; 3,610 s newer than base).
+  Verify ordering with two projects' checkpoint mtimes ≥7,200 s apart,
+  recover, Save As sibling, immediately choose Quit RizzDAW, verify disk
+  recents and original/checkpoint hashes. `studio/session.rs:1018` sets Close;
+  `studio/menus.rs:772` selects Quit, a separate path. No gate rerun.
 - [ ] **Windows Integrator — physical 125%**: [producer evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859349346)
   for packaged `studio.exe`, SHA-256 `448523f683a25603b833d4388d73e0be182ea7f2106910c164ffb57bb52532fa`.
   [RE pre-review](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859678090)
@@ -297,15 +321,18 @@ explicit delta review and corresponding witness update before use.
     No driver install or persistent system changes for these checks.
 - [ ] **RE / Integrator — distribution record**: [three non-normalized PE timestamps](https://github.com/mojomast/rizzdaw/blob/c98e0b66d404d7e3655d8d6d4249781e28d41c6d/docs/evidence/091-final-rc4-binary-reproducibility-review.json)
   match producer file times. Byte-identical ZIP repacking is proven; clean
-  executable rebuild reproducibility is not. [Reconcile successor scope](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859988487)
-  separately. Preserve C1 bytes and applicable acceptance evidence.
+  executable rebuild reproducibility is not. [RE corrected the scope](https://github.com/mojomast/rizzdaw/blob/8bf6aad56a4d1a8c5389ffe03b6bf1bab59ad69f/docs/handoff/091-closeout.md#L37-L40):
+  defer successor tooling. Recommend documenting the executable limitation;
+  preserve C1 bytes and applicable acceptance evidence.
   [Notice review](https://github.com/mojomast/rizzdaw/blob/237151fa8be699fe6e7746be8ca00db336317045/docs/evidence/091-final-rc4-license-notice-review.json)
   reports 8/9: asset notices passed; the explicit MPL source statement is
   external. Linux matched all 14 MPL source links to both locked inventories.
   [Draft `d7f9f038`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859771315)
   regenerated byte-for-byte with display wording, Welcome/Night Market, F12,
   MPL links and CLI-only rollback scope. `--final` refused four open blockers
-  as expected. Preserve these details in the final notes.
+  as expected. At `8bf6aad5` Linux matched the RE final-note refusal to three
+  open readiness rows: R4, physical desktop/hardware and interactive visual
+  acceptance. Preserve these details in the final notes.
 - [ ] **Linux** reconcile independent reports in parallel with one report per
   verifier. Pass only after all mandatory gates; record **RC ACCEPTED — PRIVATE**
   and **PUBLICATION HOLD — OWNER AUTHORIZATION REQUIRED**, with limitations and

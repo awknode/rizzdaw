@@ -13,16 +13,19 @@ Preserve independent worktrees, no merges or new C1 inputs. RizzForge stays susp
 | Writer → receiver | Execute now / pass condition | Ready follow-up |
 |---|---|---|
 | [Windows Integrator → Interface and QA](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859965167) | `task/forge-studio-playable` off `7336051e`. Host-only playable surface and journey. Use existing bound draft, factory preset, seven shared controls and audition. Cancel leaves history untouched; Apply is one undoable edit. Redo and reopen restore sound. | Two tracks: switch while previewing and reject stale audition callbacks. Leave `task/forge-rune-editor` and shared model to their owners. |
-| [Windows Verification → RE and Linux](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7859969233) | Exact C1 source gate, deny, persistence fault injection and residual interactive evidence. One row-level report with commands, exits, original hashes and limitations. No repeat of accepted package checks. | First ready native Forge handoff: Studio journey or Windows VST3 paint/input, DPI, two windows, gesture teardown and recall. Then MIDI preview batch. |
+| [Windows Verification → RE and Linux](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860109413) | After §7, one combined checkpoint pair-order and menu-Quit probe. Supply log hashes, mtimes, exit, disk recents and original safety. | First ready native Forge handoff: Studio journey or Windows VST3 paint/input, DPI, two windows, gesture teardown and recall. Use combined MIDI preview batch if waiting on both. |
 | [RE → Linux](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859969275) | Reconcile QA source/interactive receipts with accepted P2, ratified dependencies, notes and reproducibility. Return exact unmet rows, one disposition per gap and owner limits. | Independent review of NL2 `e0045cf3`: inventory cumulative meter, sequencer and intent coverage, identify native and release-only gaps for QA. |
-| Plugin → Interface and Windows QA | `task/forge-plugin`, `0bb50dd1` after packaged `ba4924c6`. Consume reviewed VM delta `14bc28f7`; Option A preset choice, edited status, automation and two-instance recall. Reopen clean and edited projects with correct readbacks, identical same-history PCM and balanced lifecycle. | Windows native paint/input and compact resize handoff. Preserve IDs, legacy state and module identity. |
-| Interface → Studio and Plugin | `task/forge-shared-ui` at `14bc28f7`. Shared browser, selection, edited-state and interaction components. One layout hierarchy and accessible focus model. Supply deterministic vectors for selection, modification, cancellation and compact reachability in both hosts. | Review integrated captures; fix shared usability findings without owning host windows, gestures or project writes. |
+| Plugin → Interface and Windows QA | `task/forge-plugin`, `64f39890` after packaged `ba4924c6`. Consume the corrected, Interface-cleared VM only; Option A preset choice, edited status, automation and two-instance recall. Reopen clean and edited projects with correct readbacks, identical same-history PCM and balanced lifecycle. | Windows native paint/input and compact resize handoff. Preserve IDs, legacy state and module identity. |
+| Interface → Studio and Plugin | `task/forge-shared-ui`: [withdrawn `14bc28f7`](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860044112). Verify Shift continuity and reserved Delete before handing off the replacement. Shared browser, selection, edited-state and interaction components. Supply deterministic selection, modification, cancellation and compact reachability vectors. | Review integrated captures; fix shared usability findings without owning host windows, gestures or project writes. |
 | Linux → Plugin, Studio and RE | `task/forge-dsp-warp`: compare isolated `13571c6b` production changes against **each** consumer parent. Require identical stereo PCM through release, steal, reactivation and state transfer. Report active and idle costs. Own C1 evidence coordination. | Whole-instrument oscillator and tempo compatibility probes, matched listening evidence; keep audible changes opt-in. Coordinate G1/D1, MIDI and PDC below. |
 
 ### Delivery queue
 
-- NL1: remote `405340f3` is the published ledger; inspect local `4c33a2df` Q2
-  evidence before promotion. Finish G1 Pressure Lock playback/edit → G7 captures
+- NL1: published `405340f3` ledger predates Q2 acceptance. Rechecked `ddb24a7c`
+  ancestry and identical WASAPI raw, controller and Recorder tests across Q2,
+  `405340f3` and `e0045cf3`. Retain `4c33a2df` **59/64** on the reviewed
+  [Windows lifecycle evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7796573313).
+  This does not qualify hardware latency. Finish G1 Pressure Lock playback/edit → G7 captures
   → D1 on the next available native slot. Keep Q4 and V13 performance exceptions
   visible. No paid evaluation or RizzForge work.
 - MIDI: `c25af0a0` combined preview, `10b4ccf0` note-expression boundary. Verify
@@ -31,6 +34,16 @@ Preserve independent worktrees, no merges or new C1 inputs. RizzForge stays susp
 - PDC: `3c8e51e4` plus `dfa23a75` boundary evidence. Retain existing engine
   results; check rapid tempo edits and delay limits before combining with K5
   `314efdd5`. Serialize plan changes. NL2 `e0045cf3` review precedes new features.
+
+### Linux integration witness
+
+Verified that `e0045cf365cb2fd4ed608a96919b8f95aba7fe9c` contains all 15
+`c25af0a0` MIDI preview files byte-identically, plus the exact K4 playback
+and K5 print test files at `10b4ccf0` and `314efdd5`. In a private temporary
+index based on `e0045cf3`, applied only `git diff --binary ade89114 dfa23a75`
+with `git apply --cached`. `git write-tree` produced
+`4280aaded62caab611d92de671bb2a14f10034a0`. The four files are engine
+automation, plan, render and `tests/pdc_tempo.rs`. No branch merge.
 
 Batch on meaningful pins. Studio target 1920×1080, preferred 2560×1440, one
 compact smoke; embedded editors use host resizing. No parallel Linux builds or
