@@ -60,3 +60,29 @@ The worker expands only the fixture duration bound to 126,720 ticks. It
 uses the archived engine's ordinary `render` path. Fresh project IDs and
 timestamps change on export. Use the lossless mix and stem hashes for audio
 comparisons on equivalent builds; timing measurements vary by system.
+
+## Rehearsal and interchange checks
+
+Adjacent `--bars 23:24` and `25:26` exports rendered with 127 and 511
+frames per block joined exactly to `23:26` at 48 and 44.1 kHz. The latter
+used a 256-frame reference: 423,360 stereo frames, seam at 211,680, peak
+error zero. The three resampled CLI renders took 395, 400 and 400 seconds
+on this machine, so use a timeout longer than two minutes.
+
+For the note editor check, generate `ensemble.mid` and `Parts/` under one
+directory. Run `RUSTUP_TOOLCHAIN=1.100.1 slot python3 -B "$PYTHONPATH/forge_lab_smf.py" "$SONG/Score" <directory> <fresh-output>`.
+The harness isolates the unmodified codec functions and size limit from
+`e0045cf365cb2fd4ed608a96919b8f95aba7fe9c` (Rust ≥1.95). All 821 notes
+matched key, velocity, start and duration after import and another export
+and import, both separately and together. Each file retained 33 bars and
+failed decoding when shortened by three bytes. This checks note data,
+not GUI operation, marker retention or synthesis.
+
+The optional Thump edit moves only five G1 kick bodies four ticks earlier.
+Run `forge_lab_kick.py` with the same worker and extracted project, a fresh
+output directory and `--trial` pointing to the original kick comparison.
+The 48 kHz check reconstructed all five original measurements. Worst
+100 ms cancellation below 140 Hz relative to incoherent addition improved
+from 3.83 to 0.73 dB at 44.1 kHz, 3.82 to 0.71 at 48 and 3.83 to 0.72 at
+96. The six new renders used 65,148 guarded callbacks, no allocations and
+two elapsed overruns. The delivered arrangement keeps its original timing.

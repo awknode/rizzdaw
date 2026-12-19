@@ -9,6 +9,84 @@ from forge_lab_build import digest, EXE
 from forge_lab_prism import write
 
 
+def rates(worker, project, out, trial):
+    """Hold the 48 kHz score edit fixed, then render natively at two other rates."""
+    os.environ['OPENBLAS_NUM_THREADS'] = os.environ['OMP_NUM_THREADS'] = '1'
+    import numpy as np
+    from scipy.io import wavfile
+    from scipy.signal import butter, sosfilt
+
+    manifest = project/'Render.json'
+    if digest(manifest) != '3cf0e6501940df2d65769cab4084ab20f115d33ee3bb01b3e26daf22ec51a2b7':
+        raise ValueError('Expected Lantern Sound 01')
+    meta = json.loads(manifest.read_bytes())
+    exe = worker.resolve()/EXE
+    revised = trial/'Thump.score.json'
+    if (digest(exe)!=meta['worker']['binary'] or
+            digest(revised)!='896f59679f52c13dad22214b6884f1ca4806cb6e9407263fbc898e582fd34031'):
+        raise ValueError('Changed renderer or four-tick edit')
+    out.mkdir(mode=0o700)
+    times = (30720,61440,76800,99840,101760)
+    report = dict(script=digest(Path(__file__)),worker=digest(exe),manifest=digest(manifest),
+                  trial=digest(revised),times=times,runs={},checks={})
+    for hz in (48000,44100,96000):
+        sos = butter(4,140,fs=hz,output='sos')
+        def window(tick):
+            start = tick*hz//1600
+            return slice(start,start+hz//10)
+        bands = {}
+        for label in ('Keel','Thump','edited'):
+            part = 'Thump' if label=='edited' else label
+            info = meta['tracks'][part]
+            patch = project/'Score'/(part+'.patch.json')
+            seq = project/'Score'/(part+'.score.json')
+            if digest(patch)!=info['patch'] or digest(seq)!=info['score'] or info['pan']!=0:
+                raise ValueError(part)
+            if label=='edited':
+                seq = revised
+            key = f'{label}-{hz}'
+            if hz==48000:
+                if label=='edited':
+                    path = trial/'Thump.score.wav'
+                    if digest(path)!='226d45ed4e4bd65a6749eeb6a6dfa2599f1f5440d65db85f08373b9a65258d0e':
+                        raise ValueError('Substituted trial')
+                else:
+                    path, = (project/'Stems').glob('??-'+part+'.wav')
+                    if digest(path)!=info['stem']:
+                        raise ValueError('Substituted stem')
+            else:
+                path = out/(key+'.wav')
+                row = json.loads(sp.check_output([exe,patch,seq,str(hz),'511',path,'100']))
+                if row['allocations'] or row['pending']:
+                    raise ValueError(key)
+                report['runs'][key]=dict(row,wav=digest(path),score=digest(seq))
+            rate,x = wavfile.read(path,mmap=True)
+            if rate!=hz or x.shape!=(hz*396//5,2) or x[-hz//10:].any() or not np.isfinite(x).all():
+                raise ValueError(key)
+            # The reference used continuous bass filtering and a fresh kick
+            # filter on each hit. One second of lead-in suffices for the IIR;
+            # require reproduction of all original measurements below.
+            bands[label]=[]
+            for t in times:
+                sl=window(t)
+                pre=hz if part=='Keel' else 0
+                take=x[sl.start-pre:sl.stop]
+                if hz!=48000 or label=='edited':
+                    take=(take.astype(float)*info['gain']).astype('float32')
+                bands[label].append(sosfilt(sos,take.mean(axis=1))[pre:])
+        findings=[]
+        for i,a in enumerate(bands['Keel']):
+            def delta(b):
+                return float(10*np.log10(np.sum((a+b)**2)/(np.sum(a*a)+np.sum(b*b))))
+            findings.append([delta(bands[k][i]) for k in ('Thump','edited')])
+        if hz==48000 and not np.allclose(findings,json.loads((trial/'report.json').read_bytes())['checks'],
+                                          atol=1e-8,rtol=0):
+            raise ValueError('48 kHz comparison did not reconstruct')
+        report['checks'][hz]=findings
+        print(hz, np.round(findings,3).tolist(), flush=True)
+    write(out/'report.json',report)
+
+
 def run(worker, project, out):
     os.environ['OPENBLAS_NUM_THREADS'] = os.environ['OMP_NUM_THREADS'] = '1'
     import numpy as np
@@ -125,4 +203,10 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('worker','project','out'):
         parser.add_argument(name,type=Path)
-    run(**vars(parser.parse_args()))
+    parser.add_argument('--trial',type=Path,help='Check 44.1/96 kHz using the completed 48 kHz comparison')
+    args = vars(parser.parse_args())
+    if args['trial'] is None:
+        del args['trial']
+        run(**args)
+    else:
+        rates(**args)
