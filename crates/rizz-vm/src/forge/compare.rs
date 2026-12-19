@@ -1,0 +1,272 @@
+//! Host-neutral compare/restore state for a draft and its loaded patch.
+//!
+//! Compare mode is inspection state only. Entering it never mutates the
+//! draft, restoring exits inspection without canceling edits, and neither
+//! action emits [`super::Action::Apply`]. Hosts own focus chrome, input
+//! routing, undo and publication.
+use super::{Draft, DraftPreview, Target};
+use crate::forge::control::ScalarControl;
+use rizz_dsp::forge::params::DESCRIPTORS;
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+const MAX_DETAIL_ROWS: usize = 8;
+
+/// Inspection phase for one editor-session compare interaction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum DraftComparePhase {
+    /// Controls represent the editable local draft.
+    #[default]
+    Draft,
+    /// Compare feedback represents the loaded patch. This is read-only
+    /// inspection state; the draft itself is unchanged.
+    LoadedPatch,
+}
+
+/// One scalar difference using canonical units and exact choice labels.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DraftCompareValueChange {
+    pub key: &'static str,
+    pub loaded: String,
+    pub draft: String,
+}
+
+/// Owned visual/accessibility view of the compare control.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DraftCompareView {
+    pub phase: DraftComparePhase,
+    /// Compare entry is enabled only while semantic or representation-local
+    /// changes exist. Restore remains available for the whole compare phase.
+    pub compare_enabled: bool,
+    pub compare_label: String,
+    pub restore_label: String,
+    /// Restore is the first control inside the compare surface. Hosts merge
+    /// this local ring into their page traversal without skipping it.
+    pub restore_focus_order: u32,
+    pub modified: bool,
+    pub scalar_change_count: usize,
+    pub route_change_count: usize,
+    pub preset_identity_changed: bool,
+    pub changes: Vec<DraftCompareValueChange>,
+    pub omitted_change_count: usize,
+    pub status_text: String,
+    pub accessibility_text: String,
+    pub compare_revision: u64,
+}
+
+/// Session-local compare/restore state. It deliberately stores no patch copy;
+/// the loaded patch is borrowed from the draft only while presenting compare
+/// feedback, so entering compare cannot rewrite or replace the draft.
+#[derive(Clone, Debug, Default)]
+pub struct DraftCompare {
+    phase: DraftComparePhase,
+    target: Option<Target>,
+    captured_edit_revision: u64,
+    compare_revision: u64,
+}
+
+impl DraftCompare {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn phase(&self) -> DraftComparePhase {
+        self.phase
+    }
+
+    pub fn comparing(&self) -> bool {
+        self.phase == DraftComparePhase::LoadedPatch
+    }
+
+    /// Incremented when compare mode is entered or exited. Hosts use this to
+    /// rebuild compare-specific focus and accessibility state.
+    pub fn compare_revision(&self) -> u64 {
+        self.compare_revision
+    }
+
+    fn validate_target(&self, draft: &Draft) -> Result<(), String> {
+        if self.target.is_some_and(|target| target != draft.target()) {
+            return Err("Forge compare session belongs to a different target".into());
+        }
+        Ok(())
+    }
+
+    fn bind_target(&mut self, draft: &Draft) {
+        if self.target.is_none() {
+            self.target = Some(draft.target());
+        }
+    }
+
+    /// Exit compare mode when a newer local edit arrives. The edit already
+    /// made the draft authoritative again, so this transition is not a patch
+    /// restore and does not mutate the document.
+    pub fn sync(&mut self, draft: &Draft) -> Result<bool, String> {
+        self.validate_target(draft)?;
+        self.bind_target(draft);
+        if self.comparing() && draft.edit_revision() != self.captured_edit_revision {
+            self.phase = DraftComparePhase::Draft;
+            self.compare_revision = self.compare_revision.wrapping_add(1);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Enter read-only loaded-patch inspection. Returns `false` when there is
+    /// no local modification to compare. A repeated compare request is
+    /// idempotent and does not advance the compare revision.
+    pub fn begin(&mut self, draft: &Draft) -> Result<bool, String> {
+        self.sync(draft)?;
+        if self.comparing() {
+            return Ok(true);
+        }
+        if !draft.dirty() {
+            return Ok(false);
+        }
+        self.captured_edit_revision = draft.edit_revision();
+        self.phase = DraftComparePhase::LoadedPatch;
+        self.compare_revision = self.compare_revision.wrapping_add(1);
+        Ok(true)
+    }
+
+    /// Restore the editable draft as the interaction subject. This only exits
+    /// compare mode: it never cancels edits, applies the draft or swaps patch
+    /// memory. Returns `false` when the session was already showing the draft.
+    pub fn restore(&mut self, draft: &Draft) -> Result<bool, String> {
+        self.validate_target(draft)?;
+        self.bind_target(draft);
+        if !self.comparing() {
+            return Ok(false);
+        }
+        self.phase = DraftComparePhase::Draft;
+        self.compare_revision = self.compare_revision.wrapping_add(1);
+        Ok(true)
+    }
+
+    /// Borrow the patch currently being inspected. In compare mode this is
+    /// the immutable loaded patch; otherwise it is the editable draft patch.
+    /// The returned preview has the same hard serialization bound as ordinary
+    /// draft previews and remains control/UI-thread data only.
+    pub fn preview<'a>(&mut self, draft: &'a Draft) -> Result<DraftPreview<'a>, String> {
+        self.sync(draft)?;
+        let patch = if self.comparing() {
+            draft.original()
+        } else {
+            draft.patch()
+        };
+        Ok(DraftPreview {
+            target: draft.target(),
+            edit_revision: draft.edit_revision(),
+            patch,
+        })
+    }
+
+    /// Build an owned compare view. Rebuilding is control/UI-thread work and
+    /// uses canonical descriptor formatting; no DSP or audio state is read.
+    pub fn view(&mut self, draft: &Draft) -> Result<DraftCompareView, String> {
+        self.sync(draft)?;
+        let original = Draft::new(draft.target(), draft.original().clone())?;
+        let mut changes = Vec::new();
+        let mut scalar_change_count = 0usize;
+        for descriptor in &DESCRIPTORS {
+            let Some(loaded) = ScalarControl::bind(&original, descriptor.key) else {
+                continue;
+            };
+            let Some(current) = ScalarControl::bind(draft, descriptor.key) else {
+                continue;
+            };
+            if loaded.value() != current.value() {
+                scalar_change_count += 1;
+                if changes.len() < MAX_DETAIL_ROWS {
+                    changes.push(DraftCompareValueChange {
+                        key: descriptor.key,
+                        loaded: loaded.readout(),
+                        draft: current.readout(),
+                    });
+                }
+            }
+        }
+
+        let route_change_count = changed_route_slots(&original, draft).len();
+        let preset_identity_changed = draft.original().get("preset") != draft.patch().get("preset");
+        let modified = draft.dirty();
+        let omitted_change_count = scalar_change_count.saturating_sub(changes.len());
+        let detail = match (
+            scalar_change_count,
+            route_change_count,
+            preset_identity_changed,
+        ) {
+            (0, 0, false) => "representation-only local change".to_owned(),
+            (scalars, routes, false) => format!(
+                "{scalars} scalar{} and {routes} route{} changed",
+                plural(scalars),
+                plural(routes)
+            ),
+            (scalars, routes, true) => format!(
+                "preset identity, {scalars} scalar{} and {routes} route{} changed",
+                plural(scalars),
+                plural(routes)
+            ),
+        };
+        let phase_text = if self.comparing() {
+            "Inspecting loaded patch"
+        } else {
+            "Editing current draft"
+        };
+        let status_text = format!("{phase_text} · {detail}");
+        let accessibility_text = if self.comparing() {
+            format!(
+                "{status_text}. Back to draft returns to editing without changing, canceling or applying the patch."
+            )
+        } else if modified {
+            format!("{status_text}. Compare loaded patch is available.")
+        } else {
+            "No local Forge patch changes to compare".to_owned()
+        };
+        Ok(DraftCompareView {
+            phase: self.phase,
+            compare_enabled: modified && !self.comparing(),
+            compare_label: if self.comparing() {
+                "Loaded patch".into()
+            } else {
+                "Compare loaded patch".into()
+            },
+            restore_label: "Back to draft".into(),
+            restore_focus_order: 1,
+            modified,
+            scalar_change_count,
+            route_change_count,
+            preset_identity_changed,
+            changes,
+            omitted_change_count,
+            status_text,
+            accessibility_text,
+            compare_revision: self.compare_revision,
+        })
+    }
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
+fn changed_route_slots(loaded: &Draft, draft: &Draft) -> Vec<u64> {
+    let mut slots = BTreeSet::new();
+    for row in loaded.routes().iter().chain(draft.routes()) {
+        if let Some(slot) = row["slot"].as_u64() {
+            slots.insert(slot);
+        }
+    }
+    slots
+        .into_iter()
+        .filter(|slot| {
+            let find = |draft: &Draft| {
+                draft
+                    .routes()
+                    .iter()
+                    .find(move |row| row["slot"] == *slot)
+                    .cloned()
+            };
+            find(loaded) != find(draft)
+        })
+        .collect()
+}

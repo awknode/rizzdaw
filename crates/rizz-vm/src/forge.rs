@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 pub mod analysis;
 pub mod browser;
+pub mod compare;
 pub mod control;
 mod direct;
 pub mod editor;
