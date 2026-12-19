@@ -917,8 +917,10 @@ impl Editor {
                         );
                         let mut key = i32::from(self.audition_touch.key());
                         let response = describe(
-                            control_ui
-                                .add(egui::DragValue::new(&mut key).range(0..=127).speed(0.2)),
+                            control_ui.add_sized(
+                                control_ui.available_size(),
+                                egui::DragValue::new(&mut key).range(0..=127).speed(0.2),
+                            ),
                             &control.accessibility_label,
                             &control.accessibility_help,
                         );
@@ -936,7 +938,8 @@ impl Editor {
                         );
                         let mut velocity = i32::from(self.audition_touch.velocity());
                         let response = describe(
-                            control_ui.add(
+                            control_ui.add_sized(
+                                control_ui.available_size(),
                                 egui::DragValue::new(&mut velocity)
                                     .range(1..=127)
                                     .speed(0.3),
