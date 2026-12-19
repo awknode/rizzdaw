@@ -5,14 +5,19 @@
 //! while VST3 host automation notification remains adapter-owned.
 use super::*;
 use rizz_core::{DeviceId, TrackId};
+use rizz_dsp::forge::recipes;
 use rizz_vm::forge::{
     Draft, FactoryModification, ForgeEditState, Preset as ForgePreset, Target,
-    analysis::Response,
+    analysis::{Frames, Response},
     control::{
         Gesture, RotaryControlDrag, RotaryInputModifiers, ScalarControl, ScalarGestureEnd,
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
     },
     filter::{FilterDrag, FilterResponseSectionView, filter_response_view},
+    oscillator::{
+        OSCILLATOR_SECTION_VALUE_SUFFIXES, OscillatorSectionView, oscillator_key,
+        oscillator_section_view_with_frames,
+    },
 };
 
 pub(crate) const ENV1_LOCAL_KEYS: [&str; 8] = [
@@ -36,10 +41,32 @@ pub(crate) const FILTER_LOCAL_KEYS: [&str; 8] = [
     "filter2.cascade",
     "filter2.negative",
 ];
+pub(crate) const OSCILLATOR_LOCAL_KEYS: [&str; 18] = [
+    "osc1.table",
+    "osc1.warp.mode",
+    "osc1.warp.amount",
+    "osc1.unison",
+    "osc1.detune",
+    "osc1.curve",
+    "osc1.spread",
+    "osc1.blend",
+    "osc1.random",
+    "osc2.table",
+    "osc2.warp.mode",
+    "osc2.warp.amount",
+    "osc2.unison",
+    "osc2.detune",
+    "osc2.curve",
+    "osc2.spread",
+    "osc2.blend",
+    "osc2.random",
+];
 const LOCAL_SCALAR_INDEX: usize = usize::MAX;
 
 fn local_scalar_key(key: &str) -> bool {
-    ENV1_LOCAL_KEYS.contains(&key) || FILTER_LOCAL_KEYS.contains(&key)
+    ENV1_LOCAL_KEYS.contains(&key)
+        || FILTER_LOCAL_KEYS.contains(&key)
+        || OSCILLATOR_LOCAL_KEYS.contains(&key)
 }
 
 struct SharedScalarGesture {
@@ -61,6 +88,26 @@ struct SharedFilterGesture {
 }
 
 type FilterSectionCacheEntry = (Response, u32, u32, FilterResponseSectionView);
+type OscillatorSectionCacheEntry = (
+    [serde_json::Value; OSCILLATOR_SECTION_VALUE_SUFFIXES.len()],
+    u32,
+    u32,
+    OscillatorSectionView,
+);
+
+fn oscillator_section_settings(
+    draft: &Draft,
+    number: usize,
+) -> Option<[serde_json::Value; OSCILLATOR_SECTION_VALUE_SUFFIXES.len()]> {
+    if !(1..=2).contains(&number) {
+        return None;
+    }
+    Some(std::array::from_fn(|index| {
+        oscillator_key(number, OSCILLATOR_SECTION_VALUE_SUFFIXES[index])
+            .and_then(|key| draft.value(key))
+            .unwrap_or_default()
+    }))
+}
 
 /// Headless scalar session binding for one host editor instance.
 ///
@@ -74,6 +121,8 @@ pub(crate) struct HeadlessScalarAdapter {
     gesture: Option<SharedScalarGesture>,
     filter_gesture: Option<SharedFilterGesture>,
     filter_section_cache: [Option<FilterSectionCacheEntry>; 2],
+    oscillator_frames: [Option<Frames>; 2],
+    oscillator_section_cache: [Option<OscillatorSectionCacheEntry>; 2],
     session_baseline: Option<(u64, serde_json::Value)>,
 }
 
@@ -85,6 +134,8 @@ impl HeadlessScalarAdapter {
             gesture: None,
             filter_gesture: None,
             filter_section_cache: std::array::from_fn(|_| None),
+            oscillator_frames: std::array::from_fn(|_| None),
+            oscillator_section_cache: std::array::from_fn(|_| None),
             session_baseline: None,
         }
     }
@@ -259,6 +310,49 @@ impl HeadlessScalarAdapter {
         }
         let view = filter_response_view(draft, n, width, height)?;
         self.filter_section_cache[index] = Some((response, width_bits, height_bits, view.clone()));
+        Ok(view)
+    }
+
+    pub(crate) fn cached_oscillator_section_view(
+        &mut self,
+        draft: &Draft,
+        number: usize,
+        width: f32,
+        height: f32,
+    ) -> Result<OscillatorSectionView, String> {
+        if !(1..=2).contains(&number) {
+            return Err("Forge oscillator number must be 1 or 2".into());
+        }
+        let index = number - 1;
+        let settings = oscillator_section_settings(draft, number)
+            .ok_or("Forge oscillator settings are unavailable")?;
+        let table = settings[0]
+            .as_str()
+            .ok_or("Forge oscillator table is unavailable")?;
+        let recipe = recipes::find(table).ok_or_else(|| format!("Unknown Forge oscillator table {table}"))?;
+        if self.oscillator_frames[index]
+            .as_ref()
+            .is_none_or(|frames| frames.name != recipe.name)
+        {
+            self.oscillator_frames[index] = Some(Frames::build(recipe));
+            self.oscillator_section_cache[index] = None;
+        }
+        let width_bits = width.to_bits();
+        let height_bits = height.to_bits();
+        if let Some((cached_settings, cached_width, cached_height, view)) =
+            self.oscillator_section_cache[index].as_ref()
+            && cached_settings == &settings
+            && *cached_width == width_bits
+            && *cached_height == height_bits
+        {
+            return Ok(view.clone());
+        }
+        let frames = self.oscillator_frames[index]
+            .as_ref()
+            .ok_or("Forge oscillator frame bank is unavailable")?;
+        let view = oscillator_section_view_with_frames(draft, number, width, height, frames)?;
+        self.oscillator_section_cache[index] =
+            Some((settings, width_bits, height_bits, view.clone()));
         Ok(view)
     }
 

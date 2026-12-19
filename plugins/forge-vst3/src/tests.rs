@@ -3045,7 +3045,7 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
             left: 0,
             top: 0,
             right: 500,
-            bottom: 720,
+            bottom: 532,
         };
         assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
         let narrow_geometry = view.test_filter_geometry();
@@ -3067,6 +3067,459 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
 
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_oscillator_sections_bind_canonical_controls_and_host_backed_direct_position() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_oscillator_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("OSC 1 / SOURCE"));
+        assert!(view.test_paint_has_text("OSC 2 / SOURCE"));
+        assert_eq!(view.test_focused_control(), 2);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_focused_control(),
+            4,
+            "Tab must advance from oscillator position focus order 3 to level focus order 4"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_focused_control(),
+            25,
+            "Tab must then reach warp amount focus order 5 before the tuning lanes"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_focused_control(),
+            4,
+            "Shift+Tab must reverse the canonical oscillator focus order"
+        );
+
+        let waveform_lines = view
+            .last_paint_commands()
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    crate::native_view::PaintCommand::Line {
+                        color: 0x0075_c7aa,
+                        width: 1,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(
+            waveform_lines >= 400,
+            "both canonical wavetable previews must paint as dense downsampled polylines, got {waveform_lines}"
+        );
+
+        let geometry = view.test_oscillator_geometry();
+        let position_centers = geometry.position_centers;
+        let level_centers = geometry.level_centers;
+        let local_centers = geometry.local_centers;
+        let previews = geometry.preview_bounds;
+        let choice_centers = geometry.choice_centers;
+        assert_eq!(position_centers.len(), 2);
+        assert_eq!(level_centers.len(), 2);
+        assert_eq!(local_centers.len(), 12);
+        assert_eq!(geometry.integer_centers.len(), 2);
+        assert_eq!(choice_centers.len(), 4);
+        assert!(previews[0].width >= 600.);
+        assert!(previews[1].width >= 600.);
+
+        recorder.0.borrow_mut().clear();
+        let warp_before: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        let warp_before = warp_before["set"].get("osc1.warp.mode").cloned();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: choice_centers[1].x.round() as i32,
+            y: choice_centers[1].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let warp_after: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_ne!(
+            warp_before,
+            warp_after["set"].get("osc1.warp.mode").cloned(),
+            "native warp-mode choice input must cycle the canonical structural choice"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "oscillator choice input must emit only its dirty restart, never host automation: {:?}",
+            events
+        );
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: choice_centers[0].x.round() as i32,
+            y: choice_centers[0].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let table_after: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            table_after["set"]["osc1.table"].as_str(),
+            Some("Felt Tooth"),
+            "table choice input must cycle the canonical oscillator recipe"
+        );
+        assert!(view.test_paint_has_text("Wavetable · Felt Tooth"));
+        assert!(
+            view.last_paint_commands()
+                .iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        crate::native_view::PaintCommand::Line {
+                            color: 0x0075_c7aa,
+                            width: 1,
+                            ..
+                        }
+                    )
+                })
+                .count()
+                >= 400,
+            "changing table must rebuild the cached canonical analysis frame bank"
+        );
+        recorder.0.borrow_mut().clear();
+
+        recorder.0.borrow_mut().clear();
+        let detune_before: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        let detune_before = detune_before["set"].get("osc1.detune").cloned();
+        let detune = local_centers[1];
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: detune.x.round() as i32,
+            y: detune.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: detune.x.round() as i32,
+            y: detune.y.round() as i32 - 24,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: detune.x.round() as i32,
+            y: detune.y.round() as i32 - 24,
+            button: 1,
+            state: 0,
+        });
+        let detune_after: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_ne!(
+            detune_before,
+            detune_after["set"].get("osc1.detune").cloned(),
+            "native detune rotary input must edit the structural canonical lane"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "oscillator tuning rotary input must emit only its dirty restart, never host automation: {:?}",
+            events
+        );
+        drop(events);
+
+        assert_eq!(view.begin_scalar("osc1.detune"), kResultOk);
+        assert_eq!(view.type_scalar("25 cents"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let typed: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert!(
+            (typed["set"]["osc1.detune"].as_f64().unwrap() - 0.25).abs() < 1e-12,
+            "exact detune entry must use canonical physical-unit parsing and write normalized wire state"
+        );
+        assert_eq!(view.begin_scalar("osc1.detune"), kResultOk);
+        assert_eq!(view.reset_scalar(), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let reset: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert!(
+            (reset["set"]["osc1.detune"].as_f64().unwrap() - 0.1).abs() < 1e-12,
+            "canonical detune reset must restore 10 cents without disturbing independent oscillator state"
+        );
+
+        recorder.0.borrow_mut().clear();
+        let unison_bounds = geometry.integer_bounds[0];
+        let unison_center = unison_bounds.center();
+        let click = |x: f32, y: f32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: x.round() as i32,
+                y: y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        click(unison_center.x, unison_center.y);
+        let center_unison: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            center_unison["set"]["osc1.unison"].as_u64().unwrap_or(1),
+            1,
+            "a center click on the integer stepper must focus without editing"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "a no-edit integer-stepper center click must not publish a structural replacement"
+        );
+        click(unison_center.x, unison_bounds.y + 21.);
+        let stepped_unison: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            stepped_unison["set"]["osc1.unison"].as_u64(),
+            Some(2),
+            "the upper integer-stepper zone must step unison by exactly one voice"
+        );
+        click(unison_center.x, unison_center.y);
+        click(unison_center.x, unison_center.y);
+        let reset_unison: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            reset_unison["set"]["osc1.unison"].as_u64(),
+            Some(1),
+            "a rapid double-click in the integer-stepper center zone must reset canonically"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            !events.is_empty() && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "integer unison input must use structural dirty restarts only: {:?}",
+            events
+        );
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        let osc1_pos_before = edit.getParamNormalized(ID_OSC1_POS);
+        let osc2_pos_before = edit.getParamNormalized(ID_OSC2_POS);
+        let start = previews[0].center();
+        let end_x = start.x + previews[0].width * 0.25;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: start.x.round() as i32,
+            y: start.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: end_x.round() as i32,
+            y: start.y.round() as i32,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: end_x.round() as i32,
+            y: start.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let osc1_pos_after = edit.getParamNormalized(ID_OSC1_POS);
+        assert!(osc1_pos_after > osc1_pos_before);
+        assert_eq!(
+            edit.getParamNormalized(ID_OSC2_POS),
+            osc2_pos_before,
+            "oscillator preview drags must remain independent per oscillator"
+        );
+        assert!(
+            (edit.getParamNormalized(ID_OSC1_POS) - osc1_pos_after).abs() < 1e-12,
+            "direct oscillator position input must publish through the host-backed parameter bank"
+        );
+        let events = recorder.0.borrow();
+        assert_eq!(
+            events.iter().filter(|(kind, id, _)| *kind == 0 && *id == ID_OSC1_POS).count(),
+            1,
+            "direct oscillator position input must open host automation: {events:?}"
+        );
+        assert!(
+            events.iter().any(|(kind, id, _)| *kind == 1 && *id == ID_OSC1_POS),
+            "direct oscillator position input must perform host automation: {events:?}"
+        );
+        assert_eq!(
+            events.iter().filter(|(kind, id, _)| *kind == 2 && *id == ID_OSC1_POS).count(),
+            1,
+            "direct oscillator position input must close host automation: {events:?}"
+        );
+        assert!(
+            events.iter().all(|(_, id, _)| *id == ID_OSC1_POS),
+            "direct oscillator position input must not create structural or unrelated host events: {events:?}"
+        );
+        drop(events);
+
+        let center_osc1_before = edit.getParamNormalized(ID_OSC1_POS);
+        let center_osc2_before = edit.getParamNormalized(ID_OSC2_POS);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: start.x.round() as i32,
+            y: start.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: start.x.round() as i32,
+            y: start.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            edit.getParamNormalized(ID_OSC1_POS),
+            center_osc1_before,
+            "a center click without travel must not edit oscillator position"
+        );
+        assert_eq!(edit.getParamNormalized(ID_OSC2_POS), center_osc2_before);
+
+        recorder.0.borrow_mut().clear();
+        let cancel_host_before = edit.getParamNormalized(ID_OSC1_POS);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: start.x.round() as i32,
+            y: start.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: (start.x - previews[0].width * 0.2).round() as i32,
+            y: start.y.round() as i32,
+            state: 0,
+        });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk,
+            "Escape must cancel the active oscillator preview drag"
+        );
+        assert!(
+            (edit.getParamNormalized(ID_OSC1_POS) - cancel_host_before).abs() < 1e-12,
+            "cancelled oscillator preview drags must restore the host-backed opening representation"
+        );
+
+        let mut narrow = ViewRect {
+            left: 0,
+            top: 0,
+            right: 500,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        let narrow_geometry = view.test_oscillator_geometry();
+        let selectors = narrow_geometry.selector_centers;
+        assert_eq!(
+            selectors.len(),
+            2,
+            "single-column narrow oscillator layout must expose the O1/O2 selector"
+        );
+        assert!(narrow_geometry.preview_bounds[0].width >= 280.);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: selectors[1].x.round() as i32,
+            y: selectors[1].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("OSC 2 / SOURCE"));
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn oscillator_local_edits_restore_per_instance_without_host_ids_and_alter_pcm() {
+    {
+        let edit_unison = |view: &ComWrapper<editor::EditorView>, text: &str| {
+            assert_eq!(view.begin_scalar("osc1.unison"), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        let state_unison = |bytes: &[u8]| {
+            let state: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            let patch: serde_json::Value =
+                serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+            patch["set"]["osc1.unison"].clone()
+        };
+        let rig_a = plugin_rig(1024);
+        let rig_b = plugin_rig(1024);
+        let view_a = recording_editor(&rig_a.plugin);
+        let view_b = recording_editor(&rig_b.plugin);
+        edit_unison(&view_a, "2");
+        edit_unison(&view_b, "9");
+        for (label, recorder) in [("A", &rig_a.recorder), ("B", &rig_b.recorder)] {
+            let events = recorder.0.borrow();
+            assert!(
+                events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+                "instance {label} oscillator edit must emit only its dirty restart, never host automation: {:?}",
+                events
+            );
+        }
+
+        let saved_a = save_state_bytes(&rig_a.component);
+        let saved_b = save_state_bytes(&rig_b.component);
+        assert_eq!(state_unison(&saved_a), serde_json::json!(2));
+        assert_eq!(state_unison(&saved_b), serde_json::json!(9));
+        let partitions = [1024, 1024, 1024, 1024];
+        let expected_a = process_note_partitioned_bits(&rig_a.processor, &partitions);
+        let expected_b = process_note_partitioned_bits(&rig_b.processor, &partitions);
+        assert_ne!(
+            expected_a, expected_b,
+            "distinct oscillator unison lanes must alter the shared-runtime audio"
+        );
+        rig_a.shutdown();
+        rig_b.shutdown();
+
+        let restored_b = instance();
+        let restored_a = instance();
+        assert_eq!(restore_state_bytes(&restored_b, &saved_b), kResultOk);
+        assert_eq!(restore_state_bytes(&restored_a, &saved_a), kResultOk);
+        let processor_a = restored_a.cast::<IAudioProcessor>().unwrap();
+        let processor_b = restored_b.cast::<IAudioProcessor>().unwrap();
+        prepare(&restored_a, &processor_a, 1024);
+        prepare(&restored_b, &processor_b, 1024);
+        assert_eq!(
+            process_note_partitioned_bits(&processor_a, &partitions),
+            expected_a,
+            "reversed restore of instance A must reproduce its pre-save oscillator PCM"
+        );
+        assert_eq!(
+            process_note_partitioned_bits(&processor_b, &partitions),
+            expected_b,
+            "reversed restore of instance B must reproduce its pre-save oscillator PCM"
+        );
+        terminate_instance(&restored_a);
+        terminate_instance(&restored_b);
     }
 }
 

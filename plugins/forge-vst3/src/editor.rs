@@ -4,6 +4,7 @@ use crate::{
     native_view::{NativeInputEvent, NativeWindow, PaintCommand},
     scalar::{
         ENV1_CONTINUOUS_LOCAL_COUNT, ENV1_LOCAL_KEYS, FILTER_LOCAL_KEYS, HeadlessScalarAdapter,
+        OSCILLATOR_LOCAL_KEYS,
     },
 };
 use rizz_vm::forge::{
@@ -24,10 +25,15 @@ use rizz_vm::forge::{
         FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView,
         filter_response_required_height,
     },
+    oscillator::{
+        OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
+        OscillatorScalarTaper, OscillatorSectionView, oscillator_section_required_height,
+    },
 };
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::thread::ThreadId;
+use std::time::Instant;
 use vst3::Steinberg::Linux;
 use vst3::Steinberg::Linux::IRunLoopTrait;
 
@@ -44,7 +50,23 @@ const FILTER_RESONANCE_SURFACE_COUNT: usize = 2;
 const FILTER_SECTION_SPACING: f32 = 8.;
 const FILTER_PAGE_MINIMUM_TWO_COLUMN_WIDTH: f32 =
     FILTER_RESPONSE_MINIMUM_WIDTH * 2. + FILTER_SECTION_SPACING * 3.;
+const OSC_CONTROL_OFFSET: usize = FILTER_CONTROL_OFFSET + FILTER_LOCAL_SURFACE_COUNT;
+const OSC_LOCAL_SURFACE_COUNT: usize = OSCILLATOR_LOCAL_KEYS.len();
+const OSC_SCALAR_SURFACE_COUNT: usize = 12;
+const OSCILLATOR_INTEGER_SURFACE_COUNT: usize = 2;
+const OSCILLATOR_FOCUS_PER_SECTION: usize = 11;
+const OSCILLATOR_FOCUS_SURFACE_COUNT: usize = OSCILLATOR_FOCUS_PER_SECTION * 2;
+const OSC_SECTION_SPACING: f32 = 8.;
+const OSC_PAGE_MINIMUM_TWO_COLUMN_WIDTH: f32 =
+    OSCILLATOR_SECTION_MINIMUM_WIDTH * 2. + OSC_SECTION_SPACING * 3.;
 const ENV_SECTION_SPACING: f32 = 4.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditorPage {
+    Play,
+    Filters,
+    Oscillators,
+}
 
 fn filter_control_index(filter_index: usize, lane: usize) -> usize {
     FILTER_CONTROL_OFFSET + filter_index * 4 + lane
@@ -56,6 +78,26 @@ fn filter_resonance_control_index(filter_index: usize) -> usize {
 
 fn filter_choice_control_index(filter_index: usize, lane: usize) -> usize {
     filter_control_index(filter_index, 1 + lane)
+}
+
+fn oscillator_control_index(oscillator_index: usize, lane: usize) -> usize {
+    OSC_CONTROL_OFFSET + oscillator_index * 9 + lane
+}
+
+fn oscillator_choice_control_index(oscillator_index: usize, lane: usize) -> usize {
+    oscillator_control_index(oscillator_index, lane)
+}
+
+fn oscillator_scalar_control_index(oscillator_index: usize, scalar_lane: usize) -> usize {
+    oscillator_control_index(oscillator_index, 2 + scalar_lane)
+}
+
+fn oscillator_hit_control_index(hit_index: usize) -> usize {
+    let scalar_lane = match hit_index % 6 {
+        0 => 0,
+        continuous => continuous + 1,
+    };
+    oscillator_scalar_control_index(hit_index / 6, scalar_lane)
 }
 
 fn arrow_key_index(key_code: int16) -> Option<usize> {
@@ -141,6 +183,12 @@ enum PointerDrag {
         width: f32,
         height: f32,
     },
+    Oscillator {
+        start: LogicalPoint,
+        oscillator: usize,
+        width: f32,
+        baseline: f64,
+    },
 }
 
 impl PointerDrag {
@@ -148,6 +196,7 @@ impl PointerDrag {
         match self {
             Self::Scalar { control, .. } => *control,
             Self::Filter { filter, .. } => filter - 1,
+            Self::Oscillator { oscillator, .. } => oscillator + 1,
         }
     }
 }
@@ -191,10 +240,19 @@ struct EditorViewState {
     filter_choice_bounds: [LogicalRect; 6],
     filter_preview_bounds: [LogicalRect; 2],
     filter_direct_enabled: [bool; 2],
-    filter_page: bool,
+    page: EditorPage,
     filter_selection: usize,
+    oscillator_selection: usize,
     filter_page_bounds: LogicalRect,
+    oscillator_page_bounds: LogicalRect,
     filter_selector_bounds: [LogicalRect; 2],
+    oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT],
+    oscillator_integer_bounds: [LogicalRect; OSCILLATOR_INTEGER_SURFACE_COUNT],
+    oscillator_integer_last_click: Option<(usize, LogicalPoint, Instant)>,
+    oscillator_focus_sequence: [usize; OSCILLATOR_FOCUS_SURFACE_COUNT],
+    oscillator_choice_bounds: [LogicalRect; 4],
+    oscillator_preview_bounds: [LogicalRect; 2],
+    oscillator_selector_bounds: [LogicalRect; 2],
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
     browser: PresetBrowser,
@@ -240,7 +298,14 @@ struct PaintedVisualScene {
     filter_preview_bounds: [LogicalRect; 2],
     filter_direct_enabled: [bool; 2],
     filter_page_bounds: LogicalRect,
+    oscillator_page_bounds: LogicalRect,
     filter_selector_bounds: [LogicalRect; 2],
+    oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT],
+    oscillator_integer_bounds: [LogicalRect; OSCILLATOR_INTEGER_SURFACE_COUNT],
+    oscillator_focus_sequence: [usize; OSCILLATOR_FOCUS_SURFACE_COUNT],
+    oscillator_choice_bounds: [LogicalRect; 4],
+    oscillator_preview_bounds: [LogicalRect; 2],
+    oscillator_selector_bounds: [LogicalRect; 2],
     structural_sequence: u64,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
@@ -324,6 +389,7 @@ fn push_left_text(
         x,
         y,
         text: text.to_owned(),
+        font_size: (font_size * scale).round().max(1.) as u32,
         color,
     });
 }
@@ -477,6 +543,68 @@ fn filter_sections_geometry(
     }]
 }
 
+#[derive(Clone, Copy, Debug)]
+struct OscillatorSectionGeometry {
+    number: usize,
+    origin: LogicalPoint,
+    width: f32,
+    height: f32,
+}
+
+fn oscillator_sections_geometry(
+    logical_width: f32,
+    surface_height: f32,
+    selection: usize,
+) -> Vec<OscillatorSectionGeometry> {
+    let two_column = logical_width >= OSC_PAGE_MINIMUM_TWO_COLUMN_WIDTH;
+    let width = if two_column {
+        (logical_width - OSC_SECTION_SPACING * 3.) * 0.5
+    } else {
+        logical_width - OSC_SECTION_SPACING * 2.
+    };
+    if width < OSCILLATOR_SECTION_MINIMUM_WIDTH {
+        return Vec::new();
+    }
+    let required_height = oscillator_section_required_height(width < OSCILLATOR_SECTION_COMPACT_WIDTH);
+    let standard_height = surface_height - OSC_SECTION_SPACING;
+    // The factory strip has four logical points of unused padding below its
+    // 22-point controls. At minimum-size hosts a compact oscillator section
+    // may use that padding and the bottom padding; larger hosts keep the
+    // normal symmetrical spacing.
+    let tight_height = surface_height + FACTORY_CHROME_HEIGHT - 26.;
+    let (height, y) = if standard_height >= required_height {
+        (
+            standard_height,
+            FACTORY_CHROME_HEIGHT + OSC_SECTION_SPACING * 0.5,
+        )
+    } else if tight_height >= required_height {
+        (required_height, 26.)
+    } else {
+        return Vec::new();
+    };
+    if two_column {
+        return [1, 2]
+            .into_iter()
+            .enumerate()
+            .map(|(index, number)| OscillatorSectionGeometry {
+                number,
+                origin: LogicalPoint::new(
+                    OSC_SECTION_SPACING + index as f32 * (width + OSC_SECTION_SPACING),
+                    y,
+                ),
+                width,
+                height,
+            })
+            .collect();
+    }
+    vec![OscillatorSectionGeometry {
+        number: selection.clamp(1, 2),
+        origin: LogicalPoint::new(OSC_SECTION_SPACING, y),
+        width,
+        height,
+    }]
+}
+
 #[derive(Clone, Copy)]
 struct EnvSectionPaintInput {
     origin: LogicalPoint,
@@ -493,6 +621,19 @@ pub(crate) struct FilterTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) cutoff_centers: Vec<LogicalPoint>,
     pub(crate) resonance_centers: Vec<LogicalPoint>,
+    pub(crate) preview_bounds: Vec<LogicalRect>,
+    pub(crate) choice_centers: Vec<LogicalPoint>,
+    pub(crate) selector_centers: Vec<LogicalPoint>,
+}
+
+#[cfg(test)]
+pub(crate) struct OscillatorTestGeometry {
+    pub(crate) page_button: LogicalPoint,
+    pub(crate) position_centers: Vec<LogicalPoint>,
+    pub(crate) level_centers: Vec<LogicalPoint>,
+    pub(crate) local_centers: Vec<LogicalPoint>,
+    pub(crate) integer_centers: Vec<LogicalPoint>,
+    pub(crate) integer_bounds: Vec<LogicalRect>,
     pub(crate) preview_bounds: Vec<LogicalRect>,
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) selector_centers: Vec<LogicalPoint>,
@@ -530,10 +671,19 @@ impl EditorView {
                 filter_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_direct_enabled: [false; 2],
-                filter_page: false,
+                page: EditorPage::Play,
                 filter_selection: 1,
+                oscillator_selection: 1,
                 filter_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                oscillator_page_bounds: LogicalRect::new(0., 0., 0., 0.),
                 filter_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                oscillator_hit_regions: std::array::from_fn(|_| None),
+                oscillator_integer_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                oscillator_integer_last_click: None,
+                oscillator_focus_sequence: [usize::MAX; OSCILLATOR_FOCUS_SURFACE_COUNT],
+                oscillator_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                oscillator_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                oscillator_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 pointer_drag: None,
                 pointer_grabbed: false,
                 browser: PresetBrowser::new(),
@@ -582,6 +732,8 @@ impl EditorView {
             self.begin_scalar(ENV1_LOCAL_KEYS[index - ENV_CONTROL_OFFSET])
         } else if index < FILTER_CONTROL_OFFSET + FILTER_LOCAL_SURFACE_COUNT {
             self.begin_scalar(FILTER_LOCAL_KEYS[index - FILTER_CONTROL_OFFSET])
+        } else if index < OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT {
+            self.begin_scalar(OSCILLATOR_LOCAL_KEYS[index - OSC_CONTROL_OFFSET])
         } else {
             kInvalidArgument
         }
@@ -676,6 +828,40 @@ impl EditorView {
         } else {
             performed
         }
+    }
+
+    fn step_oscillator_focus(&self, reverse: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Oscillators {
+            return false;
+        }
+        let visible = state
+            .oscillator_focus_sequence
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, control)| *control != usize::MAX)
+            .collect::<Vec<_>>();
+        if visible.is_empty() {
+            return false;
+        }
+        let current = state.focused_control;
+        let next = if let Some(position) = visible
+            .iter()
+            .position(|(_, control)| *control == current)
+        {
+            if reverse {
+                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)].1
+            } else {
+                visible[(position + 1) % visible.len()].1
+            }
+        } else if reverse {
+            visible[visible.len() - 1].1
+        } else {
+            visible[0].1
+        };
+        state.focused_control = next;
+        true
     }
 
     fn step_focused_scalar(&self, units: f64, fine: bool) -> tresult {
@@ -868,6 +1054,7 @@ impl EditorView {
             x,
             y,
             text: text.to_owned(),
+            font_size: (font_size * scale).round().max(1.) as u32,
             color,
         });
     }
@@ -903,16 +1090,16 @@ impl EditorView {
         if let Some(focus_rect) = paint.focus_rect {
             Self::push_rect_outline(commands, focus_rect, 0x0075_c7aa, scale);
         }
-        // The minimal native backends rasterize one platform font rather than
-        // the logical font size. Clip dense compact captions against the rotary
-        // body before centering so neighbouring controls cannot visually touch.
-        let text_width = (paint.body.radius * 3.2).max(40.);
+        // Dense compact captions may use the horizontal clearance between
+        // rotary bodies, but never more than the canonical 76-point bend-control
+        // pitch. Native backends receive the logical font size separately.
+        let text_width = (paint.body.radius * 5.4).clamp(40., 76.);
         let caption = clipped_text(
             &text.caption,
             text_width,
-            text.caption_font_size.max(12.),
+            text.caption_font_size,
         );
-        let value = clipped_text(&text.value, text_width, text.value_font_size.max(12.));
+        let value = clipped_text(&text.value, text_width, text.value_font_size);
         Self::push_centered_text(
             commands,
             &caption,
@@ -1377,6 +1564,317 @@ impl EditorView {
         Some(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn push_oscillator_section_commands(
+        commands: &mut Vec<PaintCommand>,
+        draft: &Draft,
+        geometry: OscillatorSectionGeometry,
+        view: &OscillatorSectionView,
+        focused: bool,
+        focused_control: usize,
+        gesture_control: Option<usize>,
+        scale: f32,
+        show_selector: bool,
+        host_hit_regions: &mut [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
+        oscillator_hit_regions: &mut [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT],
+        integer_bounds: &mut [LogicalRect; OSCILLATOR_INTEGER_SURFACE_COUNT],
+        focus_sequence: &mut [usize; OSCILLATOR_FOCUS_SURFACE_COUNT],
+        choice_bounds: &mut [LogicalRect; 4],
+        preview_bounds: &mut [LogicalRect; 2],
+        selector_bounds: &mut [LogicalRect; 2],
+    ) -> Option<()> {
+        let origin = geometry.origin;
+        let panel = LogicalRect::new(origin.x, origin.y, geometry.width, geometry.height);
+        push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
+        Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+
+        let title_bounds = logical_offset_rect(view.frame.title_bounds, origin);
+        push_left_text(
+            commands,
+            &view.title,
+            LogicalPoint::new(title_bounds.x + 8., title_bounds.y + 3.),
+            10.,
+            0x00f2_f6f4,
+            scale,
+        );
+        if show_selector {
+            let button_width = 38.;
+            let button_height = 16.;
+            let y = title_bounds.y + 1.;
+            let x2 = title_bounds.right() - 8. - button_width;
+            let x1 = x2 - 4. - button_width;
+            for (index, x) in [x1, x2].into_iter().enumerate() {
+                let bounds = LogicalRect::new(x, y, button_width, button_height);
+                selector_bounds[index] = bounds;
+                let active = index + 1 == view.number;
+                push_logical_fill_rect(
+                    commands,
+                    bounds,
+                    if active { 0x0027_4a42 } else { 0x0027_313a },
+                    scale,
+                );
+                Self::push_rect_outline(
+                    commands,
+                    bounds,
+                    if active { 0x0075_c7aa } else { 0x0039_434e },
+                    scale,
+                );
+                Self::push_centered_text(
+                    commands,
+                    if index == 0 { "O1" } else { "O2" },
+                    bounds.center(),
+                    7.5,
+                    0x00e5_f0ea,
+                    scale,
+                );
+            }
+        }
+
+        let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.status_text, geometry.width - 16., 8.5),
+            LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
+            8.5,
+            0x0072_7f89,
+            scale,
+        );
+
+        let oscillator_index = view.number - 1;
+        let focus_base = oscillator_index * OSCILLATOR_FOCUS_PER_SECTION;
+        let mut mark_focus = |focus_order: usize, control: usize| {
+            if (1..=OSCILLATOR_FOCUS_PER_SECTION).contains(&focus_order) {
+                focus_sequence[focus_base + focus_order - 1] = control;
+            }
+        };
+        let choices = [
+            (
+                view.table.bounds,
+                view.table.caption.as_str(),
+                view.table.value.as_str(),
+                0usize,
+                view.table.focus_order,
+            ),
+            (
+                view.warp_mode.bounds,
+                view.warp_mode.caption.as_str(),
+                view.warp_mode.value.as_str(),
+                1usize,
+                view.warp_mode.focus_order,
+            ),
+        ];
+        for (bounds, caption, value, lane, focus_order) in choices {
+            let bounds = logical_offset_rect(bounds, origin);
+            let control = oscillator_choice_control_index(oscillator_index, lane);
+            mark_focus(focus_order, control);
+            choice_bounds[oscillator_index * 2 + lane] = bounds;
+            Self::push_filter_choice_commands(
+                commands,
+                bounds,
+                caption,
+                value,
+                focused && focused_control == control,
+                scale,
+            );
+        }
+
+        let preview = logical_offset_rect(view.preview.bounds, origin);
+        preview_bounds[oscillator_index] = preview;
+        push_logical_fill_rect(commands, preview, 0x000c_1115, scale);
+        let zero_y = preview.y + preview.height * 0.5;
+        let (zx1, zy1) = Self::scale_point(LogicalPoint::new(preview.x, zero_y), scale);
+        let (zx2, zy2) = Self::scale_point(LogicalPoint::new(preview.right(), zero_y), scale);
+        commands.push(PaintCommand::Line {
+            x1: zx1,
+            y1: zy1,
+            x2: zx2,
+            y2: zy2,
+            width: 1,
+            color: 0x0027_313a,
+        });
+        let sample_count = view.preview.samples.len();
+        if sample_count > 1 {
+            let plot_width = (preview.width - 8.).max(1.);
+            let plot_height = (preview.height - 8.).max(1.);
+            let stride = (sample_count / 256).max(1);
+            let point_at = |index: usize| {
+                let sample = view.preview.samples[index].clamp(-1., 1.);
+                LogicalPoint::new(
+                    preview.x + 4. + plot_width * index as f32 / (sample_count - 1) as f32,
+                    preview.y + 4. + (0.5 - sample * 0.5) * plot_height,
+                )
+            };
+            let mut index = 0;
+            while index < sample_count - 1 {
+                let next = (index + stride).min(sample_count - 1);
+                let (x1, y1) = Self::scale_point(point_at(index), scale);
+                let (x2, y2) = Self::scale_point(point_at(next), scale);
+                commands.push(PaintCommand::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    width: 1,
+                    color: 0x0075_c7aa,
+                });
+                index = next;
+            }
+        }
+        let marker_x = preview.x + preview.width * view.preview.position.clamp(0., 1.);
+        let (mx, my1) = Self::scale_point(LogicalPoint::new(marker_x, preview.y + 3.), scale);
+        let (_, my2) = Self::scale_point(LogicalPoint::new(marker_x, preview.bottom() - 3.), scale);
+        commands.push(PaintCommand::Line {
+            x1: mx,
+            y1: my1,
+            x2: mx,
+            y2: my2,
+            width: 1,
+            color: 0x00e5_f0ea,
+        });
+
+        for (index, scalar) in view.primary_controls.iter().enumerate() {
+            let snapshot = ScalarSnapshot::bind(draft, &scalar.key)?;
+            let bounds = logical_offset_rect(scalar.bounds, origin);
+            let (control, host_slot, oscillator_slot) = match index {
+                0 => (oscillator_index + 2, Some(oscillator_index + 2), None),
+                1 => (oscillator_index + 4, Some(oscillator_index + 4), None),
+                _ => (
+                    oscillator_scalar_control_index(oscillator_index, 0),
+                    None,
+                    Some(oscillator_index * 6),
+                ),
+            };
+            mark_focus(scalar.focus_order, control);
+            let gesture = if gesture_control == Some(control) {
+                ScalarGestureVisualState::Active
+            } else {
+                ScalarGestureVisualState::Idle
+            };
+            let rotary = rotary_control_view(
+                bounds,
+                &snapshot,
+                focused && focused_control == control,
+                gesture,
+            )
+            .ok()?;
+            Self::push_rotary_control_commands(
+                commands,
+                &rotary.paint,
+                &rotary.text,
+                gesture,
+                scale,
+            );
+            if let Some(slot) = host_slot {
+                host_hit_regions[slot] = Some(rotary.layout.clone());
+            }
+            if let Some(slot) = oscillator_slot {
+                oscillator_hit_regions[slot] = Some(rotary.layout);
+            }
+        }
+        for (index, scalar) in view.tuning_controls.iter().enumerate() {
+            let bounds = logical_offset_rect(scalar.bounds, origin);
+            let scalar_lane = index + 1;
+            let control = oscillator_scalar_control_index(oscillator_index, scalar_lane);
+            mark_focus(scalar.focus_order, control);
+            let active = gesture_control == Some(control);
+            if scalar.taper == OscillatorScalarTaper::Integer {
+                integer_bounds[oscillator_index] = bounds;
+                Self::push_centered_text(
+                    commands,
+                    &scalar.caption,
+                    LogicalPoint::new(bounds.x + bounds.width * 0.5, bounds.y + 9.),
+                    8.5,
+                    0x009a_a8b2,
+                    scale,
+                );
+                let body = LogicalRect::new(
+                    bounds.x + 5.,
+                    bounds.y + 20.,
+                    bounds.width - 10.,
+                    bounds.height - 28.,
+                );
+                push_logical_fill_rect(
+                    commands,
+                    body,
+                    if active { 0x0031_3d47 } else { 0x0027_313a },
+                    scale,
+                );
+                Self::push_rect_outline(
+                    commands,
+                    body,
+                    if focused && focused_control == control {
+                        0x0075_c7aa
+                    } else {
+                        0x0039_434e
+                    },
+                    scale,
+                );
+                let zone_height = body.height / 3.;
+                for line in 1..3 {
+                    let y = body.y + zone_height * line as f32;
+                    let (x1, y1) = Self::scale_point(LogicalPoint::new(body.x, y), scale);
+                    let (x2, y2) = Self::scale_point(LogicalPoint::new(body.right(), y), scale);
+                    commands.push(PaintCommand::Line {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        width: 1,
+                        color: 0x0039_434e,
+                    });
+                }
+                Self::push_centered_text(
+                    commands,
+                    "+",
+                    LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 0.5),
+                    8.,
+                    0x0072_7f89,
+                    scale,
+                );
+                Self::push_centered_text(
+                    commands,
+                    &scalar.value_text,
+                    LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 1.5),
+                    9.,
+                    0x00f2_f6f4,
+                    scale,
+                );
+                Self::push_centered_text(
+                    commands,
+                    "−",
+                    LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 2.5),
+                    8.,
+                    0x0072_7f89,
+                    scale,
+                );
+                continue;
+            }
+            let snapshot = ScalarSnapshot::bind(draft, &scalar.key)?;
+            let hit_slot = oscillator_index * 6 + scalar_lane - 1;
+            let gesture = if active {
+                ScalarGestureVisualState::Active
+            } else {
+                ScalarGestureVisualState::Idle
+            };
+            let rotary = rotary_control_view(
+                bounds,
+                &snapshot,
+                focused && focused_control == control,
+                gesture,
+            )
+            .ok()?;
+            Self::push_rotary_control_commands(
+                commands,
+                &rotary.paint,
+                &rotary.text,
+                gesture,
+                scale,
+            );
+            oscillator_hit_regions[hit_slot] = Some(rotary.layout);
+        }
+        Some(())
+    }
+
     fn visual_scene(
         &self,
         width: u32,
@@ -1389,16 +1887,21 @@ impl EditorView {
         let logical_width = width as f32 / scale;
         let logical_height = height as f32 / scale;
         let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
-        let (filter_page, filter_selection) = {
+        let (page, filter_selection, oscillator_selection) = {
             let state = self.state.lock().unwrap();
-            (state.filter_page, state.filter_selection)
+            (state.page, state.filter_selection, state.oscillator_selection)
         };
-        let filter_geometries = if filter_page {
+        let filter_geometries = if page == EditorPage::Filters {
             filter_sections_geometry(logical_width, surface_height, filter_selection)
         } else {
             Vec::new()
         };
-        let (snapshots, session, structural_sequence, filter_views) = {
+        let oscillator_geometries = if page == EditorPage::Oscillators {
+            oscillator_sections_geometry(logical_width, surface_height, oscillator_selection)
+        } else {
+            Vec::new()
+        };
+        let (snapshots, session, structural_sequence, filter_views, oscillator_views) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
                 .map(|index| scalar.scalar_snapshot(index))
@@ -1422,11 +1925,35 @@ impl EditorView {
                     }
                     Some(views)
                 })();
-            (snapshots, session, structural_sequence, filter_views)
+            let oscillator_views: Option<Vec<(OscillatorSectionGeometry, OscillatorSectionView)>> =
+                (|| {
+                    let (draft, _) = session.as_ref()?;
+                    let mut views = Vec::new();
+                    for geometry in &oscillator_geometries {
+                        let view = scalar
+                            .cached_oscillator_section_view(
+                                draft,
+                                geometry.number,
+                                geometry.width,
+                                geometry.height,
+                            )
+                            .ok()?;
+                        views.push((*geometry, view));
+                    }
+                    Some(views)
+                })();
+            (
+                snapshots,
+                session,
+                structural_sequence,
+                filter_views,
+                oscillator_views,
+            )
         };
         let snapshots = snapshots?;
         let (session_draft, local_changes) = session?;
         let filter_views = filter_views?;
+        let oscillator_views = oscillator_views?;
         let (browser, browser_open, browser_scroll, browser_search_focused) = {
             let state = self.state.lock().unwrap();
             (
@@ -1436,12 +1963,12 @@ impl EditorView {
                 state.browser_search_focused,
             )
         };
-        let playable_geometry = if filter_page {
-            None
-        } else {
+        let playable_geometry = if page == EditorPage::Play {
             scalar_flow_geometry(SCALAR_SURFACE_COUNT, logical_width, surface_height)
+        } else {
+            None
         };
-        if !filter_page && playable_geometry.is_none() {
+        if page == EditorPage::Play && playable_geometry.is_none() {
             return None;
         }
         let y_offset = playable_geometry
@@ -1468,6 +1995,17 @@ impl EditorView {
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut filter_direct_enabled = [false; 2];
         let mut filter_selector_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT] =
+            std::array::from_fn(|_| None);
+        let mut oscillator_integer_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut oscillator_focus_sequence = [usize::MAX; OSCILLATOR_FOCUS_SURFACE_COUNT];
+        let mut oscillator_choice_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut oscillator_preview_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut oscillator_selector_bounds =
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
@@ -1523,22 +2061,64 @@ impl EditorView {
             68.,
             22.,
         );
+        let oscillator_page_bounds = LogicalRect::new(
+            (filter_page_bounds.x - 52.).max(8.),
+            4.,
+            44.,
+            22.,
+        );
         push_logical_fill_rect(
             &mut commands,
             filter_page_bounds,
-            if filter_page { 0x0027_4a42 } else { 0x0027_313a },
+            if page == EditorPage::Filters {
+                0x0027_4a42
+            } else {
+                0x0027_313a
+            },
             scale,
         );
         Self::push_rect_outline(
             &mut commands,
             filter_page_bounds,
-            if filter_page { 0x0075_c7aa } else { 0x0039_434e },
+            if page == EditorPage::Filters {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
             scale,
         );
         Self::push_centered_text(
             &mut commands,
-            if filter_page { "Play" } else { "Filters" },
+            "Filters",
             filter_page_bounds.center(),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+        push_logical_fill_rect(
+            &mut commands,
+            oscillator_page_bounds,
+            if page == EditorPage::Oscillators {
+                0x0027_4a42
+            } else {
+                0x0027_313a
+            },
+            scale,
+        );
+        Self::push_rect_outline(
+            &mut commands,
+            oscillator_page_bounds,
+            if page == EditorPage::Oscillators {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            &mut commands,
+            "Osc",
+            oscillator_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
             scale,
@@ -1783,7 +2363,7 @@ impl EditorView {
                     &mut env_retrigger_bounds,
                 );
             }
-        } else {
+        } else if page == EditorPage::Filters {
             let show_selector = filter_views.len() == 1;
             for (geometry, view) in &filter_views {
                 let _ = Self::push_filter_section_commands(
@@ -1804,6 +2384,28 @@ impl EditorView {
                     &mut filter_selector_bounds,
                 );
             }
+        } else {
+            let show_selector = oscillator_views.len() == 1;
+            for (geometry, view) in &oscillator_views {
+                let _ = Self::push_oscillator_section_commands(
+                    &mut commands,
+                    &session_draft,
+                    *geometry,
+                    view,
+                    focused,
+                    focused_control,
+                    gesture_control,
+                    scale,
+                    show_selector,
+                    &mut hit_regions,
+                    &mut oscillator_hit_regions,
+                    &mut oscillator_integer_bounds,
+                    &mut oscillator_focus_sequence,
+                    &mut oscillator_choice_bounds,
+                    &mut oscillator_preview_bounds,
+                    &mut oscillator_selector_bounds,
+                );
+            }
         }
         commands.extend(browser_commands);
         Some(PaintedVisualScene {
@@ -1816,7 +2418,14 @@ impl EditorView {
             filter_preview_bounds,
             filter_direct_enabled,
             filter_page_bounds,
+            oscillator_page_bounds,
             filter_selector_bounds,
+            oscillator_hit_regions,
+            oscillator_integer_bounds,
+            oscillator_focus_sequence,
+            oscillator_choice_bounds,
+            oscillator_preview_bounds,
+            oscillator_selector_bounds,
             structural_sequence,
             browser_button_bounds,
             browser_search_bounds,
@@ -1877,7 +2486,14 @@ impl EditorView {
         state.filter_preview_bounds = scene.filter_preview_bounds;
         state.filter_direct_enabled = scene.filter_direct_enabled;
         state.filter_page_bounds = scene.filter_page_bounds;
+        state.oscillator_page_bounds = scene.oscillator_page_bounds;
         state.filter_selector_bounds = scene.filter_selector_bounds;
+        state.oscillator_hit_regions = scene.oscillator_hit_regions;
+        state.oscillator_integer_bounds = scene.oscillator_integer_bounds;
+        state.oscillator_focus_sequence = scene.oscillator_focus_sequence;
+        state.oscillator_choice_bounds = scene.oscillator_choice_bounds;
+        state.oscillator_preview_bounds = scene.oscillator_preview_bounds;
+        state.oscillator_selector_bounds = scene.oscillator_selector_bounds;
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
         state.browser_list_bounds = scene.browser_list_bounds;
@@ -2260,19 +2876,32 @@ impl EditorView {
         changed
     }
 
-    fn filter_page_pointer_press(&self, point: LogicalPoint) -> bool {
-        enum FilterPagePress {
+    fn page_pointer_press(&self, point: LogicalPoint) -> bool {
+        enum PagePress {
             None,
-            Toggle,
-            Select,
+            Change,
         }
         let action = {
             let mut state = self.state.lock().unwrap();
             if state.filter_page_bounds.contains(point) {
-                state.filter_page = !state.filter_page;
-                state.focused_control = if state.filter_page { 0 } else { Self::osc1_index() };
-                FilterPagePress::Toggle
-            } else if state.filter_page {
+                state.page = if state.page == EditorPage::Filters {
+                    state.focused_control = Self::osc1_index();
+                    EditorPage::Play
+                } else {
+                    state.focused_control = 0;
+                    EditorPage::Filters
+                };
+                PagePress::Change
+            } else if state.oscillator_page_bounds.contains(point) {
+                state.page = if state.page == EditorPage::Oscillators {
+                    state.focused_control = Self::osc1_index();
+                    EditorPage::Play
+                } else {
+                    state.focused_control = state.oscillator_selection + 1;
+                    EditorPage::Oscillators
+                };
+                PagePress::Change
+            } else if state.page == EditorPage::Filters {
                 match state
                     .filter_selector_bounds
                     .iter()
@@ -2281,15 +2910,28 @@ impl EditorView {
                     Some(index) => {
                         state.filter_selection = index + 1;
                         state.focused_control = index;
-                        FilterPagePress::Select
+                        PagePress::Change
                     }
-                    None => FilterPagePress::None,
+                    None => PagePress::None,
+                }
+            } else if state.page == EditorPage::Oscillators {
+                match state
+                    .oscillator_selector_bounds
+                    .iter()
+                    .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                {
+                    Some(index) => {
+                        state.oscillator_selection = index + 1;
+                        state.focused_control = index + 2;
+                        PagePress::Change
+                    }
+                    None => PagePress::None,
                 }
             } else {
-                FilterPagePress::None
+                PagePress::None
             }
         };
-        if matches!(action, FilterPagePress::None) {
+        if matches!(action, PagePress::None) {
             return false;
         }
         self.refresh_visual();
@@ -2393,7 +3035,7 @@ impl EditorView {
                     return;
                 }
                 let point = self.logical_point(x, y);
-                if self.filter_page_pointer_press(point) {
+                if self.page_pointer_press(point) {
                     return;
                 }
                 if self.browser_pointer_press(point) {
@@ -2444,6 +3086,100 @@ impl EditorView {
                     }
                     return;
                 }
+                let oscillator_choice = {
+                    let mut state = self.state.lock().unwrap();
+                    state
+                        .oscillator_choice_bounds
+                        .iter()
+                        .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                        .inspect(|choice_index| {
+                            state.focused_control = oscillator_choice_control_index(
+                                choice_index / 2,
+                                choice_index % 2,
+                            );
+                        })
+                        .map(|choice_index| {
+                            oscillator_choice_control_index(choice_index / 2, choice_index % 2)
+                        })
+                };
+                if let Some(control) = oscillator_choice {
+                    let direction = if modifiers & SHIFT_MASK != 0 { -1. } else { 1. };
+                    if self.begin_scalar_index(control) == kResultOk {
+                        let stepped = self.scalar.lock().unwrap().step_with_fine(direction, false);
+                        let committed = self.commit_scalar();
+                        if stepped == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    }
+                    return;
+                }
+                let oscillator_integer_hit = {
+                    let state = self.state.lock().unwrap();
+                    state
+                        .oscillator_integer_bounds
+                        .iter()
+                        .enumerate()
+                        .find(|(_, bounds)| bounds.width > 0. && bounds.contains(point))
+                        .map(|(oscillator_index, bounds)| (oscillator_index, *bounds))
+                };
+                let oscillator_integer = oscillator_integer_hit.map(|(oscillator_index, bounds)| {
+                    let mut state = self.state.lock().unwrap();
+                    let control = oscillator_scalar_control_index(oscillator_index, 1);
+                    state.focused_control = control;
+                    let body = LogicalRect::new(
+                        bounds.x + 5.,
+                        bounds.y + 20.,
+                        bounds.width - 10.,
+                        bounds.height - 28.,
+                    );
+                    let direction = if !body.contains(point) {
+                        0.
+                    } else {
+                        let zone = body.height / 3.;
+                        if point.y < body.y + zone {
+                            1.
+                        } else if point.y >= body.bottom() - zone {
+                            -1.
+                        } else {
+                            0.
+                        }
+                    };
+                    let now = Instant::now();
+                    let double_center = direction == 0.
+                        && body.contains(point)
+                        && state.oscillator_integer_last_click.is_some_and(
+                            |(last_control, last_point, last_time)| {
+                                last_control == control
+                                    && now.duration_since(last_time).as_millis() <= 500
+                                    && (last_point.x - point.x).abs() < 8.
+                                    && (last_point.y - point.y).abs() < 8.
+                            },
+                        );
+                    state.oscillator_integer_last_click = if direction == 0. {
+                        Some((control, point, now))
+                    } else {
+                        None
+                    };
+                    (control, direction, double_center)
+                });
+                if let Some((control, direction, double_center)) = oscillator_integer {
+                    if direction != 0. && self.begin_scalar_index(control) == kResultOk {
+                        let stepped = self.scalar.lock().unwrap().step_with_fine(direction, false);
+                        let committed = self.commit_scalar();
+                        if stepped == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    } else if double_center && self.begin_scalar_index(control) == kResultOk {
+                        let reset = self.reset_scalar();
+                        let committed = self.commit_scalar();
+                        if reset == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    } else {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
                 let filter_preview = {
                     let state = self.state.lock().unwrap();
                     state
@@ -2474,6 +3210,45 @@ impl EditorView {
                             self.refresh_visual();
                         } else {
                             let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+                        }
+                    }
+                    return;
+                }
+                let oscillator_preview = {
+                    let state = self.state.lock().unwrap();
+                    state
+                        .oscillator_preview_bounds
+                        .iter()
+                        .enumerate()
+                        .find(|(_, bounds)| bounds.width > 0. && bounds.contains(point))
+                        .map(|(index, bounds)| (index + 1, *bounds))
+                };
+                if let Some((oscillator, bounds)) = oscillator_preview {
+                    let control = oscillator + 1;
+                    let baseline = {
+                        let scalar = self.scalar.lock().unwrap();
+                        scalar
+                            .scalar_snapshot(control)
+                            .map(|(snapshot, _)| snapshot.control().normalized())
+                    };
+                    if let Some(baseline) = baseline
+                        && self.begin_scalar_index(control) == kResultOk
+                    {
+                        let native = self.state.lock().unwrap().native.clone();
+                        if native.as_ref().is_some_and(|native| native.grab_pointer()) {
+                            let mut state = self.state.lock().unwrap();
+                            state.focused_control = control;
+                            state.pointer_drag = Some(PointerDrag::Oscillator {
+                                start: point,
+                                oscillator,
+                                width: bounds.width.max(1.),
+                                baseline,
+                            });
+                            state.pointer_grabbed = true;
+                            drop(state);
+                            self.refresh_visual();
+                        } else {
+                            let _ = self.finish_gesture(true, false);
                         }
                     }
                     return;
@@ -2509,6 +3284,17 @@ impl EditorView {
                                         .is_some_and(|layout| rotary_control_hit(layout, point))
                                 })
                                 .map(filter_resonance_control_index)
+                        })
+                        .or_else(|| {
+                            state
+                                .oscillator_hit_regions
+                                .iter()
+                                .position(|layout| {
+                                    layout
+                                        .as_ref()
+                                        .is_some_and(|layout| rotary_control_hit(layout, point))
+                                })
+                                .map(oscillator_hit_control_index)
                         })
                 };
                 if let Some(control) = hit_control
@@ -2562,6 +3348,16 @@ impl EditorView {
                         f64::from((point.x - start.x) / width),
                         f64::from((start.y - point.y) / height),
                     ),
+                    PointerDrag::Oscillator {
+                        start,
+                        width,
+                        baseline,
+                        ..
+                    } => self
+                        .scalar
+                        .lock()
+                        .unwrap()
+                        .change_position((baseline + f64::from((point.x - start.x) / width)).clamp(0., 1.)),
                 };
                 if result == kResultOk {
                     self.refresh_visual();
@@ -2595,6 +3391,17 @@ impl EditorView {
                         f64::from((start.y - point.y) / height),
                     );
                     let _ = self.scalar.lock().unwrap().commit_filter_drag();
+                } else if let Some(PointerDrag::Oscillator {
+                    start,
+                    width,
+                    baseline,
+                    ..
+                }) = drag
+                {
+                    let _ = self.scalar.lock().unwrap().change_position(
+                        (baseline + f64::from((point.x - start.x) / width)).clamp(0., 1.),
+                    );
+                    let _ = self.commit_scalar();
                 } else {
                     let _ = self.commit_scalar();
                 }
@@ -2697,6 +3504,55 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_oscillator_geometry(&self) -> OscillatorTestGeometry {
+        let state = self.state.lock().unwrap();
+        let center = |layout: &Option<RotaryControlLayout>| {
+            layout.as_ref().map(|layout| layout.hit_region.center())
+        };
+        OscillatorTestGeometry {
+            page_button: state.oscillator_page_bounds.center(),
+            position_centers: state.hit_regions[2..4]
+                .iter()
+                .filter_map(center)
+                .collect(),
+            level_centers: state.hit_regions[4..6]
+                .iter()
+                .filter_map(center)
+                .collect(),
+            local_centers: state
+                .oscillator_hit_regions
+                .iter()
+                .filter_map(center)
+                .collect(),
+            integer_centers: state
+                .oscillator_integer_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            integer_bounds: state
+                .oscillator_integer_bounds
+                .iter()
+                .copied()
+                .filter(|bounds| bounds.width > 0.)
+                .collect(),
+            preview_bounds: state.oscillator_preview_bounds.to_vec(),
+            choice_centers: state
+                .oscillator_choice_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            selector_centers: state
+                .oscillator_selector_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_env_geometry(
         &self,
     ) -> (Vec<LogicalPoint>, Option<LogicalRect>, LogicalPoint) {
@@ -2714,6 +3570,11 @@ impl EditorView {
                 .map(|layout| layout.hit_region),
             state.env_retrigger_bounds.center(),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_focused_control(&self) -> usize {
+        self.state.lock().unwrap().focused_control
     }
 
     #[cfg(test)]
@@ -2917,6 +3778,18 @@ impl IPlugViewTrait for EditorView {
         state.hit_regions = std::array::from_fn(|_| None);
         state.env_hit_regions = std::array::from_fn(|_| None);
         state.env_retrigger_bounds = LogicalRect::new(0., 0., 0., 0.);
+        state.filter_hit_regions = std::array::from_fn(|_| None);
+        state.filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.filter_direct_enabled = [false; 2];
+        state.filter_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.oscillator_hit_regions = std::array::from_fn(|_| None);
+        state.oscillator_integer_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.oscillator_integer_last_click = None;
+        state.oscillator_focus_sequence = [usize::MAX; OSCILLATOR_FOCUS_SURFACE_COUNT];
+        state.oscillator_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.oscillator_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.oscillator_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.pointer_drag = None;
         state.pointer_grabbed = false;
         kResultOk
@@ -2953,6 +3826,18 @@ impl IPlugViewTrait for EditorView {
                 self.refresh_visual();
                 return kResultOk;
             }
+        }
+        if key_code == VirtualKeyCodes_::KEY_TAB as int16 {
+            let host_reserved = KeyModifier_::kControlKey as int16
+                | KeyModifier_::kCommandKey as int16
+                | KeyModifier_::kAlternateKey as int16;
+            if modifiers & host_reserved == 0
+                && self.step_oscillator_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+            {
+                self.refresh_visual();
+                return kResultOk;
+            }
+            return kResultFalse;
         }
         if self.browser_key_input(key, key_code, modifiers) {
             self.state.lock().unwrap().browser_key_consumed = Some(ConsumedKey {

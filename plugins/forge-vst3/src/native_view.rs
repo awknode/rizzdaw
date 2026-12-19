@@ -35,6 +35,7 @@ pub(crate) enum PaintCommand {
         x: i32,
         y: i32,
         text: String,
+        font_size: u32,
         color: u32,
     },
 }
@@ -94,8 +95,9 @@ mod windows {
     use std::rc::Rc;
     use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
-        CreateSolidBrush, DeleteDC, DeleteObject, Ellipse, EndPaint, FillRect, GetStockObject,
+        BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
+        CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DeleteDC,
+        DeleteObject, Ellipse, EndPaint, FW_NORMAL, FillRect, GetStockObject, OUT_DEFAULT_PRECIS,
         InvalidateRect, LineTo, MoveToEx, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY, ScreenToClient,
         SelectObject, SetBkMode, SetTextAlign, SetTextColor, TA_BASELINE, TRANSPARENT, TextOutW,
         UpdateWindow,
@@ -112,7 +114,7 @@ mod windows {
         CreateWindowExW, DestroyWindow, GetClientRect, GetParent, HTCLIENT, IsWindow, KillTimer,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowPos,
         WHEEL_DELTA, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_ERASEBKGND, WM_KEYDOWN,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST,
+        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST,
         WM_PAINT, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         WS_VISIBLE,
     };
@@ -250,13 +252,45 @@ mod windows {
                     }
                     unsafe { delete_object(brush) };
                 }
-                super::PaintCommand::Text { x, y, text, color } => {
+                super::PaintCommand::Text {
+                    x,
+                    y,
+                    text,
+                    font_size,
+                    color,
+                } => {
                     let utf16 = text.encode_utf16().collect::<Vec<_>>();
                     if utf16.len() <= i32::MAX as usize {
                         unsafe {
+                            let face = "Segoe UI\0".encode_utf16().collect::<Vec<_>>();
+                            let font = CreateFontW(
+                                -i32::try_from((*font_size).max(1)).unwrap_or(12),
+                                0,
+                                0,
+                                0,
+                                FW_NORMAL as i32,
+                                0,
+                                0,
+                                0,
+                                u32::from(DEFAULT_CHARSET),
+                                u32::from(OUT_DEFAULT_PRECIS),
+                                u32::from(CLIP_DEFAULT_PRECIS),
+                                u32::from(CLEARTYPE_QUALITY),
+                                0,
+                                face.as_ptr(),
+                            );
+                            let old_font = if font.is_null() {
+                                std::ptr::null_mut()
+                            } else {
+                                SelectObject(hdc, font)
+                            };
                             SetBkMode(hdc, TRANSPARENT as i32);
                             SetTextColor(hdc, colorref(*color));
                             TextOutW(hdc, *x, *y, utf16.as_ptr(), utf16.len() as i32);
+                            if !font.is_null() {
+                                SelectObject(hdc, old_font);
+                                DeleteObject(font);
+                            }
                         }
                     }
                 }
@@ -466,7 +500,7 @@ mod windows {
             }
             WM_ERASEBKGND => 1,
             WM_NCHITTEST => HTCLIENT as isize,
-            WM_LBUTTONDOWN => {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 dispatch(
                     hwnd,
                     super::NativeInputEvent::ButtonPress {
@@ -1518,6 +1552,7 @@ mod x11 {
                             y,
                             text,
                             color,
+                            ..
                         } => {
                             (x.set_foreground)(self.display, self.gc, c_ulong::from(*color));
                             let bytes = text.as_bytes();

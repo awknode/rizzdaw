@@ -1,8 +1,8 @@
 # Forge editor adapter contract
 
 Status: active plugin-owned headless adapter contract. The plugin consumes
-Interface commit `b31bd8a2875d2e839162d3c94ad15b97079f1180` through the exact
-`crates/rizz-vm` tree `a6712ac2dabd8b1b01f0cceb2bde05b5b485ce8f`. This
+Interface commit `474018187663424eb604de9fc51c1ea4665d2705` through the exact
+`crates/rizz-vm` tree `4140b3c235f86d48cd6cdccb4d8b6240d2218bc3`. This
 document defines the plugin-owned boundary only; it does not assign the shared
 visual implementation to the plugin agent.
 
@@ -117,20 +117,30 @@ canonical patch and matching parameter bank. It prepares off the audio callback,
 publishes atomically at the next render boundary and emits one
 `restartComponent(kParamValuesChanged)` rather than per-parameter edits.
 
-Most structural patch editing (for example oscillator table selection or
-routing fields) remains outside the current embedding phase. ENV1 ADSR and the
-cohesive filter-response sections are deliberate local structural exceptions.
-The seven continuous ENV1 ADSR/bend lanes, the DSP-backed retrigger choice,
-filter resonance, filter mode, cascade and negative-feedback lanes use ordinary
-`ScalarTransaction` semantics over the editor-local canonical draft, then
-commit by preparing and publishing one complete replacement patch. Ordinary
-structural publication preserves the current seven host-backed parameter
-values, does not create host parameter IDs and does not emit
-`IComponentHandler` begin/perform/end automation gestures. Because those lanes
-have no automation IDs, a successful commit instead emits one
-`restartComponent(kParamValuesChanged)` dirty/refresh notification, the same
-batch signal used for factory selection. Cancellation restores the transaction
-draft without publication.
+Most structural patch editing (for example routing fields) remains outside
+the current embedding phase. ENV1 ADSR, the cohesive filter-response sections
+and the cohesive oscillator-source sections are deliberate local structural
+exceptions. The seven continuous ENV1 ADSR/bend lanes, the DSP-backed
+retrigger choice, filter resonance, filter mode, cascade, negative-feedback
+lanes, oscillator table, warp mode, warp amount, unison, detune, curve,
+spread, blend and random lanes use ordinary `ScalarTransaction` semantics
+over the editor-local canonical draft, then commit by preparing and
+publishing one complete replacement patch. Ordinary structural publication
+preserves the current seven host-backed parameter values, does not create
+host parameter IDs and does not emit `IComponentHandler` begin/perform/end
+automation gestures. Because those lanes have no automation IDs, a successful
+commit instead emits one `restartComponent(kParamValuesChanged)`
+dirty/refresh notification, the same batch signal used for factory selection.
+Cancellation restores the transaction draft without publication.
+
+Oscillator position and level remain host-backed scalar parameters. Rotary
+input and direct waveform-preview drags therefore retain the canonical
+host-automation sequence for those keys even though they appear inside the
+cohesive oscillator section. A direct preview drag edits only the owning
+`oscN.pos`; cancellation restores the exact opening host-backed
+representation. Unison is a discrete integer structural stepper rather than a
+continuous rotary: the upper/lower zones step exactly one voice, a center
+click only focuses, and a rapid center double-click resets canonically.
 
 Independent filter cutoff rotary input remains host-backed automation with the
 canonical begin/perform/end sequence. Direct frequency-response graph input is
@@ -292,15 +302,20 @@ close-without-writeback for open scalar gestures, shared control
 geometry/text, browser overlay z-order/input interception, host-value visual
 invalidation, canonical ENV1 curve painting and ENV1 lane input, canonical
 filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
-input, off-mode direct-manipulation rejection, exact direct-drag cancellation
-and atomic mixed-lane publication. At sizes that can fit the section, the
+input, off-mode direct-manipulation rejection, exact direct-drag cancellation,
+atomic mixed-lane publication, canonical oscillator active-frame previews,
+host-backed oscillator position/level input, structural warp/unison/tuning
+input and oscillator focus-order traversal. At sizes that can fit the section, the
 seven host-backed rotaries move to the top row and the canonical ENV1 ADSR
 section is placed beneath them; smaller sizes retain the prior centered rotary
 layout without clipping a partial envelope section. The adapter-owned Filters
 page places the two cohesive response sections side by side when their minimum
 logical width fits and uses an F1/F2 selector in narrower single-column
-geometry. This is not yet the complete professional Forge editor, oscillator
-sections, full focus traversal or accessibility surface.
+geometry. Oscillator sections use the same adapter-owned page model, with an
+O1/O2 selector in narrow single-column geometry and compact minimum-height
+geometry that uses only unused factory-strip padding. This is not yet the
+complete professional Forge editor, remaining deep sections, complete global
+focus traversal or accessibility surface.
 
 ## Threading and real-time rules
 
@@ -493,9 +508,10 @@ named host on each supported OS.
   embedding contract. REAPER Linux scripted XTEST pointer input, host-value
   visual invalidation, playback editor reopen and save/reopen render evidence
   are covered by the interactive A1.1 harness; Carla Linux covers wheel/drag
-  state in the `.carxs` harness. Wayland, macOS `NSView`, full keyboard
-  traversal, clipping, deep editor sections, true per-monitor DPI validation
-  and commercial-host visual validation remain open.
+  state in the `.carxs` harness. Wayland, macOS `NSView`, complete global
+  keyboard traversal, clipping, remaining deep editor sections, true
+  per-monitor DPI validation and commercial-host visual validation remain
+  open.
 - The production headless adapter consumes `rizz-vm` `ScalarTransaction`
   directly from the pinned Interface VM tree. Its normal dependency chain
   introduces no GUI framework, Rune, egui or desktop application dependency.
@@ -503,10 +519,11 @@ named host on each supported OS.
   dynamically at runtime only when a host attaches an X11 editor view.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness. The
-  seven-control playable surface is wired through it; deeper shared visual
-  sections beyond ENV1 ADSR and filter response are not.
-- Structural patch editing UX beyond the ENV1/filter lane sets, oscillator
-  sections, visual modulation telemetry, accessibility and DPI-aware visual
+  seven-control playable surface is wired through it; ENV1 ADSR, filter
+  response and oscillator-source sections are wired through the same binding.
+  Deeper shared visual sections beyond those lane sets are not.
+- Structural patch editing UX beyond the ENV1/filter/oscillator lane sets,
+  visual modulation telemetry, accessibility and DPI-aware visual
   content belong to the shared editor milestone. ENV1 direct graph-handle
   manipulation is not yet routed by the plugin even though the scalar lanes and
   canonical preview are bound.
