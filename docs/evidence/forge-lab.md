@@ -320,6 +320,42 @@ had at most 0.0124 dB whole-take mono loss, no pending tails and nine elapsed
 misses across 43,056 guarded callbacks. This is a sample-accurate offline
 pressure lane, not a physical controller test.
 
+### Low Tide: playing two pressure instruments together
+
+Build the `phrase-build` worker with gate counts. Run each of
+`forge_lab_crosswind.py`, `forge_lab_breath.py` and `forge_lab_tide.py`
+with `WORKER NEW_OUTPUT_DIRECTORY` under the quick slot. The three original
+patches, scores, gain values, pressure knots and unprocessed stems are
+recoverable from the trio study. The worker logs starts/retargets/releases
+inside the allocation guard. No physical controller is needed for this study.
+
+- **Crosswind** starts centered. Pressure opens the detuned stack after the
+  strike. Compared with Reedlight, median side/stereo RMS above 600 Hz on
+  the first plateau rose from 0.229 to 0.524. Worst gated 20–120 Hz mono
+  loss remained below 0.007 dB. At 75/120/160 BPM the first nonzero pressure
+  difference followed the offbeat by 1–3 samples. All 48 renders had exactly
+  12 starts and 12 releases, no retargets; all 16 pressed 127/511 pairs matched.
+- **Breath** uses a short ENV3 release to stop pressure from reshaping a
+  previous chord's long ENV1 tail. Both arms use identical unscaled frame
+  motion while held. The new accent changed the previous chord by 56.28%
+  relative RMS at 1.3125–1.96875 s in the unmasked version. With ENV3 the
+  old chord matched its unpressed control exactly, while the held second
+  chord retained the original pressure response. This is an optional recipe.
+  In the companion 24 attack cells, first nonzero equaled scheduled onset
+  and 127/511 PCM matched at all four rates. Width between 10 and 90% of
+  initial 100 ms energy varied by at most 0.03125 ms within each note/velocity.
+- **Low Tide**: Prism bass, Breath chords, Crosswind lead. Six bars, 100 BPM,
+  18 s including tails. A is unpressed, B adds gestures to the two upper parts.
+  Five distinct stems repeated exactly in fresh workers. First change frame
+  21603. B raw −30.78 LUFS / −19.35 dBTP; mono loss 0.0043 dB. Constant-gain
+  copies measured −19.99 and −19.98 LUFS. All three studies together: 114
+  renders, 247,165 guarded callbacks, zero allocations, 291 elapsed misses.
+  These are offline VPS observations, not a DAW deadline guarantee.
+
+`M` in the listening player crossfades stereo to `(L+R)/2` over 6 ms. ABX
+reveal retains the monitor level and selected audio. Run `node --test
+crates/rizz-engine/examples/forge_lab_listen.test.mjs` for the two mock checks.
+
 ### Driven-chord negative control
 
 `forge_lab_damp.py WORKER OUT` is an intentionally excessive edited cascade.

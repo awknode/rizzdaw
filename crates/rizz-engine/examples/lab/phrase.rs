@@ -1,6 +1,7 @@
 //! Offline recipe/score replay. Each invocation starts with fresh banks and voices.
 use hound::{SampleFormat, WavSpec, WavWriter};
 use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
+use rizz_dsp::forge::voice::Gate;
 use rizz_engine::{
     alloc_guard,
     forge_node::{CompiledNote, ForgeNode, Hooks},
@@ -14,11 +15,22 @@ static ALLOC: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
 struct Pressure<'a> {
     samples: &'a [f32],
     next: usize,
+    gates: [usize; 3],
 }
 
 impl Hooks for Pressure<'_> {
+    fn gate(&mut self, event: Gate) {
+        match event {
+            Gate::Start { .. } => self.gates[0] += 1,
+            Gate::Retarget { .. } => self.gates[1] += 1,
+            Gate::Release(_) => self.gates[2] += 1,
+            Gate::None => (),
+        }
+    }
+
     fn performance(&mut self) -> [f32; 3] {
-        let pressure = self.samples[self.next];
+        // A control-clock error fails the post-render count, outside the guard.
+        let pressure = self.samples.get(self.next).copied().unwrap_or_default();
         self.next += 1;
         [0., 0., pressure]
     }
@@ -75,6 +87,7 @@ fn main() {
     let mut hook = Pressure {
         samples: &pressure,
         next: 0,
+        gates: [0; 3],
     };
     let mut l = vec![0.; pos.len()];
     let mut r = l.clone();
@@ -125,6 +138,6 @@ fn main() {
     let percentile = |pct: usize| time[(pct * time.len()).div_ceil(100) - 1];
     println!(
         "{}",
-        serde_json::json!({"callbacks":time.len(),"allocations":0,"late":late,"p50":percentile(50),"p95":percentile(95),"p99":percentile(99),"max":percentile(100),"pending":node.has_pending_tail()})
+        serde_json::json!({"callbacks":time.len(),"allocations":0,"late":late,"p50":percentile(50),"p95":percentile(95),"p99":percentile(99),"max":percentile(100),"pending":node.has_pending_tail(),"gates":(a.len()==8).then_some(hook.gates)})
     );
 }
