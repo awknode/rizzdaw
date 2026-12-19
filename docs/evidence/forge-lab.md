@@ -301,6 +301,36 @@ retained observations were replayed to check summary generation and historical
 refusal. Retain legacy handling and original hashes pending first divergent
 sample and generated table comparison on a passing system.
 
+### Reedlight: pressure after the attack
+
+`forge_lab_reed.py WORKER OUT` uses the phrase worker built with the pressure
+hook. A held chord has its own dynamic arc, even at fixed note velocities.
+Pressure opens the low pass and raises the second stack; velocity also scales
+its wavetable motion. The formant layer uses a static vowel. The second A/B
+pair compares vowel endpoints; vowel is not a v1 matrix destination.
+
+The channel-pressure performance first diverged at frame 12002 (48 kHz),
+after the first 250 ms were identical. The first sustained chord's 200 ms
+power centroid rose from 229 to 358 Hz; integrated loudness changed by
+0.56 LU. Independently omitting cutoff, level and frame motion changed
+relative RMS by 34.73%, 12.73% and 11.97%. Zero-pressure, ordinary playback
+and pressure with those routes removed matched. All nine inversion/register
+pairs repeated exactly in fresh processes at 127 and 511 frames. The 28 takes
+had at most 0.0124 dB whole-take mono loss, no pending tails and nine elapsed
+misses across 43,056 guarded callbacks. This is a sample-accurate offline
+pressure lane, not a physical controller test.
+
+### Driven-chord negative control
+
+`forge_lab_damp.py WORKER OUT` is an intentionally excessive edited cascade.
+Audition **matched copies only**; the raw float cases exceed full scale.
+At resonance 0.97 the best constrained sweep halved over-range channel samples
+(215963 → 108167) while retaining the opening 10 ms RMS within 0.17 dB.
+Peak remained 5.68 and increased in two of three held-out registers. Reducing
+resonance to 0.30 gave 0.70–0.77 peaks in four registers at the expense of
+23.8 dB of initial energy. Reject both as automatic protection. Use actual
+output metering and deliberate gain staging; do not rewrite factory presets.
+
 ### Additional host arithmetic
 
 `python3 -B "$slot" --quick python3 -B "$lab" clock "$D/grid2"`: two tests passed.
