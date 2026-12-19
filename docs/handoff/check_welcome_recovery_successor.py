@@ -356,9 +356,13 @@ def valid_restore(evidence, selected):
             and proof.get("result") == "pass" and bool(proof.get("evidence")))
 
 
-def check(evidence):
+def check(evidence, expected_revision=None, expected_tree=None):
     checks = []
     ok = True
+    if expected_revision or expected_tree:
+        ok &= add(checks, "expected-candidate-pin",
+                  evidence.get("candidate_revision") == expected_revision and evidence.get("candidate_tree") == expected_tree,
+                  "evidence candidate revision/tree exactly match the externally pinned rehearsal source")
     ok &= add(checks, "candidate-identity", valid_identity(evidence),
               "exact full lowercase candidate revision/tree are present and are not rejected 7d8cb2f9/0419f27b/0b602fac")
     ok &= add(checks, "binary-identity", valid_binary(evidence),
@@ -383,15 +387,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--expected-candidate-revision")
+    parser.add_argument("--expected-candidate-tree")
     args = parser.parse_args()
+    args.expected_candidate_revision = (args.expected_candidate_revision or "").lower() or None
+    args.expected_candidate_tree = (args.expected_candidate_tree or "").lower() or None
+    if bool(args.expected_candidate_revision) != bool(args.expected_candidate_tree):
+        print("ERROR: --expected-candidate-revision and --expected-candidate-tree must be supplied together", file=sys.stderr)
+        return 2
+    for label, value in (("--expected-candidate-revision", args.expected_candidate_revision), ("--expected-candidate-tree", args.expected_candidate_tree)):
+        if value and HEX40.fullmatch(value) is None:
+            print(f"ERROR: {label} must be a full 40-character lowercase hexadecimal object ID", file=sys.stderr)
+            return 2
     evidence, error = load_json(args.evidence)
     if error:
         print(f"ERROR: cannot load evidence JSON: {error}", file=sys.stderr)
         return 2
-    checks, ok = check(evidence)
+    checks, ok = check(evidence, args.expected_candidate_revision, args.expected_candidate_tree)
     report = {
         "schema_version": SCHEMA_VERSION,
         "tool": TOOL,
+        "expected_candidate_revision": args.expected_candidate_revision,
+        "expected_candidate_tree": args.expected_candidate_tree,
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "candidate_revision": evidence.get("candidate_revision"),
         "candidate_tree": evidence.get("candidate_tree"),

@@ -287,7 +287,10 @@ def main():
     row(height_chrome, "C")["window_chrome"] = "1600x900 target window; 16 logical vertical pixels consumed by window chrome"
     expect("documented-height-only-window-chrome-accepted", check(height_chrome))
 
-    print("welcome-recovery-successor fixtures: 34 passed")
+    expect("matching-external-candidate-pin-accepted", module.check(valid, "1" * 40, "2" * 40)[1])
+    expect("wrong-external-candidate-pin-fails", not module.check(valid, "9f9324762e6829f1980351984f2113e10406210c", "7bbc68318901416a1581893fe31e404a68598443")[1])
+
+    print("welcome-recovery-successor fixtures: 36 passed")
     return 0
 
 
