@@ -1,9 +1,9 @@
 use super::*;
 use rizz_core::{ConstantTempoMap, DeviceId, TempoBpm, TrackId};
-use rizz_dsp::forge::recipes;
+use rizz_dsp::forge::{matrix::Source, recipes};
 use rizz_engine::{
     forge_live::ControlHook,
-    forge_node::{ForgeNode, LiveEvent, LiveGate},
+    forge_node::{ForgeNode, LiveEvent, LiveGate, control_id},
     forge_patch::{RecipeBanks, table_references},
 };
 use sha2::{Digest, Sha256};
@@ -15307,6 +15307,206 @@ fn existing_studio_patch_with_routes_and_pattern() -> serde_json::Value {
     assert!(patch["set"]["lfo1.pattern"].is_object());
     assert_eq!(patch["route"].as_array().unwrap().len(), 3);
     patch
+}
+
+const INTERCHANGE_EDITED_TWO_OSC: &str =
+    include_str!("../fixtures/interchange-corpus/positive/edited-two-osc.patch.json");
+const INTERCHANGE_ENV1: &str =
+    include_str!("../fixtures/interchange-corpus/positive/env1.patch.json");
+const INTERCHANGE_NON_FACTORY: &str =
+    include_str!("../fixtures/interchange-corpus/positive/non-factory-identity.patch.json");
+const INTERCHANGE_SYNC_LFO: &str =
+    include_str!("../fixtures/interchange-corpus/positive/sync-lfo.patch.json");
+const INTERCHANGE_VIA_DEPTH: &str =
+    include_str!("../fixtures/interchange-corpus/positive/via-depth.patch.json");
+const INTERCHANGE_INACTIVE_OVERRIDE: &str =
+    include_str!("../fixtures/interchange-corpus/negative/route-loss-inactive-override.patch.json");
+const INTERCHANGE_SILENT_SHRINK: &str =
+    include_str!("../fixtures/interchange-corpus/negative/route-loss-silent-shrink.patch.json");
+const INTERCHANGE_DOUBLE_EXPANSION: &str =
+    include_str!("../fixtures/interchange-corpus/negative/double-expansion-chains.json");
+
+fn interchange_state_bytes(patch: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "patch": patch,
+        "params": patch_parameters(patch),
+    }))
+    .unwrap()
+}
+
+#[test]
+fn interchange_corpus_positive_patches_replace_render_and_recall() {
+    unsafe {
+        for (name, patch, fixture_sha256) in [
+            (
+                "edited-two-osc",
+                INTERCHANGE_EDITED_TWO_OSC,
+                "9bd5e98ec92d3f4ea0833895dbb007b690087002debf1f2a7bd7922a4d3416c0",
+            ),
+            (
+                "env1",
+                INTERCHANGE_ENV1,
+                "2ef60106863f7c893c37ee28b280cea037fb00c58b29666c17a37f01a8579816",
+            ),
+            (
+                "sync-lfo",
+                INTERCHANGE_SYNC_LFO,
+                "054d503547155a5461fc0700abc14d606224174cdff1b892927cde8135315979",
+            ),
+            (
+                "via-depth",
+                INTERCHANGE_VIA_DEPTH,
+                "225577b4629c5ad6a1afbca9e5cc841558704032966c918700331a51d32e5795",
+            ),
+            (
+                "non-factory-identity",
+                INTERCHANGE_NON_FACTORY,
+                "5145b7dca513854dc08bd9a3d70c39f27bd9cde39377f08c1bce3dc0ffc14a34",
+            ),
+        ] {
+            assert_eq!(
+                sha256_hex(patch.as_bytes()),
+                fixture_sha256,
+                "{name} fixture bytes drifted from RE-INTEROP-13"
+            );
+            let input_state = interchange_state_bytes(patch);
+            let loaded = instance();
+            assert_eq!(
+                restore_state_bytes(&loaded, &input_state),
+                kResultOk,
+                "{name} positive patch was rejected through replacement"
+            );
+            let saved = save_state_bytes(&loaded);
+            let decoded = decode_session_state(&saved).unwrap();
+            assert_eq!(
+                decoded.patch_json, patch,
+                "{name} patch bytes did not survive replacement"
+            );
+
+            let recalled = instance();
+            assert_eq!(
+                restore_state_bytes(&recalled, &saved),
+                kResultOk,
+                "{name} saved state was rejected on recall"
+            );
+            assert_eq!(
+                save_state_bytes(&recalled),
+                saved,
+                "{name} state recall was not byte-exact"
+            );
+
+            let processor = recalled.cast::<IAudioProcessor>().unwrap();
+            prepare(&recalled, &processor, 256);
+            let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let plugin_audio = process(&processor, events.as_ptr(), 256);
+            assert_eq!(
+                stereo_bits(&plugin_audio),
+                stereo_bits(&direct_forge_patch_at(patch, 256, 0)),
+                "{name} replacement render diverged from the canonical shared runtime"
+            );
+            assert_eq!(processor.setProcessing(0), kResultOk);
+            terminate_instance(&loaded);
+            terminate_instance(&recalled);
+        }
+    }
+}
+
+#[test]
+fn interchange_via_depth_is_exact_and_damaged_routes_do_not_replace_edited_instance() {
+    unsafe {
+        assert_eq!(
+            sha256_hex(INTERCHANGE_INACTIVE_OVERRIDE.as_bytes()),
+            "784cd02c6ed227679099ff7f22bd79b0e16994dec99e8b79ab6cce4efb5cb41a"
+        );
+        assert_eq!(
+            sha256_hex(INTERCHANGE_SILENT_SHRINK.as_bytes()),
+            "f080cf895ae399b0614ff9e16aa9e6f72fb5f67a331355481874651af1706ddf"
+        );
+        assert_eq!(
+            sha256_hex(INTERCHANGE_DOUBLE_EXPANSION.as_bytes()),
+            "4a27b19d67b6949307a17a1a1413696d8f42bbcc11999bfd76258fdfe7c35c54"
+        );
+
+        let mut banks = RecipeBanks::default();
+        let bound = banks.bind(INTERCHANGE_VIA_DEPTH).unwrap();
+        let route = bound.routes[1].expect("via-depth slot 2 route");
+        assert!(matches!(route.source, Source::Env(3)));
+        assert!(matches!(route.via, Some(Source::Macro(8))));
+        assert_eq!(route.dest, control_id("osc2.pos").unwrap());
+        assert_eq!(route.depth, 0.5, "matrix.2.depth wire 0.75 must expand exactly once");
+        let chains: serde_json::Value = serde_json::from_str(INTERCHANGE_DOUBLE_EXPANSION).unwrap();
+        assert_eq!(chains["correct_canonical"].as_f64().unwrap(), 0.5);
+        for chain in chains["chains"].as_array().unwrap() {
+            assert_ne!(
+                f64::from(route.depth),
+                chain["result"].as_f64().unwrap(),
+                "bound depth matched defective chain {}",
+                chain["name"].as_str().unwrap()
+            );
+        }
+        assert!((bound.macros[7] - 0.65).abs() < 1e-7);
+
+        let shrunk = RecipeBanks::default().bind(INTERCHANGE_SILENT_SHRINK).unwrap();
+        assert!(
+            shrunk.routes.iter().all(Option::is_none),
+            "silent-shrink negative fixture unexpectedly retained routes"
+        );
+        assert!(
+            !INTERCHANGE_SILENT_SHRINK.contains("matrix.2.depth"),
+            "silent-shrink negative fixture unexpectedly retained the depth override"
+        );
+
+        let tested = instance();
+        let reference = instance();
+        let positive_state = interchange_state_bytes(INTERCHANGE_VIA_DEPTH);
+        for component in [&tested, &reference] {
+            assert_eq!(restore_state_bytes(component, &positive_state), kResultOk);
+            assert_eq!(
+                component
+                    .cast::<IEditController>()
+                    .unwrap()
+                    .setParamNormalized(ID_OSC1_POS, 0.62),
+                kResultOk
+            );
+        }
+        let before = save_state_bytes(&tested);
+        let inactive_state = interchange_state_bytes(INTERCHANGE_INACTIVE_OVERRIDE);
+        assert_eq!(
+            restore_state_bytes(&tested, &inactive_state),
+            kResultFalse,
+            "slotless matrix.2.depth override must reject instead of replacing the edited instance"
+        );
+        assert_eq!(
+            save_state_bytes(&tested),
+            before,
+            "rejected damaged route mutated serialized state"
+        );
+
+        let tested_processor = tested.cast::<IAudioProcessor>().unwrap();
+        let reference_processor = reference.cast::<IAudioProcessor>().unwrap();
+        prepare(&tested, &tested_processor, 256);
+        prepare(&reference, &reference_processor, 256);
+        let tested_events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let reference_events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let tested_audio = process(&tested_processor, tested_events.as_ptr(), 256);
+        let reference_audio = process(&reference_processor, reference_events.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&tested_audio),
+            stereo_bits(&reference_audio),
+            "rejected damaged route changed the active render generation"
+        );
+        assert_eq!(tested_processor.setProcessing(0), kResultOk);
+        assert_eq!(reference_processor.setProcessing(0), kResultOk);
+        terminate_instance(&tested);
+        terminate_instance(&reference);
+    }
 }
 
 #[test]

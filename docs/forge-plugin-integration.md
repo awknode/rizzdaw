@@ -368,6 +368,13 @@ Implemented and covered by the embedded host harness:
   both oscillators including implicit defaults; whole-field-absent state is
   explicitly legacy, while malformed/partial/unknown/mismatched identity is
   rejected before publication;
+- RE-INTEROP consumer interchange corpus consumption: exact positive fixture
+  bytes load through replacement, render in parity with the shared runtime and
+  recall byte-exactly; `env3 -> osc2.pos` via `macro8` keeps canonical depth
+  `0.5` from wire `0.75` exactly once while the documented double-expansion
+  chains are excluded; a slotless depth override rejects without serialized or
+  render-generation mutation, and the schema-valid silent-shrink loss remains
+  detectable only through canonical route comparison;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all
