@@ -282,6 +282,16 @@ pub struct Fade {
     remaining: u32,
     duration: u32,
 }
+
+impl Fade {
+    /// Even a fade from silence can attenuate an incoming attack. A live
+    /// host must drain it before parking the renderer between notes.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.remaining != 0
+    }
+}
+
 impl StealFade for Fade {
     fn replace(&mut self, last_mixed: [f32; 2], sample_rate: u32) {
         self.from = last_mixed;

@@ -400,6 +400,46 @@ mod tests {
         Ok(Voice::prepare(r#"{"version":1,"set":{}}"#, 48_000, BLOCK)?)
     }
 
+    #[test]
+    fn stopped_bus_drains_after_release_and_wheel_alone_cannot_reopen_it() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        let target = (TrackId::new(), DeviceId::new());
+        ctl.install_track(voice()?, target.0, target.1)?;
+        let mut block = |events: &[Input]| -> Result<(bool, bool, f32)> {
+            ctl.inputs(events)?;
+            audio.begin();
+            let mut left = [0.; 480];
+            let mut right = [0.; 480];
+            let open = Routed {
+                output: &mut audio,
+                target,
+                tail: 96_000,
+            }
+            .mix(&[-1; 480], 0, &mut left, &mut right);
+            Ok((
+                open,
+                audio.sounding,
+                left.iter().map(|x| x.abs()).fold(0., f32::max),
+            ))
+        };
+        let wheel = Input::Wheel {
+            sample: 0,
+            value: 0.7,
+        };
+        assert_eq!(block(&[wheel])?, (false, false, 0.));
+        assert!(block(&[TYPING_ON])?.2 > 0.);
+        let (open, sounding, peak) = block(&[Input::Panic { sample: 0 }])?;
+        assert!(open && !sounding && peak > 0.);
+        // The voice sleeps after the panic fade, but the graph can still
+        // deliver the full two-second return even with controller traffic.
+        for _ in 0..200 {
+            assert_eq!(block(&[wheel])?, (true, false, 0.));
+        }
+        assert_eq!(block(&[wheel])?, (false, false, 0.));
+        assert!(block(&[TYPING_ON])?.2 > 0.);
+        Ok(())
+    }
+
     fn drain(midi: &mut Midi, writer: &mut Writer, packets: &[[u8; 3]]) -> Vec<Input> {
         let now = Instant::now();
         for packet in packets {

@@ -83,7 +83,9 @@ fn direct(track: Track) -> (Track, Ramp) {
     let slot = NativeInstrumentSlot {
         id: DeviceId::new(),
         enabled: true,
-        patch_json: r#"{"version":1,"set":{}}"#.into(),
+        // Project binding checks the canonical serialized bytes, not just
+        // the equivalent JSON object accepted by a stand-alone live voice.
+        patch_json: serde_json::json!({"version":1,"set":{}}).to_string(),
     };
     let source = Ramp {
         target: (track.id(), slot.id),
