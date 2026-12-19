@@ -451,3 +451,77 @@ fn playable_preset_stepping_and_cancel_restore() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Stale-session rejection: the arrangement moves underneath an open
+/// session — the musician edits something else — and the surface must refuse
+/// to write a draft that no longer describes the live document, while still
+/// offering a clean cancel.
+#[test]
+fn playable_stale_session_rejects_writes() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("stale", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+
+    // Pre-stale baseline: the writable path answers keyboard input.
+    key(&mut rt, rune::Key::Up);
+    let draft_pos = rt.state.forge.editor.as_ref().unwrap().draft.patch()["set"]
+        .get("filter1.cutoff")
+        .cloned();
+    assert!(draft_pos.is_some(), "pre-stale write must land");
+
+    // The arrangement moves on: an ordinary document edit lands outside the
+    // session, replacing the immutable document the session is bound to.
+    let track = rt.state.song.doc().tracks()[0].id();
+    rt.state.run(|c| {
+        c.rename_track(track, "Moved on")?;
+        Ok(())
+    });
+    rt.invalidate();
+    rt.frame(0.016);
+    rt.frame(0.016);
+
+    // The musician sees the staleness rather than a silently dead surface.
+    assert!(
+        rt.find("forge-play-stale").is_some(),
+        "stale session must read as source-changed"
+    );
+
+    // Keyboard writes no longer reach the draft.
+    let before = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    key(&mut rt, rune::Key::Up);
+    key(&mut rt, rune::Key::Up);
+    let after = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    assert_eq!(before, after, "stale session accepted a knob write");
+
+    // Apply is disabled: it can never commit a draft against the wrong
+    // document as a false undoable operation.
+    let apply = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("forge-apply"))
+        .expect("apply button present");
+    assert!(apply.disabled, "stale session must disable Apply");
+
+    // Cancel remains the honest exit: it discards the draft and closes.
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    assert!(rt.state.forge.editor.is_none(), "stale cancel must close");
+    Ok(())
+}

@@ -393,6 +393,7 @@ fn knob_column(
 pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) -> El {
     let target = e.draft.target();
     let ready = e.writable(s, target);
+    let current = e.current(s);
     let dock = Dock::new(s, "forge-play-filter1.cutoff", t.accent);
 
     let name = s
@@ -405,6 +406,8 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
 
     let status = if e.submitted {
         "Rendering verified print…".into()
+    } else if !current {
+        "Source changed · cancel and reopen".into()
     } else if e.draft.dirty() {
         "Draft · Apply to print".into()
     } else {
@@ -420,7 +423,17 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
         .center_y()
         .gap(8.)
         .h(20.)
-        .child(text(status).font(CAPTION).color(t.accent))
+        .child({
+            let face = text(status)
+                .font(CAPTION)
+                .color(if current { t.accent } else { t.warning });
+            if current {
+                face
+            } else {
+                face.key("forge-play-stale")
+                    .label("The arrangement changed since this session opened · cancel and reopen")
+            }
+        })
         .child(
             text(format!("{name}  /  {preset_name}"))
                 .font(LABEL)

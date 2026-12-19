@@ -80,7 +80,7 @@ impl Editor {
         self.draft.dirty() || self.submitted
     }
 
-    fn current(&self, s: &Studio) -> bool {
+    pub(super) fn current(&self, s: &Studio) -> bool {
         self.original.as_ptr() == Arc::as_ptr(s.song.doc())
             && self.path == s.song.ctl.source()
             && bound(s, self.draft.target())
