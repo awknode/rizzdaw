@@ -848,7 +848,7 @@ mod tests {
     }
 
     #[test]
-    fn production_rotary_captions_cover_primary_continuous_keys() {
+    fn production_rotary_captions_cover_all_continuous_keys() {
         for descriptor in rizz_dsp::forge::params::DESCRIPTORS.iter() {
             let key = descriptor.key;
             if matches!(descriptor.taper, Taper::Linear | Taper::Log) {
