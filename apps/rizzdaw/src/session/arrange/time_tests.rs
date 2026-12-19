@@ -585,6 +585,121 @@ fn duplicate_section_copies_clips_cues_and_automation_with_fresh_ids() {
 }
 
 #[test]
+fn duplicate_section_reopens_snapped_note_ends_and_automation_after_one_undo() {
+    use crate::project::DspCodec;
+    use rizz_engine::music::pattern::{Note, Pattern};
+    use rizz_persist::{Extensions, SaveOptions, open_project, save_atomic};
+
+    // The last onset ties forward to 3600; its gate must stop at the loop seam.
+    let note = |start, duration, key| Note {
+        start,
+        duration,
+        key,
+        velocity: 100,
+    };
+    let mut pattern = Pattern {
+        bars: 1,
+        step: 240,
+        notes: vec![note(1, 240, 60), note(3480, 360, 67)],
+        ..Default::default()
+    };
+    pattern.quantize();
+    let fields = json!({"org.rizzdaw.pattern": {
+        "version": 1, "instrument": "synth", "midi": pattern
+    }});
+    let base = make_editor(&[(3840, 3840)], false);
+    let source = &base.document().tracks()[0];
+    let clip = (*source.clips()[0])
+        .clone()
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    let point = |tick, value| MixPoint { tick, value };
+    let patch = Patch {
+        volume: vec![point(3840, -6.), point(7679, -3.), point(7680, -9.)],
+        ..Default::default()
+    };
+    let track = patch
+        .apply(source)
+        .unwrap()
+        .with_clips(vec![Arc::new(clip)]);
+    // Replace make_editor's synthetic top-level fields with a persistable section.
+    let sheet = json!({"extensions": {"org.rizzdaw.sections": {"version": 1, "cues": [
+        {"label": "A", "color": 1, "start_ticks": 3840, "end_ticks": 7680}
+    ]}}});
+    let before = Arc::new(
+        (**base.document())
+            .clone()
+            .with_passthrough(Passthrough::from_json(sheet.to_string()))
+            .with_tracks(vec![Arc::new(track)]),
+    );
+    let mut editor = DocumentController::new(before.clone());
+    time::apply(
+        &mut editor,
+        TimeOp::Duplicate {
+            start: 3840,
+            end: 7680,
+        },
+    )
+    .unwrap();
+    assert_eq!(editor.undo_len(), 1);
+    let after = editor.document().clone();
+    editor.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(editor.document(), &before));
+    editor.apply(ModelAction::Redo).unwrap();
+    assert!(Arc::ptr_eq(editor.document(), &after));
+
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let path = root.path().join("section.rizz");
+    save_atomic(
+        &path,
+        editor.document(),
+        &Extensions::default(),
+        &DspCodec,
+        &SaveOptions::default(),
+    )
+    .unwrap();
+    let reopened = open_project(&path, &DspCodec).unwrap();
+    for doc in [&after, &reopened.document] {
+        assert!(doc.loop_enabled());
+        assert_eq!(doc.loop_range(), Some((Ticks(0), Ticks(7680))));
+        let track = &doc.tracks()[0];
+        let clips = track.clips();
+        assert_eq!(clips.len(), 2);
+        assert_ne!(clips[0].id(), clips[1].id());
+        let mut events = Vec::new();
+        for clip in clips {
+            assert_eq!(clip.source_offset(), Samples(0));
+            assert_eq!(clip.length(), Ticks(3840));
+            let fields = json_of(clip.passthrough().as_json());
+            let pattern = Pattern::decode(&fields["org.rizzdaw.pattern"]["midi"]).unwrap();
+            for note in pattern.notes {
+                let on = clip.start().get() + i64::from(note.start);
+                events.push((on, on + i64::from(note.duration), note.key));
+            }
+        }
+        assert_eq!(
+            events,
+            [
+                (3840, 4080, 60),
+                (7440, 7680, 67),
+                (7680, 7920, 60),
+                (11280, 11520, 67)
+            ]
+        );
+        // The point at the exclusive end moves once; it isn't copied into the seam.
+        assert_eq!(
+            Patch::read(track).unwrap().volume,
+            [
+                point(3840, -6.),
+                point(7679, -3.),
+                point(7680, -6.),
+                point(11519, -3.),
+                point(11520, -9.)
+            ]
+        );
+    }
+}
+
+#[test]
 fn rendered_delete_inside_fades_keeps_outer_shapes_and_native_offset() {
     use rizz_engine::{
         DspProcessorFactory, EngineConfig, NoPlugins, OfflineRenderer,
