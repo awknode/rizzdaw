@@ -119,6 +119,8 @@ fn forge_editor_pages_1280x720() {
             .save(folder.join(format!("{file}-1280x720.png")))
             .unwrap();
     }
+    h.state_mut().0.page = Page::Instrument;
+    h.run_steps(4);
     h.get_by_label("Choose preset").click();
     h.run_steps(8);
     let frame = h.render().expect("Forge preset browser snapshot");
