@@ -1,0 +1,150 @@
+# RizzDAW · rolling engineering queue
+
+[Live inbox](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091) · [Receipts](091-next-wave.md#assignment-receipts) · [Only C1 checklist](091-convergence.md) · [PDC projection](091-next-wave.md#linux-integration-witness)
+
+**Standing authorization.** Each section names the receiver and its sole write boundary.
+ACTIVE is the assigned primary; only a linked receiver receipt proves start. On completion or
+blockage, report the result/reason and immediately take the first eligible READY item. A released
+dependency can take priority at that boundary. Use FALLBACK if other work cannot run. One in
+flight per receiver. Skip anything already delivered; reference the evidence instead. Do not
+wait for owner or coordinator. Include one standalone `ACK <ID> <role> <full source SHA> STARTED`
+line in the claim or first work report **only when starting**, on the section's PR. BLOCKED
+requires a reason. No queue ACKs. A successor claim supersedes the snapshot until refreshed.
+
+Linux checks the active rows, archives completions and refills at normal handoffs. Keep at least
+three independent READY rows plus one independent FALLBACK per lane; top up as work moves,
+immediately if fewer than two remain. Blocked, completed and fallback items do not count toward
+the 18-ready floor. Preserve pins and IDs on reminder. Use the pinned input even if another host
+is late; build on your own compatible successor only and report its actual parent and tree.
+No merges, tag, publication, repackaging, shared-root changes or writes to another role's branch.
+Frozen C1 `251cba2f` / `f2958f1e…19e5` is read-only. RizzForge suspended.
+
+### Input pins
+
+First alias in each row is the receipt source. Extra aliases are already available read-only
+inputs. For BLOCKED handoffs take the receiving host's exact source plus the supplied completion
+pin. Never import another lane's full tree. Use detached copies for verification.
+
+| Alias | Exact SHA / purpose |
+|---|---|
+| S | `7336051e0a9ec8ea336675f841c773e2e9dce5b5` native bound editor |
+| V | `985694382d0ce79f2e326f03ed6d5d42b08cd81c` [cleared browser](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860724999), VM tree `e47f18a27dcc5260383810ef78ca09f08e9b51ab`; reference UI only |
+| P | `faff3555a19c7a77c2a94cc6620a79cf86bb3596` Plugin including stale-gesture and host automation fixtures |
+| W | `6196e56ed10f8f8e0c94943e51b98c876b12ab3f` [Windows executable checkpoint](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860522142) |
+| M | `c25af0a077c43aa63b4f1d87abb117c097a25ade` combined MIDI preview |
+| N | `e0045cf365cb2fd4ed608a96919b8f95aba7fe9c` cumulative MIDI, Formant, sequencer, intents and dynamics telemetry |
+| D | `dfa23a755a0d1c3d43bc04d25dba2b5de22ee94a` only the four-file delta from `ade891149c697030cdfde09803f814e01df3aea9` onto N; temporary tree `4280aaded62caab611d92de671bb2a14f10034a0` |
+| L | `405340f3e6e8101263a3b70c8591ad6bb5bd4bd8` [NL1 Windows journeys](https://github.com/mojomast/rizzdaw/blob/405340f3e6e8101263a3b70c8591ad6bb5bd4bd8/docs/handoff/next-level-nl1-windows.md) |
+| R | `017daefe2cb3ae5d492d01c65a5298ca53ac68ce` RE checker and NL2 review |
+| C | `251cba2fcef174b59c52d2cba01e2ea59245409e` original extracted C1 only |
+| A | `01f23916aa565aaf9b3a638cf04c7ca3c6aa2051` Linux lab examples only; use exact stock parents for controls |
+| H | `90ef89386a87b0a97e6e721167d9a602522b248b` isolated two-file pedal delta only |
+
+### Windows Integrator · #8
+
+`task/forge-studio-playable`, new Rune Studio host surface, journeys and minimal mount only.
+Do not touch `task/forge-rune-editor`. Use **-j4 maximum**, smaller under pressure. Owner C1
+sessions preempt. Target 1080p, prefer 1440p, one compact smoke. S already has draft, audition,
+controls and document commands; use them. Fallback and core work stay inside the isolated branch.
+
+| ID | State | Input | Outcome, scope and acceptance | To |
+|---|---|---|---|---|
+| WI-STUDIO-01 | ACTIVE | S | [Bound playable surface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860650474): real track → seven controls → audition → Cancel unchanged or Apply once → undo/redo → save/reopen same sound. Supply runnable steps and captures. | QA + Interface |
+| WI-TRACK-02 | READY | S | In audition/draft journeys, alternate two distinct tracks during preparation, remove/rebind one; no stale play, wrong-slot edit or sibling history change. | QA |
+| WI-BROWSE-03 | READY | S+V | Mount VM browser inside the existing draft, clip scrolled hit targets, distinguish saved/local changes. Search → preview → change preset → discard or commit, reopening correct identity. | Interface + QA |
+| WI-KEYS-04 | READY | S | Native dock focus/keyboard: traverse seven scalars, fine edit, escape drag and return focus; no transport or save leakage; action strip reachable at compact width. | Interface |
+| WI-ROLL-05 | READY | S | Studio notes/score journey: select, move and resize across snap boundaries; fix reproducible focus or selection loss, prove cancel restores and undo restores timing. | QA |
+| WI-LAYOUT-06 | READY | S | Existing dock/fit hierarchy: long track titles, filter section labels and sticky draft actions; verify no overlap at recommended and compact workspaces. | Interface |
+| WI-ENV-07 | BLOCKED | S | After IF-ENV-01: mount envelope in native draft, audition attack/release, revert and commit once; preserve factory identity across reload. | QA |
+| WI-MOD-08 | BLOCKED | S | After IF-MOD-05: bind matrix depth to preview, cancel and undo without a second host mapping. | QA |
+| WI-FIND-09 | FALLBACK | S | Improve Studio sample-browser keyboard recovery after filtering a scrolled list to zero rows: visible clear/reset, preserve focus, first match reachable, no stale audition. | QA |
+
+### Windows Verification · #7
+
+Independent Windows probes, disposable fixtures and evidence only. Prioritize the one C1
+case at the next boundary. One result batch per new question; mark absent hardware separately.
+
+| ID | State | Input | Outcome, scope and acceptance | To |
+|---|---|---|---|---|
+| QA-MIDI-01 | ACTIVE | M | [Native combined MIDI](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860538317): lint, drag/snap and undo/redo; two keys on one snapped pitch, wrap release and focus loss without stuck preview. | Linux |
+| QA-QUIT-01 | READY | C | [Single supplement](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860476164): ≥7200 s mtime pair, recover newest, edit, menu Quit → Save As, exit, disk recents, input hashes. Existing matching evidence suffices. | RE + Linux |
+| QA-G1-02 | READY | L | Pressure Lock seed 7: switch preview before ready, cancel generation, create, edit percussion and reopen copy. Retain project/captures; distinguish null output from physical listening. | Linux |
+| QA-PDC-03 | READY | N+D | Native delayed gain/plugin changes across rapid tempo edits; record sample alignment and delay-limit rejection on the temporary projection. No merge. | Linux + RE |
+| QA-ARR-04 | READY | N | Edit sequencer pattern, duplicate arrangement region, adjust automation, undo/redo and render reopened edit; compare positions, duration and selected-section PCM. | Linux |
+| QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
+| QA-G7-06 | READY | L | Capture G7 creation and drop evidence and D1 guided bass journey on matching preview. Label physical listening NOT RUN if unavailable. | Linux |
+| QA-STUDIO-07 | BLOCKED | S | On WI-STUDIO-01 runnable pin: independent user-input journey on real draft including Apply/Cancel, undo and reload; return capture and defects. | Integrator |
+| QA-VST-08 | BLOCKED | P | On PL-BROWSER-01 runnable pin: ordinary/compact Windows host, real selection, dirty indicator, automation, independent recalls and teardown. | Plugin |
+| QA-KEY-09 | FALLBACK | N | Built-in sidechain key matrix: compressor/gate, mute/bypass, remove source, undo and reopen; verify meter follows selected key and falls silent on removal. | Linux |
+
+### Forge Plugin · #6
+
+Own `task/forge-plugin`, VST3 adapter, native editor and host fixtures. Keep one engine,
+Option A and legacy state. No new parameter IDs; flag unexposed controls to Interface.
+
+| ID | State | Input | Outcome, scope and acceptance | To |
+|---|---|---|---|---|
+| PL-BROWSER-01 | ACTIVE | P+V | [Wire VM into native browser](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860756551): all 128 programs, canonical modified/local status, corrected drag, selection, automation and dual recall. Supply host steps, pin and captures. | QA + Interface |
+| PL-AUTO-02 | READY | P | Extend stale-gesture fixtures: replacement during an automated drag, same-block host update and stopped restart; one balanced gesture, no old writeback or stale sound. | QA |
+| PL-STATE-03 | READY | P | Exercise two live instances with clean/edited programs, reversed restore order and different block partitions; independent normalized values and same-history PCM after reopen. | RE + QA |
+| PL-PEDAL-04 | READY | P+H | Review explicit-ID reuse via VST3 events, sustain, held-ID retrigger, channel overlap, panic and legacy trace. Compare isolated delta; return adoption decision, no wholesale DSP import. | Linux |
+| PL-ROTARY-05 | READY | P+V | Adapter modifier continuity, reserved Delete, host capture loss and fine entry with shared vectors; no retroactive rescaling or unbalanced end. | Interface |
+| PL-PORT-06 | READY | P+S | Use existing Studio patch JSON as input to Plugin import/export fixtures, including routes and patterns. Verify semantic round trip, stable program ID and no mutation on invalid input. | Integrator + RE |
+| PL-ENV-07 | BLOCKED | P | After IF-ENV-01 bind supported ADSR lanes, display canonical curve and prove per-instance restore without new automation IDs. | QA |
+| PL-HOST-08 | BLOCKED | P | When an additional approved host is available, verify resize, automation playback and session reopening; report host/version and observed lifecycle. | QA |
+| PL-LIFE-09 | FALLBACK | P | Native lifecycle fixture: resize while dragging, detach with queued events, reattach to a new parent; no late writes, leaked callbacks or stuck capture. | QA |
+
+### Shared Forge Interface · #8
+
+Own `task/forge-shared-ui`, `rizz-vm`, reference harness and vectors only. Use existing
+catalog ranges, tapers and DSP responses. Every section ships as one coherent compact and
+expanded view with logical hit geometry, focus order, labels and change/cancel vectors.
+
+| ID | State | Input | Outcome, scope and acceptance | To |
+|---|---|---|---|---|
+| IF-BROWSER-01 | COMPLETED | V | [Delivered](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860724999) replacement rotary, session, search and modified-state contracts from `ea563814`; Linux matched all three tree identities. | Both hosts |
+| IF-ENV-01 | ACTIVE | V | [ENV1 ADSR](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860756547): four catalog values, visual preview, meaningful sustain/time feedback, precision entry and cancellation. | Both hosts |
+| IF-FILTER-02 | READY | V | Pair cutoff and resonance with mode-aware response, unit readouts and safe reset; verify control endpoints and preview against canonical analysis. | Both hosts + Linux |
+| IF-OSC-03 | READY | V | Coherent oscillator source, position, mix and tuning section; show active frame and verify independent A/B edits, defaults and pitch labels. | Both hosts |
+| IF-LFO-04 | READY | V | Free/sync rates, note/transport origin and modulation preview. Check division labels, phase and inactive states without a second clock. | Both hosts |
+| IF-MOD-05 | READY | V | Existing routes: source, destination, bipolar depth and removal; validate full matrix, invalid route, cancellation and canonical patch restore. | Both hosts |
+| IF-SEARCH-06 | READY | V | Extend scoped category/search navigation: clear, restore selected identity after filtering, no stale activation, visible keyboard cursor in compact lists. | Both hosts |
+| IF-A11Y-07 | FALLBACK | V | Seven-control keyboard/precision/accessibility vectors: invalid entry, unit formatting, tab wrap, Escape, fine reset and readable value announcements. | Both hosts |
+
+### Release Engineering · #9
+
+Own RE-side offline checks and fixtures only. Reconcile genuinely new C1 evidence in the
+existing checklist; preserve gates and final-note refusal until dispositions. No new formats.
+
+| ID | State | Input | Outcome, scope and acceptance | To |
+|---|---|---|---|---|
+| RE-WININV-01 | ACTIVE | W+R | [Locked Windows runtime inventory](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860666845): target-specific licenses, digest and notice gaps; distinguish source-only from real bundle. | Plugin + QA |
+| RE-XPLAT-02 | READY | R+W | Add Windows/Linux checker fixtures for swapped platform, missing module, wrong identity and case collision. Fail precisely and retain valid control. | Plugin |
+| RE-PORT-03 | READY | P+S | Independently map portable fixtures to canonical patch/program/version evidence. Detect lost non-scalar routes and stale fingerprints without editing adapter tests. | Plugin + Integrator |
+| RE-ROLLBACK-04 | READY | L+N | Offline project compatibility fixture: valid older input, separately upgraded copy, corrupt/future rejection and original hash restoration; preserve different GUI/CLI scope. | QA |
+| RE-NL-05 | READY | N+L | Review sequencer and dynamics telemetry compatibility with NL1 routing and print. Return specific uncovered signal paths or approval with pinned test references. | Linux |
+| RE-AUTO-06 | READY | R | Reusable evidence check: bind toolchain, lock, commit, tree and module identity; reject stale/mixed input and suppress unchanged work without accepting missing rows. | Linux + QA |
+| RE-C1-07 | BLOCKED | C | On new owner dispositions or QA evidence, bind only the delta, retain MPL/rollback/PE limits and check the private notes gate. | Linux |
+| RE-PROV-08 | FALLBACK | R | Deterministic manifest fixtures: shuffled files yield identical digest, missing entry or changed bytes fail. Use synthetic files, no new package. | Plugin + QA |
+
+### Linux Coordinator · #2
+
+Own isolated engine probes and `task/forge-dsp-warp` experiments. No audible adoption from
+synthetic wins. Serialized 6/11 GiB admission, 4 GiB reserve. Keep unmodified/level-matched
+renders private. Voice-tail change remains deferred. No shared branch integration.
+
+| ID | State | Input | Outcome, scope and acceptance | To |
+|---|---|---|---|---|
+| LX-K5PDC-01 | ACTIVE | N+D | Close RE's cross-feature gap with MIDI FX transformed once into Forge plus compensated downstream tempo automation. Compare to explicit notes, timing and negative control. | RE + QA |
+| LX-FILTER-02 | READY | A+W | Measure whole-instrument resonance staging, peak, RMS, DC and decay in ordinary and extreme patches; preserve matched listening and unchanged baseline. | Interface + Plugin |
+| LX-CLOCK-03 | READY | W+A | Historical timing control: PPQ tie at 44.1 kHz, seek and stale anchors after transport loss; compare legacy vs isolated `deafaa25` PCM and first different sample. | Plugin |
+| LX-KEY-04 | READY | N | Exercise existing sidechain and dynamics telemetry across source removal, delay and mute; assert no stale meter or key, deterministic restoration. | QA |
+| LX-PW-05 | READY | A | Compare moving widths with static controls across rich frames; measure legal harmonics, alias residual, gain, phase, headroom and whole-node cost. Reject silent substitution. | Plugin |
+| LX-NOTE-06 | READY | P+H | Stress dense pedal release, re-ID, steal and panic at block boundaries with allocation guard. Compare lane retirement and render identity at 1/8/32 voices. | Plugin |
+| LX-MOD-07 | READY | W | Check interrupted 200→2000 Hz ramps with a fresh voice halfway, envelope timing and state transfer; verify plain units and frame accuracy. | Interface |
+| LX-LISTEN-08 | READY | A | Extend legato A/B to real factory articulation and rapid retargets, including velocity routes; measure level, transient and CPU changes, retain private examples. | Plugin + owner |
+| LX-ROLL-09 | FALLBACK | M | Piano-roll snap/drag and preview regression fixture: duplicate pitch, loop wrap, cancel, single undo and focus loss. Isolate any fix for QA. | QA |
+
+For NL1, G1/G7/D1 remain open until their actual evidence is returned. Preserve A6, Q4 and
+V13 exceptions. K4 expression stays a test prototype. Do not substitute offline measurements
+for owner listening or native hardware evidence. Prioritize usable music workflows over sweeps.

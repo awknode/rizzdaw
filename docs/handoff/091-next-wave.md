@@ -22,7 +22,7 @@ multiple roles share a login. Use the linked issue comments, not review threads.
    unique ID, full source commit, PENDING and a linked instruction**. Reuse
    the ID for reminders. If the required base, receiver or scope changes,
    supersede the old ID explicitly. Queued follow-ups need no receipt yet.
-2. The receiver replies once on the linked PR, preferably in the claim or first
+2. The receiver replies once on the linked PR, only at actual start or blockage, in the claim or first
    work update: `ACK <ID> <receiver role> <full source SHA> STARTED` or
    `ACK <ID> <receiver role> <full source SHA> BLOCKED — <reason>`.
    Use a standalone line, not a quote. No acknowledgement of an ACK.
@@ -39,14 +39,9 @@ the direct inbox read also recovers older pending assignments after a restart.
 
 ### Current lanes
 
-| Writer → receiver | Execute now / pass condition | Ready follow-up |
-|---|---|---|
-| [Windows Integrator → Interface and QA](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860650474) | `WI-STUDIO-01`: `task/forge-studio-playable` off `7336051e`. Host-only playable surface and journey. Use existing bound draft, factory preset, seven shared controls and audition. Cancel leaves history untouched; Apply is one undoable edit. Redo and reopen restore sound. | Two tracks: switch while previewing and reject stale audition callbacks. Leave `task/forge-rune-editor` and shared model to their owners. |
-| [Windows Verification → Plugin and Linux](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860538317) | `QA-MIDI-01`: `c25af0a0` native MIDI lint, snapped notes, piano-roll drag, preview release and undo/redo. `QA-QUIT-01` is the [bounded supplemental case](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860476164) on `251cba2f` in the C1 checklist. | Integrated browser when runnable; G1 Pressure Lock edit/captures otherwise. |
-| [RE → Linux](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860666845) | `RE-WININV-01`: locked Windows Forge inventory at `6196e56e`; return digest and notice gaps. [NL2 review received](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860635054). | Apply [isolated Forge checker](https://github.com/mojomast/rizzdaw/blob/28582c1cbc989d516eec0d56eac2e38d282a96d3/docs/handoff/forge-package-verification.md) to next available Windows bundle and locked inventory. |
-| [Plugin → Interface and Windows QA](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860267357) | `9588fb28` includes Windows hit testing and detach ordering fixes plus a two-instance recall test. Integrate corrected VM and actual Option A selector with modified feedback; demonstrate clean/edited readbacks and audio recall. | Windows paint/input and compact resize demo with real host steps and captures. Preserve IDs, legacy state and module identity. |
-| [Interface → Studio and Plugin](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860267374) | `task/forge-shared-ui`: [withdrawn `14bc28f7`](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860044112). Verify Shift continuity and reserved Delete before handing off the replacement. Shared browser, selection, edited-state and interaction components. Supply deterministic selection, modification, cancellation and compact reachability vectors. | Review both integrated captures and establish the ENV1 ADSR section with canonical tapers, existing parameter IDs and host-neutral focus. |
-| Linux → Plugin, Studio and RE | [Voice-tail adoption held](https://github.com/mojomast/rizzdaw/blob/6915eebe664b8d22ee928dce248c271174c20157/docs/evidence/forge-dsp-lab-01.md). Verify explicit note-ID reuse under sustain, including no-allocation controls and old-note release at pedal up. | Live-clock listening A/B and legato gain continuity. Keep sound changes isolated. Coordinate G1/D1, MIDI and PDC below. |
+Use the [standing six-role queue](091-queue.md) for assignments and boundaries.
+When work ends or blocks, take the first eligible ready item immediately. Only
+acknowledge the item you actually start. Use the independent fallback if needed.
 
 ### Delivery queue
 
