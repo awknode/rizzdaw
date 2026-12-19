@@ -388,13 +388,33 @@
           "label": "Replacement 14/14 verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "Windows integrator final artifact receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859231545"
+        },
+        {
+          "label": "RE final artifact transfer initiation and independent preflight",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-transfer-initiation.json"
+        },
+        {
+          "label": "RE completed composition manifest recheck 39/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-composition-manifest-check.json"
+        },
+        {
+          "label": "RE final archive integrity recheck 10/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "artifact-checksums",
-      "notes": "Exact rc3 artifact SHA-256 transfer matched, manifests compare cleanly, and upgrade/rollback completed; executable differences versus independent rebuild are classified as a reproducibility/provenance limitation, not a demonstrated defect. Strict audit still fails on the READ-ME-FIRST.md packaging policy/profile discrepancy and missing notice content. Eval ZIP audit/checksums passed but are non-final RC4-input evidence. Final RC4 evidence is pending.",
+      "notes": "Exact final artifact identity is retained at 88,154,251 bytes / SHA-256 f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5. RE independently validated packaged SHA256SUMS 516/516, inventory 517/517 with zero CRC/byte mismatches, completed composition manifest 39/0 and byte-identical repack. Runtime/final artifact acceptance remains separate.",
       "owner": "Release Engineering Agent",
-      "status": "in_progress",
+      "status": "passed",
       "title": "Exact artifact hashes, packaged SHA256SUMS, executable hashes and verification manifests are retained for the final combined artifact",
       "verification": "Use exact artifact bytes and generated manifests to validate packaged SHA256SUMS completeness/hashes, executable hashes, independent-rebuild delta, and eventual RC4 artifact checksums; do not conflate artifact identities"
     },
@@ -462,13 +482,34 @@
           "label": "Raw checker fixture parity",
           "reference": "Windows Python 3.13.12 fixture command exited 0 with 4/4 PASS at helper pin e71eb051; current stable helper pin 0cd7f5f6 includes the ZIP64/preamble correction and successor-aware composition gates; later commits are evidence/Forge-preflight-only unless a new helper pin is explicitly announced",
           "type": "reported"
+        },
+        {
+          "label": "Windows integrator final artifact receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859231545"
+        },
+        {
+          "label": "RE final artifact transfer initiation and independent preflight",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-transfer-initiation.json"
+        },
+        {
+          "label": "RE completed composition manifest recheck 39/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-composition-manifest-check.json"
+        },
+        {
+          "label": "RE final archive integrity recheck 10/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "artifact-archive-portability",
       "owner": "Windows integrator / Windows Verification Agent",
-      "status": "in_progress",
-      "title": "Final ZIP uses portable POSIX forward-slash raw member names with no unsafe, duplicate or colliding extraction paths"
+      "status": "passed",
+      "title": "Final ZIP uses portable POSIX forward-slash raw member names with no unsafe, duplicate or colliding extraction paths",
+      "notes": "RE archive-integrity recheck passes 10/0 on exact artifact f2958f1e: raw central/local names parse and match, zero backslashes, portable safe paths, no duplicate exact or extraction names, valid Unicode metadata behavior, CRC/decompression pass and expected SHA-256 match. QA independent pre-extraction audit remains part of final receipt evidence."
     },
     {
       "evidence": [
@@ -481,13 +522,34 @@
           "label": "Linux producer control",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828908665"
+        },
+        {
+          "label": "Windows integrator final artifact receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859231545"
+        },
+        {
+          "label": "RE final artifact transfer initiation and independent preflight",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-transfer-initiation.json"
+        },
+        {
+          "label": "RE completed composition manifest recheck 39/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-composition-manifest-check.json"
+        },
+        {
+          "label": "RE final archive integrity recheck 10/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "artifact-producer-provenance",
       "owner": "Windows integrator / Release Engineering Agent",
-      "status": "in_progress",
-      "title": "Final ZIP producer command, source revision, byte digest and deterministic rebuild evidence are recorded"
+      "status": "passed",
+      "title": "Final ZIP producer command, source revision, byte digest and deterministic rebuild evidence are recorded",
+      "notes": "Producer command/source revision/artifact bytes/SHA-256 and byte-identical deterministic repack are recorded in the completed composition manifest; RE independently rechecked the manifest 39/0 and the same-host repack byte equality."
     }
   ],
   "artifacts": [
@@ -798,7 +860,7 @@
       "title": "Exact transferred usability-r4 evaluation ZIP \u2014 isolated formal QA PASS"
     },
     {
-      "bytes": null,
+      "bytes": 88154251,
       "evidence": [
         {
           "label": "Current dispatch",
@@ -809,13 +871,33 @@
           "label": "RE 251cba2f schema-v3 and source concurrence",
           "path": "docs/evidence/091-rehearsal-251cba-re-source-concurrence.json",
           "type": "local"
+        },
+        {
+          "label": "Windows integrator final artifact receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859231545"
+        },
+        {
+          "label": "RE final artifact transfer initiation and independent preflight",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-transfer-initiation.json"
+        },
+        {
+          "label": "RE completed composition manifest recheck 39/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-composition-manifest-check.json"
+        },
+        {
+          "label": "RE final archive integrity recheck 10/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
         }
       ],
       "id": "artifact-final-rc4-combined-zip",
-      "owner": "Windows integrator",
-      "sha256": null,
+      "owner": "Windows Verification Agent / Windows integrator",
+      "sha256": "f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5",
       "status": "in_progress",
-      "title": "Final combined RC4 ZIP from exact detached 251cba2f \u2014 one private production attempt authorized, artifact still pending"
+      "title": "Final combined RC4 ZIP from exact detached 251cba2f \u2014 produced and privately available to Windows Verification; independent rehash/final verification pending"
     }
   ],
   "deferred_features": [
@@ -2104,11 +2186,11 @@
       "Python 3.12+ for smoke/compatibility checks"
     ],
     "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
-    "candidate_stage": "publication-hold-final-combined-rc4-private-zip-authorized-pending-artifact",
+    "candidate_stage": "publication-hold-final-combined-rc4-private-artifact-available-to-windows-verification-pending-rehash",
     "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
-    "generated_utc": "2026-12-19T02:08:00Z",
+    "generated_utc": "2026-12-19T02:35:02Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
-    "publication_hold": "active \u2014 no publication, tag or release until exact final ZIP production, artifact verification, recipient-bound transfer, final runtime/compatibility/rollback evidence, physical hardware rows and owner authorization are complete",
+    "publication_hold": "active \u2014 exact final ZIP has been produced and privately delivered for verification, but no publication, tag or release until receiver rehash, artifact/runtime/compatibility/rollback verification, physical hardware rows and explicit owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
     "status": "in_progress",
     "supported_operating_systems": [
@@ -3241,13 +3323,33 @@
           "label": "Linux packaging-concurrence instruction",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7858893949"
+        },
+        {
+          "label": "Windows integrator final artifact receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859231545"
+        },
+        {
+          "label": "RE final artifact transfer initiation and independent preflight",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-transfer-initiation.json"
+        },
+        {
+          "label": "RE completed composition manifest recheck 39/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-composition-manifest-check.json"
+        },
+        {
+          "label": "RE final archive integrity recheck 10/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "release-zip-missing",
-      "impact": "No final combined RC4 ZIP exists yet, but exact source/packaging concurrence is now granted for one private ZIP production attempt from detached 251cba2f. Prior artifacts remain rejected or out of scope: 8acc39c5/d955cce9, 0419f27b/0b653d4e, 0b602fac/c85bf218 and the byte-identical c85bf218 copy observed in the local rc4dry worktree must not be transferred. The pending ZIP is not accepted merely by production; it remains unverified until exact hash, inventory, repack, transfer and final QA evidence close.",
+      "impact": "Exactly one final combined RC4 ZIP now exists and is privately available to Windows Verification, but it is not accepted yet. Exact artifact identity is 88,154,251 bytes / SHA-256 f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5 from detached 251cba2f. RE independently validated the completed composition manifest 39/0, archive integrity 10/0, payload SHA256SUMS 516/516, inventory 517/517 and same-host byte-identical repack; receiver rehash, raw audit before extraction, runtime/final verification and ACCEPTED/REJECTED receipt remain pending. Prior artifacts remain rejected or out of scope.",
       "owner": "Windows integrator",
-      "recommended_resolution": "Produce exactly one deterministic private POSIX ZIP now from the clean detached exact 251cba2f worktree using the pinned package/zip commands, then complete artifact identity and deterministic-repack rows before the sole recipient-bound transfer. Do not rerun D3CBAE9A, treat B958C2C7 as final evidence, reuse c85bf218/0b653d4e/d955cce9, or package branch HEAD/fadfa7ee/9f932476.",
+      "recommended_resolution": "Windows Verification must use only the privately attached exact ZIP, independently rehash it before extraction or execution, perform raw archive audit, append the frozen private-receipt stages, run consolidated artifact/runtime verification, and return the complete eight-stage ACCEPTED or REJECTED receipt. Integrator may run physical rows in parallel on the same exact bytes. Do not transfer additional copies or publish.",
       "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",
       "status": "in_progress",
       "title": "No accepted final combined RC4 ZIP exists; replacement notices-only ZIP is verified but out of final scope"
@@ -4746,13 +4848,34 @@
           "label": "current final evidence reuse/invalidation preflight",
           "path": "docs/evidence/091-final-evidence-reuse-preflight.json",
           "type": "local"
+        },
+        {
+          "label": "Windows integrator final artifact receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859231545"
+        },
+        {
+          "label": "RE final artifact transfer initiation and independent preflight",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-transfer-initiation.json"
+        },
+        {
+          "label": "RE completed composition manifest recheck 39/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-composition-manifest-check.json"
+        },
+        {
+          "label": "RE final archive integrity recheck 10/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "verify-final-composition-manifest",
       "owner": "Windows integrator / Release Engineering Agent",
-      "status": "in_progress",
-      "title": "Final combined source-to-result composition manifest passes automated input, conflict, artifact-provenance, evidence-reuse and rollback accounting validation"
+      "status": "passed",
+      "title": "Final combined source-to-result composition manifest passes automated input, conflict, artifact-provenance, evidence-reuse and rollback accounting validation",
+      "notes": "Completed producer manifest composition-manifest-251c.json independently replayed by RE at 39 passed / 0 failed with exact candidate, source/input/overlay/Welcome pins and artifact bytes/SHA-256 externally bound. This validates composition/provenance accounting only; final artifact runtime verification remains pending."
     }
   ]
 }
