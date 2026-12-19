@@ -26,7 +26,8 @@ def git(*args):
 
 
 def measure(exe, src, report):
-    data = subprocess.check_output([exe], cwd=src)
+    trace = report.with_suffix('.trace')
+    data = subprocess.check_output([exe, trace], cwd=src)
     with report.open('xb') as f:
         f.write(data)
     rows = list(csv.DictReader(io.StringIO(data.decode())))
@@ -39,7 +40,11 @@ def measure(exe, src, report):
         raise RuntimeError(f'{report}: unexpected or missing measurements')
     print(report.name, 'late full blocks', sum(int(r['late_full_blocks']) for r in rows),
           flush=True)
-    return result
+    with trace.open() as f:
+        phrases = [f.readline().strip() for _ in range(2)]
+    if not all(line.startswith(f'#phrase,{hz},') for hz, line in zip((48000, 96000), phrases)):
+        raise RuntimeError('Missing phrase fingerprints')
+    return result, phrases
 
 
 def compare(name, pin, target, output, example):
