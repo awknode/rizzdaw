@@ -1001,6 +1001,25 @@ impl Editor {
             } else {
                 self.macro_strip_surface(ui, draft, strip_width);
             }
+            // Per-lane details are capped for density and painted geometry is
+            // not semantic text. Keep the complete route feedback as real
+            // visible/accessibility text; it also preserves the pre-strip
+            // routing-summary behavior.
+            let routed: Vec<String> = (1..=8)
+                .filter_map(|i| {
+                    let source = format!("macro{i}");
+                    let rows = source_rows(draft, &source);
+                    (!rows.is_empty()).then(|| format!("{source} → {}", rows.join(", ")))
+                })
+                .collect();
+            if !routed.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(theme::TEXT_DIM, "Macro routing");
+                    for row in routed {
+                        ui.colored_label(LILAC, row);
+                    }
+                });
+            }
         });
     }
 
