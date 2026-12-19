@@ -13,6 +13,7 @@ use rizz_dsp::{
         lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
     },
 };
+use serde::Serialize;
 
 pub struct Frames {
     pub name: &'static str,
@@ -26,6 +27,12 @@ impl Frames {
             frames: recipe.frames(),
         }
     }
+    /// Canonical baked frame count. Position interpolates adjacent frames;
+    /// hosts may use this for frame-axis metadata without inspecting recipes.
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
     pub fn samples(&self, position: f32) -> Vec<f32> {
         let last = self.frames.len() - 1;
         let x = position.clamp(0., 1.) * last as f32;
@@ -46,6 +53,7 @@ pub struct EnvelopeShape {
     pub sustain: f32,
     pub release_s: f32,
     pub curves: [f32; 3],
+    pub retrigger: Retrigger,
 }
 
 impl EnvelopeShape {
@@ -63,6 +71,15 @@ impl EnvelopeShape {
 
     pub fn read(d: &Draft, n: usize) -> Self {
         let plain = |key: &str| d.plain(&format!("env{n}.{key}")).unwrap_or_default() as f32;
+        let retrigger = match d
+            .value(&format!("env{n}.retrigger"))
+            .as_ref()
+            .and_then(|value| value.as_str())
+        {
+            Some("legato") => Retrigger::Legato,
+            Some("reset-to-zero") => Retrigger::ResetToZero,
+            _ => Retrigger::Restart,
+        };
         Self {
             attack_s: plain("attack"),
             decay_s: plain("decay"),
@@ -73,6 +90,7 @@ impl EnvelopeShape {
                 plain("decay_curve"),
                 plain("release_curve"),
             ],
+            retrigger,
         }
     }
 
@@ -331,6 +349,21 @@ pub struct Response {
     drive: f32,
     vowel: f32,
 }
+
+/// Canonical frequency-response samples plus truthful gain metadata.
+///
+/// `samples` remain normalized to the visible ±36 dB plot range. `peak_db`
+/// is the unclamped maximum gain of that same analysis so hosts
+/// can report extreme cascade gain truthfully instead of treating the plot's
+/// visual clamp as the DSP limit. This is analysis-only UI state.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ResponseCurve {
+    pub samples: Vec<f32>,
+    pub peak_db: Option<f32>,
+    pub peak_x: Option<f32>,
+    pub positive_peak_clamped: bool,
+}
+
 impl Response {
     /// Canonical response-curve sample count.
     pub const POINTS: usize = 128;
@@ -373,9 +406,34 @@ impl Response {
         self.resonance
     }
 
-    /// Small-signal impulse response at 48 kHz. Plot +/- 36 dB on the
-    /// canonical `MIN_HZ..MAX_HZ` log frequency axis at `RATE`, normalized to ±`RANGE_DB`.
-    pub fn curve(&self) -> Vec<f32> {
+    pub fn mode(&self) -> &str {
+        &self.mode
+    }
+
+    pub fn cascade(&self) -> bool {
+        self.cascade
+    }
+
+    pub fn negative_feedback(&self) -> bool {
+        self.negative
+    }
+
+    pub fn cutoff_hz(&self) -> f32 {
+        self.cutoff
+    }
+
+    pub fn drive_db(&self) -> f32 {
+        self.drive
+    }
+
+    pub fn vowel(&self) -> f32 {
+        self.vowel
+    }
+
+    /// Small-signal impulse response at 48 kHz with unclamped peak metadata.
+    /// Plot +/- 36 dB on the canonical `MIN_HZ..MAX_HZ` log frequency axis at
+    /// `RATE`; `samples` are normalized to ±`RANGE_DB` while `peak_db` is not.
+    pub fn curve_analysis(&self) -> ResponseCurve {
         let mode = match self.mode.as_str() {
             "low" => Mode::Low,
             "high" => Mode::High,
@@ -385,7 +443,14 @@ impl Response {
             "comb" => Mode::Comb,
             "formant" => Mode::Formant,
             "ladder" => Mode::Ladder,
-            _ => return vec![0.; Self::POINTS],
+            _ => {
+                return ResponseCurve {
+                    samples: vec![0.; Self::POINTS],
+                    peak_db: None,
+                    peak_x: None,
+                    positive_peak_clamped: false,
+                };
+            }
         };
         let params = FilterParams {
             mode,
@@ -400,7 +465,9 @@ impl Response {
         let response: Vec<_> = (0..4096)
             .map(|i| f64::from(dsp.process(if i == 0 { 0.001 } else { 0. }, params)) * 1000.)
             .collect();
-        (0..Self::POINTS)
+        let mut peak_db = f64::NEG_INFINITY;
+        let mut peak_index = 0;
+        let samples = (0..Self::POINTS)
             .map(|i| {
                 let hz = Self::MIN_HZ
                     * (Self::MAX_HZ / Self::MIN_HZ).powf(i as f64 / (Self::POINTS - 1) as f64);
@@ -409,8 +476,26 @@ impl Response {
                 for &v in &response {
                     (re, im) = (v + re * c - im * s, re * s + im * c);
                 }
-                (20. * re.hypot(im).max(1e-6).log10() / Self::RANGE_DB).clamp(-1., 1.) as f32
+                let db = 20. * re.hypot(im).max(1e-6).log10();
+                if db > peak_db {
+                    peak_db = db;
+                    peak_index = i;
+                }
+                (db / Self::RANGE_DB).clamp(-1., 1.) as f32
             })
-            .collect()
+            .collect();
+        let peak_db = peak_db.is_finite().then_some(peak_db as f32);
+        ResponseCurve {
+            samples,
+            peak_db,
+            peak_x: peak_db.map(|_| peak_index as f32 / (Self::POINTS - 1) as f32),
+            positive_peak_clamped: peak_db.is_some_and(|peak| f64::from(peak) > Self::RANGE_DB),
+        }
+    }
+
+    /// Small-signal impulse response normalized to the visible ±36 dB plot.
+    /// Use [`Self::curve_analysis`] when gain peak/clamp feedback is needed.
+    pub fn curve(&self) -> Vec<f32> {
+        self.curve_analysis().samples
     }
 }

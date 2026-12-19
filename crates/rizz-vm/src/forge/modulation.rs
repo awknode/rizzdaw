@@ -1,6 +1,7 @@
 use super::{Draft, RATE_PATTERNS, Taper, V1, Value, json};
 use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS};
 use rizz_dsp::motion::rate_pattern::MAX_STEPS;
+use serde::Serialize;
 
 pub const SOURCES: [&str; 22] = [
     "lfo1", "lfo2", "lfo3", "lfo4", "env1", "env2", "env3", "velocity", "key", "wheel", "random",
@@ -20,7 +21,7 @@ pub fn destinations() -> &'static [rizz_dsp::forge::params::Descriptor] {
     &DESCRIPTORS[..DESTINATIONS]
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum RouteField {
     Source,
     Via,
@@ -77,7 +78,93 @@ pub struct RouteFeedback<'a> {
     pub depth_overridden: bool,
 }
 
+/// Conservative normalized modulation travel for one scalar destination.
+///
+/// `low` and `high` are worst-case normalized positions reachable by summing
+/// all current routes before the canonical destination clamp. They are static
+/// source-range bounds, not live modulation playback, automation output or an
+/// audio-thread value stream. `base` is the current unmodulated normalized
+/// scalar position. Hosts may paint this as a travel arc and must rebuild it
+/// when [`super::Draft::edit_revision`] changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModulationTravel {
+    pub low: f64,
+    pub base: f64,
+    pub high: f64,
+}
+
+fn multiply_range((a_lo, a_hi): (f64, f64), (b_lo, b_hi): (f64, f64)) -> (f64, f64) {
+    let products = [a_lo * b_lo, a_lo * b_hi, a_hi * b_lo, a_hi * b_hi];
+    products
+        .iter()
+        .copied()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        })
+}
+
 impl Draft {
+    fn modulation_source_range(&self, source: &str) -> Option<(f64, f64)> {
+        if let Some(n) = source.strip_prefix("lfo")
+            && matches!(n, "1" | "2" | "3" | "4")
+        {
+            let bipolar = self
+                .value(&format!("{source}.bipolar"))
+                .and_then(|value| value.as_bool())
+                .unwrap_or(true);
+            return Some(if bipolar { (-1., 1.) } else { (0., 1.) });
+        }
+        if let Some(n) = source.strip_prefix("env")
+            && matches!(n, "1" | "2" | "3")
+        {
+            return Some((0., 1.));
+        }
+        if let Some(n) = source.strip_prefix("macro")
+            && matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8")
+        {
+            return Some((0., 1.));
+        }
+        match source {
+            "velocity" | "wheel" | "pressure" => Some((0., 1.)),
+            "key" | "random" | "bend" => Some((-1., 1.)),
+            "constant" => Some((1., 1.)),
+            _ => None,
+        }
+    }
+
+    /// Conservative normalized travel bounds produced by current routes to a
+    /// continuous scalar destination. Returns `None` for unknown/discrete
+    /// destinations or destinations with no routes.
+    pub fn modulation_travel(&self, destination: &str) -> Option<ModulationTravel> {
+        let descriptor = V1::get(destination)?;
+        if !matches!(descriptor.taper, Taper::Linear | Taper::Log) {
+            return None;
+        }
+        let routes = self.routes_to(destination);
+        if routes.is_empty() {
+            return None;
+        }
+        let base = super::control::position(descriptor, &self.value(destination)?)?;
+        let (mut down, mut up) = (0., 0.);
+        for route in routes {
+            let source = self.modulation_source_range(route.source)?;
+            let via = match route.via {
+                Some(via) => self.modulation_source_range(via)?,
+                None => (1., 1.),
+            };
+            let (lo, hi) = multiply_range(source, via);
+            let scaled_lo = route.depth * lo;
+            let scaled_hi = route.depth * hi;
+            down += scaled_lo.min(scaled_hi);
+            up += scaled_lo.max(scaled_hi);
+        }
+        Some(ModulationTravel {
+            low: (base + down).clamp(0., 1.),
+            base,
+            high: (base + up).clamp(0., 1.),
+        })
+    }
+
     fn feedback_row<'a>(&'a self, route: &'a Value) -> RouteFeedback<'a> {
         let slot = route["slot"].as_u64().unwrap_or_default();
         let base_depth = route["depth"].as_f64().unwrap_or_default();
@@ -432,6 +519,42 @@ impl Draft {
             .ok_or("Unknown matrix value")?;
         let step = if backwards { choices.len() - 1 } else { 1 };
         if let Some(value) = choices[(index + step) % choices.len()] {
+            row[key] = json!(value);
+        } else {
+            row.as_object_mut()
+                .ok_or("Expected a matrix row")?
+                .remove(key);
+        }
+        self.route(slot, Some(row))
+    }
+
+    /// Set one matrix route choice to an exact canonical value. `Via` accepts
+    /// `None` to omit the optional field; source and destination require a
+    /// canonical value. The whole row is validated through [`Self::route`], so
+    /// consumers do not manipulate or validate raw route JSON locally.
+    pub fn set_route_field(
+        &mut self,
+        slot: u64,
+        field: RouteField,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        let mut row = self
+            .routes()
+            .iter()
+            .find(|row| row["slot"] == slot)
+            .cloned()
+            .ok_or("Matrix route removed")?;
+        let valid = match field {
+            RouteField::Source | RouteField::Via => value.is_none_or(|v| SOURCES.contains(&v)),
+            RouteField::Destination => {
+                value.is_some_and(|v| destinations().iter().any(|d| d.key == v))
+            }
+        };
+        if !valid || (field != RouteField::Via && value.is_none()) {
+            return Err("Unknown matrix value".into());
+        }
+        let key = field.key();
+        if let Some(value) = value {
             row[key] = json!(value);
         } else {
             row.as_object_mut()

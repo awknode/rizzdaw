@@ -179,7 +179,7 @@ mod audition {
             Scenario {
                 name: "matrix-topology",
                 key: "route",
-                input: "cycle slot 1 source forward to env1",
+                input: "set slot 1 source exactly to env1",
                 kind: EditKind::MatrixTopology,
                 expected_keys: &[],
                 route_change: true,
@@ -528,13 +528,10 @@ mod audition {
 
     fn apply_matrix_topology(session: &mut SlotEditor) -> Result<(), String> {
         use rizz_vm::forge::modulation::RouteField;
-        for _ in 0..4 {
-            session
-                .draft_mut()
-                .cycle_route(1, RouteField::Source, false)
-                .map_err(|e| format!("Cycle matrix source: {e}"))?;
-        }
-        Ok(())
+        session
+            .draft_mut()
+            .set_route_field(1, RouteField::Source, Some("env1"))
+            .map_err(|e| format!("Set matrix source: {e}"))
     }
 
     fn rollback_exact_matrix_topology(track: &Track) -> Result<(), String> {
