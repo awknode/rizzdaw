@@ -2763,6 +2763,301 @@ fn editor_env1_section_renders_canonical_curve_and_binds_native_lane_input() {
 }
 
 #[test]
+fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let filter_geometry = view.test_filter_geometry();
+        let page_button = filter_geometry.page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("FILTER 1 / RESPONSE"));
+        assert!(view.test_paint_has_text("FILTER 2 / RESPONSE"));
+        assert!(view.test_paint_has_text("Small-signal response peak"));
+        let response_lines = view
+            .last_paint_commands()
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    crate::native_view::PaintCommand::Line {
+                        color: 0x0075_c7aa,
+                        width: 1,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(
+            response_lines >= 250,
+            "both canonical 128-point response previews must paint as dense polylines, got {response_lines} qualifying segments"
+        );
+
+        let filter_geometry = view.test_filter_geometry();
+        let cutoff_centers = filter_geometry.cutoff_centers;
+        let resonance_centers = filter_geometry.resonance_centers;
+        let previews = filter_geometry.preview_bounds;
+        let choice_centers = filter_geometry.choice_centers;
+        assert_eq!(cutoff_centers.len(), 2);
+        assert_eq!(resonance_centers.len(), 2);
+        assert_eq!(choice_centers.len(), 6);
+        assert!(previews[0].width >= 600.);
+        assert!(previews[1].width >= 600.);
+
+        recorder.0.borrow_mut().clear();
+        let before = plugin.control.lock().unwrap().patch_json.clone();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: choice_centers[1].x.round() as i32,
+            y: choice_centers[1].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let cascade_patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            cascade_patch["set"]["filter1.cascade"],
+            serde_json::json!(true),
+            "native cascade choice input must cycle the canonical structural lane"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "filter choice input must emit only its dirty restart, never host automation: {:?}",
+            events
+        );
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        let resonance_before: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        let resonance_before = resonance_before["set"].get("filter1.resonance").cloned();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: resonance_centers[0].x.round() as i32,
+            y: resonance_centers[0].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: resonance_centers[0].x.round() as i32,
+            y: resonance_centers[0].y.round() as i32 - 24,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: resonance_centers[0].x.round() as i32,
+            y: resonance_centers[0].y.round() as i32 - 24,
+            button: 1,
+            state: 0,
+        });
+        let resonance_after: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_ne!(
+            resonance_before,
+            resonance_after["set"].get("filter1.resonance").cloned(),
+            "native resonance rotary input must edit the structural canonical lane"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "resonance rotary input must emit only its dirty restart, never host automation: {:?}",
+            events
+        );
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        let direct_before: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        let direct_cutoff_before = direct_before["set"].get("filter1.cutoff").cloned();
+        let direct_resonance_before = direct_before["set"].get("filter1.resonance").cloned();
+        let start = previews[0].center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: start.x.round() as i32,
+            y: start.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: start.x.round() as i32 + 80,
+            y: start.y.round() as i32 - 40,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: start.x.round() as i32 + 80,
+            y: start.y.round() as i32 - 40,
+            button: 1,
+            state: 0,
+        });
+        let direct_after: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_ne!(
+            direct_cutoff_before,
+            direct_after["set"].get("filter1.cutoff").cloned(),
+            "horizontal response drag must edit cutoff"
+        );
+        assert_ne!(
+            direct_resonance_before,
+            direct_after["set"].get("filter1.resonance").cloned(),
+            "vertical response drag must edit resonance atomically in the same local patch edit"
+        );
+        assert_ne!(
+            before,
+            plugin.control.lock().unwrap().patch_json,
+            "filter direct and choice input must publish complete patch replacements"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "direct response drag must not open cutoff host automation: {:?}",
+            events
+        );
+        drop(events);
+        let published_cutoff = direct_after["set"]["filter1.cutoff"]
+            .as_f64()
+            .expect("direct drag must publish cutoff into the patch");
+        assert!(
+            (edit.getParamNormalized(ID_FILTER1_CUTOFF) - published_cutoff).abs() < 1e-12,
+            "direct local publication must refresh the host-visible cutoff value without an automation gesture"
+        );
+
+        recorder.0.borrow_mut().clear();
+        let cancel_before = plugin.control.lock().unwrap().patch_json.clone();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: start.x.round() as i32,
+            y: start.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: start.x.round() as i32 - 70,
+            y: start.y.round() as i32 + 35,
+            state: 1,
+        });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk,
+            "Escape must cancel the active response drag"
+        );
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            cancel_before,
+            "cancelled response drags must restore exact opening state without publishing a replacement"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "cancelled response drags must emit neither automation nor dirty restarts"
+        );
+
+        let off_before = plugin.control.lock().unwrap().patch_json.clone();
+        let off_start = previews[1].center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: off_start.x.round() as i32,
+            y: off_start.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: off_start.x.round() as i32 + 70,
+            y: off_start.y.round() as i32 - 35,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: off_start.x.round() as i32 + 70,
+            y: off_start.y.round() as i32 - 35,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            off_before,
+            "filter2 is off in the factory patch, so its flat response preview must reject direct manipulation"
+        );
+
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: cutoff_centers[0].x.round() as i32,
+            y: cutoff_centers[0].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: cutoff_centers[0].x.round() as i32,
+            y: cutoff_centers[0].y.round() as i32 - 12,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: cutoff_centers[0].x.round() as i32,
+            y: cutoff_centers[0].y.round() as i32 - 12,
+            button: 1,
+            state: 0,
+        });
+        let events = recorder.0.borrow();
+        assert_eq!(
+            events.iter().filter(|(kind, id, _)| *kind == 0 && *id == ID_FILTER1_CUTOFF).count(),
+            1,
+            "independent cutoff rotary input must open host automation: {events:?}"
+        );
+        assert!(
+            events.iter().any(|(kind, id, _)| *kind == 1 && *id == ID_FILTER1_CUTOFF),
+            "independent cutoff rotary input must perform host automation: {events:?}"
+        );
+        assert_eq!(
+            events.iter().filter(|(kind, id, _)| *kind == 2 && *id == ID_FILTER1_CUTOFF).count(),
+            1,
+            "independent cutoff rotary input must close host automation: {events:?}"
+        );
+        drop(events);
+
+        let mut narrow = ViewRect {
+            left: 0,
+            top: 0,
+            right: 500,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        let narrow_geometry = view.test_filter_geometry();
+        let narrow_previews = narrow_geometry.preview_bounds;
+        let selectors = narrow_geometry.selector_centers;
+        assert_eq!(
+            selectors.len(),
+            2,
+            "single-column narrow filter layout must expose the F1/F2 selector"
+        );
+        assert!(narrow_previews[0].width >= 280.);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: selectors[1].x.round() as i32,
+            y: selectors[1].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("FILTER 2 / RESPONSE"));
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn env1_local_edits_restore_per_instance_without_host_ids_and_preserve_pcm() {
     {
         let edit_attack = |view: &ComWrapper<editor::EditorView>, text: &str| {

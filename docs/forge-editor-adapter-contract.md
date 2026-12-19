@@ -118,23 +118,33 @@ publishes atomically at the next render boundary and emits one
 `restartComponent(kParamValuesChanged)` rather than per-parameter edits.
 
 Most structural patch editing (for example oscillator table selection or
-routing fields) remains outside the current embedding phase. ENV1 ADSR is the
-first deliberate local structural exception: the seven continuous ADSR/bend
-lanes and the DSP-backed retrigger choice use ordinary `ScalarTransaction`
-semantics over the editor-local canonical draft, then commit by preparing and
-publishing one complete replacement patch. That publication preserves the
-current seven host-backed parameter values, does not create host parameter IDs
-and does not emit `IComponentHandler` begin/perform/end automation gestures.
-Because the lanes have no automation IDs, a successful commit instead emits
-one `restartComponent(kParamValuesChanged)` dirty/refresh notification, the
-same batch signal used for factory selection. Cancellation restores the
-transaction draft without publication. Other
-structural controls remain read-only or preset-driven until their transition
-contract is reviewed; no partial mutation outside the ENV1 lane set is
-permitted. The host-neutral `EnvelopeDrag` and `FilterDrag` contracts are
-shared mechanics for later direct-manipulation phases; they do not by
-themselves authorize new host parameters, partial patch writes or graph
-gestures in the plugin shell.
+routing fields) remains outside the current embedding phase. ENV1 ADSR and the
+cohesive filter-response sections are deliberate local structural exceptions.
+The seven continuous ENV1 ADSR/bend lanes, the DSP-backed retrigger choice,
+filter resonance, filter mode, cascade and negative-feedback lanes use ordinary
+`ScalarTransaction` semantics over the editor-local canonical draft, then
+commit by preparing and publishing one complete replacement patch. Ordinary
+structural publication preserves the current seven host-backed parameter
+values, does not create host parameter IDs and does not emit
+`IComponentHandler` begin/perform/end automation gestures. Because those lanes
+have no automation IDs, a successful commit instead emits one
+`restartComponent(kParamValuesChanged)` dirty/refresh notification, the same
+batch signal used for factory selection. Cancellation restores the transaction
+draft without publication.
+
+Independent filter cutoff rotary input remains host-backed automation with the
+canonical begin/perform/end sequence. Direct frequency-response graph input is
+the one deliberate mixed-lane exception: `FilterDrag` is atomic across cutoff
+and resonance, so the adapter must not split it into cutoff host automation
+plus a separate resonance replacement. A changed direct-drag commit publishes
+one complete local structural replacement, carries the committed cutoff into
+the host-visible parameter bank without begin/perform/end automation, and emits
+the same dirty/refresh restart. A no-op commit or cancellation publishes
+nothing. Other structural controls remain read-only or preset-driven until
+their transition contract is reviewed; no partial mutation outside these lane
+sets is permitted. The host-neutral `EnvelopeDrag` contract remains shared
+mechanics for a later direct-manipulation phase; it does not by itself
+authorize graph gestures in the plugin shell.
 
 Waveform/scalar preview must be derived from canonical patch JSON, canonical
 descriptors and the current host-parameter overlay. Interface owns the visual
@@ -264,9 +274,10 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
 
 Current plugin harness status: production `createView` returns a native
 editor shell for `ViewType::kEditor`. On Windows it creates a child `HWND`
-and rasterizes the shared seven-control rotary, ENV1 ADSR and factory-browser
-surface through GDI; text commands are baseline-aligned to match the logical
-Interface text contract. On Linux it creates a mapped X11 child window carrying
+and rasterizes the shared seven-control rotary, ENV1 ADSR, cohesive
+filter-response sections and factory-browser surface through GDI; text commands
+are baseline-aligned to match the logical Interface text contract. On Linux it
+creates a mapped X11 child window carrying
 `_XEMBED_INFO` version/flags `(0, 1)` after mapping, dynamically loading
 libX11 at runtime so headless or non-X11 installations can still load the
 audio plugin. Interface owns logical geometry, text and interaction semantics,
@@ -279,12 +290,17 @@ independent scalar-gesture lifetime and non-unit scale negotiation for
 simultaneous overlapping views, canonical keyboard/wheel scalar stepping,
 close-without-writeback for open scalar gestures, shared control
 geometry/text, browser overlay z-order/input interception, host-value visual
-invalidation, canonical ENV1 curve painting and ENV1 lane input. At sizes that
-can fit the section, the seven host-backed rotaries move to the top row and
-the canonical ENV1 ADSR section is placed beneath them; smaller sizes retain
-the prior centered rotary layout without clipping a partial envelope section.
-This is not yet the complete professional Forge editor, deep sections, focus
-traversal or accessibility surface.
+invalidation, canonical ENV1 curve painting and ENV1 lane input, canonical
+filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
+input, off-mode direct-manipulation rejection, exact direct-drag cancellation
+and atomic mixed-lane publication. At sizes that can fit the section, the
+seven host-backed rotaries move to the top row and the canonical ENV1 ADSR
+section is placed beneath them; smaller sizes retain the prior centered rotary
+layout without clipping a partial envelope section. The adapter-owned Filters
+page places the two cohesive response sections side by side when their minimum
+logical width fits and uses an F1/F2 selector in narrower single-column
+geometry. This is not yet the complete professional Forge editor, oscillator
+sections, full focus traversal or accessibility surface.
 
 ## Threading and real-time rules
 
@@ -458,7 +474,11 @@ Required cases:
 21. rotary drag continuity re-anchors Shift transitions and post-reserved
     modifier noise without retroactive rescaling, and capture loss cancels a
     fresh drag or closes a host-superseded drag exactly once without stale
-    writeback.
+    writeback;
+22. filter-response sections bind paired cutoff/resonance lanes and structural
+    choices, reject direct manipulation while off, cancel exactly, publish a
+    changed `FilterDrag` as one local structural edit without cutoff automation,
+    and keep independent cutoff rotary input host-backed.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
@@ -467,8 +487,8 @@ named host on each supported OS.
 ## Current gaps
 
 - Production `IPlugView` exposure now provides the native shell, seven
-  host-backed rotary controls, the canonical ENV1 ADSR section and the factory
-  browser described above,
+  host-backed rotary controls, the canonical ENV1 ADSR section, cohesive
+  filter-response sections and the factory browser described above,
   including VST3 content-scale negotiation against the shared logical
   embedding contract. REAPER Linux scripted XTEST pointer input, host-value
   visual invalidation, playback editor reopen and save/reopen render evidence
@@ -484,8 +504,9 @@ named host on each supported OS.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness. The
   seven-control playable surface is wired through it; deeper shared visual
-  sections beyond ENV1 ADSR are not.
-- Structural patch editing UX beyond the ENV1 lane set, visual modulation
-  telemetry, accessibility and DPI-aware visual content belong to the shared
-  editor milestone. ENV1 direct graph-handle manipulation is not yet routed by
-  the plugin even though the scalar lanes and canonical preview are bound.
+  sections beyond ENV1 ADSR and filter response are not.
+- Structural patch editing UX beyond the ENV1/filter lane sets, oscillator
+  sections, visual modulation telemetry, accessibility and DPI-aware visual
+  content belong to the shared editor milestone. ENV1 direct graph-handle
+  manipulation is not yet routed by the plugin even though the scalar lanes and
+  canonical preview are bound.

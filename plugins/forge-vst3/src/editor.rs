@@ -2,10 +2,12 @@ use super::*;
 use crate::{
     controller::same_c_string,
     native_view::{NativeInputEvent, NativeWindow, PaintCommand},
-    scalar::{ENV1_CONTINUOUS_LOCAL_COUNT, ENV1_LOCAL_KEYS, HeadlessScalarAdapter},
+    scalar::{
+        ENV1_CONTINUOUS_LOCAL_COUNT, ENV1_LOCAL_KEYS, FILTER_LOCAL_KEYS, HeadlessScalarAdapter,
+    },
 };
 use rizz_vm::forge::{
-    FactoryModification, ForgeEditState, Preset as ForgePreset,
+    Draft, FactoryModification, ForgeEditState, Preset as ForgePreset,
     browser::{
         FACTORY_BROWSER_SPACING, FactoryBrowserFrame, FactoryBrowserItem, PresetBrowser,
         factory_browser_frame, factory_browser_view,
@@ -18,6 +20,10 @@ use rizz_vm::forge::{
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
     envelope::{env1_adsr_view, envelope_adsr_required_height},
+    filter::{
+        FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView,
+        filter_response_required_height,
+    },
 };
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -32,7 +38,25 @@ const ENV_CONTROL_OFFSET: usize = SCALAR_SURFACE_COUNT;
 const ENV_CONTINUOUS_SURFACE_COUNT: usize = ENV1_CONTINUOUS_LOCAL_COUNT;
 const ENV_RETRIGGER_CONTROL: usize = ENV_CONTROL_OFFSET + ENV_CONTINUOUS_SURFACE_COUNT;
 const ENV_SURFACE_COUNT: usize = ENV_CONTINUOUS_SURFACE_COUNT + 1;
+const FILTER_CONTROL_OFFSET: usize = ENV_CONTROL_OFFSET + ENV_SURFACE_COUNT;
+const FILTER_LOCAL_SURFACE_COUNT: usize = FILTER_LOCAL_KEYS.len();
+const FILTER_RESONANCE_SURFACE_COUNT: usize = 2;
+const FILTER_SECTION_SPACING: f32 = 8.;
+const FILTER_PAGE_MINIMUM_TWO_COLUMN_WIDTH: f32 =
+    FILTER_RESPONSE_MINIMUM_WIDTH * 2. + FILTER_SECTION_SPACING * 3.;
 const ENV_SECTION_SPACING: f32 = 4.;
+
+fn filter_control_index(filter_index: usize, lane: usize) -> usize {
+    FILTER_CONTROL_OFFSET + filter_index * 4 + lane
+}
+
+fn filter_resonance_control_index(filter_index: usize) -> usize {
+    filter_control_index(filter_index, 0)
+}
+
+fn filter_choice_control_index(filter_index: usize, lane: usize) -> usize {
+    filter_control_index(filter_index, 1 + lane)
+}
 
 fn arrow_key_index(key_code: int16) -> Option<usize> {
     if key_code == VirtualKeyCodes_::KEY_UP as int16 {
@@ -109,9 +133,23 @@ fn take_consumed_key(slot: &mut Option<ConsumedKey>, key_code: int16, modifiers:
 }
 
 #[derive(Clone, Copy)]
-struct PointerDrag {
-    start: LogicalPoint,
-    control: usize,
+enum PointerDrag {
+    Scalar { start: LogicalPoint, control: usize },
+    Filter {
+        start: LogicalPoint,
+        filter: usize,
+        width: f32,
+        height: f32,
+    },
+}
+
+impl PointerDrag {
+    fn visual_control(&self) -> usize {
+        match self {
+            Self::Scalar { control, .. } => *control,
+            Self::Filter { filter, .. } => filter - 1,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +187,14 @@ struct EditorViewState {
     hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
     env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
     env_retrigger_bounds: LogicalRect,
+    filter_hit_regions: [Option<RotaryControlLayout>; FILTER_RESONANCE_SURFACE_COUNT],
+    filter_choice_bounds: [LogicalRect; 6],
+    filter_preview_bounds: [LogicalRect; 2],
+    filter_direct_enabled: [bool; 2],
+    filter_page: bool,
+    filter_selection: usize,
+    filter_page_bounds: LogicalRect,
+    filter_selector_bounds: [LogicalRect; 2],
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
     browser: PresetBrowser,
@@ -189,6 +235,12 @@ struct PaintedVisualScene {
     hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
     env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
     env_retrigger_bounds: LogicalRect,
+    filter_hit_regions: [Option<RotaryControlLayout>; FILTER_RESONANCE_SURFACE_COUNT],
+    filter_choice_bounds: [LogicalRect; 6],
+    filter_preview_bounds: [LogicalRect; 2],
+    filter_direct_enabled: [bool; 2],
+    filter_page_bounds: LogicalRect,
+    filter_selector_bounds: [LogicalRect; 2],
     structural_sequence: u64,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
@@ -375,6 +427,56 @@ pub(crate) fn scalar_control_bounds(
     )
 }
 
+#[derive(Clone, Copy, Debug)]
+struct FilterSectionGeometry {
+    number: usize,
+    origin: LogicalPoint,
+    width: f32,
+    height: f32,
+}
+
+fn filter_sections_geometry(
+    logical_width: f32,
+    surface_height: f32,
+    selection: usize,
+) -> Vec<FilterSectionGeometry> {
+    let height = surface_height - FILTER_SECTION_SPACING;
+    if height < filter_response_required_height(true) {
+        return Vec::new();
+    }
+    let y = FACTORY_CHROME_HEIGHT + FILTER_SECTION_SPACING * 0.5;
+    if logical_width >= FILTER_PAGE_MINIMUM_TWO_COLUMN_WIDTH {
+        let width = (logical_width - FILTER_SECTION_SPACING * 3.) * 0.5;
+        if width < FILTER_RESPONSE_MINIMUM_WIDTH {
+            return Vec::new();
+        }
+        return [1, 2]
+            .into_iter()
+            .enumerate()
+            .map(|(index, number)| FilterSectionGeometry {
+                number,
+                origin: LogicalPoint::new(
+                    FILTER_SECTION_SPACING
+                        + index as f32 * (width + FILTER_SECTION_SPACING),
+                    y,
+                ),
+                width,
+                height,
+            })
+            .collect();
+    }
+    let width = logical_width - FILTER_SECTION_SPACING * 2.;
+    if width < FILTER_RESPONSE_MINIMUM_WIDTH {
+        return Vec::new();
+    }
+    vec![FilterSectionGeometry {
+        number: selection.clamp(1, 2),
+        origin: LogicalPoint::new(FILTER_SECTION_SPACING, y),
+        width,
+        height,
+    }]
+}
+
 #[derive(Clone, Copy)]
 struct EnvSectionPaintInput {
     origin: LogicalPoint,
@@ -384,6 +486,16 @@ struct EnvSectionPaintInput {
     focused_control: usize,
     gesture_control: Option<usize>,
     scale: f32,
+}
+
+#[cfg(test)]
+pub(crate) struct FilterTestGeometry {
+    pub(crate) page_button: LogicalPoint,
+    pub(crate) cutoff_centers: Vec<LogicalPoint>,
+    pub(crate) resonance_centers: Vec<LogicalPoint>,
+    pub(crate) preview_bounds: Vec<LogicalRect>,
+    pub(crate) choice_centers: Vec<LogicalPoint>,
+    pub(crate) selector_centers: Vec<LogicalPoint>,
 }
 
 impl EditorView {
@@ -414,6 +526,14 @@ impl EditorView {
                 hit_regions: std::array::from_fn(|_| None),
                 env_hit_regions: std::array::from_fn(|_| None),
                 env_retrigger_bounds: LogicalRect::new(0., 0., 0., 0.),
+                filter_hit_regions: std::array::from_fn(|_| None),
+                filter_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                filter_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                filter_direct_enabled: [false; 2],
+                filter_page: false,
+                filter_selection: 1,
+                filter_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                filter_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 pointer_drag: None,
                 pointer_grabbed: false,
                 browser: PresetBrowser::new(),
@@ -460,6 +580,8 @@ impl EditorView {
             self.begin_scalar(DESCRIPTORS[index].key)
         } else if index < ENV_CONTROL_OFFSET + ENV_SURFACE_COUNT {
             self.begin_scalar(ENV1_LOCAL_KEYS[index - ENV_CONTROL_OFFSET])
+        } else if index < FILTER_CONTROL_OFFSET + FILTER_LOCAL_SURFACE_COUNT {
+            self.begin_scalar(FILTER_LOCAL_KEYS[index - FILTER_CONTROL_OFFSET])
         } else {
             kInvalidArgument
         }
@@ -973,6 +1095,286 @@ impl EditorView {
         Some(())
     }
 
+    fn push_filter_choice_commands(
+        commands: &mut Vec<PaintCommand>,
+        bounds: LogicalRect,
+        caption: &str,
+        value: &str,
+        focused: bool,
+        scale: f32,
+    ) {
+        push_logical_fill_rect(commands, bounds, 0x0027_313a, scale);
+        Self::push_rect_outline(
+            commands,
+            bounds,
+            if focused { 0x0075_c7aa } else { 0x0039_434e },
+            scale,
+        );
+        push_left_text(
+            commands,
+            &clipped_text(
+                &format!("{caption} · {value}"),
+                bounds.width - 12.,
+                8.5,
+            ),
+            LogicalPoint::new(bounds.x + 6., bounds.y + 4.),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_filter_section_commands(
+        commands: &mut Vec<PaintCommand>,
+        draft: &Draft,
+        geometry: FilterSectionGeometry,
+        view: &FilterResponseSectionView,
+        focused: bool,
+        focused_control: usize,
+        gesture_control: Option<usize>,
+        scale: f32,
+        show_selector: bool,
+        host_hit_regions: &mut [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
+        resonance_hit_regions: &mut [Option<RotaryControlLayout>; FILTER_RESONANCE_SURFACE_COUNT],
+        choice_bounds: &mut [LogicalRect; 6],
+        preview_bounds: &mut [LogicalRect; 2],
+        direct_enabled: &mut [bool; 2],
+        selector_bounds: &mut [LogicalRect; 2],
+    ) -> Option<()> {
+        let origin = geometry.origin;
+        let panel = LogicalRect::new(origin.x, origin.y, geometry.width, geometry.height);
+        push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
+        Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+
+        let title_bounds = logical_offset_rect(view.frame.title_bounds, origin);
+        push_left_text(
+            commands,
+            &view.title,
+            LogicalPoint::new(title_bounds.x + 8., title_bounds.y + 3.),
+            10.,
+            0x00f2_f6f4,
+            scale,
+        );
+        if show_selector {
+            let button_width = 38.;
+            let button_height = 16.;
+            let y = title_bounds.y + 1.;
+            let x2 = title_bounds.right() - 8. - button_width;
+            let x1 = x2 - 4. - button_width;
+            for (index, x) in [x1, x2].into_iter().enumerate() {
+                let bounds = LogicalRect::new(x, y, button_width, button_height);
+                selector_bounds[index] = bounds;
+                let active = index + 1 == view.number;
+                push_logical_fill_rect(
+                    commands,
+                    bounds,
+                    if active { 0x0027_4a42 } else { 0x0027_313a },
+                    scale,
+                );
+                Self::push_rect_outline(
+                    commands,
+                    bounds,
+                    if active { 0x0075_c7aa } else { 0x0039_434e },
+                    scale,
+                );
+                Self::push_centered_text(
+                    commands,
+                    if index == 0 { "F1" } else { "F2" },
+                    bounds.center(),
+                    7.5,
+                    0x00e5_f0ea,
+                    scale,
+                );
+            }
+        }
+
+        let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.status_text, geometry.width - 16., 8.5),
+            LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
+            8.5,
+            0x0072_7f89,
+            scale,
+        );
+
+        let filter_index = view.number - 1;
+        let choices = [
+            (
+                view.mode.bounds,
+                view.mode.caption.as_str(),
+                view.mode.value.as_str(),
+                0usize,
+            ),
+            (
+                view.cascade.bounds,
+                view.cascade.caption.as_str(),
+                view.cascade.value_text.as_str(),
+                1usize,
+            ),
+            (
+                view.negative.bounds,
+                view.negative.caption.as_str(),
+                view.negative.value_text.as_str(),
+                2usize,
+            ),
+        ];
+        for (bounds, caption, value, lane) in choices {
+            let bounds = logical_offset_rect(bounds, origin);
+            let control = filter_choice_control_index(filter_index, lane);
+            choice_bounds[filter_index * 3 + lane] = bounds;
+            Self::push_filter_choice_commands(
+                commands,
+                bounds,
+                caption,
+                value,
+                focused && focused_control == control,
+                scale,
+            );
+        }
+
+        let preview = logical_offset_rect(view.preview.bounds, origin);
+        preview_bounds[filter_index] = preview;
+        direct_enabled[filter_index] = view.preview.direct_manipulation_enabled;
+        push_logical_fill_rect(commands, preview, 0x000c_1115, scale);
+        let zero_y = preview.y + preview.height * 0.5;
+        let (zx1, zy1) = Self::scale_point(LogicalPoint::new(preview.x, zero_y), scale);
+        let (zx2, zy2) = Self::scale_point(LogicalPoint::new(preview.right(), zero_y), scale);
+        commands.push(PaintCommand::Line {
+            x1: zx1,
+            y1: zy1,
+            x2: zx2,
+            y2: zy2,
+            width: 1,
+            color: 0x0027_313a,
+        });
+        let sample_count = view.preview.samples.len();
+        if sample_count > 1 {
+            let plot_width = (preview.width - 8.).max(1.);
+            let plot_height = (preview.height - 8.).max(1.);
+            let point_at = |index: usize| {
+                let sample = view.preview.samples[index].clamp(-1., 1.);
+                LogicalPoint::new(
+                    preview.x + 4. + plot_width * index as f32 / (sample_count - 1) as f32,
+                    preview.y + 4. + (0.5 - sample * 0.5) * plot_height,
+                )
+            };
+            for index in 0..sample_count - 1 {
+                let (x1, y1) = Self::scale_point(point_at(index), scale);
+                let (x2, y2) = Self::scale_point(point_at(index + 1), scale);
+                commands.push(PaintCommand::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    width: 1,
+                    color: 0x0075_c7aa,
+                });
+            }
+        }
+        if let Some(peak_x) = view.preview.peak_x {
+            let peak_sample = view
+                .preview
+                .samples
+                .get(
+                    (peak_x * sample_count.saturating_sub(1) as f32).round() as usize,
+                )
+                .copied()
+                .unwrap_or_default()
+                .clamp(-1., 1.);
+            let center = LogicalPoint::new(
+                preview.x + preview.width * peak_x,
+                preview.y + preview.height * 0.5 - peak_sample * preview.height * 0.46,
+            );
+            Self::push_circle(
+                commands,
+                rizz_vm::forge::control::CircleGeometry { center, radius: 3. },
+                if view.preview.positive_peak_clamped {
+                    0x00b7_95ff
+                } else {
+                    0x0072_7f89
+                },
+                scale,
+            );
+        }
+        if view.preview.direct_manipulation_enabled {
+            let center = LogicalPoint::new(
+                preview.x + preview.width * view.preview.cutoff_x,
+                preview.bottom() - 5. - view.preview.resonance.clamp(0., 1.) * (preview.height - 10.),
+            );
+            Self::push_circle(
+                commands,
+                rizz_vm::forge::control::CircleGeometry { center, radius: 4.5 },
+                0x00e5_f0ea,
+                scale,
+            );
+        }
+
+        let axis_bounds = logical_offset_rect(view.frame.axis_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.axis_text, geometry.width - 16., 7.5),
+            LogicalPoint::new(axis_bounds.x + 8., axis_bounds.y + 4.),
+            7.5,
+            0x0072_7f89,
+            scale,
+        );
+        let feedback_bounds = logical_offset_rect(view.frame.feedback_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.gain_text, geometry.width - 16., 7.5),
+            LogicalPoint::new(feedback_bounds.x + 8., feedback_bounds.y + 4.),
+            7.5,
+            if view.preview.positive_peak_clamped {
+                0x00b7_95ff
+            } else {
+                0x0072_7f89
+            },
+            scale,
+        );
+
+        for scalar_index in 0..2 {
+            let scalar = if scalar_index == 0 {
+                &view.cutoff
+            } else {
+                &view.resonance
+            };
+            let snapshot = ScalarSnapshot::bind(draft, &scalar.key)?;
+            let bounds = logical_offset_rect(scalar.bounds, origin);
+            let control = if scalar_index == 0 {
+                filter_index
+            } else {
+                filter_resonance_control_index(filter_index)
+            };
+            let gesture = if gesture_control == Some(control) {
+                ScalarGestureVisualState::Active
+            } else {
+                ScalarGestureVisualState::Idle
+            };
+            let rotary = rotary_control_view(
+                bounds,
+                &snapshot,
+                focused && focused_control == control,
+                gesture,
+            )
+            .ok()?;
+            Self::push_rotary_control_commands(
+                commands,
+                &rotary.paint,
+                &rotary.text,
+                gesture,
+                scale,
+            );
+            if scalar_index == 0 {
+                host_hit_regions[filter_index] = Some(rotary.layout);
+            } else {
+                resonance_hit_regions[filter_index] = Some(rotary.layout);
+            }
+        }
+        Some(())
+    }
+
     fn visual_scene(
         &self,
         width: u32,
@@ -982,17 +1384,47 @@ impl EditorView {
         focused_control: usize,
         gesture_control: Option<usize>,
     ) -> Option<PaintedVisualScene> {
-        let (snapshots, session, structural_sequence) = {
+        let logical_width = width as f32 / scale;
+        let logical_height = height as f32 / scale;
+        let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
+        let (filter_page, filter_selection) = {
+            let state = self.state.lock().unwrap();
+            (state.filter_page, state.filter_selection)
+        };
+        let filter_geometries = if filter_page {
+            filter_sections_geometry(logical_width, surface_height, filter_selection)
+        } else {
+            Vec::new()
+        };
+        let (snapshots, session, structural_sequence, filter_views) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
                 .map(|index| scalar.scalar_snapshot(index))
                 .collect::<Option<Vec<_>>>();
             let session = scalar.mirrored_session_draft();
             let structural_sequence = scalar.structural_sequence();
-            (snapshots, session, structural_sequence)
+            let filter_views: Option<Vec<(FilterSectionGeometry, FilterResponseSectionView)>> =
+                (|| {
+                    let (draft, _) = session.as_ref()?;
+                    let mut views = Vec::new();
+                    for geometry in &filter_geometries {
+                        let view = scalar
+                            .cached_filter_response_view(
+                                draft,
+                                geometry.number,
+                                geometry.width,
+                                geometry.height,
+                            )
+                            .ok()?;
+                        views.push((*geometry, view));
+                    }
+                    Some(views)
+                })();
+            (snapshots, session, structural_sequence, filter_views)
         };
         let snapshots = snapshots?;
         let (session_draft, local_changes) = session?;
+        let filter_views = filter_views?;
         let (browser, browser_open, browser_scroll, browser_search_focused) = {
             let state = self.state.lock().unwrap();
             (
@@ -1002,12 +1434,18 @@ impl EditorView {
                 state.browser_search_focused,
             )
         };
-        let logical_width = width as f32 / scale;
-        let logical_height = height as f32 / scale;
-        let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
-        let (playable, x_offset, surface_y_offset) =
-            scalar_flow_geometry(SCALAR_SURFACE_COUNT, logical_width, surface_height)?;
-        let y_offset = surface_y_offset + FACTORY_CHROME_HEIGHT;
+        let playable_geometry = if filter_page {
+            None
+        } else {
+            scalar_flow_geometry(SCALAR_SURFACE_COUNT, logical_width, surface_height)
+        };
+        if !filter_page && playable_geometry.is_none() {
+            return None;
+        }
+        let y_offset = playable_geometry
+            .as_ref()
+            .map(|(_, _, surface_y_offset)| surface_y_offset + FACTORY_CHROME_HEIGHT)
+            .unwrap_or(FACTORY_CHROME_HEIGHT);
         let mut commands = vec![PaintCommand::FillRect {
             x: 0,
             y: 0,
@@ -1020,6 +1458,15 @@ impl EditorView {
         let mut env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
         let mut env_retrigger_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut filter_hit_regions: [Option<RotaryControlLayout>; FILTER_RESONANCE_SURFACE_COUNT] =
+            std::array::from_fn(|_| None);
+        let mut filter_choice_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut filter_preview_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut filter_direct_enabled = [false; 2];
+        let mut filter_selector_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
 
@@ -1057,15 +1504,43 @@ impl EditorView {
         } else {
             ForgeEditState::SavedPatch
         };
-        push_left_text(
+        if logical_width >= 520. {
+            push_left_text(
+                &mut commands,
+                edit_state.visual_caption(),
+                LogicalPoint::new(240., 8.),
+                9.,
+                0x0072_7f89,
+                scale,
+            );
+        }
+        let browser_button_bounds = LogicalRect::new((logical_width - 78.).max(8.), 4., 70., 22.);
+        let filter_page_bounds = LogicalRect::new(
+            (browser_button_bounds.x - 76.).max(8.),
+            4.,
+            68.,
+            22.,
+        );
+        push_logical_fill_rect(
             &mut commands,
-            edit_state.visual_caption(),
-            LogicalPoint::new(240., 8.),
-            9.,
-            0x0072_7f89,
+            filter_page_bounds,
+            if filter_page { 0x0027_4a42 } else { 0x0027_313a },
             scale,
         );
-        let browser_button_bounds = LogicalRect::new((logical_width - 78.).max(8.), 4., 70., 22.);
+        Self::push_rect_outline(
+            &mut commands,
+            filter_page_bounds,
+            if filter_page { 0x0075_c7aa } else { 0x0039_434e },
+            scale,
+        );
+        Self::push_centered_text(
+            &mut commands,
+            if filter_page { "Play" } else { "Filters" },
+            filter_page_bounds.center(),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
         push_logical_fill_rect(&mut commands, browser_button_bounds, 0x0027_313a, scale);
         Self::push_rect_outline(&mut commands, browser_button_bounds, 0x0039_434e, scale);
         Self::push_centered_text(
@@ -1234,76 +1709,99 @@ impl EditorView {
             );
         }
 
-        for (index, ((snapshot, revision), key)) in snapshots
-            .iter()
-            .zip(ROTARY_HOST_BACKED_KEYS.iter().copied())
-            .enumerate()
-        {
-            if DESCRIPTORS[index].key != key {
-                return None;
+        if let Some((playable, x_offset, _)) = playable_geometry.as_ref() {
+            for (index, ((snapshot, revision), key)) in snapshots
+                .iter()
+                .zip(ROTARY_HOST_BACKED_KEYS.iter().copied())
+                .enumerate()
+            {
+                if DESCRIPTORS[index].key != key {
+                    return None;
+                }
+                let local_bounds = playable.controls[index].bounds;
+                let bounds = LogicalRect::new(
+                    x_offset + local_bounds.x,
+                    y_offset + local_bounds.y,
+                    local_bounds.width,
+                    local_bounds.height,
+                );
+                let gesture = if gesture_control == Some(index) {
+                    ScalarGestureVisualState::Active
+                } else {
+                    ScalarGestureVisualState::Idle
+                };
+                let view = rotary_control_view(
+                    bounds,
+                    snapshot,
+                    focused && focused_control == index,
+                    gesture,
+                )
+                .ok()?;
+                Self::push_rotary_control_commands(
+                    &mut commands,
+                    &view.paint,
+                    &view.text,
+                    gesture,
+                    scale,
+                );
+                let section = &playable.controls[index];
+                Self::push_centered_text(
+                    &mut commands,
+                    section.section_caption,
+                    LogicalPoint::new(
+                        x_offset + section.section_position.x,
+                        y_offset + section.section_position.y,
+                    ),
+                    7.5,
+                    0x0072_7f89,
+                    scale,
+                );
+                hit_regions[index] = Some(view.layout);
+                revisions[index] = *revision;
+                values[index] = snapshot.control().normalized();
             }
-            let local_bounds = playable.controls[index].bounds;
-            let bounds = LogicalRect::new(
-                x_offset + local_bounds.x,
-                y_offset + local_bounds.y,
-                local_bounds.width,
-                local_bounds.height,
-            );
-            let gesture = if gesture_control == Some(index) {
-                ScalarGestureVisualState::Active
-            } else {
-                ScalarGestureVisualState::Idle
-            };
-            let view = rotary_control_view(
-                bounds,
-                snapshot,
-                focused && focused_control == index,
-                gesture,
-            )
-            .ok()?;
-            Self::push_rotary_control_commands(
-                &mut commands,
-                &view.paint,
-                &view.text,
-                gesture,
-                scale,
-            );
-            let section = &playable.controls[index];
-            Self::push_centered_text(
-                &mut commands,
-                section.section_caption,
-                LogicalPoint::new(
-                    x_offset + section.section_position.x,
-                    y_offset + section.section_position.y,
-                ),
-                7.5,
-                0x0072_7f89,
-                scale,
-            );
-            hit_regions[index] = Some(view.layout);
-            revisions[index] = *revision;
-            values[index] = snapshot.control().normalized();
-        }
-        if let Some((surface_origin, env_width, env_height)) =
-            env1_section_geometry(logical_width, surface_height, &playable)
-        {
-            let env_origin =
-                LogicalPoint::new(surface_origin.x, surface_origin.y + FACTORY_CHROME_HEIGHT);
-            let _ = Self::push_env1_section_commands(
-                &mut commands,
-                &session_draft,
-                EnvSectionPaintInput {
-                    origin: env_origin,
-                    width: env_width,
-                    height: env_height,
+            if let Some((surface_origin, env_width, env_height)) =
+                env1_section_geometry(logical_width, surface_height, playable)
+            {
+                let env_origin =
+                    LogicalPoint::new(surface_origin.x, surface_origin.y + FACTORY_CHROME_HEIGHT);
+                let _ = Self::push_env1_section_commands(
+                    &mut commands,
+                    &session_draft,
+                    EnvSectionPaintInput {
+                        origin: env_origin,
+                        width: env_width,
+                        height: env_height,
+                        focused,
+                        focused_control,
+                        gesture_control,
+                        scale,
+                    },
+                    &mut env_hit_regions,
+                    &mut env_retrigger_bounds,
+                );
+            }
+        } else {
+            let show_selector = filter_views.len() == 1;
+            for (geometry, view) in &filter_views {
+                let _ = Self::push_filter_section_commands(
+                    &mut commands,
+                    &session_draft,
+                    *geometry,
+                    view,
                     focused,
                     focused_control,
                     gesture_control,
                     scale,
-                },
-                &mut env_hit_regions,
-                &mut env_retrigger_bounds,
-            );
+                    show_selector,
+                    &mut hit_regions,
+                    &mut filter_hit_regions,
+                    &mut filter_choice_bounds,
+                    &mut filter_preview_bounds,
+                    &mut filter_direct_enabled,
+                    &mut filter_selector_bounds,
+                );
+            }
         }
         commands.extend(browser_commands);
         Some(PaintedVisualScene {
@@ -1311,6 +1809,12 @@ impl EditorView {
             hit_regions,
             env_hit_regions,
             env_retrigger_bounds,
+            filter_hit_regions,
+            filter_choice_bounds,
+            filter_preview_bounds,
+            filter_direct_enabled,
+            filter_page_bounds,
+            filter_selector_bounds,
             structural_sequence,
             browser_button_bounds,
             browser_search_bounds,
@@ -1339,7 +1843,7 @@ impl EditorView {
                 state.scale_factor,
                 state.focused,
                 state.focused_control,
-                state.pointer_drag.map(|drag| drag.control),
+                state.pointer_drag.as_ref().map(PointerDrag::visual_control),
             )
         };
         if width == 0 || height == 0 || !scale.is_finite() || scale <= 0. {
@@ -1366,6 +1870,12 @@ impl EditorView {
         state.hit_regions = scene.hit_regions;
         state.env_hit_regions = scene.env_hit_regions;
         state.env_retrigger_bounds = scene.env_retrigger_bounds;
+        state.filter_hit_regions = scene.filter_hit_regions;
+        state.filter_choice_bounds = scene.filter_choice_bounds;
+        state.filter_preview_bounds = scene.filter_preview_bounds;
+        state.filter_direct_enabled = scene.filter_direct_enabled;
+        state.filter_page_bounds = scene.filter_page_bounds;
+        state.filter_selector_bounds = scene.filter_selector_bounds;
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
         state.browser_list_bounds = scene.browser_list_bounds;
@@ -1748,6 +2258,42 @@ impl EditorView {
         changed
     }
 
+    fn filter_page_pointer_press(&self, point: LogicalPoint) -> bool {
+        enum FilterPagePress {
+            None,
+            Toggle,
+            Select,
+        }
+        let action = {
+            let mut state = self.state.lock().unwrap();
+            if state.filter_page_bounds.contains(point) {
+                state.filter_page = !state.filter_page;
+                state.focused_control = if state.filter_page { 0 } else { Self::osc1_index() };
+                FilterPagePress::Toggle
+            } else if state.filter_page {
+                match state
+                    .filter_selector_bounds
+                    .iter()
+                    .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                {
+                    Some(index) => {
+                        state.filter_selection = index + 1;
+                        state.focused_control = index;
+                        FilterPagePress::Select
+                    }
+                    None => FilterPagePress::None,
+                }
+            } else {
+                FilterPagePress::None
+            }
+        };
+        if matches!(action, FilterPagePress::None) {
+            return false;
+        }
+        self.refresh_visual();
+        true
+    }
+
     fn browser_pointer_press(&self, point: LogicalPoint) -> bool {
         let action = {
             let mut state = self.state.lock().unwrap();
@@ -1845,6 +2391,9 @@ impl EditorView {
                     return;
                 }
                 let point = self.logical_point(x, y);
+                if self.filter_page_pointer_press(point) {
+                    return;
+                }
                 if self.browser_pointer_press(point) {
                     return;
                 }
@@ -1864,6 +2413,65 @@ impl EditorView {
                         let committed = self.commit_scalar();
                         if stepped == kResultOk && committed == kResultOk {
                             self.refresh_visual();
+                        }
+                    }
+                    return;
+                }
+                let filter_choice = {
+                    let mut state = self.state.lock().unwrap();
+                    state
+                        .filter_choice_bounds
+                        .iter()
+                        .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                        .inspect(|choice_index| {
+                            state.focused_control =
+                                filter_choice_control_index(choice_index / 3, choice_index % 3);
+                        })
+                        .map(|choice_index| {
+                            filter_choice_control_index(choice_index / 3, choice_index % 3)
+                        })
+                };
+                if let Some(control) = filter_choice {
+                    let direction = if modifiers & SHIFT_MASK != 0 { -1. } else { 1. };
+                    if self.begin_scalar_index(control) == kResultOk {
+                        let stepped = self.scalar.lock().unwrap().step_with_fine(direction, false);
+                        let committed = self.commit_scalar();
+                        if stepped == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    }
+                    return;
+                }
+                let filter_preview = {
+                    let state = self.state.lock().unwrap();
+                    state
+                        .filter_preview_bounds
+                        .iter()
+                        .enumerate()
+                        .find(|(index, bounds)| {
+                            state.filter_direct_enabled[*index]
+                                && bounds.width > 0.
+                                && bounds.contains(point)
+                        })
+                        .map(|(index, bounds)| (index + 1, *bounds))
+                };
+                if let Some((filter, bounds)) = filter_preview {
+                    if self.scalar.lock().unwrap().begin_filter_drag(filter) == kResultOk {
+                        let native = self.state.lock().unwrap().native.clone();
+                        if native.as_ref().is_some_and(|native| native.grab_pointer()) {
+                            let mut state = self.state.lock().unwrap();
+                            state.focused_control = filter - 1;
+                            state.pointer_drag = Some(PointerDrag::Filter {
+                                start: point,
+                                filter,
+                                width: bounds.width.max(1.),
+                                height: bounds.height.max(1.),
+                            });
+                            state.pointer_grabbed = true;
+                            drop(state);
+                            self.refresh_visual();
+                        } else {
+                            let _ = self.scalar.lock().unwrap().cancel_filter_drag();
                         }
                     }
                     return;
@@ -1889,6 +2497,17 @@ impl EditorView {
                                 })
                                 .map(|index| ENV_CONTROL_OFFSET + index)
                         })
+                        .or_else(|| {
+                            state
+                                .filter_hit_regions
+                                .iter()
+                                .position(|layout| {
+                                    layout
+                                        .as_ref()
+                                        .is_some_and(|layout| rotary_control_hit(layout, point))
+                                })
+                                .map(filter_resonance_control_index)
+                        })
                 };
                 if let Some(control) = hit_control
                     && self.begin_scalar_index(control) == kResultOk
@@ -1897,7 +2516,7 @@ impl EditorView {
                     if native.as_ref().is_some_and(|native| native.grab_pointer()) {
                         let mut state = self.state.lock().unwrap();
                         state.focused_control = control;
-                        state.pointer_drag = Some(PointerDrag {
+                        state.pointer_drag = Some(PointerDrag::Scalar {
                             start: point,
                             control,
                         });
@@ -1911,24 +2530,37 @@ impl EditorView {
             }
             NativeInputEvent::Motion { x, y, state } => {
                 let point = self.logical_point(x, y);
-                let motion = {
+                let drag = {
                     let view_state = self.state.lock().unwrap();
-                    let Some(drag) = view_state.pointer_drag.as_ref() else {
+                    let Some(drag) = view_state.pointer_drag else {
                         return;
                     };
-                    (
-                        point.x - drag.start.x,
-                        point.y - drag.start.y,
-                        rotary_input_modifiers(
+                    drag
+                };
+                let result = match drag {
+                    PointerDrag::Scalar { start, .. } => {
+                        let modifiers = rotary_input_modifiers(
                             state & SHIFT_MASK != 0,
                             state & CONTROL_MASK != 0,
                             state & ALT_MASK != 0,
                             state & COMMAND_MASK != 0,
-                        ),
-                    )
+                        );
+                        self.scalar.lock().unwrap().drag_rotary(
+                            point.x - start.x,
+                            point.y - start.y,
+                            modifiers,
+                        )
+                    }
+                    PointerDrag::Filter {
+                        start,
+                        width,
+                        height,
+                        ..
+                    } => self.scalar.lock().unwrap().drag_filter(
+                        f64::from((point.x - start.x) / width),
+                        f64::from((start.y - point.y) / height),
+                    ),
                 };
-                let (dx, dy, modifiers) = motion;
-                let result = self.scalar.lock().unwrap().drag_rotary(dx, dy, modifiers);
                 if result == kResultOk {
                     self.refresh_visual();
                 }
@@ -1941,18 +2573,39 @@ impl EditorView {
                 let _ = self.native_browser_key_input(keysym, text, state);
             }
             NativeInputEvent::ButtonRelease {
+                x,
+                y,
                 button: LEFT_BUTTON,
                 ..
             } if self.state.lock().unwrap().pointer_drag.is_some() => {
-                self.state.lock().unwrap().pointer_drag.take();
+                let point = self.logical_point(x, y);
+                let drag = self.state.lock().unwrap().pointer_drag.take();
                 self.release_pointer_capture();
-                let _ = self.commit_scalar();
+                if let Some(PointerDrag::Filter {
+                    start,
+                    width,
+                    height,
+                    ..
+                }) = drag
+                {
+                    let _ = self.scalar.lock().unwrap().drag_filter(
+                        f64::from((point.x - start.x) / width),
+                        f64::from((start.y - point.y) / height),
+                    );
+                    let _ = self.scalar.lock().unwrap().commit_filter_drag();
+                } else {
+                    let _ = self.commit_scalar();
+                }
                 self.refresh_visual();
             }
             NativeInputEvent::CaptureLost if self.state.lock().unwrap().pointer_drag.is_some() => {
-                self.state.lock().unwrap().pointer_drag.take();
+                let drag = self.state.lock().unwrap().pointer_drag.take();
                 self.release_pointer_capture();
-                let _ = self.finish_gesture(true, false);
+                if matches!(drag, Some(PointerDrag::Filter { .. })) {
+                    let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+                } else {
+                    let _ = self.finish_gesture(true, false);
+                }
                 self.refresh_visual();
             }
             #[cfg(windows)]
@@ -2007,6 +2660,38 @@ impl EditorView {
                 .first()
                 .map(|row| (row.match_index, row.bounds.center())),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_filter_geometry(&self) -> FilterTestGeometry {
+        let state = self.state.lock().unwrap();
+        FilterTestGeometry {
+            page_button: state.filter_page_bounds.center(),
+            cutoff_centers: state
+                .hit_regions
+                .iter()
+                .take(2)
+                .filter_map(|layout| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            resonance_centers: state
+                .filter_hit_regions
+                .iter()
+                .filter_map(|layout| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            preview_bounds: state.filter_preview_bounds.to_vec(),
+            choice_centers: state
+                .filter_choice_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            selector_centers: state
+                .filter_selector_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+        }
     }
 
     #[cfg(test)]
@@ -2253,11 +2938,15 @@ impl IPlugViewTrait for EditorView {
         if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
             let cancelling_drag = {
                 let mut state = self.state.lock().unwrap();
-                state.pointer_drag.take().is_some()
+                state.pointer_drag.take()
             };
-            if cancelling_drag {
+            if let Some(drag) = cancelling_drag {
                 self.release_pointer_capture();
-                let _ = self.finish_gesture(true, false);
+                if matches!(drag, PointerDrag::Filter { .. }) {
+                    let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+                } else {
+                    let _ = self.finish_gesture(true, false);
+                }
                 self.state.lock().unwrap().escape_key_consumed = true;
                 self.refresh_visual();
                 return kResultOk;
@@ -2382,14 +3071,18 @@ impl IPlugViewTrait for EditorView {
                 state.browser_key_consumed = None;
                 state.reset_key_consumed = None;
                 state.escape_key_consumed = false;
-                state.pointer_drag.take().is_some()
+                state.pointer_drag.take()
             } else {
-                false
+                None
             }
         };
-        if end_drag {
+        if let Some(drag) = end_drag {
             self.release_pointer_capture();
-            let _ = self.finish_gesture(true, false);
+            if matches!(drag, PointerDrag::Filter { .. }) {
+                let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+            } else {
+                let _ = self.finish_gesture(true, false);
+            }
         }
         self.refresh_visual();
         kResultOk

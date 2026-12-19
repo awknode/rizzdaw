@@ -7,10 +7,12 @@ use super::*;
 use rizz_core::{DeviceId, TrackId};
 use rizz_vm::forge::{
     Draft, FactoryModification, ForgeEditState, Preset as ForgePreset, Target,
+    analysis::Response,
     control::{
         Gesture, RotaryControlDrag, RotaryInputModifiers, ScalarControl, ScalarGestureEnd,
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
     },
+    filter::{FilterDrag, FilterResponseSectionView, filter_response_view},
 };
 
 pub(crate) const ENV1_LOCAL_KEYS: [&str; 8] = [
@@ -24,7 +26,21 @@ pub(crate) const ENV1_LOCAL_KEYS: [&str; 8] = [
     "env1.retrigger",
 ];
 pub(crate) const ENV1_CONTINUOUS_LOCAL_COUNT: usize = 7;
+pub(crate) const FILTER_LOCAL_KEYS: [&str; 8] = [
+    "filter1.resonance",
+    "filter1.mode",
+    "filter1.cascade",
+    "filter1.negative",
+    "filter2.resonance",
+    "filter2.mode",
+    "filter2.cascade",
+    "filter2.negative",
+];
 const LOCAL_SCALAR_INDEX: usize = usize::MAX;
+
+fn local_scalar_key(key: &str) -> bool {
+    ENV1_LOCAL_KEYS.contains(&key) || FILTER_LOCAL_KEYS.contains(&key)
+}
 
 struct SharedScalarGesture {
     index: usize,
@@ -34,6 +50,17 @@ struct SharedScalarGesture {
     transaction: ScalarTransaction,
     drag: Option<RotaryControlDrag>,
 }
+
+struct SharedFilterGesture {
+    filter: usize,
+    host_index: usize,
+    structural_revision: u64,
+    host_revision: u64,
+    draft: Draft,
+    drag: FilterDrag,
+}
+
+type FilterSectionCacheEntry = (Response, u32, u32, FilterResponseSectionView);
 
 /// Headless scalar session binding for one host editor instance.
 ///
@@ -45,6 +72,8 @@ struct SharedScalarGesture {
 pub(crate) struct HeadlessScalarAdapter {
     channel: HostGestureChannel,
     gesture: Option<SharedScalarGesture>,
+    filter_gesture: Option<SharedFilterGesture>,
+    filter_section_cache: [Option<FilterSectionCacheEntry>; 2],
     session_baseline: Option<(u64, serde_json::Value)>,
 }
 
@@ -54,6 +83,8 @@ impl HeadlessScalarAdapter {
         Self {
             channel,
             gesture: None,
+            filter_gesture: None,
+            filter_section_cache: std::array::from_fn(|_| None),
             session_baseline: None,
         }
     }
@@ -141,6 +172,8 @@ impl HeadlessScalarAdapter {
     pub(crate) fn mirrored_session_draft(&mut self) -> Option<(Draft, bool)> {
         let draft = if let Some(gesture) = self.gesture.as_ref() {
             Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
+        } else if let Some(gesture) = self.filter_gesture.as_ref() {
+            Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
         } else {
             self.mirrored_draft_with_probe(0, &mut |_| {})?.1
         };
@@ -197,6 +230,152 @@ impl HeadlessScalarAdapter {
         true
     }
 
+    pub(crate) fn cached_filter_response_view(
+        &mut self,
+        draft: &Draft,
+        n: usize,
+        width: f32,
+        height: f32,
+    ) -> Result<FilterResponseSectionView, String> {
+        if !(1..=2).contains(&n)
+            || !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.
+            || height <= 0.
+        {
+            return Err("Invalid Forge filter response view request".into());
+        }
+        let index = n - 1;
+        let response = Response::read(draft, n);
+        let width_bits = width.to_bits();
+        let height_bits = height.to_bits();
+        if let Some((cached_response, cached_width, cached_height, view)) =
+            self.filter_section_cache[index].as_ref()
+            && cached_response == &response
+            && *cached_width == width_bits
+            && *cached_height == height_bits
+        {
+            return Ok(view.clone());
+        }
+        let view = filter_response_view(draft, n, width, height)?;
+        self.filter_section_cache[index] = Some((response, width_bits, height_bits, view.clone()));
+        Ok(view)
+    }
+
+    pub(crate) fn begin_filter_drag(&mut self, filter: usize) -> tresult {
+        if !(1..=2).contains(&filter)
+            || self.gesture.is_some()
+            || self.filter_gesture.is_some()
+        {
+            return kResultFalse;
+        }
+        let host_index = filter - 1;
+        let mut mirrored = None;
+        for _ in 0..4 {
+            let structural_revision = self.channel.structural_sequence();
+            let Some((host_revision, draft)) =
+                self.mirrored_draft_with_probe(host_index, &mut |_| {})
+            else {
+                return kResultFalse;
+            };
+            if structural_revision == self.channel.structural_sequence() {
+                mirrored = Some((structural_revision, host_revision, draft));
+                break;
+            }
+        }
+        let Some((structural_revision, host_revision, draft)) = mirrored else {
+            return kResultFalse;
+        };
+        let Some(drag) = FilterDrag::begin(&draft, filter) else {
+            return kResultFalse;
+        };
+        if self.session_baseline.is_none() {
+            self.session_baseline = Some((structural_revision, draft.patch().clone()));
+        }
+        self.filter_gesture = Some(SharedFilterGesture {
+            filter,
+            host_index,
+            structural_revision,
+            host_revision,
+            draft,
+            drag,
+        });
+        kResultOk
+    }
+
+    fn filter_fresh(gesture: &SharedFilterGesture, channel: &HostGestureChannel) -> bool {
+        channel.structural_sequence() == gesture.structural_revision
+            && channel.revision(gesture.host_index) == gesture.host_revision
+            && !channel.host_write_in_progress(gesture.host_index)
+    }
+
+    pub(crate) fn drag_filter(&mut self, cutoff_delta: f64, resonance_delta: f64) -> tresult {
+        if !cutoff_delta.is_finite() || !resonance_delta.is_finite() {
+            return kResultFalse;
+        }
+        let Some(gesture) = self.filter_gesture.as_mut() else {
+            return kResultFalse;
+        };
+        if !Self::filter_fresh(gesture, &self.channel) {
+            return kResultFalse;
+        }
+        match gesture
+            .drag
+            .change(&mut gesture.draft, cutoff_delta, resonance_delta)
+        {
+            Ok(_) => kResultOk,
+            Err(_) => kResultFalse,
+        }
+    }
+
+    fn finish_filter(&mut self, cancel: bool, close: bool) -> tresult {
+        let Some(mut gesture) = self.filter_gesture.take() else {
+            return kResultFalse;
+        };
+        if close {
+            // No host automation gesture is opened for direct filter graph
+            // manipulation; closing only abandons the unpublished local draft.
+            return kResultOk;
+        }
+        let fresh = Self::filter_fresh(&gesture, &self.channel);
+        if !fresh {
+            return kResultFalse;
+        }
+        let end = if cancel {
+            gesture.drag.cancel(&mut gesture.draft)
+        } else {
+            gesture.drag.commit(&mut gesture.draft)
+        };
+        match end {
+            Ok(ScalarGestureEnd::Commit { changed: true }) => {
+                let cutoff_key = format!("filter{}.cutoff", gesture.filter);
+                let Some(cutoff) = ScalarControl::bind(&gesture.draft, &cutoff_key) else {
+                    return kResultFalse;
+                };
+                if self.channel.replace_local_patch_with_host_scalar(
+                    gesture.draft.patch(),
+                    gesture.host_index,
+                    cutoff.normalized(),
+                ) {
+                    let _ = self.channel.notify_param_values_changed();
+                    kResultOk
+                } else {
+                    kResultFalse
+                }
+            }
+            Ok(ScalarGestureEnd::Commit { .. }) | Ok(ScalarGestureEnd::Cancel { .. }) => kResultOk,
+            Err(_) => kResultFalse,
+        }
+    }
+
+    pub(crate) fn commit_filter_drag(&mut self) -> tresult {
+        self.finish_filter(false, false)
+    }
+
+    pub(crate) fn cancel_filter_drag(&mut self) -> tresult {
+        self.finish_filter(true, false)
+    }
+
     fn begin_transaction_with_probe(
         &self,
         key: &str,
@@ -239,11 +418,11 @@ impl HeadlessScalarAdapter {
         let host_index = DESCRIPTORS[..7]
             .iter()
             .position(|descriptor| descriptor.key == key);
-        let local = host_index.is_none() && ENV1_LOCAL_KEYS.contains(&key);
+        let local = host_index.is_none() && local_scalar_key(key);
         if host_index.is_none() && !local {
             return kInvalidArgument;
         }
-        if self.gesture.is_some() {
+        if self.gesture.is_some() || self.filter_gesture.is_some() {
             return kResultFalse;
         }
         let mirror_index = host_index.unwrap_or(0);
@@ -604,6 +783,12 @@ impl HeadlessScalarAdapter {
     }
 
     pub(crate) fn close_without_writeback(&mut self) -> tresult {
-        self.finish(false, true)
+        let result = if self.gesture.is_some() {
+            self.finish(false, true)
+        } else {
+            kResultOk
+        };
+        self.filter_gesture.take();
+        result
     }
 }

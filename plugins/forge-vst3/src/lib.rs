@@ -225,6 +225,19 @@ impl HostGestureChannel {
             .replace_local_patch_preserving_params(patch.to_string())
     }
 
+    fn replace_local_patch_with_host_scalar(
+        &self,
+        patch: &serde_json::Value,
+        index: usize,
+        value: f64,
+    ) -> bool {
+        self.structural.replace_local_patch_with_host_scalar(
+            patch.to_string(),
+            index,
+            value,
+        )
+    }
+
     fn select_factory_preset(&self, name: &str) -> bool {
         self.structural.select_factory_preset(name)
     }
@@ -466,6 +479,67 @@ impl StructuralContext {
         let values: [f64; PARAM_COUNT] = std::array::from_fn(|index| {
             f64::from_bits(control.current_params.values[index].load(Relaxed))
         });
+        let recipe_state = control.recipe_state;
+        let Some(set) = patch_json
+            .get_mut("set")
+            .and_then(|set| set.as_object_mut())
+        else {
+            return false;
+        };
+        for index in 0..7 {
+            set.insert(
+                DESCRIPTORS[index].key.into(),
+                serde_json::json!(values[index]),
+            );
+        }
+        let Ok(patch) = serde_json::to_string(&patch_json) else {
+            return false;
+        };
+        let sequence = self.next_sequence();
+        let normalized_values = std::array::from_fn(|index| normalized(index, values[index]));
+        let was_dirty = control.dirty;
+        self.exchange.reclaim_retired();
+        let Ok(mut prepared) = control.prepare_generation(&patch, normalized_values) else {
+            return false;
+        };
+        prepared.carry_writeback_values = true;
+        if sequence <= self.structural_published.load(SeqCst) {
+            control.dirty = was_dirty;
+            return false;
+        }
+        control.patch_json = patch;
+        control.dirty = true;
+        control.recipe_state = recipe_state;
+        self.begin_host_replacement_write(&normalized_values);
+        self.structural_published.store(sequence, SeqCst);
+        self.exchange.publish(&mut control, prepared);
+        self.end_host_replacement_write();
+        self.local_edit_published.store(sequence, SeqCst);
+        true
+    }
+
+    fn replace_local_patch_with_host_scalar(
+        &self,
+        patch: String,
+        scalar_index: usize,
+        scalar_value: f64,
+    ) -> bool {
+        if scalar_index >= 7 || !(0.0..=1.0).contains(&scalar_value) {
+            return false;
+        }
+        let Ok(mut patch_json) = serde_json::from_str::<serde_json::Value>(&patch) else {
+            return false;
+        };
+        if !patch_json.get("set").is_some_and(|set| set.is_object()) {
+            patch_json["set"] = serde_json::json!({});
+        }
+        let Ok(mut control) = self.control.lock() else {
+            return false;
+        };
+        let mut values: [f64; PARAM_COUNT] = std::array::from_fn(|index| {
+            f64::from_bits(control.current_params.values[index].load(Relaxed))
+        });
+        values[scalar_index] = scalar_value;
         let recipe_state = control.recipe_state;
         let Some(set) = patch_json
             .get_mut("set")
