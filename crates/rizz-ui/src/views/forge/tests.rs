@@ -232,6 +232,19 @@ fn peak_indicator_measured_hold_over_reset_and_full_scale_are_read_only() {
 }
 
 #[test]
+fn peak_indicator_continues_host_measurement_history_while_page_is_hidden() {
+    let mut h = peak_harness(1280.);
+    h.state_mut().0.page = Page::Playable;
+    h.state_mut().2 = OutputLevelMeasurement::new(1.412_537_5, 0.25).ok();
+    h.run_steps(2);
+    h.state_mut().2 = OutputLevelMeasurement::new(0.25, 0.2).ok();
+    h.run_steps(2);
+    h.state_mut().0.page = Page::Instrument;
+    h.run_steps(3);
+    h.get_by_label("Measured output peak indicator, over full scale");
+}
+
+#[test]
 fn peak_indicator_compact_width_keeps_reset_accessible() {
     let mut h = peak_harness(360.);
     h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();

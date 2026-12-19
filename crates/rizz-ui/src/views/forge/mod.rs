@@ -137,6 +137,13 @@ impl Editor {
         output_levels: Option<OutputLevelMeasurement>,
     ) -> Option<Action> {
         let mut action = None;
+        if let Some(measurement) = output_levels {
+            if let Err(error) = self.output_peaks.observe(measurement) {
+                self.error = Some(error);
+            }
+        } else {
+            self.output_peaks.mark_unavailable();
+        }
         ui.push_id(("Forge", draft.target()), |ui| {
             ui.spacing_mut().item_spacing = vec2(10., 9.);
             ui.spacing_mut().button_padding = vec2(12., 7.);
@@ -215,9 +222,7 @@ impl Editor {
                 .id_salt(("forge-page", self.page))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.page {
-                    Page::Instrument => {
-                        self.instrument_page(ui, draft, inputs, output_levels)
-                    }
+                    Page::Instrument => self.instrument_page(ui, draft, inputs),
                     Page::Playable => self.playable_page(ui, draft),
                     Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
                     Page::Mod => self.modulation(ui, draft),
@@ -400,20 +405,7 @@ impl Editor {
         });
     }
 
-    fn instrument_page(
-        &mut self,
-        ui: &mut Ui,
-        draft: &mut Draft,
-        inputs: Inputs<'_>,
-        output_levels: Option<OutputLevelMeasurement>,
-    ) {
-        if let Some(measurement) = output_levels {
-            if let Err(error) = self.output_peaks.observe(measurement) {
-                self.error = Some(error);
-            }
-        } else {
-            self.output_peaks.mark_unavailable();
-        }
+    fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let narrow = ui.available_width() < 540.;
