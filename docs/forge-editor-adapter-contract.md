@@ -353,8 +353,9 @@ for the factory-browser search while that search field is explicitly focused;
 the child requests keyboard focus for that field and returns focus to its
 native parent when the field or browser closes. Pressing a host-reserved
 Control, Alt/Meta or Command/Super modifier—or receiving an already modified
-host-reserved chord—ends browser-search focus without editing; Windows also
-forwards that chord toward its parent. Rotary keyboard traversal and other
+host-reserved chord—ends browser-search focus without editing; Windows waits
+for the actual chord so AltGr remains a typing modifier, then forwards that
+host-reserved chord toward its parent. Rotary keyboard traversal and other
 plugin keys remain host-mediated. Pointer capture
 is limited to an active left-button drag and is released on commit, cancel,
 focus loss, explicit capture loss or teardown. Pointer deltas are converted

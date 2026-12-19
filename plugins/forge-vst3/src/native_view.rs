@@ -353,8 +353,22 @@ mod windows {
         }
     }
 
+    fn alt_gr_active() -> bool {
+        unsafe { GetKeyState(i32::from(VK_CONTROL)) < 0 && GetKeyState(i32::from(VK_RMENU)) < 0 }
+    }
+
+    fn effective_key_modifier_state(state: u32, alt_gr: bool) -> u32 {
+        if alt_gr {
+            // AltGr is a typing modifier even though Windows reports it as
+            // Control+RightAlt. Do not mistake that pair for a host shortcut.
+            state & !(4 | 8)
+        } else {
+            state
+        }
+    }
+
     fn key_modifier_state() -> u32 {
-        modifiers()
+        effective_key_modifier_state(modifiers(), alt_gr_active())
     }
 
     fn is_modifier_virtual_key(key: u16) -> bool {
@@ -466,7 +480,13 @@ mod windows {
                 let state = key_modifier_state();
                 let special = special_key_keysym(key);
                 let reserved = state & (4 | 8 | 64) != 0;
-                if special.is_some() || reserved {
+                let modifier = is_modifier_virtual_key(key);
+                // Pure modifier presses cannot be classified reliably on
+                // Windows: AltGr arrives as synthetic Control+RightAlt. Keep
+                // search focused until an actual key chord or character
+                // arrives; reserved chords are forwarded below after releasing
+                // browser capture.
+                if !modifier && (special.is_some() || reserved) {
                     dispatch(
                         hwnd,
                         super::NativeInputEvent::KeyPress {
@@ -476,7 +496,7 @@ mod windows {
                         },
                     );
                 }
-                if reserved && !is_modifier_virtual_key(key) {
+                if reserved && !modifier {
                     return forward_key_to_parent(hwnd, message, wparam, lparam);
                 }
                 0
@@ -766,6 +786,21 @@ mod windows {
                 }
             }
             remove_window_state(self.hwnd);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn alt_gr_clears_only_control_and_alt_from_search_modifiers() {
+            assert_eq!(
+                super::effective_key_modifier_state(1 | 4 | 8 | 64, true),
+                1 | 64
+            );
+            assert_eq!(
+                super::effective_key_modifier_state(1 | 4 | 8 | 64, false),
+                1 | 4 | 8 | 64
+            );
         }
     }
 }
