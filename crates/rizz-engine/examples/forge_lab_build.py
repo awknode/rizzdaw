@@ -30,7 +30,7 @@ def harness(backend):
     return {name: digest(HERE / name) for name in ['forge_lab.rs', 'lab/portable.rs', module]}
 
 
-def build(dest, source=None, backend='live'):
+def build(dest, source=None, backend='live', *, phrase=False):
     # The dev binary is for correctness and relative timing triage. Do not
     # change workspace settings or present this as an optimized host benchmark.
     start = time.monotonic()
@@ -39,8 +39,9 @@ def build(dest, source=None, backend='live'):
     target = Path(os.environ['CARGO_TARGET_DIR']).resolve()
     dest = dest.resolve()
     dest.mkdir(mode=0o700)
+    inputs = {'lab/phrase.rs': digest(HERE/'lab/phrase.rs')} if phrase else harness(backend)
     trace = dict(source=rev, tree=git('rev-parse', rev + '^{tree}').decode().strip(),
-                 backend=backend, harness=harness(backend), rustc=sp.check_output(['rustc', '-vV'], text=True),
+                 backend='phrase' if phrase else backend, harness=inputs, rustc=sp.check_output(['rustc', '-vV'], text=True),
                  cargo=sp.check_output(['cargo', '-V'], text=True))
     with tempfile.TemporaryDirectory(dir=target) as tmp:
         src = Path(tmp)
@@ -48,6 +49,8 @@ def build(dest, source=None, backend='live'):
             archive.extractall(src, filter='data')
         for name in trace['harness']:
             target_name = 'lab/performance.rs' if name == 'lab/native_score.rs' else name
+            if phrase:
+                target_name = 'forge_lab.rs'
             path = src / HERE.relative_to(ROOT) / target_name
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(HERE / name, path)

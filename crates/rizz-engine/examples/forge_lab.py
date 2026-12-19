@@ -211,6 +211,11 @@ def main():
     screen = sub.add_parser('screen', help='Replay pinned whole-node, stress and expression evidence')
     screen.add_argument('root', type=Path)
     screen.add_argument('out', type=Path)
+    pb = sub.add_parser('phrase-build', help='Under build_slot: build the stock recipe/score renderer')
+    pb.add_argument('out', type=Path)
+    prism = sub.add_parser('prism', help='Render the expressive Prism trial and its route controls')
+    prism.add_argument('worker', type=Path)
+    prism.add_argument('out', type=Path)
     stress = sub.add_parser('stress', help='Under build_slot: stress the factory, voices and edited patches')
     stress.add_argument('out', type=Path)
     r = sub.add_parser('render', help='Render selected factory programs; keep measurements by default')
@@ -251,6 +256,11 @@ def main():
     elif args.cmd == 'screen':
         from forge_lab_screen import run
         run(args.root, args.out)
+    elif args.cmd == 'phrase-build':
+        build(args.out, phrase=True)
+    elif args.cmd == 'prism':
+        from forge_lab_prism import run
+        run(args.worker, args.out)
     elif args.cmd in ('osc','stress','tone'):
         from forge_lab_osc import run
         run(args.out, stress=args.cmd=='stress', quality=args.cmd=='tone')

@@ -191,6 +191,37 @@ five independent substitution controls. Report digest:
   Mud Skipper before generalizing: the window includes intended harmonics.
   No experimental processing is enabled in either consumer.
 
+### Prism — a second answer on accents
+
+Run `phrase-build "$D/phrase01"` via the quick slot, then `prism "$D/phrase01" "$D/prism01"`
+with the same Lab CLI. Start `Listen.html` on phrase B. A uses the same initial
+patch with all three routes removed. Try the single soft note and accent from
+0.25 s, where the second oscillator opens; compare with matched A before using raw.
+All three pairs retain 48 kHz float originals and fixed-gain matched PCM24.
+
+On `6196e56e`, at velocities 36/115 the opening centroid was 454/454 Hz,
+then 591/1133 Hz at 310–450 ms; on the accent the no-route control stayed at
+460 Hz. Relative RMS difference from the no-route render grew from 5.10% to
+13.23%. Removing level, frame and cutoff routes individually changed the accent
+by 7.44%, 13.55% and 11.61% relative to the complete version. This is mainly
+timbral: the ten-second phrase retained a strong center (correlation 0.9981,
+side RMS 0.00094, mono loss 0.0042 dB and low-pass mono loss 0.0024 dB).
+Raw peak −19.26 dBTP. Both matched phrases measured −20 LUFS.
+
+Nine fresh recipe bindings at different partitions matched exactly: six at
+48 kHz (127/511) and the phrase at 44.1/88.2/96 kHz (64/256). All 24 runs
+drained; 66,500 guarded callbacks. 149 elapsed overruns, 141 at 96 kHz/64.
+This is a VPS diagnostic including the guard; no host-state or listening claim.
+Local `results.json` SHA256 `1ae2640a47a98bb68a94788b722df8b052a51d96a174d77d16a8610770b9923a`.
+
+`forge_lab_phase.py COLORS NEW.json` found 52 negative bass windows, all on
+Estuary Glass, worst 7.89 dB loss at 89–446 ms. None of 1,815 full-band windows
+were negative. `forge_lab_fold.py TONE02 NEW.json` recovered injected H55/81/109
+folds at 23800/12360/40 Hz. The 54-legal-harmonic floor was −252.94 dBc.
+Extreme-width off-grid energy fell from −21.88 to −51.07 dBc at 4× while
+neutral went from −67.43 to −45.10. In-band lookalikes and legal-bin folding
+prevent equating these changes with measured alias improvement.
+
 ### Additional host arithmetic
 
 `python3 -B "$slot" --quick python3 -B "$lab" clock "$D/grid2"`: two tests passed.
