@@ -90,6 +90,16 @@ def run(worker, colors, out):
                           matched_a=f'matched/{name}-A.wav',matched_b=f'matched/{name}-B.wav'))
     write(out/'pairs.json',dict(pairs=pairs))
     write(out/'chosen.json',repeat)
+    # Unseen registers. Do not use these results to choose the winner.
+    source_score = json.loads(score.read_bytes())
+    checks = {}
+    for shift in (-12, -5, 5):
+        score = out/f'shift-{shift}.json'
+        write(score,[source_score[0],[(t,u,key+shift,v,lane) for t,u,key,v,lane in source_score[1]]])
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            checks[shift] = [play(change,Path(tmp)/'held.json',Path(tmp)/f'{i}.wav',127)
+                             for i,change in enumerate(({},best['change']))]
+    write(out/'holdout.json',checks)
     print('Chosen',repeat['change'])
 
 

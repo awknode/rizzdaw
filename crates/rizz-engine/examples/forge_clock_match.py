@@ -24,7 +24,7 @@ def loudness(path):
     return values
 
 
-def match(root, name, seconds, candidate='anchored'):
+def match(root, name, seconds, candidate='anchored', *, refine=False):
     paths = [root / label / (name + '.wav') for label in ('legacy', candidate)]
     waves = []
     for path in paths:
@@ -47,6 +47,15 @@ def match(root, name, seconds, candidate='anchored'):
                '-af', f'volume={gain:.9f}dB:precision=double', '-c:a', 'pcm_s24le', out]
         subprocess.run(cmd, check=True)
         measured, peak = loudness(out)
+        # Absolute gating can move after a large gain change. Re-encode once
+        # from the untouched float input, never normalize the first copy.
+        if refine and abs(measured - target) > 0.1 and peak <= -2.5:
+            gain += target - measured
+            correction = out.with_suffix('.refined.wav')
+            cmd[cmd.index('-af') + 1] = f'volume={gain:.9f}dB:precision=double'
+            subprocess.run([*cmd[:-1], correction], check=True)
+            measured, peak = loudness(correction)
+            os.replace(correction, out)
         if abs(measured - target) > 0.1 or peak > -2.:
             raise ValueError(f'{out}: loudness or peak outside tolerance')
         report['matched'][label] = dict(gain_db=gain, lufs=measured, dbtp=peak)

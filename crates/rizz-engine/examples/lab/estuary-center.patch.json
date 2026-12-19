@@ -1,0 +1,61 @@
+{
+  "route": [
+    {
+      "depth": 0.37,
+      "dest": "filter1.cutoff",
+      "slot": 1,
+      "source": "env2"
+    },
+    {
+      "depth": 0.38,
+      "dest": "osc2.level",
+      "slot": 2,
+      "source": "env3",
+      "via": "macro1"
+    },
+    {
+      "depth": 0.29,
+      "dest": "osc1.pos",
+      "slot": 3,
+      "source": "lfo1"
+    },
+    {
+      "depth": -0.31,
+      "dest": "osc2.pos",
+      "slot": 4,
+      "source": "lfo1"
+    }
+  ],
+  "set": {
+    "env1.attack": 0.048,
+    "env1.release": 0.75,
+    "env2.attack": 0.084,
+    "env2.decay": 0.72,
+    "env2.release": 0.7,
+    "env2.sustain": 0.36,
+    "env3.attack": 0.21,
+    "env3.release": 0.73,
+    "env3.sustain": 1.0,
+    "filter1.cutoff": 0.46,
+    "filter1.resonance": 0.18,
+    "lfo1.global": true,
+    "lfo1.shape": "triangle",
+    "lfo1.sync": "1/1D",
+    "macro1": 0.76,
+    "osc1.detune": 0.09,
+    "osc1.level": 0.35,
+    "osc1.pos": 0.38,
+    "osc1.random": 0.7,
+    "osc1.spread": 0.94,
+    "osc1.table": "Slow Braid",
+    "osc1.unison": 3,
+    "osc2.detune": 0.05,
+    "osc2.level": 0.025,
+    "osc2.pos": 0.61,
+    "osc2.spread": 0.96,
+    "osc2.table": "Velvet Mouth",
+    "osc2.unison": 2,
+    "osc1.blend": 0.22
+  },
+  "version": 1
+}

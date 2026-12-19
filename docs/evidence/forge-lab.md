@@ -222,6 +222,55 @@ Extreme-width off-grid energy fell from −21.88 to −51.07 dBc at 4× while
 neutral went from −67.43 to −45.10. In-band lookalikes and legal-bin folding
 prevent equating these changes with measured alias improvement.
 
+### Estuary Center and Touch
+
+Build a new `phrase-build` worker (tempo-aware version, still using the archived stock
+engine). `python3 -B crates/rizz-engine/examples/forge_lab_bass.py WORKER COLORS OUT`
+requires the original private `colors/raw` set. The 84 BPM replay must null against
+the raw float performance before any trials. The initial 13 variants all missed at
+least one requirement. Of 21 edits in the expanded sweep, the winner changed
+only `osc1.blend` to 0.22 and `osc2.spread` to 0.96. The supplementary
+`crates/rizz-engine/examples/lab/estuary-center.patch.json` is that exact v1 recipe.
+
+| Performance | Worst 20–120 Hz mono loss, original → Center | Negative windows |
+|---|---|---|
+| Original | 7.89 → 0.56 dB | 52 → 0 of 138 |
+| One octave down | 4.44 → 0.57 dB | 19 → 0 |
+| Five semitones down | 5.59 → 0.95 dB | 33 → 0 |
+| Five semitones up | 2.96 → 0.58 dB | 0 → 0 |
+
+Only the original register informed selection. Minimum bass correlation rose from
+−0.684 to +0.759. The side/stereo RMS ratio above 600 Hz retained 93.8% of
+its original value. Narrowing OSC1 spread to 0.25 alone kept only 50.8%.
+The selected patch repeated identically at 127/511 frames. Stereo and mono
+comparisons separately matched to −20.00 LUFS. Judge the tradeoff in stereo first.
+
+`touch WORKER OUT` on the main Lab CLI runs 43 guarded renders. A minor riff:
+envelope curves, mono reset versus legato envelope, legato glide and driven ladder.
+All eight matched tracks are within 0.1 LU of target; drive A needed one further
+constant-gain calculation from the original. Companion probes:
+
+- Attack controls 0.27 / 0.50 / 0.73 reached 65 / 44 / 25% of sustained RMS
+  in the 75–100 ms bin. Coarse 10–90 durations tied at 150 ms. Changing envelope
+  retrigger alone in legato voice mode was an exact null; use mono to hear it.
+- At frame 36000, the glide example reduced the coincident step from 0.01006 to
+  0.00544. At frame 18000 it barely changed. Neither warrants automatic correction.
+- Filter drive, low-pass versus ladder and resonance interact. At resonance 0.80,
+  adding 14.4 dB drive moved the low-pass peak 0.0524→0.1603 and ladder
+  0.0133→0.0698. The 43 runs had zero sample overs and two elapsed misses in
+  36,146 callbacks. In the simpler unfiltered 32-voice chord at 64 frames, tripling
+  the unison count raised median wall cost from 123 to 288 µs. Ten 64/256
+  partition pairs matched. These are short guarded VPS measurements only.
+- The level LFO produced symmetric sidebands at the requested 4/32/80 Hz offsets
+  from A4, at −16.55/−19.50/−25.11 dBc. The route's 5 ms smoother restarts
+  on each target change. Its attenuation matters when designing rapid motion.
+
+For live note ownership, stage `lab/voice_edges.rs` as `crates/rizz-engine/tests/voice_edges.rs`
+in a temporary archive of `b2d7f21d4bb81731b7752a34169112737673a508` and run
+`cargo test --offline --locked -p rizz-engine --test voice_edges -- --test-threads=1`.
+This covers same-ID sustain across channels, panic during steal and interrupted
+cutoff with independent late-voice state.
+
 ### Additional host arithmetic
 
 `python3 -B "$slot" --quick python3 -B "$lab" clock "$D/grid2"`: two tests passed.
