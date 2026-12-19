@@ -41,6 +41,154 @@ REQUIRED_PACKAGE_FILES = {
 CLASS_ID = "52495a5a464f52474553594e00000001"
 MODULEINFO_BUNDLE_PATH = "Contents/Resources/moduleinfo.json"
 MODULEINFO_ARCHIVE_PATH = "Forge.vst3/Contents/Resources/moduleinfo.json"
+LINUX_EXPORTS = ["GetPluginFactory", "ModuleEntry", "ModuleExit"]
+LINUX_BANNED_DEPENDENCY_PREFIXES = (
+    "libasound",
+    "libegl",
+    "libgdk",
+    "libgl",
+    "libjack",
+    "libpipewire",
+    "libpulse",
+    "libqt",
+    "libsdl",
+    "libwayland",
+    "libx11",
+    "libxcb",
+)
+
+
+def elf_u16(data, offset):
+    return int.from_bytes(data[offset:offset + 2], "little")
+
+
+def elf_u32(data, offset):
+    return int.from_bytes(data[offset:offset + 4], "little")
+
+
+def elf_u64(data, offset):
+    return int.from_bytes(data[offset:offset + 8], "little")
+
+
+def elf64_sections(data):
+    if len(data) < 64 or data[:4] != b"\x7fELF":
+        raise ValueError("linux module has no valid ELF header")
+    if data[4] != 2 or data[5] != 1 or data[6] != 1:
+        raise ValueError("linux module must be a little-endian ELF64 object")
+    section_offset = elf_u64(data, 0x28)
+    entry_size = elf_u16(data, 0x3A)
+    count = elf_u16(data, 0x3C)
+    if section_offset == 0 or count == 0 or entry_size < 64:
+        raise ValueError("linux module has no usable ELF section table")
+    if section_offset + count * entry_size > len(data):
+        raise ValueError("linux module has a truncated ELF section table")
+    sections = []
+    for index in range(count):
+        offset = section_offset + index * entry_size
+        sections.append({
+            "type": elf_u32(data, offset + 4),
+            "offset": elf_u64(data, offset + 24),
+            "size": elf_u64(data, offset + 32),
+            "link": elf_u32(data, offset + 40),
+            "entsize": elf_u64(data, offset + 56),
+        })
+    return sections
+
+
+def elf_section_bytes(data, section, what):
+    end = section["offset"] + section["size"]
+    if end > len(data) or end < section["offset"]:
+        raise ValueError(f"linux module has a truncated {what} section")
+    return data[section["offset"]:end]
+
+
+def elf_cstring(strings, offset):
+    if offset >= len(strings):
+        raise ValueError("linux module has an out-of-range dynamic string")
+    end = strings.find(b"\0", offset)
+    if end < 0:
+        raise ValueError("linux module has an unterminated dynamic string")
+    return strings[offset:end].decode("ascii")
+
+
+def linux_dynamic_abi(data):
+    sections = elf64_sections(data)
+    try:
+        dynsym = next(section for section in sections if section["type"] == 11)
+        dynamic = next(section for section in sections if section["type"] == 6)
+    except StopIteration as error:
+        raise ValueError("linux module is missing ELF dynamic symbol/dynamic sections") from error
+    for section in (dynsym, dynamic):
+        if section["link"] >= len(sections):
+            raise ValueError("linux module has an invalid dynamic string section link")
+    dynsym_data = elf_section_bytes(data, dynsym, "dynamic symbol")
+    dynstr_data = elf_section_bytes(data, sections[dynsym["link"]], "dynamic string")
+    if dynsym["entsize"] < 24 or len(dynsym_data) % dynsym["entsize"] != 0:
+        raise ValueError("linux module has malformed dynamic symbol entries")
+    exported = []
+    for index in range(len(dynsym_data) // dynsym["entsize"]):
+        offset = index * dynsym["entsize"]
+        name_offset = elf_u32(dynsym_data, offset)
+        info = dynsym_data[offset + 4]
+        section_index = elf_u16(dynsym_data, offset + 6)
+        if name_offset and section_index != 0 and info >> 4 in (1, 2):
+            exported.append(elf_cstring(dynstr_data, name_offset))
+    duplicates = sorted({name for name in exported if exported.count(name) > 1})
+    if duplicates:
+        raise ValueError(f"linux module has duplicate dynamic exports {duplicates}")
+    required = sorted(LINUX_EXPORTS)
+    actual = sorted(exported)
+    if actual != required:
+        missing = sorted(set(required) - set(actual))
+        extra = sorted(set(actual) - set(required))
+        raise ValueError(f"linux module dynamic exports do not match the exact VST3 ABI (missing {missing}, extra {extra})")
+    dynamic_data = elf_section_bytes(data, dynamic, "dynamic")
+    dynamic_strings = elf_section_bytes(data, sections[dynamic["link"]], "dynamic string")
+    if dynamic["entsize"] < 16 or len(dynamic_data) % dynamic["entsize"] != 0:
+        raise ValueError("linux module has malformed dynamic entries")
+    needed = []
+    for index in range(len(dynamic_data) // dynamic["entsize"]):
+        offset = index * dynamic["entsize"]
+        tag = elf_u64(dynamic_data, offset)
+        value = elf_u64(dynamic_data, offset + 8)
+        if tag == 1:
+            needed.append(elf_cstring(dynamic_strings, value))
+    banned = sorted(name for name in set(needed) if name.lower().startswith(LINUX_BANNED_DEPENDENCY_PREFIXES))
+    if banned:
+        raise ValueError(f"linux module has direct GUI/audio dynamic dependencies {banned}")
+
+
+def module_format_error(platform, payload, declared_architecture):
+    if platform == "linux":
+        if not payload.startswith(b"\x7fELF"):
+            return "linux module has the wrong binary format"
+        try:
+            machine = int.from_bytes(payload[18:20], "little")
+            architecture = {0x3E: "x86_64", 0xB7: "aarch64"}.get(machine)
+            if architecture is None:
+                return f"unsupported linux module architecture 0x{machine:x}"
+            if architecture != declared_architecture:
+                return f"linux module architecture {architecture} does not match manifest {declared_architecture}"
+            linux_dynamic_abi(payload)
+        except ValueError as error:
+            return str(error)
+        return None
+    if platform == "windows":
+        if not payload.startswith(b"MZ"):
+            return "windows module has the wrong binary format"
+        pe = int.from_bytes(payload[0x3C:0x40], "little")
+        if len(payload) < pe + 6 or payload[pe:pe + 4] != b"PE\0\0":
+            return "windows module has no valid PE header"
+        machine = int.from_bytes(payload[pe + 4:pe + 6], "little")
+        architecture = {0x8664: "x86_64", 0xAA64: "arm64"}.get(machine)
+        if architecture is None:
+            return f"unsupported windows module architecture 0x{machine:x}"
+        if architecture != declared_architecture:
+            return f"windows module architecture {architecture} does not match manifest {declared_architecture}"
+        if b"GetPluginFactory" not in payload:
+            return "windows module is missing export GetPluginFactory"
+        return None
+    return "unsupported module platform"
 
 
 def add(checks, code, passed, detail):
@@ -126,8 +274,15 @@ def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False, 
     except (OSError, zipfile.BadZipFile) as error:
         return add(checks, "forge-package-zip-readable", False, f"cannot read ZIP: {error}")
     with archive:
-        names = set(archive.namelist())
+        archive_names = archive.namelist()
+        names = set(archive_names)
         ok &= add(checks, "forge-package-zip-readable", True, f"ZIP has {len(names)} entries")
+        folded = {}
+        for name in archive_names:
+            folded.setdefault(name.casefold(), []).append(name)
+        collisions = sorted(tuple(rows) for rows in folded.values() if len(rows) > 1)
+        ok &= add(checks, "forge-package-case-collisions", not collisions,
+                  "no archive paths collide case-insensitively" if not collisions else f"case-colliding paths: {collisions}")
         missing = REQUIRED_PACKAGE_FILES - names
         ok &= add(checks, "forge-package-required-files", not missing,
                   "required package metadata/license files are present" if not missing else "missing: " + ", ".join(sorted(missing)))
@@ -146,11 +301,15 @@ def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False, 
         modules = manifest.get("modules") if isinstance(manifest.get("modules"), dict) else {}
         context["manifest_modules"] = modules
         ok &= add(checks, "forge-modules-present", bool(modules), f"manifest declares {len(modules)} module(s)")
-        module_rows_ok = True
+        module_identity_ok = True
+        module_metadata_ok = True
+        module_payloads_present = True
         module_payloads_ok = True
+        module_format_ok = True
+        format_errors = []
         for platform, row in modules.items():
             if not isinstance(row, dict):
-                module_rows_ok = False
+                module_identity_ok = False
                 continue
             bundle_path = row.get("bundle_path")
             digest = row.get("sha256")
@@ -159,27 +318,40 @@ def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False, 
             expected_bundle = None
             if platform in MODULE_NAMES and isinstance(architecture, str) and architecture in ARCHITECTURES.get(platform, set()):
                 expected_bundle = f"Contents/{architecture}-{OS_SUFFIXES[platform]}/{MODULE_NAMES[platform]}"
-            if (platform not in MODULE_NAMES or not isinstance(bundle_path, str)
-                    or bundle_path.startswith("/") or ".." in Path(bundle_path).parts
-                    or expected_bundle is None or bundle_path != expected_bundle
-                    or not HEX64.fullmatch(str(digest or "")) or not isinstance(size, int) or size <= 0):
-                module_rows_ok = False
+            identity_ok = (platform in MODULE_NAMES and isinstance(bundle_path, str)
+                           and not bundle_path.startswith("/") and ".." not in Path(bundle_path).parts
+                           and expected_bundle is not None and bundle_path == expected_bundle)
+            module_identity_ok &= identity_ok
+            metadata_ok = HEX64.fullmatch(str(digest or "")) is not None and isinstance(size, int) and size > 0
+            module_metadata_ok &= metadata_ok
+            if not isinstance(bundle_path, str) or bundle_path.startswith("/") or ".." in Path(bundle_path).parts:
                 continue
             archive_member = "Forge.vst3/" + bundle_path
             if archive_member not in names:
-                module_payloads_ok = False
+                module_payloads_present = False
                 continue
             try:
                 payload = archive.read(archive_member)
             except (KeyError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
-                module_payloads_ok = False
+                module_payloads_present = False
                 continue
-            if len(payload) != size or sha256_bytes(payload) != digest:
+            if metadata_ok and (len(payload) != size or sha256_bytes(payload) != digest):
                 module_payloads_ok = False
-        ok &= add(checks, "forge-module-manifest-rows", module_rows_ok,
-                  "module rows declare supported platforms, portable bundle paths, sizes and hashes")
+            if identity_ok:
+                error = module_format_error(platform, payload, architecture)
+                if error:
+                    module_format_ok = False
+                    format_errors.append(f"{platform}: {error}")
+        ok &= add(checks, "forge-module-identity", module_identity_ok,
+                  "module rows declare supported platforms, architectures and exact canonical bundle paths")
+        ok &= add(checks, "forge-module-manifest-metadata", module_metadata_ok,
+                  "module rows declare valid nonzero sizes and SHA-256 hashes")
+        ok &= add(checks, "forge-module-payloads-present", module_payloads_present,
+                  "every declared module payload is present in the archive")
         ok &= add(checks, "forge-module-payloads-match", module_payloads_ok,
-                  "archived module payload bytes match manifest hashes and sizes")
+                  "present module payload bytes match manifest hashes and sizes")
+        ok &= add(checks, "forge-module-platform-format", module_format_ok,
+                  "module binary format, architecture and VST3 ABI shape match the declared platform" if module_format_ok else "; ".join(format_errors))
         moduleinfo_required = require_moduleinfo or "module_info" in manifest
         moduleinfo_ok = True
         moduleinfo_detail = "moduleinfo metadata is optional unless declared or explicitly required"

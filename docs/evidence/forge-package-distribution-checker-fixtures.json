@@ -12,14 +12,14 @@
     "cargo_lock_sha256": "f2057313fcf5e2055a0cbc4a1b0625991dd5f60afe5b35388bd7468f7566bba7",
     "inventory_sha256": "413960de9dcc8ee266cb3552967116b26a444eb50221d480ac4956167c9dddf8",
     "exit_code": 0,
-    "passed_count": 23,
+    "passed_count": 27,
     "failed_count": 0
   },
   "negative_controls": [
     {
       "case": "wrong-module",
       "exit_code": 1,
-      "passed_count": 21,
+      "passed_count": 25,
       "failed_count": 1,
       "failed_codes": [
         "forge-module-payloads-match"
@@ -28,7 +28,7 @@
     {
       "case": "wrong-version",
       "exit_code": 1,
-      "passed_count": 21,
+      "passed_count": 25,
       "failed_count": 1,
       "failed_codes": [
         "forge-moduleinfo-inventory-version-match"
@@ -37,7 +37,7 @@
     {
       "case": "missing-notice",
       "exit_code": 1,
-      "passed_count": 20,
+      "passed_count": 24,
       "failed_count": 2,
       "failed_codes": [
         "forge-required-notices",
@@ -47,7 +47,7 @@
     {
       "case": "stale-inventory",
       "exit_code": 1,
-      "passed_count": 21,
+      "passed_count": 25,
       "failed_count": 1,
       "failed_codes": [
         "forge-inventory-lockfile-current"
@@ -75,5 +75,7 @@
       "forge-inventory-lockfile-current"
     ]
   },
-  "ok": true
+  "ok": true,
+  "current_checker_revalidation_utc": "2026-12-19T04:30:04Z",
+  "current_checker_revalidation_note": "Counts reflect the RE-XPLAT-02 checker; failure codes are unchanged and cross-platform fixtures are recorded in forge-package-cross-platform-checker-fixtures.json."
 }
