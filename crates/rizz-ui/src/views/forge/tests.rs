@@ -1220,7 +1220,7 @@ fn playable_surface_flow_wraps_without_shrinking_at_narrow_width() {
 #[test]
 fn detailed_filter_knob_uses_canonical_normalized_contract() {
     let mut h = Harness::builder()
-        .with_size(vec2(1280., 900.))
+        .with_size(vec2(1280., 1400.))
         .with_context_setup(theme::install)
         .build_ui_state(
             move |ui, (e, d): &mut (Editor, Draft)| {
@@ -2965,6 +2965,26 @@ fn filter_section_surfaces_mode_peak_feedback_and_scalar_controls() {
         )
         .count()
             > 0
+    );
+    assert_eq!(
+        h.query_all_by_label_contains("Filter 1 frequency response")
+            .count(),
+        1
+    );
+    let gain_description = h
+        .query_all_by_label_contains("Small-signal response peak +45.8 dB")
+        .next()
+        .unwrap()
+        .accesskit_node()
+        .description()
+        .unwrap_or_default();
+    assert!(
+        gain_description.contains("not draggable"),
+        "{gain_description}"
+    );
+    assert!(
+        !gain_description.contains("Drag horizontally"),
+        "{gain_description}"
     );
     assert!(
         h.query_all_by_label_contains("20 Hz – 20 kHz · ±36 dB · canonical small-signal")

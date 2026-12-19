@@ -358,8 +358,8 @@ impl Editor {
                             };
                             describe(
                                 ui.colored_label(gain_color, &view.gain_text),
-                                &view.preview.accessibility_label,
-                                &view.preview.accessibility_help,
+                                &format!("Filter {number} response analysis readout"),
+                                "Static small-signal frequency-response analysis feedback. This readout is not draggable; use the frequency-response graph for direct manipulation while the filter is active.",
                             );
                             ui.horizontal_wrapped(|ui| {
                                 self.control_sized(
