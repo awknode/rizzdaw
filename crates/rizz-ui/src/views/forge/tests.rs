@@ -2499,6 +2499,93 @@ fn playable_keybed_multitouch_overlap_and_cancel_use_distinct_exact_tokens() {
 }
 
 #[test]
+fn playable_keybed_winit_mirrored_touch_move_does_not_duplicate_mouse_owner() {
+    use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let c4 = h.get_by_label("White key C4").rect().center();
+    let d4 = h.get_by_label("White key D4").rect().center();
+    let touch = |phase, pos| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(11),
+        phase,
+        pos,
+        force: None,
+    };
+
+    // egui-winit emits the real touch first, then mirrors the first touch as
+    // PointerMoved/PointerButton input in the same frame.
+    h.input_mut().events.extend([
+        touch(egui::TouchPhase::Start, c4),
+        egui::Event::PointerMoved(c4),
+        egui::Event::PointerButton {
+            pos: c4,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        opening.len(),
+        1,
+        "mirrored primary input must not open a duplicate mouse hold: {opening:?}"
+    );
+    let KeybedIntent::NoteOn {
+        token: c4_token,
+        owner,
+        key: 60,
+        ..
+    } = opening[0]
+    else {
+        panic!("unexpected mirrored touch opening: {opening:?}");
+    };
+    assert_ne!(owner, KeybedOwner::Pointer(0));
+
+    h.input_mut().events.extend([
+        touch(egui::TouchPhase::Move, d4),
+        egui::Event::PointerMoved(d4),
+    ]);
+    h.run_steps(2);
+    let slide = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        slide.len(),
+        2,
+        "mirrored move must not add a second mouse slide: {slide:?}"
+    );
+    assert_eq!(slide[0], KeybedIntent::NoteOff { token: c4_token });
+    let KeybedIntent::NoteOn {
+        token: d4_token,
+        owner: slide_owner,
+        key: 62,
+        ..
+    } = slide[1]
+    else {
+        panic!("unexpected mirrored touch slide: {slide:?}");
+    };
+    assert_eq!(slide_owner, owner);
+
+    h.input_mut().events.extend([
+        touch(egui::TouchPhase::End, d4),
+        egui::Event::PointerButton {
+            pos: d4,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerGone,
+    ]);
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token: d4_token }]
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
 fn playable_keybed_unrelated_mouse_release_survives_same_frame_touch_input() {
     use crate::vm::forge::keybed::KeybedIntent;
 
