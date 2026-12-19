@@ -17,6 +17,8 @@ mod dock;
 mod editor;
 #[path = "forge/fresponse.rs"]
 mod fresponse;
+#[path = "forge/lfosection.rs"]
+mod lfosection;
 #[path = "forge/matrix.rs"]
 mod matrix;
 #[path = "forge/osection.rs"]
@@ -130,6 +132,11 @@ pub(super) fn open_first_editor_filter1(s: &mut Studio) {
 /// Capture/verification entry: open the deep editor on the Osc 1 group.
 pub(super) fn open_first_editor_osc1(s: &mut Studio) {
     open_first_editor_group(s, 1);
+}
+
+/// Capture/verification entry: open the deep editor on the LFO 1 group.
+pub(super) fn open_first_editor_lfo1(s: &mut Studio) {
+    open_first_editor_group(s, 8);
 }
 
 /// Capture/verification entry: open the playable surface with the preset

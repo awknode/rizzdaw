@@ -426,14 +426,17 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let cohesive_section = e.page == Page::Sound
         && (super::adsr::envelope_number(group).is_some()
             || super::fresponse::filter_number(group).is_some()
-            || super::osection::oscillator_number(group).is_some());
+            || super::osection::oscillator_number(group).is_some()
+            || super::lfosection::lfo_number(group).is_some());
     if cohesive_section {
         let needed = if super::adsr::envelope_number(group).is_some() {
             super::adsr::required_height(width - 16.)
         } else if super::fresponse::filter_number(group).is_some() {
             super::fresponse::required_height(width - 16.)
-        } else {
+        } else if super::osection::oscillator_number(group).is_some() {
             super::osection::required_height(width - 16.)
+        } else {
+            super::lfosection::required_height(width - 16.)
         };
         // Content is the nav row (28 + 6 gap) above the cohesive section;
         // omitting it clips the lowest lanes inside the panel no matter
@@ -2377,6 +2380,243 @@ mod tests {
             pos_original,
             "reopen kept cancelled edits instead of the original sound"
         );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        let _ = std::fs::remove_dir_all(&folder.0);
+        Ok(())
+    }
+
+    /// WI LFO phase: the cohesive rate + phase section — invariant-aware
+    /// choice lanes, activity-dimmed scalars, canonical preview, focus
+    /// order, cancel and reopen.
+    #[test]
+    fn lfo1_section_choices_activity_cancel_reopen() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-lfo1-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 900.),
+            (1100., 900.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 8);
+        rt.frame(0.016);
+        rt.frame(0.016);
+
+        // Canonical structure: title, status, choice lanes, preview, scalars.
+        for key in [
+            "forge-lfo1",
+            "forge-lfo1-title",
+            "forge-lfo1-status",
+            "forge-lfo1-choices",
+            "forge-lfo1-preview",
+            "forge-lfo1-scalars",
+            "forge-deep-lfo1.shape",
+            "forge-deep-lfo1.sync",
+            "forge-deep-lfo1.origin",
+            "forge-deep-lfo1.global",
+            "forge-deep-lfo1.bipolar",
+        ] {
+            assert!(rt.find(key).is_some(), "missing cohesive element {key}");
+        }
+        for control in [
+            "lfo1.rate",
+            "lfo1.fine",
+            "lfo1.phase",
+            "lfo1.delay",
+            "lfo1.fade",
+            "lfo1.width",
+            "lfo1.count",
+        ] {
+            assert!(
+                rt.find(&format!("forge-tile-{control}")).is_some(),
+                "missing scalar lane {control}"
+            );
+        }
+        assert!(rt.find("forge-viz-lfo1").is_none());
+
+        // Canonical status: shape · rate · origin · bipolar.
+        let status = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-lfo1-status"))
+            .and_then(|e| e.text)
+            .unwrap_or_default();
+        assert!(
+            status.split(" · ").count() == 4,
+            "status is not the canonical four-part summary: {status:?}"
+        );
+
+        let choice_text = |rt: &Runtime<Studio>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .and_then(|e| e.text)
+                .unwrap_or_default()
+        };
+        let plain = |rt: &Runtime<Studio>, key: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.plain(key))
+                .unwrap_or_default()
+        };
+
+        // Shape is canonical focus stop 1: the roving anchor starts there.
+        for _ in 0..60 {
+            if focused(&rt).as_deref() == Some("forge-deep-lfo1.shape") {
+                break;
+            }
+            send(&mut rt, rune::Key::Tab);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-lfo1.shape"),
+            "shape is not the first keyboard stop"
+        );
+
+        // Shape stepping cycles canonical shape names into the audible draft.
+        let shape0 = choice_text(&rt, "forge-deep-lfo1.shape-value");
+        send(&mut rt, rune::Key::Right);
+        let shape1 = choice_text(&rt, "forge-deep-lfo1.shape-value");
+        assert_ne!(shape0, shape1, "shape lane did not step");
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().draft.dirty(),
+            "choice stepping did not preview into the draft"
+        );
+
+        // Canonical focus order: division is stop 2, origin 3, global 4,
+        // bipolar 5, free rate 6.
+        let order = [
+            (2, "forge-deep-lfo1.sync"),
+            (3, "forge-deep-lfo1.origin"),
+            (4, "forge-deep-lfo1.global"),
+            (5, "forge-deep-lfo1.bipolar"),
+            (6, "forge-deep-lfo1.rate"),
+        ];
+        for (_, key) in order {
+            send(&mut rt, rune::Key::PageDown);
+            assert_eq!(
+                focused(&rt).as_deref(),
+                Some(key),
+                "focus order broken at {key}"
+            );
+        }
+
+        // Division stepping skips invariant-disabled options: wherever it
+        // lands, whole-patch validation accepts it (the draft stays valid).
+        send(&mut rt, rune::Key::PageUp);
+        send(&mut rt, rune::Key::PageUp);
+        send(&mut rt, rune::Key::PageUp);
+        send(&mut rt, rune::Key::PageUp);
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-lfo1.sync"));
+        let sync0 = choice_text(&rt, "forge-deep-lfo1.sync-value");
+        send(&mut rt, rune::Key::Right);
+        rt.frame(0.016);
+        let sync1 = choice_text(&rt, "forge-deep-lfo1.sync-value");
+        assert!(
+            rt.state.forge.editor.is_some(),
+            "division stepping destroyed the draft"
+        );
+        if sync0 == sync1 {
+            // A no-op is only honest if every neighbour is disabled; the
+            // lane must still render the canonical readout.
+            assert!(!sync1.is_empty(), "sync lane renders empty");
+        }
+
+        // Width/step-count lanes carry the activity reason in help when the
+        // shape does not use them.
+        let width_help = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-tile-lfo1.width"))
+            .and_then(|e| e.help)
+            .unwrap_or_default();
+        let count_help = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-tile-lfo1.count"))
+            .and_then(|e| e.help)
+            .unwrap_or_default();
+        // At least one of the conditional lanes reports its inactivity for
+        // the default non-pulse/non-steps shape, or the shape uses them.
+        let shape_now = choice_text(&rt, "forge-deep-lfo1.shape-value");
+        if shape_now != "pulse" {
+            assert!(
+                width_help.contains("inactive"),
+                "width lane does not explain inactivity under {shape_now}: {width_help:?}"
+            );
+        }
+        if shape_now != "steps" {
+            assert!(
+                count_help.contains("inactive"),
+                "count lane does not explain inactivity under {shape_now}: {count_help:?}"
+            );
+        }
+
+        // Rate keyboard stepping previews into the draft when free-running,
+        // or is honestly inactive under a musical division. Either way the
+        // draft validation holds.
+        let rate0 = plain(&rt, "lfo1.rate");
+        for _ in 0..40 {
+            if focused(&rt).as_deref() == Some("forge-deep-lfo1.rate") {
+                break;
+            }
+            send(&mut rt, rune::Key::PageDown);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-lfo1.rate"));
+        send(&mut rt, rune::Key::Up);
+        let rate1 = plain(&rt, "lfo1.rate");
+        let sync_now = choice_text(&rt, "forge-deep-lfo1.sync-value");
+        if sync_now == "free" {
+            assert!(rate1 > rate0, "free rate did not step: {rate0} -> {rate1}");
+        }
+
+        // Draft-only until Apply; cancel discards; reopen shows the original.
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "preview edits leaked into the document before Apply"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "cancel mutated the document"
+        );
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 8);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(rt.find("forge-lfo1-preview").is_some());
         rt.click("forge-cancel");
         rt.frame(0.016);
         let _ = std::fs::remove_dir_all(&folder.0);

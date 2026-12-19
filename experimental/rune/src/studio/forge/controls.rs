@@ -130,6 +130,12 @@ pub(super) fn ordered_items(section: usize) -> Vec<&'static Descriptor> {
             ".blend",
             ".random",
         ],
+        // LFO cohesive order: shape, division, origin, global, bipolar, then
+        // free rate, fine, phase, delay, fade, width, step count.
+        8..=11 => &[
+            ".shape", ".sync", ".origin", ".global", ".bipolar", ".rate", ".fine", ".phase",
+            ".delay", ".fade", ".width", ".count",
+        ],
         _ => return items,
     };
     let mut out: Vec<&'static Descriptor> = Vec::with_capacity(items.len());
@@ -554,6 +560,14 @@ pub(super) fn view(
             .gap(6.);
         body = body.child(group_nav(s, t, w, enabled, dock));
         return body.child(super::osection::view(s, draft, n, t, w, enabled, dock));
+    }
+    if let Some(n) = super::lfosection::lfo_number(section) {
+        let nav_height = 28. + 6.;
+        let mut body = col()
+            .size(w, nav_height + super::lfosection::required_height(w))
+            .gap(6.);
+        body = body.child(group_nav(s, t, w, enabled, dock));
+        return body.child(super::lfosection::view(s, draft, n, t, w, enabled, dock));
     }
     if let Some(n) = super::fresponse::filter_number(section) {
         let nav_height = 28. + 6.;
