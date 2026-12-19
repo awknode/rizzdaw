@@ -5,6 +5,7 @@
 //! rizzdaw-cli validate 'Lantern Sound.rizz'
 //! rizzdaw-cli info 'Lantern Sound.rizz'
 //! lab --verify 'Lantern Sound.rizz'  # after moving the folder
+//! lab --bars 23:26 Stems 'Lanterns.rizz'  # inclusive, references original WAVs
 //! ```
 //!
 //! Keep the project and its stem directory together. Every WAV in the flat
@@ -72,7 +73,22 @@ fn stem(path: &Path, frames: u32) -> Result<MediaRef> {
     )?)
 }
 
-fn arrange(dir: &Path, project: &Path) -> Result<Document> {
+fn arrange(dir: &Path, project: &Path, range: Option<&Path>) -> Result<Document> {
+    let (start, length, loop_end) = match range {
+        None => (Ticks::ZERO, LENGTH, BODY),
+        Some(bars) => {
+            let (first, last) = bars
+                .to_str()
+                .and_then(|s| s.split_once(':'))
+                .ok_or("expected FIRST:LAST")?;
+            let (first, last) = (first.parse::<i64>()?, last.parse::<i64>()?);
+            if !(1..=32).contains(&first) || !(first..=33).contains(&last) {
+                return Err("expected 1 <= FIRST <= 32 and FIRST <= LAST <= 33".into());
+            }
+            let length = Ticks((last - first + 1) * TICKS_PER_BAR);
+            (Ticks((first - 1) * TICKS_PER_BAR), length, length)
+        }
+    };
     let mut files = Vec::new();
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
@@ -106,7 +122,7 @@ fn arrange(dir: &Path, project: &Path) -> Result<Document> {
     ))
     .with_tempo(TempoBpm::new(100.)?)
     .with_sample_rate_hint(RATE)
-    .with_loop(Some((Ticks::ZERO, BODY)), false)?;
+    .with_loop(Some((Ticks::ZERO, loop_end)), false)?;
     let map = ConstantTempoMap::new(doc.tempo(), RATE)?;
     let frames = u32::try_from(map.ticks_to_samples(LENGTH).get())?;
     // R-ENG-03 attenuates both channels at center even on stereo tracks.
@@ -118,7 +134,9 @@ fn arrange(dir: &Path, project: &Path) -> Result<Document> {
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or("invalid stem name")?;
-        let clip = Clip::new(ClipId::new(), media.id(), Ticks::ZERO, LENGTH)?.with_name(name);
+        let clip = Clip::new(ClipId::new(), media.id(), Ticks::ZERO, length)?
+            .with_source_offset(map.ticks_to_samples(start))?
+            .with_name(name);
         let track = Track::new(TrackId::new(), name, COLORS[i % COLORS.len()])
             .with_volume_db(trim)?
             .with_clip(clip.into());
@@ -174,10 +192,17 @@ fn publish(doc: &Document, project: &Path) -> Result<()> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let [source, output] = args.as_slice() else {
-        return Err("usage: lab <stem-dir> <new.rizz> | lab --verify <project.rizz>".into());
+    let (source, output, range) = match args.as_slice() {
+        [dir, output] => (dir, output, None),
+        [flag, bars, dir, output] if flag == Path::new("--bars") => {
+            (dir, output, Some(bars.as_path()))
+        }
+        _ => return Err(
+            "usage: lab [--bars FIRST:LAST] <stem-dir> <new.rizz> | lab --verify <project.rizz>"
+                .into(),
+        ),
     };
-    if source == Path::new("--verify") {
+    if range.is_none() && source == Path::new("--verify") {
         let loaded = open_project(output, &NoCodec)?;
         verify_media(&loaded.document, output)?;
         println!(
@@ -195,12 +220,13 @@ fn main() -> Result<()> {
         return Err("stems must be in or under the project directory".into());
     }
     let project = root.join(output.file_name().ok_or("missing project name")?);
-    let doc = arrange(&dir, &project)?;
+    let doc = arrange(&dir, &project, range)?;
     publish(&doc, &project)?;
     println!(
-        "{}: {} audio tracks, 32 bars + tail",
+        "{}: {} audio tracks, bars {}",
         project.display(),
-        doc.tracks().len()
+        doc.tracks().len(),
+        range.and_then(Path::to_str).unwrap_or("1:32 + tail")
     );
     Ok(())
 }

@@ -508,6 +508,30 @@ Haze costs the most at both sizes. Bars 24–27 gave the highest median times
 at 127. The probe excludes mixing, host and device scheduling. Elapsed
 overruns include descheduling and do not establish audio-device xruns.
 
+### Rehearsal edits and release history
+
+`forge_lab_playing.py WORKER TIDE OUT --registers` extended the Prism control
+to A2/A3. 10/10 partition pairs matched (28,320 guarded calls, no elapsed
+misses or allocations). Centered/stacked unison spans were 1.40 dB at both
+pitches; spread with detune reached 23.61/22.64 dB, with mono losses of
+2.82/2.81 dB. `forge_lab_swell.py SONG_WORKER PROJECT OUT` advanced Haze
+offs by one sixteenth before bars 5, 13, 19, 23 and 29. The last 100 ms
+of the old chord fell by 2.65–9.71 dB. Every next chord matched exactly
+between 1 and 2 s in, as did the full final chord. Trial only.
+
+`forge_lab_clip.py WORKER PROJECT OUT` extracts bars 23–26 without cutting
+any held notes. Keel and Thump match from cold. One bar of preroll restored
+Beacon, but Haze, Arcwire, Brush and Fleck still differed. A new sequence
+does not carry the full performance's phase and voice history.
+
+For an exact editable excerpt use `lab --bars 23:26 Stems Lanterns.rizz`
+in the extracted folder. FIRST:LAST is inclusive, one-based. This references
+the full WAVs at sample 2,534,400, keeping every track separately editable.
+`lab --verify` checked all seven media references and `rizzdaw-cli validate`
+passed. `rizzdaw-cli render Lanterns.rizz out.wav --block 127 --rate 48000`
+matched all 460,800 stereo frames of the full project's block-511 render.
+Five invalid ranges and an existing target were rejected.
+
 ### Pedal and event overflow
 
 On `21e6bbcc`, install `lab/pressure_hold.rs` and `lab/breath.patch.json` in

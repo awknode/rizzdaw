@@ -10,17 +10,33 @@ from forge_lab_prism import renderer, HERE, write, digest
 from forge_lab_stems import check_reference, REFERENCE
 
 
-def run(worker, reference, out, report_sha=REFERENCE):
+def fundamental(x, hz):
+    """Composite mono phase; a unison lane's pitch cannot be inferred from it."""
+    import numpy as np
+    from scipy.signal import butter, sosfiltfilt
+    from forge_lab_phase import stats
+    mono=x.mean(axis=1)
+    shifted=mono*np.exp(-2j*np.pi*hz*np.arange(len(mono))/48000)
+    z=sosfiltfilt(butter(4,5,fs=48000,output='sos'),shifted)[24000:216000:48]
+    phase=np.unwrap(np.angle(z))
+    slope=np.polyfit(np.arange(len(z))/1000,phase,1)[0]
+    lo,hi=np.percentile(abs(z),[5,95])
+    return dict(fold=stats(x),beat_span_db=float(20*np.log10(hi/lo)),
+                low_to_median_db=float(20*np.log10(lo/np.median(abs(z)))),
+                composite_cents=float(1200*np.log2(1+slope/(2*np.pi*hz))))
+
+
+def run(worker, reference, out, report_sha=REFERENCE, registers=False):
     os.environ['OPENBLAS_NUM_THREADS']=os.environ['OMP_NUM_THREADS']='1'
     import numpy as np
     from scipy.io import wavfile
     from scipy.signal import butter, sosfiltfilt
     from forge_clock_match import match
-    from forge_lab_phase import stats
     from forge_lab_listen import build
 
     exe,trace=renderer(worker)
-    doc,stems=check_reference(reference,report_sha)
+    if not registers:
+        doc,stems=check_reference(reference,report_sha)
     out=out.resolve()
     out.mkdir(mode=0o700)
     for name in ('legacy','trial','matched'):
@@ -62,18 +78,24 @@ def run(worker, reference, out, report_sha=REFERENCE):
             ('detune',3,.085,0.,0.),('wide',3,.085,0.,1.),('scatter',3,.085,.7,1.)]:
         patch=prism if name=='original' else dict(prism,set={**prism['set'],'osc1.unison':stack,
               'osc1.blend':.65,'osc1.spread':spread,'osc1.random':scatter,'osc1.detune':detune})
+        if registers:
+            for key,hz in [(45,110),(57,220)]:
+                cell=f'{name}-{key}'
+                x=play(cell,patch,[[0,9360,key,100,0]])
+                report['tuning'][cell]=fundamental(x,hz)
+                pitched[cell]=x
+            continue
         x=play(name,patch,[[0,9360,33,100,0]])
         pitched[name]=x
-        # Demodulate A1. Phase in the presence of unison is a composite
-        # measurement, not a measurement of any individual oscillator lane.
-        mono=x.mean(axis=1)
-        shifted=mono*np.exp(-2j*np.pi*55*np.arange(len(mono))/48000)
-        z=sosfiltfilt(butter(4,5,fs=48000,output='sos'),shifted)[24000:216000:48]
-        phase=np.unwrap(np.angle(z))
-        slope=np.polyfit(np.arange(len(z))/1000,phase,1)[0]
-        lo,hi=np.percentile(abs(z),[5,95])
-        report['tuning'][name]=dict(fold=stats(x),beat_span_db=float(20*np.log10(hi/lo)),
-                   composite_cents=float(1200*np.log2(1+slope/(2*np.pi*55))))
+        report['tuning'][name]=fundamental(x,55)
+    if registers:
+        report.pop('reference')
+        for key in (45,57):
+            pair(f'Prism {key}',pitched[f'original-{key}'],pitched[f'scatter-{key}'])
+        write(out/'pairs.json',dict(pairs=pairs))
+        write(out/'report.json',report)
+        build(out/'pairs.json',out/'Listen.html')
+        return
     pair('Prism spread',pitched['original'],pitched['scatter'])
 
     breath=json.loads((HERE/'lab/breath.patch.json').read_bytes())
@@ -132,4 +154,5 @@ if __name__=='__main__':
     for name in ('worker','reference','out'):
         parser.add_argument(name,type=Path)
     parser.add_argument('--report-sha',default=REFERENCE)
+    parser.add_argument('--registers',action='store_true',help='Only the A2 and A3 controls; reference unused')
     run(**vars(parser.parse_args()))
