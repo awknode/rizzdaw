@@ -335,6 +335,10 @@ struct StructuralContext {
     host_values: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_active: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_echo_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_generations: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_end_generations: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_host_invalidations: Arc<[AtomicU64; PARAM_COUNT]>,
     structural_sequence: Arc<AtomicU64>,
     structural_published: Arc<AtomicU64>,
 }
@@ -348,6 +352,19 @@ impl StructuralContext {
 
     fn begin_host_replacement_write(&self, values: &[f64; PARAM_COUNT]) {
         for index in 0..PARAM_COUNT {
+            if index < 7 {
+                // Patch replacement changes the semantic meaning of every
+                // scalar value. Retire pre-replacement editor echo history and
+                // end any clean lifecycle window so a later host value matching
+                // a stale drag endpoint cannot be swallowed as synchronization.
+                let generation = self.editor_gesture_generations[index].load(SeqCst);
+                if generation != 0 {
+                    self.editor_gesture_host_invalidations[index].store(generation, SeqCst);
+                }
+                self.editor_gesture_end_generations[index].store(0, SeqCst);
+                self.editor_echo_write_sequences[index]
+                    .fetch_add(TRACKED_EDITOR_ECHOES as u64, SeqCst);
+            }
             self.host_write_active[index].fetch_add(1, SeqCst);
             self.host_write_sequences[index].fetch_add(1, SeqCst);
             self.host_values[index].store(values[index].to_bits(), SeqCst);
@@ -501,33 +518,6 @@ impl Plugin {
         let exchange = Arc::new(GenerationExchange::new(Generation::with_bank(bank)));
         let structural_sequence = Arc::new(AtomicU64::new(0));
         let structural_published = Arc::new(AtomicU64::new(0));
-        let structural = StructuralContext {
-            control: control.clone(),
-            exchange: exchange.clone(),
-            param_revisions: param_revisions.clone(),
-            host_values: host_values.clone(),
-            host_write_sequences: host_write_sequences.clone(),
-            host_write_active: host_write_active.clone(),
-            structural_sequence,
-            structural_published,
-        };
-        let program_request = Arc::new(AtomicU64::new(0));
-        let program_shutdown = Arc::new(AtomicBool::new(false));
-        #[cfg(test)]
-        let program_worker_gate = Arc::new(AtomicBool::new(true));
-        #[cfg(test)]
-        let worker = spawn_program_worker(
-            structural.clone(),
-            program_request.clone(),
-            program_shutdown.clone(),
-            program_worker_gate.clone(),
-        );
-        #[cfg(not(test))]
-        let worker = spawn_program_worker(
-            structural.clone(),
-            program_request.clone(),
-            program_shutdown.clone(),
-        );
         let editor_echo_values = Arc::new(std::array::from_fn(|_| {
             std::array::from_fn(|_| AtomicU64::new(0))
         }));
@@ -549,6 +539,37 @@ impl Plugin {
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let editor_gesture_host_invalidations =
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let structural = StructuralContext {
+            control: control.clone(),
+            exchange: exchange.clone(),
+            param_revisions: param_revisions.clone(),
+            host_values: host_values.clone(),
+            host_write_sequences: host_write_sequences.clone(),
+            host_write_active: host_write_active.clone(),
+            editor_echo_write_sequences: editor_echo_write_sequences.clone(),
+            editor_gesture_generations: editor_gesture_generations.clone(),
+            editor_gesture_end_generations: editor_gesture_end_generations.clone(),
+            editor_gesture_host_invalidations: editor_gesture_host_invalidations.clone(),
+            structural_sequence,
+            structural_published,
+        };
+        let program_request = Arc::new(AtomicU64::new(0));
+        let program_shutdown = Arc::new(AtomicBool::new(false));
+        #[cfg(test)]
+        let program_worker_gate = Arc::new(AtomicBool::new(true));
+        #[cfg(test)]
+        let worker = spawn_program_worker(
+            structural.clone(),
+            program_request.clone(),
+            program_shutdown.clone(),
+            program_worker_gate.clone(),
+        );
+        #[cfg(not(test))]
+        let worker = spawn_program_worker(
+            structural.clone(),
+            program_request.clone(),
+            program_shutdown.clone(),
+        );
         let process_block_counter = Arc::new(AtomicU64::new(0));
         let processing_epoch = Arc::new(AtomicU64::new(0));
         Self {

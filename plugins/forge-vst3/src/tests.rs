@@ -2290,6 +2290,41 @@ fn scalar_lifecycle_baseline_window_expires_while_stopped() {
 }
 
 #[test]
+fn scalar_preset_replacement_invalidates_stale_endpoint_echoes() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 64);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert!(plugin.select_factory_preset("Wobble 1/8T"));
+        assert_eq!(plugin.value(index), 0.50);
+        let revision_before_automation = plugin.param_revisions[index].load(SeqCst);
+
+        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.62)]);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_automation,
+            "post-preset automation matching a stale drag endpoint is authoritative, not an editor echo"
+        );
+        assert_eq!(plugin.value(index), 0.62);
+        drop(scalar);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn scalar_stopped_or_restarted_baseline_write_is_not_lifecycle_echo() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
