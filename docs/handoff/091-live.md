@@ -1,6 +1,19 @@
 # Native Rune instrument workflow · development only
 
-Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Baba's observations were on `7e906e2c`. Reproduce on the single combined checkpoint before disposition. No independent merge for musicians.
+Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Round 2 was on `7e906e2c`. Round 3 was on `4f9ccfa92ca69f6f0e7c0910af5c95319457a985`. No independent merge for musicians.
+
+### Round 3 · Kinetic Amber
+
+Baba reports 2.55 s first note in the software exercise, 977/977 notes after four preset changes, five live Forge instruments and three drums, 52 bars at 124 BPM. Studio WAV reported −11.2 LUFS, −1.4 dBTP, no clipped samples. Subjective listening and physical playback unconfirmed. Drum construction and stem production used helpers. The three-instrument ceiling did not recur.
+
+| Finding | Engineering evidence and next check |
+|---|---|
+| CLI render | [RE reproduced](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874083464) 49,196 differing non-silent frames on `d2ce0653`. [RE verified byte-identical PCM](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874200725) on `e14d8409` with the same four-preset fixture, legacy flag unset. |
+| Mono glide | Studio manual M7 mapped 0–250 ms over the saved patch. RE verified 1.42 s edit with overlap, detached and legato-only controls and retention of dedicated automation, 2/2. |
+| Matrix and Browser | Windows fixes through `5914c03a` integrated at `540de7cb`. [Real Win32 dock miss](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7873673118) corrected in source at `f72f0b13`. Recheck physical hit geometry. Compatibility print fixtures now explicitly request a print at `ff437f77`. |
+| Session | `f72f0b13` guarded Ctrl+Q, direct Browser tabs and Linux New fallback; verify no portal, dirty and cancel. `ff437f77` disambiguates new same-preset track names. |
+| Production | [Multi-clip rejection confirmed](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874137039). `e14d8409` direct apply 2/2 and post-fader source stems with sidechains running, export 9/9 and Output 3/3. `22c93038` adds native drum creation, variation and concise Forge captions. |
+| Other QA | [Voice inactive lanes and geometry](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7873879338) → WI-VOICE-41; [compact keyboard ceiling and slim collisions](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7874149851) → WI-SLIM-42. |
 
 | Baba Round 2 | Investigation and acceptance |
 |---|---|
