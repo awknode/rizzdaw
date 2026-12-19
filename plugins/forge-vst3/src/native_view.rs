@@ -941,6 +941,8 @@ mod x11 {
     type XConnectionNumber = unsafe extern "C" fn(Display) -> c_int;
     type XSelectInput = unsafe extern "C" fn(Display, Xid, isize) -> c_int;
     type XSetInputFocus = unsafe extern "C" fn(Display, Xid, c_int, c_ulong) -> c_int;
+    #[cfg(test)]
+    type XGetInputFocus = unsafe extern "C" fn(Display, *mut Xid, *mut c_int) -> c_int;
     type XLookupString = unsafe extern "C" fn(
         *mut XKeyEvent,
         *mut c_char,
@@ -1128,6 +1130,8 @@ mod x11 {
         connection_number: XConnectionNumber,
         select_input: XSelectInput,
         set_input_focus: XSetInputFocus,
+        #[cfg(test)]
+        get_input_focus: XGetInputFocus,
         lookup_string: XLookupString,
         pending: XPending,
         next_event: XNextEvent,
@@ -1172,6 +1176,8 @@ mod x11 {
                     .ok()?,
                 select_input: *library.get::<XSelectInput>(b"XSelectInput\0").ok()?,
                 set_input_focus: *library.get::<XSetInputFocus>(b"XSetInputFocus\0").ok()?,
+                #[cfg(test)]
+                get_input_focus: *library.get::<XGetInputFocus>(b"XGetInputFocus\0").ok()?,
                 lookup_string: *library.get::<XLookupString>(b"XLookupString\0").ok()?,
                 pending: *library.get::<XPending>(b"XPending\0").ok()?,
                 next_event: *library.get::<XNextEvent>(b"XNextEvent\0").ok()?,
@@ -1514,6 +1520,19 @@ mod x11 {
                 };
                 let _ = (x.set_input_focus)(self.display, target, REVERT_TO_PARENT, CURRENT_TIME);
                 let _ = (x.flush)(self.display);
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn keyboard_focus_target(&self) -> Option<usize> {
+            let x = xlib()?;
+            let _serial = x11_serial();
+            unsafe {
+                let _ = (x.sync)(self.display, 0);
+                let mut focus = 0;
+                let mut revert_to = 0;
+                let _ = (x.get_input_focus)(self.display, &mut focus, &mut revert_to);
+                (focus != 0).then_some(focus as usize)
             }
         }
 

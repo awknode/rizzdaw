@@ -482,6 +482,7 @@ enum BrowserPress {
 #[derive(Clone)]
 struct ExactEntryState {
     control_index: usize,
+    structural_sequence: u64,
     opened: String,
     text: String,
     cursor: usize,
@@ -1937,6 +1938,7 @@ impl EditorView {
         let Some(opening) = opening else {
             return false;
         };
+        let structural_sequence = self.scalar.lock().unwrap().structural_sequence();
         if self.begin_scalar_index(control_index) != kResultOk {
             return false;
         }
@@ -1945,6 +1947,7 @@ impl EditorView {
             state.focused_control = control_index;
             state.exact_entry = Some(ExactEntryState {
                 control_index,
+                structural_sequence,
                 cursor: opening.len(),
                 text: opening.clone(),
                 opened: opening,
@@ -7220,10 +7223,34 @@ impl EditorView {
         })
     }
 
+    fn close_structurally_stale_exact_entry(&self) {
+        let structural_sequence = self.scalar.lock().unwrap().structural_sequence();
+        let stale = {
+            let mut state = self.state.lock().unwrap();
+            if state
+                .exact_entry
+                .as_ref()
+                .is_some_and(|entry| entry.structural_sequence != structural_sequence)
+            {
+                state.exact_entry.take().is_some()
+            } else {
+                false
+            }
+        };
+        if stale {
+            // The replacement owns the patch and host values. Cancellation only
+            // closes the already-open gesture; it must not write the stale typed
+            // draft back over the newer structural edit.
+            let _ = self.finish_gesture(true, false);
+            self.sync_browser_keyboard_focus();
+        }
+    }
+
     fn refresh_visual(&self) {
         if self.ui_thread_error() {
             return;
         }
+        self.close_structurally_stale_exact_entry();
         let (native, width, height, scale, focused, focused_control, gesture_control) = {
             let state = self.state.lock().unwrap();
             let Some(native) = state.native.clone() else {

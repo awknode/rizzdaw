@@ -144,7 +144,13 @@ input insertion plus Backspace/Delete and Left/Right/Home/End cursor movement
 are scoped to the edit. Delete or Home reset the rotary only when no exact
 edit is active. Escape with no active edit remains unhandled so the host outer
 focus chain can leave the surface. Host-reserved Control/Alt/Command chords
-cancel any unconfirmed edit and remain host-owned.
+cancel any unconfirmed edit and remain host-owned. A structural patch
+replacement supersedes an uncommitted exact transaction: the next adapter
+visual reconciliation, including a resize or timer repaint after the
+replacement, closes that stale transaction without committing or restoring
+its draft over the replacement, returns native keyboard focus to the parent,
+keeps the originating control as the adapter focus lane, and closes the
+already-open host gesture exactly once.
 
 ## Preview and publication separation
 

@@ -1583,6 +1583,158 @@ fn editor_exact_entry_escape_and_tab_cancel_or_move_focus() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_exact_entry_native_focus_returns_after_invalid_escape_and_structural_resize() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_view::NativeWindow::create_test_parent(1280, 720)
+            .expect("native exact-entry focus test requires a display/window system");
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let child = view.native_handle();
+        assert_ne!(child, 0);
+        let focus_target = || {
+            parent
+                .keyboard_focus_target()
+                .expect("X11 input focus query must succeed")
+        };
+        let replace_text = |text: &str| {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+                kResultOk
+            );
+            for _ in 0..16 {
+                assert_eq!(
+                    view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                    kResultOk
+                );
+            }
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+        let osc1_index = param_index(ID_OSC1_POS).unwrap();
+        let gesture_counts = || {
+            let events = scalar_gesture_events(&recorder);
+            (
+                events.iter().filter(|(kind, _, _)| *kind == 0).count(),
+                events.iter().filter(|(kind, _, _)| *kind == 1).count(),
+                events.iter().filter(|(kind, _, _)| *kind == 2).count(),
+            )
+        };
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(focus_target(), child);
+        replace_text("bad");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert!(
+            view.test_exact_entry_state().unwrap().2.is_some(),
+            "invalid input must keep the same exact transaction retryable"
+        );
+        assert_eq!(
+            focus_target(),
+            child,
+            "the retryable invalid transaction must keep native keyboard focus"
+        );
+        replace_text("0.625");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        assert!((plugin.value(osc1_index) - 0.625).abs() < 1e-12);
+        assert_eq!(
+            focus_target(),
+            parent.handle(),
+            "closing the corrected invalid entry must return native keyboard focus to the parent"
+        );
+        assert_eq!(view.test_focused_control(), 2);
+        assert_eq!(gesture_counts(), (1, 1, 1));
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(focus_target(), child);
+        replace_text("0.9");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        assert!((plugin.value(osc1_index) - 0.625).abs() < 1e-12);
+        assert_eq!(
+            focus_target(),
+            parent.handle(),
+            "Escape cancellation must return native keyboard focus to the parent"
+        );
+        assert_eq!(gesture_counts(), (1, 0, 1));
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(focus_target(), child);
+        replace_text("0.9");
+        assert!(plugin.select_factory_preset("Rain Chain"));
+        let mut resized = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 540,
+        };
+        assert_eq!(view_ptr.onSize(&mut resized), kResultOk);
+        assert_eq!(
+            view.test_exact_entry_state(),
+            None,
+            "a structural replacement observed across resize must close the stale exact transaction"
+        );
+        assert_eq!(
+            focus_target(),
+            parent.handle(),
+            "structural cancellation across resize must return native keyboard focus to the parent"
+        );
+        let rain_patch = rizz_dsp::forge::presets::find("Rain Chain")
+            .unwrap()
+            .patch_json();
+        let rain_osc1 = patch_parameters(&rain_patch)[osc1_index];
+        assert_eq!(
+            plugin.value(osc1_index).to_bits(),
+            rain_osc1.to_bits(),
+            "the unconfirmed typed draft must not overwrite the structural replacement"
+        );
+        let control_patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(control_patch["preset"], "Rain Chain");
+        assert_eq!(view.test_focused_control(), 2);
+        assert_eq!(gesture_counts(), (1, 0, 1));
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
 #[test]
 fn rotary_home_reset_matches_delete_and_modifier_chords_remain_host_owned() {
     unsafe {
