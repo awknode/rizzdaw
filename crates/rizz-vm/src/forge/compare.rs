@@ -213,7 +213,12 @@ impl DraftCompare {
         let route_change_count = changed_route_slots(&original, draft).len();
         let rate_pattern_change_count = RATE_PATTERNS
             .iter()
-            .filter(|key| draft.original()["set"].get(*key) != draft.patch()["set"].get(*key))
+            .filter(|key| {
+                !rate_patterns_semantically_equal(
+                    draft.original()["set"].get(*key),
+                    draft.patch()["set"].get(*key),
+                )
+            })
             .count();
         let preset_identity_changed = draft.original().get("preset") != draft.patch().get("preset");
         let modified = draft.dirty();
@@ -281,6 +286,27 @@ impl DraftCompare {
             accessibility_text,
             compare_revision: self.compare_revision,
         })
+    }
+}
+
+fn rate_patterns_semantically_equal(
+    loaded: Option<&serde_json::Value>,
+    draft: Option<&serde_json::Value>,
+) -> bool {
+    match (loaded, draft) {
+        (None, None) => true,
+        (Some(loaded), Some(draft)) => {
+            loaded["steps"] == draft["steps"]
+                && loaded
+                    .get("mode")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("reset")
+                    == draft
+                        .get("mode")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("reset")
+        }
+        _ => false,
     }
 }
 

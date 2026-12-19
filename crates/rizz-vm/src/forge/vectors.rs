@@ -5097,6 +5097,7 @@ pub struct DraftCompareVectorReport {
     pub topology_scalar_change_count: usize,
     pub topology_rate_pattern_change_count: usize,
     pub rate_pattern_status_visible: bool,
+    pub equivalent_reset_not_counted: bool,
     pub compare_revision_after_round_trip: u64,
 }
 
@@ -5203,6 +5204,25 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
     )?;
     let pattern_view = pattern_compare.view(&pattern_draft)?;
 
+    let explicit_reset = json!({
+        "mode":"reset",
+        "steps":[{"length":"1/2","rate":"1/4"}]
+    });
+    let mut reset_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"lfo1.pattern":explicit_reset},"route":[]}),
+    )?;
+    reset_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"steps":[{"length":"1/2","rate":"1/4"}]})),
+    )?;
+    let mut reset_compare = DraftCompare::new();
+    assert_compare(
+        reset_compare.begin(&reset_draft)?,
+        "enter equivalent-reset compare",
+    )?;
+    let reset_view = reset_compare.view(&reset_draft)?;
+
     let report = DraftCompareVectorReport {
         clean_compare_rejected,
         compare_entered,
@@ -5236,6 +5256,8 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         topology_rate_pattern_change_count: pattern_view.rate_pattern_change_count,
         rate_pattern_status_visible: pattern_view.status_text.contains("rate pattern")
             && !pattern_view.status_text.contains("representation-only"),
+        equivalent_reset_not_counted: reset_view.rate_pattern_change_count == 0
+            && reset_view.status_text.contains("representation-only"),
         compare_revision_after_round_trip: compare.compare_revision(),
     };
     if !report.clean_compare_rejected
@@ -5266,6 +5288,7 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         || report.topology_scalar_change_count == 0
         || report.topology_rate_pattern_change_count != 1
         || !report.rate_pattern_status_visible
+        || !report.equivalent_reset_not_counted
     {
         return Err(format!(
             "draft compare vector semantic mismatch: {}",

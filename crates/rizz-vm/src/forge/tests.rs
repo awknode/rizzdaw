@@ -2993,6 +2993,44 @@ fn draft_compare_counts_rate_pattern_topology() {
 }
 
 #[test]
+fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
+    use crate::forge::compare::DraftCompare;
+
+    let explicit_reset = json!({
+        "mode":"reset",
+        "steps":[{"length":"1/2","rate":"1/4"}]
+    });
+    let mut draft = Draft::new(
+        target(),
+        json!({"version":1,"set":{"lfo1.pattern":explicit_reset},"route":[]}),
+    )
+    .unwrap();
+    draft
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({"steps":[{"length":"1/2","rate":"1/4"}]})),
+        )
+        .unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(compare.begin(&draft).unwrap());
+    let view = compare.view(&draft).unwrap();
+    assert_eq!(view.rate_pattern_change_count, 0);
+    assert!(view.status_text.contains("representation-only"));
+
+    draft
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({
+                "mode":"continuous",
+                "steps":[{"length":"1/2","rate":"1/4"}]
+            })),
+        )
+        .unwrap();
+    let view = compare.view(&draft).unwrap();
+    assert_eq!(view.rate_pattern_change_count, 1);
+}
+
+#[test]
 fn draft_compare_rejects_cross_target_reuse() {
     use crate::forge::compare::DraftCompare;
 
