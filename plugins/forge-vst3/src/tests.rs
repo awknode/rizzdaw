@@ -17912,6 +17912,335 @@ fn interchange_state_bytes(patch: &str) -> Vec<u8> {
     .unwrap()
 }
 
+struct PortableUserSound {
+    original_patch: String,
+    folded_patch: String,
+    session: Vec<u8>,
+    macros: [f32; 8],
+    glide_end: f64,
+}
+
+fn portable_macro_value(params: &[f64; PARAM_COUNT], index: usize, start: f64, end: f64) -> f32 {
+    let descriptor = &DESCRIPTORS[index];
+    let low = descriptor.normalize(start).unwrap();
+    let high = descriptor.normalize(end).unwrap();
+    let value = (params[index] - low) / (high - low);
+    assert!(
+        (0.0..=1.0).contains(&value),
+        "portable user-bank host value must fit the stock Studio rack mapping"
+    );
+    value as f32
+}
+
+fn portable_user_sound(name: &str, osc1_pos: f64) -> PortableUserSound {
+    // v1 patch controls are normalized, while Studio rack endpoints are plain.
+    // Endpoint-normalized cutoffs make the macro round trip exact.
+    let cutoff80 = DESCRIPTORS[0].normalize(80.0).unwrap();
+    let cutoff200 = DESCRIPTORS[1].normalize(200.0).unwrap();
+    let patch = serde_json::json!({
+        "version": 1,
+        "preset": name,
+        "set": {
+            "osc1.table": "Basic",
+            "osc1.pos": 0.2,
+            "filter1.mode": "low",
+            "filter1.cutoff": cutoff80,
+            "filter1.resonance": 0.42,
+            "filter2.cutoff": cutoff200,
+            "env1.sustain": 1.0,
+        },
+        "route": [{
+            "slot": 3,
+            "source": "velocity",
+            "dest": "osc1.pos",
+            "depth": 0.2,
+        }],
+    })
+    .to_string();
+    let base = patch_parameters(&patch);
+    let mut params = base;
+    params[2] = osc1_pos;
+    params[6] = 0.5;
+    assert_eq!(
+        params[WHEEL..PROGRAM],
+        base[WHEEL..PROGRAM],
+        "Studio portable user banks reject performance state"
+    );
+    let session = encode_session_state(&patch, params, RecipeStateClass::Exact)
+        .unwrap()
+        .into_bytes();
+
+    // Mirror Studio's portable-user-bank fold: edited values for the seven
+    // host-backed destinations become explicit patch controls, while the
+    // macros below remain the consumer-visible Studio rack values.
+    let mut folded: serde_json::Value = serde_json::from_str(&patch).unwrap();
+    for (index, descriptor) in DESCRIPTORS.iter().take(7).enumerate() {
+        if params[index] != base[index] {
+            folded["set"][descriptor.key] = serde_json::json!(params[index]);
+        }
+    }
+    let folded_patch = folded.to_string();
+
+    let glide_end = if params[6] * 2.0 > 0.25 { 2.0 } else { 0.25 };
+    let macros = [
+        portable_macro_value(&params, 0, 80.0, 8000.0),
+        portable_macro_value(&params, 1, 200.0, 12000.0),
+        portable_macro_value(&params, 2, 0.0, 1.0),
+        portable_macro_value(&params, 3, 0.0, 1.0),
+        portable_macro_value(&params, 4, 0.0, 1.0),
+        portable_macro_value(&params, 5, 0.0, 1.0),
+        portable_macro_value(&params, 6, 0.0, glide_end),
+        0.5,
+    ];
+    PortableUserSound {
+        original_patch: patch,
+        folded_patch,
+        session,
+        macros,
+        glide_end,
+    }
+}
+
+fn portable_user_sound_track(sound: &PortableUserSound) -> Track {
+    let fields = serde_json::json!({
+        (MusicRack::KEY): {
+            "version": 1,
+            "name": "Forge",
+            "bypass": false,
+            "instrument": true,
+            "labels": [
+                "Cutoff", "Filter 2", "Table 1", "Table 2",
+                "Osc 1", "Osc 2", "Glide", "Macro 8",
+            ],
+            "macros": sound.macros,
+            "chains": [{
+                "name": "Forge",
+                "mute": false,
+                "gain_db": 0.0,
+                "pan": 0.0,
+                "tone": "Silk",
+                "keys": [0, 127],
+                "velocities": [1, 127],
+                "transpose": 0,
+                "swing": 0.0,
+                "beats": 1,
+                "stages": [],
+            }],
+        },
+        (RACK_KEY): {
+            "version": 1,
+            "mappings": [
+                {"macro": 1, "target": "forge.filter1.cutoff", "start": 80.0, "end": 8000.0},
+                {"macro": 2, "target": "forge.filter2.cutoff", "start": 200.0, "end": 12000.0},
+                {"macro": 3, "target": "forge.osc1.pos", "start": 0.0, "end": 1.0},
+                {"macro": 4, "target": "forge.osc2.pos", "start": 0.0, "end": 1.0},
+                {"macro": 5, "target": "forge.osc1.level", "start": 0.0, "end": 1.0},
+                {"macro": 6, "target": "forge.osc2.level", "start": 0.0, "end": 1.0},
+                {"macro": 7, "target": "forge.glide.time", "start": 0.0, "end": sound.glide_end},
+            ],
+        },
+    });
+    Track::new(TrackId::new(), "portable user bank", Rgb::new(0, 0, 0))
+        .with_native_instrument(Some(NativeInstrumentSlot {
+            id: DeviceId::new(),
+            enabled: true,
+            patch_json: sound.folded_patch.clone(),
+        }))
+        .with_passthrough(Passthrough::from_json(fields.to_string()))
+}
+
+fn direct_portable_user_sound(sound: &PortableUserSound, frames: i32) -> Stereo {
+    let track = portable_user_sound_track(sound);
+    let rack = RackInputs::read(&track).unwrap().unwrap();
+    assert!(rack.drives("forge.osc1.pos"));
+    assert!(rack.drives("forge.glide.time"));
+    let mut banks = RecipeBanks::default();
+    let mut patch = banks.bind(&sound.folded_patch).unwrap();
+    patch.rack = Some(rack);
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48_000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let positions: Vec<_> = (0..i64::from(frames)).collect();
+    let events = [LiveEvent {
+        sample: 1,
+        gate: LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: 1.,
+        },
+    }];
+    let mut left = vec![0.; frames as usize];
+    let mut right = vec![0.; frames as usize];
+    node.render_live(&positions, &events, &mut left, &mut right, &mut ());
+    (left, right)
+}
+
+fn render_state_bytes_audio(bytes: &[u8], frames: i32) -> (Stereo, Vec<u8>) {
+    let component = instance();
+    assert_eq!(restore_state_bytes(&component, bytes), kResultOk);
+    let processor = component.cast::<IAudioProcessor>().unwrap();
+    prepare(&component, &processor, frames);
+    let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let audio = process(&processor, on.as_ptr(), frames);
+    let captured = save_state_bytes(&component);
+    terminate_instance(&component);
+    (audio, captured)
+}
+
+#[test]
+fn portable_user_bank_missing_identity_recalls_embedded_edit_across_plugin_instances() {
+    let name = "My missing reed";
+    assert!(presets::find(name).is_none());
+    let sound = portable_user_sound(name, 0.75);
+    let original: serde_json::Value = serde_json::from_str(&sound.original_patch).unwrap();
+    let folded: serde_json::Value = serde_json::from_str(&sound.folded_patch).unwrap();
+    assert_eq!(original["set"]["osc1.pos"], serde_json::json!(0.2));
+    assert_eq!(folded["set"]["osc1.pos"], serde_json::json!(0.75));
+    assert_eq!(folded["set"]["glide.time"], serde_json::json!(0.5));
+    assert_eq!(folded["preset"], serde_json::json!(name));
+
+    let session = decode_session_state(&sound.session).unwrap();
+    assert_eq!(session.recipe_state, RecipeStateClass::Exact);
+    assert_eq!(session.params[2], 0.75);
+    assert_eq!(session.params[6], 0.5);
+    let session_patch: serde_json::Value = serde_json::from_str(&session.patch_json).unwrap();
+    assert_eq!(session_patch["preset"], serde_json::json!(name));
+
+    let studio = direct_portable_user_sound(&sound, 512);
+    let (first, captured) = render_state_bytes_audio(&sound.session, 512);
+    assert_eq!(
+        captured, sound.session,
+        "rendering a note must not rewrite the portable user-bank state"
+    );
+    assert_eq!(
+        stereo_bits(&first),
+        stereo_bits(&studio),
+        "the embedded portable sound must match the corresponding Studio rack lane"
+    );
+    let (recalled, _) = render_state_bytes_audio(&captured, 512);
+    assert_eq!(
+        stereo_bits(&recalled),
+        stereo_bits(&first),
+        "an edited custom user sound must recall on a fresh plug-in instance"
+    );
+}
+
+#[test]
+fn portable_silk_name_collision_labels_do_not_resolve_to_silk_or_factory() {
+    let upper = portable_user_sound("Silk", 0.25);
+    let lower = portable_user_sound("silk", 0.75);
+    assert!(upper.original_patch.contains("\"preset\":\"Silk\""));
+    assert!(lower.original_patch.contains("\"preset\":\"silk\""));
+    assert!(presets::find("Silk").is_none());
+    assert!(presets::find("silk").is_none());
+
+    let upper_audio = render_state_bytes_audio(&upper.session, 512).0;
+    let lower_audio = render_state_bytes_audio(&lower.session, 512).0;
+    assert_eq!(
+        stereo_bits(&upper_audio),
+        stereo_bits(&direct_portable_user_sound(&upper, 512))
+    );
+    assert_eq!(
+        stereo_bits(&lower_audio),
+        stereo_bits(&direct_portable_user_sound(&lower, 512))
+    );
+    assert_ne!(
+        stereo_bits(&upper_audio),
+        stereo_bits(&lower_audio),
+        "colliding user labels must remain display identity only; the embedded edits still differ"
+    );
+
+    let tested = instance();
+    let reference = instance();
+    assert_eq!(restore_state_bytes(&tested, &upper.session), kResultOk);
+    assert_eq!(restore_state_bytes(&reference, &upper.session), kResultOk);
+    let tested_processor = tested.cast::<IAudioProcessor>().unwrap();
+    let reference_processor = reference.cast::<IAudioProcessor>().unwrap();
+    prepare(&tested, &tested_processor, 512);
+    prepare(&reference, &reference_processor, 512);
+
+    // A label alone is not a patch. Like Studio's explicit live-instrument
+    // loader, the plug-in must reject it rather than synthesize Silk.
+    let label_only = serde_json::json!({"version": 1, "preset": "Silk"}).to_string();
+    let malformed = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "patch": label_only,
+        "params": patch_parameters(&label_only),
+    }))
+    .unwrap();
+    assert_eq!(restore_state_bytes(&tested, &malformed), kResultFalse);
+    assert_eq!(
+        save_state_bytes(&tested),
+        upper.session,
+        "rejecting a label-only collision input must not mutate the current custom sound"
+    );
+
+    let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    assert_eq!(
+        stereo_bits(&process(&tested_processor, on.as_ptr(), 512)),
+        stereo_bits(&process(&reference_processor, on.as_ptr(), 512)),
+        "the rejected collision input must leave the live generation untouched"
+    );
+    terminate_instance(&tested);
+    terminate_instance(&reference);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_user_bank_portable_sound_matches_studio_and_recaptures_state() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    let sound = portable_user_sound("My missing reed", 0.75);
+    let envelope = native_loader_state_envelope(&sound.session);
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+    let instance = rizz_core::PluginInstanceId::new();
+    host.authorize_instrument(instance, FORGE_ID).unwrap();
+    assert_eq!(
+        host.restore_instance(FORGE_ID, "Forge", instance, Some(&envelope)),
+        rizz_plugin_clap::host_service::RestoreOutcome::Restored
+    );
+    let (mut processor, _) = host.checkout_processor(instance, 48_000, 256).unwrap();
+    let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(1);
+    events.note(1, 1, 60, 127);
+    let mut left = vec![0.; 256];
+    let mut right = vec![0.; 256];
+    processor.play(&mut left, &mut right, &events);
+    drop(processor);
+    host.poll();
+    assert!(!host.is_active(instance));
+    assert_eq!(
+        host.capture_state(instance).unwrap().as_deref(),
+        Some(envelope.as_slice()),
+        "the native host must recapture the portable session byte-exactly"
+    );
+    host.remove_instance(instance);
+
+    let audio = (left, right);
+    assert_eq!(
+        stereo_bits(&audio),
+        stereo_bits(&direct_portable_user_sound(&sound, 256)),
+        "the actual native Linux host must render the embedded user sound exactly like Studio"
+    );
+    assert!(
+        audio
+            .0
+            .iter()
+            .chain(&audio.1)
+            .any(|sample| sample.abs() > 0.001),
+        "portable user-bank comparison must render audible output"
+    );
+}
+
 #[test]
 fn interchange_corpus_positive_patches_replace_render_and_recall() {
     unsafe {

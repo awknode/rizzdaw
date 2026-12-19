@@ -436,6 +436,17 @@ Implemented and covered by the embedded host harness:
   two-second range, so macro value `0.71` denotes 1.42 seconds there. The
   first note is bit-identical across the two glide sessions, the octave
   retarget is render-distinct, and the pressure step is independently audible;
+- cross-consumer portable user-bank recall: an exact recipe-identity session
+  whose embedded controls carry a custom edit folds the seven host-backed
+  values into the self-contained patch. The plug-in restores it without a
+  factory lookup, recalls it on a fresh instance byte-exactly, and renders it
+  bit-identically to the corresponding Studio rack lane, including the widened
+  two-second glide mapping. The actual native Linux host produces the same
+  bits and recaptures its portable state byte-exactly. Missing labels such as
+  `My missing reed` remain display identity only; colliding `Silk`/`silk`
+  labels retain their distinct embedded edits rather than resolving to Silk or
+  any factory preset, and a label-only patch without `set` is rejected without
+  mutating the live generation;
 - block-size-independent rendering across uniform 32-1024 sample blocks and
   irregular changing block sizes;
 - pitch bend through the shared voice path;
