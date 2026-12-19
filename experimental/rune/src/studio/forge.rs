@@ -122,6 +122,26 @@ pub(super) fn open_first_editor_env1(s: &mut Studio) {
     open_first_editor_group(s, 5);
 }
 
+/// Capture/verification entry: cohesive ENV2 section with the independent
+/// target selector, an enabled scoped reset and assigned-route rows — the
+/// capture seeds edits and matrix topology so every chrome row is visible.
+pub(super) fn open_first_editor_env2(s: &mut Studio) {
+    open_first_editor_group(s, 6);
+    if let Some(e) = s.forge.editor.as_mut() {
+        let _ = e.draft.set_plain("env2.decay", 1.4);
+        let _ = e.draft.set_plain("env2.sustain", 0.55);
+        let _ = e.draft.route(
+            2,
+            Some(serde_json::json!({"slot":2,"source":"env2","dest":"osc1.pos","depth":0.35})),
+        );
+        let _ = e.draft.route(
+            3,
+            Some(serde_json::json!({"slot":3,"source":"lfo1","via":"env2","dest":"filter1.cutoff","depth":-0.25})),
+        );
+        let _ = e.draft.set_plain("matrix.2.depth", -0.5);
+    }
+}
+
 /// Capture/verification entry: cohesive filter 1 response section.
 pub(super) fn open_first_editor_filter1(s: &mut Studio) {
     open_first_editor_group(s, 3);

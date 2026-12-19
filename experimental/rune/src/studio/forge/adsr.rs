@@ -2,14 +2,15 @@
 //! with Rune chrome. Status copy, focus order, preview geometry, samples and
 //! drag transactions come from `rizz_vm::forge::envelope`; layout flow, pixels,
 //! input routing and scrolling stay host-owned here.
-use super::super::Studio;
+use super::super::{Studio, fx};
 use super::controls::{Cursor, tile};
 use super::dock::Dock;
 use super::edit;
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor};
 use rizz_vm::forge::envelope::{
     ENVELOPE_ADSR_COMPACT_WIDTH, ENVELOPE_ADSR_CURVE_SPACING, ENVELOPE_ADSR_SPACING, EnvelopeDrag,
-    EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view,
+    EnvelopeHandle, EnvelopeRouteRole, envelope_adsr_required_height, envelope_adsr_view,
+    envelope_target_selection_view, reset_envelope,
 };
 use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, Tokens};
@@ -21,12 +22,22 @@ pub(super) fn envelope_number(section: usize) -> Option<usize> {
     (5..=7).contains(&section).then(|| section - 4)
 }
 
+/// Host chrome the cohesive envelope section adds around the canonical
+/// frame: the target selector row, the routes status line and one row per
+/// modulation target assigned to the inspected envelope.
+fn host_chrome_height(draft: &Draft, n: usize) -> f32 {
+    let routes =
+        draft.routes_from(&format!("env{n}")).len() + draft.routes_via(&format!("env{n}")).len();
+    // selector row + gap, routes status + one row per assignment + trailing gap
+    28. + 6. + 16. + (routes as f32) * 16. + 6.
+}
+
 /// Height the sound page must allocate for the cohesive section at this
 /// width, including the pager navigation row the host adds above the
 /// canonical section content.
-pub(super) fn required_height(width: f32) -> f32 {
+pub(super) fn required_height(draft: &Draft, n: usize, width: f32) -> f32 {
     let compact = width < ENVELOPE_ADSR_COMPACT_WIDTH;
-    28. + 6. + envelope_adsr_required_height(compact)
+    28. + 6. + envelope_adsr_required_height(compact) + host_chrome_height(draft, n)
 }
 
 fn descriptor(key: &str) -> Option<&'static Descriptor> {
@@ -320,10 +331,101 @@ pub(super) fn view(
                 .max_lines(1),
         );
 
+    // Canonical reset lane, scoped to the eight controls of the inspected
+    // envelope exactly: matrix routes and the other two envelopes are
+    // deliberately outside its scope. One press is one semantic edit.
+    let reset_key = format!("forge-adsr{n}-reset");
+    let reset_face = fx::button(
+        t,
+        reset_key.clone(),
+        &view.reset.label,
+        96.,
+        false,
+        enabled && view.reset.enabled,
+        |_| {},
+    )
+    .label(view.reset.accessibility_label.clone())
+    .help(view.reset.accessibility_help.clone());
+    let reset = if enabled && view.reset.enabled {
+        dock.button(reset_face, reset_key, move |s, _| {
+            edit(s, target, move |draft| {
+                reset_envelope(draft, n)?;
+                Ok(())
+            });
+        })
+    } else {
+        reset_face
+    };
+    let retrig = retrig.child(reset);
+
+    // Independent target selection: choosing an envelope only inspects it —
+    // the selection is pager navigation state, never a patch mutation, and
+    // each envelope retains its own values and target assignments.
+    let mut selector = row().center_y().gap(4.).key("forge-env-select");
+    if let Ok(selection) = envelope_target_selection_view(draft, n) {
+        for target_view in &selection.targets {
+            let select_key = format!("forge-env-select-{}", target_view.number);
+            let chosen = target_view.number == n;
+            let face = fx::button(
+                t,
+                select_key.clone(),
+                &target_view.title,
+                64.,
+                chosen,
+                enabled,
+                |_| {},
+            )
+            .label(target_view.accessibility_label.clone())
+            .help(target_view.accessibility_help.clone());
+            let number = target_view.number;
+            // All three stay ring stops even when already selected: the
+            // cursor must never skip a visible target, and re-selecting the
+            // inspected envelope is an idempotent no-op.
+            let face = if enabled {
+                dock.button(face, select_key, move |s, _| {
+                    // Selection is navigation only: same semantics as the
+                    // pager's own group stepping, never a draft edit.
+                    let state = &mut s.forge.controls;
+                    state.group = 4 + number;
+                    state.anchor = 0;
+                })
+            } else {
+                face
+            };
+            selector = selector.child(face);
+        }
+    }
+
+    // Assigned-route visualization: patch topology rows beside the envelope
+    // being inspected. Selection and editing remain matrix-owned; these rows
+    // are read-only feedback, coloured by how each route uses the envelope.
+    let mut routes = col().gap(2.).key(format!("forge-adsr{n}-routes")).child(
+        text(view.routes_text.clone())
+            .font(CAPTION)
+            .color(t.secondary)
+            .max_lines(1)
+            .key(format!("forge-adsr{n}-routes-status")),
+    );
+    for assigned in &view.assigned_routes {
+        let color = match assigned.role {
+            EnvelopeRouteRole::Source => t.accent,
+            EnvelopeRouteRole::Via => t.text,
+        };
+        routes = routes.child(
+            text(assigned.summary.clone())
+                .font(CAPTION)
+                .color(color)
+                .max_lines(1)
+                .key(format!("forge-adsr{n}-route-{}", assigned.slot))
+                .label(assigned.accessibility_label.clone()),
+        );
+    }
+
     col()
         .key(format!("forge-adsr{n}"))
-        .size(width, height)
+        .size(width, height + host_chrome_height(draft, n))
         .gap(ENVELOPE_ADSR_SPACING)
+        .child(selector)
         .child(title)
         .child(strip)
         .child(status)
@@ -332,4 +434,5 @@ pub(super) fn view(
         .child(curve_row)
         .child(el().h(ENVELOPE_ADSR_SPACING))
         .child(retrig)
+        .child(routes)
 }

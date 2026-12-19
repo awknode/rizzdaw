@@ -428,8 +428,8 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
             || super::lfosection::lfo_number(group).is_some());
     let cohesive_section = sound_cohesive || e.page == Page::Matrix;
     if sound_cohesive {
-        let needed = if super::adsr::envelope_number(group).is_some() {
-            super::adsr::required_height(width - 16.)
+        let needed = if let Some(env_n) = super::adsr::envelope_number(group) {
+            super::adsr::required_height(&e.draft, env_n, width - 16.)
         } else if super::fresponse::filter_number(group).is_some() {
             super::fresponse::required_height(width - 16.)
         } else if super::osection::oscillator_number(group).is_some() {
@@ -2547,6 +2547,264 @@ mod tests {
             "cancel must restore the patch"
         );
         assert!(rt.find("forge-edit").is_some(), "cancel closes the session");
+        let _ = track;
+        Ok(())
+    }
+
+    /// WI-ENV-24: independent ENV1/2/3 target selection, scoped reset with
+    /// retained matrix depth overrides, transactional Cancel and one Apply.
+    #[test]
+    fn envelope_targets_independent_reset_depth_cancel_apply() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-env24-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let revision = s.song.ctl.document_revision();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 760.),
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 5);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let plain = |rt: &Runtime<Studio>, key: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.plain(key))
+                .unwrap_or_default()
+        };
+        let key = |rt: &mut Runtime<Studio>, k: rune::Key| {
+            let event = rune::KeyEvent::from(k);
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+
+        // Canonical independent-target chrome: the selector offers all three
+        // envelopes, the reset lane exists beside retrigger, and the routes
+        // status line summarizes assignments for the inspected envelope.
+        for k in [
+            "forge-env-select-1",
+            "forge-env-select-2",
+            "forge-env-select-3",
+            "forge-adsr1-reset",
+            "forge-adsr1-routes-status",
+        ] {
+            assert!(rt.find(k).is_some(), "missing target chrome {k}");
+        }
+
+        // Edit env1.attack through the rotary lane: click focuses, arrows
+        // step the canonical draft preview.
+        rt.click("forge-deep-env1.attack");
+        rt.frame(0.016);
+        let attack1_0 = plain(&rt, "env1.attack");
+        key(&mut rt, rune::Key::Up);
+        let attack1_edited = plain(&rt, "env1.attack");
+        assert!(attack1_edited > attack1_0, "env1 attack must step up");
+
+        // Selecting Env 2 is navigation only: the draft edit revision does
+        // not move, no undo history appears, and the env1 edit is retained.
+        let edits_before = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .edit_revision();
+        rt.click("forge-env-select-2");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(rt.find("forge-adsr2").is_some(), "env2 section must render");
+        assert_eq!(
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .draft
+                .edit_revision(),
+            edits_before,
+            "target selection must never mutate the draft"
+        );
+        assert_eq!(
+            plain(&rt, "env1.attack"),
+            attack1_edited,
+            "env1 edit retained"
+        );
+        // env2 is independent: its attack never moved while env1 was edited.
+        let attack2_0 = plain(&rt, "env2.attack");
+        assert!(
+            (attack2_0 - attack1_edited).abs() > 1e-9,
+            "env2 attack must be independent of the env1 edit"
+        );
+
+        // Edit two env2 controls so the scoped reset has multiple victims.
+        rt.click("forge-deep-env2.decay");
+        rt.frame(0.016);
+        let decay2_0 = plain(&rt, "env2.decay");
+        key(&mut rt, rune::Key::Up);
+        assert!(plain(&rt, "env2.decay") > decay2_0, "env2 decay must step");
+        rt.click("forge-deep-env2.sustain");
+        rt.frame(0.016);
+        let sustain2_0 = plain(&rt, "env2.sustain");
+        key(&mut rt, rune::Key::Down);
+        assert!(
+            plain(&rt, "env2.sustain") < sustain2_0,
+            "env2 sustain must step"
+        );
+
+        // Seed matrix topology as harness setup: env2 as a primary source
+        // and as a via scaling another source, with a signed depth override
+        // on the primary route. The evidence below is the authentic reset.
+        rt.update(|s, _| {
+            if let Some(e) = s.forge.editor.as_mut() {
+                let _ = e.draft.route(
+                    2,
+                    Some(serde_json::json!({"slot":2,"source":"env2","dest":"osc1.pos","depth":0.35})),
+                );
+                let _ = e.draft.route(
+                    3,
+                    Some(serde_json::json!({"slot":3,"source":"lfo1","via":"env2","dest":"filter1.cutoff","depth":-0.25})),
+                );
+                let _ = e.draft.set_plain("matrix.2.depth", -0.5);
+            }
+        });
+        rt.frame(0.016);
+        rt.frame(0.016);
+
+        // Assigned routes visualize beside the inspected envelope: one row
+        // per slot, including the via assignment, canonical status text.
+        assert_eq!(
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-adsr2-routes-status"))
+                .and_then(|e| e.text)
+                .unwrap_or_default(),
+            "env2 assigned to 2 targets"
+        );
+        for slot in [2, 3] {
+            assert!(
+                rt.find(&format!("forge-adsr2-route-{slot}")).is_some(),
+                "missing assigned route row {slot}"
+            );
+        }
+
+        // The scoped reset: one press restores env2's controls and leaves
+        // env1's edit, the matrix routes and the depth override untouched.
+        rt.click("forge-adsr2-reset");
+        rt.frame(0.016);
+        assert_eq!(plain(&rt, "env2.decay"), decay2_0, "reset restores decay");
+        assert_eq!(
+            plain(&rt, "env2.sustain"),
+            sustain2_0,
+            "reset restores sustain"
+        );
+        assert_eq!(
+            plain(&rt, "env1.attack"),
+            attack1_edited,
+            "reset leaves env1 alone"
+        );
+        assert_eq!(
+            plain(&rt, "matrix.2.depth"),
+            -0.5,
+            "reset must retain the matrix depth override"
+        );
+        let routes = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .routes()
+            .to_vec();
+        assert!(
+            routes.iter().any(|r| r["slot"] == 2) && routes.iter().any(|r| r["slot"] == 3),
+            "reset must not touch matrix topology"
+        );
+        // Reset representation honesty: with env2 back at its opening sound
+        // the reset lane disables again — the draft is not representationally
+        // dirty for controls that match the opening.
+        rt.frame(0.016);
+        let reset_el = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-adsr2-reset"))
+            .unwrap();
+        assert!(reset_el.disabled, "reset must disable once nothing differs");
+
+        // Cancel is transactional across every envelope and matrix edit.
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "cancel must restore the patch byte-for-byte"
+        );
+
+        // One Apply: redo a single env1 edit and apply exactly once — the
+        // document advances one revision carrying exactly that edit.
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 5);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.click("forge-deep-env1.attack");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Up);
+        let applied_attack = plain(&rt, "env1.attack");
+        rt.click("forge-apply");
+        assert_eq!(wait(&mut rt.state)?, track);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.ctl.document_revision(),
+            revision + 1,
+            "one Apply must be exactly one print"
+        );
+        let printed = rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        assert_ne!(printed, original_patch, "apply must print the edit");
+        // The printed patch carries exactly the applied attack: reopening
+        // the session drafts from the print, so the lane reads it back.
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 5);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert_eq!(
+            plain(&rt, "env1.attack"),
+            applied_attack,
+            "printed patch carries the applied attack"
+        );
         let _ = track;
         Ok(())
     }

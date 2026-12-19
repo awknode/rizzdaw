@@ -1235,6 +1235,12 @@ fn main() -> anyhow::Result<()> {
                     s.switch(Page::Devices);
                 }
             }),
+            ("forge-adsr2", |s| {
+                forge::open_first_editor_env2(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
             ("forge-picker", |s| {
                 forge::open_first_picker(s);
                 if s.page != Page::Arrange {

@@ -548,7 +548,7 @@ pub(super) fn view(
     if let Some(n) = super::adsr::envelope_number(section) {
         let nav_height = 28. + 6.;
         let mut body = col()
-            .size(w, nav_height + super::adsr::required_height(w))
+            .size(w, nav_height + super::adsr::required_height(draft, n, w))
             .gap(6.);
         body = body.child(group_nav(s, t, w, enabled, dock));
         return body.child(super::adsr::view(s, draft, n, t, w, enabled, dock));
