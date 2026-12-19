@@ -255,13 +255,31 @@ fn mapped_forge_rack_round_trips_dormant_and_requires_reprint_when_enabled() {
         .unwrap();
     assert!(error.to_string().contains("mappings[0].macro"), "{error}");
 
-    // Even dormant mappings are keyed. Re-enabling a valid one on an existing
-    // instrument is legal, but neither edit can reuse the bypassed print.
+    // Changing a dormant macro invalidates the wrapper, but a fresh print
+    // from the original MIDI must have identical audio while bypassed.
+    let mut turned = kept.clone();
+    turned[MusicRack::KEY]["macros"][0] = json!(0.875);
+    let edited_source = (*song.document)
+        .clone()
+        .with_tracks(vec![Arc::new(with_fields(bass, &turned))]);
+    let fresh = host
+        .convert(&edited_source, id, slot.clone(), 48000)
+        .unwrap();
+    host.verify(&fresh, fresh.track(id).unwrap(), &slot)
+        .unwrap()
+        .unwrap();
+    let audio_hash = |doc: &rizz_core::Document| {
+        let media = doc.track(id).unwrap().clips()[0].media();
+        doc.media().get(&media).unwrap().content_hash().clone()
+    };
+    assert_eq!(audio_hash(&fresh), audio_hash(&loaded.document));
+
+    // Re-enabling the mapping is legal but must reject stale audio.
     let mut remapped = kept.clone();
     remapped[RACK_KEY]["mappings"][0]["end"] = json!(0.5);
     let mut enabled = kept;
     enabled[MusicRack::KEY]["bypass"] = json!(false);
-    for (data, drives) in [(remapped, false), (enabled, true)] {
+    for (data, drives) in [(remapped, false), (turned, false), (enabled, true)] {
         let changed = with_fields(owner, &data);
         reopened.bind(&changed, &slot).unwrap();
         assert_eq!(
