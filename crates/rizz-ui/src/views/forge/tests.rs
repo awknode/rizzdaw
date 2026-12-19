@@ -1559,6 +1559,95 @@ fn cohesive_env1_adsr_section_exposes_feedback_precision_and_exact_entry() {
 }
 
 #[test]
+fn auxiliary_envelopes_select_independent_targets_and_reset_only_current_envelope() {
+    let mut draft = fixture();
+    draft.set_plain("env1.attack", 0.75).unwrap();
+    draft.set_plain("env2.attack", 0.5).unwrap();
+    draft.set_plain("env2.sustain", 0.4).unwrap();
+    draft.set_plain("env3.release", 2.0).unwrap();
+    draft
+        .route(
+            2,
+            Some(json!({"slot":2,"source":"env2","dest":"osc1.pos","depth":0.35})),
+        )
+        .unwrap();
+    draft
+        .route(
+            3,
+            Some(json!({"slot":3,"source":"lfo1","via":"env2","dest":"filter1.cutoff","depth":-0.25})),
+        )
+        .unwrap();
+    draft
+        .route(
+            4,
+            Some(json!({"slot":4,"source":"env3","dest":"osc2.level","depth":0.2})),
+        )
+        .unwrap();
+    draft.set_plain("matrix.3.depth", -0.5).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(420., 1500.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        );
+    h.run_steps(5);
+
+    h.get_by_label("Select Envelope 2").click();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Attack · env2.attack").count(), 1);
+    assert_eq!(h.query_all_by_label_contains("env2 → osc1.pos").count(), 1);
+    assert_eq!(
+        h.query_all_by_label_contains("env2 scales lfo1 → filter1.cutoff")
+            .count(),
+        1
+    );
+    assert!(
+        !h.get_by_label("Reset Envelope 2")
+            .accesskit_node()
+            .is_disabled()
+    );
+
+    h.get_by_label("Select Envelope 3").click();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Attack · env3.attack").count(), 1);
+    assert_eq!(h.query_all_by_label("Attack · env2.attack").count(), 0);
+    assert_eq!(
+        h.query_all_by_label_contains("env3 → osc2.level").count(),
+        1
+    );
+
+    h.get_by_label("Select Envelope 2").click();
+    h.run_steps(3);
+    h.get_by_label("Reset Envelope 2").click();
+    h.run_steps(3);
+    assert!(
+        (h.state().1.plain("env2.attack").unwrap() - 0.005).abs() < 1e-6,
+        "env2 attack after reset: {:?}",
+        h.state().1.plain("env2.attack")
+    );
+    assert!((h.state().1.plain("env2.sustain").unwrap() - 0.8).abs() < 1e-6);
+    assert!((h.state().1.plain("env1.attack").unwrap() - 0.75).abs() < 1e-6);
+    assert!((h.state().1.plain("env3.release").unwrap() - 2.0).abs() < 1e-6);
+    assert_eq!(h.state().1.patch()["route"].as_array().unwrap().len(), 4);
+    assert!(h.state().1.patch()["set"].get("matrix.3.depth").is_some());
+    assert!(
+        h.get_by_label("Reset Envelope 2")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
 fn performance_macro_strip_exposes_mapping_ranges_unmapped_state_and_canonical_edits() {
     let mut draft = fixture();
     draft.set("macro1", json!(0.625)).unwrap();

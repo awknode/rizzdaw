@@ -1,6 +1,7 @@
 use super::sound::contextual_destination_feedback;
 use super::*;
 use crate::vm::forge::{
+    envelope::{EnvelopeRouteRole, envelope_target_selection_view, reset_envelope},
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceView, LfoPreviewKind,
         LfoRatePatternView, LfoScalarView, lfo_section_required_height, lfo_section_view,
@@ -453,8 +454,20 @@ impl Editor {
     fn envelope(&mut self, ui: &mut Ui, d: &mut Draft) {
         card(ui, "ENVELOPE  /  ADSR", |ui| {
             ui.horizontal_wrapped(|ui| {
-                for i in 0..3 {
-                    ui.selectable_value(&mut self.env, i, format!("Env {}", i + 1));
+                if let Ok(selection) = envelope_target_selection_view(d, self.env + 1) {
+                    for target in &selection.targets {
+                        let response =
+                            ui.selectable_value(&mut self.env, target.number - 1, &target.title);
+                        describe(
+                            response,
+                            &target.accessibility_label,
+                            &target.accessibility_help,
+                        );
+                    }
+                } else {
+                    for i in 0..3 {
+                        ui.selectable_value(&mut self.env, i, format!("Env {}", i + 1));
+                    }
                 }
             });
             let number = self.env + 1;
@@ -508,8 +521,37 @@ impl Editor {
                     self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
                 }
             });
-            self.control(ui, d, &format!("{prefix}.retrigger"), "Retrigger");
-            source_feedback(ui, d, &prefix);
+            ui.horizontal_wrapped(|ui| {
+                self.control(ui, d, &format!("{prefix}.retrigger"), "Retrigger");
+                let reset = describe(
+                    ui.add_enabled(view.reset.enabled, egui::Button::new(&view.reset.label)),
+                    &view.reset.accessibility_label,
+                    &view.reset.accessibility_help,
+                );
+                if reset.clicked() {
+                    self.error = reset_envelope(d, number).err();
+                }
+            });
+            describe(
+                ui.colored_label(theme::TEXT_DIM, &view.routes_text),
+                &format!("Envelope {number} assigned modulation targets"),
+                &view.routes_text,
+            );
+            if !view.assigned_routes.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for row in &view.assigned_routes {
+                        let color = match row.role {
+                            EnvelopeRouteRole::Source => LILAC,
+                            EnvelopeRouteRole::Via => AQUA,
+                        };
+                        describe(
+                            ui.colored_label(color, &row.summary),
+                            &row.accessibility_label,
+                            &row.summary,
+                        );
+                    }
+                });
+            }
             ui.horizontal_wrapped(|ui| {
                 contextual_destination_feedback(ui, d, &format!("{prefix}."));
             });

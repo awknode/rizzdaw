@@ -7,8 +7,8 @@
 
 use super::analysis::EnvelopeShape;
 use super::control::{
-    ControlSection, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, Role,
-    ScalarControl, ScalarGestureEnd,
+    ControlSection, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
+    ROTARY_CONTROL_EXPANDED_SIZE, Role, ScalarControl, ScalarGestureEnd,
 };
 use super::direct::{
     DirectScalar as DragParam, restore_representation as restore_scalar_representation, write_wires,
@@ -191,6 +191,7 @@ pub struct EnvelopeAdsrFrame {
     pub adsr_control_bounds: [LogicalRect; 4],
     pub curve_control_bounds: [LogicalRect; 3],
     pub retrigger_bounds: LogicalRect,
+    pub reset_bounds: LogicalRect,
 }
 
 /// Validate deterministic compact/expanded ADSR section geometry. The width
@@ -246,6 +247,12 @@ pub fn envelope_adsr_frame(width: f32, height: f32) -> Result<EnvelopeAdsrFrame,
         width.min(180.),
         ENVELOPE_ADSR_RETRIGGER_HEIGHT,
     );
+    let reset_bounds = LogicalRect::new(
+        retrigger_bounds.right() + spacing,
+        retrigger_y,
+        92.,
+        ENVELOPE_ADSR_RETRIGGER_HEIGHT,
+    );
     Ok(EnvelopeAdsrFrame {
         width,
         height,
@@ -257,6 +264,7 @@ pub fn envelope_adsr_frame(width: f32, height: f32) -> Result<EnvelopeAdsrFrame,
         adsr_control_bounds,
         curve_control_bounds,
         retrigger_bounds,
+        reset_bounds,
     })
 }
 
@@ -326,9 +334,108 @@ pub struct EnvelopeAdsrPreviewView {
     pub accessibility_help: String,
 }
 
+/// One selectable envelope instance in the shared ENV1/ENV2/ENV3 target
+/// selector. Selection is editor-local navigation, never patch mutation; the
+/// canonical `key` is the modulation-source identity used by matrix routes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeTargetView {
+    pub number: usize,
+    pub key: String,
+    pub title: String,
+    pub selected: bool,
+    pub assigned_target_count: usize,
+    pub changed_control_count: usize,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+}
+
+/// Complete independent envelope target selector state. Hosts own tab focus
+/// and rendering; changing `selected` only chooses which envelope instance is
+/// inspected and never rewrites modulation routes or envelope values.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeTargetSelectionView {
+    pub selected: usize,
+    pub targets: Vec<EnvelopeTargetView>,
+}
+
+/// Build the independent ENV1/ENV2/ENV3 selector state for one editor. The
+/// selected envelope is explicit navigation state supplied by the host, so
+/// auxiliary envelopes retain their own values and target assignments when the
+/// selection changes.
+pub fn envelope_target_selection_view(
+    draft: &Draft,
+    selected: usize,
+) -> Result<EnvelopeTargetSelectionView, String> {
+    if !(1..=3).contains(&selected) {
+        return Err("Forge envelope selection must be 1, 2 or 3".into());
+    }
+    let mut targets = Vec::with_capacity(3);
+    for number in 1..=3 {
+        let key = format!("env{number}");
+        let assigned_target_count = draft.routes_from(&key).len() + draft.routes_via(&key).len();
+        let changed_control_count = envelope_reset_needed(draft, number)?;
+        targets.push(EnvelopeTargetView {
+            number,
+            key: key.clone(),
+            title: format!("Env {number}"),
+            selected: number == selected,
+            assigned_target_count,
+            changed_control_count,
+            accessibility_label: format!("Select Envelope {number}"),
+            accessibility_help: format!(
+                "Inspect and edit Envelope {number}. This selection does not mutate the patch; {key} has {assigned_target_count} assigned modulation target{}.",
+                if assigned_target_count == 1 { "" } else { "s" }
+            ),
+        });
+    }
+    Ok(EnvelopeTargetSelectionView { selected, targets })
+}
+
+/// How one matrix assignment uses the displayed envelope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum EnvelopeRouteRole {
+    /// The envelope is the primary modulation source.
+    Source,
+    /// The envelope scales another primary source through the route `via` lane.
+    Via,
+}
+
+/// Canonical machine-readable visualization row for one target assigned to
+/// the displayed envelope. Rows are patch topology only: selecting or editing
+/// a target remains matrix-owned, while this section makes the assignments
+/// visible beside the envelope being inspected.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeAssignedRouteView {
+    pub slot: u64,
+    pub role: EnvelopeRouteRole,
+    pub source: String,
+    pub via: Option<String>,
+    pub destination: String,
+    pub depth: f64,
+    pub depth_overridden: bool,
+    pub summary: String,
+    pub compact_summary: String,
+    pub accessibility_label: String,
+}
+
+/// Canonical reset lane for the eight controls owned by the displayed
+/// envelope. Reset is enabled only when at least one of those controls differs
+/// semantically from its descriptor default; matrix routes and the other two
+/// envelopes are deliberately outside its scope.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeResetView {
+    pub enabled: bool,
+    pub changed_control_count: usize,
+    pub label: String,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+    pub bounds: LogicalRect,
+    pub focus_order: usize,
+}
+
 /// Complete host-neutral cohesive ADSR section. Focus order is attack `1`,
 /// decay `2`, sustain `3`, release `4`, attack/decay/release bend `5..=7`,
-/// retrigger `8`. Preview handles are direct-manipulation affordances, not
+/// retrigger `8`, reset `9`. Preview handles are direct-manipulation affordances, not
 /// separate keyboard stops, because every handle mutation is duplicated by a
 /// precise editable scalar lane.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -344,6 +451,9 @@ pub struct EnvelopeAdsrSectionView {
     pub adsr_controls: Vec<EnvelopeAdsrScalarView>,
     pub curve_controls: Vec<EnvelopeAdsrScalarView>,
     pub retrigger: EnvelopeAdsrChoiceView,
+    pub reset: EnvelopeResetView,
+    pub routes_text: String,
+    pub assigned_routes: Vec<EnvelopeAssignedRouteView>,
 }
 
 fn envelope_scalar_view(
@@ -397,6 +507,125 @@ fn retrigger_behavior(mode: Retrigger) -> &'static str {
         Retrigger::Legato => "new gates continue attack progress from the current level",
         Retrigger::ResetToZero => "new gates snap to zero before attacking",
     }
+}
+
+fn envelope_reset_needed(draft: &Draft, n: usize) -> Result<usize, String> {
+    let section = envelope_section(n).ok_or("Forge envelope number must be 1, 2 or 3")?;
+    let mut changed = 0;
+    for descriptor in section.controls() {
+        let control = ScalarControl::bind(draft, descriptor.key)
+            .ok_or_else(|| format!("Missing Forge envelope control {}", descriptor.key))?;
+        let reset = control.change(Gesture::Reset)?;
+        if control.value() != &reset {
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// Reset exactly the eight canonical controls owned by envelope `n` (`1..=3`)
+/// to their descriptor defaults as one local semantic edit. Matrix routes
+/// using the envelope, matrix depth overrides, the other two envelopes and all
+/// unrelated patch state are preserved. Hosts still own undo and publication;
+/// the returned boolean is whether any scalar changed.
+pub fn reset_envelope(draft: &mut Draft, n: usize) -> Result<bool, String> {
+    let section = envelope_section(n).ok_or("Forge envelope number must be 1, 2 or 3")?;
+    let mut writes = Vec::with_capacity(8);
+    for descriptor in section.controls() {
+        let control = ScalarControl::bind(draft, descriptor.key)
+            .ok_or_else(|| format!("Missing Forge envelope control {}", descriptor.key))?;
+        writes.push((descriptor.key, control.change(Gesture::Reset)?));
+    }
+    let changed = writes
+        .iter()
+        .any(|(key, value)| draft.value(key).as_ref() != Some(value));
+    if !changed {
+        return Ok(false);
+    }
+    let mut next = draft.patch().clone();
+    for (key, value) in writes {
+        next["set"][key] = value;
+    }
+    super::modulation::check(&next)?;
+    draft.current = next;
+    draft.bumped();
+    Ok(true)
+}
+
+fn envelope_assigned_route(
+    route: super::modulation::RouteFeedback<'_>,
+    role: EnvelopeRouteRole,
+    envelope: &str,
+) -> EnvelopeAssignedRouteView {
+    let sign_depth = if route.depth >= 0. {
+        format!("+{:.2}", route.depth)
+    } else {
+        format!("{:.2}", route.depth)
+    };
+    let override_text = if route.depth_overridden {
+        format!(" (base {:+.2})", route.base_depth)
+    } else {
+        String::new()
+    };
+    let (summary, compact_summary, action) = match role {
+        EnvelopeRouteRole::Source => (
+            format!(
+                "{} → {} depth {sign_depth}{override_text}",
+                route.source, route.destination
+            ),
+            format!("{} {sign_depth}", route.destination),
+            "modulates",
+        ),
+        EnvelopeRouteRole::Via => (
+            format!(
+                "{} scales {} → {} depth {sign_depth}{override_text}",
+                envelope, route.source, route.destination
+            ),
+            format!("via {} {sign_depth}", route.destination),
+            "scales",
+        ),
+    };
+    EnvelopeAssignedRouteView {
+        slot: route.slot,
+        role,
+        source: route.source.to_owned(),
+        via: route.via.map(str::to_owned),
+        destination: route.destination.to_owned(),
+        depth: route.depth,
+        depth_overridden: route.depth_overridden,
+        summary: summary.clone(),
+        compact_summary,
+        accessibility_label: format!(
+            "Matrix slot {}: envelope {} {} target {} with depth {:.2}{}",
+            route.slot,
+            envelope,
+            action,
+            route.destination,
+            route.depth,
+            if route.depth_overridden {
+                format!(", overriding base depth {:.2}", route.base_depth)
+            } else {
+                String::new()
+            }
+        ),
+    }
+}
+
+fn envelope_assigned_routes(draft: &Draft, n: usize) -> Vec<EnvelopeAssignedRouteView> {
+    let envelope = format!("env{n}");
+    let mut rows: Vec<_> = draft
+        .routes_from(&envelope)
+        .into_iter()
+        .map(|route| envelope_assigned_route(route, EnvelopeRouteRole::Source, &envelope))
+        .chain(
+            draft
+                .routes_via(&envelope)
+                .into_iter()
+                .map(|route| envelope_assigned_route(route, EnvelopeRouteRole::Via, &envelope)),
+        )
+        .collect();
+    rows.sort_by_key(|row| row.slot);
+    rows
 }
 
 /// Construct the cohesive host-neutral ADSR section for envelope `n`
@@ -516,6 +745,28 @@ pub fn envelope_adsr_view(
         ),
     };
 
+    let changed_control_count = envelope_reset_needed(draft, n)?;
+    let reset = EnvelopeResetView {
+        enabled: changed_control_count != 0,
+        changed_control_count,
+        label: "Reset".into(),
+        accessibility_label: format!("Reset Envelope {n}"),
+        accessibility_help: format!(
+            "Reset only Envelope {n} attack, decay, sustain, release, bend and retrigger controls to descriptor defaults. Matrix target assignments and the other envelopes are preserved."
+        ),
+        bounds: frame.reset_bounds,
+        focus_order: 9,
+    };
+    let assigned_routes = envelope_assigned_routes(draft, n);
+    let routes_text = if assigned_routes.is_empty() {
+        format!("env{n} has no assigned modulation targets")
+    } else {
+        format!(
+            "env{n} assigned to {} target{}",
+            assigned_routes.len(),
+            if assigned_routes.len() == 1 { "" } else { "s" }
+        )
+    };
     Ok(EnvelopeAdsrSectionView {
         number: n,
         title,
@@ -528,6 +779,9 @@ pub fn envelope_adsr_view(
         adsr_controls,
         curve_controls,
         retrigger,
+        reset,
+        routes_text,
+        assigned_routes,
     })
 }
 

@@ -25,6 +25,7 @@ use super::editor::SlotEditor;
 use super::embedding::physical_to_logical_points;
 use super::envelope::{
     EnvelopeAdsrSectionView, EnvelopeAdsrTaper, env1_adsr_view, envelope_adsr_required_height,
+    envelope_adsr_view,
 };
 use super::filter::{
     FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
@@ -1850,6 +1851,168 @@ pub fn validate_envelope_adsr_vectors(target: Target) -> Result<EnvelopeAdsrVect
         preview_peak,
         preview_contract: "samples come from the canonical Forge envelope processor over gate-on/hold/gate-off; sustain markers and handles share normalized preview time",
         entry_contract: "exact entry is physical-unit canonical scalar input; coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
+    })
+}
+
+/// Deterministic auxiliary ENV2/ENV3 section evidence. This pins independent
+/// per-envelope state, target-assignment visualization (including via use),
+/// and the scope/exactness of the current-envelope reset action.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AuxiliaryEnvelopeVectorReport {
+    pub target_selection: super::envelope::EnvelopeTargetSelectionView,
+    pub env2: EnvelopeAdsrSectionView,
+    pub env3: EnvelopeAdsrSectionView,
+    pub independent_focus_keys: [String; 2],
+    pub independent_previews_differ: bool,
+    pub env2_assigned_slots: Vec<u64>,
+    pub env3_assigned_slots: Vec<u64>,
+    pub via_assignment_visualized: bool,
+    pub reset_changed: bool,
+    pub reset_revision_delta: u64,
+    pub reset_changed_control_count: usize,
+    pub reset_only_current_envelope: bool,
+    pub reset_preserves_routes_and_depth_overrides: bool,
+    pub second_reset_disabled_and_nonmutating: bool,
+}
+
+fn envelope_assigned_routes_len_for_vector(draft: &Draft, n: usize) -> usize {
+    let source = format!("env{n}");
+    draft.routes_from(&source).len() + draft.routes_via(&source).len()
+}
+
+/// Validate host-neutral auxiliary envelope behavior. Route creation remains
+/// matrix-owned here; this evidence only proves that the envelope section
+/// independently inspects ENV2/ENV3, exposes their already assigned targets,
+/// and resets no more than the selected envelope's eight scalar controls.
+pub fn validate_auxiliary_envelope_vectors(
+    target: Target,
+) -> Result<AuxiliaryEnvelopeVectorReport, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    draft.set_plain("env1.attack", 0.75)?;
+    draft.set_plain("env2.attack", 0.5)?;
+    draft.set_plain("env2.sustain", 0.4)?;
+    draft.set_plain("env3.release", 2.0)?;
+    draft.route(
+        2,
+        Some(json!({"slot":2,"source":"env2","dest":"osc1.pos","depth":0.35})),
+    )?;
+    draft.route(
+        3,
+        Some(json!({"slot":3,"source":"lfo1","via":"env2","dest":"filter1.cutoff","depth":-0.25})),
+    )?;
+    draft.route(
+        4,
+        Some(json!({"slot":4,"source":"env3","dest":"osc2.level","depth":0.2})),
+    )?;
+    draft.set_plain("matrix.3.depth", -0.5)?;
+
+    let height = envelope_adsr_required_height(true);
+    let target_selection = super::envelope::envelope_target_selection_view(&draft, 2)?;
+    if target_selection.targets.len() != 3
+        || !target_selection.targets[1].selected
+        || target_selection.targets[0].assigned_target_count != 0
+        || target_selection.targets[1].assigned_target_count != 2
+        || target_selection.targets[2].assigned_target_count != 1
+        || target_selection.targets[1].changed_control_count != 2
+    {
+        return Err("auxiliary envelope independent target selection mismatch".into());
+    }
+    let env2 = envelope_adsr_view(&draft, 2, 300., height)?;
+    let env3 = envelope_adsr_view(&draft, 3, 300., height)?;
+    if env2.adsr_controls[0].key != "env2.attack"
+        || env2.retrigger.key != "env2.retrigger"
+        || env3.adsr_controls[0].key != "env3.attack"
+        || env3.retrigger.key != "env3.retrigger"
+        || env2.reset.focus_order != 9
+        || env3.reset.focus_order != 9
+    {
+        return Err("auxiliary envelope canonical keys or reset focus mismatch".into());
+    }
+    if env2.assigned_routes.len() != 2
+        || env2.assigned_routes[0].slot != 2
+        || env2.assigned_routes[1].slot != 3
+        || env3.assigned_routes.len() != 1
+        || env3.assigned_routes[0].slot != 4
+    {
+        return Err("auxiliary envelope assigned-route rows mismatch".into());
+    }
+    let via_assignment_visualized = env2.assigned_routes.iter().any(|row| {
+        row.role == super::envelope::EnvelopeRouteRole::Via
+            && row.summary.contains("env2 scales lfo1 → filter1.cutoff")
+            && row.depth_overridden
+    });
+    if !via_assignment_visualized
+        || env2.assigned_routes[0].destination != "osc1.pos"
+        || env3.assigned_routes[0].destination != "osc2.level"
+    {
+        return Err("auxiliary envelope target visualization mismatch".into());
+    }
+    if env2.routes_text != "env2 assigned to 2 targets"
+        || env3.routes_text != "env3 assigned to 1 target"
+        || !env2.reset.enabled
+        || env2.reset.changed_control_count != 2
+        || !env3.reset.enabled
+    {
+        return Err("auxiliary envelope route/reset status mismatch".into());
+    }
+
+    let before = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let reset_changed = super::envelope::reset_envelope(&mut draft, 2)?;
+    let reset_revision_delta = draft.edit_revision().wrapping_sub(before_revision);
+    if !reset_changed || reset_revision_delta != 1 {
+        return Err("auxiliary envelope reset was not one mutating semantic edit".into());
+    }
+    let reset_only_current_envelope = (draft.plain("env1.attack").unwrap_or_default() - 0.75).abs()
+        < 1e-6
+        && (draft.plain("env3.release").unwrap_or_default() - 2.0).abs() < 1e-6
+        && (draft.plain("env2.attack").unwrap_or_default() - 0.005).abs() < 1e-6
+        && (draft.plain("env2.sustain").unwrap_or_default() - 0.8).abs() < 1e-6;
+    if !reset_only_current_envelope {
+        return Err(format!(
+            "auxiliary envelope reset did not preserve the other envelopes: env1={:?} env3={:?} env2a={:?} env2s={:?}",
+            draft.plain("env1.attack"),
+            draft.plain("env3.release"),
+            draft.plain("env2.attack"),
+            draft.plain("env2.sustain")
+        ));
+    }
+    let reset_preserves_routes_and_depth_overrides = draft.patch()["route"] == before["route"]
+        && draft.patch()["set"].get("matrix.3.depth") == before["set"].get("matrix.3.depth")
+        && envelope_assigned_routes_len_for_vector(&draft, 2) == 2
+        && envelope_assigned_routes_len_for_vector(&draft, 3) == 1;
+    if !reset_preserves_routes_and_depth_overrides {
+        return Err("auxiliary envelope reset mutated matrix assignments".into());
+    }
+    let after_reset_view = envelope_adsr_view(&draft, 2, 300., height)?;
+    let revision_before_second = draft.edit_revision();
+    let second_reset_changed = super::envelope::reset_envelope(&mut draft, 2)?;
+    let second_reset_disabled_and_nonmutating = !after_reset_view.reset.enabled
+        && after_reset_view.reset.changed_control_count == 0
+        && !second_reset_changed
+        && draft.edit_revision() == revision_before_second;
+    if !second_reset_disabled_and_nonmutating {
+        return Err("auxiliary envelope second reset was not disabled/nonmutating".into());
+    }
+
+    Ok(AuxiliaryEnvelopeVectorReport {
+        target_selection,
+        independent_previews_differ: env2.preview.samples != env3.preview.samples,
+        env2: env2.clone(),
+        env3: env3.clone(),
+        independent_focus_keys: [
+            env2.adsr_controls[0].key.clone(),
+            env2.retrigger.key.clone(),
+        ],
+        env2_assigned_slots: env2.assigned_routes.iter().map(|row| row.slot).collect(),
+        env3_assigned_slots: env3.assigned_routes.iter().map(|row| row.slot).collect(),
+        via_assignment_visualized,
+        reset_changed,
+        reset_revision_delta,
+        reset_changed_control_count: 2,
+        reset_only_current_envelope,
+        reset_preserves_routes_and_depth_overrides,
+        second_reset_disabled_and_nonmutating,
     })
 }
 
