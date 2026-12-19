@@ -2,7 +2,8 @@
 
 **Publication HOLD. C1 composition frozen.** [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
 records agreement and current assignments. RE reconciled Windows QA's package
-and cloud-VM acceptance. The corrected P2 capture awaits independent review.
+and cloud-VM acceptance and accepted the corrected scripted P2 evidence.
+Owner ratification of the 22 pinned Rune packages is recorded below.
 
 **0.9.1 release notes — display requirements:** Recommended minimum display
 resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled
@@ -190,8 +191,11 @@ explicit delta review and corresponding witness update before use.
   pinned to `anomalyco/rune@be411453add75cc6c9fae62d627a54d7a4e9a8a3`.
   Linux matched the pin, 17 first-party MIT packages, five vendored licenses
   and five patch records against RE's review.
-- [ ] **Owner**: ratification requested as a condition of the Integrator's Rune
-  approval. Retain cargo-deny evidence with the native gate.
+- [x] **Owner — [explicit ratification, 2026-12-19](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859965137)**:
+  “I explicitly ratify the Integrator's approval of the 22 pinned Rune packages at anomalyco/rune@be411453add75cc6c9fae62d627a54d7a4e9a8a3, as documented in PR #2 comment 7859868218. Record this decision against the exact reviewed revision. Publication authorization remains separate.”
+  Exact review input: Windows Rune inventory SHA-256
+  `840f5a2b031a86d2e3355be4b8b7850d293f148a7b81f652c23d26785a6ae21c`.
+  Retain cargo-deny evidence with the native gate.
 - [x] **Windows QA — control copy and preflight**: [QA control receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859338216)
   reports matching bytes and SHA-256 before and after transfer to QA control
   storage. All 517 names unique, raw POSIX paths in producer traversal order,
@@ -258,11 +262,13 @@ explicit delta review and corresponding witness update before use.
   Integrator reports 7/7, exit 0, unchanged project and checkpoint, one offer,
   visible Recover and dismissal, no notice. Scripted 1920×1080 at `--scale 1.25`.
   Linux matched the reported executable size and full digest to QA's audit.
-- [ ] **RE — [independent P2 review](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859883657)**:
-  inspect `harness-log.json` and `PHYS-P2-longtitle.png` together. Verify the
-  real long-title fixture, fresh output, original/checkpoint hashes and modal
-  controls. Check failure propagation against [the old harness findings](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859729047).
-  Live pointer interaction and focus return remain interactive checks.
+- [x] **RE — [independent P2 review](https://github.com/mojomast/rizzdaw/blob/c98e0b66d404d7e3655d8d6d4249781e28d41c6d/docs/evidence/091-final-rc4-physical-p2-rerun-review.json)**:
+  RE reviewed the producer's fresh capture and log in place and rehashed Studio,
+  project and checkpoint. Linux matched the recorded executable to QA, verified
+  the 7/7 result and visual assertions (one ellipsized title, Recover and clear
+  dismissal, no notice). 1920×1080 logical at scripted 1.25 produced 2400×1350.
+  No P2 recapture requested. Live pointer interaction and focus return remain
+  interactive checks.
 - [x] **Windows Integrator — [laptop observations](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859836994)**:
   on `f2958f1e…19e5`, Night Market transport advanced `002.2 → 003.4 → 005.3`
   with changing meters. Reported live output at 44.1 kHz on seeded startup
@@ -272,17 +278,28 @@ explicit delta review and corresponding witness update before use.
   (`bin/studio.rs:324`, `studio/settings.rs:137,205` under `experimental/rune/src`).
   All call `configure_output`; startup reads existing settings, Apply persists
   a successful change, and Retry reopens remembered output while stopped.
-- [ ] **Windows Integrator / owner — [hands-on checks](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859862245)**:
-  hear default playback; stop, Apply a supported alternate rate, relaunch and
-  hear the remembered output. Unplug the active removable device during playback,
-  verify visible fallback, reconnect, stop, Retry output and hear playback resume.
-  Cover input/Record arm and physical MIDI in `rizzdaw.exe` (port enumeration
-  alone is insufficient). Record pointer and keyboard recovery with unsaved
-  content preserved, OS 150% and mixed DPI, native dialogs including redirected
-  Documents, long-path evidence and rollback limits. WARP, scripted captures
-  and ordinary OneDrive-folder persistence retain their own scope.
-- [ ] **RE / Integrator — distribution record**: distinguish byte-identical ZIP
-  repack from executable rebuild reproducibility. [Notice review](https://github.com/mojomast/rizzdaw/blob/237151fa8be699fe6e7746be8ca00db336317045/docs/evidence/091-final-rc4-license-notice-review.json)
+- [ ] **Windows Integrator / owner — one hands-on session** (original ZIP; use
+  disposable projects). Integrator records the outcomes, settings and rollback.
+  - **Listen and record:** hear default playback, arm/record an input and replay.
+    Stop, Apply an alternate supported rate, relaunch and hear the saved output.
+  - **Loss and recovery:** unplug the active removable output during playback,
+    check visible fallback, reconnect, stop, Retry output, resume and listen.
+  - **MIDI:** in `rizzdaw.exe`, select a physical input and play/release notes.
+  - **Musician workflow:** in Studio create a song, browse samples, audition
+    Forge, edit and undo/redo, save/reopen and export. Check real pointer and
+    keyboard recovery, dismissal, focus return and unsaved work/original safety.
+  - **Desktop:** confirm native dialogs and essential controls at actual 150%
+    and across mixed-DPI monitors, long paths and redirected Documents if available.
+  - If unavailable, record `NOT RUN`, the exact setup missing and the proposed
+    disposition. Prefer another approved machine for MIDI, audio and display;
+    propose an explicit documented limitation for unavailable folder redirection.
+    Keep required rows open until tested or explicitly dispositioned by the owner.
+    No driver install or persistent system changes for these checks.
+- [ ] **RE / Integrator — distribution record**: [three non-normalized PE timestamps](https://github.com/mojomast/rizzdaw/blob/c98e0b66d404d7e3655d8d6d4249781e28d41c6d/docs/evidence/091-final-rc4-binary-reproducibility-review.json)
+  match producer file times. Byte-identical ZIP repacking is proven; clean
+  executable rebuild reproducibility is not. [Reconcile successor scope](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859988487)
+  separately. Preserve C1 bytes and applicable acceptance evidence.
+  [Notice review](https://github.com/mojomast/rizzdaw/blob/237151fa8be699fe6e7746be8ca00db336317045/docs/evidence/091-final-rc4-license-notice-review.json)
   reports 8/9: asset notices passed; the explicit MPL source statement is
   external. Linux matched all 14 MPL source links to both locked inventories.
   [Draft `d7f9f038`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859771315)

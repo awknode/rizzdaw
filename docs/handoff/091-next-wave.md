@@ -2,7 +2,42 @@
 
 2026-12-17 · [Live coordination](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091) · [Writers](091-ownership.md) · [Linux evidence](091-linux-correctness.md)
 
-## 0. Active dispatch · 2026-12-18
+## 0. Six-agent dispatch · 2026-12-19
+
+The [C1 checklist](091-convergence.md) governs `251cba2f` / `f2958f1e…19e5`.
+**Publication HOLD.** Work below runs in parallel; hardware sessions and
+confirmed C1 blockers preempt the Integrator. GitHub pins and reported results
+go in the [rolling status](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091).
+Preserve independent worktrees, no merges or new C1 inputs. RizzForge stays suspended.
+
+| Writer → receiver | Execute now / pass condition | Ready follow-up |
+|---|---|---|
+| [Windows Integrator → Interface and QA](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859965167) | `task/forge-studio-playable` off `7336051e`. Host-only playable surface and journey. Use existing bound draft, factory preset, seven shared controls and audition. Cancel leaves history untouched; Apply is one undoable edit. Redo and reopen restore sound. | Two tracks: switch while previewing and reject stale audition callbacks. Leave `task/forge-rune-editor` and shared model to their owners. |
+| [Windows Verification → RE and Linux](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7859969233) | Exact C1 source gate, deny, persistence fault injection and residual interactive evidence. One row-level report with commands, exits, original hashes and limitations. No repeat of accepted package checks. | First ready native Forge handoff: Studio journey or Windows VST3 paint/input, DPI, two windows, gesture teardown and recall. Then MIDI preview batch. |
+| [RE → Linux](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859969275) | Reconcile QA source/interactive receipts with accepted P2, ratified dependencies, notes and reproducibility. Return exact unmet rows, one disposition per gap and owner limits. | Independent review of NL2 `e0045cf3`: inventory cumulative meter, sequencer and intent coverage, identify native and release-only gaps for QA. |
+| Plugin → Interface and Windows QA | `task/forge-plugin`, `0bb50dd1` after packaged `ba4924c6`. Consume reviewed VM delta `14bc28f7`; Option A preset choice, edited status, automation and two-instance recall. Reopen clean and edited projects with correct readbacks, identical same-history PCM and balanced lifecycle. | Windows native paint/input and compact resize handoff. Preserve IDs, legacy state and module identity. |
+| Interface → Studio and Plugin | `task/forge-shared-ui` at `14bc28f7`. Shared browser, selection, edited-state and interaction components. One layout hierarchy and accessible focus model. Supply deterministic vectors for selection, modification, cancellation and compact reachability in both hosts. | Review integrated captures; fix shared usability findings without owning host windows, gestures or project writes. |
+| Linux → Plugin, Studio and RE | `task/forge-dsp-warp`: compare isolated `13571c6b` production changes against **each** consumer parent. Require identical stereo PCM through release, steal, reactivation and state transfer. Report active and idle costs. Own C1 evidence coordination. | Whole-instrument oscillator and tempo compatibility probes, matched listening evidence; keep audible changes opt-in. Coordinate G1/D1, MIDI and PDC below. |
+
+### Delivery queue
+
+- NL1: remote `405340f3` is the published ledger; inspect local `4c33a2df` Q2
+  evidence before promotion. Finish G1 Pressure Lock playback/edit → G7 captures
+  → D1 on the next available native slot. Keep Q4 and V13 performance exceptions
+  visible. No paid evaluation or RizzForge work.
+- MIDI: `c25af0a0` combined preview, `10b4ccf0` note-expression boundary. Verify
+  native lint, snapped notes, half-open releases, seek and voice reuse. Do not
+  advertise prototype expression as production support.
+- PDC: `3c8e51e4` plus `dfa23a75` boundary evidence. Retain existing engine
+  results; check rapid tempo edits and delay limits before combining with K5
+  `314efdd5`. Serialize plan changes. NL2 `e0045cf3` review precedes new features.
+
+Batch on meaningful pins. Studio target 1920×1080, preferred 2560×1440, one
+compact smoke; embedded editors use host resizing. No parallel Linux builds or
+renders. One evidence handoff per milestone: pin/tree, deltas, checks, limits,
+next receiver. No acknowledgement-only replies.
+
+## Historical dispatch · 2026-12-18 (superseded)
 
 ### 04:20 UTC · publication HOLD
 
