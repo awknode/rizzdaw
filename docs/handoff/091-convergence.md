@@ -2,7 +2,7 @@
 
 **Publication HOLD. C1 composition frozen.** [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
 records agreement and current assignments. RE reconciled Windows QA's package
-and cloud-VM acceptance. Physical P2 needs a corrected capture; see B.
+and cloud-VM acceptance. The corrected P2 capture awaits independent review.
 
 **0.9.1 release notes — display requirements:** Recommended minimum display
 resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled
@@ -185,10 +185,13 @@ explicit delta review and corresponding witness update before use.
   Replayed `check_release_inventories.py` with RE's three JSON inputs and the
   frozen lockfiles (22/22). Matched all 259 root and 252 Rune inventory rows
   by name, version, source and checksum against their respective lockfiles.
-- [ ] **Owner or Windows Integrator**: record explicit [git-source disposition](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859505378)
+- [x] **Windows Integrator**: [integration approval](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859868218)
   for the [22 reviewed Windows packages](https://github.com/mojomast/rizzdaw/blob/8fcc13d04ffc9467128009ee7b72ac904e129bf1/docs/evidence/091-final-rc4-rune-git-source-review.md)
   pinned to `anomalyco/rune@be411453add75cc6c9fae62d627a54d7a4e9a8a3`.
-  Retain cargo-deny evidence with the native gate.
+  Linux matched the pin, 17 first-party MIT packages, five vendored licenses
+  and five patch records against RE's review.
+- [ ] **Owner**: ratification requested as a condition of the Integrator's Rune
+  approval. Retain cargo-deny evidence with the native gate.
 - [x] **Windows QA — control copy and preflight**: [QA control receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859338216)
   reports matching bytes and SHA-256 before and after transfer to QA control
   storage. All 517 names unique, raw POSIX paths in producer traversal order,
@@ -250,14 +253,16 @@ explicit delta review and corresponding witness update before use.
   P1 initial and 131 BPM recovery, and E at 150% app zoom as visual evidence.
   Supply missing command, environment, outcome and original/checkpoint hash
   records. Scripted `--scale 1.25` alone does not establish live monitor DPI.
-- [ ] **Physical P2 — [invalid fixture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859696693)**:
-  `longtitle/Song.rizz` was missing; the capture showed no modal. In an isolated
-  profile recapture the actual long-title project with its checkpoint on the
-  same executable. Require one offer, no notice and reachable Recover/dismiss.
-  [Linux's mocked harness probe](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859729047)
-  found ignored capture failures, a logged-only original mismatch and stale
-  output reuse. Require fresh outputs and nonzero exit for failed assertions.
-  Preserve valid rows; rerun only missing evidence. No product defect inferred.
+- [x] **Physical P2 — [producer recapture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859868218)**:
+  `p2-rerun-1797649917` replaces the [missing-project capture](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859696693).
+  Integrator reports 7/7, exit 0, unchanged project and checkpoint, one offer,
+  visible Recover and dismissal, no notice. Scripted 1920×1080 at `--scale 1.25`.
+  Linux matched the reported executable size and full digest to QA's audit.
+- [ ] **RE — [independent P2 review](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859883657)**:
+  inspect `harness-log.json` and `PHYS-P2-longtitle.png` together. Verify the
+  real long-title fixture, fresh output, original/checkpoint hashes and modal
+  controls. Check failure propagation against [the old harness findings](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859729047).
+  Live pointer interaction and focus return remain interactive checks.
 - [x] **Windows Integrator — [laptop observations](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859836994)**:
   on `f2958f1e…19e5`, Night Market transport advanced `002.2 → 003.4 → 005.3`
   with changing meters. Reported live output at 44.1 kHz on seeded startup
