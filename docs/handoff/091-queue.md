@@ -43,8 +43,7 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-ADSR-13 | ACTIVE | U+I+L | Supersedes WI-ENV-07. Mount ENV1 curve and ADSR edits; verify attack/release preview and cancellation without orphan notes. | QA |
-| WI-FILTER-14 | READY | U+I | Bind cutoff, resonance, mode and response with units; check inactive state and safe reset at compact width. | QA |
+| WI-FILTER-14 | ACTIVE | U+I | Continue from ENV1 at `817c3b5b0290797336f9ecd3e1643b364ecbf47a`. Bind cutoff, resonance, mode and response with units; check inactive state and safe reset at compact width. | QA |
 | WI-OSC-15 | READY | U+I | Independent A/B table, frame, level and stack edits; check detune identity, no sibling change. | QA |
 | WI-LFO-16 | READY | U+I | Free/sync, division and origin within the draft; preserve exact choices and booleans through reload. | QA |
 | WI-MATRIX-17 | READY | U+I | Supersedes WI-MOD-08. Route velocity via wheel to frame, adjust depth, remove/revert; protect full matrix and retain unrelated routes. | QA |
@@ -107,13 +106,13 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-DICT-25 | ACTIVE | O+I | Build an executable compatibility check on matrix source/destination strings versus actual recipe loader: unsupported combinations, disabled slots, via targets and renamed aliases. | Interface |
+| RE-ATOMIC-28 | ACTIVE | Z+O+U | Test the preset interchange file lifecycle for concurrent overwrite, interrupted replace and stale selected identities using disposable fixtures; expose failing transitions to host owners. | Both hosts |
 | RE-GLIDE-30 | READY | O+E | Supply a zero-base modulation interchange vector with active and inverted glide routes. Confirm host-bound plain units, preserved trigger and no double normalization. | Both hosts |
 | RE-PRESS-31 | READY | O+G | Distinguish pressure track, velocity and aftertouch import/export capability in Studio and Plugin. Provide one exact MIDI pressure phrase and report unsupported or discarded events. | QA |
 | RE-ALIAS-32 | READY | O+N | Exercise project relocation with two same-name sample files and different hashes. Recover only exact references, preserve both originals. | Integrator |
-| RE-TEMPO-26 | READY | O+N | Export and re-import a tempo-map MIDI exchange fixture; distinguish PPQ rescaling from tempo drift and verify surviving events at discontinuities. | QA |
-| RE-HISTORY-27 | READY | O+F | Build a compact PCM first-mismatch analyzer for paired native traces. Detect bounded smoother versus persistent divergence, signed zeros, channel swaps and missing first samples. | QA + Plugin |
-| RE-ATOMIC-28 | READY | O+U | Test the preset interchange file lifecycle for concurrent overwrite, interrupted replace and stale selected identities using disposable fixtures; expose failing transitions to host owners. | Both hosts |
+| RE-ADSR-33 | READY | O+I | Compare envelope seconds and retrigger labels with the recipe loader for all three envelopes. Preserve non-default shapes on round trip and report unrepresentable values. | Both hosts |
+| RE-SCORE-34 | READY | O+Q | Supply a portable score interchange fixture with staggered chord starts and same-key adjacent notes. Require exact ticks, lane ownership and off ordering through conversion. | QA |
+| RE-KEYS-35 | READY | O+H | Exercise typed display round-trips on unit conversion boundaries and half steps. Compare normalized precision separately from display string stability. | Plugin |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
 | RE-PORTNAME-29 | FALLBACK | O+I | Preserve original preset display name through safe-filename export and import: enforce stable repeated export for combining marks, reserved roots and case aliases. | Both hosts |
 
@@ -123,16 +122,17 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-RESONANCE-51 | ACTIVE | Q | Measure the resonance/drive interaction on moving bass notes, isolate decay after the note and compare single vs cascaded responses. Include LX-SAFE-56 fixed headroom and clipping control. | Both hosts |
-| LX-OFFSETS-52 | READY | Q+H | Verify timestamped pressure point ordering at the last and first sample of adjacent blocks, including repeated offsets. Separate adapter queue behavior from score behavior. | Plugin |
-| LX-DROP-53 | READY | Q+H | Check missing channel-pressure events on retrigger and stop/start. Distinguish held performance intent from stale state across independent instances. | QA |
-| LX-BOW-54 | READY | Q | Design a playable expression swell with velocity-only articulations for score engines. Demonstrate attacks and tail separation in two registers with neutral pressure. | Studio |
-| LX-DUET-55 | READY | Q | Alternating bass and treble responses over the trio, compare bass-in-mono against the three solo parts and a muted control. | Both hosts |
-| LX-STACK-57 | READY | Q | Hold Breath's envelope fixed while varying upper-voice density; measure stereo losses, peak and transient at chord boundaries. | Interface |
+| LX-CODEC-58 | ACTIVE | Q | Compare the six private previews with the matched stereo WAVs: decoded level, true peak, stereo fold and length. | Owner |
+| LX-TUNE-59 | READY | Q | Test low-register beating and pitch drift on centered and spread Prism notes. Preserve original and isolate detune, unison and random phase. | Both hosts |
+| LX-PICKUP-60 | READY | Q | Shift the first lead pickup around the bass attack. Compare transient masking under matched levels with the two original solo stems. | Studio |
+| LX-ENV-61 | READY | Q | Test release-curve shaping at equal duration against overlapping chord attacks. Quantify decay midpoint and next attack separation. | Interface |
+| LX-HOLD-62 | READY | Q+H | Reproduce sparse point carry under pedal release in a new channel with note ID reuse and explicit pressure reset controls. | Plugin |
 | LX-GRID-13 | BLOCKED | W+A | Local control and candidate match but historical Plugin identity disagrees in both, awaiting passing-platform samples from PL-GRID-25. | Plugin |
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [WI-ADSR-13](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7868192361) delivered on the exact I VM. RE-DICT-25, RE-TEMPO-26 and RE-HISTORY-27 delivered through `169b34f9`. LX-HUMAN-49 through LX-STACK-57 delivered at `2d034076` and `b352bfb8`: staggered trio, fixed headroom test, pressure carry and Arcwire score swell.
 
 - [QA-RUNE-30](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7868107913) passed two-track picker edits on expanded Windows paths. Retain three native short-path failures. Guard rejects noncanonical targets; investigate explicit Save As on QA-ALIAS-33 before considering any change.
 - LX-STEMS-44 through LX-LOOP-47 on `46297bbe`: 6/6 stock Studio flat, 10/10 Studio input trial, 10/10 Plugin engine, three guarded controls. LX-PRINT-48 `0e64de3e`: moving a bypassed macro gives identical fresh audio and rejects the old key. Reactivation also rejects the stale key.
