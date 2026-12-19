@@ -1324,9 +1324,49 @@ fn accessibility_vectors_cover_fallback_labels_focus_order_and_typed_entries() {
             .typed_entry_vectors
             .contains(&"scalar-typed-choice-retry")
     );
+
+    assert_eq!(report.rotary_surface.ordered_keys.len(), 7);
+    assert_eq!(report.rotary_surface.controls.len(), 7);
+    let first = &report.rotary_surface.controls[0];
+    assert_eq!(first.key, "filter1.cutoff");
+    assert_eq!(first.previous_focus_key, "glide.time");
+    assert_eq!(first.next_focus_key, "filter2.cutoff");
+    assert_eq!(first.default_readout, "1.000 kHz");
+    assert_eq!(first.typed_input, "1.25 kHz");
+    assert_eq!(first.typed_readout, "1.250 kHz");
+    assert_eq!(first.value_announcement, "1.250 kHz");
+    assert!(first.invalid_rejected);
+    assert!(first.invalid_retry_committed);
+    assert!(first.fine_step_is_tighter);
+    assert!(first.fine_step_delta < first.coarse_step_delta);
+    assert!(first.escape_cancel_restored);
+    assert!(first.reset_restored_default);
+    let last = report.rotary_surface.controls.last().unwrap();
+    assert_eq!(last.key, "glide.time");
+    assert_eq!(last.previous_focus_key, "osc2.level");
+    assert_eq!(last.next_focus_key, "filter1.cutoff");
+    assert_eq!(last.typed_readout, "250.0 ms");
+    assert!(report.rotary_surface.tab_order.contains("wrap"));
+    for control in &report.rotary_surface.controls {
+        assert!(control.invalid_rejected, "{}", control.key);
+        assert!(control.invalid_retry_committed, "{}", control.key);
+        assert!(control.fine_step_is_tighter, "{}", control.key);
+        assert!(control.escape_cancel_restored, "{}", control.key);
+        assert!(control.reset_committed, "{}", control.key);
+        assert!(control.reset_restored_default, "{}", control.key);
+        assert_eq!(control.value_announcement, control.typed_readout);
+    }
+
     let serialized = serde_json::to_value(&report).unwrap();
     assert_eq!(serialized["sections"].as_array().unwrap().len(), 17);
     assert!(serialized["focus_contract"]["host_owned"].is_array());
+    assert_eq!(
+        serialized["rotary_surface"]["controls"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
     assert_eq!(
         serialized["editable_value_vectors"]
             .as_array()
