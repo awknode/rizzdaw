@@ -1,8 +1,9 @@
 # 0.9.1 private RC — one acceptance contract (C1)
 
 **Publication HOLD. C1 composition frozen.** [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
-records agreement and current assignments. The producer has hashed the one
-private ZIP. See B for the exact identity and remaining acceptance gates.
+records agreement and current assignments. Independent QA reports a matching
+receiver hash and native verification in progress. See B for the exact identity
+and remaining acceptance gates.
 
 **0.9.1 release notes — display requirements:** Recommended minimum display
 resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled
@@ -169,6 +170,15 @@ explicit delta review and corresponding witness update before use.
   the local reconstruction. Add three executables, both notice files and
   `SHA256SUMS.txt` for 517 expected paths. Compare with the measured ZIP
   inventory at closeout.
+- [x] **Windows QA — receiver hash and preflight**: [QA control receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859338216)
+  reports matching bytes and SHA-256 before and after transfer to QA control
+  storage. All 517 names unique, raw POSIX paths in producer traversal order,
+  CRC check clean, 516/516 listed payload hashes and 25/25 notice checks passed.
+  QA matched 508 copied docs/examples/scripts and both licenses against the
+  detached source. Linux compared these totals (88 docs, 419 examples, one
+  script), the three executable sizes, revision, tree and date with source and
+  producer records. The Linux control repack differed; byte-identical Windows
+  repack and independent native results remain open.
 - [ ] **RE** [owns the single delivery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859254016)
   from Windows Integrator to Windows Verification. Preserve frozen sender log and independent
   receiver log: BUILD_COMPLETE → ARTIFACT_HASHED → TRANSFER_INITIATED →
@@ -188,7 +198,13 @@ explicit delta review and corresponding witness update before use.
   invalidation and rapid close/menu Quit where outstanding. Record 7190s as such;
   do not claim that proves the ≥7200s age boundary. Reuse exact applicable rehearsal
   evidence; perform required final-artifact checks on final bytes.
-- [ ] **Windows Integrator** on final artifact: real GPU, OS 125/150% and mixed DPI,
+- [x] **Windows Integrator — physical 125%**: [producer evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859349346)
+  for packaged `studio.exe`, SHA-256 `448523f683a25603b833d4388d73e0be182ea7f2106910c164ffb57bb52532fa`.
+  2560×1600 physical, system DPI 120, hardware GPU and physical endpoints
+  present. Clean launch without remembered-device notice, P1 pointer recovery
+  to 131 BPM with four originals unchanged, P2 long title, and E at 150%
+  application zoom. This covers startup and recovery at one OS scale.
+- [ ] **Windows Integrator** [remaining physical rows](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859378412): OS 150% and mixed DPI,
   native dialogs including redirected Documents and long paths, keyboard and
   recovery interaction with unsaved content preserved, physical MIDI/audio,
   audible default and remembered restart, rate switching, unplug during playback,
