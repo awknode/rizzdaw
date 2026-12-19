@@ -7,7 +7,7 @@ use crate::vm::forge::{
         factory_browser_frame, factory_browser_view, new_custom_preset_name,
         scoped_factory_metadata_query,
     },
-    compare::{DraftCompare, DraftComparePhase},
+    compare::{DRAFT_COMPARE_LABEL, DraftCompare, DraftComparePhase},
     control as forge_control,
     envelope::{EnvelopeDrag, EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view},
     filter::FilterDrag,
@@ -208,6 +208,9 @@ impl Editor {
         } else {
             self.output_peaks.mark_unavailable();
         }
+        if let Err(error) = self.draft_compare.sync(draft) {
+            self.error = Some(error);
+        }
         ui.push_id(("Forge", draft.target()), |ui| {
             ui.spacing_mut().item_spacing = vec2(10., 9.);
             ui.spacing_mut().button_padding = vec2(12., 7.);
@@ -264,6 +267,7 @@ impl Editor {
                     edit_state.visual_caption(),
                     &draft.accessibility_status(),
                 );
+                self.draft_compare_entry(ui, draft);
                 if let Some(key) = draft.last_touched() {
                     ui.colored_label(LILAC, format!("Automation · {key}"));
                 }
@@ -278,7 +282,7 @@ impl Editor {
                     ui.colored_label(theme::WARNING, error);
                 }
             });
-            self.draft_compare_chrome(ui, draft);
+            self.draft_compare_panel(ui, draft);
             if self.direct_drag.is_some() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                 self.cancel_direct_drag(draft);
             }
@@ -296,8 +300,31 @@ impl Editor {
         action
     }
 
-    fn draft_compare_chrome(&mut self, ui: &mut Ui, draft: &mut Draft) {
-        if !draft.dirty() && !self.draft_compare.comparing() {
+    fn draft_compare_entry(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        if !draft.dirty() || self.draft_compare.comparing() {
+            return;
+        }
+        let compare_help = "Inspect canonical differences from the loaded patch without changing, canceling or applying the draft.";
+        let compare_response = describe(
+            ui.button(RichText::new(DRAFT_COMPARE_LABEL).color(AQUA)),
+            DRAFT_COMPARE_LABEL,
+            compare_help,
+        );
+        if self.pending_compare_entry_focus {
+            compare_response.request_focus();
+            self.pending_compare_entry_focus = false;
+        }
+        if compare_response.clicked() {
+            match self.draft_compare.begin(draft) {
+                Ok(true) => self.pending_compare_restore_focus = true,
+                Ok(false) => {}
+                Err(error) => self.error = Some(error),
+            }
+        }
+    }
+
+    fn draft_compare_panel(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        if !self.draft_compare.comparing() {
             return;
         }
         let view = match self.draft_compare.view(draft) {
@@ -307,51 +334,26 @@ impl Editor {
                 return;
             }
         };
-        if !view.modified && view.phase == DraftComparePhase::Draft {
+        if view.phase != DraftComparePhase::LoadedPatch {
             return;
         }
-        let comparing = view.phase == DraftComparePhase::LoadedPatch;
         card(ui, "COMPARE  /  LOADED PATCH", |ui| {
             ui.horizontal_wrapped(|ui| {
-                if !comparing {
-                    let compare_help = "Inspect canonical differences from the loaded patch without changing, canceling or applying the draft.";
-                    let compare_response = describe(
-                        ui.add_enabled(
-                            view.compare_enabled,
-                            egui::Button::new(RichText::new(&view.compare_label).color(AQUA)),
-                        ),
-                        &view.compare_label,
-                        compare_help,
-                    );
-                    if self.pending_compare_entry_focus {
-                        compare_response.request_focus();
-                        self.pending_compare_entry_focus = false;
-                    }
-                    if compare_response.clicked() {
-                        match self.draft_compare.begin(draft) {
-                            Ok(true) => self.pending_compare_restore_focus = true,
-                            Ok(false) => {}
-                            Err(error) => self.error = Some(error),
-                        }
-                    }
+                let restore_help = "Return focus and inspection to the current draft. This does not cancel edits or apply the patch.";
+                let restore = describe(
+                    ui.button(&view.restore_label),
+                    &view.restore_label,
+                    restore_help,
+                );
+                if self.pending_compare_restore_focus {
+                    restore.request_focus();
+                    self.pending_compare_restore_focus = false;
                 }
-                if comparing {
-                    let restore_help = "Return focus and inspection to the current draft. This does not cancel edits or apply the patch.";
-                    let restore = describe(
-                        ui.button(&view.restore_label),
-                        &view.restore_label,
-                        restore_help,
-                    );
-                    if self.pending_compare_restore_focus {
-                        restore.request_focus();
-                        self.pending_compare_restore_focus = false;
-                    }
-                    if restore.clicked() {
-                        match self.draft_compare.restore(draft) {
-                            Ok(true) => self.pending_compare_entry_focus = true,
-                            Ok(false) => {}
-                            Err(error) => self.error = Some(error),
-                        }
+                if restore.clicked() {
+                    match self.draft_compare.restore(draft) {
+                        Ok(true) => self.pending_compare_entry_focus = true,
+                        Ok(false) => {}
+                        Err(error) => self.error = Some(error),
                     }
                 }
                 describe(
@@ -360,44 +362,39 @@ impl Editor {
                     &view.accessibility_text,
                 );
             });
-            if comparing {
-                if view.changes.is_empty() {
+            if view.changes.is_empty() {
+                ui.colored_label(
+                    theme::TEXT_DIM,
+                    "No canonical scalar differences; topology or representation changed",
+                );
+            } else {
+                egui::Grid::new(ui.scope_id().with("draft-compare-values"))
+                    .num_columns(3)
+                    .spacing(vec2(14., 5.))
+                    .show(ui, |ui| {
+                        for change in &view.changes {
+                            ui.label(change.key);
+                            ui.colored_label(theme::TEXT_DIM, format!("loaded {}", change.loaded));
+                            ui.colored_label(AQUA, format!("draft {}", change.draft));
+                            ui.end_row();
+                        }
+                    });
+                if view.omitted_change_count > 0 {
                     ui.colored_label(
                         theme::TEXT_DIM,
-                        "No canonical scalar differences; topology or representation changed",
+                        format!("+ {} more scalar changes", view.omitted_change_count),
                     );
-                } else {
-                    egui::Grid::new(ui.scope_id().with("draft-compare-values"))
-                        .num_columns(3)
-                        .spacing(vec2(14., 5.))
-                        .show(ui, |ui| {
-                            for change in &view.changes {
-                                ui.label(change.key);
-                                ui.colored_label(
-                                    theme::TEXT_DIM,
-                                    format!("loaded {}", change.loaded),
-                                );
-                                ui.colored_label(AQUA, format!("draft {}", change.draft));
-                                ui.end_row();
-                            }
-                        });
-                    if view.omitted_change_count > 0 {
-                        ui.colored_label(
-                            theme::TEXT_DIM,
-                            format!("+ {} more scalar changes", view.omitted_change_count),
-                        );
-                    }
                 }
-                let mut topology = Vec::new();
-                if view.route_change_count > 0 {
-                    topology.push(format!("{} route changes", view.route_change_count));
-                }
-                if view.preset_identity_changed {
-                    topology.push("preset identity changed".into());
-                }
-                if !topology.is_empty() {
-                    ui.colored_label(LILAC, topology.join(" · "));
-                }
+            }
+            let mut topology = Vec::new();
+            if view.route_change_count > 0 {
+                topology.push(format!("{} route changes", view.route_change_count));
+            }
+            if view.preset_identity_changed {
+                topology.push("preset identity changed".into());
+            }
+            if !topology.is_empty() {
+                ui.colored_label(LILAC, topology.join(" · "));
             }
         });
     }

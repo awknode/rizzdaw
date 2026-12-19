@@ -12,6 +12,11 @@ use std::collections::BTreeSet;
 
 const MAX_DETAIL_ROWS: usize = 8;
 
+/// Canonical concise compare-entry label.
+pub const DRAFT_COMPARE_LABEL: &str = "Compare loaded patch";
+/// Canonical concise restore label. Restore exits inspection only.
+pub const DRAFT_COMPARE_RESTORE_LABEL: &str = "Back to draft";
+
 /// Inspection phase for one editor-session compare interaction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum DraftComparePhase {
@@ -228,9 +233,9 @@ impl DraftCompare {
             compare_label: if self.comparing() {
                 "Loaded patch".into()
             } else {
-                "Compare loaded patch".into()
+                DRAFT_COMPARE_LABEL.into()
             },
-            restore_label: "Back to draft".into(),
+            restore_label: DRAFT_COMPARE_RESTORE_LABEL.into(),
             restore_focus_order: 1,
             modified,
             scalar_change_count,
