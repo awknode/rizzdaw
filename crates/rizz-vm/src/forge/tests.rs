@@ -2766,6 +2766,46 @@ fn macro_strip_vectors_cover_destinations_endpoints_unmapped_and_reversible_edit
 }
 
 #[test]
+fn macro_base_vectors_cover_manual_automation_units_bypass_and_stopped_cursor() {
+    let report = vectors::validate_macro_base_vectors().unwrap();
+    assert_eq!(report.case_count, 8);
+    let case = |id: &str| report.cases.iter().find(|case| case.id == id).unwrap();
+    let manual = case("manual-no-lane-with-units");
+    assert_eq!(manual.value_text, "45.0%");
+    assert!(manual.summary.starts_with("Manual 45.0%"));
+    assert!(manual.target_summary.contains("8.000 kHz"));
+    assert!(manual.target_summary.contains("18.00 dB"));
+    let playing = case("automated-playing-manual-base");
+    assert_eq!(playing.value_text, "62.5%");
+    assert!(playing.summary.contains("Automated 62.5%"));
+    assert!(playing.summary.contains("manual base 45.0%"));
+    let stopped = case("automated-stopped-cursor");
+    assert!(stopped.summary.contains("held at the stopped cursor"));
+    assert!(stopped.state_text.contains("not advancing"));
+    let no_value = case("lane-no-value-at-cursor");
+    assert_eq!(no_value.value_text, "45.0%");
+    assert!(no_value.summary.contains("no value at the cursor"));
+    let bypassed = case("bypassed-automated-mapping");
+    assert!(!bypassed.active);
+    assert!(bypassed.summary.contains("dormant"));
+    assert!(
+        bypassed
+            .state_text
+            .contains("neither the manual base nor automation")
+    );
+    let inverted = case("inverted-target-units");
+    assert!(inverted.target_summary.contains("8.000 kHz → 200.00 Hz"));
+    assert!(
+        case("unmapped-manual")
+            .state_text
+            .contains("does not affect sound")
+    );
+    assert!(report.invalid_manual_rejected);
+    assert!(report.invalid_automation_rejected);
+    assert!(report.invalid_endpoint_rejected);
+}
+
+#[test]
 fn performance_mapping_vectors_cover_endpoints_rate_unmapped_and_reversible_edits() {
     let report = vectors::validate_performance_mapping_vectors(target()).unwrap();
     assert_eq!(report.lane_count, 4);
