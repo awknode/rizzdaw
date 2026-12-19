@@ -117,6 +117,8 @@ pub struct Editor {
     keybed_enabled: bool,
     keybed: Keybed,
     keybed_intents: Vec<KeybedIntent>,
+    keybed_space_pedal: bool,
+    keybed_pedal_focused: bool,
     keybed_touch_owners: std::collections::BTreeMap<(u64, u64), u64>,
     keybed_next_touch_owner: u64,
     audition_touch_enabled: bool,
@@ -171,6 +173,8 @@ impl Editor {
     /// or already-released owners are idempotent no-ops in the canonical model.
     pub fn keybed_host_blur(&mut self) {
         self.keybed_touch_owners.clear();
+        self.keybed_space_pedal = false;
+        self.keybed_pedal_focused = false;
         let intents = self.keybed.blur();
         self.queue_keybed_intents(intents);
     }
@@ -179,6 +183,8 @@ impl Editor {
     /// cleanup as blur.
     pub fn keybed_host_close(&mut self) {
         self.keybed_touch_owners.clear();
+        self.keybed_space_pedal = false;
+        self.keybed_pedal_focused = false;
         let intents = self.keybed.close();
         self.queue_keybed_intents(intents);
     }
@@ -1086,7 +1092,14 @@ impl Editor {
                 .max_rect(rect)
                 .id_salt(("forge-keybed-control", control.focus_order)),
         );
+        let mut control_ui = control_ui;
+        control_ui.set_clip_rect(rect);
+        control_ui.spacing_mut().item_spacing.y = 1.;
         (rect, control_ui)
+    }
+
+    fn keybed_control_widget_size(control: &KeybedControlView) -> egui::Vec2 {
+        vec2(control.bounds.width, (control.bounds.height - 16.).max(18.))
     }
 
     fn keybed_pointer_button(button: egui::PointerButton) -> KeybedPointerButton {
@@ -1296,6 +1309,24 @@ impl Editor {
                         continue;
                     }
                     let performance_key = physical_key.unwrap_or(key);
+                    if performance_key == egui::Key::Space {
+                        if self.keybed_pedal_focused {
+                            // Focused-button activation owns Space. Let egui
+                            // deliver the activation click instead of making
+                            // the key dead or racing a momentary pedal edge.
+                            continue;
+                        }
+                        if pressed && !self.keybed.pedal() {
+                            self.keybed_space_pedal = true;
+                            let intents = self.keybed.set_pedal(true);
+                            self.queue_keybed_intents(intents);
+                        } else if !pressed && self.keybed_space_pedal {
+                            self.keybed_space_pedal = false;
+                            let intents = self.keybed.set_pedal(false);
+                            self.queue_keybed_intents(intents);
+                        }
+                        continue;
+                    }
                     if let Some(physical) = Self::keybed_physical_key(performance_key) {
                         if pressed {
                             match self.keybed.press_physical(physical) {
@@ -1383,12 +1414,14 @@ impl Editor {
         } else {
             Color32::from_rgb(0xC9, 0xD1, 0xDE)
         };
-        let fill = if key.held {
+        let fill = if key.active_held_count > 0 {
             if key.black {
                 LILAC.gamma_multiply(0.58)
             } else {
                 AQUA.gamma_multiply(0.62)
             }
+        } else if key.sustained {
+            theme::WARNING.gamma_multiply(if key.black { 0.52 } else { 0.58 })
         } else {
             base
         };
@@ -1411,6 +1444,15 @@ impl Editor {
                 &key.note_name,
                 theme::medium(9.),
                 theme::BG,
+            );
+        }
+        if key.sustained {
+            ui.painter().line_segment(
+                [
+                    pos2(rect.left() + 3., rect.bottom() - 3.),
+                    pos2(rect.right() - 3., rect.bottom() - 3.),
+                ],
+                Stroke::new(2., theme::WARNING),
             );
         }
         if key.held_count > 1 {
@@ -1449,7 +1491,11 @@ impl Editor {
                     ui.colored_label(theme::WARNING, "Unavailable keybed view");
                     return;
                 };
-                let controls = [view.octave_control.clone(), view.velocity_control.clone()];
+                let controls = [
+                    view.octave_control.clone(),
+                    view.velocity_control.clone(),
+                    view.pedal_control.clone(),
+                ];
                 for control in &controls {
                     let (_rect, mut control_ui) = Self::keybed_control_frame(ui, outer, control);
                     control_ui.label(
@@ -1462,7 +1508,7 @@ impl Editor {
                             let mut octave = i32::from(editor.keybed.octave());
                             let response = describe(
                                 control_ui.add_sized(
-                                    control_ui.available_size(),
+                                    Self::keybed_control_widget_size(control),
                                     egui::DragValue::new(&mut octave)
                                         .range(
                                             i32::from(crate::vm::forge::keybed::KEYBED_MIN_OCTAVE)
@@ -1485,7 +1531,7 @@ impl Editor {
                             let mut velocity = i32::from(editor.keybed.velocity());
                             let response = describe(
                                 control_ui.add_sized(
-                                    control_ui.available_size(),
+                                    Self::keybed_control_widget_size(control),
                                     egui::DragValue::new(&mut velocity)
                                         .range(1..=127)
                                         .speed(0.3),
@@ -1497,6 +1543,31 @@ impl Editor {
                                 && let Err(error) = editor.keybed.select_velocity(velocity as u8)
                             {
                                 editor.error = Some(error);
+                            }
+                        }
+                        KeybedControlKind::Pedal => {
+                            let response = describe(
+                                control_ui.add_sized(
+                                    Self::keybed_control_widget_size(control),
+                                    egui::Button::new(
+                                        RichText::new(&control.value_text)
+                                            .font(theme::medium(10.))
+                                            .color(if control.active {
+                                                theme::WARNING
+                                            } else {
+                                                theme::TEXT_DIM
+                                            }),
+                                    )
+                                    .selected(control.active),
+                                ),
+                                &control.accessibility_label,
+                                &control.accessibility_help,
+                            );
+                            editor.keybed_pedal_focused =
+                                response.ctx.memory(|memory| memory.has_focus(response.id));
+                            if response.clicked() {
+                                let intents = editor.keybed.set_pedal(!editor.keybed.pedal());
+                                editor.queue_keybed_intents(intents);
                             }
                         }
                     }

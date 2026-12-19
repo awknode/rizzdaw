@@ -2238,6 +2238,7 @@ fn playable_keybed_is_hidden_until_host_opts_in() {
     enabled.run_steps(3);
     assert_eq!(enabled.query_all_by_label("Keybed octave").count(), 1);
     assert_eq!(enabled.query_all_by_label("Keybed velocity").count(), 1);
+    assert_eq!(enabled.query_all_by_label("Keybed pedal").count(), 1);
     assert_eq!(enabled.query_all_by_label("White key C4").count(), 1);
 }
 
@@ -2261,11 +2262,26 @@ fn playable_keybed_exposes_compact_and_expanded_black_white_geometry() {
     assert!(black.bottom() < white.bottom(), "{white:?} {black:?}");
     assert!(white.center().x < black.center().x);
     assert!(black.center().x < next_white.center().x);
+    for label in ["Keybed octave", "Keybed velocity", "Keybed pedal"] {
+        let control = expanded.get_by_label(label).rect();
+        assert!(
+            control.bottom() <= white.top() + 0.5,
+            "{label} overlaps expanded keys: {control:?} {white:?}"
+        );
+    }
 
     let mut compact = playable_harness(vec2(420., 720.));
     compact.run_steps(4);
     assert_eq!(compact.query_all_by_label_contains("White key").count(), 8);
     assert_eq!(compact.query_all_by_label_contains("Black key").count(), 5);
+    let compact_white = compact.get_by_label("White key C4").rect();
+    for label in ["Keybed octave", "Keybed velocity", "Keybed pedal"] {
+        let control = compact.get_by_label(label).rect();
+        assert!(
+            control.bottom() <= compact_white.top() + 0.5,
+            "{label} overlaps compact keys: {control:?} {compact_white:?}"
+        );
+    }
 }
 
 #[test]
@@ -2998,6 +3014,177 @@ fn playable_keybed_unrelated_mouse_release_survives_same_frame_touch_input() {
 }
 
 #[test]
+fn playable_keybed_focused_pedal_space_activates_instead_of_dead_key() {
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    h.get_by_label("Keybed pedal").focus();
+    h.run_steps(2);
+    assert!(h.get_by_label("Keybed pedal").is_focused());
+    assert!(
+        h.state().0.keybed_pedal_focused,
+        "reference focus tracking did not observe pedal focus"
+    );
+
+    h.event(keybed_key_event(egui::Key::Space, true, false));
+    h.run_steps(2);
+    assert!(
+        h.state().0.keybed.pedal(),
+        "focused pedal should activate on Space instead of leaving a dead key"
+    );
+    h.event(keybed_key_event(egui::Key::Space, false, false));
+    h.run_steps(2);
+    assert!(
+        h.state().0.keybed.pedal(),
+        "Space release must not double-toggle the focused pedal"
+    );
+
+    h.event(keybed_key_event(egui::Key::Space, true, false));
+    h.event(keybed_key_event(egui::Key::Space, false, false));
+    h.run_steps(3);
+    assert!(
+        !h.state().0.keybed.pedal(),
+        "a second focused Space activation should toggle the pedal back up"
+    );
+}
+
+#[test]
+fn playable_keybed_space_pedal_sustains_retrigger_and_releases_exactly() {
+    use crate::vm::forge::keybed::{KeybedHoldState, KeybedIntent};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Keybed pedal").count(), 1);
+
+    h.event(keybed_key_event(egui::Key::Space, true, false));
+    h.run_steps(2);
+    assert!(h.state().0.keybed.pedal());
+    assert!(h.state_mut().0.take_keybed_intents().is_empty());
+
+    h.event(keybed_key_event(egui::Key::A, true, false));
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: sustained_token,
+        key: 60,
+        ..
+    } = opening[0]
+    else {
+        panic!("unexpected pedal opening: {opening:?}");
+    };
+
+    h.event(keybed_key_event(egui::Key::A, false, false));
+    h.run_steps(2);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "normal key release under pedal must defer note-off"
+    );
+    assert_eq!(h.state().0.keybed.active_held_count(), 0);
+    assert_eq!(h.state().0.keybed.sustained_count(), 1);
+    h.run_steps(2);
+    assert_eq!(
+        h.query_all_by_label("White key C4 sustained by physical A")
+            .count(),
+        1
+    );
+
+    h.event(keybed_key_event(egui::Key::A, true, false));
+    h.run_steps(2);
+    let retrigger = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: active_token,
+        key: 60,
+        ..
+    } = retrigger[0]
+    else {
+        panic!("unexpected pedal retrigger: {retrigger:?}");
+    };
+    assert_ne!(active_token, sustained_token);
+    assert!(
+        h.state().0.keybed.holds().any(|held| {
+            held.token == sustained_token && held.state == KeybedHoldState::Sustained
+        })
+    );
+
+    h.event(keybed_key_event(egui::Key::Space, false, false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff {
+            token: sustained_token
+        }],
+        "pedal-up must release only the sustained tail"
+    );
+    assert!(h.state().0.keybed.is_held(active_token));
+    assert_eq!(h.state().0.keybed.active_held_count(), 1);
+    assert_eq!(h.state().0.keybed.sustained_count(), 0);
+
+    h.event(keybed_key_event(egui::Key::A, false, false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff {
+            token: active_token
+        }]
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
+fn playable_keybed_pedal_button_toggles_and_loss_leaves_no_ghost_keys() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    h.get_by_label("Keybed pedal").click();
+    h.run_steps(2);
+    assert!(h.state().0.keybed.pedal());
+
+    let pos = h.get_by_label("White key C4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn { token, key: 60, .. } = opening[0] else {
+        panic!("unexpected mouse opening: {opening:?}");
+    };
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "pedal should defer the normal release"
+    );
+    assert_eq!(h.state().0.keybed.sustained_count(), 1);
+
+    h.state_mut().0.page = Page::Instrument;
+    h.run_steps(3);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token }],
+        "page loss must release the sustained token exactly once"
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+    assert!(!h.state().0.keybed.pedal());
+    h.state_mut().0.page = Page::Playable;
+    h.run_steps(3);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "re-showing the keybed must not replay a ghost key"
+    );
+}
+
+#[test]
 fn playable_keybed_accesskit_click_is_complete_tap_without_tab_stop() {
     use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
 
@@ -3196,6 +3383,9 @@ fn playable_keybed_controls_precede_audition_controls_in_tab_order() {
     h.key_press(egui::Key::Tab);
     h.run_steps(2);
     assert!(h.get_by_label("Keybed velocity").is_focused());
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(h.get_by_label("Keybed pedal").is_focused());
     h.key_press(egui::Key::Tab);
     h.run_steps(2);
     assert!(h.get_by_label("Audition pitch").is_focused());

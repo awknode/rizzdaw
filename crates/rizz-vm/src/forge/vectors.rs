@@ -34,9 +34,9 @@ use super::filter::{
     filter_response_required_height, filter1_response_view,
 };
 use super::keybed::{
-    Keybed, KeybedHoldToken, KeybedIntent, KeybedOwner, KeybedPhysicalKey, KeybedPointerButton,
-    keybed_focus_order_valid, keybed_frame, keybed_hit_geometry_valid, keybed_hit_key,
-    keybed_required_height, keybed_view,
+    Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedOwner, KeybedPhysicalKey,
+    KeybedPointerButton, keybed_focus_order_valid, keybed_frame, keybed_hit_geometry_valid,
+    keybed_hit_key, keybed_required_height, keybed_view,
 };
 use super::lfo::{
     LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
@@ -5343,6 +5343,15 @@ pub struct KeybedVectorReport {
     pub octave_shift_preserves_held_pitch: bool,
     pub high_physical_rejected: bool,
     pub cancel_exact_once: bool,
+    pub pedal_release_deferred_without_noteoff: bool,
+    pub sustained_state_accessible: bool,
+    pub pedal_control_accessible: bool,
+    pub retrigger_sustained_new_token_retained: bool,
+    pub pedal_up_releases_only_sustained_exactly: bool,
+    pub pedal_edge_transfer_sustains_without_cutoff: bool,
+    pub cancel_bypasses_pedal_exactly_once: bool,
+    pub blur_releases_sustained_without_ghosts: bool,
+    pub narrow_pedal_control_wraps_valid: bool,
     pub blur_release_count: usize,
     pub blur_releases_all_exactly_once: bool,
     pub close_after_blur_empty: bool,
@@ -5542,6 +5551,102 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         && overlap.pointer_cancel(55).is_empty()
         && !overlap.is_held(cancel_token);
 
+    let narrow_required_height = keybed_required_height(280., 4)?;
+    let narrow = keybed_frame(280., narrow_required_height, 4)?;
+    let narrow_pedal = narrow
+        .controls
+        .iter()
+        .find(|control| control.kind == super::keybed::KeybedControlKind::Pedal)
+        .ok_or("narrow keybed is missing pedal control")?;
+    let narrow_pedal_control_wraps_valid = narrow_required_height == 208.
+        && narrow_pedal.bounds.y > 0.
+        && keybed_hit_geometry_valid(&narrow)
+        && keybed_focus_order_valid(&narrow);
+
+    let mut pedal = Keybed::default();
+    let pedal_open = pedal.set_pedal(true);
+    let pedal_down = pedal.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (pedal_token, _, _, _) = single_keybed_on(&pedal_down)?;
+    let pedal_key_up = pedal.pointer_up(11, KeybedPointerButton::Primary);
+    let pedal_release_deferred_without_noteoff = pedal_open.is_empty()
+        && pedal_key_up.is_empty()
+        && pedal.is_held(pedal_token)
+        && pedal.active_held_count() == 0
+        && pedal.sustained_count() == 1
+        && pedal
+            .held_for_owner(KeybedOwner::Pointer(11))
+            .is_some_and(|held| held.state == KeybedHoldState::Sustained);
+    let sustained_view = keybed_view(&pedal, 420., compact_required_height)?;
+    let sustained_state_accessible = sustained_view.white_keys.iter().any(|key| {
+        key.key == 60
+            && key.sustained
+            && !key.accessibility_label.contains("held by pointer 11")
+            && key.accessibility_label.contains("sustained by pointer 11")
+    }) && sustained_view.status_text.contains("1 sustained")
+        && sustained_view.pedal_control.active
+        && sustained_view.pedal_control.value_text == "Down";
+    let pedal_control_accessible = initial_view.pedal_control.focus_order == 3
+        && initial_view.pedal_control.accessibility_label == "Keybed pedal"
+        && initial_view.pedal_control.accessibility_value == "Up"
+        && initial_view
+            .pedal_control
+            .accessibility_help
+            .contains("sustain pedal");
+
+    let pedal_retrigger = pedal.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (retrigger_token, _, _, _) = single_keybed_on(&pedal_retrigger)?;
+    let retrigger_sustained_new_token_retained = retrigger_token != pedal_token
+        && pedal.is_held(pedal_token)
+        && pedal.is_held(retrigger_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 1;
+    let pedal_up = pedal.set_pedal(false);
+    let pedal_up_releases_only_sustained_exactly = matches!(
+        pedal_up.as_slice(),
+        [KeybedIntent::NoteOff { token }] if *token == pedal_token
+    ) && !pedal.is_held(pedal_token)
+        && pedal.is_held(retrigger_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 0;
+
+    let pedal_reopen = pedal.set_pedal(true);
+    let edge_transfer = pedal.pointer_move(11, 62)?;
+    let (edge_token, _, _, _) = single_keybed_on(&edge_transfer)?;
+    let edge_pedal_up = pedal.set_pedal(false);
+    let pedal_edge_transfer_sustains_without_cutoff = pedal_reopen.is_empty()
+        && edge_token != retrigger_token
+        && matches!(
+            edge_pedal_up.as_slice(),
+            [KeybedIntent::NoteOff { token }] if *token == retrigger_token
+        )
+        && !pedal.is_held(retrigger_token)
+        && pedal.is_held(edge_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 0;
+
+    let pedal_cancel_open = pedal.set_pedal(true);
+    let pedal_cancel = pedal.pointer_cancel(11);
+    let cancel_bypasses_pedal_exactly_once = pedal_cancel_open.is_empty()
+        && single_keybed_off(&pedal_cancel)? == edge_token
+        && pedal.pointer_cancel(11).is_empty()
+        && !pedal.is_held(edge_token)
+        && pedal.held_count() == 0;
+
+    let mut pedal_loss = Keybed::default();
+    pedal_loss.set_pedal(true);
+    let loss_on = pedal_loss.press_physical(KeybedPhysicalKey::A)?;
+    let (loss_token, _, _, _) = single_keybed_on(&loss_on)?;
+    let loss_key_up = pedal_loss.release_physical(KeybedPhysicalKey::A);
+    let loss_blur = pedal_loss.blur();
+    let blur_releases_sustained_without_ghosts = loss_key_up.is_empty()
+        && matches!(
+            loss_blur.as_slice(),
+            [KeybedIntent::NoteOff { token }] if *token == loss_token
+        )
+        && !pedal_loss.pedal()
+        && pedal_loss.held_count() == 0
+        && pedal_loss.close().is_empty();
+
     let blur_tokens_before: Vec<KeybedHoldToken> = overlap.holds().map(|held| held.token).collect();
     let blur = overlap.blur();
     let blur_releases: Vec<KeybedHoldToken> = blur
@@ -5598,6 +5703,15 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         octave_shift_preserves_held_pitch,
         high_physical_rejected,
         cancel_exact_once,
+        pedal_release_deferred_without_noteoff,
+        sustained_state_accessible,
+        pedal_control_accessible,
+        retrigger_sustained_new_token_retained,
+        pedal_up_releases_only_sustained_exactly,
+        pedal_edge_transfer_sustains_without_cutoff,
+        cancel_bypasses_pedal_exactly_once,
+        blur_releases_sustained_without_ghosts,
+        narrow_pedal_control_wraps_valid,
         blur_release_count: blur.len(),
         blur_releases_all_exactly_once,
         close_after_blur_empty,
@@ -5637,6 +5751,15 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         || !report.octave_shift_preserves_held_pitch
         || !report.high_physical_rejected
         || !report.cancel_exact_once
+        || !report.pedal_release_deferred_without_noteoff
+        || !report.sustained_state_accessible
+        || !report.pedal_control_accessible
+        || !report.retrigger_sustained_new_token_retained
+        || !report.pedal_up_releases_only_sustained_exactly
+        || !report.pedal_edge_transfer_sustains_without_cutoff
+        || !report.cancel_bypasses_pedal_exactly_once
+        || !report.blur_releases_sustained_without_ghosts
+        || !report.narrow_pedal_control_wraps_valid
         || !report.blur_releases_all_exactly_once
         || !report.close_after_blur_empty
     {

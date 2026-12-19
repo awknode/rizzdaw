@@ -1,11 +1,12 @@
 //! Host-neutral Forge playable keybed contract.
 //!
-//! The keybed is editor-local audition input, not patch state: octave and
-//! velocity selections never dirty a draft, never enter undo and never publish
-//! a document edit. The model owns black/white key geometry, note ownership,
-//! token lifetime and validation. Hosts own pixels, input routing, focus
-//! chrome, scrolling, voice playback, timing and publication. Coordinates are
-//! y-down logical points before host scale.
+//! The keybed is editor-local audition input, not patch state: octave,
+//! velocity and sustain-pedal selections never dirty a draft, never enter undo
+//! and never publish a document edit. The model owns black/white key geometry,
+//! note ownership, held/sustained voice state, token lifetime and validation.
+//! Hosts own pixels, input routing, focus chrome, scrolling, voice playback,
+//! timing and publication. Coordinates are y-down logical points before host
+//! scale.
 
 use super::control::{LogicalPoint, LogicalRect};
 use super::touch::{AUDITION_DEFAULT_VELOCITY, audition_note_name};
@@ -134,11 +135,21 @@ pub enum KeybedIntent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum KeybedHoldState {
+    /// The source owner is still actively holding this key.
+    Held,
+    /// The source owner released the key while the pedal was down; the host
+    /// voice remains open until pedal release or explicit loss cleanup.
+    Sustained,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct HeldKeybedNote {
     pub token: KeybedHoldToken,
     pub owner: KeybedOwner,
     pub key: u8,
     pub velocity: u8,
+    pub state: KeybedHoldState,
 }
 
 fn valid_key(key: u8) -> Result<(), String> {
@@ -178,6 +189,7 @@ fn base_key(octave: i8) -> i16 {
 pub struct Keybed {
     octave: i8,
     velocity: u8,
+    pedal: bool,
     next_token: u64,
     holds: BTreeMap<KeybedHoldToken, HeldKeybedNote>,
 }
@@ -187,6 +199,7 @@ impl Default for Keybed {
         Self {
             octave: KEYBED_DEFAULT_OCTAVE,
             velocity: AUDITION_DEFAULT_VELOCITY,
+            pedal: false,
             next_token: 1,
             holds: BTreeMap::new(),
         }
@@ -202,6 +215,37 @@ impl Keybed {
         self.velocity
     }
 
+    pub fn pedal(&self) -> bool {
+        self.pedal
+    }
+
+    /// Set the editor-local sustain pedal. Releasing the pedal retires every
+    /// sustained token in deterministic token order while actively held notes
+    /// remain open. The pedal itself is not a patch/document edit.
+    pub fn set_pedal(&mut self, on: bool) -> Vec<KeybedIntent> {
+        if self.pedal == on {
+            return Vec::new();
+        }
+        self.pedal = on;
+        if on {
+            return Vec::new();
+        }
+        let tokens: Vec<_> = self
+            .holds
+            .values()
+            .filter(|held| held.state == KeybedHoldState::Sustained)
+            .map(|held| held.token)
+            .collect();
+        tokens
+            .into_iter()
+            .filter_map(|token| {
+                self.holds
+                    .remove(&token)
+                    .map(|_| KeybedIntent::NoteOff { token })
+            })
+            .collect()
+    }
+
     pub fn holds(&self) -> impl Iterator<Item = &HeldKeybedNote> {
         self.holds.values()
     }
@@ -210,12 +254,32 @@ impl Keybed {
         self.holds.len()
     }
 
+    pub fn active_held_count(&self) -> usize {
+        self.holds
+            .values()
+            .filter(|held| held.state == KeybedHoldState::Held)
+            .count()
+    }
+
+    pub fn sustained_count(&self) -> usize {
+        self.holds
+            .values()
+            .filter(|held| held.state == KeybedHoldState::Sustained)
+            .count()
+    }
+
     pub fn is_held(&self, token: KeybedHoldToken) -> bool {
         self.holds.contains_key(&token)
     }
 
     pub fn held_for_owner(&self, owner: KeybedOwner) -> Option<&HeldKeybedNote> {
         self.holds.values().find(|held| held.owner == owner)
+    }
+
+    pub fn active_held_for_owner(&self, owner: KeybedOwner) -> Option<&HeldKeybedNote> {
+        self.holds
+            .values()
+            .find(|held| held.owner == owner && held.state == KeybedHoldState::Held)
     }
 
     pub fn select_octave(&mut self, octave: i8) -> Result<(), String> {
@@ -283,16 +347,19 @@ impl Keybed {
     }
 
     /// Open or move one owner-specific hold. A repeated press from the same
-    /// owner at the same pitch is a no-op. A press at another pitch releases
-    /// that owner's exact old token before opening the new one, modelling a
-    /// dragged finger/mouse without letting two notes appear to share one
-    /// owner. Distinct owners can overlap the same pitch independently.
+    /// active owner at the same pitch is a no-op. A press at another pitch
+    /// releases that owner's exact old token before opening the new one,
+    /// modelling a dragged finger/mouse without letting two active notes share
+    /// one owner. With the pedal down that release becomes a sustained voice;
+    /// otherwise it emits an immediate note-off. Distinct owners can overlap
+    /// the same pitch independently, and sustained voices never block a fresh
+    /// retrigger from their original owner.
     pub fn press(&mut self, owner: KeybedOwner, key: u8) -> Result<Vec<KeybedIntent>, String> {
         valid_key(key)?;
         let existing = self
             .holds
             .values()
-            .find(|held| held.owner == owner)
+            .find(|held| held.owner == owner && held.state == KeybedHoldState::Held)
             .map(|held| (held.token, held.key));
         if let Some((_, old_key)) = existing
             && old_key == key
@@ -301,8 +368,14 @@ impl Keybed {
         }
         let mut intents = Vec::new();
         if let Some((old_token, _)) = existing {
-            self.holds.remove(&old_token);
-            intents.push(KeybedIntent::NoteOff { token: old_token });
+            if self.pedal {
+                if let Some(held) = self.holds.get_mut(&old_token) {
+                    held.state = KeybedHoldState::Sustained;
+                }
+            } else {
+                self.holds.remove(&old_token);
+                intents.push(KeybedIntent::NoteOff { token: old_token });
+            }
         }
         let token = self.next_available_token();
         let velocity = self.velocity;
@@ -313,6 +386,7 @@ impl Keybed {
                 owner,
                 key,
                 velocity,
+                state: KeybedHoldState::Held,
             },
         );
         intents.push(KeybedIntent::NoteOn {
@@ -348,19 +422,49 @@ impl Keybed {
     /// inventing a hold.
     pub fn pointer_move(&mut self, pointer: u64, key: u8) -> Result<Vec<KeybedIntent>, String> {
         valid_key(key)?;
-        if self.held_for_owner(KeybedOwner::Pointer(pointer)).is_none() {
+        if self
+            .active_held_for_owner(KeybedOwner::Pointer(pointer))
+            .is_none()
+        {
             return Ok(Vec::new());
         }
         self.press(KeybedOwner::Pointer(pointer), key)
     }
 
-    /// Release one exact owner. Unknown or already-released owners are a
-    /// no-op so blur/race cleanup cannot duplicate note-offs.
+    /// Release one active exact owner. Unknown, already-released or already
+    /// sustained owners are a no-op so blur/race cleanup cannot duplicate
+    /// note-offs. With the pedal down a normal release transfers the voice to
+    /// sustained state without emitting note-off; pedal-up emits it later.
     pub fn release_owner(&mut self, owner: KeybedOwner) -> Vec<KeybedIntent> {
         let token = self
             .holds
             .values()
-            .find(|held| held.owner == owner)
+            .find(|held| held.owner == owner && held.state == KeybedHoldState::Held)
+            .map(|held| held.token);
+        let Some(token) = token else {
+            return Vec::new();
+        };
+        if self.pedal {
+            if let Some(held) = self.holds.get_mut(&token) {
+                held.state = KeybedHoldState::Sustained;
+            }
+            Vec::new()
+        } else if self.holds.remove(&token).is_some() {
+            vec![KeybedIntent::NoteOff { token }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Abnormal input-route cancellation is not a musical key release: bypass
+    /// sustain and retire only the active owner token exactly once. Sustained
+    /// voices are intentional pedal state and remain visible until pedal
+    /// release, blur or close.
+    pub fn cancel_owner(&mut self, owner: KeybedOwner) -> Vec<KeybedIntent> {
+        let token = self
+            .holds
+            .values()
+            .find(|held| held.owner == owner && held.state == KeybedHoldState::Held)
             .map(|held| held.token);
         token
             .into_iter()
@@ -386,7 +490,7 @@ impl Keybed {
     /// Cancellation, focus loss or route loss cannot identify a button. The
     /// exact owner token must still be retired once.
     pub fn pointer_cancel(&mut self, pointer: u64) -> Vec<KeybedIntent> {
-        self.release_owner(KeybedOwner::Pointer(pointer))
+        self.cancel_owner(KeybedOwner::Pointer(pointer))
     }
 
     pub fn release_all(&mut self) -> Vec<KeybedIntent> {
@@ -402,10 +506,12 @@ impl Keybed {
     }
 
     pub fn blur(&mut self) -> Vec<KeybedIntent> {
+        self.pedal = false;
         self.release_all()
     }
 
     pub fn close(&mut self) -> Vec<KeybedIntent> {
+        self.pedal = false;
         self.release_all()
     }
 }
@@ -439,10 +545,14 @@ pub fn keybed_owner_summary(owner: KeybedOwner) -> String {
 pub enum KeybedControlKind {
     Octave,
     Velocity,
+    Pedal,
 }
 
-const CONTROL_ORDER: [KeybedControlKind; 2] =
-    [KeybedControlKind::Octave, KeybedControlKind::Velocity];
+const CONTROL_ORDER: [KeybedControlKind; 3] = [
+    KeybedControlKind::Octave,
+    KeybedControlKind::Velocity,
+    KeybedControlKind::Pedal,
+];
 
 fn control_size(kind: KeybedControlKind, compact: bool) -> (f32, f32) {
     match (kind, compact) {
@@ -450,6 +560,8 @@ fn control_size(kind: KeybedControlKind, compact: bool) -> (f32, f32) {
         (KeybedControlKind::Octave, false) => (120., 40.),
         (KeybedControlKind::Velocity, true) => (126., 36.),
         (KeybedControlKind::Velocity, false) => (148., 40.),
+        (KeybedControlKind::Pedal, true) => (82., 36.),
+        (KeybedControlKind::Pedal, false) => (104., 40.),
     }
 }
 
@@ -563,18 +675,23 @@ fn frame_layout(
     LogicalRect,
 ) {
     let mut x = 0.;
+    let mut control_y = 0.;
     let control_h = control_height(compact);
     let mut controls = Vec::new();
     for (index, kind) in CONTROL_ORDER.into_iter().enumerate() {
         let (control_width, _) = control_size(kind, compact);
+        if x > 0. && x + control_width > width {
+            x = 0.;
+            control_y += control_h + KEYBED_CONTROL_SPACING;
+        }
         controls.push(KeybedControlFrame {
             kind,
-            bounds: LogicalRect::new(x, 0., control_width, control_h),
+            bounds: LogicalRect::new(x, control_y, control_width, control_h),
             focus_order: index + 1,
         });
         x += control_width + KEYBED_CONTROL_SPACING;
     }
-    let keyboard_y = control_h + KEYBED_SECTION_SPACING;
+    let keyboard_y = control_y + control_h + KEYBED_SECTION_SPACING;
     let keyboard_h = keyboard_height(compact);
     let (white, black) = layout_keys(width, keyboard_y, keyboard_h, octave, compact);
     let status_y = keyboard_y + keyboard_h + KEYBED_SECTION_SPACING;
@@ -647,6 +764,14 @@ pub fn keybed_hit_geometry_valid(frame: &KeybedFrame) -> bool {
             && key.bounds.height > 0.
             && key.bounds.x >= 0.
             && key.bounds.right() <= frame.width + 0.01
+    }) && frame.controls.iter().all(|control| {
+        !overlaps(control.bounds, frame.keyboard_bounds)
+            && !overlaps(control.bounds, frame.status_bounds)
+            && frame
+                .white_keys
+                .iter()
+                .chain(&frame.black_keys)
+                .all(|key| !overlaps(control.bounds, key.bounds))
     }) && !frame.white_keys.iter().enumerate().any(|(index, key)| {
         frame.white_keys[index + 1..]
             .iter()
@@ -689,6 +814,7 @@ pub struct KeybedControlView {
     pub label: String,
     pub value_text: String,
     pub enabled: bool,
+    pub active: bool,
     pub accessibility_label: String,
     pub accessibility_value: String,
     pub accessibility_help: String,
@@ -703,7 +829,11 @@ pub struct KeybedKeyView {
     pub note_name: String,
     pub held: bool,
     pub held_count: usize,
+    pub active_held_count: usize,
+    pub sustained: bool,
+    pub sustained_count: usize,
     pub owner_summary: String,
+    pub state_summary: String,
     pub accessibility_label: String,
     pub accessibility_help: String,
     pub bounds: LogicalRect,
@@ -716,9 +846,12 @@ pub struct KeybedView {
     pub frame: KeybedFrame,
     pub octave_control: KeybedControlView,
     pub velocity_control: KeybedControlView,
+    pub pedal_control: KeybedControlView,
     pub white_keys: Vec<KeybedKeyView>,
     pub black_keys: Vec<KeybedKeyView>,
     pub held_count: usize,
+    pub active_held_count: usize,
+    pub sustained_count: usize,
     pub held_summary: String,
     pub status_text: String,
     pub accessibility_status: String,
@@ -752,12 +885,19 @@ fn control_view(
             keybed.velocity().to_string(),
             "Select the velocity used by subsequent keybed notes in the range 1 to 127. C/V step down/up in the reference host.".to_owned(),
         ),
+        KeybedControlKind::Pedal => (
+            "Pedal".to_owned(),
+            if keybed.pedal() { "Down" } else { "Up" }.to_owned(),
+            "Hold or toggle the editor-local sustain pedal. Normal key releases become sustained voices while down; pedal-up releases sustained voices while actively held notes remain. In the reference host, Space is momentary pedal when it is not activating a focused control or editing text.".to_owned(),
+        ),
     };
+    let active = kind == KeybedControlKind::Pedal && keybed.pedal();
     Ok(KeybedControlView {
         kind,
         label: label.clone(),
         value_text: value.clone(),
         enabled: true,
+        active,
         accessibility_label: format!("Keybed {}", label.to_lowercase()),
         accessibility_value: value,
         accessibility_help: help,
@@ -771,25 +911,46 @@ fn key_view(keybed: &Keybed, frame: KeybedKeyFrame) -> KeybedKeyView {
         .holds()
         .filter(|held| held.key == frame.key)
         .collect();
-    let note = audition_note_name(frame.key);
-    let owner_summary = held
+    let active: Vec<_> = held
         .iter()
-        .map(|held| keybed_owner_summary(held.owner))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .copied()
+        .filter(|held| held.state == KeybedHoldState::Held)
+        .collect();
+    let sustained: Vec<_> = held
+        .iter()
+        .copied()
+        .filter(|held| held.state == KeybedHoldState::Sustained)
+        .collect();
+    let note = audition_note_name(frame.key);
+    let owners = |items: &[&HeldKeybedNote]| {
+        items
+            .iter()
+            .map(|held| keybed_owner_summary(held.owner))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let owner_summary = owners(&held);
+    let active_summary = owners(&active);
+    let sustained_summary = owners(&sustained);
+    let state_summary = match (active.is_empty(), sustained.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => format!("held by {active_summary}"),
+        (true, false) => format!("sustained by {sustained_summary}"),
+        (false, false) => format!("held by {active_summary}; sustained by {sustained_summary}"),
+    };
     let color = if frame.black { "Black" } else { "White" };
-    let accessibility_label = if held.is_empty() {
+    let accessibility_label = if state_summary.is_empty() {
         format!("{color} key {note}")
     } else {
-        format!("{color} key {note} held by {owner_summary}")
+        format!("{color} key {note} {state_summary}")
     };
-    let accessibility_help = if held.is_empty() {
+    let accessibility_help = if state_summary.is_empty() {
         format!(
             "Hold {note} at the selected keybed velocity. Pointer input uses only the primary button; blur, close or cancellation releases the exact token."
         )
     } else {
         format!(
-            "{note} is held by {owner_summary}. Blur, close, cancellation or the exact primary-owner release retires the held token."
+            "{note} is {state_summary}. The exact primary-owner release retires an actively held token; sustained keys retire on pedal-up. Blur or close retires every token exactly once."
         )
     };
     KeybedKeyView {
@@ -798,7 +959,11 @@ fn key_view(keybed: &Keybed, frame: KeybedKeyFrame) -> KeybedKeyView {
         note_name: note.clone(),
         held: !held.is_empty(),
         held_count: held.len(),
+        active_held_count: active.len(),
+        sustained: !sustained.is_empty(),
+        sustained_count: sustained.len(),
         owner_summary,
+        state_summary,
         accessibility_label,
         accessibility_help,
         bounds: frame.bounds,
@@ -826,35 +991,52 @@ pub fn keybed_view(keybed: &Keybed, width: f32, height: f32) -> Result<KeybedVie
         held.iter()
             .map(|note| {
                 format!(
-                    "{} velocity {} token {} {}",
+                    "{} velocity {} token {} {} {}",
                     audition_note_name(note.key),
                     note.velocity,
                     note.token.0,
+                    match note.state {
+                        KeybedHoldState::Held => "held",
+                        KeybedHoldState::Sustained => "sustained",
+                    },
                     keybed_owner_summary(note.owner)
                 )
             })
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let active_count = keybed.active_held_count();
+    let sustained_count = keybed.sustained_count();
     let status_text = if held.is_empty() {
         format!(
-            "Ready · C{} · velocity {}",
+            "Ready{} · C{} · velocity {}",
+            if keybed.pedal() { " · pedal down" } else { "" },
             keybed.octave(),
             keybed.velocity()
         )
     } else {
-        format!("{} held · {}", held.len(), held_summary)
+        let mut counts = Vec::new();
+        if active_count > 0 {
+            counts.push(format!("{active_count} held"));
+        }
+        if sustained_count > 0 {
+            counts.push(format!("{sustained_count} sustained"));
+        }
+        format!("{} · {}", counts.join(", "), held_summary)
     };
     Ok(KeybedView {
         title: "KEYBED".into(),
         octave_control: control_view(keybed, &frame, KeybedControlKind::Octave)?,
         velocity_control: control_view(keybed, &frame, KeybedControlKind::Velocity)?,
+        pedal_control: control_view(keybed, &frame, KeybedControlKind::Pedal)?,
         white_keys,
         black_keys,
         held_count: held.len(),
+        active_held_count: active_count,
+        sustained_count,
         held_summary,
         accessibility_status: format!(
-            "Forge keybed. {status_text}. Physical piano keys use A W S E D F T G Y H U J K O L P and semicolon; Z and X change octave, C and V change velocity."
+            "Forge keybed. {status_text}. Physical piano keys use A W S E D F T G Y H U J K O L P and semicolon; Z and X change octave, C and V change velocity. Space is momentary sustain pedal when it is not activating a focused control or editing text."
         ),
         status_text,
         frame,
