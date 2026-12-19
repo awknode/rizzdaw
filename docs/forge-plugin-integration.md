@@ -456,6 +456,12 @@ Implemented and covered by the embedded host harness:
   and Bass each filter to 24 matches, Escape cancels bank navigation while
   retaining the pre-navigation query, and cancellation/chooser close make no
   program or parameter-automation change;
+- native edited-patch replacement guarding: first row activation over an
+  edited/non-factory patch arms Replace/Cancel without mutation, same-row or
+  explicit confirmation selects the patch, Cancel/Escape/view focus loss leave
+  the opening patch, query, search focus, held-note audio and host automation
+  untouched, and immediate host recall invalidates the stale guard without
+  being intercepted or overwritten;
 - sustained-playback edited-route recall: loading the sparse slot-5
   `env3 -> osc2.pos` via-`macro8` patch while a note remains sustained keeps
   pre-recall `osc2.pos` writeback out of the replacement bank, does not

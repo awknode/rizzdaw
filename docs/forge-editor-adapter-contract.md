@@ -578,8 +578,9 @@ simultaneous overlapping views, canonical keyboard/wheel scalar stepping,
 close-without-writeback for open scalar gestures, shared control
 geometry/text, browser overlay z-order/input interception, clipped
 scrolled browser rows, visible search/Clear/zero-match chrome,
-previous/next factory-bank navigation, identity-guarded row activation and
-nonmutating clear-to-selection,
+previous/next factory-bank navigation, identity-guarded row activation,
+edited-patch replacement confirmation/cancellation and nonmutating
+clear-to-selection,
 host-value visual invalidation, canonical selected-envelope curve painting and lane input, canonical
 filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
 input, off-mode direct-manipulation rejection, exact direct-drag cancellation,
@@ -717,7 +718,25 @@ the loaded patch, program or host gesture
 state. Typing, Backspace, Delete, Clear or successful selection ends that
 episode according to the existing browser ownership rules. Closing the chooser
 without row activation remains navigation cancellation and must not change the
-program. Pressing a host-reserved
+program.
+
+Factory-row activation is guarded when the adapter session is not both
+factory-unmodified and saved (`FactoryModification::Unmodified` plus
+`ForgeEditState::SavedPatch`). The first activation of a row over such an
+edited or non-factory patch is nonmutating: it arms an adapter-owned replace
+confirmation for that exact row and the current structural sequence. The
+status row then exposes Replace and Cancel. Replace, Enter, or a second
+activation of the same row confirms through the existing identity-guarded
+factory selection path; Cancel or Escape cancels. Cancellation retains the
+query and browser-search keyboard focus, makes no program/parameter/host-gesture
+change, and does not touch audio. Typing, Backspace, Delete, Clear, cursor
+movement, bank navigation, clicking outside the chooser, closing the chooser,
+or view focus loss also cancel the pending confirmation. Host automation,
+session restore and host-initiated preset recall are never intercepted by this
+editor-local guard; a newer structural sequence invalidates the pending row
+without rolling back or overwriting the host-owned replacement.
+
+Pressing a host-reserved
 Control, Alt/Meta or Command/Super modifier—or receiving an already modified
 host-reserved chord—ends browser-search focus or cancels exact entry without
 editing; Windows waits

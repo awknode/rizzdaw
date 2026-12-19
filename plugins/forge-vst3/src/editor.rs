@@ -473,11 +473,20 @@ struct BrowserRowHit {
     bounds: LogicalRect,
 }
 
+#[derive(Clone)]
+struct BrowserReplaceGuard {
+    match_index: usize,
+    expected_name: String,
+    structural_sequence: u64,
+}
+
 enum BrowserPress {
     None,
     Swallow,
     Row(usize, String, PresetBrowser),
     Bank(isize),
+    ConfirmReplacement,
+    CancelReplacement,
 }
 
 #[derive(Clone)]
@@ -609,6 +618,7 @@ struct EditorViewState {
     browser_search_focused: bool,
     browser_bank_index: Option<usize>,
     browser_bank_return_query: Option<String>,
+    browser_replace_guard: Option<BrowserReplaceGuard>,
     browser_button_bounds: LogicalRect,
     draft_compare: DraftCompare,
     compare_entry_bounds: LogicalRect,
@@ -620,6 +630,8 @@ struct EditorViewState {
     browser_clear_bounds: LogicalRect,
     browser_bank_previous_bounds: LogicalRect,
     browser_bank_next_bounds: LogicalRect,
+    browser_replace_confirm_bounds: LogicalRect,
+    browser_replace_cancel_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
     browser_panel_bounds: LogicalRect,
     browser_content_height: f32,
@@ -732,6 +744,8 @@ struct PaintedVisualScene {
     browser_clear_bounds: LogicalRect,
     browser_bank_previous_bounds: LogicalRect,
     browser_bank_next_bounds: LogicalRect,
+    browser_replace_confirm_bounds: LogicalRect,
+    browser_replace_cancel_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
     browser_panel_bounds: LogicalRect,
     browser_content_height: f32,
@@ -1590,6 +1604,7 @@ impl EditorView {
                 browser_search_focused: false,
                 browser_bank_index: None,
                 browser_bank_return_query: None,
+                browser_replace_guard: None,
                 browser_button_bounds: LogicalRect::new(0., 0., 0., 0.),
                 draft_compare: DraftCompare::new(),
                 compare_entry_bounds: LogicalRect::new(0., 0., 0., 0.),
@@ -1601,6 +1616,8 @@ impl EditorView {
                 browser_clear_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_bank_previous_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_bank_next_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_replace_confirm_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_replace_cancel_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_list_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_content_height: 0.,
@@ -5944,6 +5961,7 @@ impl EditorView {
             browser_scroll,
             browser_cursor_scroll_pending,
             browser_search_focused,
+            browser_replace_guard_active,
             exact_entry,
         ) = {
             let state = self.state.lock().unwrap();
@@ -5953,6 +5971,7 @@ impl EditorView {
                 state.browser_scroll,
                 state.browser_cursor_scroll_pending,
                 state.browser_search_focused,
+                state.browser_replace_guard.is_some(),
                 state.exact_entry.clone(),
             )
         };
@@ -6448,6 +6467,8 @@ impl EditorView {
         let mut browser_clear_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_bank_previous_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_bank_next_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut browser_replace_confirm_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut browser_replace_cancel_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_list_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_content_height = 0.;
@@ -6663,41 +6684,79 @@ impl EditorView {
             browser_commands.push(PaintCommand::PopClip);
             let status_bounds = logical_offset_rect(frame.status_bounds, origin);
             push_logical_fill_rect(&mut browser_commands, status_bounds, 0x0017_2027, scale);
-            push_left_text(
-                &mut browser_commands,
-                &clipped_text(&view.status_text, frame.width - 68., 8.5),
-                LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 5.),
-                8.5,
-                0x0072_7f89,
-                scale,
-            );
-            let bank_button_height = (status_bounds.height - 4.).max(0.);
-            browser_bank_previous_bounds = LogicalRect::new(
-                status_bounds.right() - 48.,
-                status_bounds.y + 2.,
-                22.,
-                bank_button_height,
-            );
-            browser_bank_next_bounds = LogicalRect::new(
-                status_bounds.right() - 24.,
-                status_bounds.y + 2.,
-                22.,
-                bank_button_height,
-            );
-            for (bounds, label) in [
-                (browser_bank_previous_bounds, "<"),
-                (browser_bank_next_bounds, ">"),
-            ] {
-                push_logical_fill_rect(&mut browser_commands, bounds, 0x0027_313a, scale);
-                Self::push_rect_outline(&mut browser_commands, bounds, 0x0039_434e, scale);
-                Self::push_centered_text(
+            let button_height = (status_bounds.height - 4.).max(0.);
+            if browser_replace_guard_active {
+                push_left_text(
                     &mut browser_commands,
-                    label,
-                    bounds.center(),
+                    &clipped_text("Replace edited patch?", frame.width - 116., 8.5),
+                    LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 5.),
                     8.5,
-                    0x00e5_f0ea,
+                    0x00ff_c977,
                     scale,
                 );
+                browser_replace_confirm_bounds = LogicalRect::new(
+                    status_bounds.right() - 100.,
+                    status_bounds.y + 2.,
+                    52.,
+                    button_height,
+                );
+                browser_replace_cancel_bounds = LogicalRect::new(
+                    status_bounds.right() - 46.,
+                    status_bounds.y + 2.,
+                    44.,
+                    button_height,
+                );
+                for (bounds, label) in [
+                    (browser_replace_confirm_bounds, "Replace"),
+                    (browser_replace_cancel_bounds, "Cancel"),
+                ] {
+                    push_logical_fill_rect(&mut browser_commands, bounds, 0x0027_313a, scale);
+                    Self::push_rect_outline(&mut browser_commands, bounds, 0x0039_434e, scale);
+                    Self::push_centered_text(
+                        &mut browser_commands,
+                        label,
+                        bounds.center(),
+                        8.5,
+                        0x00e5_f0ea,
+                        scale,
+                    );
+                }
+            } else {
+                push_left_text(
+                    &mut browser_commands,
+                    &clipped_text(&view.status_text, frame.width - 68., 8.5),
+                    LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 5.),
+                    8.5,
+                    0x0072_7f89,
+                    scale,
+                );
+                browser_bank_previous_bounds = LogicalRect::new(
+                    status_bounds.right() - 48.,
+                    status_bounds.y + 2.,
+                    22.,
+                    button_height,
+                );
+                browser_bank_next_bounds = LogicalRect::new(
+                    status_bounds.right() - 24.,
+                    status_bounds.y + 2.,
+                    22.,
+                    button_height,
+                );
+                for (bounds, label) in [
+                    (browser_bank_previous_bounds, "<"),
+                    (browser_bank_next_bounds, ">"),
+                ] {
+                    push_logical_fill_rect(&mut browser_commands, bounds, 0x0027_313a, scale);
+                    Self::push_rect_outline(&mut browser_commands, bounds, 0x0039_434e, scale);
+                    Self::push_centered_text(
+                        &mut browser_commands,
+                        label,
+                        bounds.center(),
+                        8.5,
+                        0x00e5_f0ea,
+                        scale,
+                    );
+                }
             }
         }
 
@@ -7263,6 +7322,8 @@ impl EditorView {
             browser_clear_bounds,
             browser_bank_previous_bounds,
             browser_bank_next_bounds,
+            browser_replace_confirm_bounds,
+            browser_replace_cancel_bounds,
             browser_list_bounds,
             browser_panel_bounds,
             browser_content_height,
@@ -7283,6 +7344,13 @@ impl EditorView {
         let structural_sequence = self.scalar.lock().unwrap().structural_sequence();
         let stale = {
             let mut state = self.state.lock().unwrap();
+            if state
+                .browser_replace_guard
+                .as_ref()
+                .is_some_and(|guard| guard.structural_sequence != structural_sequence)
+            {
+                state.browser_replace_guard = None;
+            }
             if state
                 .exact_entry
                 .as_ref()
@@ -7417,6 +7485,8 @@ impl EditorView {
         state.browser_clear_bounds = scene.browser_clear_bounds;
         state.browser_bank_previous_bounds = scene.browser_bank_previous_bounds;
         state.browser_bank_next_bounds = scene.browser_bank_next_bounds;
+        state.browser_replace_confirm_bounds = scene.browser_replace_confirm_bounds;
+        state.browser_replace_cancel_bounds = scene.browser_replace_cancel_bounds;
         state.browser_list_bounds = scene.browser_list_bounds;
         state.browser_panel_bounds = scene.browser_panel_bounds;
         state.browser_content_height = scene.browser_content_height;
@@ -7694,6 +7764,44 @@ impl EditorView {
         expected_name: &str,
         mut browser: PresetBrowser,
     ) -> bool {
+        let (edited, structural_sequence) = {
+            let mut scalar = self.scalar.lock().unwrap();
+            let edited = scalar.factory_session_status().is_some_and(
+                |(_, factory_modification, edit_state)| {
+                    factory_modification != FactoryModification::Unmodified
+                        || edit_state != ForgeEditState::SavedPatch
+                },
+            );
+            (edited, scalar.structural_sequence())
+        };
+        let guard_armed = {
+            let mut state = self.state.lock().unwrap();
+            let confirmed = state.browser_replace_guard.as_ref().is_some_and(|guard| {
+                guard.match_index == match_index
+                    && guard.expected_name == expected_name
+                    && guard.structural_sequence == structural_sequence
+            });
+            if confirmed {
+                state.browser_replace_guard = None;
+                false
+            } else if edited {
+                state.browser_replace_guard = Some(BrowserReplaceGuard {
+                    match_index,
+                    expected_name: expected_name.to_owned(),
+                    structural_sequence,
+                });
+                state.browser_search_focused = true;
+                true
+            } else {
+                state.browser_replace_guard = None;
+                false
+            }
+        };
+        if guard_armed {
+            self.refresh_visual();
+            self.sync_browser_keyboard_focus();
+            return false;
+        }
         let selected = self.scalar.lock().unwrap().choose_factory_match(
             &mut browser,
             factory_library(),
@@ -7710,6 +7818,7 @@ impl EditorView {
                 state.browser_search_focused = false;
                 state.browser_bank_index = None;
                 state.browser_bank_return_query = None;
+                state.browser_replace_guard = None;
             }
         }
         self.refresh_visual();
@@ -7764,7 +7873,9 @@ impl EditorView {
                 return false;
             }
             if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
-                if state.browser_bank_index.take().is_some() {
+                if state.browser_replace_guard.take().is_some() {
+                    state.browser_search_focused = true;
+                } else if state.browser_bank_index.take().is_some() {
                     let query = state.browser_bank_return_query.take().unwrap_or_default();
                     state.browser.set_query(query);
                     let restored = state
@@ -7792,6 +7903,7 @@ impl EditorView {
                 state.browser_scroll = 0.;
                 state.browser_bank_index = None;
                 state.browser_bank_return_query = None;
+                state.browser_replace_guard = None;
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
                 let restored = state
@@ -7801,6 +7913,7 @@ impl EditorView {
                 state.browser_cursor_scroll_pending = restored.is_some();
                 state.browser_bank_index = None;
                 state.browser_bank_return_query = None;
+                state.browser_replace_guard = None;
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_LEFT as int16
                 || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
@@ -7819,20 +7932,29 @@ impl EditorView {
                 let matches = state.browser.matching_indices(factory_library()).len();
                 if state.browser.move_cursor(matches, delta).is_some() {
                     state.browser_cursor_scroll_pending = true;
+                    state.browser_replace_guard = None;
                 }
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_ENTER as int16
                 || key_code == VirtualKeyCodes_::KEY_RETURN as int16
             {
-                let matches = state.browser.matching_indices(factory_library());
-                let choice = state
-                    .browser
-                    .submission_index(matches.len())
-                    .and_then(|index| {
-                        factory_library()
-                            .get(matches[index])
-                            .map(|preset| (index, preset.name.clone(), state.browser.clone()))
-                    });
+                let choice = if let Some(guard) = state.browser_replace_guard.clone() {
+                    Some((
+                        guard.match_index,
+                        guard.expected_name,
+                        state.browser.clone(),
+                    ))
+                } else {
+                    let matches = state.browser.matching_indices(factory_library());
+                    state
+                        .browser
+                        .submission_index(matches.len())
+                        .and_then(|index| {
+                            factory_library()
+                                .get(matches[index])
+                                .map(|preset| (index, preset.name.clone(), state.browser.clone()))
+                        })
+                };
                 (choice.is_some(), choice)
             } else if let Some(character) = char::from_u32(u32::from(key))
                 && !character.is_control()
@@ -7840,6 +7962,7 @@ impl EditorView {
                 let mut query = state.browser.query().to_owned();
                 state.browser_bank_index = None;
                 state.browser_bank_return_query = None;
+                state.browser_replace_guard = None;
                 if query.chars().count() < 128 {
                     query.push(character);
                     state.browser.set_query(query);
@@ -8388,6 +8511,39 @@ impl EditorView {
         true
     }
 
+    fn cancel_browser_replace_guard(&self) -> bool {
+        let canceled = {
+            let mut state = self.state.lock().unwrap();
+            let canceled = state.browser_replace_guard.take().is_some();
+            if canceled {
+                state.browser_search_focused = true;
+            }
+            canceled
+        };
+        if canceled {
+            self.refresh_visual();
+            self.sync_browser_keyboard_focus();
+        }
+        canceled
+    }
+
+    fn confirm_browser_replace_guard(&self) -> bool {
+        let pending = {
+            let state = self.state.lock().unwrap();
+            state.browser_replace_guard.clone().map(|guard| {
+                (
+                    guard.match_index,
+                    guard.expected_name,
+                    state.browser.clone(),
+                )
+            })
+        };
+        let Some((match_index, expected_name, browser)) = pending else {
+            return false;
+        };
+        self.choose_browser_match(match_index, &expected_name, browser)
+    }
+
     fn navigate_factory_bank(&self, delta: isize) -> bool {
         let selected_name = self
             .scalar
@@ -8405,6 +8561,7 @@ impl EditorView {
             if banks.is_empty() {
                 return false;
             }
+            state.browser_replace_guard = None;
             let selected_bank = presets::find(&selected_name).map(|preset| preset.bank);
             let base = state
                 .browser_bank_index
@@ -8456,6 +8613,9 @@ impl EditorView {
                 state.browser_scroll = 0.;
                 state.browser_cursor_scroll_pending = state.browser_open;
                 state.browser_search_focused = false;
+                if !state.browser_open {
+                    state.browser_replace_guard = None;
+                }
                 BrowserPress::Swallow
             } else if !state.browser_open {
                 BrowserPress::None
@@ -8465,6 +8625,7 @@ impl EditorView {
             } else if state.browser_clear_bounds.contains(point) {
                 state.browser_bank_index = None;
                 state.browser_bank_return_query = None;
+                state.browser_replace_guard = None;
                 if !state.browser.query().is_empty() {
                     let restored = state
                         .browser
@@ -8474,6 +8635,10 @@ impl EditorView {
                     state.browser_search_focused = true;
                 }
                 BrowserPress::Swallow
+            } else if state.browser_replace_confirm_bounds.contains(point) {
+                BrowserPress::ConfirmReplacement
+            } else if state.browser_replace_cancel_bounds.contains(point) {
+                BrowserPress::CancelReplacement
             } else if state.browser_bank_previous_bounds.contains(point) {
                 BrowserPress::Bank(-1)
             } else if state.browser_bank_next_bounds.contains(point) {
@@ -8492,6 +8657,7 @@ impl EditorView {
                     state.browser_open = false;
                     state.browser_scroll = 0.;
                     state.browser_cursor_scroll_pending = false;
+                    state.browser_replace_guard = None;
                 }
                 BrowserPress::Swallow
             }
@@ -8511,6 +8677,8 @@ impl EditorView {
                 true
             }
             BrowserPress::Bank(delta) => self.navigate_factory_bank(delta),
+            BrowserPress::ConfirmReplacement => self.confirm_browser_replace_guard(),
+            BrowserPress::CancelReplacement => self.cancel_browser_replace_guard(),
         }
     }
 
@@ -9714,6 +9882,35 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_browser_replace_guard(&self) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .browser_replace_guard
+            .as_ref()
+            .map(|guard| guard.expected_name.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_browser_replace_control_centers(&self) -> (LogicalPoint, LogicalPoint) {
+        let state = self.state.lock().unwrap();
+        (
+            state.browser_replace_confirm_bounds.center(),
+            state.browser_replace_cancel_bounds.center(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_browser_first_row_center(&self) -> Option<LogicalPoint> {
+        self.state
+            .lock()
+            .unwrap()
+            .browser_row_hits
+            .first()
+            .map(|row| row.bounds.center())
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_browser_cursor_and_scroll(&self) -> (Option<usize>, f32) {
         let state = self.state.lock().unwrap();
         (state.browser.cursor(), state.browser_scroll)
@@ -10662,6 +10859,7 @@ impl IPlugViewTrait for EditorView {
                 state.reset_key_consumed = None;
                 state.audition_key_consumed = None;
                 state.escape_key_consumed = false;
+                state.browser_replace_guard = None;
                 (
                     state.pointer_drag.take(),
                     state.exact_entry.take().is_some(),

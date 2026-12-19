@@ -2921,6 +2921,24 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
         );
         let patch: serde_json::Value =
             serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            patch["preset"], "Rain Chain",
+            "the first Enter over an edited patch must only arm replacement confirmation"
+        );
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Wobble 1/8T")
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
         assert_eq!(patch["preset"], "Wobble 1/8T");
         assert_eq!(
             view.test_factory_status(),
@@ -3490,6 +3508,201 @@ fn editor_native_factory_browser_bank_navigation_filters_retains_query_and_cance
 
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_native_dirty_patch_replacement_guard_preserves_cancel_query_focus_host_recall_and_audio()
+{
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(64);
+        let peer = plugin_rig(64);
+        let rig_edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let peer_edit = peer.plugin.to_com_ptr::<IEditController>().unwrap();
+        assert_eq!(rig_edit.setParamNormalized(ID_OSC2_LEVEL, 0.73), kResultOk);
+        assert_eq!(peer_edit.setParamNormalized(ID_OSC2_LEVEL, 0.73), kResultOk);
+        assert_eq!(
+            rig.render_note_bits(),
+            peer.render_note_bits(),
+            "the held-note comparison must start from bit-identical edited patches"
+        );
+
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let press_point = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let key = |keysym: u32, text: u8, state: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+                keysym,
+                text,
+                state,
+            });
+        };
+
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        for character in "rain chain".chars() {
+            key(character as u32, character as u8, 0);
+        }
+        let opening_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        let row = view
+            .test_browser_first_row_center()
+            .expect("the exact query must expose Rain Chain");
+
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Rain Chain"),
+            "selecting a replacement over an edited patch must arm a guard before mutating"
+        );
+        assert_eq!(rig.plugin.control.lock().unwrap().patch_json, opening_patch);
+        assert!(view.test_browser_search_focused());
+        let (_, query, matches, _) = view.test_browser_state();
+        assert_eq!((query.as_str(), matches), ("rain chain", 1));
+
+        let (_, cancel) = view.test_browser_replace_control_centers();
+        press_point(cancel);
+        assert_eq!(view.test_browser_replace_guard(), None);
+        assert!(view.test_browser_search_focused());
+        assert_eq!(rig.plugin.control.lock().unwrap().patch_json, opening_patch);
+        let (open, query, matches, _) = view.test_browser_state();
+        assert!(open);
+        assert_eq!((query.as_str(), matches), ("rain chain", 1));
+
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Rain Chain")
+        );
+        key(0xff1b, 0, 0);
+        assert_eq!(view.test_browser_replace_guard(), None);
+        assert!(view.test_browser_search_focused());
+        assert_eq!(rig.plugin.control.lock().unwrap().patch_json, opening_patch);
+        let (_, query, matches, _) = view.test_browser_state();
+        assert_eq!((query.as_str(), matches), ("rain chain", 1));
+
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Rain Chain")
+        );
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        assert_eq!(
+            view.test_browser_replace_guard(),
+            None,
+            "view focus loss must cancel the pending replacement rather than mutate later"
+        );
+        assert_eq!(view_ptr.onFocus(1), kResultOk);
+        assert!(view.test_browser_search_focused());
+        assert_eq!(rig.plugin.control.lock().unwrap().patch_json, opening_patch);
+        let (_, query, matches, _) = view.test_browser_state();
+        assert_eq!((query.as_str(), matches), ("rain chain", 1));
+
+        assert_eq!(
+            stereo_bits(&process(&rig.processor, null_mut(), 64)),
+            stereo_bits(&process(&peer.processor, null_mut(), 64)),
+            "arming and canceling replacement must not change held-note audio"
+        );
+        let off_a = ComWrapper::new(Events(vec![note_off(0, 60)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let off_b = ComWrapper::new(Events(vec![note_off(0, 60)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        assert_eq!(
+            stereo_bits(&process(&rig.processor, off_a.as_ptr(), 64)),
+            stereo_bits(&process(&peer.processor, off_b.as_ptr(), 64)),
+            "cancellation must not strand or reroute the held note at note-off"
+        );
+        assert!(
+            rig.recorder.0.borrow().is_empty(),
+            "guard arm/cancel must not emit parameter automation or host restarts"
+        );
+
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Rain Chain")
+        );
+        let (confirm, _) = view.test_browser_replace_control_centers();
+        press_point(confirm);
+        assert_eq!(view.test_browser_replace_guard(), None);
+        let rain_index = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        assert_eq!(
+            rig.plugin.value(PROGRAM),
+            normalized_program(rain_index),
+            "a second selection of the guarded row must confirm the replacement"
+        );
+
+        assert_eq!(rig_edit.setParamNormalized(ID_OSC2_LEVEL, 0.81), kResultOk);
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        press_point(view.test_browser_clear_center());
+        for character in "floor pillow".chars() {
+            key(character as u32, character as u8, 0);
+        }
+        let row = view
+            .test_browser_first_row_center()
+            .expect("the exact query must expose Floor Pillow");
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Floor Pillow")
+        );
+
+        let wobble_index = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Wobble 1/8T")
+            .unwrap();
+        assert_eq!(
+            rig.plugin.host_select_factory_preset("Wobble 1/8T"),
+            kResultOk,
+            "host recall must remain immediate and must not be intercepted by the editor-local guard"
+        );
+        assert_eq!(rig.plugin.value(PROGRAM), normalized_program(wobble_index));
+        let mut resized = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 540,
+        };
+        assert_eq!(view_ptr.onSize(&mut resized), kResultOk);
+        assert_eq!(
+            view.test_browser_replace_guard(),
+            None,
+            "a newer structural host recall must invalidate the stale replacement guard"
+        );
+        assert_eq!(
+            rig.plugin.value(PROGRAM),
+            normalized_program(wobble_index),
+            "clearing the stale guard must not undo or overwrite host recall"
+        );
+        let (open, query, _, _) = view.test_browser_state();
+        assert!(open);
+        assert_eq!(query, "floor pillow");
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        rig.shutdown();
+        peer.shutdown();
     }
 }
 
