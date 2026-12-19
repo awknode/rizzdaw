@@ -28,6 +28,7 @@ pin. Never import another lane's full tree. Use detached copies for verification
 | Alias | Exact SHA / purpose |
 |---|---|
 | S | `7336051e0a9ec8ea336675f841c773e2e9dce5b5` native bound editor |
+| T | `8bd5097a4735f4d2995a71c119b67d812aaa8df8` [playable Rune instrument](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7861404542) and journey tests |
 | E | `b31bd8a2875d2e839162d3c94ad15b97079f1180` [shared ENV1](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7861257314), VM `a6712ac2dabd8b1b01f0cceb2bde05b5b485ce8f`. Use for envelope work after browser checkpoint. |
 | V | `985694382d0ce79f2e326f03ed6d5d42b08cd81c` [cleared browser](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860724999), VM tree `e47f18a27dcc5260383810ef78ca09f08e9b51ab`; reference UI only |
 | P | `faff3555a19c7a77c2a94cc6620a79cf86bb3596` Plugin including stale-gesture and host automation fixtures |
@@ -51,8 +52,9 @@ controls and document commands; use them. Fallback and core work stay inside the
 
 | ID | State | Input | Outcome, scope and acceptance | To |
 |---|---|---|---|---|
-| WI-STUDIO-01 | ACTIVE | S | [Bound playable surface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860650474): real track → seven controls → audition → Cancel unchanged or Apply once → undo/redo → save/reopen same sound. Supply runnable steps and captures. | QA + Interface |
-| WI-TRACK-02 | READY | S | In audition/draft journeys, alternate two distinct tracks during preparation, remove/rebind one; no stale play, wrong-slot edit or sibling history change. | QA |
+| WI-STUDIO-01 | COMPLETED | S | [Bound playable surface](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7861404542): audition, Cancel, one Apply, undo/redo, reload and two tracks. Independent native QA next. | QA + Interface |
+| WI-TRACK-02 | ACTIVE | S | In audition/draft journeys, alternate two distinct tracks during preparation, remove/rebind one; no stale play, wrong-slot edit or sibling history change. | QA |
+| WI-SCORE-10 | READY | T | Use the Lab portable schedule through native project/track binding. Reopen the applied patch, render before the mixer and compare frames, patch identity and stereo samples for programs 0 and 32. | Linux + QA |
 | WI-BROWSE-03 | READY | S+V | Mount VM browser inside the existing draft, clip scrolled hit targets, distinguish saved/local changes. Search → preview → change preset → discard or commit, reopening correct identity. | Interface + QA |
 | WI-KEYS-04 | READY | S | Native dock focus/keyboard: traverse seven scalars, fine edit, escape drag and return focus; no transport or save leakage; action strip reachable at compact width. | Interface |
 | WI-ROLL-05 | READY | S | Studio notes/score journey: select, move and resize across snap boundaries; fix reproducible focus or selection loss, prove cancel restores and undo restores timing. | QA |
@@ -74,12 +76,12 @@ case at the next boundary. One result batch per new question; mark absent hardwa
 | QA-PDC-03 | COMPLETED | N+D | [Native PDC acceptance](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861178853) on exact projection and K5 fixture. | Linux + RE |
 | QA-EXPR-10 | COMPLETED | N | [Prototype tests and gaps](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861346510): v2 admission, note expression UI and hosted playback remain open. | Linux |
 | QA-ARR-04 | COMPLETED | N | [Windows arrangement report](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861261442): pattern edit, duplicate, automation, undo/redo and persistence. | Linux |
-| QA-KEY-12 | ACTIVE | N | Run [compensated rebind fixture](probes/key_rebind.rs) on Windows. Distinguish muted pre/post and prove no old detector pulse after source removal. | Linux |
-| QA-VST-13 | READY | B | Supersedes blocked QA-VST-08 on delivered browser pin. Native ordinary/compact selection, dirty indicator, automation, independent recalls and teardown; report Windows search input limitation. | Plugin |
+| QA-KEY-12 | COMPLETED | N | [Compensated rebind on Windows](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861395779) passed. | Linux |
+| QA-VST-08 | ACTIVE | B | Receiver claimed original gated ID after B delivery. This supersedes QA-VST-13; one run only. Native ordinary/compact selection, dirty indicator, automation, independent recalls and teardown; report Windows search input limitation. | Plugin |
+| QA-STUDIO-07 | READY | T | Independent native user-input journey on real instrument including Apply/Cancel, undo/redo and reload; return capture and defects. | Integrator |
 | QA-REF-11 | READY | W+S | [Portable score and live engine references](https://github.com/mojomast/rizzdaw/blob/84a4d662947d0e2b6dc6fddcbfd26cb9c09f41a2/docs/evidence/forge-lab.md#shared-host-input): compare programs 0 and 32 at 48 kHz on Windows. Report local first differing frame if present; separate cross-platform fingerprints from local parity. | Linux + Plugin |
 | QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
 | QA-G7-06 | READY | L | Capture G7 creation and drop evidence and D1 guided bass journey on matching preview. Label physical listening NOT RUN if unavailable. | Linux |
-| QA-STUDIO-07 | BLOCKED | S | On WI-STUDIO-01 runnable pin: independent user-input journey on real draft including Apply/Cancel, undo and reload; return capture and defects. | Integrator |
 | QA-KEY-09 | FALLBACK | N | Built-in sidechain key matrix: compressor/gate, mute/bypass, remove source, undo and reopen; verify meter follows selected key and falls silent on removal. | Linux |
 
 ### Forge Plugin · #6
@@ -127,9 +129,10 @@ existing checklist; preserve gates and final-note refusal until dispositions. No
 | RE-WININV-01 | COMPLETED | W+R | [Locked Windows runtime inventory](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860788660): Linux checked inventory and lock hashes. Actual module/notice comparison awaits a bundle. | Plugin + QA |
 | RE-XPLAT-02 | COMPLETED | R+W | [Windows/Linux checker fixtures](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860881863): swapped platform, missing module, identity and case collision. Linux verified both evidence hashes, synthetic Windows scope. | Plugin |
 | RE-PORT-03 | COMPLETED | P+S | [352 canonical patch matches](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7861077982); via scaling and depth override coverage still open. | Plugin + Integrator |
-| RE-ROLLBACK-04 | ACTIVE | L+N | Offline project compatibility fixture: valid older input, separately upgraded copy, corrupt/future rejection and original hash restoration; preserve different GUI/CLI scope. | QA |
+| RE-ROLLBACK-04 | COMPLETED | L+N | [CLI rollback and rejection fixtures](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7861402898); old and current format controls. | QA |
 | RE-ROUTE-10 | READY | P+S | Extend offline compatibility checker with synthetic via-scaled route and depth override round trips. Detect stripped via and stale depth independently. No adapter edits. | Plugin + Integrator |
-| RE-NL-05 | READY | N+L | Review sequencer and dynamics telemetry compatibility with NL1 routing and print. Return specific uncovered signal paths or approval with pinned test references. | Linux |
+| RE-NL-05 | ACTIVE | N+L | Review sequencer and dynamics telemetry compatibility with NL1 routing and print. Return specific uncovered signal paths or approval with pinned test references. | Linux |
+| RE-AUDIO-11 | READY | B+T | Check musical reference portability: swapped channel order, sample format, changed schedule, wrong preset or missing frame rejected. Synthetic comparisons only, no host reruns. | Linux + QA |
 | RE-AUTO-06 | READY | R | Reusable evidence check: bind toolchain, lock, commit, tree and module identity; reject stale/mixed input and suppress unchanged work without accepting missing rows. | Linux + QA |
 | RE-SCOPE-09 | READY | R+W | Derive notice scope deltas from locked Windows inventory. Distinguish missing runtime licenses from build-only differences; test one missing runtime and one build-only row. | Plugin + Linux |
 | RE-C1-07 | BLOCKED | C | On new owner dispositions or QA evidence, bind only the delta, retain MPL/rollback/PE limits and check the private notes gate. | Linux |
