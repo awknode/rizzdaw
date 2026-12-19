@@ -29,6 +29,13 @@ use rizz_vm::forge::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceOptionView,
         LfoPreviewKind, LfoSectionView, lfo_section_required_height, lfo_section_view,
     },
+    matrix::{
+        MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MAX_ROWS, MATRIX_SECTION_MINIMUM_WIDTH,
+        MATRIX_SECTION_SPACING as VM_MATRIX_SECTION_SPACING,
+        MatrixChoiceOptionView,
+        MatrixSectionView, matrix_section_required_height, matrix_section_view,
+    },
+    modulation::RouteField,
     oscillator::{
         OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
         OscillatorScalarTaper, OscillatorSectionView, oscillator_section_required_height,
@@ -74,8 +81,15 @@ const LFO_CHOICE_LANES: usize = 5;
 const LFO_CONTINUOUS_SCALAR_LANES: usize = 6;
 const LFO_SCALAR_LANES: usize = 7;
 const LFO_FOCUS_PER_SECTION: usize = 12;
-const LFO_SECTION_SPACING: f32 = 8.;
 pub(crate) const PEAK_RESET_CONTROL: usize = LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT;
+const MATRIX_CONTROL_OFFSET: usize = PEAK_RESET_CONTROL + 1;
+const MATRIX_SLOT_COUNT: usize = MATRIX_SECTION_MAX_ROWS;
+const MATRIX_CHOICE_LANES: usize = 3;
+const MATRIX_SLOT_STRIDE: usize = 5;
+const MATRIX_FOCUS_SURFACE_COUNT: usize = MATRIX_SLOT_COUNT * MATRIX_SLOT_STRIDE + 1;
+const MATRIX_ADD_CONTROL: usize = MATRIX_CONTROL_OFFSET + MATRIX_SLOT_COUNT * MATRIX_SLOT_STRIDE;
+const MATRIX_SECTION_SPACING: f32 = 8.;
+const MOD_SECTION_SELECTOR_HEIGHT: f32 = 22.;
 const PEAK_SECTION_SPACING: f32 = 8.;
 const ENV_SECTION_SPACING: f32 = 4.;
 
@@ -86,6 +100,12 @@ enum EditorPage {
     Oscillators,
     Modulation,
     Output,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModulationSection {
+    Lfo,
+    Matrix,
 }
 
 fn filter_control_index(filter_index: usize, lane: usize) -> usize {
@@ -130,6 +150,36 @@ fn lfo_control_parts(control: usize) -> Option<(usize, usize)> {
     }
     let offset = control - LFO_CONTROL_OFFSET;
     Some((offset / LFO_FOCUS_PER_SECTION, offset % LFO_FOCUS_PER_SECTION))
+}
+
+fn matrix_control_index(slot: u64, lane: usize) -> usize {
+    MATRIX_CONTROL_OFFSET + (slot as usize - 1) * MATRIX_SLOT_STRIDE + lane
+}
+
+fn matrix_choice_control_index(slot: u64, lane: usize) -> usize {
+    matrix_control_index(slot, lane)
+}
+
+fn matrix_depth_control_index(slot: u64) -> usize {
+    matrix_control_index(slot, 3)
+}
+
+fn matrix_remove_control_index(slot: u64) -> usize {
+    matrix_control_index(slot, 4)
+}
+
+fn matrix_control_parts(control: usize) -> Option<(u64, usize)> {
+    if !(MATRIX_CONTROL_OFFSET..MATRIX_ADD_CONTROL).contains(&control) {
+        return None;
+    }
+    let offset = control - MATRIX_CONTROL_OFFSET;
+    let slot = offset / MATRIX_SLOT_STRIDE + 1;
+    let lane = offset % MATRIX_SLOT_STRIDE;
+    ((1..=MATRIX_SLOT_COUNT).contains(&slot)).then_some((slot as u64, lane))
+}
+
+fn matrix_choice_state_index(slot: u64, lane: usize) -> usize {
+    (slot as usize - 1) * MATRIX_CHOICE_LANES + lane
 }
 
 fn oscillator_hit_control_index(hit_index: usize) -> usize {
@@ -307,6 +357,21 @@ struct EditorViewState {
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
     lfo_page_bounds: LogicalRect,
+    modulation_section: ModulationSection,
+    mod_section_selector_bounds: [LogicalRect; 2],
+    matrix_hit_regions: [Option<RotaryControlLayout>; MATRIX_SLOT_COUNT],
+    matrix_choice_bounds: [LogicalRect; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
+    matrix_choice_options: [Vec<MatrixChoiceOptionView>; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
+    matrix_remove_bounds: [LogicalRect; MATRIX_SLOT_COUNT],
+    matrix_add_bounds: LogicalRect,
+    matrix_add_slot: u64,
+    matrix_panel_bounds: LogicalRect,
+    matrix_viewport_bounds: LogicalRect,
+    matrix_content_height: f32,
+    matrix_row_pitch: f32,
+    matrix_scroll: f32,
+    matrix_focus_sequence: [usize; MATRIX_FOCUS_SURFACE_COUNT],
+    matrix_button_key_consumed: Option<ConsumedKey>,
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
     browser: PresetBrowser,
@@ -373,6 +438,18 @@ struct PaintedVisualScene {
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
     lfo_page_bounds: LogicalRect,
+    mod_section_selector_bounds: [LogicalRect; 2],
+    matrix_hit_regions: [Option<RotaryControlLayout>; MATRIX_SLOT_COUNT],
+    matrix_choice_bounds: [LogicalRect; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
+    matrix_choice_options: [Vec<MatrixChoiceOptionView>; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
+    matrix_remove_bounds: [LogicalRect; MATRIX_SLOT_COUNT],
+    matrix_add_bounds: LogicalRect,
+    matrix_add_slot: u64,
+    matrix_panel_bounds: LogicalRect,
+    matrix_viewport_bounds: LogicalRect,
+    matrix_content_height: f32,
+    matrix_row_pitch: f32,
+    matrix_focus_sequence: [usize; MATRIX_FOCUS_SURFACE_COUNT],
     structural_sequence: u64,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
@@ -425,6 +502,20 @@ fn logical_offset_rect(rect: LogicalRect, origin: LogicalPoint) -> LogicalRect {
         rect.width,
         rect.height,
     )
+}
+
+fn push_logical_clip(
+    commands: &mut Vec<PaintCommand>,
+    rect: LogicalRect,
+    scale: f32,
+) {
+    let (x, y) = EditorView::scale_point(LogicalPoint::new(rect.x, rect.y), scale);
+    commands.push(PaintCommand::PushClip {
+        x,
+        y,
+        width: EditorView::scale_extent(rect.width, scale),
+        height: EditorView::scale_extent(rect.height, scale),
+    });
 }
 
 fn push_logical_fill_rect(
@@ -700,28 +791,92 @@ struct LfoSectionGeometry {
     height: f32,
 }
 
-fn lfo_section_geometry(
+#[derive(Clone, Copy, Debug)]
+struct MatrixSectionGeometry {
+    origin: LogicalPoint,
+    width: f32,
+    height: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ModulationSectionsGeometry {
+    lfo: Option<LfoSectionGeometry>,
+    matrix: Option<MatrixSectionGeometry>,
+    selector: bool,
+}
+
+fn modulation_sections_geometry(
     logical_width: f32,
     surface_height: f32,
     selection: usize,
-) -> Option<LfoSectionGeometry> {
-    let width = (logical_width - LFO_SECTION_SPACING * 2.).min(760.);
-    if width < LFO_SECTION_MINIMUM_WIDTH {
-        return None;
+    section: ModulationSection,
+) -> ModulationSectionsGeometry {
+    let two_column_width =
+        LFO_SECTION_MINIMUM_WIDTH + MATRIX_SECTION_MINIMUM_WIDTH + MATRIX_SECTION_SPACING * 3.;
+    if logical_width >= two_column_width {
+        let width = (logical_width - MATRIX_SECTION_SPACING * 3.) * 0.5;
+        let height = surface_height - MATRIX_SECTION_SPACING;
+        if width < LFO_SECTION_MINIMUM_WIDTH
+            || width < MATRIX_SECTION_MINIMUM_WIDTH
+            || height < lfo_section_required_height(width < LFO_SECTION_COMPACT_WIDTH)
+        {
+            return ModulationSectionsGeometry {
+                lfo: None,
+                matrix: None,
+                selector: false,
+            };
+        }
+        let y = FACTORY_CHROME_HEIGHT + MATRIX_SECTION_SPACING * 0.5;
+        return ModulationSectionsGeometry {
+            lfo: Some(LfoSectionGeometry {
+                number: selection.clamp(1, 4),
+                origin: LogicalPoint::new(MATRIX_SECTION_SPACING, y),
+                width,
+                height,
+            }),
+            matrix: Some(MatrixSectionGeometry {
+                origin: LogicalPoint::new(
+                    MATRIX_SECTION_SPACING * 2. + width,
+                    y,
+                ),
+                width,
+                height,
+            }),
+            selector: false,
+        };
     }
-    let height = lfo_section_required_height(width < LFO_SECTION_COMPACT_WIDTH);
-    if surface_height < height + LFO_SECTION_SPACING {
-        return None;
+
+    let width = logical_width - MATRIX_SECTION_SPACING * 2.;
+    let height = surface_height - MOD_SECTION_SELECTOR_HEIGHT - 12.;
+    if width < MATRIX_SECTION_MINIMUM_WIDTH || height < 1. {
+        return ModulationSectionsGeometry {
+            lfo: None,
+            matrix: None,
+            selector: true,
+        };
     }
-    Some(LfoSectionGeometry {
+    let origin = LogicalPoint::new(
+        MATRIX_SECTION_SPACING,
+        FACTORY_CHROME_HEIGHT + MOD_SECTION_SELECTOR_HEIGHT + 8.,
+    );
+    let lfo = (section == ModulationSection::Lfo
+        && height >= lfo_section_required_height(width < LFO_SECTION_COMPACT_WIDTH))
+    .then(|| LfoSectionGeometry {
         number: selection.clamp(1, 4),
-        origin: LogicalPoint::new(
-            ((logical_width - width) * 0.5).max(LFO_SECTION_SPACING),
-            FACTORY_CHROME_HEIGHT + LFO_SECTION_SPACING * 0.5,
-        ),
+        origin,
         width,
         height,
-    })
+    });
+    let matrix = (section == ModulationSection::Matrix).then_some(MatrixSectionGeometry {
+        origin,
+        width,
+        height,
+    });
+    ModulationSectionsGeometry {
+        lfo,
+        matrix,
+        selector: true,
+    }
 }
 
 fn output_peak_geometry(
@@ -809,6 +964,18 @@ pub(crate) struct LfoTestGeometry {
 }
 
 #[cfg(test)]
+pub(crate) struct MatrixTestGeometry {
+    pub(crate) page_button: LogicalPoint,
+    pub(crate) section_selector_centers: Vec<LogicalPoint>,
+    pub(crate) choice_centers: Vec<LogicalPoint>,
+    pub(crate) scalar_centers: Vec<LogicalPoint>,
+    pub(crate) remove_centers: Vec<LogicalPoint>,
+    pub(crate) add_center: Option<LogicalPoint>,
+    pub(crate) viewport_bounds: LogicalRect,
+    pub(crate) scroll: f32,
+}
+
+#[cfg(test)]
 pub(crate) struct OutputPeakTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) reset_center: LogicalPoint,
@@ -880,6 +1047,21 @@ impl EditorView {
                 lfo_focus_sequence: [usize::MAX; LFO_FOCUS_PER_SECTION],
                 lfo_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 lfo_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                modulation_section: ModulationSection::Lfo,
+                mod_section_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                matrix_hit_regions: std::array::from_fn(|_| None),
+                matrix_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                matrix_choice_options: std::array::from_fn(|_| Vec::new()),
+                matrix_remove_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                matrix_add_bounds: LogicalRect::new(0., 0., 0., 0.),
+                matrix_add_slot: 0,
+                matrix_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
+                matrix_viewport_bounds: LogicalRect::new(0., 0., 0., 0.),
+                matrix_content_height: 0.,
+                matrix_row_pitch: 0.,
+                matrix_scroll: 0.,
+                matrix_focus_sequence: [usize::MAX; MATRIX_FOCUS_SURFACE_COUNT],
+                matrix_button_key_consumed: None,
                 pointer_drag: None,
                 pointer_grabbed: false,
                 browser: PresetBrowser::new(),
@@ -932,6 +1114,8 @@ impl EditorView {
             self.begin_scalar(OSCILLATOR_LOCAL_KEYS[index - OSC_CONTROL_OFFSET])
         } else if index < LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT {
             self.begin_scalar(LFO_LOCAL_KEYS[index - LFO_CONTROL_OFFSET])
+        } else if let Some((slot, 3)) = matrix_control_parts(index) {
+            self.begin_scalar(&format!("matrix.{slot}.depth"))
         } else {
             kInvalidArgument
         }
@@ -1067,33 +1251,71 @@ impl EditorView {
         if state.page != EditorPage::Modulation {
             return false;
         }
-        let visible = state
+        let lfo_visible = state
             .lfo_focus_sequence
             .iter()
             .copied()
-            .enumerate()
-            .filter(|(_, control)| *control != usize::MAX)
+            .filter(|control| *control != usize::MAX)
             .collect::<Vec<_>>();
+        let matrix_visible = state
+            .matrix_focus_sequence
+            .iter()
+            .copied()
+            .filter(|control| *control != usize::MAX)
+            .collect::<Vec<_>>();
+        let current = state.focused_control;
+        let visible = if matrix_visible.contains(&current) {
+            matrix_visible
+        } else if lfo_visible.contains(&current) || state.modulation_section == ModulationSection::Lfo {
+            lfo_visible
+        } else {
+            matrix_visible
+        };
         if visible.is_empty() {
             return false;
         }
-        let current = state.focused_control;
-        let next = if let Some(position) = visible
-            .iter()
-            .position(|(_, control)| *control == current)
-        {
+        let next = if let Some(position) = visible.iter().position(|control| *control == current) {
             if reverse {
-                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)].1
+                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)]
             } else {
-                visible[(position + 1) % visible.len()].1
+                visible[(position + 1) % visible.len()]
             }
         } else if reverse {
-            visible[visible.len() - 1].1
+            visible[visible.len() - 1]
         } else {
-            visible[0].1
+            visible[0]
         };
         state.focused_control = next;
+        Self::scroll_matrix_focus_locked(&mut state);
         true
+    }
+
+    fn scroll_matrix_focus_locked(state: &mut EditorViewState) -> bool {
+        let next = state.focused_control;
+        let opening = state.matrix_scroll;
+        let maximum_scroll = (state.matrix_content_height - state.matrix_panel_bounds.height).max(0.);
+        if next == MATRIX_ADD_CONTROL {
+            state.matrix_scroll = maximum_scroll;
+        } else if let Some((slot, _)) = matrix_control_parts(next)
+            && state.matrix_row_pitch > 0.
+            && let Some(position) = state.matrix_focus_sequence.iter().position(|control| {
+                matrix_control_parts(*control).is_some_and(|(control_slot, _)| control_slot == slot)
+            })
+        {
+            let row_index = position / MATRIX_SLOT_STRIDE;
+            let pitch = state.matrix_row_pitch;
+            let row_height = (pitch - VM_MATRIX_SECTION_SPACING).max(1.);
+            let row_top = row_index as f32 * pitch;
+            let row_bottom = row_top + row_height;
+            let visible_bottom = state.matrix_scroll + state.matrix_viewport_bounds.height;
+            if row_top < state.matrix_scroll {
+                state.matrix_scroll = row_top.clamp(0., maximum_scroll);
+            } else if row_bottom > visible_bottom {
+                state.matrix_scroll = (row_bottom - state.matrix_viewport_bounds.height)
+                    .clamp(0., maximum_scroll);
+            }
+        }
+        state.matrix_scroll.to_bits() != opening.to_bits()
     }
 
     fn step_lfo_choice(&self, control: usize, units: f64) -> tresult {
@@ -1134,10 +1356,63 @@ impl EditorView {
         self.scalar.lock().unwrap().set_local_choice_wire(key, &wire)
     }
 
+    fn step_matrix_choice(&self, control: usize, units: f64) -> tresult {
+        let Some((slot, lane)) = matrix_control_parts(control) else {
+            return kInvalidArgument;
+        };
+        if lane >= MATRIX_CHOICE_LANES || units == 0. || !units.is_finite() {
+            return kInvalidArgument;
+        }
+        let field = match lane {
+            0 => RouteField::Source,
+            1 => RouteField::Via,
+            _ => RouteField::Destination,
+        };
+        let wire = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Modulation {
+                return kResultFalse;
+            }
+            let state_index = matrix_choice_state_index(slot, lane);
+            if state.matrix_choice_bounds[state_index].width <= 0. {
+                return kResultFalse;
+            }
+            let options = &state.matrix_choice_options[state_index];
+            if options.is_empty() {
+                return kResultFalse;
+            }
+            let Some(current) = options.iter().position(|choice| choice.selected) else {
+                return kResultFalse;
+            };
+            let direction = if units.is_sign_negative() { -1isize } else { 1isize };
+            let len = options.len() as isize;
+            let mut target = None;
+            for step in 1..len {
+                let position = (current as isize + direction * step).rem_euclid(len);
+                let choice = &options[position as usize];
+                if choice.enabled {
+                    target = Some(choice.wire.clone());
+                    break;
+                }
+            }
+            let Some(wire) = target else {
+                return kResultFalse;
+            };
+            wire
+        };
+        self.scalar
+            .lock()
+            .unwrap()
+            .set_matrix_route_field(slot, field, &wire)
+    }
+
     fn step_focused_scalar(&self, units: f64, fine: bool) -> tresult {
         let control = self.state.lock().unwrap().focused_control;
         if lfo_control_parts(control).is_some_and(|(_, lane)| lane < LFO_CHOICE_LANES) {
             return self.step_lfo_choice(control, units);
+        }
+        if matrix_control_parts(control).is_some_and(|(_, lane)| lane < MATRIX_CHOICE_LANES) {
+            return self.step_matrix_choice(control, units);
         }
         if self.begin_scalar_index(control) != kResultOk {
             return kResultFalse;
@@ -2687,6 +2962,218 @@ impl EditorView {
         Some(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn push_matrix_section_commands(
+        commands: &mut Vec<PaintCommand>,
+        draft: &Draft,
+        geometry: MatrixSectionGeometry,
+        view: &MatrixSectionView,
+        focused: bool,
+        focused_control: usize,
+        gesture_control: Option<usize>,
+        scale: f32,
+        matrix_scroll: f32,
+        hit_regions: &mut [Option<RotaryControlLayout>; MATRIX_SLOT_COUNT],
+        choice_bounds: &mut [LogicalRect; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
+        choice_options: &mut [Vec<MatrixChoiceOptionView>; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
+        remove_bounds: &mut [LogicalRect; MATRIX_SLOT_COUNT],
+        add_bounds: &mut LogicalRect,
+        add_slot: &mut u64,
+        panel_bounds: &mut LogicalRect,
+        viewport_bounds: &mut LogicalRect,
+        content_height_out: &mut f32,
+        row_height_out: &mut f32,
+        focus_sequence: &mut [usize; MATRIX_FOCUS_SURFACE_COUNT],
+    ) -> Option<()> {
+        let origin = geometry.origin;
+        let panel = LogicalRect::new(origin.x, origin.y, geometry.width, geometry.height);
+        *panel_bounds = panel;
+        let content_top = view
+            .rows
+            .first()
+            .map(|row| row.bounds.y)
+            .unwrap_or(view.frame.status_bounds.bottom() + VM_MATRIX_SECTION_SPACING);
+        let viewport = LogicalRect::new(
+            origin.x,
+            origin.y + content_top,
+            geometry.width,
+            (geometry.height - content_top).max(0.),
+        );
+        *viewport_bounds = viewport;
+        let visible_content_height = viewport.height.max(1.);
+        let content_height = (view.frame.height - content_top).max(0.);
+        *content_height_out = view.frame.height;
+        *row_height_out = if view.rows.len() > 1 {
+            view.rows[1].bounds.y - view.rows[0].bounds.y
+        } else {
+            view.rows
+                .first()
+                .map(|row| row.bounds.height + VM_MATRIX_SECTION_SPACING)
+                .unwrap_or(0.)
+        };
+        let scroll = matrix_scroll.clamp(0., (content_height - visible_content_height).max(0.));
+        let scrolled = |rect: LogicalRect| {
+            LogicalRect::new(
+                origin.x + rect.x,
+                origin.y + rect.y - scroll,
+                rect.width,
+                rect.height,
+            )
+        };
+        push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
+        push_logical_clip(commands, viewport, scale);
+
+        let mark_focus = |focus_order: usize, control: usize, focus_sequence: &mut [usize; MATRIX_FOCUS_SURFACE_COUNT]| {
+            if (1..=MATRIX_FOCUS_SURFACE_COUNT).contains(&focus_order) {
+                focus_sequence[focus_order - 1] = control;
+            }
+        };
+        for (row_index, row) in view.rows.iter().enumerate() {
+            let row_bounds = scrolled(row.bounds);
+            let slot_index = (row.slot as usize).saturating_sub(1);
+            if slot_index >= MATRIX_SLOT_COUNT {
+                continue;
+            }
+            push_logical_fill_rect(commands, row_bounds, 0x0017_2027, scale);
+            Self::push_rect_outline(commands, row_bounds, 0x0030_3943, scale);
+            let slot_bounds = view
+                .frame
+                .rows
+                .get(row_index)
+                .map(|frame| scrolled(frame.slot_bounds))
+                .unwrap_or(row_bounds);
+            Self::push_centered_text(
+                commands,
+                &format!("{:02}", row.slot),
+                slot_bounds.center(),
+                8.,
+                0x0072_7f89,
+                scale,
+            );
+            let choices = [
+                (&row.source, 0usize),
+                (&row.via, 1usize),
+                (&row.destination, 2usize),
+            ];
+            for (choice, lane) in choices {
+                let control = matrix_choice_control_index(row.slot, lane);
+                mark_focus(choice.focus_order, control, focus_sequence);
+                let bounds = scrolled(choice.bounds);
+                let state_index = matrix_choice_state_index(row.slot, lane);
+                choice_bounds[state_index] = bounds;
+                choice_options[state_index] = choice.choices.clone();
+                Self::push_filter_choice_commands(
+                    commands,
+                    bounds,
+                    &choice.caption,
+                    &choice.value,
+                    focused && focused_control == control,
+                    scale,
+                );
+            }
+
+            let depth_control = matrix_depth_control_index(row.slot);
+            mark_focus(row.depth.focus_order, depth_control, focus_sequence);
+            let depth_bounds = scrolled(row.depth.bounds);
+            let snapshot = ScalarSnapshot::bind(draft, &row.depth.key)?;
+            let active = gesture_control == Some(depth_control);
+            let rotary = rotary_control_view(
+                depth_bounds,
+                &snapshot,
+                focused && focused_control == depth_control,
+                if active {
+                    ScalarGestureVisualState::Active
+                } else {
+                    ScalarGestureVisualState::Idle
+                },
+            )
+            .ok()?;
+            Self::push_rotary_control_commands(
+                commands,
+                &rotary.paint,
+                &rotary.text,
+                if active {
+                    ScalarGestureVisualState::Active
+                } else {
+                    ScalarGestureVisualState::Idle
+                },
+                scale,
+            );
+            hit_regions[slot_index] = Some(rotary.layout);
+
+            let remove_control = matrix_remove_control_index(row.slot);
+            mark_focus(row.remove.focus_order, remove_control, focus_sequence);
+            let remove = scrolled(row.remove.bounds);
+            remove_bounds[slot_index] = remove;
+            push_logical_fill_rect(commands, remove, 0x0027_313a, scale);
+            Self::push_rect_outline(
+                commands,
+                remove,
+                if focused && focused_control == remove_control {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &row.remove.label,
+                remove.center(),
+                8.,
+                0x00e5_f0ea,
+                scale,
+            );
+        }
+        if let Some(add) = &view.add_route {
+            let bounds = scrolled(add.bounds);
+            *add_bounds = bounds;
+            *add_slot = add.slot;
+            mark_focus(add.focus_order, MATRIX_ADD_CONTROL, focus_sequence);
+            push_logical_fill_rect(commands, bounds, 0x0027_313a, scale);
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if focused && focused_control == MATRIX_ADD_CONTROL {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &add.label,
+                bounds.center(),
+                8.,
+                0x00e5_f0ea,
+                scale,
+            );
+        }
+
+        commands.push(PaintCommand::PopClip);
+        let title_bounds = logical_offset_rect(view.frame.title_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.title, geometry.width - 16., 10.),
+            LogicalPoint::new(title_bounds.x + 8., title_bounds.y + 3.),
+            10.,
+            0x00f2_f6f4,
+            scale,
+        );
+        let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.status_text, geometry.width - 16., 8.5),
+            LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
+            8.5,
+            0x0072_7f89,
+            scale,
+        );
+        Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+        Some(())
+    }
+
     fn visual_scene(
         &self,
         width: u32,
@@ -2699,13 +3186,15 @@ impl EditorView {
         let logical_width = width as f32 / scale;
         let logical_height = height as f32 / scale;
         let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
-        let (page, filter_selection, oscillator_selection, lfo_selection) = {
+        let (page, filter_selection, oscillator_selection, lfo_selection, modulation_section, matrix_scroll) = {
             let state = self.state.lock().unwrap();
             (
                 state.page,
                 state.filter_selection,
                 state.oscillator_selection,
                 state.lfo_selection,
+                state.modulation_section,
+                state.matrix_scroll,
             )
         };
         let filter_geometries = if page == EditorPage::Filters {
@@ -2718,11 +3207,22 @@ impl EditorView {
         } else {
             Vec::new()
         };
-        let lfo_geometry = if page == EditorPage::Modulation {
-            lfo_section_geometry(logical_width, surface_height, lfo_selection)
+        let modulation_geometry = if page == EditorPage::Modulation {
+            modulation_sections_geometry(
+                logical_width,
+                surface_height,
+                lfo_selection,
+                modulation_section,
+            )
         } else {
-            None
+            ModulationSectionsGeometry {
+                lfo: None,
+                matrix: None,
+                selector: false,
+            }
         };
+        let lfo_geometry = modulation_geometry.lfo;
+        let matrix_geometry = modulation_geometry.matrix;
         let output_peak_geometry = if page == EditorPage::Output {
             output_peak_geometry(logical_width, surface_height)
         } else {
@@ -2733,7 +3233,15 @@ impl EditorView {
         // the opposite order could acknowledge a newer revision with older pixels.
         let output_peak_revision = self.output_peak_revision.load(SeqCst);
         let output_peak_meter = *self.output_peak_meter.lock().unwrap();
-        let (snapshots, session, structural_sequence, filter_views, oscillator_views, lfo_view) = {
+        let (
+            snapshots,
+            session,
+            structural_sequence,
+            filter_views,
+            oscillator_views,
+            lfo_view,
+            matrix_view,
+        ) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
                 .map(|index| scalar.scalar_snapshot(index))
@@ -2779,6 +3287,17 @@ impl EditorView {
                 let geometry = lfo_geometry?;
                 lfo_section_view(draft, geometry.number, geometry.width, geometry.height).ok()
             })();
+            let matrix_view = (|| {
+                let (draft, _) = session.as_ref()?;
+                let geometry = matrix_geometry?;
+                let compact = geometry.width < MATRIX_SECTION_COMPACT_WIDTH;
+                let required_height = matrix_section_required_height(
+                    compact,
+                    draft.routes().len(),
+                    draft.first_free_route_slot().is_some(),
+                );
+                matrix_section_view(draft, geometry.width, required_height).ok()
+            })();
             (
                 snapshots,
                 session,
@@ -2786,6 +3305,7 @@ impl EditorView {
                 filter_views,
                 oscillator_views,
                 lfo_view,
+                matrix_view,
             )
         };
         let snapshots = snapshots?;
@@ -2855,6 +3375,23 @@ impl EditorView {
         let mut lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         let mut lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
         let mut lfo_selector_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut matrix_hit_regions: [Option<RotaryControlLayout>; MATRIX_SLOT_COUNT] =
+            std::array::from_fn(|_| None);
+        let mut matrix_choice_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut matrix_choice_options: [Vec<MatrixChoiceOptionView>;
+            MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES] = std::array::from_fn(|_| Vec::new());
+        let mut matrix_remove_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut matrix_add_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut matrix_add_slot = 0;
+        let mut matrix_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut matrix_viewport_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut matrix_content_height = 0.;
+        let mut matrix_row_pitch = 0.;
+        let mut matrix_focus_sequence = [usize::MAX; MATRIX_FOCUS_SURFACE_COUNT];
+        let mut mod_section_selector_bounds =
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut output_peak_reset_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
@@ -3348,6 +3885,42 @@ impl EditorView {
                 );
             }
         } else if page == EditorPage::Modulation {
+            if modulation_geometry.selector {
+                let labels = ["LFO", "Matrix"];
+                let widths = [48., 58.];
+                let mut x = MATRIX_SECTION_SPACING;
+                for (index, (label, width)) in labels.into_iter().zip(widths).enumerate() {
+                    let bounds = LogicalRect::new(
+                        x,
+                        FACTORY_CHROME_HEIGHT + 3.,
+                        width,
+                        MOD_SECTION_SELECTOR_HEIGHT - 4.,
+                    );
+                    mod_section_selector_bounds[index] = bounds;
+                    let active = (index == 0) == (modulation_section == ModulationSection::Lfo);
+                    push_logical_fill_rect(
+                        &mut commands,
+                        bounds,
+                        if active { 0x0027_4a42 } else { 0x0027_313a },
+                        scale,
+                    );
+                    Self::push_rect_outline(
+                        &mut commands,
+                        bounds,
+                        if active { 0x0075_c7aa } else { 0x0039_434e },
+                        scale,
+                    );
+                    Self::push_centered_text(
+                        &mut commands,
+                        label,
+                        bounds.center(),
+                        7.5,
+                        0x00e5_f0ea,
+                        scale,
+                    );
+                    x += width + 4.;
+                }
+            }
             if let (Some(geometry), Some(lfo_view)) = (lfo_geometry, lfo_view) {
                 let _ = Self::push_lfo_section_commands(
                     &mut commands,
@@ -3365,6 +3938,30 @@ impl EditorView {
                     &mut lfo_scalar_enabled,
                     &mut lfo_focus_sequence,
                     &mut lfo_selector_bounds,
+                );
+            }
+            if let (Some(geometry), Some(matrix_view)) = (matrix_geometry, matrix_view) {
+                let _ = Self::push_matrix_section_commands(
+                    &mut commands,
+                    &session_draft,
+                    geometry,
+                    &matrix_view,
+                    focused,
+                    focused_control,
+                    gesture_control,
+                    scale,
+                    matrix_scroll,
+                    &mut matrix_hit_regions,
+                    &mut matrix_choice_bounds,
+                    &mut matrix_choice_options,
+                    &mut matrix_remove_bounds,
+                    &mut matrix_add_bounds,
+                    &mut matrix_add_slot,
+                    &mut matrix_panel_bounds,
+                    &mut matrix_viewport_bounds,
+                    &mut matrix_content_height,
+                    &mut matrix_row_pitch,
+                    &mut matrix_focus_sequence,
                 );
             }
         } else if page == EditorPage::Output
@@ -3413,6 +4010,18 @@ impl EditorView {
             lfo_focus_sequence,
             lfo_selector_bounds,
             lfo_page_bounds,
+            mod_section_selector_bounds,
+            matrix_hit_regions,
+            matrix_choice_bounds,
+            matrix_choice_options,
+            matrix_remove_bounds,
+            matrix_add_bounds,
+            matrix_add_slot,
+            matrix_panel_bounds,
+            matrix_viewport_bounds,
+            matrix_content_height,
+            matrix_row_pitch,
+            matrix_focus_sequence,
             structural_sequence,
             browser_button_bounds,
             browser_search_bounds,
@@ -3492,6 +4101,18 @@ impl EditorView {
         state.lfo_focus_sequence = scene.lfo_focus_sequence;
         state.lfo_selector_bounds = scene.lfo_selector_bounds;
         state.lfo_page_bounds = scene.lfo_page_bounds;
+        state.mod_section_selector_bounds = scene.mod_section_selector_bounds;
+        state.matrix_hit_regions = scene.matrix_hit_regions;
+        state.matrix_choice_bounds = scene.matrix_choice_bounds;
+        state.matrix_choice_options = scene.matrix_choice_options;
+        state.matrix_remove_bounds = scene.matrix_remove_bounds;
+        state.matrix_add_bounds = scene.matrix_add_bounds;
+        state.matrix_add_slot = scene.matrix_add_slot;
+        state.matrix_panel_bounds = scene.matrix_panel_bounds;
+        state.matrix_viewport_bounds = scene.matrix_viewport_bounds;
+        state.matrix_content_height = scene.matrix_content_height;
+        state.matrix_row_pitch = scene.matrix_row_pitch;
+        state.matrix_focus_sequence = scene.matrix_focus_sequence;
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
         state.browser_list_bounds = scene.browser_list_bounds;
@@ -3853,6 +4474,94 @@ impl EditorView {
         swallowed
     }
 
+    fn matrix_topology_focus_target(&self, slot: u64, present: bool) -> usize {
+        let state = self.state.lock().unwrap();
+        if present {
+            let occupied = state
+                .matrix_remove_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .count();
+            if occupied + 1 == MATRIX_SLOT_COUNT {
+                matrix_depth_control_index(slot)
+            } else {
+                MATRIX_ADD_CONTROL
+            }
+        } else {
+            let next = ((slot + 1)..=MATRIX_SLOT_COUNT as u64)
+                .chain((1..slot).rev())
+                .find(|candidate| {
+                    state.matrix_remove_bounds[*candidate as usize - 1].width > 0.
+                });
+            next.map(matrix_depth_control_index)
+                .unwrap_or(MATRIX_ADD_CONTROL)
+        }
+    }
+
+    fn refresh_matrix_topology(&self) {
+        self.refresh_visual();
+        let scroll_changed = {
+            let mut state = self.state.lock().unwrap();
+            Self::scroll_matrix_focus_locked(&mut state)
+        };
+        if scroll_changed {
+            self.refresh_visual();
+        }
+    }
+
+    fn activate_matrix_focus(&self) -> bool {
+        let control = self.state.lock().unwrap().focused_control;
+        let (slot, present) = if control == MATRIX_ADD_CONTROL {
+            let slot = self.state.lock().unwrap().matrix_add_slot;
+            if slot == 0 {
+                return false;
+            }
+            (slot, true)
+        } else if let Some((slot, 4)) = matrix_control_parts(control) {
+            (slot, false)
+        } else {
+            return false;
+        };
+        let focus_target = self.matrix_topology_focus_target(slot, present);
+        if self
+            .scalar
+            .lock()
+            .unwrap()
+            .set_matrix_route_present(slot, present)
+            == kResultOk
+        {
+            self.state.lock().unwrap().focused_control = focus_target;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn scroll_matrix_at(&self, point: LogicalPoint, delta: f32) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if state.page != EditorPage::Modulation
+                || state.matrix_panel_bounds.width <= 0.
+                || !state.matrix_panel_bounds.contains(point)
+            {
+                false
+            } else {
+                let maximum = (state.matrix_content_height - state.matrix_panel_bounds.height).max(0.);
+                let next = (state.matrix_scroll - delta * 24.).clamp(0., maximum);
+                if next.to_bits() == state.matrix_scroll.to_bits() {
+                    true
+                } else {
+                    state.matrix_scroll = next;
+                    true
+                }
+            }
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
     fn scroll_browser_at(&self, point: LogicalPoint, delta: f32) -> bool {
         let changed = {
             let mut state = self.state.lock().unwrap();
@@ -3892,6 +4601,47 @@ impl EditorView {
             return false;
         }
         state.focused_control = PEAK_RESET_CONTROL;
+        true
+    }
+
+    fn ensure_visible_modulation_focus(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Modulation {
+            return false;
+        }
+        let narrow = state
+            .mod_section_selector_bounds
+            .iter()
+            .any(|bounds| bounds.width > 0.);
+        let matrix_allowed = !narrow || state.modulation_section == ModulationSection::Matrix;
+        let lfo_allowed = !narrow || state.modulation_section == ModulationSection::Lfo;
+        let matrix_focus = state
+            .matrix_focus_sequence
+            .iter()
+            .copied()
+            .filter(|control| *control != usize::MAX)
+            .collect::<Vec<_>>();
+        let lfo_focus = state
+            .lfo_focus_sequence
+            .iter()
+            .copied()
+            .filter(|control| *control != usize::MAX)
+            .collect::<Vec<_>>();
+        let current = state.focused_control;
+        if (matrix_allowed && matrix_focus.contains(&current))
+            || (lfo_allowed && lfo_focus.contains(&current))
+        {
+            return false;
+        }
+        let target = if matrix_allowed {
+            matrix_focus.first().or_else(|| lfo_focus.first())
+        } else {
+            lfo_focus.first().or_else(|| matrix_focus.first())
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        state.focused_control = *target;
         true
     }
 
@@ -3939,17 +4689,35 @@ impl EditorView {
                 };
                 PagePress::Change
             } else if state.page == EditorPage::Modulation {
-                match state
-                    .lfo_selector_bounds
+                if let Some(index) = state
+                    .mod_section_selector_bounds
                     .iter()
                     .position(|bounds| bounds.width > 0. && bounds.contains(point))
                 {
-                    Some(index) => {
-                        state.lfo_selection = index + 1;
-                        state.focused_control = lfo_choice_control_index(index, 0);
-                        PagePress::Change
+                    state.modulation_section = if index == 0 {
+                        ModulationSection::Lfo
+                    } else {
+                        ModulationSection::Matrix
+                    };
+                    state.focused_control = if index == 0 {
+                        lfo_choice_control_index(state.lfo_selection - 1, 0)
+                    } else {
+                        usize::MAX
+                    };
+                    PagePress::Change
+                } else {
+                    match state
+                        .lfo_selector_bounds
+                        .iter()
+                        .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                    {
+                        Some(index) => {
+                            state.lfo_selection = index + 1;
+                            state.focused_control = lfo_choice_control_index(index, 0);
+                            PagePress::Change
+                        }
+                        None => PagePress::None,
                     }
-                    None => PagePress::None,
                 }
             } else if state.page == EditorPage::Filters {
                 match state
@@ -3985,6 +4753,9 @@ impl EditorView {
             return false;
         }
         self.refresh_visual();
+        if self.ensure_visible_modulation_focus() {
+            self.refresh_visual();
+        }
         true
     }
 
@@ -4048,7 +4819,9 @@ impl EditorView {
                     return;
                 }
                 let units = if button == WHEEL_UP { 1. } else { -1. };
-                if self.scroll_browser_at(self.logical_point(x, y), units) {
+                if self.scroll_browser_at(self.logical_point(x, y), units)
+                    || self.scroll_matrix_at(self.logical_point(x, y), units)
+                {
                     return;
                 }
                 let result =
@@ -4066,7 +4839,9 @@ impl EditorView {
                 if modifiers & HOST_RESERVED_MASK != 0 {
                     return;
                 }
-                if self.scroll_browser_at(self.logical_point(x, y), delta) {
+                if self.scroll_browser_at(self.logical_point(x, y), delta)
+                    || self.scroll_matrix_at(self.logical_point(x, y), delta)
+                {
                     return;
                 }
                 let result =
@@ -4125,6 +4900,65 @@ impl EditorView {
                         if stepped == kResultOk && committed == kResultOk {
                             self.refresh_visual();
                         }
+                    }
+                    return;
+                }
+                let matrix_button = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.page != EditorPage::Modulation
+                        || !state.matrix_viewport_bounds.contains(point)
+                    {
+                        None
+                    } else if state.matrix_add_bounds.width > 0.
+                        && state.matrix_add_bounds.contains(point)
+                    {
+                        state.focused_control = MATRIX_ADD_CONTROL;
+                        Some((MATRIX_ADD_CONTROL, state.matrix_add_slot, true))
+                    } else {
+                        state
+                            .matrix_remove_bounds
+                            .iter()
+                            .enumerate()
+                            .position(|(_, bounds)| bounds.width > 0. && bounds.contains(point))
+                            .map(|index| {
+                                let slot = index as u64 + 1;
+                                let control = matrix_remove_control_index(slot);
+                                state.focused_control = control;
+                                (control, slot, false)
+                            })
+                    }
+                };
+                if matrix_button.is_some() && self.activate_matrix_focus() {
+                    self.refresh_matrix_topology();
+                    return;
+                }
+                if matrix_button.is_some() {
+                    return;
+                }
+                let matrix_choice = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.page != EditorPage::Modulation
+                        || !state.matrix_viewport_bounds.contains(point)
+                    {
+                        None
+                    } else {
+                        state
+                            .matrix_choice_bounds
+                            .iter()
+                            .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                            .map(|choice_index| {
+                                let slot = (choice_index / MATRIX_CHOICE_LANES) as u64 + 1;
+                                let lane = choice_index % MATRIX_CHOICE_LANES;
+                                let control = matrix_choice_control_index(slot, lane);
+                                state.focused_control = control;
+                                control
+                            })
+                    }
+                };
+                if let Some(control) = matrix_choice {
+                    let direction = if modifiers & SHIFT_MASK != 0 { -1. } else { 1. };
+                    if self.step_matrix_choice(control, direction) == kResultOk {
+                        self.refresh_visual();
                     }
                     return;
                 }
@@ -4480,6 +5314,23 @@ impl EditorView {
                                     lfo_scalar_control_index(state.lfo_selection - 1, lane)
                                 })
                         })
+                        .or_else(|| {
+                            if state.page != EditorPage::Modulation
+                                || !state.matrix_viewport_bounds.contains(point)
+                            {
+                                return None;
+                            }
+                            state
+                                .matrix_hit_regions
+                                .iter()
+                                .enumerate()
+                                .find(|(_, layout)| {
+                                    layout
+                                        .as_ref()
+                                        .is_some_and(|layout| rotary_control_hit(layout, point))
+                                })
+                                .map(|(index, _)| matrix_depth_control_index(index as u64 + 1))
+                        })
                 };
                 if let Some(control) = hit_control
                     && self.begin_scalar_index(control) == kResultOk
@@ -4781,6 +5632,41 @@ impl EditorView {
                 .filter(|bounds| bounds.width > 0.)
                 .map(|bounds| bounds.center())
                 .collect(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_matrix_geometry(&self) -> MatrixTestGeometry {
+        let state = self.state.lock().unwrap();
+        MatrixTestGeometry {
+            page_button: state.lfo_page_bounds.center(),
+            section_selector_centers: state
+                .mod_section_selector_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            choice_centers: state
+                .matrix_choice_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            scalar_centers: state
+                .matrix_hit_regions
+                .iter()
+                .filter_map(|layout| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            remove_centers: state
+                .matrix_remove_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            add_center: (state.matrix_add_bounds.width > 0.)
+                .then(|| state.matrix_add_bounds.center()),
+            viewport_bounds: state.matrix_viewport_bounds,
+            scroll: state.matrix_scroll,
         }
     }
 
@@ -5088,6 +5974,23 @@ impl IPlugViewTrait for EditorView {
             || key_code == VirtualKeyCodes_::KEY_RETURN as int16)
             && modifiers == 0
         {
+            let matrix_button = {
+                let state = self.state.lock().unwrap();
+                state.page == EditorPage::Modulation
+                    && (state.focused_control == MATRIX_ADD_CONTROL
+                        || matrix_control_parts(state.focused_control)
+                            .is_some_and(|(_, lane)| lane == 4))
+            };
+            if matrix_button {
+                if self.activate_matrix_focus() {
+                    self.refresh_matrix_topology();
+                }
+                self.state.lock().unwrap().matrix_button_key_consumed = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+                return kResultOk;
+            }
             let output_reset = {
                 let state = self.state.lock().unwrap();
                 state.page == EditorPage::Output && state.focused_control == PEAK_RESET_CONTROL
@@ -5152,6 +6055,13 @@ impl IPlugViewTrait for EditorView {
             take_consumed_key(&mut state.browser_key_consumed, key_code, modifiers)
         };
         if browser_consumed {
+            return kResultOk;
+        }
+        let matrix_button_consumed = {
+            let mut state = self.state.lock().unwrap();
+            take_consumed_key(&mut state.matrix_button_key_consumed, key_code, modifiers)
+        };
+        if matrix_button_consumed {
             return kResultOk;
         }
         let reset_consumed = {
@@ -5220,6 +6130,7 @@ impl IPlugViewTrait for EditorView {
             if focused == 0 {
                 state.consumed_arrow_keys = [None; 4];
                 state.browser_key_consumed = None;
+                state.matrix_button_key_consumed = None;
                 state.reset_key_consumed = None;
                 state.escape_key_consumed = false;
                 state.pointer_drag.take()

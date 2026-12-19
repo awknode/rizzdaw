@@ -1,10 +1,10 @@
 # Forge editor adapter contract
 
 Status: active plugin-owned headless adapter contract. The plugin consumes
-Interface commit `d8525a7f0e0a45127246ab16d3ddfb36e416bde1` through the exact
-`crates/rizz-vm` tree `dde14b64c71909b2d067dd7a43d282f3cb54f12e`. That tree is
-additive over the IF-PEAK tree and includes the cohesive LFO section contract
-with corrected measured-output peak semantics. This document defines the plugin-owned boundary only; it does not
+Interface commit `581046ea19c8916bea6ac6b9ba55bbbeca6a3848` through the exact
+`crates/rizz-vm` tree `661cc5285c5ef79aa19ca7a83aebbe5ff11e5f9d`. That tree is
+additive over the IF-LFO tree and includes the cohesive modulation-matrix
+contract with canonical slot-order presentation. This document defines the plugin-owned boundary only; it does not
 assign the shared visual implementation to the plugin agent.
 
 ## Ownership boundary
@@ -120,15 +120,17 @@ publishes atomically at the next render boundary and emits one
 
 Most structural patch editing (for example routing fields) remains outside
 the current embedding phase. ENV1 ADSR, the cohesive filter-response sections,
-cohesive oscillator-source sections and cohesive LFO sections are deliberate
-local structural exceptions. The seven continuous ENV1 ADSR/bend lanes, the
+cohesive oscillator-source sections, cohesive LFO sections and cohesive
+modulation-matrix sections are deliberate local structural exceptions. The seven continuous ENV1 ADSR/bend lanes, the
 DSP-backed retrigger choice, filter resonance, filter mode, cascade,
 negative-feedback lanes, oscillator table, warp mode, warp amount, unison,
 detune, curve, spread, blend and random lanes, plus the LFO shape, sync,
 origin, global, bipolar, free-rate, fine, phase, delay, fade, width and
-step-count lanes use canonical draft semantics and then commit by preparing
-and publishing one complete replacement patch; continuous lanes use ordinary
-`ScalarTransaction` gestures, while choices apply exact supplied wire values.
+step-count lanes, matrix source/via/destination choice fields, matrix
+add/remove topology and matrix depth lanes use canonical draft semantics and
+then commit by preparing and publishing one complete replacement patch;
+continuous lanes use ordinary `ScalarTransaction` gestures, while choices
+apply exact supplied wire values.
 Ordinary structural publication
 preserves the current seven host-backed parameter values, does not create
 host parameter IDs and does not emit `IComponentHandler` begin/perform/end
@@ -191,6 +193,36 @@ previews use canonical analysis samples, while a structural rate pattern is
 painted as coarse rate segments and never approximated as dense waveform
 phase. Compact widths retain an LFO1-LFO4 selector; selector state is
 adapter-local navigation and does not write the patch.
+
+## Cohesive modulation matrix
+
+The adapter-owned Modulation page consumes `matrix_section_view` rather than
+duplicating route validation, canonical slot ordering, choice ordering,
+geometry, status text or row-major focus order. Saved route arrays may be out
+of slot order; the shared view sorts only its presentation copy, while the
+patch representation remains canonical draft state. The adapter must key exact
+choice edits through `Draft::set_route_field`, pass the supplied wire value
+verbatim, and treat via `none`/JSON null as omission of the optional `via`
+field. Plugin code must not manipulate or revalidate raw route JSON.
+
+Matrix depth remains canonical `matrix.N.depth` through ordinary
+`ScalarTransaction` input, including exact entry, cancellation of the implicit
+route-depth representation and bipolar normalized conversion. Add/remove are
+topology edits through `Draft::set_route_present`: Add uses the first free
+slot at zero depth, removal clears only that slot's depth override, and a full
+16-route matrix hides Add. These operations publish one complete replacement
+patch with no host parameter IDs or automation gestures and emit only the
+standard dirty/refresh restart.
+
+Wide logical layouts place cohesive LFO and matrix sections side by side.
+Narrow layouts use adapter-local LFO/Matrix subsection navigation that never
+writes patch state. Matrix content keeps the shared full logical row geometry
+inside a host-owned scrolling viewport; hit targets are not shrunk. Keyboard
+focus follows source, via, destination, depth and remove for each presented
+row, then Add, and matrix scrolling is host-owned chrome rather than patch or
+DSP state. Topology activation must not leave keyboard focus on an invisible
+row or destructive button; the adapter moves focus to a safe neighboring depth
+control (or Add when no row remains) and scrolls it into view.
 
 ## Measured output peak indicator
 

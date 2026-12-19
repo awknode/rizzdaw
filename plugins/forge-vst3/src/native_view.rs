@@ -14,6 +14,13 @@ pub(crate) enum PaintCommand {
         height: u32,
         color: u32,
     },
+    PushClip {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    },
+    PopClip,
     Line {
         x1: i32,
         y1: i32,
@@ -96,11 +103,11 @@ mod windows {
     use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
-        CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DeleteDC,
-        DeleteObject, Ellipse, EndPaint, FW_NORMAL, FillRect, GetStockObject, OUT_DEFAULT_PRECIS,
-        InvalidateRect, LineTo, MoveToEx, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY, ScreenToClient,
-        SelectObject, SetBkMode, SetTextAlign, SetTextColor, TA_BASELINE, TRANSPARENT, TextOutW,
-        UpdateWindow,
+        CreateCompatibleDC, CreateFontW, CreatePen, CreateRectRgn, CreateSolidBrush, DEFAULT_CHARSET,
+        DeleteDC, DeleteObject, Ellipse, EndPaint, FW_NORMAL, FillRect, GetStockObject,
+        OUT_DEFAULT_PRECIS, InvalidateRect, LineTo, MoveToEx, NULL_PEN, PAINTSTRUCT, PS_SOLID,
+        SRCCOPY, ScreenToClient, SelectClipRgn, SelectObject, SetBkMode, SetTextAlign, SetTextColor,
+        TA_BASELINE, TRANSPARENT, TextOutW, UpdateWindow,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -200,6 +207,30 @@ mod windows {
                     }
                     unsafe { delete_object(brush) };
                 }
+                super::PaintCommand::PushClip {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    let region = unsafe {
+                        CreateRectRgn(
+                            *x,
+                            *y,
+                            x.saturating_add(i32::try_from(*width).unwrap_or(0)),
+                            y.saturating_add(i32::try_from(*height).unwrap_or(0)),
+                        )
+                    };
+                    if !region.is_null() {
+                        unsafe {
+                            SelectClipRgn(hdc, region);
+                        }
+                        unsafe { delete_object(region) };
+                    }
+                }
+                super::PaintCommand::PopClip => unsafe {
+                    SelectClipRgn(hdc, std::ptr::null_mut());
+                },
                 super::PaintCommand::Line {
                     x1,
                     y1,
@@ -871,7 +902,7 @@ mod x11 {
     use libloading::Library;
     #[cfg(test)]
     use std::cell::RefCell;
-    use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+    use std::ffi::{c_char, c_int, c_short, c_uint, c_ulong, c_ushort, c_void};
     use std::sync::{Mutex, MutexGuard, OnceLock};
 
     type Display = *mut c_void;
@@ -907,6 +938,23 @@ mod x11 {
     type XSetForeground = unsafe extern "C" fn(Display, GC, c_ulong) -> c_int;
     type XSetLineAttributes =
         unsafe extern "C" fn(Display, GC, c_uint, c_int, c_int, c_int) -> c_int;
+    type XSetClipRectangles = unsafe extern "C" fn(
+        Display,
+        GC,
+        c_int,
+        c_int,
+        *mut XRectangle,
+        c_int,
+        c_int,
+    ) -> c_int;
+    type XSetClipMask = unsafe extern "C" fn(Display, GC, c_ulong) -> c_int;
+    #[repr(C)]
+    struct XRectangle {
+        x: c_short,
+        y: c_short,
+        width: c_ushort,
+        height: c_ushort,
+    }
     type XFillRectangle =
         unsafe extern "C" fn(Display, Xid, GC, c_int, c_int, c_uint, c_uint) -> c_int;
     type XDrawLine = unsafe extern "C" fn(Display, Xid, GC, c_int, c_int, c_int, c_int) -> c_int;
@@ -1075,6 +1123,8 @@ mod x11 {
         free_gc: XFreeGC,
         set_foreground: XSetForeground,
         set_line_attributes: XSetLineAttributes,
+        set_clip_rectangles: XSetClipRectangles,
+        set_clip_mask: XSetClipMask,
         fill_rectangle: XFillRectangle,
         draw_line: XDrawLine,
         fill_arc: XFillArc,
@@ -1119,6 +1169,10 @@ mod x11 {
                 set_line_attributes: *library
                     .get::<XSetLineAttributes>(b"XSetLineAttributes\0")
                     .ok()?,
+                set_clip_rectangles: *library
+                    .get::<XSetClipRectangles>(b"XSetClipRectangles\0")
+                    .ok()?,
+                set_clip_mask: *library.get::<XSetClipMask>(b"XSetClipMask\0").ok()?,
                 fill_rectangle: *library.get::<XFillRectangle>(b"XFillRectangle\0").ok()?,
                 draw_line: *library.get::<XDrawLine>(b"XDrawLine\0").ok()?,
                 fill_arc: *library.get::<XFillArc>(b"XFillArc\0").ok()?,
@@ -1486,6 +1540,7 @@ mod x11 {
             self.last_paint.replace(commands.to_vec());
             let _serial = x11_serial();
             unsafe {
+                (x.set_clip_mask)(self.display, self.gc, 0);
                 for command in commands {
                     match command {
                         super::PaintCommand::FillRect {
@@ -1505,6 +1560,31 @@ mod x11 {
                                 (*width).min(u32::from(u16::MAX)),
                                 (*height).min(u32::from(u16::MAX)),
                             );
+                        }
+                        super::PaintCommand::PushClip {
+                            x: x_position,
+                            y,
+                            width,
+                            height,
+                        } => {
+                            let mut rectangle = XRectangle {
+                                x: 0,
+                                y: 0,
+                                width: (*width).min(u32::from(u16::MAX)) as u16,
+                                height: (*height).min(u32::from(u16::MAX)) as u16,
+                            };
+                            (x.set_clip_rectangles)(
+                                self.display,
+                                self.gc,
+                                *x_position,
+                                *y,
+                                &mut rectangle,
+                                1,
+                                0,
+                            );
+                        }
+                        super::PaintCommand::PopClip => {
+                            (x.set_clip_mask)(self.display, self.gc, 0);
                         }
                         super::PaintCommand::Line {
                             x1,

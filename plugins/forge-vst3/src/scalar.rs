@@ -14,6 +14,8 @@ use rizz_vm::forge::{
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
     },
     filter::{FilterDrag, FilterResponseSectionView, filter_response_view},
+    matrix::MATRIX_SECTION_MAX_ROWS,
+    modulation::RouteField,
     oscillator::{
         OSCILLATOR_SECTION_VALUE_SUFFIXES, OscillatorSectionView, oscillator_key,
         oscillator_section_view_with_frames,
@@ -114,11 +116,19 @@ pub(crate) const LFO_LOCAL_KEYS: [&str; 48] = [
 
 const LOCAL_SCALAR_INDEX: usize = usize::MAX;
 
+fn matrix_depth_key(key: &str) -> bool {
+    key.strip_prefix("matrix.")
+        .and_then(|rest| rest.strip_suffix(".depth"))
+        .and_then(|slot| slot.parse::<u64>().ok())
+        .is_some_and(|slot| (1..=MATRIX_SECTION_MAX_ROWS as u64).contains(&slot))
+}
+
 fn local_scalar_key(key: &str) -> bool {
     ENV1_LOCAL_KEYS.contains(&key)
         || FILTER_LOCAL_KEYS.contains(&key)
         || OSCILLATOR_LOCAL_KEYS.contains(&key)
         || LFO_LOCAL_KEYS.contains(&key)
+        || matrix_depth_key(key)
 }
 
 struct SharedScalarGesture {
@@ -333,14 +343,10 @@ impl HeadlessScalarAdapter {
         true
     }
 
-    pub(crate) fn set_local_choice_wire(
+    fn mutate_local_patch(
         &mut self,
-        key: &str,
-        wire: &serde_json::Value,
+        mutate: impl FnOnce(&mut Draft) -> Result<(), String>,
     ) -> tresult {
-        if !LFO_LOCAL_KEYS.contains(&key) {
-            return kInvalidArgument;
-        }
         if self.gesture.is_some() || self.filter_gesture.is_some() {
             return kResultFalse;
         }
@@ -353,11 +359,8 @@ impl HeadlessScalarAdapter {
             if structural_revision != self.channel.structural_sequence() {
                 continue;
             }
-            if draft.value(key).as_ref() == Some(wire) {
-                return kResultOk;
-            }
             let opening_patch = draft.patch().clone();
-            if draft.set(key, wire.clone()).is_err() {
+            if mutate(&mut draft).is_err() {
                 return kInvalidArgument;
             }
             mirrored = Some((structural_revision, draft, opening_patch));
@@ -369,6 +372,9 @@ impl HeadlessScalarAdapter {
         if structural_revision != self.channel.structural_sequence() {
             return kResultFalse;
         }
+        if draft.patch() == &opening_patch {
+            return kResultOk;
+        }
         if self.session_baseline.is_none() {
             self.session_baseline = Some((structural_revision, opening_patch));
         }
@@ -378,6 +384,35 @@ impl HeadlessScalarAdapter {
         } else {
             kResultFalse
         }
+    }
+
+    pub(crate) fn set_local_choice_wire(
+        &mut self,
+        key: &str,
+        wire: &serde_json::Value,
+    ) -> tresult {
+        if !LFO_LOCAL_KEYS.contains(&key) {
+            return kInvalidArgument;
+        }
+        self.mutate_local_patch(|draft| draft.set(key, wire.clone()))
+    }
+
+    pub(crate) fn set_matrix_route_present(&mut self, slot: u64, present: bool) -> tresult {
+        self.mutate_local_patch(|draft| draft.set_route_present(slot, present))
+    }
+
+    pub(crate) fn set_matrix_route_field(
+        &mut self,
+        slot: u64,
+        field: RouteField,
+        wire: &serde_json::Value,
+    ) -> tresult {
+        let value = match wire {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(value) => Some(value.as_str()),
+            _ => return kInvalidArgument,
+        };
+        self.mutate_local_patch(|draft| draft.set_route_field(slot, field, value))
     }
 
     pub(crate) fn cached_filter_response_view(

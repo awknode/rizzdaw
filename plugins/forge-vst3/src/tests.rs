@@ -2478,6 +2478,30 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert_eq!(lfo.independent_rate_labels, ["2.00 Hz", "4.00 Hz"]);
     assert!(lfo.compact_hit_geometry_valid);
     assert!(lfo.expanded_hit_geometry_valid);
+    let matrix = rizz_vm::forge::vectors::validate_matrix_section_vectors(target)
+        .unwrap_or_else(|error| panic!("matrix section vectors: {error}"));
+    assert_eq!(matrix.default_add_slot, 1);
+    assert_eq!(matrix.source_choice_count, 22);
+    assert_eq!(matrix.via_choice_count, 23);
+    assert_eq!(
+        matrix.exact_edit_values,
+        ["lfo2", "macro1", "osc1.pos", "-0.250"]
+    );
+    assert!((matrix.negative_depth_normalized - 0.375).abs() < 1e-12);
+    assert!(matrix.removal_cleared_route_and_override);
+    assert!(matrix.cancel_restored_opening_patch);
+    assert!(matrix.depth_cancel_restored_implicit_representation);
+    assert_eq!(matrix.depth_cancel_restored_readout, "0.320");
+    assert!(matrix.full_matrix_full);
+    assert!(matrix.full_matrix_add_hidden);
+    assert_eq!(matrix.full_matrix_last_remove_focus_order, 80);
+    assert_eq!(matrix.full_matrix_add_after_removal_slot, Some(16));
+    assert!(matrix.invalid_input_preserved_patch);
+    assert!(matrix.compact_hit_geometry_valid);
+    assert!(matrix.expanded_hit_geometry_valid);
+    assert_eq!(matrix.compact_focus_orders, [1, 2, 3, 4, 5]);
+    assert_eq!(matrix.unordered_file_slot_order, [1, 2]);
+    assert!(matrix.unordered_file_focus_order_valid);
     let peak = rizz_vm::forge::vectors::validate_peak_indicator_vectors()
         .unwrap_or_else(|error| panic!("peak indicator vectors: {error}"));
     assert!(peak.over_latch_survives_lower_current);
@@ -4077,6 +4101,504 @@ fn lfo_local_edits_restore_per_instance_without_host_ids_and_alter_pcm() {
             process_note_partitioned_bits(&processor_b, &partitions),
             expected_b,
             "reversed restore of instance B must reproduce its pre-save LFO PCM"
+        );
+        terminate_instance(&restored_a);
+        terminate_instance(&restored_b);
+    }
+}
+
+#[test]
+fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        assert_eq!(edit.getParameterCount(), PARAM_COUNT as i32);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_matrix_geometry().page_button;
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+        click(page_button, 0);
+        assert!(view.test_paint_has_text("Modulation matrix"));
+        assert!(view.test_paint_has_text("1 of 16 modulation routes"));
+
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["set"].get(key).cloned().unwrap_or(serde_json::Value::Null)
+        };
+        let route_row = |slot: u64| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["route"]
+                .as_array()
+                .and_then(|routes| {
+                    routes
+                        .iter()
+                        .find(|row| row["slot"].as_u64() == Some(slot))
+                        .cloned()
+                })
+        };
+        let route_count = || {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["route"].as_array().map_or(0, Vec::len)
+        };
+
+        let geometry = view.test_matrix_geometry();
+        assert_eq!(geometry.choice_centers.len(), 3);
+        assert_eq!(geometry.scalar_centers.len(), 1);
+        assert_eq!(geometry.remove_centers.len(), 1);
+        assert!(geometry.add_center.is_some());
+        assert!(geometry.section_selector_centers.is_empty());
+        for center in geometry
+            .choice_centers
+            .iter()
+            .chain(geometry.scalar_centers.iter())
+            .chain(geometry.remove_centers.iter())
+        {
+            assert!(
+                geometry.viewport_bounds.contains(*center),
+                "matrix hit target must remain inside the scrolling viewport: {center:?}"
+            );
+        }
+        let initial = route_row(1).unwrap();
+        assert_eq!(initial["source"], serde_json::json!("lfo1"));
+        assert_eq!(initial["dest"], serde_json::json!("filter1.cutoff"));
+        assert!(initial.get("via").is_none());
+
+        recorder.0.borrow_mut().clear();
+        click(geometry.choice_centers[1], 0);
+        assert_eq!(
+            route_row(1).unwrap()["via"],
+            serde_json::json!("lfo1"),
+            "via activation must use the next exact supplied canonical wire value"
+        );
+        click(geometry.choice_centers[1], 1);
+        assert!(
+            route_row(1).unwrap().get("via").is_none(),
+            "via none must omit the optional route field rather than serializing a string"
+        );
+        click(geometry.choice_centers[0], 0);
+        assert_eq!(route_row(1).unwrap()["source"], serde_json::json!("lfo2"));
+        assert_eq!(
+            view.test_factory_status(),
+            Some((
+                "Wobble 1/8T".into(),
+                "Modified".into(),
+                "Local changes".into()
+            )),
+            "matrix structural edits must use the same local-modification session state as other lanes"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            !events.is_empty() && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "matrix structural input must emit only dirty restarts, never host automation: {:?}",
+            events
+        );
+        drop(events);
+
+        assert_eq!(patch_value("matrix.1.depth"), serde_json::Value::Null);
+        assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+        assert_eq!(view.type_scalar("0.60"), kResultOk);
+        assert_eq!(view.cancel_scalar(), kResultOk);
+        assert_eq!(
+            patch_value("matrix.1.depth"),
+            serde_json::Value::Null,
+            "cancelling an unedited route depth must restore the implicit representation without a wire override"
+        );
+        assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+        assert_eq!(view.type_scalar("-0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.375));
+        assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+        assert_eq!(view.type_scalar("0.60"), kResultOk);
+        assert_eq!(view.cancel_scalar(), kResultOk);
+        assert_eq!(
+            patch_value("matrix.1.depth"),
+            serde_json::json!(0.375),
+            "matrix depth cancellation must restore the exact opening host representation"
+        );
+
+        click(geometry.choice_centers[0], 0);
+        assert_eq!(view.test_focused_control(), 90);
+        for expected in [91, 92, 93, 94, 170] {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+            assert_eq!(
+                view.test_focused_control(),
+                expected,
+                "matrix focus must remain row-major source/via/destination/depth/remove then Add"
+            );
+        }
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_focused_control(),
+            90,
+            "matrix keyboard focus must wrap inside the matrix section"
+        );
+
+        let geometry = view.test_matrix_geometry();
+        click(geometry.add_center.unwrap(), 0);
+        assert_eq!(route_count(), 2);
+        let added = route_row(2).unwrap();
+        assert_eq!(added["source"], serde_json::json!("lfo1"));
+        assert_eq!(added["dest"], serde_json::json!("filter1.cutoff"));
+        assert_eq!(added["depth"], serde_json::json!(0.));
+        assert_eq!(view.begin_scalar("matrix.2.depth"), kResultOk);
+        assert_eq!(view.type_scalar("0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(patch_value("matrix.2.depth"), serde_json::json!(0.625));
+
+        let geometry = view.test_matrix_geometry();
+        assert_eq!(geometry.remove_centers.len(), 2);
+        click(geometry.remove_centers[1], 0);
+        assert_eq!(route_count(), 1);
+        assert!(route_row(2).is_none());
+        assert_eq!(
+            patch_value("matrix.2.depth"),
+            serde_json::Value::Null,
+            "removal must clear only the removed slot's depth override"
+        );
+        assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.375));
+        assert_eq!(
+            view.test_focused_control(),
+            93,
+            "removing a focused row must move focus to a safe control on the neighboring row"
+        );
+
+        recorder.0.borrow_mut().clear();
+        let geometry = view.test_matrix_geometry();
+        click(geometry.add_center.unwrap(), 0);
+        assert_eq!(route_count(), 2);
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "matrix topology input must emit one dirty restart and no host parameter events: {:?}",
+            events
+        );
+        drop(events);
+        assert_eq!(view.test_focused_control(), 170);
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_focused_control(),
+            99,
+            "Shift+Tab from Add must focus the second row's Remove route button"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ENTER as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            route_count(),
+            1,
+            "keyboard activation must remove the focused matrix route"
+        );
+        assert!(route_row(2).is_none());
+        assert_eq!(
+            view.test_focused_control(),
+            93,
+            "keyboard removal must not leave focus on an invisible row or on another destructive button"
+        );
+    }
+}
+
+#[test]
+fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut narrow = ViewRect {
+            left: 0,
+            top: 0,
+            right: 520,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        click(view.test_matrix_geometry().page_button);
+        let geometry = view.test_matrix_geometry();
+        assert_eq!(
+            geometry.section_selector_centers.len(),
+            2,
+            "narrow modulation layout must expose the LFO/Matrix subsection selector"
+        );
+        assert!(view.test_paint_has_text("LFO 1 / RATE + PHASE"));
+        assert!(!view.test_paint_has_text("Modulation matrix"));
+
+        click(geometry.section_selector_centers[1]);
+        assert!(view.test_paint_has_text("Modulation matrix"));
+        assert_eq!(
+            view.test_focused_control(),
+            90,
+            "switching to the narrow matrix subsection must focus a visible matrix control"
+        );
+        let geometry = view.test_matrix_geometry();
+        assert_eq!(geometry.choice_centers.len(), 3);
+        assert_eq!(geometry.scalar_centers.len(), 1);
+        assert!(geometry.add_center.is_some());
+
+        let saved = save_state_bytes(&component);
+        let mut state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        let mut patch: serde_json::Value =
+            serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+        patch["route"] = serde_json::json!(
+            (1..=16u64)
+                .rev()
+                .map(|slot| {
+                    serde_json::json!({
+                        "slot": slot,
+                        "source": "lfo1",
+                        "dest": "filter1.cutoff",
+                        "depth": 0.
+                    })
+                })
+                .collect::<Vec<_>>()
+        );
+        state["patch"] = serde_json::Value::String(patch.to_string());
+        assert_eq!(
+            restore_state_bytes(&component, &serde_json::to_vec(&state).unwrap()),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        assert!(view.test_paint_has_text("16 of 16 modulation routes · matrix full"));
+        let geometry = view.test_matrix_geometry();
+        assert_eq!(geometry.choice_centers.len(), 48);
+        assert_eq!(geometry.scalar_centers.len(), 16);
+        assert_eq!(geometry.remove_centers.len(), 16);
+        assert!(
+            geometry.add_center.is_none(),
+            "a full matrix must hide Add rather than shrinking or overflowing hit targets"
+        );
+        assert_eq!(geometry.scroll, 0.);
+        click(geometry.choice_centers[0]);
+        assert_eq!(view.test_focused_control(), 90);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_focused_control(),
+            91,
+            "an unordered saved route array must still present and focus slot 1 first"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16
+            ),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), 90);
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16
+            ),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), 169);
+        assert!(
+            view.test_matrix_geometry().scroll > 0.,
+            "wrapping to the final full-matrix row must auto-scroll the host viewport downward"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), 90);
+        assert_eq!(
+            view.test_matrix_geometry().scroll,
+            0.,
+            "cycling back to the first matrix row must restore the top of the host viewport"
+        );
+        let wheel_point = geometry.viewport_bounds.center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: wheel_point.x.round() as i32,
+            y: wheel_point.y.round() as i32,
+            button: 5,
+            state: 0,
+        });
+        assert!(
+            view.test_matrix_geometry().scroll > 0.,
+            "the host-owned matrix viewport must scroll full logical content"
+        );
+        let (clips, unclips) = view
+            .last_paint_commands()
+            .iter()
+            .fold((0usize, 0usize), |(clips, unclips), command| match command {
+                native_view::PaintCommand::PushClip { .. } => (clips + 1, unclips),
+                native_view::PaintCommand::PopClip => (clips, unclips + 1),
+                _ => (clips, unclips),
+            });
+        assert_eq!(
+            (clips, unclips),
+            (1, 1),
+            "scrolled matrix rows must use balanced native clipping instead of shrinking logical hit targets"
+        );
+
+        click(view.test_matrix_geometry().section_selector_centers[0]);
+        assert!(view.test_paint_has_text("LFO 1 / RATE + PHASE"));
+    }
+}
+
+#[test]
+fn editor_matrix_two_column_compact_layout_coexists_with_lfo() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+        let page_button = view.test_matrix_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("LFO 1 / RATE + PHASE"));
+        assert!(view.test_paint_has_text("Modulation matrix"));
+        let geometry = view.test_matrix_geometry();
+        assert!(
+            geometry.section_selector_centers.is_empty(),
+            "two-column compact width must show LFO and matrix without subsection navigation"
+        );
+        assert_eq!(geometry.choice_centers.len(), 3);
+        assert_eq!(geometry.scalar_centers.len(), 1);
+        assert!(
+            geometry
+                .choice_centers
+                .iter()
+                .all(|center| center.x >= 320.),
+            "matrix controls must remain in the right-hand column: {:?}",
+            geometry.choice_centers
+        );
+    }
+}
+
+#[test]
+fn matrix_local_edits_restore_per_instance_without_host_ids_and_alter_pcm() {
+    {
+        let edit_depth = |view: &ComWrapper<editor::EditorView>, text: &str| {
+            assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        let state_depth = |bytes: &[u8]| {
+            let state: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            let patch: serde_json::Value =
+                serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+            patch["set"]["matrix.1.depth"].clone()
+        };
+        let rig_a = plugin_rig(1024);
+        let rig_b = plugin_rig(1024);
+        let view_a = recording_editor(&rig_a.plugin);
+        let view_b = recording_editor(&rig_b.plugin);
+        edit_depth(&view_a, "0.75");
+        edit_depth(&view_b, "-0.75");
+        for (label, recorder) in [("A", &rig_a.recorder), ("B", &rig_b.recorder)] {
+            let events = recorder.0.borrow();
+            assert!(
+                events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+                "instance {label} matrix edit must emit only its dirty restart, never host automation: {:?}",
+                events
+            );
+        }
+
+        let saved_a = save_state_bytes(&rig_a.component);
+        let saved_b = save_state_bytes(&rig_b.component);
+        assert_eq!(state_depth(&saved_a), serde_json::json!(0.875));
+        assert_eq!(state_depth(&saved_b), serde_json::json!(0.125));
+        let partitions = [1024, 1024, 1024, 1024];
+        let expected_a = process_note_partitioned_bits(&rig_a.processor, &partitions);
+        let expected_b = process_note_partitioned_bits(&rig_b.processor, &partitions);
+        assert_ne!(
+            expected_a, expected_b,
+            "distinct matrix depth lanes must alter the shared-runtime audio"
+        );
+        rig_a.shutdown();
+        rig_b.shutdown();
+
+        let restored_b = instance();
+        let restored_a = instance();
+        assert_eq!(restore_state_bytes(&restored_b, &saved_b), kResultOk);
+        assert_eq!(restore_state_bytes(&restored_a, &saved_a), kResultOk);
+        let processor_a = restored_a.cast::<IAudioProcessor>().unwrap();
+        let processor_b = restored_b.cast::<IAudioProcessor>().unwrap();
+        prepare(&restored_a, &processor_a, 1024);
+        prepare(&restored_b, &processor_b, 1024);
+        assert_eq!(
+            process_note_partitioned_bits(&processor_a, &partitions),
+            expected_a,
+            "reversed restore of instance A must reproduce its pre-save matrix PCM"
+        );
+        assert_eq!(
+            process_note_partitioned_bits(&processor_b, &partitions),
+            expected_b,
+            "reversed restore of instance B must reproduce its pre-save matrix PCM"
         );
         terminate_instance(&restored_a);
         terminate_instance(&restored_b);
