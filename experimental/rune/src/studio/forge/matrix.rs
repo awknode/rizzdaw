@@ -308,6 +308,24 @@ pub(super) fn view(
             .font(LABEL)
             .color(t.secondary)
             .key(format!("forge-matrix-{slot}-label"));
+        // Ring order is registration order, so every row control is
+        // constructed in the canonical focus order — source, via,
+        // destination, depth, remove — before the visual layout composes
+        // them. The compact layout places remove beside source visually;
+        // construction order must not follow that placement.
+        let (source_w, via_w, dest_w, depth_w) = if compact {
+            let choice_width = (w - 28. - MATRIX_SECTION_CONTROL_SPACING * 2.).max(0.) / 2.;
+            (choice_width, choice_width, choice_width, w)
+        } else {
+            let spacing = MATRIX_SECTION_CONTROL_SPACING;
+            let fixed = 28. + 64. + 220. + spacing * 4.;
+            let fluid = (w - fixed).max(120.);
+            (fluid * 0.32, fluid * 0.28, fluid * 0.40, 220.)
+        };
+        let source = r.choice(&route_value, "source", "Source", source_w, dock);
+        let via = r.choice(&route_value, "via", "Via", via_w, dock);
+        let dest = r.choice(&route_value, "dest", "To", dest_w, dock);
+        let depth = r.depth(draft, depth_w, dock);
         let remove_key = format!("forge-matrix-{slot}-route");
         let remove_face = fx::button(t, remove_key.clone(), "Remove", 64., false, enabled, |_| {})
             .label(format!("Remove route in matrix slot {slot}"))
@@ -325,7 +343,6 @@ pub(super) fn view(
             remove_face
         };
         let row_el = if compact {
-            let choice_width = (w - 28. - MATRIX_SECTION_CONTROL_SPACING * 2.).max(0.) / 2.;
             col()
                 .gap(MATRIX_SECTION_CONTROL_SPACING)
                 .child(
@@ -333,28 +350,25 @@ pub(super) fn view(
                         .gap(MATRIX_SECTION_CONTROL_SPACING)
                         .items_center()
                         .child(slot_label)
-                        .child(r.choice(&route_value, "source", "Source", choice_width, dock))
+                        .child(source)
                         .child(remove),
                 )
                 .child(
                     row()
                         .gap(MATRIX_SECTION_CONTROL_SPACING)
-                        .child(r.choice(&route_value, "via", "Via", choice_width, dock))
-                        .child(r.choice(&route_value, "dest", "To", choice_width, dock)),
+                        .child(via)
+                        .child(dest),
                 )
-                .child(r.depth(draft, w, dock))
+                .child(depth)
         } else {
-            let spacing = MATRIX_SECTION_CONTROL_SPACING;
-            let fixed = 28. + 64. + 220. + spacing * 4.;
-            let fluid = (w - fixed).max(120.);
             row()
-                .gap(spacing)
+                .gap(MATRIX_SECTION_CONTROL_SPACING)
                 .items_center()
                 .child(slot_label)
-                .child(r.choice(&route_value, "source", "Source", fluid * 0.32, dock))
-                .child(r.choice(&route_value, "via", "Via", fluid * 0.28, dock))
-                .child(r.choice(&route_value, "dest", "To", fluid * 0.40, dock))
-                .child(r.depth(draft, 220., dock))
+                .child(source)
+                .child(via)
+                .child(dest)
+                .child(depth)
                 .child(remove)
         };
         body = body.child(row_el.key(format!("forge-matrix-row-{slot}")).h(row_height));

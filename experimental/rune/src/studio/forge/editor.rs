@@ -2249,6 +2249,122 @@ mod tests {
     /// order across eleven lanes, cancel and reopen.
 
     #[test]
+    fn matrix_rows_focus_order_is_canonical_docked_wide_and_compact() -> anyhow::Result<()> {
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        let preset = presets::ALL.iter().find(|p| p.has_macros()).unwrap();
+        assert!(select_for_editor(&mut s, track, preset.name));
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.frame(0.5);
+        reach(&mut rt, "forge-tab-Matrix");
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        // Occupy a second row through the canonical add control so the walk
+        // proves row chaining, not just one row's internal order.
+        reach(&mut rt, "forge-matrix-add");
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+
+        // Canonical per-row order: source, via, destination, depth, remove.
+        // Rows chain in matrix-slot order and the walk ends at the add
+        // control. Occupied slots come from the draft itself so the oracle
+        // never hard-codes fixture content.
+        let expected_sequence = |rt: &Runtime<Studio>| {
+            let mut slots: Vec<u64> = rt
+                .state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .draft
+                .routes()
+                .iter()
+                .filter_map(|r| r["slot"].as_u64())
+                .collect();
+            slots.sort_unstable();
+            let mut keys = Vec::new();
+            for slot in slots {
+                for field in ["source", "via", "dest", "depth", "route"] {
+                    keys.push(format!("forge-matrix-{slot}-{field}"));
+                }
+            }
+            keys
+        };
+        let walk = |rt: &mut Runtime<Studio>, expected: &[String]| {
+            reach(rt, &expected[0]);
+            let mut seen = vec![active_control(rt)];
+            for _ in 0..expected.len() + 4 {
+                if seen.len() >= expected.len() {
+                    break;
+                }
+                key(rt, Key::Right);
+                settle(rt);
+                seen.push(active_control(rt));
+            }
+            seen
+        };
+
+        // Wide geometry.
+        let expected = expected_sequence(&rt);
+        assert!(
+            expected.len() >= 10,
+            "fixture must occupy at least two rows: {expected:?}"
+        );
+        let seen = walk(&mut rt, &expected);
+        assert_eq!(seen, expected, "wide docked ring order");
+
+        // Compact geometry: shrink until the rows stack, confirmed by the
+        // via control painting below its row's source instead of beside it.
+        rt.set_viewport((560., 512.), 1.);
+        rt.frame(0.5);
+        rt.frame(0.016);
+        settle(&mut rt);
+        let geometry = |rt: &Runtime<Studio>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .map(|e| e.rect)
+        };
+        let first_source = expected[0].clone();
+        let first_via = expected[1].clone();
+        let (srect, vrect) = (
+            geometry(&rt, &first_source).expect("source painted"),
+            geometry(&rt, &first_via).expect("via painted"),
+        );
+        assert!(
+            vrect[1] > srect[1] + 4.,
+            "compact layout must stack via below source: source {srect:?} via {vrect:?}"
+        );
+        let expected_compact = expected_sequence(&rt);
+        assert_eq!(expected_compact, expected, "same rows survive compaction");
+        let seen_compact = walk(&mut rt, &expected_compact);
+        assert_eq!(seen_compact, expected_compact, "compact docked ring order");
+        Ok(())
+    }
+
+    #[test]
     fn matrix_section_routes_depths_cancel_reopen() -> anyhow::Result<()> {
         use rizz_vm::forge::modulation::SOURCES;
         use rune::Key;
