@@ -138,6 +138,52 @@ test 4× against it. Neither is ready for consumers. Quantify time on real
 unison chords and generalize the mean correction before deciding whether
 delaying the instrument, reporting latency and draining the FIR are worthwhile.
 
+### Rich source frames: static width
+
+```sh
+CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo run --offline --locked -p rizz-dsp --example forge_pulse_frames -- NEW_FRAMES
+OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-dsp/examples/forge_pulse_frames.py NEW_FRAMES
+cargo clippy --offline --locked --no-deps -p rizz-dsp --example forge_pulse_frames -- -D warnings
+```
+
+Exported 196 arrays: Basic frames 4 and 8, Underpass Choir frame 3 and
+Needle Flag frame 5 (zero-based), plus four renders per case. Each source
+uses amounts 0.5/0.875/1 and bins 11/73/137/293. The 2× and 4× paths run the
+actual oscillator at higher rates, followed by the finite SciPy filter above.
+This comparison uses steady-state samples, with DC removed for error analysis.
+The reference integrates each signed Fourier partial across both half-cycles
+of the warped source before removing illegal harmonics. Dense single-period
+projection agreed within 1e-6 per complex coefficient. Known sine, phase,
+mean and high-harmonic controls passed, as did example rustfmt and Clippy.
+
+| Method | Median / worst error | Median upper deviation | Median fold | Lowest error of 48 |
+|---|---:|---:|---:|---:|
+| Legacy | 66.74 / 163.12% | −7.36 dB | −35.76 dB | 0 |
+| Static bake | 5.99 / 32.40% | −1.10 dB | −120.31 dB | 41 |
+| 2× | 49.63 / 163.39% | −6.22 dB | −38.14 dB | 0 |
+| 4× | 30.63 / 163.50% | −2.05 dB | −42.88 dB | 7 |
+
+Error measures the difference of two unit-energy signals; it can exceed
+100% when harmonic content or phase differs substantially. Extreme widths
+are deliberately overrepresented. All seven 4× wins were at amount 0.5.
+For the highest Underpass Choir note at 1% width, 4× still lost 32.04 dB
+of upper energy. The carrier reader selects its source mip for the peak
+50× phase slope even on the long, slow segment. Oversampling alone does
+not recover the partials discarded there. The baked result lost only 0.096 dB
+on this probe. Across all cases its highest sample magnitude was 1.843;
+legacy reached 1.084. Budget headroom before any consumer trial.
+
+A model varying only the harmonic limits and crossfade reproduced the
+four-bands/octave median and worst error within 0.001 percentage points.
+Eight, twelve and sixteen bands/octave predict median errors of 3.50%,
+2.38% and 1.42%, respectively. Sixteen still predicts a 14.06% worst case
+and would require 161 levels per frame if stored naively. Test a more
+selective high-harmonic fade before increasing every bank's footprint.
+Moving-width results above apply to the sine only.
+
+Local `analysis.json` SHA-256:
+`8ecdd8cdd400fd22919cb07a980ad1be3cf6831ea161c303a3d59b6a6d5d9eee`.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
