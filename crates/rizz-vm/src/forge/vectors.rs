@@ -12,9 +12,10 @@ use super::control::{
     ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE, ROTARY_HOST_BACKED_KEYS, Role,
     RotaryControlFlowLayout, RotaryControlLayout, RotaryPlayableFlowLayout, ScalarControl,
     ScalarGestureEnd, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
-    rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_flow_layout,
-    rotary_control_step, rotary_control_type, rotary_control_view, rotary_input_modifiers,
-    rotary_playable_flow_layout, rotary_playable_flow_layout_auto,
+    rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_drag_begin,
+    rotary_control_drag_input, rotary_control_flow_layout, rotary_control_step,
+    rotary_control_type, rotary_control_view, rotary_input_modifiers, rotary_playable_flow_layout,
+    rotary_playable_flow_layout_auto,
 };
 use super::embedding::physical_to_logical_points;
 use super::{Draft, Target, json};
@@ -839,6 +840,23 @@ pub struct RotaryFlowVector {
     pub playable_auto_expanded_wide: RotaryPlayableFlowLayout,
 }
 
+/// Dynamic fine/host-reserved drag continuity evidence. Positions are exact
+/// normalized terminal states after each input boundary; the validation fails
+/// if toggling Shift or resuming after reserved modifier noise applies skipped
+/// travel retroactively.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryDragContinuityVector {
+    pub key: &'static str,
+    pub coarse_after_first_move: f64,
+    pub shift_press_position: f64,
+    pub fine_after_continued_move: f64,
+    pub reserved_noise_position: f64,
+    pub unreserved_resume_position: f64,
+    pub coarse_after_final_move: f64,
+    pub cancel_restored: bool,
+    pub restored_position: f64,
+}
+
 /// Canonical rotary modifier classification evidence. Hosts map their native
 /// bits onto the booleans and must preserve this split.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -861,6 +879,7 @@ pub struct RotaryVectorReport {
     pub extended_reference_controls: Vec<RotaryControlVector>,
     pub matrix_depth_cancellation: RotaryMatrixDepthVector,
     pub modifiers: RotaryModifierVector,
+    pub drag_continuity: RotaryDragContinuityVector,
     pub simultaneous: RotarySimultaneousGestureVector,
     pub independent_instances: RotaryIndependentGestureVector,
     pub flow: RotaryFlowVector,
@@ -1223,6 +1242,68 @@ fn validate_rotary_flow() -> Result<RotaryFlowVector, String> {
     Ok(flow)
 }
 
+fn validate_rotary_drag_continuity(target: Target) -> Result<RotaryDragContinuityVector, String> {
+    let key = "osc1.pos";
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transaction =
+        rotary_control_begin(&draft, key).ok_or("missing rotary drag continuity transaction")?;
+    let plain = rotary_input_modifiers(false, false, false, false);
+    let fine = rotary_input_modifiers(true, false, false, false);
+    let reserved = rotary_input_modifiers(false, true, false, false);
+    let mut drag = rotary_control_drag_begin(&transaction, plain);
+    let position = |draft: &Draft| {
+        ScalarControl::bind(draft, key)
+            .map(|control| control.normalized())
+            .ok_or_else(|| format!("missing rotary drag continuity control {key}"))
+    };
+
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 18., 0., plain)?;
+    let coarse_first = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 18., 0., fine)?;
+    let shift_press = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 36., 0., fine)?;
+    let fine_move = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 72., 0., reserved)?;
+    let reserved_noise = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 72., 0., plain)?;
+    let resume = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 90., 0., plain)?;
+    let final_move = position(&draft)?;
+    let cancel = transaction.cancel(&mut draft)?;
+    let restored = position(&draft)?;
+    let expected = [0.1, 0.1, 0.11, 0.11, 0.11, 0.21000000000000002, 0.];
+    let actual = [
+        coarse_first,
+        shift_press,
+        fine_move,
+        reserved_noise,
+        resume,
+        final_move,
+        restored,
+    ];
+    if actual
+        .iter()
+        .zip(expected)
+        .any(|(actual, expected)| (*actual - expected).abs() > VECTOR_EPSILON)
+        || cancel != (ScalarGestureEnd::Cancel { restored: true })
+    {
+        return Err(format!(
+            "rotary drag continuity mismatch: {actual:?}, cancel {cancel:?}"
+        ));
+    }
+    Ok(RotaryDragContinuityVector {
+        key,
+        coarse_after_first_move: coarse_first,
+        shift_press_position: shift_press,
+        fine_after_continued_move: fine_move,
+        reserved_noise_position: reserved_noise,
+        unreserved_resume_position: resume,
+        coarse_after_final_move: final_move,
+        cancel_restored: true,
+        restored_position: restored,
+    })
+}
+
 fn validate_rotary_modifiers() -> Result<RotaryModifierVector, String> {
     let vector = RotaryModifierVector {
         unmodified: rotary_input_modifiers(false, false, false, false),
@@ -1262,6 +1343,7 @@ pub fn validate_rotary_control_vectors(target: Target) -> Result<RotaryVectorRep
         host_backed_keys: ROTARY_HOST_BACKED_KEYS.to_vec(),
         matrix_depth_cancellation: validate_matrix_depth_rotary_cancellation(target)?,
         modifiers: validate_rotary_modifiers()?,
+        drag_continuity: validate_rotary_drag_continuity(target)?,
         simultaneous: validate_simultaneous_rotary_gestures(target)?,
         independent_instances: validate_independent_rotary_instances(target)?,
         flow: validate_rotary_flow()?,
