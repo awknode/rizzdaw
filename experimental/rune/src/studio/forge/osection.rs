@@ -202,10 +202,12 @@ pub(super) fn view(
             .child(cohesive::choice_lane(
                 target,
                 static_key(&cv.key),
-                cv.accessibility_label.clone(),
-                cv.accessibility_value.clone(),
-                cv.accessibility_help.clone(),
-                cv.value.clone(),
+                cohesive::LaneText {
+                    label: cv.accessibility_label.clone(),
+                    value: cv.accessibility_value.clone(),
+                    help: cv.accessibility_help.clone(),
+                    value_text: cv.value.clone(),
+                },
                 lane_cursor(order - 1),
                 t,
                 dock,

@@ -52,7 +52,6 @@ pub struct State {
     pub open: bool,
     editor: Option<editor::Editor>,
     controls: controls::State,
-    matrix: matrix::State,
     dock_cursor: Option<String>,
     cutoff_draft: Option<(TrackId, f32)>,
     macro_draft: Option<(TrackId, usize, f32)>,
@@ -70,7 +69,6 @@ impl Default for State {
             open: true,
             editor: None,
             controls: Default::default(),
-            matrix: Default::default(),
             dock_cursor: None,
             cutoff_draft: None,
             macro_draft: None,
@@ -127,6 +125,14 @@ pub(super) fn open_first_editor_env1(s: &mut Studio) {
 /// Capture/verification entry: cohesive filter 1 response section.
 pub(super) fn open_first_editor_filter1(s: &mut Studio) {
     open_first_editor_group(s, 3);
+}
+
+/// Capture/verification entry: cohesive modulation matrix page.
+pub(super) fn open_first_editor_matrix(s: &mut Studio) {
+    open_first_editor(s);
+    if let Some(e) = s.forge.editor.as_mut() {
+        e.page = editor::Page::Matrix;
+    }
 }
 
 /// Capture/verification entry: open the deep editor on the Osc 1 group.

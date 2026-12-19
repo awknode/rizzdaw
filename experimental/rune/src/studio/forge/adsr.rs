@@ -206,10 +206,12 @@ fn retrigger_lane(
     super::cohesive::choice_lane(
         draft.target(),
         key,
-        view.accessibility_label.clone(),
-        view.accessibility_value.clone(),
-        view.accessibility_help.clone(),
-        view.value.clone(),
+        super::cohesive::LaneText {
+            label: view.accessibility_label.clone(),
+            value: view.accessibility_value.clone(),
+            help: view.accessibility_help.clone(),
+            value_text: view.value.clone(),
+        },
         cursor,
         t,
         dock,

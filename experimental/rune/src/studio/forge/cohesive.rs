@@ -27,13 +27,17 @@ pub(super) fn step_control(s: &mut Studio, target: Target, key: &'static str, de
 /// names verbatim, because hosts must not invent aliases or parameter IDs.
 /// Participates in the roving-anchor keyboard model exactly like the rotary
 /// lanes: Page Up/Down selects a control, arrows step, clicks anchor it.
+pub(super) struct LaneText {
+    pub label: String,
+    pub value: String,
+    pub help: String,
+    pub value_text: String,
+}
+
 pub(super) fn choice_lane(
     target: Target,
     key: &'static str,
-    label: String,
-    value: String,
-    help: String,
-    value_text: String,
+    text_out: LaneText,
     cursor: Option<Cursor>,
     t: Tokens,
     dock: &Dock,
@@ -44,14 +48,15 @@ pub(super) fn choice_lane(
         .gap(4.)
         .key(elem_key.clone())
         .role("slider")
-        .label(label)
-        .a11y_value(value)
+        .label(text_out.label)
+        .a11y_value(text_out.value)
         .help(format!(
-            "{help} Page Up/Down selects a control. Arrows step the choice."
+            "{} Page Up/Down selects a control. Arrows step the choice.",
+            text_out.help
         ))
         .child(text("‹").font(LABEL).color(t.accent))
         .child(
-            text(value_text)
+            text(text_out.value_text)
                 .font(NUMBER)
                 .color(t.text)
                 .max_lines(1)
@@ -66,17 +71,14 @@ pub(super) fn choice_lane(
 pub(super) fn toggle_lane(
     target: Target,
     key: &'static str,
-    label: String,
-    value: String,
-    help: String,
-    value_text: String,
+    text_out: LaneText,
     cursor: Option<Cursor>,
     t: Tokens,
     dock: &Dock,
 ) -> El {
     // Boolean descriptors step off→on→off through the same canonical gesture
     // as choices; only the chrome differs, and even that stays consistent.
-    choice_lane(target, key, label, value, help, value_text, cursor, t, dock)
+    choice_lane(target, key, text_out, cursor, t, dock)
 }
 
 fn finish_lane(

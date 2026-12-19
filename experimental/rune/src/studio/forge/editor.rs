@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page {
+pub(super) enum Page {
     Sound,
     Matrix,
     Perform,
@@ -44,7 +44,7 @@ pub(super) struct Editor {
     pub(super) draft: Draft,
     original: Weak<Document>,
     path: PathBuf,
-    page: Page,
+    pub(super) page: Page,
     mappings: Vec<Mapping>,
     pub(super) submitted: bool,
     from_browser: bool,
@@ -122,7 +122,6 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         }
     };
     s.forge.controls = Default::default();
-    s.forge.matrix = Default::default();
     s.forge.dock_cursor = None;
     s.forge.editor = Some(Editor {
         mappings: presets::find(draft.name())
@@ -182,7 +181,6 @@ pub(crate) fn select_for_editor(s: &mut Studio, track: TrackId, name: &str) -> b
             e.from_browser = true;
             e.page = Page::Sound;
             s.forge.controls = Default::default();
-            s.forge.matrix = Default::default();
             s.forge.dock_cursor = None;
             super::reveal(s);
         }
@@ -423,12 +421,13 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     // contract will not shrink below. Grow the panel so the outer viewport
     // scrolls the full section instead of clipping it.
     let group = s.forge.controls.group;
-    let cohesive_section = e.page == Page::Sound
+    let sound_cohesive = e.page == Page::Sound
         && (super::adsr::envelope_number(group).is_some()
             || super::fresponse::filter_number(group).is_some()
             || super::osection::oscillator_number(group).is_some()
             || super::lfosection::lfo_number(group).is_some());
-    if cohesive_section {
+    let cohesive_section = sound_cohesive || e.page == Page::Matrix;
+    if sound_cohesive {
         let needed = if super::adsr::envelope_number(group).is_some() {
             super::adsr::required_height(width - 16.)
         } else if super::fresponse::filter_number(group).is_some() {
@@ -442,6 +441,11 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         // omitting it clips the lowest lanes inside the panel no matter
         // how far the outer viewport scrolls.
         height = height.max(78. + 34. + needed);
+    } else if e.page == Page::Matrix {
+        // The cohesive matrix grows with occupied rows; the viewport scrolls
+        // the full canonical height rather than clipping routes.
+        let needed = matrix::required_height(&e.draft, width - 16.);
+        height = height.max(78. + needed);
     }
     let (bw, bh) = (width - 16., height - 78.);
     let content = if enlarge {
@@ -770,11 +774,45 @@ mod tests {
         active.to_owned()
     }
 
+    // Reveals follow their targets while growth and layout springs run, so a
+    // freshly navigated control legitimately arrives over several frames —
+    // the same asynchronous settle the resize cascade needs. Wait for the
+    // geometry to stabilise before asserting visibility; bounded so a
+    // genuinely stuck cascade still fails instead of spinning forever.
+    fn settle(rt: &mut Runtime<Studio>) {
+        let snapshot = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .iter()
+                .filter_map(|e| e.key.clone().map(|k| (k, e.rect)))
+                .collect::<Vec<_>>()
+        };
+        let mut last = snapshot(rt);
+        let mut calm = 0;
+        for _ in 0..90 {
+            rt.frame(0.016);
+            let now = snapshot(rt);
+            let stable = now.len() == last.len()
+                && now.iter().zip(&last).all(|((ak, ar), (bk, br))| {
+                    ak == bk && (0..4).all(|i| (ar[i] - br[i]).abs() < 0.05)
+                });
+            if stable {
+                calm += 1;
+                if calm >= 3 {
+                    return;
+                }
+            } else {
+                calm = 0;
+            }
+            last = now;
+        }
+    }
+
     fn reach(rt: &mut Runtime<Studio>, wanted: &str) {
         // Bounded, including the largest Sound and Perform pages. Never spin
         // on a missing or disabled control.
         let mut visited = Vec::new();
         for _ in 0..24 {
+            settle(rt);
             let active = active_control(rt);
             if active == wanted {
                 return;
@@ -906,7 +944,9 @@ mod tests {
                 rt.click("forge-matrix-1-route");
                 rt.frame(0.016);
             }
-            rt.click("forge-matrix-1-route");
+            // Slot 1 is free at this point, so the canonical first-free add
+            // recreates it.
+            rt.click("forge-matrix-add");
             rt.frame(0.016);
             let elements = rt.elements();
             for field in ["source", "via", "dest", "depth"] {
@@ -1080,31 +1120,42 @@ mod tests {
         key(&mut rt, Key::Enter);
         budget.record("Matrix", &rt);
         key(&mut rt, Key::PageUp);
-        reach(&mut rt, "forge-matrix-16-route");
-        let draft = |rt: &Runtime<Studio>| {
+        // The cohesive matrix adds routes at the first free slot through one
+        // stable add key; removal keys stay per-slot.
+        let free = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .first_free_route_slot()
+            .unwrap();
+        let add_key = "forge-matrix-add".to_owned();
+        let route_key = format!("forge-matrix-{free}-route");
+        let depth_key = format!("forge-matrix-{free}-depth");
+        let depth_plain = format!("matrix.{free}.depth");
+        reach(&mut rt, &add_key);
+        let draft = move |rt: &Runtime<Studio>| {
             rt.state
                 .forge
                 .editor
                 .as_ref()
                 .unwrap()
                 .draft
-                .plain("matrix.16.depth")
+                .plain(&depth_plain)
         };
-        if rt.find("forge-matrix-16-depth").is_some() {
-            key(&mut rt, Key::Enter);
-        }
         key(&mut rt, Key::Enter);
-        reach(&mut rt, "forge-matrix-16-depth");
-        budget.record("Matrix with slot 16", &rt);
+        reach(&mut rt, &depth_key);
+        budget.record("Matrix with added route", &rt);
         assert_eq!(draft(&rt), Some(0.));
         key(&mut rt, Key::Down);
         assert!((draft(&rt).unwrap() + 0.01).abs() < 1e-6);
         key(&mut rt, Key::Delete);
         assert_eq!(draft(&rt), Some(0.));
-        reach(&mut rt, "forge-matrix-16-route");
+        reach(&mut rt, &route_key);
         key(&mut rt, Key::Enter);
-        assert!(rt.find("forge-matrix-16-depth").is_none());
-        assert_eq!(active_control(&rt), "forge-matrix-16-route");
+        assert!(rt.find(&depth_key).is_none());
         reach(&mut rt, "forge-tab-Perform");
         key(&mut rt, Key::Enter);
         reach(&mut rt, "forge-rate-1/8T");
@@ -1320,8 +1371,19 @@ mod tests {
         );
         rt.click("forge-edit");
         rt.click("forge-tab-Matrix");
-        rt.click("forge-matrix-next");
-        rt.click("forge-matrix-2-route");
+        // The cohesive matrix adds routes at the first free slot rather than
+        // paging to a chosen one; derive the key from live draft state.
+        let free = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .first_free_route_slot()
+            .unwrap();
+        let _ = free;
+        rt.click("forge-matrix-add");
         assert!(rt.state.forge.editor.as_ref().unwrap().draft.dirty());
         let matrix = rt.state.forge.editor.as_ref().unwrap().draft.request();
         crate::browser_forge::apply(&mut rt.state, presets::ALL[1].name, 0);
@@ -2182,6 +2244,131 @@ mod tests {
     /// WI oscillator phase: the cohesive oscillator source section — table
     /// and warp choices, waveform sweep direct manipulation, canonical focus
     /// order across eleven lanes, cancel and reopen.
+
+    #[test]
+    fn matrix_section_routes_depths_cancel_reopen() -> anyhow::Result<()> {
+        use rizz_vm::forge::modulation::SOURCES;
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        let revision = s.song.ctl.document_revision();
+        s.switch(crate::Page::Devices);
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.click("forge-tab-Matrix");
+        rt.frame(0.016);
+
+        // Canonical cohesive structure: title, status and one row per
+        // occupied slot, then the first-free add control.
+        for key in [
+            "forge-matrix-title",
+            "forge-matrix-status",
+            "forge-matrix-add",
+        ] {
+            assert!(rt.find(key).is_some(), "missing cohesive element {key}");
+        }
+        let draft_routes = |rt: &Runtime<Studio>| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .draft
+                .routes()
+                .to_vec()
+        };
+        let initial = draft_routes(&rt).len();
+
+        // The add control populates the first free slot with the canonical
+        // neutral route: first source, first destination, zero depth and
+        // the optional via field omitted rather than nulled.
+        rt.click("forge-matrix-add");
+        rt.frame(0.016);
+        let routes = draft_routes(&rt);
+        assert_eq!(routes.len(), initial + 1);
+        let added = routes
+            .iter()
+            .max_by_key(|r| r["slot"].as_u64())
+            .unwrap()
+            .clone();
+        let slot = added["slot"].as_u64().unwrap();
+        assert_eq!(added["source"].as_str().unwrap(), SOURCES[0]);
+        assert_eq!(added["depth"].as_f64().unwrap(), 0.);
+        assert!(
+            added.get("via").is_none(),
+            "neutral route must omit via: {added}"
+        );
+        let row_key = format!("forge-matrix-row-{slot}");
+        assert!(rt.find(&row_key).is_some(), "missing row {row_key}");
+
+        // Depth edits are signed overrides on top of the route's stored
+        // depth: Down decreases, Delete resets to the stored zero.
+        let depth_key = format!("forge-matrix-{slot}-depth");
+        let depth_plain = format!("matrix.{slot}.depth");
+        let depth = |rt: &Runtime<Studio>| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .draft
+                .plain(&depth_plain)
+        };
+        rt.click(&depth_key);
+        rt.frame(0.016);
+        let mut ev = rune::KeyEvent::from(Key::Down);
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.016);
+        assert!(depth(&rt).unwrap() < 0., "depth override must go negative");
+        ev = rune::KeyEvent::from(Key::Delete);
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.016);
+        assert_eq!(depth(&rt), Some(0.), "Delete must reset the override");
+
+        // Removal clears the slot's depth override alongside the row.
+        ev = rune::KeyEvent::from(Key::Down);
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.016);
+        assert!(depth(&rt).unwrap() < 0.);
+        rt.click(&format!("forge-matrix-{slot}-route"));
+        rt.frame(0.016);
+        assert_eq!(draft_routes(&rt).len(), initial);
+        assert_eq!(depth(&rt), None, "removal must clear the depth override");
+
+        // Cancel is transactional: every matrix topology and depth edit
+        // discards, and the reopened draft matches the printed patch.
+        rt.click("forge-matrix-add");
+        rt.frame(0.016);
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.click("forge-tab-Matrix");
+        rt.frame(0.016);
+        let reopened = rt.state.forge.editor.as_ref().unwrap().draft.routes().len();
+        assert_eq!(reopened, initial, "cancel must discard matrix edits");
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "no print may reach the document"
+        );
+        let _ = track;
+        Ok(())
+    }
 
     #[test]
     fn osc1_section_waveform_edits_cancel_reopen() -> anyhow::Result<()> {

@@ -35,7 +35,6 @@ pub(super) enum Gesture {
 
 type Action = Box<dyn Fn(&mut Studio, Gesture, &mut Tx)>;
 type Select = Box<dyn Fn(&mut Studio)>;
-type Pager = Box<dyn Fn(&mut Studio, isize, &mut Tx)>;
 
 struct Item {
     key: String,
@@ -46,7 +45,6 @@ struct Item {
 struct Ring {
     items: Vec<Item>,
     anchors: Vec<(String, Select)>,
-    pager: Option<Pager>,
 }
 
 impl Ring {
@@ -62,7 +60,10 @@ impl Ring {
         focus(s, tx, key);
         // Cohesive sections are taller than a docked viewport: the ring must
         // never adjust a control the musician cannot see, so selection
-        // scrolls the target into view first.
+        // scrolls the target into view first. Minimal-edge rather than
+        // centred reveal: centring clamps against the content edges of a
+        // tall page, leaving targets near the top partially hidden behind
+        // the editor chrome.
         tx.scroll_into_view(key.clone());
     }
 
@@ -73,6 +74,7 @@ impl Ring {
             .as_deref()
             .and_then(|k| self.index(k))
             .unwrap_or(fallback);
+        let item_key = self.items[i].key.clone();
         let item = &self.items[i];
         let n = self.items.len();
         match key {
@@ -90,13 +92,22 @@ impl Ring {
             Key::Delete => (item.act)(s, Gesture::Reset, tx),
             Key::PageUp | Key::PageDown => {
                 let delta = if *key == Key::PageUp { -1 } else { 1 };
-                if let Some(page) = &self.pager {
-                    page(s, delta, tx);
-                } else {
-                    (item.act)(s, Gesture::Page(delta), tx);
-                }
+                (item.act)(s, Gesture::Page(delta), tx);
             }
             _ => return false,
+        }
+        // Activation can move or reflow the cursor without any navigation:
+        // a matrix route row appearing pushes the add button down, a page
+        // gesture roves the cursor across a cohesive section — stranding the
+        // ring on a control the musician can no longer see. Reveal requests
+        // follow their target through the reflow springs, so re-issue for
+        // the post-action cursor after acting keys; a visible target makes
+        // it a no-op. Navigation keys are excluded: they reveal their new
+        // target themselves, and re-issuing for another control would pull
+        // the scroll back.
+        if !matches!(key, Key::Left | Key::Right | Key::Home | Key::End) {
+            let cursor = s.forge.dock_cursor.clone().unwrap_or(item_key);
+            tx.scroll_into_view(cursor);
         }
         tx.instant();
         true
@@ -127,12 +138,6 @@ impl Dock {
 
     pub(super) fn enabled(&self) -> bool {
         self.ring.is_some()
-    }
-
-    pub(super) fn pager(&self, action: impl Fn(&mut Studio, isize, &mut Tx) + 'static) {
-        if let Some(ring) = &self.ring {
-            ring.borrow_mut().pager = Some(Box::new(action));
-        }
     }
 
     pub(super) fn on_select(&self, key: impl Into<String>, action: impl Fn(&mut Studio) + 'static) {

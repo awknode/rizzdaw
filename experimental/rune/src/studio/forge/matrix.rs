@@ -1,22 +1,20 @@
-//! One slot per page. Only navigation lives here; the bound Draft owns every edit.
+//! Cohesive modulation-matrix section: every occupied route in canonical
+//! slot order, consuming `rizz_vm::forge::matrix` for geometry, copy and
+//! focus order. Mutations go through the shared draft (`cycle_route`,
+//! `set_route_present`, `set_plain`); chrome and input routing stay
+//! host-owned here.
 use super::super::{Studio, fx};
 use super::dock::{self, Dock, Gesture};
 use rizz_dsp::forge::params::V1;
+use rizz_vm::forge::matrix::{
+    MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_CONTROL_SPACING, MATRIX_SECTION_SPACING,
+    MatrixSectionView, matrix_row_height, matrix_section_required_height, matrix_section_view,
+};
 use rizz_vm::forge::modulation::RouteField;
 use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
 use rune::{El, Phase, col, el, row, text};
 use serde_json::Value;
-
-#[derive(Default)]
-pub(super) struct State {
-    page: usize,
-}
-
-const SLOTS: usize = 16;
-const GAP: f32 = 6.;
-const PREV: &str = "forge-matrix-prev";
-const NEXT: &str = "forge-matrix-next";
 
 fn route(draft: &Draft, slot: u64) -> Option<&Value> {
     draft.routes().iter().find(|r| r["slot"] == slot)
@@ -38,15 +36,24 @@ fn cycle(draft: &mut Draft, slot: u64, field: &str, backwards: bool) -> Result<(
     draft.cycle_route(slot, field, backwards)
 }
 
+/// Height the editor must allocate for the cohesive matrix at this width,
+/// including every occupied row and the add button.
+pub(super) fn required_height(draft: &Draft, width: f32) -> f32 {
+    let compact = width < MATRIX_SECTION_COMPACT_WIDTH;
+    let rows = draft.routes().len();
+    let can_add = draft.first_free_route_slot().is_some();
+    matrix_section_required_height(compact, rows, can_add)
+}
+
 #[derive(Clone, Copy)]
-struct Page {
+struct Row {
     target: Target,
     slot: u64,
     t: Tokens,
     enabled: bool,
 }
 
-impl Page {
+impl Row {
     fn choice(
         self,
         route: &Value,
@@ -109,6 +116,9 @@ impl Page {
         })
     }
 
+    /// Signed-depth slider. Reads and writes the canonical override scalar:
+    /// the route's stored depth applies until the musician edits, then the
+    /// override replaces it — `Draft::set_plain` owns that representation.
     fn depth(self, draft: &Draft, width: f32, dock: &Dock) -> El {
         let slot = self.slot;
         let key = format!("matrix.{slot}.depth");
@@ -137,6 +147,7 @@ impl Page {
         let extent = value as f32 * (center - 6.);
         let readout = format!("{:+.1}%", value * 100.);
         let control = format!("forge-matrix-{slot}-depth");
+        let overridden = draft.patch()["set"].get(&key).is_some();
         let face = el()
             .key(control.clone())
             .role("slider")
@@ -144,9 +155,14 @@ impl Page {
             .range_value(value, min, max)
             .a11y_value(readout.clone())
             .help(format!(
-                "{} Drag horizontally, {} step 1%, Delete or double press resets.",
+                "{} Drag horizontally, {} step 1%, Delete or double press resets. {}",
                 desc.help,
-                if dock.enabled() { "Up/Down" } else { "arrows" }
+                if dock.enabled() { "Up/Down" } else { "arrows" },
+                if overridden {
+                    "This override replaces the route's stored depth."
+                } else {
+                    "The route's stored depth is used until edited."
+                }
             ))
             .size(width, 30.)
             .center()
@@ -226,6 +242,11 @@ impl Page {
     }
 }
 
+/// Render the cohesive matrix section: canonical title and status, every
+/// occupied route row in matrix-slot order, then the add button for the
+/// first free slot. Rows keep the canonical five-stop focus order — source,
+/// via, destination, depth, remove — which the row-major element order
+/// hands to both Tab traversal and the docked ring.
 pub(super) fn view(
     s: &Studio,
     draft: &Draft,
@@ -235,119 +256,138 @@ pub(super) fn view(
     enabled: bool,
     dock: &Dock,
 ) -> El {
-    let page = s.forge.matrix.page;
-    let slot = page as u64 + 1;
+    let _ = h;
+    let compact = w < MATRIX_SECTION_COMPACT_WIDTH;
     let target = draft.target();
-    let current = route(draft, slot);
-    let add = current.is_none();
-    let docked = dock.enabled();
-    if enabled && docked {
-        dock.pager(|s, delta, tx| {
-            let (offset, key) = if delta < 0 {
-                (SLOTS - 1, PREV)
-            } else {
-                (1, NEXT)
-            };
-            s.forge.matrix.page = (s.forge.matrix.page + offset) % SLOTS;
-            dock::focus(s, tx, key);
-            tx.instant();
-        });
-    }
-    let nav = |key: &'static str, label: &'static str, offset: usize| {
-        let face = fx::button(t, key, label, 64., false, enabled, |_| {})
-            .label(format!("{label} matrix slot, currently {slot} of {SLOTS}"))
-            .help("Page Up and Page Down move between matrix slots.");
-        if !enabled {
-            return face;
+    let height = matrix_section_required_height(
+        compact,
+        draft.routes().len(),
+        draft.first_free_route_slot().is_some(),
+    );
+    let view: MatrixSectionView = match matrix_section_view(draft, w, height) {
+        Ok(view) => view,
+        Err(e) => {
+            return col()
+                .size(w, height)
+                .key("forge-matrix-section")
+                .child(text(e).font(CAPTION).color(t.secondary));
         }
-        dock.button(face, key, move |s, _| {
-            s.forge.matrix.page = (page + offset) % SLOTS;
-        })
     };
-    let header = row()
-        .gap(GAP)
-        .items_center()
-        .child(nav(PREV, "Prev", SLOTS - 1))
-        .child(
-            el().size(w - 240. - 3. * GAP, 30.).center().child(
-                text(format!(
-                    "Slot {slot:02}/{SLOTS}  ·  {} used",
-                    draft.routes().len()
-                ))
-                .font(LABEL)
-                .color(t.text),
-            ),
-        )
-        .child(nav(NEXT, "Next", 1));
-    let route_key = format!("forge-matrix-{slot}-route");
-    let face = fx::button(
-        t,
-        route_key.clone(),
-        if add { "Add route" } else { "Remove" },
-        112.,
-        add && enabled,
-        enabled,
-        |_| {},
-    )
-    .label(format!(
-        "{} route in matrix slot {slot}",
-        if add { "Add" } else { "Remove" }
-    ))
-    .help(if add {
-        "Start at zero depth."
-    } else {
-        "Remove this route and its depth override."
-    });
-    let header = header.child(if enabled {
-        dock.button(face, route_key, move |s, _| {
-            super::edit(s, target, |d| populate(d, slot, add));
-        })
-    } else {
-        face
-    });
-    let body = col()
-        .size(w, h)
-        .gap(GAP)
-        .justify_center()
-        .child(header)
-        .on_key_preview(move |s: &mut Studio, ev, tx| {
-            if docked || !enabled || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
-                return false;
-            }
-            let offset = match ev.key {
-                rune::Key::PageUp => SLOTS - 1,
-                rune::Key::PageDown => 1,
-                _ => return false,
-            };
-            s.forge.matrix.page = (page + offset) % SLOTS;
-            tx.focus(if offset == 1 { NEXT } else { PREV }, true);
-            tx.instant();
-            true
-        });
-    let Some(current) = current else {
-        return body.child(
-            text("Empty slot · Add a route, then set its signed depth.")
+    let mut body = col()
+        .size(w, height)
+        .key("forge-matrix-section")
+        .role("group")
+        .label("Modulation matrix")
+        .gap(MATRIX_SECTION_SPACING);
+    body = body.child(
+        text(view.title.clone())
+            .font(CAPTION)
+            .color(t.accent)
+            .key("forge-matrix-title"),
+    );
+    body = body.child(
+        text(view.status_text.clone())
+            .font(CAPTION)
+            .color(t.secondary)
+            .key("forge-matrix-status")
+            .label(view.accessibility_status.clone()),
+    );
+    let row_height = matrix_row_height(compact);
+    for row_view in &view.rows {
+        let slot = row_view.slot;
+        let r = Row {
+            target,
+            slot,
+            t,
+            enabled,
+        };
+        let Some(route_value) = route(draft, slot).cloned() else {
+            continue;
+        };
+        let slot_label = text(format!("{slot:02}"))
+            .font(LABEL)
+            .color(t.secondary)
+            .key(format!("forge-matrix-{slot}-label"));
+        let remove_key = format!("forge-matrix-{slot}-route");
+        let remove_face = fx::button(t, remove_key.clone(), "Remove", 64., false, enabled, |_| {})
+            .label(format!("Remove route in matrix slot {slot}"))
+            .help("Remove this route and its depth override.");
+        let remove = if enabled {
+            dock.button(remove_face, remove_key, move |s, _| {
+                super::edit(s, target, |d| populate(d, slot, false));
+                // The removed control unmounts with the row: hand the ring
+                // cursor to the add button so keyboard focus never strands
+                // on a dead key. The reveal that follows the action then
+                // keeps the hand-off target visible through the collapse.
+                s.forge.dock_cursor = Some("forge-matrix-add".to_owned());
+            })
+        } else {
+            remove_face
+        };
+        let row_el = if compact {
+            let choice_width = (w - 28. - MATRIX_SECTION_CONTROL_SPACING * 2.).max(0.) / 2.;
+            col()
+                .gap(MATRIX_SECTION_CONTROL_SPACING)
+                .child(
+                    row()
+                        .gap(MATRIX_SECTION_CONTROL_SPACING)
+                        .items_center()
+                        .child(slot_label)
+                        .child(r.choice(&route_value, "source", "Source", choice_width, dock))
+                        .child(remove),
+                )
+                .child(
+                    row()
+                        .gap(MATRIX_SECTION_CONTROL_SPACING)
+                        .child(r.choice(&route_value, "via", "Via", choice_width, dock))
+                        .child(r.choice(&route_value, "dest", "To", choice_width, dock)),
+                )
+                .child(r.depth(draft, w, dock))
+        } else {
+            let spacing = MATRIX_SECTION_CONTROL_SPACING;
+            let fixed = 28. + 64. + 220. + spacing * 4.;
+            let fluid = (w - fixed).max(120.);
+            row()
+                .gap(spacing)
+                .items_center()
+                .child(slot_label)
+                .child(r.choice(&route_value, "source", "Source", fluid * 0.32, dock))
+                .child(r.choice(&route_value, "via", "Via", fluid * 0.28, dock))
+                .child(r.choice(&route_value, "dest", "To", fluid * 0.40, dock))
+                .child(r.depth(draft, 220., dock))
+                .child(remove)
+        };
+        body = body.child(row_el.key(format!("forge-matrix-row-{slot}")).h(row_height));
+    }
+    if let Some(add) = &view.add_route {
+        let slot = add.slot;
+        // The add button keeps one stable key distinct from the per-slot
+        // remove keys: sharing a slot key would collide with the exiting
+        // remove button during the add/remove transition, confusing both
+        // keyboard focus and scroll reveals.
+        let add_key = "forge-matrix-add";
+        let add_face = fx::button(t, add_key, "Add route", 96., false, enabled, |_| {})
+            .label(format!("Add route in matrix slot {slot}"))
+            .help("Start a modulation route at zero depth in this matrix slot.");
+        let add_button = if enabled {
+            dock.button(add_face, add_key, move |s, _| {
+                super::edit(s, target, |d| populate(d, slot, true));
+            })
+        } else {
+            add_face
+        };
+        body = body.child(add_button);
+    }
+    if view.row_count == 0 {
+        body = body.child(
+            text("No routes yet · Add a route, then set its signed depth.")
                 .key("forge-matrix-empty")
                 .font(CAPTION)
                 .color(t.secondary),
         );
-    };
-    let p = Page {
-        target,
-        slot,
-        t,
-        enabled,
-    };
-    let width = w - 2. * GAP;
-    body.child(
-        row()
-            .key("forge-matrix-choices")
-            .gap(GAP)
-            .child(p.choice(current, "source", "Source", width * 0.32, dock))
-            .child(p.choice(current, "via", "Via", width * 0.28, dock))
-            .child(p.choice(current, "dest", "To", width * 0.40, dock)),
-    )
-    .child(p.depth(draft, w, dock))
+    }
+    let _ = s;
+    body
 }
 
 #[cfg(test)]

@@ -79,8 +79,8 @@ fn extract_score(doc: &Document, track: TrackId, device: DeviceId) -> Result<Sco
     };
     let map =
         ConstantTempoMap::new(doc.tempo(), RATE).map_err(|_| terminal("project clock invalid"))?;
-    let prepared = forge_score::read(doc, track, device, &map, &mut Default::default())
-        .map_err(|e| terminal(e))?;
+    let prepared =
+        forge_score::read(doc, track, device, &map, &mut Default::default()).map_err(&terminal)?;
     // Arrangement lanes and macro state are part of how the print sounds, so
     // they are part of what audition must answer for. Local M2 modulation is
     // documented as out of scope for speculative renders.
@@ -114,7 +114,7 @@ fn render(
     let mut node =
         ForgeNode::prepare(map, patch, notes).map_err(|e| format!("Forge audition: {e:?}"))?;
     let last_off = notes.iter().map(|n| n.off).max().unwrap_or(0) as usize;
-    let frames = (last_off + TAIL_FRAMES).min(MAX_FRAMES).max(CHUNK);
+    let frames = (last_off + TAIL_FRAMES).clamp(CHUNK, MAX_FRAMES);
     let (mut left, mut right) = (vec![0.; frames], vec![0.; frames]);
     let mut at = 0;
     while at < frames {

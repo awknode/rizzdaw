@@ -1221,6 +1221,12 @@ fn main() -> anyhow::Result<()> {
                     s.switch(Page::Devices);
                 }
             }),
+            ("forge-matrix", |s| {
+                forge::open_first_editor_matrix(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
             ("forge-adsr1", |s| {
                 forge::open_first_editor_env1(s);
                 // The cohesive ENV1 section on the Devices page, where the

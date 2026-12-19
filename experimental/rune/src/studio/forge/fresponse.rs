@@ -233,10 +233,12 @@ pub(super) fn view(
             .child(cohesive::choice_lane(
                 target,
                 static_key(&cv.key),
-                cv.accessibility_label.clone(),
-                cv.accessibility_value.clone(),
-                cv.accessibility_help.clone(),
-                cv.value.clone(),
+                cohesive::LaneText {
+                    label: cv.accessibility_label.clone(),
+                    value: cv.accessibility_value.clone(),
+                    help: cv.accessibility_help.clone(),
+                    value_text: cv.value.clone(),
+                },
                 lane_cursor(cv.focus_order - 1),
                 t,
                 dock,
@@ -256,10 +258,12 @@ pub(super) fn view(
             .child(cohesive::toggle_lane(
                 target,
                 static_key(&tv.key),
-                tv.accessibility_label.clone(),
-                tv.accessibility_value.clone(),
-                tv.accessibility_help.clone(),
-                tv.value_text.clone(),
+                cohesive::LaneText {
+                    label: tv.accessibility_label.clone(),
+                    value: tv.accessibility_value.clone(),
+                    help: tv.accessibility_help.clone(),
+                    value_text: tv.value_text.clone(),
+                },
                 lane_cursor(tv.focus_order - 1),
                 t,
                 dock,
