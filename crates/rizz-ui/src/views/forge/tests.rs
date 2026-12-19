@@ -2002,6 +2002,59 @@ fn unfiltered_picker_enter_activation_closes_and_disarms_row_preview() {
 }
 
 #[test]
+fn arrows_after_tab_leaves_preset_rows_do_not_preview_or_replace_sound() {
+    let draft = fixture();
+    let opening = draft.patch().clone();
+    let presets = bank(&draft);
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Find preset").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("study".into()));
+    h.run_steps(2);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(4);
+    assert_eq!(h.state().1.name(), "Study 002");
+    assert_ne!(h.state().1.patch(), &opening);
+    let focused_preview = h.state().1.patch().clone();
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Study 002")
+            .is_focused(),
+        "keyboard cursor row should initially own focus"
+    );
+    for _ in 0..5 {
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        h.run_steps(2);
+    }
+    assert!(
+        !h.get_by_role_and_label(egui::accesskit::Role::Button, "Study 002")
+            .is_focused(),
+        "test setup must move focus outside the preset rows"
+    );
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &focused_preview);
+    assert_eq!(h.state().1.name(), "Study 002");
+}
+
+#[test]
 fn compact_open_preset_list_accepts_arrow_navigation_without_search_focus() {
     let draft = fixture();
     let presets = bank(&draft);

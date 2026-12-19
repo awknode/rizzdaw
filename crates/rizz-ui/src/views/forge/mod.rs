@@ -89,6 +89,8 @@ pub struct Editor {
     error: Option<String>,
     browser: PresetBrowser,
     browser_scrolled_cursor: Option<usize>,
+    preset_keyboard_scope: bool,
+    preset_picker_was_open: bool,
     save_name: String,
     save_preset_request: Option<crate::vm::forge::Preset>,
     custom_preset_capture: bool,
@@ -443,10 +445,11 @@ impl Editor {
                         .hint_text("Find preset"),
                 );
                 let search_id = search.id;
-                let search_escape_focused = search.has_focus() || search.lost_focus();
+                let search_is_focused = search.has_focus();
+                let search_escape_focused = search_is_focused || search.lost_focus();
                 let enter_pressed = preset_enter_pressed(ui);
                 let search_focused =
-                    search.has_focus() || (enter_pressed && search.lost_focus());
+                    search_is_focused || (enter_pressed && search.lost_focus());
                 if search.changed() {
                     self.browser.set_query(query_text);
                 }
@@ -490,12 +493,10 @@ impl Editor {
                         "No matches"
                     });
                 } else {
-                    let browse = if search_focused || picker_open {
-                        preset_browse_key(ui)
-                    } else {
-                        0
-                    };
-                    if (search_focused || picker_open) && browse != 0 {
+                    let keyboard_scope =
+                        search_focused || (picker_open && self.preset_keyboard_scope);
+                    let browse = if keyboard_scope { preset_browse_key(ui) } else { 0 };
+                    if keyboard_scope && browse != 0 {
                         self.error = self
                             .browser
                             .preview_move(draft, inputs.presets, browse)
@@ -506,6 +507,7 @@ impl Editor {
                             .preview_key(draft, inputs.presets, PresetBrowseKey::Submit)
                             .err();
                     }
+                    let mut preset_row_focused = false;
                     let title = draft.name();
                     let picker = egui::ComboBox::from_id_salt(("preset picker", picker_query))
                         .width(picker_width)
@@ -535,6 +537,7 @@ impl Editor {
                                                 &row.accessibility_label,
                                                 &row.accessibility_help,
                                             );
+                                            preset_row_focused |= choice.has_focus();
                                             if row.cursor {
                                                 if scrolled_cursor != Some(row.match_index) {
                                                     ui.ctx().memory_mut(|memory| {
@@ -571,6 +574,28 @@ impl Editor {
                         })
                         .response;
                     self.browser_scrolled_cursor = if picker_open { scrolled_cursor } else { None };
+                    let picker_focused = picker.has_focus();
+                    let focused_outside_scope = ui
+                        .ctx()
+                        .memory(|memory| memory.focused())
+                        .is_some()
+                        && !search_is_focused
+                        && !picker_focused
+                        && !preset_row_focused;
+                    if picker_open {
+                        if !self.preset_picker_was_open
+                            || search_is_focused
+                            || picker_focused
+                            || preset_row_focused
+                        {
+                            self.preset_keyboard_scope = true;
+                        } else if focused_outside_scope {
+                            self.preset_keyboard_scope = false;
+                        }
+                    } else {
+                        self.preset_keyboard_scope = false;
+                    }
+                    self.preset_picker_was_open = picker_open;
                     describe(
                         picker,
                         "Choose preset",
