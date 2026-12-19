@@ -50,6 +50,65 @@ one-pass result establishes a realtime improvement. These first passes used
 one pair each. The reproduction command now alternates execution order over
 four pairs and rejects missing or duplicated cases.
 
+**Alternating Plugin follow-up** (wall clock, before thread instrumentation):
+AB/BA/AB/BA had base misses 61/52/28/29, candidate 1/13/34/14, over 82,000
+full callbacks each. All eight runs produced the same matrix digest above.
+With the median taken across runs for each cell, then across transfer cells,
+32-note active cost was 4648 → 4668 ns/frame (+0.4%), idle 183 → 122 (−33%).
+One-note active cost was 277 → 286 ns/frame. These are sequential shared-VM
+observations; a late wall-clock block alone does not establish CPU overload.
+
+`forge_polyphony.py` now also requests Linux x86-64 callback traces. Run
+`python3 -B crates/rizz-engine/examples/forge_callback_report.py OUTPUT_DIR plugin`
+or substitute `studio`. Each trace covers 140 transfer cases plus two sample
+rates × two buffer sizes for a five-second factory Bird Wire performance:
+four sustained bass notes with syncopated chords and a final second of decay.
+The initial 20 no-transfer PCM controls are outside these traces. CPU time
+brackets both wall-clock reads, conservatively including their overhead. The
+report uses per-callback deadlines, nearest-rank percentiles, and four paired
+ratios of total thread ns per frame. `wall_only` counts late elapsed blocks
+whose CPU time fit the budget; it indicates off-CPU time without identifying
+the cause. All individual traces must match the initial score digest, both
+phrase fingerprints and the exact frame/block schedule before comparison.
+
+### Decision at `dab574d2`: retain the original consumers
+
+Four pairs on **each** parent, 438,608 full calls. A = unchanged, B = suffix
+retirement. All 16 runs match the score digest, and both phrase partitions
+match across all 16 at each rate. Phrase stereo BLAKE3 at 48/96 kHz:
+`ca056164f76d5f6864ba6c28cdc2be1b965c25c41fb4f391118b905d98eb6f56` /
+`d8764773f243eb9debaa4f911c140a1bbb7073aa0d6729cfaa2c2f7be0a42b6f`.
+
+Times in µs per callback, pooled over the specified rates and buffers. Each
+column of four = median / p95 / p99 / worst. Misses use the individual block
+budget. Counts per row: 81,360 matrix or 28,292 phrase.
+
+| Parent / workload | Thread CPU | Elapsed | Misses elapsed / CPU |
+|---|---|---|---:|
+| Plugin matrix A | 34.7 / 569 / 2258 / 13597 | 34.5 / 574 / 2323 / 44520 | 118 / 11 |
+| Plugin matrix B | 30.6 / 567 / 2238 / 12598 | 30.4 / 572 / 2276 / 13133 | 91 / 10 |
+| Studio matrix A | 32.7 / 564 / 2243 / 13031 | 33.1 / 574 / 2327 / 21558 | 195 / 14 |
+| Studio matrix B | 29.9 / 569 / 2252 / 11852 | 29.7 / 572 / 2271 / 13443 | 68 / 4 |
+| Plugin phrase A | 37.9 / 429 / 646 / 989 | 37.6 / 541 / 653 / 4264 | 6 / 0 |
+| Plugin phrase B | 39.4 / 492 / 668 / 6937 | 39.2 / 559 / 675 / 7137 | 12 / 7 |
+| Studio phrase A | 36.1 / 452 / 656 / 5377 | 35.8 / 600 / 725 / 13671 | 21 / 1 |
+| Studio phrase B | 41.7 / 447 / 720 / 6552 | 41.5 / 596 / 753 / 8765 | 8 / 1 |
+
+471 of 519 elapsed misses fit the CPU budget. None of the 48 CPU misses
+recurred at the same rate/voice/block/offset. Five of the seven Plugin B
+phrase CPU misses clustered in the last pass, all seven at 96 kHz. The traces
+cannot distinguish noisy virtual CPU accounting from actual extra processing
+for these events. At 96 kHz/127 frames Plugin phrase CPU p99 rose from 187
+to 225 µs. Preserve those observations even though the aggregate matrix improved.
+
+Median paired CPU savings after 32 notes drained: **41.63% Plugin, 37.60%
+Studio** (4/4 pairs each). Sustained single-note CPU instead rose 1.17% and
+2.05%. Across the full matrix, median paired savings were 3.56% and 0.37%;
+on the phrase **−0.28% and +0.68%**, faster in only two pairs each. No
+consistent musical CPU benefit. Defer integration; a future experiment should
+avoid the per-frame suffix check while the top slot is occupied. Require a
+repeatable phrase improvement and acceptable tails on a target machine first.
+
 These are offline whole-ForgeNode timings on the shared Linux host. The
 score path does not establish live host scheduling, hardware latency, editor
 state serialization or listening quality. Keep the change isolated for now.
