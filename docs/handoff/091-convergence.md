@@ -46,7 +46,16 @@ layout size separately. Use representative client sizes, not exact window border
   topmost paint and safe title bounds. Declare exact commit/tree, development
   binary digest, commands and delta. Smoke P1; retain cheap geometry coverage
   (0/1/2/4/8 offers, both notice states, both dimensions scaled, existing zooms).
-- [ ] **Windows Verification**: independently run P1/P2 and smoke C/K/E once on
+- [x] **Windows Verification — focused activation**: [QA `251cba2f`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857781152)
+  reports 7/7 live checks and 24/24 Welcome tests on its own MSVC development
+  executable (63,165,440 bytes, SHA-256
+  `8af6d274f500b180b8adb3965b201927c4e990f53dcb933045c982840af1a06e`).
+  Space restored rows 0 and 1 at 181 and 95 BPM with unchanged originals;
+  dismissal preserved four checkpoints and returned focus. No playback leak,
+  normal Studio transport, modified keys inert. Keep the capture-route, single
+  offer, padding and ordering test improvements on the excluded descendants
+  as [supplementary work](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857802852).
+- [ ] **Windows Verification — coverage**: independently run P1/P2 and smoke C/K/E once on
   that build. Verify keyboard, pointer, focus, scrolling and session-only dismissal;
   no background activation. Click Recover: newest unsaved edits restored, correct
   project selected, original unchanged. Preserve guarded Save and explicit Save As.
@@ -69,8 +78,12 @@ layout size separately. Use representative client sizes, not exact window border
   four pin groups in the manifest template, and replayed `python3 -B
   test_welcome_recovery_successor.py` (34 passed) and `python3 -B
   test_composition_manifest.py` (44 passed at `7425728d`, scripts unchanged).
-- [ ] **RE runtime**: reconcile the [v3 evidence](https://github.com/mojomast/rizzdaw/blob/70116a9ec34626a031178ffd6532f4e627923798/docs/handoff/091-welcome-recovery-evidence.template.json)
-  against exact source and executable identities. Keep inherited results attributed
+- [x] **RE external pins**: Linux replayed 36 Welcome fixtures at `bb059728`.
+  The CLI with both expected pins accepted synthetic `251cba2f` evidence,
+  rejected `9f932476` and `fadfa7ee` substitutions and refused a lone pin.
+- [ ] **RE runtime**: reconcile the [v3 evidence](https://github.com/mojomast/rizzdaw/blob/bb0597288fdd7ef7aa453153aa8d2f232967517f/docs/handoff/091-welcome-recovery-evidence.template.json)
+  using `--expected-candidate-revision` and `--expected-candidate-tree` from the
+  reviewed pins below. Check executable identities. Keep inherited results attributed
   separately. Linux consolidates the four reports before assembly.
 
 Use checker `69f2387435b2b0c764256d812196d655132ec087`, tree
