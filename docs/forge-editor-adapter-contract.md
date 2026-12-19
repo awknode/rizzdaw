@@ -259,7 +259,12 @@ capture/touch cancellation releases the active hold and suppresses immediate
 reopening until the stale primary sequence completes. Page navigation away,
 focus loss, capture loss, editor removal and final view drop publish
 deterministic exact-token note-offs before editor-local tokens are dropped;
-release ordering does not depend on the widget remaining visible.
+release ordering does not depend on the widget remaining visible. After focus
+returns, a repeated press may reuse the freed plug-in user-range note identity;
+the focus-loss off and repeated on remain ordered even in one frame, without
+stealing a simultaneous second view's distinct host identity. Colliding
+canonical touch tokens across independent views therefore remain safe, and a
+repeated release in the second view is still an idempotent no-op.
 Narrow audition controls wrap without shrinking hit targets, and short host
 viewports clip input while wheel/keyboard focus reveals the logical content.
 

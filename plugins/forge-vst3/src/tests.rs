@@ -21303,6 +21303,88 @@ fn audition_focus_loss_publishes_deterministic_exact_release() {
 }
 
 #[test]
+fn audition_focus_loss_repeated_note_ids_preserve_simultaneous_second_view() {
+    unsafe {
+        let rig = plugin_rig(512);
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let first_view = recording_editor(&rig.plugin);
+        let second_view = recording_editor(&rig.plugin);
+        let first_ptr = first_view.to_com_ptr::<IPlugView>().unwrap();
+        let first_token = first_view
+            .test_audition_begin_latch()
+            .expect("first view hold must allocate");
+        let second_token = second_view
+            .test_audition_begin_latch()
+            .expect("simultaneous second view hold must allocate");
+        assert_eq!(
+            first_token, second_token,
+            "independent views start with the same canonical touch token"
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        let mut ids = audition_lane_note_ids(&rig.plugin, 60);
+        ids.sort_unstable();
+        assert_eq!(ids, [-1001, -1000]);
+
+        let mut repeats: Vec<(ComWrapper<editor::EditorView>, ComPtr<IPlugView>, u64)> = Vec::new();
+        for round in 0..3 {
+            if round == 0 {
+                assert_eq!(first_ptr.onFocus(0), kResultOk);
+            } else {
+                assert_eq!(repeats[round - 1].1.onFocus(0), kResultOk);
+            }
+            let repeated_view = recording_editor(&rig.plugin);
+            let repeated_ptr = repeated_view.to_com_ptr::<IPlugView>().unwrap();
+            assert_eq!(repeated_ptr.onFocus(1), kResultOk);
+            let repeated_token = repeated_view
+                .test_audition_begin_latch()
+                .expect("focus recovery must allow a repeated hold");
+            assert_eq!(
+                repeated_token, second_token,
+                "each fresh replacement view collides with the second view's canonical token"
+            );
+            assert_eq!(
+                rig.plugin.audition_router.test_pending_len(),
+                2,
+                "round {round} must queue the focus-loss off before the repeated on"
+            );
+            let _ = process(&rig.processor, null_mut(), 64);
+            let mut ids = audition_lane_note_ids(&rig.plugin, 60);
+            ids.sort_unstable();
+            assert_eq!(
+                ids,
+                [-1001, -1000],
+                "round {round} must reuse the freed plug-in note ID without dropping the retrigger or stealing the second view"
+            );
+            repeats.push((repeated_view, repeated_ptr, repeated_token));
+        }
+
+        assert!(second_view.test_audition_release_token(second_token));
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(
+            audition_lane_note_ids(&rig.plugin, 60),
+            [-1000],
+            "releasing the second view's colliding canonical token must retire only its host note identity"
+        );
+        assert!(second_view.test_audition_release_token(second_token));
+        assert_eq!(
+            rig.plugin.audition_router.test_pending_len(),
+            0,
+            "a repeated release of the same token in the second view is an idempotent no-op"
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+
+        let (current_view, _, current_token) = repeats.last().unwrap();
+        assert!(current_view.test_audition_release_token(*current_token));
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+        assert_eq!(rig.plugin.control.lock().unwrap().patch_json, patch_before);
+        assert!(rig.recorder.0.borrow().is_empty());
+        rig.shutdown();
+    }
+}
+
+#[test]
 fn audition_compare_plays_soft_then_hard_as_one_bounded_sequence() {
     let rig = plugin_rig(512);
     let view = recording_editor(&rig.plugin);
