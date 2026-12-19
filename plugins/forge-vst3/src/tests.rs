@@ -19259,6 +19259,155 @@ fn host_event_overflow_panic_is_pedal_safe_and_next_attack_recovers_without_allo
     }
 }
 
+#[test]
+fn overflow_panic_and_generation_boundary_recover_without_peer_interference() {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let stressed = plugin_rig(512);
+        let peer = plugin_rig(512);
+        let seed = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (seed_left, seed_right) = process(&stressed.processor, seed.as_ptr(), 512);
+        assert!(
+            seed_left
+                .iter()
+                .chain(&seed_right)
+                .all(|sample| sample.is_finite())
+        );
+
+        assert!(stressed.plugin.select_factory_preset("Rain Chain"));
+        assert!(
+            stressed.plugin.exchange.has_published(),
+            "the replacement must be prepared before the shared overflow/panic boundary"
+        );
+        let overflow = ComWrapper::new(Events(host_event_limit_input(257)))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        static PANIC_AT_BOUNDARY_END: &[(i32, f64)] = &[(511, 1.)];
+        let explicit_panic = changes(ID_PANIC, PANIC_AT_BOUNDARY_END);
+        let peer_input = ComWrapper::new(Events(vec![note_on(1, 60, 1.), note_off(300, 60)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+
+        let mut stressed_left = [0.; 512];
+        let mut stressed_right = [0.; 512];
+        let mut stressed_channels = [stressed_left.as_mut_ptr(), stressed_right.as_mut_ptr()];
+        let mut stressed_output = bus(&mut stressed_channels);
+        let mut stressed_data = ProcessData {
+            numSamples: 512,
+            numOutputs: 1,
+            outputs: &mut stressed_output,
+            inputEvents: overflow.as_ptr(),
+            inputParameterChanges: explicit_panic.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        let mut peer_left = [0.; 512];
+        let mut peer_right = [0.; 512];
+        let mut peer_channels = [peer_left.as_mut_ptr(), peer_right.as_mut_ptr()];
+        let mut peer_output = bus(&mut peer_channels);
+        let mut peer_data = ProcessData {
+            numSamples: 512,
+            numOutputs: 1,
+            outputs: &mut peer_output,
+            inputEvents: peer_input.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(stressed.processor.process(&mut stressed_data), kResultOk);
+            assert_eq!(peer.processor.process(&mut peer_data), kResultOk);
+        });
+        assert!(
+            stressed_left
+                .iter()
+                .chain(&stressed_right)
+                .all(|sample| sample.is_finite())
+        );
+        assert!(
+            !stressed.plugin.exchange.has_published(),
+            "the prepared replacement must be adopted at the overflow/panic block boundary"
+        );
+        assert_eq!(stressed.plugin.exchange.retired_count(), 1);
+        let rain_program = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let active_generation = &*stressed.plugin.exchange.generation_ptr();
+        let active_program = f64::from_bits(active_generation.params.values[PROGRAM].load(Relaxed));
+        assert_eq!(
+            active_program.to_bits(),
+            normalized_program(rain_program).to_bits(),
+            "the replacement adopted at the boundary must be the prepared generation"
+        );
+        let panic_samples: Vec<u32> = active_generation
+            .render
+            .live_events
+            .iter()
+            .filter_map(|event| matches!(event.gate, LiveGate::Panic).then_some(event.sample))
+            .collect();
+        assert_eq!(
+            panic_samples,
+            [511, 511],
+            "explicit panic automation and bounded overflow panic must coexist at the same boundary frame"
+        );
+        let peer_first_left = peer_left.to_vec();
+        let peer_first_right = peer_right.to_vec();
+
+        let recovery_input = ComWrapper::new(Events(vec![note_on(0, 64, 1.), note_off(80, 64)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        stressed_data.inputEvents = recovery_input.as_ptr();
+        stressed_data.inputParameterChanges = null_mut();
+        peer_data.inputEvents = null_mut();
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(stressed.processor.process(&mut stressed_data), kResultOk);
+            assert_eq!(peer.processor.process(&mut peer_data), kResultOk);
+        });
+        assert!(
+            stressed_left[..80]
+                .iter()
+                .chain(&stressed_right[..80])
+                .any(|sample| sample.abs() > 0.0001),
+            "a new attack after simultaneous overflow, panic and replacement must recover lane allocation"
+        );
+        assert!(
+            stressed_left
+                .iter()
+                .chain(&stressed_right)
+                .all(|sample| sample.is_finite())
+        );
+
+        let mut peer_combined_left = peer_first_left;
+        peer_combined_left.extend_from_slice(&peer_left);
+        let mut peer_combined_right = peer_first_right;
+        peer_combined_right.extend_from_slice(&peer_right);
+        let peer_events = [
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 1.,
+                },
+            },
+            LiveEvent {
+                sample: 300,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+        ];
+        let direct = direct_live_blocks(&[(0, &peer_events), (512, &[])], 512);
+        assert_eq!(
+            stereo_bits(&(peer_combined_left, peer_combined_right)),
+            stereo_bits(&direct),
+            "the simultaneous stressed-instance boundary failure must leave the peer bit-identical to the shared runtime"
+        );
+        stressed.shutdown();
+        peer.shutdown();
+    }
+}
+
 type AutomationBlockSpec<'a> = (i64, usize, &'a [(i32, f64)]);
 
 fn direct_automation_blocks(

@@ -196,7 +196,12 @@ Current implementation rules:
   continuity must chunk input so no block exceeds the fixed event capacity.
   The two-instance fixture keeps oversize input on one instance, proves the
   peer remains bit-identical to the shared-runtime reference without reset,
-  and verifies ordinary finite audio after suspend/resume;
+  and verifies ordinary finite audio after suspend/resume. A combined
+  regression additionally adopts a prepared generation at the same block
+  boundary as oversize input and explicit panic automation, observes both
+  panic triggers at the final frame without callback allocation, verifies
+  replacement adoption plus next-attack recovery, and leaves a simultaneous
+  peer bit-identical to the shared runtime;
 - event-to-lane conversion uses fixed arrays and bounded scans;
 - `ForgeNode` resources are constructed in `setupProcessing`, state restore,
   controller preset selection or the bounded queue-only program worker, never
