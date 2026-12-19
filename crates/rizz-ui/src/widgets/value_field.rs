@@ -140,7 +140,11 @@ fn entry_with_mode(
             done = true;
             outcome = ExactEntryOutcome::Cancelled;
         } else if let Some(v) = parse(&st.text).filter(|v| v.is_finite()) {
-            outcome = ExactEntryOutcome::Commit(v.clamp(*range.start(), *range.end()));
+            if enter || !retry_invalid {
+                outcome = ExactEntryOutcome::Commit(v.clamp(*range.start(), *range.end()));
+            } else {
+                outcome = ExactEntryOutcome::Cancelled;
+            }
             done = true;
         } else if enter && retry_invalid {
             st.invalid = true;

@@ -1564,6 +1564,21 @@ fn playable_rotary_invalid_exact_entry_stays_retryable_and_escape_cancels() {
     h.run_steps(2);
     h.event(egui::Event::Text("1.25 kHz".into()));
     h.run_steps(2);
+    h.get_by_label("Cutoff · filter2.cutoff").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().1.patch(),
+        &opening,
+        "focus loss before confirmation must cancel a corrected retry"
+    );
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("1.25 kHz".into()));
+    h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
     assert!((h.state().1.plain("filter1.cutoff").unwrap() - 1250.).abs() < 1e-6);
