@@ -1154,10 +1154,12 @@ impl Editor {
         let mut primary_down = ui.input(|input| input.pointer.primary_down());
         for event in events.iter().rev() {
             if let egui::Event::PointerButton {
+                pos,
                 button: egui::PointerButton::Primary,
                 pressed,
                 ..
             } = event
+                && !mirrored_touch(*pos)
             {
                 primary_down = !pressed;
             }

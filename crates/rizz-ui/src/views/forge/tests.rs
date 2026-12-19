@@ -2682,6 +2682,83 @@ fn playable_keybed_winit_mirrored_touch_move_does_not_duplicate_mouse_owner() {
 }
 
 #[test]
+fn playable_keybed_mirrored_touch_press_does_not_hide_independent_mouse_slide() {
+    use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let c4 = h.get_by_label("White key C4").rect().center();
+    let d4 = h.get_by_label("White key D4").rect().center();
+    let e4 = h.get_by_label("White key E4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(c4),
+        egui::Event::PointerButton {
+            pos: c4,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: mouse_c4_token,
+        owner: KeybedOwner::Pointer(0),
+        key: 60,
+        ..
+    } = opening[0]
+    else {
+        panic!("unexpected mouse opening: {opening:?}");
+    };
+
+    h.input_mut().events.extend([
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(12),
+            phase: egui::TouchPhase::Start,
+            pos: d4,
+            force: None,
+        },
+        egui::Event::PointerMoved(d4),
+        egui::Event::PointerButton {
+            pos: d4,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerMoved(e4),
+    ]);
+    h.run_steps(2);
+    let mixed = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        mixed.len(),
+        3,
+        "touch opening plus independent mouse slide should apply in order: {mixed:?}"
+    );
+    assert!(
+        matches!(mixed[0], KeybedIntent::NoteOn { key: 62, .. }),
+        "missing touch opening: {mixed:?}"
+    );
+    assert_eq!(
+        mixed[1],
+        KeybedIntent::NoteOff {
+            token: mouse_c4_token
+        }
+    );
+    assert!(
+        matches!(
+            mixed[2],
+            KeybedIntent::NoteOn {
+                owner: KeybedOwner::Pointer(0),
+                key: 64,
+                ..
+            }
+        ),
+        "mirrored touch press hid the independent mouse slide: {mixed:?}"
+    );
+}
+
+#[test]
 fn playable_keybed_unrelated_mouse_release_survives_same_frame_touch_input() {
     use crate::vm::forge::keybed::KeybedIntent;
 
