@@ -135,6 +135,33 @@ probe knows subsequent width and held pitch. Live seeks, note edges, changes
 of quality, latency reporting and state migration would require separate work.
 `osc.csv` SHA-256 `6520fe8dc3dd98fd228abe2f8a5e4a39168b6a05736c14cb3be25b8ca57e6e88`.
 
+### Held-note spectra and an offline decision
+
+`python3 -B "$slot" --quick python3 -B "$lab" tone "$D/tone"` renders 25
+one-second held A4s with both recipe oscillators, one lane each, the filter and
+amplitude envelope. Two 250 ms windows after 500 ms settlement have <1e-8 Hz
+inter-window phase drift at 440 Hz. The 8 Hz moving case uses whole-wave
+differences; its intended sidebands must not be counted as static residuals.
+
+| PW amount | 1× vs 32× RMS | 2× | 4× | 16× |
+|---|---:|---:|---:|---:|
+| 0 | 7.15% | 1.08% | 0.001% | <0.001% |
+| 0.5 | 24.25% | 9.69% | 3.05% | 0.10% |
+| 0.875 | 38.28% | 37.93% | 26.31% | 4.50% |
+| 1 | 75.61% | 72.60% | 56.89% | 29.55% |
+| 0–1 moving | 36.30% | 27.72% | 19.59% | 7.98% |
+
+These are relative differences including DC, mip choice and FIR response.
+32× is a comparator; at the extreme even 16× disagrees sharply. For 0.5,
+1×→4× reduced legal magnitude error 18.22→2.14%, phase RMS 35.83→2.85°
+on reference harmonics within 40 dB of the strongest, and raised magnitude
+centroid 4460→5518 Hz. Peak rose 0.06545→0.08229, RMS 0.01984→0.02040,
+largest attack step 0.03352→0.06441 and mean shifted −0.00725→−0.00756.
+At 0.875, 2× reduced off-harmonic RMS while **worsening** legal magnitude error
+33.92→38.04%. A blanket offline switch would also change neutral playback.
+Keep historical renders at stock; limit further listening to opt-in comparisons.
+`spectra.json` SHA-256 `da1b7c0112d4b5f0f9a858a14e9d107fdd6cfa30cfc04d711b99b37b7a805d25`.
+
 ### Additional host arithmetic
 
 `python3 -B "$slot" --quick python3 -B "$lab" clock "$D/grid2"`: two tests passed.

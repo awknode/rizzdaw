@@ -13,7 +13,7 @@ from statistics import median
 from forge_lab_build import BASE, HERE, digest, git
 
 
-def run(out, stress=False):
+def run(out, stress=False, quality=False):
     out = out.resolve()
     out.mkdir(mode=0o700)
     target = Path(os.environ['CARGO_TARGET_DIR']).resolve()
@@ -41,7 +41,13 @@ def run(out, stress=False):
             p.check_returncode()
         exe=target/'debug/examples'/probe.stem
         (out/'source.json').write_text(json.dumps(dict(source=BASE,probe=digest(probe),
-            command=cmd,binary=digest(exe),modules=modules,blocks=None if stress else 112),indent=2))
+            command=cmd,binary=digest(exe),modules=modules,blocks=None if stress else 371 if quality else 112),indent=2))
+        if quality:
+            with (out/'quality.csv').open('x') as log:
+                sp.run([exe,'--quality',out],cwd=src,stdout=log,check=True)
+            from forge_lab_tone import analyze
+            analyze(out)
+            return
         if stress:
             with (out/'stress.csv').open('x') as log:
                 sp.run([exe],cwd=src,stdout=log,check=True)

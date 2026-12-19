@@ -61,7 +61,7 @@ fn cpu_ns() -> u64 {
 
 const LOOKAHEAD: usize = 16; // host frames, 65/129 taps at 2x/4x
 const WARMUP: usize = 512;
-const RING: usize = 256; // power of two, larger than the longest FIR
+const RING: usize = 256; // minimum, also used for both cost candidates
 
 // Center and one wing of a Blackman-windowed sinc at host Nyquist. Fold
 // symmetric pairs in the timed path, computing only retained stereo frames.
@@ -80,20 +80,24 @@ fn fir(factor: usize) -> Vec<f32> {
 #[derive(Clone)]
 struct Lane {
     next: usize,
-    ring: [Stereo; RING],
+    ring: Vec<Stereo>,
 }
 
 impl Lane {
-    const EMPTY: Self = Self {
-        next: 0,
-        ring: [[0.; 2]; RING],
-    };
+    fn empty(factor: usize) -> Self {
+        let capacity = (2 * LOOKAHEAD * factor + 1).next_power_of_two().max(RING);
+        Self {
+            next: 0,
+            ring: vec![[0.; 2]; capacity],
+        }
+    }
 
     fn centered(&self, center: usize, h: &[f32]) -> Stereo {
-        let mut y = self.ring[center % RING].map(|v| v * h[0]);
+        let mask = self.ring.len() - 1;
+        let mut y = self.ring[center & mask].map(|v| v * h[0]);
         for (i, &weight) in h.iter().enumerate().skip(1) {
-            let a = self.ring[center.wrapping_sub(i) % RING];
-            let b = self.ring[(center + i) % RING];
+            let a = self.ring[center.wrapping_sub(i) & mask];
+            let b = self.ring[(center + i) & mask];
             y[0] += (a[0] + b[0]) * weight;
             y[1] += (a[1] + b[1]) * weight;
         }
@@ -105,11 +109,11 @@ impl Lane {
 // frame, not 16 frames later. A constant input must keep unity gain.
 fn check_fir(factor: usize) {
     let h = fir(factor);
-    let mut lane = Lane::EMPTY;
+    let mut lane = Lane::empty(factor);
     lane.ring.fill([0., 1.]);
     lane.ring[0][0] = 1.;
     for n in 0..=2 * LOOKAHEAD {
-        let center = RING + (n * factor) - LOOKAHEAD * factor;
+        let center = lane.ring.len() + (n * factor) - LOOKAHEAD * factor;
         let [impulse, dc] = lane.centered(center, &h);
         assert!((dc - 1.).abs() < 1e-5);
         if n == LOOKAHEAD {
@@ -152,7 +156,8 @@ impl Hooks for Pulse {
             if self.factor == 1 {
                 return mix;
             }
-            lane.ring[index % RING] = mix;
+            let mask = lane.ring.len() - 1;
+            lane.ring[index & mask] = mix;
         }
         lane.centered(center, &self.h)
     }
@@ -206,7 +211,7 @@ impl Case {
             at: 0,
             amounts,
             h,
-            lanes: vec![Lane::EMPTY; 32],
+            lanes: vec![Lane::empty(factor); 32],
         }
     }
 
@@ -348,12 +353,49 @@ fn run(
     pcm
 }
 
+// 24000 frames for ADSR settling followed by two 12000-frame windows at 48 kHz.
+// 440 Hz and 8 Hz are both coherent. Compare a single undetuned voice to avoid
+// interpreting unison beating or a decay envelope as residual oscillator energy.
+fn quality(out: &std::path::Path) {
+    let mut banks = RecipeBanks::default();
+    for (label, peak_amount, motion_hz) in [
+        ("neutral", 0., 0),
+        ("moderate", 0.5, 0),
+        ("narrow", 0.875, 0),
+        ("extreme", 1., 0),
+        ("moving", 1., 8),
+    ] {
+        let case = Case {
+            hz: 48000,
+            voices: 1,
+            block: 128,
+            blocks: (48000 - WARMUP) / 128,
+            peak_amount,
+            motion_hz,
+            unison: [1, 1],
+        };
+        for factor in [1, 2, 4, 16, 32] {
+            if factor != 1 {
+                check_fir(factor);
+            }
+            let pcm = run(&mut banks, case, "quality", factor, None);
+            assert_eq!(pcm.len(), 96000);
+            let bytes: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(out.join(format!("{label}-{factor}.f32")), bytes).unwrap();
+        }
+    }
+}
+
 fn main() {
     let mut full = false;
     let mut blocks = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--quality" => {
+                assert!(alloc_guard::is_installed());
+                return quality(std::path::Path::new(&args.next().unwrap()));
+            }
             "--full" => full = true,
             "--blocks" => blocks = Some(args.next().unwrap().parse::<usize>().unwrap()),
             _ => panic!("usage: forge_lab_osc [--full] [--blocks 1..1024]"),

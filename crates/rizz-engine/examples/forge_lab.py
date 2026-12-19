@@ -204,6 +204,10 @@ def main():
     h.add_argument('out', type=Path)
     o = sub.add_parser('osc', help='Under build_slot: measure whole-node oscillator quality options')
     o.add_argument('out', type=Path)
+    tone = sub.add_parser('tone', help='Under build_slot: whole-node PW spectra with high-rate controls')
+    tone.add_argument('out', type=Path)
+    voice = sub.add_parser('voice', help='Under build_slot: compare all factory legato voices')
+    voice.add_argument('out', type=Path)
     stress = sub.add_parser('stress', help='Under build_slot: stress the factory, voices and edited patches')
     stress.add_argument('out', type=Path)
     r = sub.add_parser('render', help='Render selected factory programs; keep measurements by default')
@@ -238,9 +242,12 @@ def main():
     elif args.cmd == 'host':
         from forge_lab_host import run
         run(args.out)
-    elif args.cmd in ('osc','stress'):
+    elif args.cmd == 'voice':
+        from forge_lab_voice import run
+        run(args.out)
+    elif args.cmd in ('osc','stress','tone'):
         from forge_lab_osc import run
-        run(args.out, stress=args.cmd=='stress')
+        run(args.out, stress=args.cmd=='stress', quality=args.cmd=='tone')
     elif args.cmd == 'motion':
         script = HERE.parents[1] / 'rizz-dsp/examples/forge_pulse_motion.py'
         sp.run([sys.executable,'-B',script,args.frames,args.out], check=True,
