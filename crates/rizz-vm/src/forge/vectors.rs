@@ -50,6 +50,12 @@ use super::performance::{
     performance_mapping_transaction_begin, performance_mapping_transaction_set_position,
     performance_mapping_type, performance_mapping_view,
 };
+use super::touch::{
+    AUDITION_DEFAULT_KEY, AUDITION_DEFAULT_VELOCITY, AUDITION_HARD_VELOCITY,
+    AUDITION_SOFT_VELOCITY, AuditionHoldToken, AuditionIntent, AuditionTouch, audition_note_name,
+    audition_touch_focus_order_valid, audition_touch_frame, audition_touch_hit_geometry_valid,
+    audition_touch_required_height, audition_touch_view,
+};
 use super::voice::{
     VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
 };
@@ -4837,6 +4843,227 @@ fn voice_hit_geometry_valid(view: &VoiceSectionView) -> bool {
 
 fn commit_choice(draft: &mut Draft, key: &str, value: &str) -> Result<(), String> {
     draft.set(key, Value::String(value.into()))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AuditionTouchVectorReport {
+    pub default_key: u8,
+    pub default_velocity: u8,
+    pub soft_velocity: u8,
+    pub hard_velocity: u8,
+    pub compare_key: u8,
+    pub compare_same_pitch: bool,
+    pub selected_key: u8,
+    pub selected_velocity: u8,
+    pub invalid_key_rejected: bool,
+    pub invalid_velocity_rejected: bool,
+    pub invalid_selection_nonmutating: bool,
+    pub velocity_shortcuts_select_endpoints: bool,
+    pub press_sequence: Vec<AuditionIntent>,
+    pub release_sequence: Vec<AuditionIntent>,
+    pub overlapping_hold_tokens: Vec<u64>,
+    pub unknown_release_intent_count: usize,
+    pub blur_sequence: Vec<AuditionIntent>,
+    pub close_sequence: Vec<AuditionIntent>,
+    pub cleanup_clears_holds: bool,
+    pub duplicate_release_after_cleanup_empty: bool,
+    pub control_count: usize,
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub focus_order_valid: bool,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub accessibility_valid: bool,
+    pub patch_unchanged: bool,
+    pub held_summary_empty: String,
+    pub held_summary_active: String,
+}
+
+/// Validate the host-neutral audition velocity and hold/release intent model.
+/// The intent stream is exact because consumers must be able to prove that
+/// every token opened by press receives one corresponding note-off on normal
+/// release, blur, close and repeated cleanup.
+pub fn validate_audition_touch_vectors(
+    target: Target,
+) -> Result<AuditionTouchVectorReport, String> {
+    let opening = json!({"version":1,"set":{}});
+    let draft = Draft::new(target, opening.clone())?;
+    let before_patch = draft.patch().clone();
+
+    let mut touch = AuditionTouch::default();
+    let default_key = touch.key();
+    let default_velocity = touch.velocity();
+    let compare = touch.compare();
+    let (compare_key, compare_same_pitch) = match compare {
+        AuditionIntent::CompareVelocities {
+            key,
+            soft_velocity,
+            hard_velocity,
+        } => (
+            key,
+            key == default_key
+                && soft_velocity == AUDITION_SOFT_VELOCITY
+                && hard_velocity == AUDITION_HARD_VELOCITY,
+        ),
+        _ => (u8::MAX, false),
+    };
+
+    let invalid_key = touch.select_key(200).is_err();
+    let invalid_velocity = touch.select_velocity(0).is_err() && touch.select_velocity(128).is_err();
+    let before_selection = (touch.key(), touch.velocity());
+    let invalid_selection_nonmutating = before_selection == (default_key, default_velocity);
+    touch.select_soft_velocity();
+    let soft_selected = touch.velocity() == AUDITION_SOFT_VELOCITY;
+    touch.select_hard_velocity();
+    let hard_selected = touch.velocity() == AUDITION_HARD_VELOCITY;
+    let velocity_shortcuts_select_endpoints = soft_selected && hard_selected;
+    touch.select_key(64)?;
+    touch.select_velocity(72)?;
+    let (first, first_on) = touch.press();
+    touch.select_velocity(90)?;
+    let selected_key = touch.key();
+    let selected_velocity = touch.velocity();
+    let (second, second_on) = touch.press();
+    let active_frame_height = audition_touch_required_height(300.)?;
+    let active_view = audition_touch_view(&touch, 300., active_frame_height)?;
+    let held_summary_active = active_view.held_summary.clone();
+    let press_sequence: Vec<_> = first_on.into_iter().chain(second_on).collect();
+    let overlapping_hold_tokens = vec![first.0, second.0];
+    let release_sequence = touch.release(first);
+    let unknown_release_intent_count = touch.release(AuditionHoldToken(u64::MAX)).len();
+    let blur_sequence = touch.blur();
+    let cleanup_clears_holds = touch.held_count() == 0;
+    let duplicate_release_after_cleanup_empty =
+        touch.release(second).is_empty() && touch.blur().is_empty();
+
+    let (third, _) = touch.press();
+    let (fourth, _) = touch.press_key(65)?;
+    let close_sequence = touch.close();
+    let close_clears = touch.held_count() == 0
+        && touch.release(third).is_empty()
+        && touch.release(fourth).is_empty();
+
+    let compact_height = audition_touch_required_height(300.)?;
+    let expanded_height = audition_touch_required_height(640.)?;
+    let compact_frame = audition_touch_frame(300., compact_height)?;
+    let expanded_frame = audition_touch_frame(640., expanded_height)?;
+    let compact_view = audition_touch_view(&touch, 300., compact_height)?;
+    let expanded_view = audition_touch_view(&touch, 640., expanded_height)?;
+    let accessibility_valid = [
+        &compact_view.key_control,
+        &compact_view.velocity_control,
+        &compact_view.soft_control,
+        &compact_view.hard_control,
+        &compact_view.hold_control,
+        &compact_view.compare_control,
+    ]
+    .into_iter()
+    .all(|control| {
+        !control.accessibility_label.is_empty()
+            && !control.accessibility_value.is_empty()
+            && !control.accessibility_help.is_empty()
+            && control.enabled
+    }) && !compact_view.accessibility_status.is_empty()
+        && expanded_view
+            .compare_control
+            .accessibility_help
+            .contains(&audition_note_name(touch.key()));
+
+    let report = AuditionTouchVectorReport {
+        default_key,
+        default_velocity,
+        soft_velocity: AUDITION_SOFT_VELOCITY,
+        hard_velocity: AUDITION_HARD_VELOCITY,
+        compare_key,
+        compare_same_pitch,
+        selected_key,
+        selected_velocity,
+        invalid_key_rejected: invalid_key,
+        invalid_velocity_rejected: invalid_velocity,
+        invalid_selection_nonmutating,
+        velocity_shortcuts_select_endpoints,
+        press_sequence,
+        release_sequence,
+        overlapping_hold_tokens,
+        unknown_release_intent_count,
+        blur_sequence,
+        close_sequence,
+        cleanup_clears_holds: cleanup_clears_holds && close_clears,
+        duplicate_release_after_cleanup_empty,
+        control_count: compact_frame.controls.len(),
+        compact_required_height: compact_height,
+        expanded_required_height: expanded_height,
+        compact_hit_geometry_valid: audition_touch_hit_geometry_valid(&compact_frame),
+        expanded_hit_geometry_valid: audition_touch_hit_geometry_valid(&expanded_frame),
+        focus_order_valid: audition_touch_focus_order_valid(&compact_frame)
+            && audition_touch_focus_order_valid(&expanded_frame),
+        narrow_width_rejected: audition_touch_frame(279., compact_height).is_err(),
+        short_height_rejected: audition_touch_frame(300., compact_height - 1.).is_err(),
+        accessibility_valid,
+        patch_unchanged: draft.patch() == &before_patch && draft.patch() == &opening,
+        held_summary_empty: compact_view.held_summary,
+        held_summary_active,
+    };
+
+    let expected_press = vec![
+        AuditionIntent::NoteOn {
+            token: AuditionHoldToken(report.overlapping_hold_tokens[0]),
+            key: 64,
+            velocity: 72,
+        },
+        AuditionIntent::NoteOn {
+            token: AuditionHoldToken(report.overlapping_hold_tokens[1]),
+            key: 64,
+            velocity: 90,
+        },
+    ];
+    let expected_release = vec![AuditionIntent::NoteOff {
+        token: AuditionHoldToken(report.overlapping_hold_tokens[0]),
+    }];
+    let expected_blur = vec![AuditionIntent::NoteOff {
+        token: AuditionHoldToken(report.overlapping_hold_tokens[1]),
+    }];
+    let expected_close = vec![
+        AuditionIntent::NoteOff { token: third },
+        AuditionIntent::NoteOff { token: fourth },
+    ];
+    if report.default_key != AUDITION_DEFAULT_KEY
+        || report.default_velocity != AUDITION_DEFAULT_VELOCITY
+        || !report.compare_same_pitch
+        || report.selected_key != 64
+        || report.selected_velocity != 90
+        || !report.invalid_key_rejected
+        || !report.invalid_velocity_rejected
+        || !report.invalid_selection_nonmutating
+        || !report.velocity_shortcuts_select_endpoints
+        || report.press_sequence != expected_press
+        || report.release_sequence != expected_release
+        || report.blur_sequence != expected_blur
+        || report.close_sequence != expected_close
+        || report.unknown_release_intent_count != 0
+        || !report.cleanup_clears_holds
+        || !report.duplicate_release_after_cleanup_empty
+        || report.control_count != 6
+        || !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.focus_order_valid
+        || !report.narrow_width_rejected
+        || !report.short_height_rejected
+        || !report.accessibility_valid
+        || !report.patch_unchanged
+        || report.held_summary_empty != "No held audition notes"
+        || !report.held_summary_active.contains("token 1")
+        || !report.held_summary_active.contains("token 2")
+        || !report.held_summary_active.contains("E4")
+    {
+        return Err(format!(
+            "audition touch vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
 }
 
 /// Validate compact/expanded voice geometry, canonical focus order, mode and

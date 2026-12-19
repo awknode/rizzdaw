@@ -22,6 +22,7 @@ use rizz_ui::{
         editor::SlotEditor,
         embedding,
         peak::OutputLevelMeasurement,
+        touch::audition_intent_summary,
     },
 };
 use serde_json::Value;
@@ -245,6 +246,13 @@ impl eframe::App for App {
             waveform: &self.waveform,
             mappings: &self.mappings,
         };
+        let (window_focused, close_requested) =
+            ui.input(|input| (input.focused, input.viewport().close_requested()));
+        if close_requested {
+            self.editor.audition_host_close();
+        } else if !window_focused {
+            self.editor.audition_host_blur();
+        }
         if let Some(action) =
             self.editor
                 .show_with_output_levels(ui, self.session.draft_mut(), inputs, output_levels)
@@ -259,6 +267,17 @@ impl eframe::App for App {
         }
         if let Some(preset) = self.editor.take_save_preset_request() {
             self.notice = self.save_custom_preset(preset);
+        }
+        let audition = self.editor.take_audition_intents();
+        if !audition.is_empty() {
+            self.notice = format!(
+                "Audition intent · {} · host playback routing required",
+                audition
+                    .iter()
+                    .map(audition_intent_summary)
+                    .collect::<Vec<_>>()
+                    .join(" → ")
+            );
         }
         self.sync_mappings();
     }

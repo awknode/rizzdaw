@@ -14,6 +14,10 @@ use crate::vm::forge::{
     modulation::destinations,
     peak::OutputLevelMeasurement,
     performance::performance_mapping_view,
+    touch::{
+        AuditionControlKind, AuditionControlView, AuditionHoldToken, AuditionIntent, AuditionTouch,
+        audition_touch_required_height, audition_touch_view,
+    },
 };
 use crate::{
     theme::{
@@ -101,6 +105,10 @@ pub struct Editor {
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
     output_peaks: crate::vm::forge::peak::OutputPeakMeter,
+    audition_touch: AuditionTouch,
+    audition_intents: Vec<AuditionIntent>,
+    audition_pointer_holds: HashMap<egui::Id, AuditionHoldToken>,
+    audition_latched_hold: Option<(egui::Id, AuditionHoldToken)>,
     lfo: usize,
     env: usize,
 }
@@ -128,6 +136,36 @@ impl Editor {
         self.save_preset_request.take()
     }
 
+    /// Drain host-consumable note audition intents in emission order. These
+    /// are deliberately outside `Action`: they are not document edits, undo
+    /// steps or patch mutations. Hosts own playback routing and scheduling.
+    pub fn take_audition_intents(&mut self) -> Vec<AuditionIntent> {
+        std::mem::take(&mut self.audition_intents)
+    }
+
+    /// Host focus/visibility loss must retire every open hold. Unknown or
+    /// already-released holds are idempotent no-ops in the canonical model.
+    pub fn audition_host_blur(&mut self) {
+        self.audition_pointer_holds.clear();
+        self.audition_latched_hold = None;
+        let intents = self.audition_touch.blur();
+        self.queue_audition_intents(intents);
+    }
+
+    /// Host editor close/teardown uses the same deterministic all-holds-off
+    /// cleanup as blur. Compare requests are bounded phrases and have no open
+    /// hold token to cancel.
+    pub fn audition_host_close(&mut self) {
+        self.audition_pointer_holds.clear();
+        self.audition_latched_hold = None;
+        let intents = self.audition_touch.close();
+        self.queue_audition_intents(intents);
+    }
+
+    fn queue_audition_intents(&mut self, intents: impl IntoIterator<Item = AuditionIntent>) {
+        self.audition_intents.extend(intents);
+    }
+
     pub fn show(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) -> Option<Action> {
         self.show_with_output_levels(ui, draft, inputs, None)
     }
@@ -143,6 +181,9 @@ impl Editor {
         output_levels: Option<OutputLevelMeasurement>,
     ) -> Option<Action> {
         let mut action = None;
+        if self.page != Page::Playable {
+            self.audition_host_blur();
+        }
         if let Some(measurement) = output_levels {
             if let Err(error) = self.output_peaks.observe(measurement) {
                 self.error = Some(error);
@@ -711,6 +752,7 @@ impl Editor {
     }
 
     fn playable_page(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        self.audition_touch_card(ui);
         card(ui, "PLAYABLE CONTROLS", |ui| {
             if let Some(id) = self.pending_playable_focus.take() {
                 ui.ctx().memory_mut(|memory| memory.request_focus(id));
@@ -816,6 +858,190 @@ impl Editor {
                     destination_feedback(ui, draft, key);
                 }
             });
+        });
+    }
+
+    fn audition_control_frame(
+        ui: &mut Ui,
+        outer: egui::Rect,
+        control: &AuditionControlView,
+    ) -> (egui::Rect, egui::Ui) {
+        let logical = control.bounds;
+        let rect = egui::Rect::from_min_size(
+            outer.min + vec2(logical.x, logical.y),
+            vec2(logical.width, logical.height),
+        );
+        let control_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .id_salt(("forge-audition-control", control.focus_order)),
+        );
+        (rect, control_ui)
+    }
+
+    fn audition_touch_card(&mut self, ui: &mut Ui) {
+        card(ui, "TOUCH / AUDITION", |ui| {
+            ui.colored_label(
+                theme::TEXT_DIM,
+                "Host audition intent surface · production hosts route these events to the real Forge voice engine",
+            );
+            let width = ui.available_width();
+            let Ok(required_height) = audition_touch_required_height(width) else {
+                ui.colored_label(theme::WARNING, "Unavailable audition-touch layout");
+                return;
+            };
+            let Ok(view) = audition_touch_view(&self.audition_touch, width, required_height) else {
+                ui.colored_label(theme::WARNING, "Unavailable audition-touch view");
+                return;
+            };
+            let controls = [
+                view.key_control.clone(),
+                view.velocity_control.clone(),
+                view.soft_control.clone(),
+                view.hard_control.clone(),
+                view.hold_control.clone(),
+                view.compare_control.clone(),
+            ];
+            let (outer, _) = ui.allocate_exact_size(
+                vec2(width, view.frame.required_height),
+                egui::Sense::hover(),
+            );
+            for control in &controls {
+                let (_rect, mut control_ui) = Self::audition_control_frame(ui, outer, control);
+                match control.kind {
+                    AuditionControlKind::Key => {
+                        control_ui.label(
+                            RichText::new(format!("{} · {}", control.label, control.value_text))
+                                .font(theme::medium(9.))
+                                .color(theme::TEXT_DIM),
+                        );
+                        let mut key = i32::from(self.audition_touch.key());
+                        let response = describe(
+                            control_ui
+                                .add(egui::DragValue::new(&mut key).range(0..=127).speed(0.2)),
+                            &control.accessibility_label,
+                            &control.accessibility_help,
+                        );
+                        if response.changed()
+                            && let Err(error) = self.audition_touch.select_key(key as u8)
+                        {
+                            self.error = Some(error);
+                        }
+                    }
+                    AuditionControlKind::Velocity => {
+                        control_ui.label(
+                            RichText::new(format!("{} · {}", control.label, control.value_text))
+                                .font(theme::medium(9.))
+                                .color(theme::TEXT_DIM),
+                        );
+                        let mut velocity = i32::from(self.audition_touch.velocity());
+                        let response = describe(
+                            control_ui.add(
+                                egui::DragValue::new(&mut velocity)
+                                    .range(1..=127)
+                                    .speed(0.3),
+                            ),
+                            &control.accessibility_label,
+                            &control.accessibility_help,
+                        );
+                        if response.changed()
+                            && let Err(error) = self.audition_touch.select_velocity(velocity as u8)
+                        {
+                            self.error = Some(error);
+                        }
+                    }
+                    AuditionControlKind::Soft | AuditionControlKind::Hard => {
+                        let text = format!("{} · {}", control.label, control.value_text);
+                        let mut button = egui::Button::new(text);
+                        if control.selected {
+                            button = button.fill(AQUA.gamma_multiply(0.22));
+                        }
+                        let response = describe(
+                            control_ui.add_sized(control_ui.available_size(), button),
+                            &control.accessibility_label,
+                            &control.accessibility_help,
+                        );
+                        if response.clicked() {
+                            if control.kind == AuditionControlKind::Soft {
+                                self.audition_touch.select_soft_velocity();
+                            } else {
+                                self.audition_touch.select_hard_velocity();
+                            }
+                        }
+                    }
+                    AuditionControlKind::Hold => {
+                        let active = self.audition_touch.held_count() > 0;
+                        let text = if active {
+                            format!("{}\nheld · release or blur", control.label)
+                        } else {
+                            format!("{}\n{}", control.label, control.value_text)
+                        };
+                        let mut button = egui::Button::new(text);
+                        if active {
+                            button = button.fill(LILAC.gamma_multiply(0.2));
+                        }
+                        let response = describe(
+                            control_ui.add_sized(control_ui.available_size(), button),
+                            &control.accessibility_label,
+                            &control.accessibility_help,
+                        );
+                        let id = control_ui.scope_id();
+                        let down = response.is_pointer_button_down_on();
+                        let mut pointer_released = false;
+                        if down && !self.audition_pointer_holds.contains_key(&id) {
+                            let (token, intents) = self.audition_touch.press();
+                            self.audition_pointer_holds.insert(id, token);
+                            self.queue_audition_intents(intents);
+                        }
+                        if !down && let Some(token) = self.audition_pointer_holds.remove(&id) {
+                            pointer_released = true;
+                            let intents = self.audition_touch.release(token);
+                            self.queue_audition_intents(intents);
+                        }
+                        // Keyboard and assistive-technology activation toggles a
+                        // sustained hold; pointer activation remains momentary.
+                        if response.clicked() && !pointer_released {
+                            let intents =
+                                if let Some((_, token)) = self.audition_latched_hold.take() {
+                                    self.audition_touch.release(token)
+                                } else {
+                                    let (token, intents) = self.audition_touch.press();
+                                    self.audition_latched_hold = Some((id, token));
+                                    intents
+                                };
+                            self.queue_audition_intents(intents);
+                        }
+                    }
+                    AuditionControlKind::Compare => {
+                        let text = format!("{}\n{}", control.label, control.value_text);
+                        let response = describe(
+                            control_ui
+                                .add_sized(control_ui.available_size(), egui::Button::new(text)),
+                            &control.accessibility_label,
+                            &control.accessibility_help,
+                        );
+                        if response.clicked() {
+                            self.queue_audition_intents([self.audition_touch.compare()]);
+                        }
+                    }
+                }
+            }
+            let status = view.frame.status_bounds;
+            let status_rect = egui::Rect::from_min_size(
+                outer.min + vec2(status.x, status.y),
+                vec2(status.width, status.height),
+            );
+            ui.painter().text(
+                status_rect.left_center(),
+                Align2::LEFT_CENTER,
+                format!("{} · intents only; host owns playback", view.status_text),
+                theme::medium(10.),
+                if view.held_count > 0 {
+                    LILAC
+                } else {
+                    theme::TEXT_DIM
+                },
+            );
         });
     }
 

@@ -1979,6 +1979,130 @@ fn playable_surface_exposes_seven_controls_focus_exact_entry_and_feedback() {
 }
 
 #[test]
+fn forge_playable_touch_capture_compact() {
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+    let Some(path) = std::env::var_os("RIZZ_FORGE_CAPTURE") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(path);
+    std::fs::create_dir_all(&folder).expect("create capture directory");
+    let renderer = WgpuTestRenderer::from_render_state(create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ));
+    let mut h = Harness::builder()
+        .with_size(vec2(420., 520.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .renderer(renderer)
+        .build_ui_state(
+            move |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(ui, draft, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Playable,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(8);
+    let frame = h.render().expect("Forge compact touch snapshot");
+    assert_eq!(frame.dimensions(), (420, 520));
+    frame
+        .save(folder.join("playable-touch-420x520.png"))
+        .unwrap();
+}
+
+#[test]
+fn playable_audition_touch_selects_velocity_compares_and_releases_on_blur() {
+    use crate::vm::forge::touch::{AUDITION_HARD_VELOCITY, AUDITION_SOFT_VELOCITY, AuditionIntent};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    let opening_patch = h.state().1.patch().clone();
+    h.run_steps(4);
+    for label in [
+        "Audition pitch",
+        "Audition velocity",
+        "Audition soft",
+        "Audition hard",
+        "Audition hold C4",
+        "Compare soft and hard audition velocity at C4",
+    ] {
+        assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
+    }
+
+    h.get_by_label("Audition pitch").focus();
+    h.run_steps(2);
+    for label in [
+        "Audition velocity",
+        "Audition soft",
+        "Audition hard",
+        "Audition hold C4",
+        "Compare soft and hard audition velocity at C4",
+    ] {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert!(h.get_by_label(label).is_focused(), "Tab to {label}");
+    }
+
+    h.get_by_label("Audition soft").click();
+    h.run_steps(2);
+    assert_eq!(
+        h.state().0.audition_touch.velocity(),
+        AUDITION_SOFT_VELOCITY
+    );
+    h.get_by_label("Audition hard").click();
+    h.run_steps(2);
+    assert_eq!(
+        h.state().0.audition_touch.velocity(),
+        AUDITION_HARD_VELOCITY
+    );
+
+    h.get_by_label("Compare soft and hard audition velocity at C4")
+        .click();
+    h.run_steps(2);
+    let intents = h.state_mut().0.take_audition_intents();
+    assert_eq!(
+        intents,
+        vec![AuditionIntent::CompareVelocities {
+            key: 60,
+            soft_velocity: AUDITION_SOFT_VELOCITY,
+            hard_velocity: AUDITION_HARD_VELOCITY,
+        }]
+    );
+
+    let hold = h.get_by_label("Audition hold C4");
+    hold.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let intents = h.state_mut().0.take_audition_intents();
+    assert_eq!(
+        intents.len(),
+        1,
+        "keyboard activation should latch one hold"
+    );
+    let AuditionIntent::NoteOn {
+        token,
+        key: 60,
+        velocity: AUDITION_HARD_VELOCITY,
+    } = intents[0]
+    else {
+        panic!("unexpected hold intents: {intents:?}");
+    };
+    assert_eq!(h.state().0.audition_touch.held_count(), 1);
+
+    h.state_mut().0.page = Page::Instrument;
+    h.run_steps(3);
+    let cleanup = h.state_mut().0.take_audition_intents();
+    assert_eq!(cleanup, vec![AuditionIntent::NoteOff { token }]);
+    assert_eq!(h.state().0.audition_touch.held_count(), 0);
+    assert_eq!(h.state().1.patch(), &opening_patch);
+}
+
+#[test]
 fn playable_rotary_invalid_exact_entry_stays_retryable_and_escape_cancels() {
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
