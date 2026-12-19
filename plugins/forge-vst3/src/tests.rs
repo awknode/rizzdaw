@@ -2639,11 +2639,13 @@ fn editor_env1_section_renders_canonical_curve_and_binds_native_lane_input() {
             before, after,
             "native ENV1 attack hit/drag must reach the local canonical lane"
         );
+        let events = recorder.0.borrow();
         assert!(
-            recorder.0.borrow().is_empty(),
-            "native ENV1 lane input must not emit host automation events: {:?}",
-            recorder.0.borrow()
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "native ENV1 lane input must emit only its dirty restart, never host automation: {:?}",
+            events
         );
+        drop(events);
 
         let mut compact = ViewRect {
             left: 0,
@@ -2697,16 +2699,14 @@ fn env1_local_edits_restore_per_instance_without_host_ids_and_preserve_pcm() {
         let view_b = recording_editor(&rig_b.plugin);
         edit_attack(&view_a, "0.01");
         edit_attack(&view_b, "1");
-        assert!(
-            rig_a.recorder.0.borrow().is_empty(),
-            "instance A ENV edit emitted host automation: {:?}",
-            rig_a.recorder.0.borrow()
-        );
-        assert!(
-            rig_b.recorder.0.borrow().is_empty(),
-            "instance B ENV edit emitted host automation: {:?}",
-            rig_b.recorder.0.borrow()
-        );
+        for (label, recorder) in [("A", &rig_a.recorder), ("B", &rig_b.recorder)] {
+            let events = recorder.0.borrow();
+            assert!(
+                events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+                "instance {label} ENV edit must emit only its dirty restart, never host automation: {:?}",
+                events
+            );
+        }
 
         let saved_a = save_state_bytes(&rig_a.component);
         let saved_b = save_state_bytes(&rig_b.component);

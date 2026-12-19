@@ -125,7 +125,10 @@ semantics over the editor-local canonical draft, then commit by preparing and
 publishing one complete replacement patch. That publication preserves the
 current seven host-backed parameter values, does not create host parameter IDs
 and does not emit `IComponentHandler` begin/perform/end automation gestures.
-Cancellation restores the transaction draft without publication. Other
+Because the lanes have no automation IDs, a successful commit instead emits
+one `restartComponent(kParamValuesChanged)` dirty/refresh notification, the
+same batch signal used for factory selection. Cancellation restores the
+transaction draft without publication. Other
 structural controls remain read-only or preset-driven until their transition
 contract is reviewed; no partial mutation outside the ENV1 lane set is
 permitted. The host-neutral `EnvelopeDrag` and `FilterDrag` contracts are
@@ -217,7 +220,13 @@ Automation writeback uses only the bank captured with the render generation at
 the start of the block, and unqueued parameters have no writeback store. An
 outgoing block therefore cannot overwrite either the replacement patch values
 or a control edit made after publication. Explicit queued host automation
-remains authoritative for the block and generation that received it.
+remains authoritative for the block and generation that received it. Local
+ENV preservation replacements are the one deliberate carry-forward case:
+when the incoming generation is adopted, lanes with explicit writeback in the
+outgoing generation's last control block copy that final value into the new
+bank before its first render. This atomic handoff preserves racing host
+automation without exposing structural lanes as host parameters; preset and
+program replacements do not opt in and keep their authored values.
 
 Structural controls are not exposed as continuous host automation until their
 transition contract is reviewed. Factory preset selection is therefore not a
