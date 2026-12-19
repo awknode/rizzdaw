@@ -2101,7 +2101,7 @@
     "candidate_source_revision": null,
     "candidate_stage": "publication-hold-final-combined-rc4-pending",
     "candidate_tree": null,
-    "generated_utc": "2026-12-19T01:00:00Z",
+    "generated_utc": "2026-12-19T01:08:00Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -2489,11 +2489,26 @@
           "label": "RE derived schema v3 checker output",
           "path": "docs/evidence/091-rehearsal-251cba-derived-v3-check.json",
           "type": "local"
+        },
+        {
+          "label": "RE fadfa7ee out-of-scope negative control",
+          "path": "docs/evidence/091-branch-tip-fadfa-out-of-scope.json",
+          "type": "local"
+        },
+        {
+          "label": "fadfa7ee overlay negative output",
+          "path": "docs/evidence/091-branch-tip-fadfa-overlay-69f-negative.json",
+          "type": "local"
+        },
+        {
+          "label": "fadfa7ee composition-source negative output",
+          "path": "docs/evidence/091-branch-tip-fadfa-composition-source-negative.json",
+          "type": "local"
         }
       ],
       "gate_type": "existing_gate",
       "id": "candidate-not-selected",
-      "impact": "Combined candidates 7d8cb2f9, 0419f27b and 0b602fac remain rejected and their declared ZIPs must not be transferred. The sole admitted C1 development-rehearsal target is detached exact 251cba2fcef174b59c52d2cba01e2ea59245409e / tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44: hardened RE source admission passes 38/38, one locked Linux Studio compile passed, and guard-aware overlay checker 69f2387435b2b0c764256d812196d655132ec087 passes exact 251cba2f with zero mismatches. Windows QA exact 251cba2f focused evidence passed 7/7 live Space/transport checks; Linux reconciliation closes the live Space blocker, and QA control accepts the C1 development-rehearsal product scope within cloud-hardware limits. This is not final-candidate acceptance. RE runtime schema-v3 reconciliation of the published narrative evidence is 5/8: exact candidate/binary identity shape, geometry coverage and focused Space isolation pass, but amended matrix coverage fails because published P1/P2 cloud rows are 1584x1120 rather than primary-desktop 1920x1080-or-larger and P1 full interaction is incomplete; matrix-wide interaction coverage fails for lack of pointer activation of recovery controls; Recover click/restore proof fails because published P1 restoration is Enter-based, not a pointer click. The Windows Integrator exact producer 251cba2f binary bytes/hash and P1 pointer Recover click-through are still missing, machine-readable producer/QA schema-v3 evidence has not been supplied, and inherited d016680d rows must remain attributed to that distinct parent binary even though welcome.rs is unchanged. Branch descendants 9f932476 and fadfa7ee remain excluded because they descend from the broad all-Welcome transport exemption; their tests/geometry are supplementary only. No final combined source freeze, composition manifest, formal ZIP, private transfer, final artifact matrix, physical hardware coverage or publication authorization exists yet.",
+      "impact": "Combined candidates 7d8cb2f9, 0419f27b and 0b602fac remain rejected and their declared ZIPs must not be transferred. The sole admitted C1 development-rehearsal target is detached exact 251cba2fcef174b59c52d2cba01e2ea59245409e / tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44: hardened RE source admission passes 38/38, one locked Linux Studio compile passed, and guard-aware overlay checker 69f2387435b2b0c764256d812196d655132ec087 passes exact 251cba2f with zero mismatches. Windows QA exact 251cba2f focused evidence passed 7/7 live Space/transport checks; Linux reconciliation closes the live Space blocker, and QA control accepts the C1 development-rehearsal product scope within cloud-hardware limits. This is not final-candidate acceptance. RE runtime schema-v3 reconciliation of the published narrative evidence is 5/8: exact candidate/binary identity shape, geometry coverage and focused Space isolation pass, but amended matrix coverage fails because published P1/P2 cloud rows are 1584x1120 rather than primary-desktop 1920x1080-or-larger and P1 full interaction is incomplete; matrix-wide interaction coverage fails for lack of pointer activation of recovery controls; Recover click/restore proof fails because published P1 restoration is Enter-based, not a pointer click. The Windows Integrator exact producer 251cba2f binary bytes/hash and P1 pointer Recover click-through are still missing, machine-readable producer/QA schema-v3 evidence has not been supplied, and inherited d016680d rows must remain attributed to that distinct parent binary even though welcome.rs is unchanged. Branch descendants 9f932476 and fadfa7ee remain excluded because they descend from the broad all-Welcome transport exemption; RE independently confirms fadfa7ee is a test-only 18-line insertion over 9f932476 with no production delta, still fails the guard-aware overlay with exactly studio.rs/welcome.rs mismatches and composition source 37/1, so their tests/geometry are supplementary only. No final combined source freeze, composition manifest, formal ZIP, private transfer, final artifact matrix, physical hardware coverage or publication authorization exists yet.",
       "owner": "Windows integrator",
       "recommended_resolution": "Windows Integrator uses a fresh detached exact 251cba2f checkout, confirms tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44, declares the exact producer development binary bytes/SHA-256/build commands/delta, and executes/publishes P1 pointer Recover click-through with original-integrity and guarded-save evidence. Windows producer/QA then supply machine-readable schema-v3 evidence pinned by --expected-candidate-revision 251cba2fcef174b59c52d2cba01e2ea59245409e and --expected-candidate-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44, preserving separate binary attribution for exact and inherited rows. Linux consolidates the four reports before assembly. Treat true P1/P2 primary-desktop, OS-DPI, real-GPU and physical-endpoint rows as mandatory final hardware coverage; do not respin solely for the already-closed live Space defect or for test-only descendants. Only after reconciliation, freeze the exact reviewed source or a separately admitted successor, produce the composition manifest and one deterministic POSIX ZIP through RE. Do not package fadfa7ee, 9f932476, branch HEAD or any unreviewed successor.",
       "required_evidence": "",
