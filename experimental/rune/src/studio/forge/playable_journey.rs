@@ -525,3 +525,171 @@ fn playable_stale_session_rejects_writes() -> anyhow::Result<()> {
     assert!(rt.state.forge.editor.is_none(), "stale cancel must close");
     Ok(())
 }
+
+/// Deep-edit handoff: the musician outgrows the performance surface and
+/// opens the full patch editor — the same session, the same draft, every
+/// edit intact, and Apply from the deep editor still lands as exactly one
+/// undoable operation.
+#[test]
+fn playable_deep_edit_handoff() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("handoff", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+
+    key(&mut rt, rune::Key::Up);
+    let edited = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+
+    rt.click("forge-play-deep");
+    rt.frame(0.016);
+
+    // The session crosses over whole: same draft state, no new session, and
+    // the deep editor's own landmarks render instead.
+    assert!(
+        rt.state.forge.editor.is_some(),
+        "handoff must not close the session"
+    );
+    assert!(
+        !rt.state.forge.playable,
+        "deep editor is not the playable view"
+    );
+    assert_eq!(
+        rt.state.forge.editor.as_ref().unwrap().draft.patch(),
+        &edited,
+        "handoff must carry the draft exactly"
+    );
+    assert!(
+        rt.find("forge-tab-Sound").is_some(),
+        "deep editor surface did not take over"
+    );
+
+    // Apply from the deep side is still the same single undoable operation.
+    let undo_len = rt.state.song.ctl.undo_stack().undo_len();
+    rt.click("forge-apply");
+    await_deadline(&mut rt, "deep-side apply conversion", |s| {
+        s.forge.editor.is_none() && !s.song.ctl.forge_edit_active()
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.song.ctl.undo_stack().undo_len(),
+        undo_len + 1,
+        "deep-side apply must be exactly one undoable operation"
+    );
+    let printed = rt.state.song.doc().tracks()[0]
+        .native_instrument()
+        .unwrap()
+        .patch_json
+        .clone();
+    assert_eq!(
+        patch_scalar(&printed, "filter1.cutoff"),
+        patch_scalar(&serde_json::to_string(&edited)?, "filter1.cutoff"),
+        "the printed patch must be the edited draft"
+    );
+    Ok(())
+}
+
+/// Exact entry on the performance surface: click the knob, type a value,
+/// commit with Enter — the canonical parse writes the draft through the same
+/// path as the deep editor.
+#[test]
+fn playable_exact_entry() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("entry", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+
+    // Exact entry is a direct-focus interaction: on the full Devices page
+    // each knob holds its own focus, exactly like the deep editor — the
+    // docked ring deliberately reserves Enter for activation in both views.
+    rt.state.switch(crate::Page::Devices);
+    for _ in 0..3 {
+        rt.frame(0.03);
+    }
+
+    rt.click("forge-play-filter1.cutoff");
+    rt.frame(0.016);
+    let enter = rune::KeyEvent::from(rune::Key::Enter);
+    rt.key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-entry-filter1.cutoff").is_some(),
+        "Enter on the knob must open exact entry"
+    );
+    let typed = rune::KeyEvent::from(rune::Key::Text("995".into()));
+    rt.key(typed.clone());
+    rt.key_up(typed);
+    rt.frame(0.016);
+    let commit = rune::KeyEvent::from(rune::Key::Enter);
+    rt.key(commit.clone());
+    rt.key_up(commit);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-entry-filter1.cutoff").is_none(),
+        "a committed entry closes"
+    );
+    // The musician-facing oracle: the readout presents the canonical physical
+    // rendering of what was typed, and the draft is dirty for Apply.
+    rt.frame(0.016);
+    let readout = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("forge-play-readout-filter1.cutoff"))
+        .and_then(|e| e.text.or(e.label))
+        .unwrap_or_default();
+    assert!(
+        readout.contains("995"),
+        "readout must present the typed value, got {readout:?}"
+    );
+    assert!(rt.state.forge.editor.as_ref().unwrap().draft.dirty());
+    Ok(())
+}
+
+/// The docked ring's keyboard model: Left/Right choose the control, Up/Down
+/// adjust the chosen one — the composite surface is one keyboard stop.
+#[test]
+fn playable_ring_navigation() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("ring", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+
+    // The initial selection is the first control; Right moves to the second.
+    let before = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    key(&mut rt, rune::Key::Right);
+    key(&mut rt, rune::Key::Up);
+    let after = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    let first_moved = patch_scalar(&serde_json::to_string(&before)?, "filter1.cutoff")
+        != patch_scalar(&serde_json::to_string(&after)?, "filter1.cutoff");
+    let second_moved = patch_scalar(&serde_json::to_string(&before)?, "filter2.cutoff")
+        != patch_scalar(&serde_json::to_string(&after)?, "filter2.cutoff");
+    assert!(
+        !first_moved && second_moved,
+        "Right then Up must adjust the second control only: first_moved={first_moved} second_moved={second_moved}"
+    );
+    Ok(())
+}
