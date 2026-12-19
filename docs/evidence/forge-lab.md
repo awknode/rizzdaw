@@ -162,6 +162,35 @@ At 0.875, 2× reduced off-harmonic RMS while **worsening** legal magnitude error
 Keep historical renders at stock; limit further listening to opt-in comparisons.
 `spectra.json` SHA-256 `da1b7c0112d4b5f0f9a858a14e9d107fdd6cfa30cfc04d711b99b37b7a805d25`.
 
+### Cross-check against actual audio and callback limits
+
+`python3 -B "$lab" screen "$D" "$D/screen.json"` replays the retained first
+`tone02`, `osc01`, `stress01` and `voice01` runs. It pins the input reports,
+source and build identities, 25 raw oscillator streams and 16 unmodified legato
+WAVs. A changed tone, build, voice manifest, WAV or stress row was rejected in
+five independent substitution controls. Report digest:
+`18e8bedc4120491dbc9c4811133e4609c5c7056bf21b87ad7db295dfea2ea7d5`.
+
+- Only neutral and moderate width met the exploratory <1% 16×/32× agreement
+  test. Moderate 4× raised AC RMS 0.23 dB but peak 1.99 dB. At extreme width
+  the differences reached +5.32 dB AC RMS and +3.57 dB peak. All channels of
+  the undetuned mono control matched; inter-window A4 drift was below 1e-8
+  cents. This phase check is local to the coherent carrier.
+- In the existing VPS timings p99 thread cost exceeded the callback budget
+  in 2/20 stock cells, 5/20 fixed 2×, 6/20 fixed 4× and 6/20 adaptive. Every
+  crossing involved 16 or 32 voices. These are historical timing cells.
+- Compared with the same four-way velocity-modulated roots, the cascade edit
+  raised median peak/RMS by 12.08/7.01 dB at 0.85 and 24.42/20.34 dB at 1.0.
+  The maximum setting produced 8 to 122243 channel samples above full scale.
+  The range argues for displaying actual output level and duration of overload.
+- Filter each full legato take with a fourth-order 6 kHz high-pass, then
+  measure energy over the union of 3 ms post-retarget windows. The ramp reduced
+  this energy by 28.41–32.46 dB in five factory programs, 5.32 dB in Slalom,
+  and 32.51 dB on the interrupted return. The unchanged control measured 0 dB
+  difference. Whole-take loudness moved at most 0.01 LU. Compare Slalom with
+  Mud Skipper before generalizing: the window includes intended harmonics.
+  No experimental processing is enabled in either consumer.
+
 ### Additional host arithmetic
 
 `python3 -B "$slot" --quick python3 -B "$lab" clock "$D/grid2"`: two tests passed.

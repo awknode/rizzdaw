@@ -208,6 +208,9 @@ def main():
     tone.add_argument('out', type=Path)
     voice = sub.add_parser('voice', help='Under build_slot: compare all factory legato voices')
     voice.add_argument('out', type=Path)
+    screen = sub.add_parser('screen', help='Replay pinned whole-node, stress and expression evidence')
+    screen.add_argument('root', type=Path)
+    screen.add_argument('out', type=Path)
     stress = sub.add_parser('stress', help='Under build_slot: stress the factory, voices and edited patches')
     stress.add_argument('out', type=Path)
     r = sub.add_parser('render', help='Render selected factory programs; keep measurements by default')
@@ -245,6 +248,9 @@ def main():
     elif args.cmd == 'voice':
         from forge_lab_voice import run
         run(args.out)
+    elif args.cmd == 'screen':
+        from forge_lab_screen import run
+        run(args.root, args.out)
     elif args.cmd in ('osc','stress','tone'):
         from forge_lab_osc import run
         run(args.out, stress=args.cmd=='stress', quality=args.cmd=='tone')
