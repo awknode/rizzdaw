@@ -57,8 +57,8 @@ acknowledge the item you actually start. Use the independent fallback if needed.
   advertise prototype expression as production support.
 - PDC: rapid tempo edits and delay limits passed alongside K5 in the temporary
   projection below. [RE static review](https://github.com/mojomast/rizzdaw/blob/017daefe2cb3ae5d492d01c65a5298ca53ac68ce/docs/evidence/nl2-pdc-tempo-review.md)
-  found no adoption blocker in the four-file delta against `e0045cf3`. No
-  direct combined K5 × delayed-effect test yet. Serialize plan changes.
+  found no adoption blocker in the four-file delta against `e0045cf3`. The
+  direct K5 × delayed-effect check below closes the noted fixture gap.
 
 ### Linux integration witness
 
@@ -86,6 +86,15 @@ cargo test --offline --locked -p rizz-engine --test pdc_tempo --test k4_catalog 
 - `pdc_tempo` 3/3: delayed gain and plugin events retained their authored
   timing through one or two tempo edits. The 64 MiB delay limit admitted
   2,796,202 upstream or 2,097,152 downstream frames and rejected each +1.
+
+**LX-K5PDC-01: 1/1 additional pass** on the same temporary tree with
+[this file](probes/k5_delayed.rs) copied into `crates/rizz-engine/tests/k5_delayed.rs`:
+`cargo test --offline --locked -p rizz-engine --test k5_delayed -- --test-threads=1 --nocapture`.
+48 kHz, 127-frame blocks, MIDI FX 48 → 48+55, 337 samples of downstream delay,
+120→150→90 BPM at samples 3025/3125. Both channels match explicit notes bit for
+bit after alignment, unlike the single-note control. Gate edges 3000/3065/3925;
+all render segments allocation guarded. Test-only gate and delay doubles, real
+Forge node. No production merge or acoustic claim.
 
 Windows QA still owns combined native MIDI lint and interaction; the Linux
 tests do not exercise a physical MIDI endpoint or admit the v2 prototype.

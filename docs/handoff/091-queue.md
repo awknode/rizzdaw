@@ -118,8 +118,8 @@ existing checklist; preserve gates and final-note refusal until dispositions. No
 
 | ID | State | Input | Outcome, scope and acceptance | To |
 |---|---|---|---|---|
-| RE-WININV-01 | ACTIVE | W+R | [Locked Windows runtime inventory](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860666845): target-specific licenses, digest and notice gaps; distinguish source-only from real bundle. | Plugin + QA |
-| RE-XPLAT-02 | READY | R+W | Add Windows/Linux checker fixtures for swapped platform, missing module, wrong identity and case collision. Fail precisely and retain valid control. | Plugin |
+| RE-WININV-01 | COMPLETED | W+R | [Locked Windows runtime inventory](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860788660): Linux checked inventory and lock hashes. Actual module/notice comparison awaits a bundle. | Plugin + QA |
+| RE-XPLAT-02 | ACTIVE | R+W | Add Windows/Linux checker fixtures for swapped platform, missing module, wrong identity and case collision. Fail precisely and retain valid control. | Plugin |
 | RE-PORT-03 | READY | P+S | Independently map portable fixtures to canonical patch/program/version evidence. Detect lost non-scalar routes and stale fingerprints without editing adapter tests. | Plugin + Integrator |
 | RE-ROLLBACK-04 | READY | L+N | Offline project compatibility fixture: valid older input, separately upgraded copy, corrupt/future rejection and original hash restoration; preserve different GUI/CLI scope. | QA |
 | RE-NL-05 | READY | N+L | Review sequencer and dynamics telemetry compatibility with NL1 routing and print. Return specific uncovered signal paths or approval with pinned test references. | Linux |
@@ -135,8 +135,8 @@ renders private. Voice-tail change remains deferred. No shared branch integratio
 
 | ID | State | Input | Outcome, scope and acceptance | To |
 |---|---|---|---|---|
-| LX-K5PDC-01 | ACTIVE | N+D | Close RE's cross-feature gap with MIDI FX transformed once into Forge plus compensated downstream tempo automation. Compare to explicit notes, timing and negative control. | RE + QA |
-| LX-FILTER-02 | READY | A+W | Measure whole-instrument resonance staging, peak, RMS, DC and decay in ordinary and extreme patches; preserve matched listening and unchanged baseline. | Interface + Plugin |
+| LX-K5PDC-01 | COMPLETED | N+D | [Cross-feature test](probes/k5_delayed.rs): K5 once into Forge plus downstream tempo automation. Aligned stereo bit-exact to explicit notes through two swaps; untuned single-note control differs. | RE + QA |
+| LX-FILTER-02 | ACTIVE | A+W | Measure whole-instrument resonance staging, peak, RMS, DC and decay in ordinary and extreme patches; preserve matched listening and unchanged baseline. | Interface + Plugin |
 | LX-CLOCK-03 | READY | W+A | Historical timing control: PPQ tie at 44.1 kHz, seek and stale anchors after transport loss; compare legacy vs isolated `deafaa25` PCM and first different sample. | Plugin |
 | LX-KEY-04 | READY | N | Exercise existing sidechain and dynamics telemetry across source removal, delay and mute; assert no stale meter or key, deterministic restoration. | QA |
 | LX-PW-05 | READY | A | Compare moving widths with static controls across rich frames; measure legal harmonics, alias residual, gain, phase, headroom and whole-node cost. Reject silent substitution. | Plugin |
