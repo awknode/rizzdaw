@@ -1531,6 +1531,12 @@ fn playable_surface_exposes_seven_controls_focus_exact_entry_and_feedback() {
             "Escape then Tab must allow focus to leave {label}"
         );
     }
+    assert!(
+        ["Apply", "Cancel", "Instrument", "Playable", "Oscillators", "Filter", "Mod"]
+            .into_iter()
+            .any(|label| h.get_by_label(label).is_focused()),
+        "Escape then Tab must reach chrome outside the rotary surface"
+    );
     h.get_by_label("Cutoff · filter2.cutoff")
         .click_modifiers(egui::Modifiers::COMMAND);
     h.run_steps(4);
