@@ -1494,6 +1494,88 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
 }
 
 #[test]
+fn editor_focus_loss_cancels_fresh_drag_but_not_host_superseded_value() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let mut size: ViewRect = zeroed();
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        let scale = rizz_vm::forge::embedding::FALLBACK_SCALE_FACTOR;
+        let logical_width = (size.right - size.left) as f32 / scale;
+        let logical_height = (size.bottom - size.top) as f32 / scale;
+        let bounds = editor::scalar_control_bounds(2, 7, logical_width, logical_height);
+        let center = bounds.center();
+        let x = (center.x * scale).round() as i32;
+        let y = (center.y * scale).round() as i32;
+        let moved_y = y + (36.0 * scale).round() as i32;
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: moved_y,
+            state: 0,
+        });
+        assert_ne!(plugin.value(index), 0.50);
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        assert_eq!(
+            plugin.value(index),
+            0.50,
+            "fresh focus-loss cancellation must restore the pre-drag baseline"
+        );
+        let events = recorder.0.borrow();
+        let kinds = events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>();
+        assert_eq!(kinds, [0, 1, 1, 2]);
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: moved_y,
+            state: 0,
+        });
+        assert_ne!(plugin.value(index), 0.50);
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.40), kResultOk);
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        assert_eq!(
+            plugin.value(index),
+            0.40,
+            "a host-superseded focus-loss cancellation must not overwrite the host value"
+        );
+        let events = recorder.0.borrow();
+        let kinds = events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>();
+        assert_eq!(kinds, [0, 1, 2]);
+        drop(events);
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_arrow_keyup_requires_consumed_matching_keydown() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());

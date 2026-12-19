@@ -1204,7 +1204,7 @@ impl IPlugViewTrait for EditorView {
         };
         if end_drag {
             self.release_pointer_capture();
-            self.close_gesture_without_writeback();
+            let _ = self.finish_gesture(true, false);
         }
         self.refresh_visual();
         kResultOk
