@@ -1,5 +1,7 @@
 # RizzDAW · rolling engineering queue
 
+**All roles, resume and handoff:** read inbox ID 7819939091, then `git fetch --no-tags origin task/091-team-handoff` and `git show FETCH_HEAD:docs/handoff/091-queue.md` before selecting work or reporting idle. Check all READY rows, including out-of-order IDs. No checkout or reset of your own branch.
+
 [Live inbox](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091) · [Receipt protocol](091-next-wave.md#assignment-receipts) · [Earlier claims and results](https://github.com/mojomast/rizzdaw/blob/2687dfaddee9ae474d53e67eaf55cd3680b81180/docs/handoff/091-queue.md) · [One C1 checklist](091-convergence.md)
 
 **Standing self-dispatch.** One primary per role. A newer valid claim takes precedence over the snapshot. Take the first eligible READY at completion/blockage; a runnable consumer handoff can preempt at that boundary. If blocked use the independent fallback. No owner wait. Issue one `ACK <ID> <receiver role> <full source SHA> STARTED` or `BLOCKED — reason` on the section PR only at actual start or blockage. ACTIVE means assigned; only a receiver receipt confirms start. Skip existing results, preserve branches and unpublished work. Keep ≥3 ready plus one fallback per role. Refill at each handoff, immediately below two.
@@ -43,8 +45,7 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-FILTER-14 | ACTIVE | U+I | Continue from ENV1 at `817c3b5b0290797336f9ecd3e1643b364ecbf47a`. Bind cutoff, resonance, mode and response with units; check inactive state and safe reset at compact width. | QA |
-| WI-OSC-15 | READY | U+I | Independent A/B table, frame, level and stack edits; check detune identity, no sibling change. | QA |
+| WI-OSC-15 | ACTIVE | U+I | Continue from filter `f5bc22bad3b0bf5c3655058c7fe3b29ecf5d507a`. Independent A/B table, frame, level and stack edits; check detune identity, no sibling change. | QA |
 | WI-LFO-16 | READY | U+I | Free/sync, division and origin within the draft; preserve exact choices and booleans through reload. | QA |
 | WI-MATRIX-17 | READY | U+I | Supersedes WI-MOD-08. Route velocity via wheel to frame, adjust depth, remove/revert; protect full matrix and retain unrelated routes. | QA |
 | WI-VOICE-21 | READY | L+E | Supersedes WI-VOICE-20. Mount voice mode/limit and glide including modulated zero-base eligibility. Edit a draft, cancel and apply, protect audition and verify recalled state. | QA |
@@ -106,15 +107,16 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-ATOMIC-28 | ACTIVE | Z+O+U | Test the preset interchange file lifecycle for concurrent overwrite, interrupted replace and stale selected identities using disposable fixtures; expose failing transitions to host owners. | Both hosts |
-| RE-GLIDE-30 | READY | O+E | Supply a zero-base modulation interchange vector with active and inverted glide routes. Confirm host-bound plain units, preserved trigger and no double normalization. | Both hosts |
+| RE-GLIDE-30 | ACTIVE | O+E | Supply a zero-base modulation interchange vector with active and inverted glide routes. Confirm host-bound plain units, preserved trigger and no double normalization. | Both hosts |
 | RE-PRESS-31 | READY | O+G | Distinguish pressure track, velocity and aftertouch import/export capability in Studio and Plugin. Provide one exact MIDI pressure phrase and report unsupported or discarded events. | QA |
 | RE-ALIAS-32 | READY | O+N | Exercise project relocation with two same-name sample files and different hashes. Recover only exact references, preserve both originals. | Integrator |
 | RE-ADSR-33 | READY | O+I | Compare envelope seconds and retrigger labels with the recipe loader for all three envelopes. Preserve non-default shapes on round trip and report unrepresentable values. | Both hosts |
 | RE-SCORE-34 | READY | O+Q | Supply a portable score interchange fixture with staggered chord starts and same-key adjacent notes. Require exact ticks, lane ownership and off ordering through conversion. | QA |
 | RE-KEYS-35 | READY | O+H | Exercise typed display round-trips on unit conversion boundaries and half steps. Compare normalized precision separately from display string stability. | Plugin |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
-| RE-PORTNAME-29 | FALLBACK | O+I | Preserve original preset display name through safe-filename export and import: enforce stable repeated export for combining marks, reserved roots and case aliases. | Both hosts |
+| RE-STEMS-36 | READY | O+N | Verify relocated stereo stem project with whole-song aligned clips and terminal silence. Check hashes and detect switched channel, sample rate or start. | Linux |
+| RE-TAIL-37 | READY | O+Q | Compute independent natural note-off and tail bounds across tempos from Low Tide recipes and schedules, distinguish envelope, voice retirement and actual PCM. | QA |
+| RE-WAV-38 | FALLBACK | O | Disposable PCM24/float WAV duration and channel-order controls, reject short data, frame alignment errors and nonfinite audio. | Linux |
 
 ### Linux Coordinator · #2
 
@@ -122,7 +124,7 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-CODEC-58 | ACTIVE | Q | Compare the six private previews with the matched stereo WAVs: decoded level, true peak, stereo fold and length. | Owner |
+| LX-SHOW-63 | ACTIVE | Q | Build from `b352bfb89393969d0c03f247eb9334c374183a0d`: 32-bar original stock showcase, editable score and stems, verified private MP3 and lossless delivery. | Owner |
 | LX-TUNE-59 | READY | Q | Test low-register beating and pitch drift on centered and spread Prism notes. Preserve original and isolate detune, unison and random phase. | Both hosts |
 | LX-PICKUP-60 | READY | Q | Shift the first lead pickup around the bass attack. Compare transient masking under matched levels with the two original solo stems. | Studio |
 | LX-ENV-61 | READY | Q | Test release-curve shaping at equal duration against overlapping chord attacks. Quantify decay midpoint and next attack separation. | Interface |
@@ -131,6 +133,8 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [WI-FILTER-14](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7868298100) delivered, 236/236 reported. RE-ATOMIC-28 and [RE-PORTNAME-29](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7868264090) complete. [RE-GLIDE-30 dispatch](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7868306236) restores missed rows 30–35. LX-CODEC-58 verified six private previews.
 
 - [WI-ADSR-13](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7868192361) delivered on the exact I VM. RE-DICT-25, RE-TEMPO-26 and RE-HISTORY-27 delivered through `169b34f9`. LX-HUMAN-49 through LX-STACK-57 delivered at `2d034076` and `b352bfb8`: staggered trio, fixed headroom test, pressure carry and Arcwire score swell.
 
