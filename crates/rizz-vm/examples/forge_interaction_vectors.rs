@@ -98,6 +98,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let lfo_section = match vectors::validate_lfo_section_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let peak_indicator = match vectors::validate_peak_indicator_vectors() {
         Ok(report) => report,
         Err(error) => {
@@ -118,6 +125,7 @@ fn main() {
             "envelope_adsr_focus_count": envelope_adsr.focus_order.len(),
             "filter_response_focus_count": filter_response.focus_order.len(),
             "oscillator_section_focus_count": oscillator_section.focus_order.len(),
+            "lfo_section_focus_count": lfo_section.focus_order.len(),
             "peak_indicator_reset_focus_order": peak_indicator.reset_focus_order,
             "reports": reports,
             "direct_reports": direct_reports,
@@ -130,6 +138,7 @@ fn main() {
             "envelope_adsr": envelope_adsr,
             "filter_response": filter_response,
             "oscillator_section": oscillator_section,
+            "lfo_section": lfo_section,
             "peak_indicator": peak_indicator,
         }))
         .expect("serialize vector reports")

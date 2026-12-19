@@ -1,7 +1,10 @@
 use super::sound::contextual_destination_feedback;
 use super::*;
 use crate::vm::forge::{
-    analysis::{LfoShape, RatePatternShape},
+    lfo::{
+        LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceView, LfoPreviewKind,
+        LfoRatePatternView, LfoScalarView, lfo_section_required_height, lfo_section_view,
+    },
     modulation::{RatePatternEdit, SOURCES, destinations, divisions},
 };
 use serde_json::Value;
@@ -69,12 +72,12 @@ fn route_choices(ui: &mut Ui, owner: &str, route: &mut Value, depth: &str) {
     destination_choice(ui, owner, route);
 }
 
-fn pattern_strip(ui: &mut Ui, pattern: &RatePatternShape) -> egui::Response {
+fn pattern_strip(ui: &mut Ui, pattern: &LfoRatePatternView, height: f32) -> egui::Response {
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 42.), egui::Sense::hover());
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 6., theme::BG);
-    let total = pattern.total_ticks().max(1) as f32;
+    let total = pattern.total_ticks.max(1) as f32;
     let mut x = rect.left();
     for (i, step) in pattern.steps.iter().enumerate() {
         let width = rect.width() * step.length_ticks as f32 / total;
@@ -131,6 +134,63 @@ impl Editor {
         }
     }
 
+    fn lfo_choice_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &LfoChoiceView) {
+        let label = format!("{} · {}", lane.caption, lane.key);
+        if lane.role == crate::vm::forge::control::Role::CheckBox {
+            let selected = lane.choices.iter().find(|choice| choice.selected);
+            let target = lane.choices.iter().find(|choice| !choice.selected);
+            let mut on = selected
+                .and_then(|choice| choice.wire.as_bool())
+                .unwrap_or(false);
+            let enabled = target.is_some_and(|choice| choice.enabled);
+            let response = ui.add_enabled(enabled, egui::Checkbox::new(&mut on, &lane.caption));
+            let response = describe(response, &label, &lane.accessibility_help);
+            if response.changed()
+                && let Some(target) = target
+            {
+                self.error = d.set(&lane.key, target.wire.clone()).err();
+            }
+            return;
+        }
+
+        let mut selected_wire = None;
+        ui.vertical(|ui| {
+            ui.colored_label(theme::TEXT_DIM, &lane.caption);
+            let response = egui::ComboBox::from_id_salt(&lane.key)
+                .width(lane.bounds.width.clamp(86., 150.))
+                .selected_text(&lane.value)
+                .show_ui(ui, |ui| {
+                    for option in &lane.choices {
+                        let widget = egui::Button::selectable(option.selected, &option.label);
+                        let response = ui.add_enabled(option.enabled, widget);
+                        let response = if let Some(reason) = &option.disabled_reason {
+                            response.on_hover_text(reason)
+                        } else {
+                            response
+                        };
+                        if response.clicked() {
+                            selected_wire = Some(option.wire.clone());
+                        }
+                    }
+                })
+                .response;
+            describe(response, &label, &lane.accessibility_help);
+        });
+        if let Some(wire) = selected_wire {
+            self.error = d.set(&lane.key, wire).err();
+        }
+    }
+
+    fn lfo_scalar_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &LfoScalarView) {
+        if lane.enabled {
+            self.control_sized(ui, d, &lane.key, &lane.caption, lane.bounds.width);
+        } else {
+            ui.add_enabled_ui(false, |ui| {
+                self.control_sized(ui, d, &lane.key, &lane.caption, lane.bounds.width);
+            });
+        }
+    }
+
     fn lfo_card(&mut self, ui: &mut Ui, d: &mut Draft) {
         card(ui, "LOW FREQUENCY OSCILLATOR", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -138,85 +198,141 @@ impl Editor {
                     ui.selectable_value(&mut self.lfo, i, format!("LFO {}", i + 1));
                 }
             });
-            let prefix = format!("lfo{}", self.lfo + 1);
+            let number = self.lfo + 1;
+            let prefix = format!("lfo{number}");
             let key = |suffix: &str| format!("{prefix}.{suffix}");
-            if let Some(shape) = LfoShape::read(d, self.lfo + 1) {
-                if let Some(samples) = shape.waveform(256) {
-                    describe(
-                        plot(ui, &samples, 76., AQUA),
-                        &format!("{prefix} waveform preview"),
-                        "Canonical modulation waveform preview at 120 BPM, limited to eight cycles for fast rates.",
-                    );
-                } else if let Some(pattern) = RatePatternShape::read(d, self.lfo + 1) {
-                    let response = pattern_strip(ui, &pattern);
-                    let steps = pattern
-                        .steps
-                        .iter()
-                        .map(|step| format!("{} at {}", step.length, step.rate))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    describe(
-                        response,
-                        &format!("{prefix} rate pattern structure"),
-                        &format!(
-                            "Structural {} rate pattern with {} steps over {} ticks: {steps}.",
-                            pattern.mode_label(),
-                            pattern.steps.len(),
-                            pattern.total_ticks(),
-                        ),
-                    );
-                    ui.colored_label(
-                        theme::TEXT_DIM,
-                        format!(
-                            "{} phase  ·  {} steps  ·  {:.2} bars",
-                            pattern.mode_label(),
-                            pattern.steps.len(),
-                            pattern.total_ticks() as f32 / 3840.,
-                        ),
-                    );
-                } else {
-                    ui.colored_label(
-                        theme::TEXT_DIM,
-                        "Rate pattern active — fixed musical preview hidden",
-                    );
-                }
-                if shape.has_gate_motion()
-                    && let Some(gate) = shape.gate(128)
-                {
-                    describe(
-                        plot_positive(ui, &gate, 18., LILAC),
-                        &format!("{prefix} delay and fade preview"),
-                        "Canonical modulation activation depth, including delay and fade.",
-                    );
-                }
+            let width = ui.available_width();
+            if width < LFO_SECTION_MINIMUM_WIDTH {
+                ui.colored_label(
+                    theme::WARNING,
+                    format!(
+                        "LFO section requires at least {LFO_SECTION_MINIMUM_WIDTH:.0} logical points"
+                    ),
+                );
+                return;
+            }
+            let compact = width < LFO_SECTION_COMPACT_WIDTH;
+            let height = lfo_section_required_height(compact);
+            let Ok(view) = lfo_section_view(d, number, width, height) else {
+                ui.colored_label(theme::WARNING, "Unavailable LFO section contract");
+                return;
+            };
+
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(AQUA, RichText::new(&view.title).strong());
+                describe(
+                    ui.colored_label(theme::TEXT_DIM, &view.status_text),
+                    &format!("{prefix} section status"),
+                    &view.accessibility_status,
+                );
+            });
+            if !view.inactive_summary.is_empty() {
+                describe(
+                    ui.colored_label(theme::TEXT_DIM, view.inactive_summary.join(" · ")),
+                    &format!("{prefix} inactive control state"),
+                    &view.accessibility_status,
+                );
             }
             ui.horizontal_wrapped(|ui| {
-                for (suffix, label) in [
-                    ("shape", "Shape"),
-                    ("sync", "Division"),
-                    ("origin", "Origin"),
-                ] {
-                    self.control(ui, d, &key(suffix), label);
-                }
+                self.lfo_choice_control(ui, d, &view.shape);
+                self.lfo_choice_control(ui, d, &view.sync);
             });
             ui.horizontal_wrapped(|ui| {
-                self.control(ui, d, &key("global"), "Global");
-                self.control(ui, d, &key("bipolar"), "Bipolar");
+                self.lfo_choice_control(ui, d, &view.origin);
+                self.lfo_choice_control(ui, d, &view.global);
+                self.lfo_choice_control(ui, d, &view.bipolar);
             });
-            ui.horizontal_wrapped(|ui| {
-                for (suffix, label) in [
-                    ("rate", "Free rate"),
-                    ("fine", "Fine"),
-                    ("phase", "Phase"),
-                    ("width", "Width"),
-                    ("delay", "Delay"),
-                    ("fade", "Fade"),
-                ] {
-                    self.control(ui, d, &key(suffix), label);
+
+            match view.preview.kind {
+                LfoPreviewKind::Waveform => {
+                    let gate = view.preview.gate_samples.as_ref();
+                    let waveform_height = if gate.is_some() {
+                        (view.preview.bounds.height - 22.).max(48.)
+                    } else {
+                        view.preview.bounds.height
+                    };
+                    describe(
+                        plot(ui, &view.preview.samples, waveform_height, AQUA),
+                        &view.preview.accessibility_label,
+                        &view.preview.accessibility_help,
+                    );
+                    if let Some(gate) = gate {
+                        describe(
+                            plot_positive(ui, gate, 18., LILAC),
+                            &format!("{prefix} delay and fade preview"),
+                            "Canonical modulation activation depth, including delay and fade.",
+                        );
+                    }
                 }
-            });
+                LfoPreviewKind::RatePattern => {
+                    if let Some(pattern) = &view.preview.pattern {
+                        let strip_height = if view.preview.gate_samples.is_some() {
+                            (view.preview.bounds.height - 24.).max(42.)
+                        } else {
+                            view.preview.bounds.height
+                        };
+                        let response = pattern_strip(ui, pattern, strip_height);
+                        let steps = pattern
+                            .steps
+                            .iter()
+                            .map(|step| format!("{} at {}", step.length, step.rate))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        describe(
+                            response,
+                            &view.preview.accessibility_label,
+                            &format!(
+                                "Structural {} rate pattern with {} steps over {} ticks: {steps}. {}",
+                                pattern.mode_label,
+                                pattern.steps.len(),
+                                pattern.total_ticks,
+                                view.preview.accessibility_help,
+                            ),
+                        );
+                        ui.colored_label(
+                            theme::TEXT_DIM,
+                            format!(
+                                "{} phase  ·  {} steps  ·  {:.2} bars",
+                                pattern.mode_label,
+                                pattern.steps.len(),
+                                pattern.total_ticks as f32 / 3840.,
+                            ),
+                        );
+                        if let Some(gate) = &view.preview.gate_samples {
+                            describe(
+                                plot_positive(ui, gate, 18., LILAC),
+                                &format!("{prefix} delay and fade preview"),
+                                "Canonical modulation activation depth, including delay and fade.",
+                            );
+                        }
+                    }
+                }
+                LfoPreviewKind::Unavailable => {
+                    ui.colored_label(theme::TEXT_DIM, "Modulation preview unavailable");
+                }
+            }
+
+            if view.frame.compact {
+                ui.horizontal_wrapped(|ui| {
+                    for lane in &view.scalar_controls[..4] {
+                        self.lfo_scalar_control(ui, d, lane);
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for lane in &view.scalar_controls[4..] {
+                        self.lfo_scalar_control(ui, d, lane);
+                    }
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    for lane in &view.scalar_controls {
+                        self.lfo_scalar_control(ui, d, lane);
+                    }
+                });
+            }
+
             if d.value(&key("shape")) == Some(json!("steps")) {
-                self.control(ui, d, &key("count"), "Step count");
+                ui.colored_label(theme::TEXT_DIM, "Step values");
                 let count = d.value(&key("count")).and_then(|v| v.as_u64()).unwrap_or(2);
                 ui.horizontal_wrapped(|ui| {
                     for n in 1..=count {

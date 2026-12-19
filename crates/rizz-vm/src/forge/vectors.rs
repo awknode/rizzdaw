@@ -30,6 +30,10 @@ use super::filter::{
     FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
     filter_response_required_height, filter1_response_view,
 };
+use super::lfo::{
+    LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
+    lfo_section_required_height, lfo_section_view, lfo1_section_view,
+};
 use super::oscillator::{
     OscillatorScalarTaper, OscillatorSectionView, osc1_section_view, oscillator_section_frame,
     oscillator_section_required_height, oscillator_section_view,
@@ -3658,6 +3662,394 @@ pub fn validate_direct_vector(
         ));
     }
     Ok(report)
+}
+
+/// Canonical machine-readable result of the cohesive LFO section vectors.
+/// The views are serializable host-neutral state; native painting, focus
+/// delivery, undo and publication remain consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSectionVectorReport {
+    pub compact: LfoSectionView,
+    pub expanded: LfoSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub default_rate_label: String,
+    pub default_division_label: Option<String>,
+    pub default_inactive_summary: Vec<String>,
+    pub default_origin_free_enabled: bool,
+    pub default_origin_note_enabled: bool,
+    pub free_rate_enabled_after_free_sync: bool,
+    pub free_origin_enabled_after_free_sync: bool,
+    pub division_disabled_while_origin_free: bool,
+    pub free_rate_text: String,
+    pub triplet_division_label: Option<String>,
+    pub typed_min_phase_normalized: f64,
+    pub typed_max_phase_normalized: f64,
+    pub fine_phase_delta: f64,
+    pub width_enabled_for_pulse: bool,
+    pub width_disabled_for_square: bool,
+    pub count_enabled_for_steps: bool,
+    pub count_disabled_for_sine: bool,
+    pub global_on_disabled_for_note_origin: bool,
+    pub pattern_preview_kind: LfoPreviewKind,
+    pub pattern_step_count: usize,
+    pub pattern_total_ticks: i64,
+    pub waveform_hidden_for_pattern: bool,
+    pub sync_free_disabled_with_pattern: bool,
+    pub pattern_disabled_reason: Option<String>,
+    pub independent_rate_labels: [String; 2],
+    pub preview_matches_canonical_analysis: bool,
+    pub gate_matches_canonical_analysis: bool,
+    pub phase_cancel_restored_opening_patch: bool,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub preview_contract: &'static str,
+    pub entry_contract: &'static str,
+}
+
+fn choice_option<'a>(
+    view: &'a super::lfo::LfoChoiceView,
+    value: &str,
+) -> Result<&'a super::lfo::LfoChoiceOptionView, String> {
+    view.choices
+        .iter()
+        .find(|choice| choice.value == value)
+        .ok_or_else(|| format!("missing LFO choice {value} in {}", view.key))
+}
+
+fn hit_geometry_valid(frame: &super::lfo::LfoSectionFrame, scalar_width: f32) -> bool {
+    let all_bounds = Vec::from_iter(
+        [
+            frame.shape_bounds,
+            frame.sync_bounds,
+            frame.origin_bounds,
+            frame.global_bounds,
+            frame.bipolar_bounds,
+            frame.preview_bounds,
+        ]
+        .into_iter()
+        .chain(frame.scalar_control_bounds),
+    );
+    let overlaps = |a: LogicalRect, b: LogicalRect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    !all_bounds.iter().any(|bounds| {
+        bounds.width < scalar_width
+            || bounds.right() > frame.width + 0.01
+            || bounds.bottom() > frame.required_height + 0.01
+    }) && !all_bounds.iter().enumerate().any(|(index, bounds)| {
+        all_bounds
+            .iter()
+            .skip(index + 1)
+            .any(|other| overlaps(*bounds, *other))
+    })
+}
+
+/// Validate compact/expanded geometry, focus order, division labels,
+/// free/sync conditional truth, note/transport/free origin constraints,
+/// canonical modulation preview, inactive scalar states, exact endpoints,
+/// independent LFOs and cancellation semantics.
+pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty)?;
+    let compact_height = lfo_section_required_height(true);
+    let expanded_height = lfo_section_required_height(false);
+    let compact = lfo1_section_view(&draft, 300., compact_height)?;
+    let expanded = lfo1_section_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || expanded.frame.compact
+        || compact.preview.samples.len() != super::lfo::LFO_PREVIEW_POINTS
+        || compact.sync.choices.len() != 22
+    {
+        return Err("compact LFO section shape mismatch".into());
+    }
+    if compact.scalar_controls[0].taper != LfoScalarTaper::Log
+        || compact.scalar_controls[2].taper != LfoScalarTaper::Linear
+        || compact.scalar_controls[6].taper != LfoScalarTaper::Integer
+        || compact.scalar_controls[0].unit != "Hz"
+        || compact.scalar_controls[2].unit != "degrees"
+    {
+        return Err("LFO canonical taper/unit mismatch".into());
+    }
+    if (compact.scalar_controls[2].keyboard_step - 0.01).abs() > VECTOR_EPSILON
+        || (compact.scalar_controls[2].keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
+    {
+        return Err("LFO keyboard precision vector mismatch".into());
+    }
+    let focus_keys = vec![
+        compact.shape.key.clone(),
+        compact.sync.key.clone(),
+        compact.origin.key.clone(),
+        compact.global.key.clone(),
+        compact.bipolar.key.clone(),
+        compact.scalar_controls[0].key.clone(),
+        compact.scalar_controls[1].key.clone(),
+        compact.scalar_controls[2].key.clone(),
+        compact.scalar_controls[3].key.clone(),
+        compact.scalar_controls[4].key.clone(),
+        compact.scalar_controls[5].key.clone(),
+        compact.scalar_controls[6].key.clone(),
+    ];
+    let focus_order = vec![
+        compact.shape.focus_order,
+        compact.sync.focus_order,
+        compact.origin.focus_order,
+        compact.global.focus_order,
+        compact.bipolar.focus_order,
+        compact.scalar_controls[0].focus_order,
+        compact.scalar_controls[1].focus_order,
+        compact.scalar_controls[2].focus_order,
+        compact.scalar_controls[3].focus_order,
+        compact.scalar_controls[4].focus_order,
+        compact.scalar_controls[5].focus_order,
+        compact.scalar_controls[6].focus_order,
+    ];
+    if focus_keys
+        != [
+            "lfo1.shape",
+            "lfo1.sync",
+            "lfo1.origin",
+            "lfo1.global",
+            "lfo1.bipolar",
+            "lfo1.rate",
+            "lfo1.fine",
+            "lfo1.phase",
+            "lfo1.delay",
+            "lfo1.fade",
+            "lfo1.width",
+            "lfo1.count",
+        ]
+        || focus_order != (1..=12).collect::<Vec<_>>()
+    {
+        return Err("LFO focus vector mismatch".into());
+    }
+    let default_rate_label = compact.rate_label.clone();
+    let default_division_label = compact.division_label.clone();
+    let default_inactive_summary = compact.inactive_summary.clone();
+    if default_rate_label != "1/4"
+        || default_division_label.as_deref() != Some("1/4")
+        || compact.scalar_controls[0].enabled
+        || compact.scalar_controls[5].enabled
+        || compact.scalar_controls[6].enabled
+        || compact.scalar_controls[0].activity != LfoControlActivity::Inactive
+    {
+        return Err(format!(
+            "default LFO rate/inactive state mismatch: {default_rate_label} {:?} {:?}",
+            default_division_label, default_inactive_summary
+        ));
+    }
+    let default_origin_free_enabled = choice_option(&compact.origin, "free")?.enabled;
+    let default_origin_note_enabled = choice_option(&compact.origin, "note")?.enabled;
+    if default_origin_free_enabled || !default_origin_note_enabled {
+        return Err("default LFO origin availability mismatch".into());
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.sync", "free")?;
+    let free_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let free_rate_enabled_after_free_sync = free_view.scalar_controls[0].enabled;
+    let free_origin_enabled_after_free_sync = choice_option(&free_view.origin, "free")?.enabled;
+    if !free_rate_enabled_after_free_sync || !free_origin_enabled_after_free_sync {
+        return Err("free sync did not activate free rate/free origin state".into());
+    }
+    commit_scalar_type(&mut draft, "lfo1.rate", "2 Hz")?;
+    commit_scalar_type(&mut draft, "lfo1.origin", "free")?;
+    let free_rate_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let free_rate_text = free_rate_view.rate_label.clone();
+    let division_disabled_while_origin_free = !choice_option(&free_rate_view.sync, "1/4")?.enabled;
+    if free_rate_text != "2.00 Hz" || !division_disabled_while_origin_free {
+        return Err(format!(
+            "free rate/origin conditional mismatch: {free_rate_text}, division disabled {division_disabled_while_origin_free}"
+        ));
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.origin", "transport")?;
+    commit_scalar_type(&mut draft, "lfo1.sync", "1/8T")?;
+    let triplet_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let triplet_division_label = triplet_view.division_label.clone();
+    if triplet_division_label.as_deref() != Some("1/8T") || triplet_view.scalar_controls[0].enabled
+    {
+        return Err("triplet division label/free-rate inactive mismatch".into());
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.shape", "pulse")?;
+    let pulse_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let width_enabled_for_pulse = pulse_view.scalar_controls[5].enabled;
+    commit_scalar_type(&mut draft, "lfo1.shape", "square")?;
+    let square_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let width_disabled_for_square = !square_view.scalar_controls[5].enabled;
+    commit_scalar_type(&mut draft, "lfo1.shape", "steps")?;
+    let steps_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let count_enabled_for_steps = steps_view.scalar_controls[6].enabled;
+    commit_scalar_type(&mut draft, "lfo1.shape", "sine")?;
+    let sine_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let count_disabled_for_sine = !sine_view.scalar_controls[6].enabled;
+    if !width_enabled_for_pulse
+        || !width_disabled_for_square
+        || !count_enabled_for_steps
+        || !count_disabled_for_sine
+    {
+        return Err("LFO shape-dependent inactive scalar state mismatch".into());
+    }
+
+    let typed_min_phase_normalized = commit_type_normalized(&mut draft, "lfo1.phase", "0")?;
+    let typed_max_phase_normalized = commit_type_normalized(&mut draft, "lfo1.phase", "360")?;
+    if typed_min_phase_normalized != 0. || typed_max_phase_normalized != 1. {
+        return Err("LFO phase endpoint mismatch".into());
+    }
+    commit_scalar_reset(&mut draft, "lfo1.phase")?;
+    let mut fine = rotary_control_begin(&draft, "lfo1.phase")
+        .ok_or("LFO vector missing fine phase control")?;
+    let gesture = fine.control().step_gesture(1., true);
+    fine.change(&mut draft, gesture)?;
+    fine.commit(&mut draft)?;
+    let fine_phase_delta = ScalarControl::bind(&draft, "lfo1.phase")
+        .ok_or("LFO vector missing fine phase result")?
+        .normalized();
+    if (fine_phase_delta - 0.001).abs() > VECTOR_EPSILON {
+        return Err(format!("LFO fine phase delta mismatch: {fine_phase_delta}"));
+    }
+
+    let opening_after_phase = draft.patch().clone();
+    let mut cancel = rotary_control_begin(&draft, "lfo1.phase")
+        .ok_or("LFO vector missing cancellation control")?;
+    let gesture = cancel.control().step_gesture(2., false);
+    cancel.change(&mut draft, gesture)?;
+    let end = cancel.cancel(&mut draft)?;
+    let phase_cancel_restored_opening_patch = draft.patch() == &opening_after_phase;
+    if end != (ScalarGestureEnd::Cancel { restored: true }) || !phase_cancel_restored_opening_patch
+    {
+        return Err("LFO cancellation did not restore exact state".into());
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.delay", "0.5")?;
+    commit_scalar_type(&mut draft, "lfo1.fade", "0.75")?;
+    let canonical_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let analysis = super::analysis::LfoShape::read(&draft, 1)
+        .ok_or("LFO vector missing canonical analysis")?;
+    let canonical_waveform = analysis
+        .waveform(super::lfo::LFO_PREVIEW_POINTS)
+        .ok_or("LFO vector missing canonical waveform")?;
+    let canonical_gate = analysis
+        .gate(super::lfo::LFO_GATE_POINTS)
+        .ok_or("LFO vector missing canonical gate")?;
+    let preview_matches_canonical_analysis = canonical_view.preview.samples == canonical_waveform;
+    let gate_matches_canonical_analysis =
+        canonical_view.preview.gate_samples.as_ref() == Some(&canonical_gate);
+    if !preview_matches_canonical_analysis || !gate_matches_canonical_analysis {
+        return Err("LFO preview diverged from canonical DSP analysis".into());
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.global", "on")?;
+    let global_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let global_on_disabled_for_note_origin = !choice_option(&global_view.origin, "note")?.enabled;
+    if !global_on_disabled_for_note_origin {
+        return Err("global transport origin constraint mismatch".into());
+    }
+    commit_scalar_type(&mut draft, "lfo1.global", "off")?;
+
+    let steps: Vec<_> = [("1/2", "1/4"), ("1/4", "hold"), ("1/8T", "1/16")]
+        .into_iter()
+        .map(|(length, rate)| json!({"length":length,"rate":rate}))
+        .collect();
+    draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"continuous","steps":steps})),
+    )?;
+    let pattern_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let pattern = pattern_view
+        .preview
+        .pattern
+        .as_ref()
+        .ok_or("LFO vector missing structural pattern view")?;
+    let pattern_preview_kind = pattern_view.preview.kind;
+    let pattern_step_count = pattern.steps.len();
+    let pattern_total_ticks = pattern.total_ticks;
+    let waveform_hidden_for_pattern = pattern_view.preview.samples.is_empty();
+    let sync_free_choice = choice_option(&pattern_view.sync, "free")?;
+    let sync_free_disabled_with_pattern = !sync_free_choice.enabled;
+    let pattern_disabled_reason = sync_free_choice.disabled_reason.clone();
+    if pattern_preview_kind != LfoPreviewKind::RatePattern
+        || pattern_step_count != 3
+        || pattern_total_ticks != 3200
+        || !waveform_hidden_for_pattern
+        || !sync_free_disabled_with_pattern
+        || !pattern_disabled_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("clear the rate pattern"))
+    {
+        return Err(format!(
+            "LFO structural pattern preview/free-sync constraint mismatch: kind {pattern_preview_kind:?} count {pattern_step_count} ticks {pattern_total_ticks} hidden {waveform_hidden_for_pattern} disabled {sync_free_disabled_with_pattern} reason {pattern_disabled_reason:?}"
+        ));
+    }
+
+    draft.pattern("lfo1.pattern", None)?;
+    commit_scalar_type(&mut draft, "lfo1.sync", "free")?;
+    commit_scalar_type(&mut draft, "lfo1.rate", "2 Hz")?;
+    commit_scalar_type(&mut draft, "lfo2.sync", "free")?;
+    commit_scalar_type(&mut draft, "lfo2.rate", "4 Hz")?;
+    let lfo1_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let lfo2_view = lfo_section_view(&draft, 2, 300., compact_height)?;
+    let independent_rate_labels = [lfo1_view.rate_label.clone(), lfo2_view.rate_label.clone()];
+    if independent_rate_labels != ["2.00 Hz".to_owned(), "4.00 Hz".to_owned()] {
+        return Err(format!(
+            "independent LFO rate state mismatch: {independent_rate_labels:?}"
+        ));
+    }
+
+    let compact_hit_geometry_valid = hit_geometry_valid(
+        &compact.frame,
+        super::control::ROTARY_CONTROL_COMPACT_SIZE.width,
+    );
+    let expanded_hit_geometry_valid = hit_geometry_valid(
+        &expanded.frame,
+        super::control::ROTARY_CONTROL_EXPANDED_SIZE.width,
+    );
+    if !compact_hit_geometry_valid || !expanded_hit_geometry_valid {
+        return Err("LFO logical hit geometry mismatch".into());
+    }
+
+    Ok(LfoSectionVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: lfo_section_frame(279., compact_height).is_err(),
+        short_height_rejected: lfo_section_frame(300., compact_height - 1.).is_err(),
+        focus_order,
+        focus_keys,
+        default_rate_label,
+        default_division_label,
+        default_inactive_summary,
+        default_origin_free_enabled,
+        default_origin_note_enabled,
+        free_rate_enabled_after_free_sync,
+        free_origin_enabled_after_free_sync,
+        division_disabled_while_origin_free,
+        free_rate_text,
+        triplet_division_label,
+        typed_min_phase_normalized,
+        typed_max_phase_normalized,
+        fine_phase_delta,
+        width_enabled_for_pulse,
+        width_disabled_for_square,
+        count_enabled_for_steps,
+        count_disabled_for_sine,
+        global_on_disabled_for_note_origin,
+        pattern_preview_kind,
+        pattern_step_count,
+        pattern_total_ticks,
+        waveform_hidden_for_pattern,
+        sync_free_disabled_with_pattern,
+        pattern_disabled_reason,
+        independent_rate_labels,
+        preview_matches_canonical_analysis,
+        gate_matches_canonical_analysis,
+        phase_cancel_restored_opening_patch,
+        compact_hit_geometry_valid,
+        expanded_hit_geometry_valid,
+        preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; structural rate patterns hide the waveform rather than approximating a second clock",
+        entry_contract: "exact entry is canonical scalar input; coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
+    })
 }
 
 /// Serializable measured-output peak vector evidence. The levels in this

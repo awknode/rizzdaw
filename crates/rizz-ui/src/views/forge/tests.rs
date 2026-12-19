@@ -765,6 +765,123 @@ fn mod_page_shows_live_source_destinations() {
     assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
 }
 
+fn mod_harness(draft: Draft) -> Harness<'static, (Editor, Draft)> {
+    Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        )
+}
+
+#[test]
+fn lfo_section_synced_division_shows_labels_preview_and_inactive_scalars() {
+    let mut h = mod_harness(fixture());
+    h.run_steps(4);
+    assert_eq!(
+        h.query_all_by_label_contains("sine · 1/8T · transport · On")
+            .count(),
+        1
+    );
+    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
+    assert!(
+        h.query_all_by_label_contains("Free rate is inactive while a musical division is selected")
+            .count()
+            > 0
+    );
+    for label in [
+        "Free rate · lfo1.rate",
+        "Width · lfo1.width",
+        "Step count · lfo1.count",
+    ] {
+        assert!(
+            h.get_by_label(label).accesskit_node().is_disabled(),
+            "{label} should be disabled in synced sine state"
+        );
+    }
+    assert!(
+        !h.get_by_label("Phase · lfo1.phase")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn lfo_section_free_rate_and_free_origin_are_active_when_canonically_compatible() {
+    let mut draft = fixture();
+    draft.set("lfo1.global", json!(false)).unwrap();
+    draft.set("lfo1.sync", json!("free")).unwrap();
+    draft.set("lfo1.origin", json!("free")).unwrap();
+    draft.set_plain("lfo1.rate", 2.).unwrap();
+    let mut h = mod_harness(draft);
+    h.run_steps(4);
+    assert_eq!(
+        h.query_all_by_label_contains("sine · 2.00 Hz · free · On")
+            .count(),
+        1
+    );
+    assert!(
+        !h.get_by_label("Free rate · lfo1.rate")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.query_all_by_label_contains("Free rate is inactive while a musical division is selected")
+            .count()
+            == 0
+    );
+    assert!(
+        h.get_by_label("Width · lfo1.width")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn lfo_section_width_and_step_count_follow_shape_activity() {
+    let mut draft = fixture();
+    draft.set("lfo1.shape", json!("pulse")).unwrap();
+    let mut h = mod_harness(draft);
+    h.run_steps(4);
+    assert!(
+        !h.get_by_label("Width · lfo1.width")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.get_by_label("Step count · lfo1.count")
+            .accesskit_node()
+            .is_disabled()
+    );
+
+    h.state_mut().1.set("lfo1.shape", json!("steps")).unwrap();
+    h.run_steps(4);
+    assert!(
+        h.get_by_label("Width · lfo1.width")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        !h.get_by_label("Step count · lfo1.count")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert_eq!(
+        h.query_all_by_label("Step 1 · lfo1.step.1.value").count(),
+        1
+    );
+}
+
 fn glide_harness() -> Harness<'static, (Editor, Draft)> {
     let mut draft = fixture();
     draft.set_plain("glide.time", 0.065).unwrap();
@@ -1200,6 +1317,7 @@ fn cohesive_env1_adsr_section_exposes_feedback_precision_and_exact_entry() {
 #[test]
 fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
     let mut draft = fixture();
+    draft.set("lfo1.sync", json!("free")).unwrap();
     draft.set("lfo1.shape", json!("steps")).unwrap();
     let mut h = Harness::builder()
         .with_size(vec2(1280., 1100.))
