@@ -31,9 +31,9 @@ Preserve independent worktrees, no merges or new C1 inputs. RizzForge stays susp
 - MIDI: `c25af0a0` combined preview, `10b4ccf0` note-expression boundary. Verify
   native lint, snapped notes, half-open releases, seek and voice reuse. Do not
   advertise prototype expression as production support.
-- PDC: `3c8e51e4` plus `dfa23a75` boundary evidence. Retain existing engine
-  results; check rapid tempo edits and delay limits before combining with K5
-  `314efdd5`. Serialize plan changes. NL2 `e0045cf3` review precedes new features.
+- PDC: rapid tempo edits and delay limits passed alongside K5 in the temporary
+  projection below. RE reviews the four-file delta against `e0045cf3` before
+  adoption. Serialize plan changes.
 
 ### Linux integration witness
 
@@ -44,6 +44,26 @@ index based on `e0045cf3`, applied only `git diff --binary ade89114 dfa23a75`
 with `git apply --cached`. `git write-tree` produced
 `4280aaded62caab611d92de671bb2a14f10034a0`. The four files are engine
 automation, plan, render and `tests/pdc_tempo.rs`. No branch merge.
+
+**Linux: 27 passed, 0 failed, 0 ignored** on that tree. The initial archive
+omitted `docs/schema/pattern-v2-slide.json`; including the tracked `docs/schema`
+directory restored the K4 fixture without a source change. From the extracted
+tree, with the quick build slot and one Cargo job:
+
+```sh
+cargo test --offline --locked -p rizz-engine --test pdc_tempo --test k4_catalog --test forge_print -- --test-threads=1
+```
+
+- `forge_print` 10/10: deterministic prints, reprint keys, reopen, stale
+  inputs and failure safety.
+- `k4_catalog` 14/14: expressive legato across block splits, half-open
+  release, backward seek and clean voice reuse in the test prototype.
+- `pdc_tempo` 3/3: delayed gain and plugin events retained their authored
+  timing through one or two tempo edits. The 64 MiB delay limit admitted
+  2,796,202 upstream or 2,097,152 downstream frames and rejected each +1.
+
+Windows QA still owns combined native MIDI lint and interaction; the Linux
+tests do not exercise a physical MIDI endpoint or admit the v2 prototype.
 
 Batch on meaningful pins. Studio target 1920×1080, preferred 2560×1440, one
 compact smoke; embedded editors use host resizing. No parallel Linux builds or
