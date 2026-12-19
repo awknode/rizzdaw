@@ -3363,6 +3363,137 @@ fn factory_browser_zero_match_keeps_clear_and_status_then_clear_restores_selecti
 }
 
 #[test]
+fn editor_native_factory_browser_bank_navigation_filters_retains_query_and_cancels_without_program_change()
+ {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let press_point = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let key = |keysym: u32, text: u8, state: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+                keysym,
+                text,
+                state,
+            });
+        };
+
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        assert!(view.test_browser_search_focused());
+        for character in "rain chain".chars() {
+            key(character as u32, character as u8, 0);
+        }
+        let (_, query, matches, _) = view.test_browser_state();
+        assert_eq!((query.as_str(), matches), ("rain chain", 1));
+        let opening_patch = plugin.control.lock().unwrap().patch_json.clone();
+        recorder.0.borrow_mut().clear();
+
+        let (previous_bank, next_bank) = view.test_browser_bank_navigation_centers();
+        press_point(next_bank);
+        let (_, query, matches, rows) = view.test_browser_state();
+        assert_eq!(
+            (query.as_str(), matches),
+            ("bank:\"Bass\"", 24),
+            "next-bank navigation must use the canonical exact Bass scope"
+        );
+        assert!(rows > 0, "the filtered Bass bank must expose visible rows");
+        let visible_names = view.test_browser_visible_row_names();
+        assert!(!visible_names.is_empty());
+        assert!(
+            visible_names
+                .iter()
+                .all(|name| presets::find(name).unwrap().bank == "Bass"),
+            "every visible filtered row must be a Bass factory preset: {visible_names:?}"
+        );
+        assert_eq!(plugin.control.lock().unwrap().patch_json, opening_patch);
+
+        press_point(previous_bank);
+        let (_, query, matches, rows) = view.test_browser_state();
+        assert_eq!(
+            (query.as_str(), matches),
+            ("bank:\"Wobble\"", 24),
+            "previous-bank navigation must use the canonical exact Wobble scope"
+        );
+        assert!(
+            rows > 0,
+            "the filtered Wobble bank must expose visible rows"
+        );
+        let visible_names = view.test_browser_visible_row_names();
+        assert!(!visible_names.is_empty());
+        assert!(
+            visible_names
+                .iter()
+                .all(|name| presets::find(name).unwrap().bank == "Wobble"),
+            "every visible filtered row must be a Wobble factory preset: {visible_names:?}"
+        );
+        assert_eq!(plugin.control.lock().unwrap().patch_json, opening_patch);
+
+        press_point(next_bank);
+        key(0xff1b, 0, 0);
+        let (open, query, matches, _) = view.test_browser_state();
+        assert!(
+            open && view.test_browser_search_focused(),
+            "canceling bank navigation must keep the browser search active"
+        );
+        assert_eq!(
+            (query.as_str(), matches),
+            ("rain chain", 1),
+            "canceling bank navigation must retain the pre-navigation query"
+        );
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            opening_patch,
+            "bank-navigation cancel must not change the loaded program"
+        );
+
+        key(0xff54, 0, 1);
+        let (_, query, matches, _) = view.test_browser_state();
+        assert_eq!(
+            (query.as_str(), matches),
+            ("bank:\"Bass\"", 24),
+            "Shift+Down must provide keyboard bank navigation"
+        );
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (open, query, _, _) = view.test_browser_state();
+        assert!(!open);
+        assert_eq!(query, "bank:\"Bass\"");
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            opening_patch,
+            "closing/canceling the chooser must not change the loaded program"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "bank navigation and cancellation must not create program or parameter automation"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn factory_browser_cursor_scrolls_into_view_once_without_manual_snap_back() {
     unsafe {
         let _native_window_serial = native_window_test_guard();

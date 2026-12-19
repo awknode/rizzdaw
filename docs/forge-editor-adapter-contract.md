@@ -578,7 +578,8 @@ simultaneous overlapping views, canonical keyboard/wheel scalar stepping,
 close-without-writeback for open scalar gestures, shared control
 geometry/text, browser overlay z-order/input interception, clipped
 scrolled browser rows, visible search/Clear/zero-match chrome,
-identity-guarded row activation and nonmutating clear-to-selection,
+previous/next factory-bank navigation, identity-guarded row activation and
+nonmutating clear-to-selection,
 host-value visual invalidation, canonical selected-envelope curve painting and lane input, canonical
 filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
 input, off-mode direct-manipulation rejection, exact direct-drag cancellation,
@@ -703,7 +704,20 @@ bits supplied by the host. Native key presses are used only
 for the factory-browser search while that search field is explicitly focused
 or for transactional exact entry while an edit is active; the child requests
 keyboard focus for those fields and returns focus to its native parent when
-the field, browser or exact edit closes. Pressing a host-reserved
+the field, browser or exact edit closes. The browser status row exposes
+adapter-owned previous/next factory-bank controls, and Shift+Up/Shift+Down
+perform the same navigation while browser search is focused. Bank navigation
+cycles the canonical factory bank order, writes only the shared exact scoped
+query produced by `scoped_factory_metadata_query("bank", ...)`, and leaves all
+matching/filtering in the shared `Preset::matches_query` implementation. The
+first navigation in one bank-navigation episode retains the pre-navigation
+query in editor-local state; Escape cancels that episode by restoring the
+query and returning the cursor to the current selected identity without touching
+the loaded patch, program or host gesture
+state. Typing, Backspace, Delete, Clear or successful selection ends that
+episode according to the existing browser ownership rules. Closing the chooser
+without row activation remains navigation cancellation and must not change the
+program. Pressing a host-reserved
 Control, Alt/Meta or Command/Super modifier—or receiving an already modified
 host-reserved chord—ends browser-search focus or cancels exact entry without
 editing; Windows waits

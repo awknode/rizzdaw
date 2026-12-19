@@ -450,6 +450,12 @@ Implemented and covered by the embedded host harness:
   preset replacement and fresh embedded recall render bit-identically to the
   shared runtime, and the actual Linux native VST3 loader accepts, restores,
   renders and captures the recalled state byte-exactly;
+- native factory-browser bank navigation: previous/next controls and
+  Shift+Up/Shift+Down cycle the canonical factory bank order through exact
+  shared `bank:"..."` scoped queries, with native Linux evidence that Wobble
+  and Bass each filter to 24 matches, Escape cancels bank navigation while
+  retaining the pre-navigation query, and cancellation/chooser close make no
+  program or parameter-automation change;
 - sustained-playback edited-route recall: loading the sparse slot-5
   `env3 -> osc2.pos` via-`macro8` patch while a note remains sustained keeps
   pre-recall `osc2.pos` writeback out of the replacement bank, does not

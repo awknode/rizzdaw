@@ -13,7 +13,7 @@ use rizz_vm::forge::{
     Draft, FactoryModification, ForgeEditState, Preset as ForgePreset,
     browser::{
         FACTORY_BROWSER_SPACING, FactoryBrowserFrame, FactoryBrowserItem, PresetBrowser,
-        factory_browser_frame, factory_browser_view,
+        factory_browser_frame, factory_browser_view, scoped_factory_metadata_query,
     },
     compare::{DRAFT_COMPARE_LABEL, DraftCompare, DraftComparePhase},
     control::{
@@ -477,6 +477,7 @@ enum BrowserPress {
     None,
     Swallow,
     Row(usize, String, PresetBrowser),
+    Bank(isize),
 }
 
 #[derive(Clone)]
@@ -606,6 +607,8 @@ struct EditorViewState {
     browser_scroll: f32,
     browser_cursor_scroll_pending: bool,
     browser_search_focused: bool,
+    browser_bank_index: Option<usize>,
+    browser_bank_return_query: Option<String>,
     browser_button_bounds: LogicalRect,
     draft_compare: DraftCompare,
     compare_entry_bounds: LogicalRect,
@@ -615,6 +618,8 @@ struct EditorViewState {
     compare_scroll: f32,
     browser_search_bounds: LogicalRect,
     browser_clear_bounds: LogicalRect,
+    browser_bank_previous_bounds: LogicalRect,
+    browser_bank_next_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
     browser_panel_bounds: LogicalRect,
     browser_content_height: f32,
@@ -725,6 +730,8 @@ struct PaintedVisualScene {
     compare_scroll: f32,
     browser_search_bounds: LogicalRect,
     browser_clear_bounds: LogicalRect,
+    browser_bank_previous_bounds: LogicalRect,
+    browser_bank_next_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
     browser_panel_bounds: LogicalRect,
     browser_content_height: f32,
@@ -746,6 +753,19 @@ fn factory_library() -> &'static [ForgePreset] {
             .iter()
             .filter_map(|preset| ForgePreset::from_factory(preset).ok())
             .collect()
+    })
+}
+
+fn factory_bank_names() -> &'static [&'static str] {
+    static BANKS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    BANKS.get_or_init(|| {
+        let mut banks = Vec::new();
+        for bank in presets::ALL.iter().map(|preset| preset.bank) {
+            if !banks.contains(&bank) {
+                banks.push(bank);
+            }
+        }
+        banks
     })
 }
 
@@ -1568,6 +1588,8 @@ impl EditorView {
                 browser_scroll: 0.,
                 browser_cursor_scroll_pending: false,
                 browser_search_focused: false,
+                browser_bank_index: None,
+                browser_bank_return_query: None,
                 browser_button_bounds: LogicalRect::new(0., 0., 0., 0.),
                 draft_compare: DraftCompare::new(),
                 compare_entry_bounds: LogicalRect::new(0., 0., 0., 0.),
@@ -1577,6 +1599,8 @@ impl EditorView {
                 compare_scroll: 0.,
                 browser_search_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_clear_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_bank_previous_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_bank_next_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_list_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_content_height: 0.,
@@ -6422,6 +6446,8 @@ impl EditorView {
 
         let mut browser_search_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_clear_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut browser_bank_previous_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut browser_bank_next_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_list_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_content_height = 0.;
@@ -6639,12 +6665,40 @@ impl EditorView {
             push_logical_fill_rect(&mut browser_commands, status_bounds, 0x0017_2027, scale);
             push_left_text(
                 &mut browser_commands,
-                &clipped_text(&view.status_text, frame.width - 16., 8.5),
+                &clipped_text(&view.status_text, frame.width - 68., 8.5),
                 LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 5.),
                 8.5,
                 0x0072_7f89,
                 scale,
             );
+            let bank_button_height = (status_bounds.height - 4.).max(0.);
+            browser_bank_previous_bounds = LogicalRect::new(
+                status_bounds.right() - 48.,
+                status_bounds.y + 2.,
+                22.,
+                bank_button_height,
+            );
+            browser_bank_next_bounds = LogicalRect::new(
+                status_bounds.right() - 24.,
+                status_bounds.y + 2.,
+                22.,
+                bank_button_height,
+            );
+            for (bounds, label) in [
+                (browser_bank_previous_bounds, "<"),
+                (browser_bank_next_bounds, ">"),
+            ] {
+                push_logical_fill_rect(&mut browser_commands, bounds, 0x0027_313a, scale);
+                Self::push_rect_outline(&mut browser_commands, bounds, 0x0039_434e, scale);
+                Self::push_centered_text(
+                    &mut browser_commands,
+                    label,
+                    bounds.center(),
+                    8.5,
+                    0x00e5_f0ea,
+                    scale,
+                );
+            }
         }
 
         if let Some((playable, x_offset, _)) = playable_geometry.as_ref() {
@@ -7207,6 +7261,8 @@ impl EditorView {
             browser_button_bounds,
             browser_search_bounds,
             browser_clear_bounds,
+            browser_bank_previous_bounds,
+            browser_bank_next_bounds,
             browser_list_bounds,
             browser_panel_bounds,
             browser_content_height,
@@ -7359,6 +7415,8 @@ impl EditorView {
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
         state.browser_clear_bounds = scene.browser_clear_bounds;
+        state.browser_bank_previous_bounds = scene.browser_bank_previous_bounds;
+        state.browser_bank_next_bounds = scene.browser_bank_next_bounds;
         state.browser_list_bounds = scene.browser_list_bounds;
         state.browser_panel_bounds = scene.browser_panel_bounds;
         state.browser_content_height = scene.browser_content_height;
@@ -7650,6 +7708,8 @@ impl EditorView {
                 state.browser_scroll = 0.;
                 state.browser_cursor_scroll_pending = false;
                 state.browser_search_focused = false;
+                state.browser_bank_index = None;
+                state.browser_bank_return_query = None;
             }
         }
         self.refresh_visual();
@@ -7674,6 +7734,23 @@ impl EditorView {
             }
             return false;
         }
+        if modifiers & KeyModifier_::kShiftKey as int16 != 0
+            && (key_code == VirtualKeyCodes_::KEY_UP as int16
+                || key_code == VirtualKeyCodes_::KEY_DOWN as int16)
+        {
+            let browser_active = {
+                let state = self.state.lock().unwrap();
+                state.browser_open && state.browser_search_focused
+            };
+            if browser_active {
+                let delta = if key_code == VirtualKeyCodes_::KEY_UP as int16 {
+                    -1
+                } else {
+                    1
+                };
+                return self.navigate_factory_bank(delta);
+            }
+        }
         let selected_name = self
             .scalar
             .lock()
@@ -7687,14 +7764,25 @@ impl EditorView {
                 return false;
             }
             if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
-                let had_query = !state.browser.query().is_empty();
-                let restored = state
-                    .browser
-                    .clear_query_to_selection(factory_library(), &selected_name);
-                state.browser_scroll = 0.;
-                state.browser_cursor_scroll_pending = restored.is_some();
-                if !had_query {
-                    state.browser_search_focused = false;
+                if state.browser_bank_index.take().is_some() {
+                    let query = state.browser_bank_return_query.take().unwrap_or_default();
+                    state.browser.set_query(query);
+                    let restored = state
+                        .browser
+                        .restore_cursor_to_selection(factory_library(), &selected_name);
+                    state.browser_scroll = 0.;
+                    state.browser_cursor_scroll_pending = restored.is_some();
+                } else {
+                    let had_query = !state.browser.query().is_empty();
+                    let restored = state
+                        .browser
+                        .clear_query_to_selection(factory_library(), &selected_name);
+                    state.browser_scroll = 0.;
+                    state.browser_cursor_scroll_pending = restored.is_some();
+                    state.browser_bank_return_query = None;
+                    if !had_query {
+                        state.browser_search_focused = false;
+                    }
                 }
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_BACK as int16 {
@@ -7702,6 +7790,8 @@ impl EditorView {
                 query.pop();
                 state.browser.set_query(query);
                 state.browser_scroll = 0.;
+                state.browser_bank_index = None;
+                state.browser_bank_return_query = None;
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
                 let restored = state
@@ -7709,6 +7799,8 @@ impl EditorView {
                     .clear_query_to_selection(factory_library(), &selected_name);
                 state.browser_scroll = 0.;
                 state.browser_cursor_scroll_pending = restored.is_some();
+                state.browser_bank_index = None;
+                state.browser_bank_return_query = None;
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_LEFT as int16
                 || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
@@ -7746,6 +7838,8 @@ impl EditorView {
                 && !character.is_control()
             {
                 let mut query = state.browser.query().to_owned();
+                state.browser_bank_index = None;
+                state.browser_bank_return_query = None;
                 if query.chars().count() < 128 {
                     query.push(character);
                     state.browser.set_query(query);
@@ -8294,6 +8388,57 @@ impl EditorView {
         true
     }
 
+    fn navigate_factory_bank(&self, delta: isize) -> bool {
+        let selected_name = self
+            .scalar
+            .lock()
+            .unwrap()
+            .factory_session_status()
+            .map(|(name, _, _)| name)
+            .unwrap_or_default();
+        let navigated = {
+            let mut state = self.state.lock().unwrap();
+            if !state.browser_open {
+                return false;
+            }
+            let banks = factory_bank_names();
+            if banks.is_empty() {
+                return false;
+            }
+            let selected_bank = presets::find(&selected_name).map(|preset| preset.bank);
+            let base = state
+                .browser_bank_index
+                .or_else(|| {
+                    banks.iter().position(|bank| {
+                        state.browser.query() == scoped_factory_metadata_query("bank", bank)
+                    })
+                })
+                .or_else(|| {
+                    selected_bank
+                        .and_then(|selected| banks.iter().position(|bank| *bank == selected))
+                })
+                .unwrap_or(0);
+            let bank_count = banks.len() as isize;
+            let target = (base as isize + delta).rem_euclid(bank_count) as usize;
+            if state.browser_bank_index.is_none() {
+                state.browser_bank_return_query = Some(state.browser.query().to_owned());
+            }
+            state
+                .browser
+                .set_query(scoped_factory_metadata_query("bank", banks[target]));
+            state.browser_bank_index = Some(target);
+            state.browser_scroll = 0.;
+            state.browser_cursor_scroll_pending = false;
+            state.browser_search_focused = true;
+            true
+        };
+        if navigated {
+            self.refresh_visual();
+            self.sync_browser_keyboard_focus();
+        }
+        navigated
+    }
+
     fn browser_pointer_press(&self, point: LogicalPoint) -> bool {
         let selected_name = self
             .scalar
@@ -8318,6 +8463,8 @@ impl EditorView {
                 state.browser_search_focused = true;
                 BrowserPress::Swallow
             } else if state.browser_clear_bounds.contains(point) {
+                state.browser_bank_index = None;
+                state.browser_bank_return_query = None;
                 if !state.browser.query().is_empty() {
                     let restored = state
                         .browser
@@ -8327,6 +8474,10 @@ impl EditorView {
                     state.browser_search_focused = true;
                 }
                 BrowserPress::Swallow
+            } else if state.browser_bank_previous_bounds.contains(point) {
+                BrowserPress::Bank(-1)
+            } else if state.browser_bank_next_bounds.contains(point) {
+                BrowserPress::Bank(1)
             } else if let Some(row) = state
                 .browser_row_hits
                 .iter()
@@ -8359,6 +8510,7 @@ impl EditorView {
                 self.choose_browser_match(match_index, &expected_name, browser);
                 true
             }
+            BrowserPress::Bank(delta) => self.navigate_factory_bank(delta),
         }
     }
 
@@ -9539,6 +9691,26 @@ impl EditorView {
     #[cfg(test)]
     pub(crate) fn test_browser_clear_center(&self) -> LogicalPoint {
         self.state.lock().unwrap().browser_clear_bounds.center()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_browser_bank_navigation_centers(&self) -> (LogicalPoint, LogicalPoint) {
+        let state = self.state.lock().unwrap();
+        (
+            state.browser_bank_previous_bounds.center(),
+            state.browser_bank_next_bounds.center(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_browser_visible_row_names(&self) -> Vec<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .browser_row_hits
+            .iter()
+            .map(|row| row.name.clone())
+            .collect()
     }
 
     #[cfg(test)]
