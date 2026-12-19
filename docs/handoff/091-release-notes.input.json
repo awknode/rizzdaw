@@ -38,12 +38,37 @@
           ]
         },
         {
+          "summary": "Exact detached source `251cba2fcef174b59c52d2cba01e2ea59245409e` completed the native Windows repository gate within cloud-VM scope: `fmt`, `perf`, `journeys`, `clippy`, `test-fault`, `deny` and `cleanroom` passed; `test` counted 1,452 passed, 5 owner-accepted WARP/software-renderer pixel-diff failures and 25 ignored. Locked persistence fault injection passed 88/88 and focused Rune Studio invalidation/close tests passed 5/5.",
+          "evidence": [
+            {
+              "type": "repository",
+              "path": "docs/evidence/091-final-rc4-qa-section7-closeout-review.json",
+              "label": "QA consolidated \u00a77 closeout ingest"
+            },
+            {
+              "type": "repository",
+              "path": "docs/evidence/091-final-rc4-qa-control-verdict.json",
+              "label": "QA control verdict ingest"
+            }
+          ]
+        },
+        {
           "summary": "Packaged Studio runtime smoke passed recovery keyboard row 0 and non-first row 1, dismiss and transport isolation, pointer Recover click-through, guarded Ctrl+S, background inertness, compact z-order and long-title sanity in the assigned cloud-VM scope.",
           "evidence": [
             {
               "type": "repository",
               "path": "docs/evidence/091-final-rc4-windows-qa-report.md",
               "label": "Windows QA runtime smoke section"
+            },
+            {
+              "type": "repository",
+              "path": "docs/evidence/091-final-rc4-qa-section7-closeout-review.json",
+              "label": "QA consolidated \u00a77 closeout ingest"
+            },
+            {
+              "type": "repository",
+              "path": "docs/evidence/091-final-rc4-qa-control-verdict.json",
+              "label": "QA control verdict ingest"
             }
           ]
         }
@@ -132,7 +157,7 @@
   ],
   "known_limitations": [
     {
-      "summary": "Publication remains on HOLD. Package/cloud acceptance does not authorize publication, tagging, merging or live distribution. Physical hardware rows, final native source gate/fault-injection evidence, explicit pinned-git-source approval, remaining owner decisions and owner publication authorization remain open.",
+      "summary": "Publication remains on HOLD. Package/cloud and native-source acceptance do not authorize publication, tagging, merging or live distribution. The residual pair-order/menu-Quit probe, physical hardware/desktop rows, remaining explicit gate dispositions and owner publication authorization remain open.",
       "evidence": [
         {
           "type": "repository",
@@ -143,6 +168,11 @@
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json",
           "label": "Acceptance scope boundary"
+        },
+        {
+          "type": "repository",
+          "path": "docs/handoff/091-final-residual-list.md",
+          "label": "Final C1 residual list"
         }
       ]
     },
@@ -172,7 +202,7 @@
       ]
     },
     {
-      "summary": "Upgrade/rollback verification is CLI/project-format evidence using the released 0.9.0 CLI, exact final packaged CLI and `sample-v1.rizz`. It does not cover installer or shell integration, GUI recovery, hardware, user-data migration, or rollback of application state; physical rollback limitations remain part of the pending hardware acceptance rows.",
+      "summary": "Upgrade/rollback verification is CLI-only project-format evidence using the released 0.9.0 CLI, exact final packaged CLI and `sample-v1.rizz`. It does not cover installer or shell integration, GUI recovery, hardware, user-data migration, or rollback of application state; physical rollback limitations remain part of the pending hardware acceptance rows.",
       "evidence": [
         {
           "type": "repository",
@@ -188,6 +218,26 @@
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md",
           "label": "Owner C1 convergence wording"
+        }
+      ]
+    },
+    {
+      "summary": "The portable ZIP container is byte-reproducible through the pinned packaging script, but executable byte reproducibility is not established: all three packaged executables embed wall-clock PE/COFF timestamps exactly matching producer link times. The frozen artifact bytes remain the C1 candidate; package-only hardening tooling is deferred isolated engineering and requires a new durable owner decision before any successor, MSI or replacement artifact.",
+      "evidence": [
+        {
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-binary-reproducibility-review.json",
+          "label": "PE timestamp reproducibility review"
+        },
+        {
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-toolchain-evidence.json",
+          "label": "Exact producer/QA toolchain evidence"
+        },
+        {
+          "type": "repository",
+          "path": "docs/changes/CR-draft-091-package-hardening.md",
+          "label": "Deferred package-hardening contingency"
         }
       ]
     }

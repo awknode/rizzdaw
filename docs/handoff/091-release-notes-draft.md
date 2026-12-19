@@ -11,8 +11,10 @@ Candidate revision: `251cba2fcef174b59c52d2cba01e2ea59245409e`
   Evidence: RE receipt reconciliation 11/0 (`docs/evidence/091-final-rc4-re-receipt-reconciliation.json`); Windows QA final artifact report (`docs/evidence/091-final-rc4-windows-qa-report.md`).
 - Exact source `251cba2fcef174b59c52d2cba01e2ea59245409e` / tree `1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44` passed composition-source validation 38/38, composition-manifest validation 39/39 and overlay witness validation 10/10 in final artifact QA.
   Evidence: Windows final verifier output (`docs/evidence/091-final-rc4-windows-release-verification.json`); RE composition manifest recheck (`docs/evidence/091-final-rc4-re-composition-manifest-check.json`).
+- Exact detached source `251cba2fcef174b59c52d2cba01e2ea59245409e` completed the native Windows repository gate within cloud-VM scope: `fmt`, `perf`, `journeys`, `clippy`, `test-fault`, `deny` and `cleanroom` passed; `test` counted 1,452 passed, 5 owner-accepted WARP/software-renderer pixel-diff failures and 25 ignored. Locked persistence fault injection passed 88/88 and focused Rune Studio invalidation/close tests passed 5/5.
+  Evidence: QA consolidated §7 closeout ingest (`docs/evidence/091-final-rc4-qa-section7-closeout-review.json`); QA control verdict ingest (`docs/evidence/091-final-rc4-qa-control-verdict.json`).
 - Packaged Studio runtime smoke passed recovery keyboard row 0 and non-first row 1, dismiss and transport isolation, pointer Recover click-through, guarded Ctrl+S, background inertness, compact z-order and long-title sanity in the assigned cloud-VM scope.
-  Evidence: Windows QA runtime smoke section (`docs/evidence/091-final-rc4-windows-qa-report.md`).
+  Evidence: Windows QA runtime smoke section (`docs/evidence/091-final-rc4-windows-qa-report.md`); QA consolidated §7 closeout ingest (`docs/evidence/091-final-rc4-qa-section7-closeout-review.json`); QA control verdict ingest (`docs/evidence/091-final-rc4-qa-control-verdict.json`).
 
 ## Display, startup and behavior notes
 
@@ -32,14 +34,16 @@ Candidate revision: `251cba2fcef174b59c52d2cba01e2ea59245409e`
 
 ## Known limitations
 
-- Publication remains on HOLD. Package/cloud acceptance does not authorize publication, tagging, merging or live distribution. Physical hardware rows, final native source gate/fault-injection evidence, explicit pinned-git-source approval, remaining owner decisions and owner publication authorization remain open.
-  Evidence: Readiness manifest (`docs/handoff/091-readiness.json`); Acceptance scope boundary (`docs/evidence/091-final-rc4-re-receipt-reconciliation.json`).
+- Publication remains on HOLD. Package/cloud and native-source acceptance do not authorize publication, tagging, merging or live distribution. The residual pair-order/menu-Quit probe, physical hardware/desktop rows, remaining explicit gate dispositions and owner publication authorization remain open.
+  Evidence: Readiness manifest (`docs/handoff/091-readiness.json`); Acceptance scope boundary (`docs/evidence/091-final-rc4-re-receipt-reconciliation.json`); Final C1 residual list (`docs/handoff/091-final-residual-list.md`).
 - Cloud QA did not claim physical primary-desktop/GPU/DPI/WASAPI/MIDI/OneDrive rows. Those rows remain Windows Integrator/owner acceptance work on the exact final artifact.
   Evidence: Delegated QA scope (`docs/evidence/091-final-rc4-windows-qa-report.md`); RE physical evidence pre-review (`docs/evidence/091-final-rc4-physical-pre-review.json`).
 - Windows 10/11 x64 is the intended packaged target. Linux is tested from source but is not a packaged verified 0.9.1 target; macOS is unsupported.
   Evidence: Supported-platform readiness declaration (`docs/handoff/091-readiness.json`).
-- Upgrade/rollback verification is CLI/project-format evidence using the released 0.9.0 CLI, exact final packaged CLI and `sample-v1.rizz`. It does not cover installer or shell integration, GUI recovery, hardware, user-data migration, or rollback of application state; physical rollback limitations remain part of the pending hardware acceptance rows.
+- Upgrade/rollback verification is CLI-only project-format evidence using the released 0.9.0 CLI, exact final packaged CLI and `sample-v1.rizz`. It does not cover installer or shell integration, GUI recovery, hardware, user-data migration, or rollback of application state; physical rollback limitations remain part of the pending hardware acceptance rows.
   Evidence: Windows final verifier output (`docs/evidence/091-final-rc4-windows-release-verification.json`); RE final acceptance scope (`docs/evidence/091-final-rc4-re-receipt-reconciliation.json`); [Owner C1 convergence wording](https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md).
+- The portable ZIP container is byte-reproducible through the pinned packaging script, but executable byte reproducibility is not established: all three packaged executables embed wall-clock PE/COFF timestamps exactly matching producer link times. The frozen artifact bytes remain the C1 candidate; package-only hardening tooling is deferred isolated engineering and requires a new durable owner decision before any successor, MSI or replacement artifact.
+  Evidence: PE timestamp reproducibility review (`docs/evidence/091-final-rc4-binary-reproducibility-review.json`); Exact producer/QA toolchain evidence (`docs/evidence/091-final-rc4-toolchain-evidence.json`); Deferred package-hardening contingency (`docs/changes/CR-draft-091-package-hardening.md`).
 
 ## Release gate status
 

@@ -4,10 +4,10 @@
   "gate_errors": [
     "final release notes refused: 3 tracked release blocker(s) remain open"
   ],
-  "generated_utc": "2026-12-19T03:34:22Z",
+  "generated_utc": "2026-12-19T03:42:28Z",
   "input": "/home/ubuntu/repos/rizzdaw/docs/handoff/091-release-notes.input.json",
-  "item_count": 8,
-  "known_limitation_count": 4,
+  "item_count": 9,
+  "known_limitation_count": 5,
   "ok": false,
   "open_blocker_count": 3,
   "readiness": "/home/ubuntu/repos/rizzdaw/docs/handoff/091-readiness.json",

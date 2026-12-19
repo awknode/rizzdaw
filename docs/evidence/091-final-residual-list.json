@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "tool": "release-engineering-final-residual-list",
-  "generated_utc": "2026-12-19T03:38:30Z",
+  "generated_utc": "2026-12-19T03:42:19Z",
   "publication_hold": true,
   "frozen_source": "251cba2fcef174b59c52d2cba01e2ea59245409e",
   "frozen_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
@@ -43,7 +43,8 @@
       "owner": "Windows Verification Agent",
       "acceptance": "Exact detached source gate completed; check.ps1 exit 1 retained solely for five owner-accepted WARP-only pixel diffs; fmt/perf/journeys/clippy/test-fault/deny/cleanroom passed; test 1452/5 WARP-only/25 ignored; locked persistence fault injection 88/88; focused Rune invalidation/close tests 5/5.",
       "evidence": [
-        "docs/evidence/091-final-rc4-qa-section7-closeout-review.json"
+        "docs/evidence/091-final-rc4-qa-section7-closeout-review.json",
+        "docs/evidence/091-final-rc4-qa-control-verdict.json"
       ]
     },
     {
@@ -78,9 +79,11 @@
       "classification": "missing",
       "item": "Residual pair-order/menu-Quit probe",
       "owner": "Windows Verification Agent",
-      "acceptance": "On exact packaged studio.exe, prove newest-first pair ordering regardless of recents/alphabetical order with both rows selectable/originals unchanged, and drive the actual visible menu Quit path through dirty-close defer/save-continuation and cancel behavior. Machine-readable paths/hashes/timestamps/window/process evidence plus screenshots required.",
+      "acceptance": "QA control accepts the broader \u00a77 closeout within cloud scope, but owner direction still requires this single pending receipt. On exact packaged studio.exe, prove newest-first pair ordering regardless of recents/alphabetical order with both rows selectable/originals unchanged, and drive the actual visible menu Quit path through dirty-close defer/save-continuation and cancel behavior. Machine-readable paths/hashes/timestamps/window/process evidence plus screenshots required.",
       "evidence": [
-        "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860109435"
+        "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860109435",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305",
+        "docs/evidence/091-final-rc4-qa-control-verdict.json"
       ]
     },
     {
