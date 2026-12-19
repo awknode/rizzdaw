@@ -3717,8 +3717,10 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     if initial_compact.status != PeakIndicatorStatus::Unavailable
         || initial_compact.reset.enabled
         || initial_compact.value_text != "no host output levels supplied"
+        || !initial_compact.frame.compact
+        || initial_expanded.frame.compact
     {
-        return Err("initial peak unavailable state mismatch".into());
+        return Err("initial peak unavailable/compact state mismatch".into());
     }
     let narrow_width_rejected = peak_indicator_frame(279., compact_height).is_err();
     let short_height_rejected = peak_indicator_frame(300., compact_height - 1.).is_err();
@@ -3845,8 +3847,25 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
                 .skip(index + 1)
                 .any(|other| overlaps(*bounds, *other))
         });
-    if !compact_hit_geometry_valid {
-        return Err("compact peak logical hit geometry mismatch".into());
+    let expanded_bounds = [
+        initial_expanded.frame.title_bounds,
+        initial_expanded.frame.status_bounds,
+        initial_expanded.frame.meter_bounds,
+        initial_expanded.frame.value_bounds,
+        initial_expanded.frame.reset_bounds,
+    ];
+    let expanded_hit_geometry_valid = initial_expanded.reset.bounds.width >= 56.
+        && initial_expanded.reset.bounds.height >= 28.
+        && initial_expanded.reset.bounds.right() <= initial_expanded.frame.width
+        && initial_expanded.reset.bounds.bottom() <= initial_expanded.frame.required_height
+        && !expanded_bounds.iter().enumerate().any(|(index, bounds)| {
+            expanded_bounds
+                .iter()
+                .skip(index + 1)
+                .any(|other| overlaps(*bounds, *other))
+        });
+    if !compact_hit_geometry_valid || !expanded_hit_geometry_valid {
+        return Err("peak logical hit geometry mismatch".into());
     }
 
     Ok(PeakIndicatorVectorReport {
