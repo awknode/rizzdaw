@@ -2,6 +2,14 @@
 
 Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Round 2 was on `7e906e2c`. Round 3 was on `4f9ccfa92ca69f6f0e7c0910af5c95319457a985`. No independent merge for musicians.
 
+### Live track mix · LX-WET-113
+
+[Shared Windows QA and Baba checkpoint](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7875156891) `3210bc9fa2d7a5397094f4ace04557317a161b7d`, tree `ed768585f3e5d93202d39388d56fac4b8694f5cc`. [RE-WET-187](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875150834) on this exact tree: 77/77 focused tests passed, including mixer 5, positions 4, Studio instrument 18, Forge node 29, audio 3, monitor 10, typing 1 and MIDI 7.
+
+Use Notes typing or Record monitoring on a direct Forge track. Live notes join the scored instrument before track processing. Check a real insert, volume, hard left/right pan, mute and solo, then loop over an existing clip. A post-fader send should follow the fader; muting the track must leave no parallel dry signal. Lower the monitoring volume before comparing with the older quarter-level dry path.
+
+The active plan must match both track and instrument IDs. Removing the track or replacing its instrument drops queued attacks; undo should require a new key press. The synth sleeps only after held gates, pedal, releases and fades clear. While stopped, the mix stays open for two seconds of downstream effects after synthesis; a long delay or reverb may outlast that window. Controller traffic alone must not prolong it. Validate hardware playback independently.
+
 ### Automation and transport · LX-MONITOR-106
 
 [QA and Baba extension](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7874957670) `bcd2735a8be6e099c9806426ade4c4349539e7a5` tree `2a85e6c41148a9aa520dac5bed1533fd066793bf`. Add an oscillator-level sweep on a direct Forge track. Hold a chord in Notes or via Record monitoring. Play through the sweep, loop and seek. Listen for the change at the loop boundary without a second attack. At rest, move the playhead to either end and play again: the automation holds its value while oscillators, envelopes and LFOs keep moving. Explicit Stop releases the live keys.
