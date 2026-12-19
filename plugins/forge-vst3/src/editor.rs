@@ -1119,6 +1119,7 @@ impl IPlugViewTrait for EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
+        self.state.lock().unwrap().pointer_drag.take();
         self.release_pointer_capture();
         self.close_gesture_without_writeback();
         self.unregister_run_loop();
