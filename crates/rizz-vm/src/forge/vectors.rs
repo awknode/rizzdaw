@@ -4824,9 +4824,44 @@ pub struct VoiceLaneInputVector {
     pub rejection_reason: Option<String>,
 }
 
+/// Canonical exact-entry evidence for the voice/glide controls. Inputs are
+/// applied through scalar transactions, while disabled-lane entry uses the
+/// shared voice input-permission contract rather than host event plumbing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceExactEntryVectorReport {
+    pub seconds_input: &'static str,
+    pub seconds_plain: f64,
+    pub seconds_readout: String,
+    pub milliseconds_input: &'static str,
+    pub milliseconds_plain: f64,
+    pub milliseconds_readout: String,
+    pub localized_decimal_input: &'static str,
+    pub localized_decimal_plain: f64,
+    pub invalid_input: &'static str,
+    pub invalid_error: String,
+    pub invalid_rejected_nonmutating: bool,
+    pub retry_input: &'static str,
+    pub retry_committed: bool,
+    pub retry_plain: f64,
+    pub minimum_input: &'static str,
+    pub minimum_plain: f64,
+    pub maximum_input: &'static str,
+    pub maximum_plain: f64,
+    pub below_range_input: &'static str,
+    pub below_range_rejected_nonmutating: bool,
+    pub above_range_input: &'static str,
+    pub above_range_rejected_nonmutating: bool,
+    pub disabled_polyphony_input: &'static str,
+    pub disabled_polyphony_open_rejected: bool,
+    pub disabled_polyphony_commit_rejected: bool,
+    pub disabled_polyphony_rejection_reason: String,
+    pub disabled_polyphony_patch_unchanged: bool,
+}
+
 /// Canonical evidence for the cohesive Forge voice/polyphony/glide section.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VoiceSectionVectorReport {
+    pub exact_entry: VoiceExactEntryVectorReport,
     pub compact: VoiceSectionView,
     pub expanded: VoiceSectionView,
     pub narrow_width_rejected: bool,
@@ -4955,6 +4990,179 @@ fn voice_lane_input_matrix_valid(vector: &VoiceLaneInputVector) -> bool {
 
 fn commit_choice(draft: &mut Draft, key: &str, value: &str) -> Result<(), String> {
     draft.set(key, Value::String(value.into()))
+}
+
+fn commit_voice_glide_type(target: Target, text: &'static str) -> Result<(f64, String), String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transaction = ScalarTransaction::begin(&draft, "glide.time")
+        .ok_or("missing voice exact-entry glide transaction")?;
+    transaction.change(&mut draft, Gesture::Type(text.into()))?;
+    transaction.commit(&mut draft)?;
+    let control = ScalarControl::bind(&draft, "glide.time")
+        .ok_or("missing voice exact-entry glide control")?;
+    Ok((
+        control
+            .plain()
+            .ok_or("voice exact-entry glide value is not physical seconds")?,
+        control.readout(),
+    ))
+}
+
+fn voice_glide_type_rejected_nonmutating(
+    target: Target,
+    text: &'static str,
+) -> Result<bool, String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let opening = draft.patch().clone();
+    let mut transaction = ScalarTransaction::begin(&draft, "glide.time")
+        .ok_or("missing voice range exact-entry transaction")?;
+    let rejected = transaction
+        .change(&mut draft, Gesture::Type(text.into()))
+        .is_err();
+    Ok(rejected && draft.patch() == &opening)
+}
+
+fn voice_polyphony_exact_entry_if_permitted(
+    draft: &mut Draft,
+    view: &VoiceSectionView,
+    text: &str,
+) -> Result<bool, String> {
+    if !view
+        .polyphony
+        .input_permitted(VoiceLaneInput::ExactEntryOpen)
+        || !view
+            .polyphony
+            .input_permitted(VoiceLaneInput::ExactEntryCommit)
+    {
+        return Ok(false);
+    }
+    let mut transaction = ScalarTransaction::begin(draft, "polyphony")
+        .ok_or("missing voice polyphony exact-entry transaction")?;
+    transaction.change(draft, Gesture::Type(text.into()))?;
+    Ok(matches!(
+        transaction.commit(draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    ))
+}
+
+fn validate_voice_exact_entry_vectors(
+    target: Target,
+) -> Result<VoiceExactEntryVectorReport, String> {
+    let seconds_input = "0.25 s";
+    let (seconds_plain, seconds_readout) = commit_voice_glide_type(target, seconds_input)?;
+    let milliseconds_input = "250 ms";
+    let (milliseconds_plain, milliseconds_readout) =
+        commit_voice_glide_type(target, milliseconds_input)?;
+    let localized_decimal_input = "0,25 s";
+    let (localized_decimal_plain, _) = commit_voice_glide_type(target, localized_decimal_input)?;
+
+    let invalid_input = "not a time";
+    let retry_input = "375 ms";
+    let mut retry_draft = fresh_vector_draft(target)?;
+    let retry_opening = retry_draft.patch().clone();
+    let mut retry_transaction = ScalarTransaction::begin(&retry_draft, "glide.time")
+        .ok_or("missing voice retry exact-entry transaction")?;
+    let invalid_error =
+        match retry_transaction.change(&mut retry_draft, Gesture::Type(invalid_input.into())) {
+            Ok(_) => return Err("voice exact-entry invalid input unexpectedly committed".into()),
+            Err(error) => error,
+        };
+    let invalid_rejected_nonmutating = retry_draft.patch() == &retry_opening;
+    retry_transaction.change(&mut retry_draft, Gesture::Type(retry_input.into()))?;
+    let retry_end = retry_transaction.commit(&mut retry_draft)?;
+    let retry_control = ScalarControl::bind(&retry_draft, "glide.time")
+        .ok_or("missing voice retry exact-entry control")?;
+    let retry_plain = retry_control
+        .plain()
+        .ok_or("voice retry exact-entry glide value is not physical seconds")?;
+    let retry_committed = matches!(retry_end, ScalarGestureEnd::Commit { changed: true });
+
+    let minimum_input = "0 s";
+    let (minimum_plain, _) = commit_voice_glide_type(target, minimum_input)?;
+    let maximum_input = "2 s";
+    let (maximum_plain, _) = commit_voice_glide_type(target, maximum_input)?;
+    let below_range_input = "-1 ms";
+    let below_range_rejected_nonmutating =
+        voice_glide_type_rejected_nonmutating(target, below_range_input)?;
+    let above_range_input = "2001 ms";
+    let above_range_rejected_nonmutating =
+        voice_glide_type_rejected_nonmutating(target, above_range_input)?;
+
+    let mut disabled_draft = fresh_vector_draft(target)?;
+    commit_choice(&mut disabled_draft, "mode", "mono")?;
+    let disabled_opening = disabled_draft.patch().clone();
+    let disabled_height = voice_section_required_height(640.)?;
+    let disabled_view = voice_section_view(&disabled_draft, 640., disabled_height)?;
+    let disabled_polyphony_input = "16";
+    let disabled_entry_committed = voice_polyphony_exact_entry_if_permitted(
+        &mut disabled_draft,
+        &disabled_view,
+        disabled_polyphony_input,
+    )?;
+    let disabled_polyphony_open_rejected = !disabled_view
+        .polyphony
+        .input_permitted(VoiceLaneInput::ExactEntryOpen);
+    let disabled_polyphony_commit_rejected = !disabled_view
+        .polyphony
+        .input_permitted(VoiceLaneInput::ExactEntryCommit);
+    let disabled_polyphony_rejection_reason = disabled_view
+        .polyphony
+        .input_rejection_reason(VoiceLaneInput::ExactEntryOpen)
+        .unwrap_or_default()
+        .to_owned();
+    let disabled_polyphony_patch_unchanged =
+        !disabled_entry_committed && disabled_draft.patch() == &disabled_opening;
+
+    let report = VoiceExactEntryVectorReport {
+        seconds_input,
+        seconds_plain,
+        seconds_readout,
+        milliseconds_input,
+        milliseconds_plain,
+        milliseconds_readout,
+        localized_decimal_input,
+        localized_decimal_plain,
+        invalid_input,
+        invalid_error,
+        invalid_rejected_nonmutating,
+        retry_input,
+        retry_committed,
+        retry_plain,
+        minimum_input,
+        minimum_plain,
+        maximum_input,
+        maximum_plain,
+        below_range_input,
+        below_range_rejected_nonmutating,
+        above_range_input,
+        above_range_rejected_nonmutating,
+        disabled_polyphony_input,
+        disabled_polyphony_open_rejected,
+        disabled_polyphony_commit_rejected,
+        disabled_polyphony_rejection_reason,
+        disabled_polyphony_patch_unchanged,
+    };
+    if (report.seconds_plain - 0.25).abs() > VECTOR_EPSILON
+        || (report.milliseconds_plain - 0.25).abs() > VECTOR_EPSILON
+        || report.seconds_readout != report.milliseconds_readout
+        || !report.seconds_readout.contains("ms")
+        || (report.localized_decimal_plain - 0.25).abs() > VECTOR_EPSILON
+        || report.invalid_error.is_empty()
+        || !report.invalid_rejected_nonmutating
+        || !report.retry_committed
+        || (report.retry_plain - 0.375).abs() > VECTOR_EPSILON
+        || report.minimum_plain.abs() > VECTOR_EPSILON
+        || (report.maximum_plain - 2.).abs() > VECTOR_EPSILON
+        || !report.below_range_rejected_nonmutating
+        || !report.above_range_rejected_nonmutating
+        || !report.disabled_polyphony_open_rejected
+        || !report.disabled_polyphony_commit_rejected
+        || report.disabled_polyphony_rejection_reason.is_empty()
+        || !report.disabled_polyphony_patch_unchanged
+    {
+        return Err("voice exact-entry vector semantic mismatch".into());
+    }
+    Ok(report)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -6074,7 +6282,10 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
     let unrelated_sound_state_preserved =
         bass_to_lead_patch["set"]["osc1.level"] == opening_patch["set"]["osc1.level"];
 
+    let exact_entry = validate_voice_exact_entry_vectors(target)?;
+
     let report = VoiceSectionVectorReport {
+        exact_entry,
         compact_hit_geometry_valid: voice_hit_geometry_valid(&compact),
         expanded_hit_geometry_valid: voice_hit_geometry_valid(&expanded),
         narrow_width_rejected: voice_section_frame(279., compact_height).is_err(),

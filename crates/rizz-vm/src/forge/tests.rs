@@ -2706,6 +2706,19 @@ fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_route
             .contains("modulated glide")
     );
     assert_eq!(report.typed_glide_normalized, 0.125);
+    assert_eq!(report.exact_entry.seconds_plain, 0.25);
+    assert_eq!(report.exact_entry.milliseconds_plain, 0.25);
+    assert_eq!(report.exact_entry.localized_decimal_plain, 0.25);
+    assert!(report.exact_entry.invalid_rejected_nonmutating);
+    assert!(report.exact_entry.retry_committed);
+    assert_eq!(report.exact_entry.retry_plain, 0.375);
+    assert_eq!(report.exact_entry.minimum_plain, 0.);
+    assert_eq!(report.exact_entry.maximum_plain, 2.);
+    assert!(report.exact_entry.below_range_rejected_nonmutating);
+    assert!(report.exact_entry.above_range_rejected_nonmutating);
+    assert!(report.exact_entry.disabled_polyphony_open_rejected);
+    assert!(report.exact_entry.disabled_polyphony_commit_rejected);
+    assert!(report.exact_entry.disabled_polyphony_patch_unchanged);
     assert!((report.integer_keyboard_step - 1. / 31.).abs() < 1e-12);
     assert_eq!(report.reset_glide_normalized, 0.);
     assert!(report.glide_cancel_restored_opening_patch);
