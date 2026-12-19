@@ -100,16 +100,14 @@ mod windows {
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GetClientRect, HTCLIENT, IsWindow, KillTimer,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, WHEEL_DELTA,
-        WM_CANCELMODE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        CreateWindowExW, DestroyWindow, GetClientRect, GetParent, HTCLIENT, IsWindow, KillTimer,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowPos,
+        WHEEL_DELTA, WM_CANCELMODE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
         WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_TIMER, WS_CHILD,
         WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
     };
     #[cfg(test)]
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetParent, GetWindowRect, WS_OVERLAPPEDWINDOW,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, WS_OVERLAPPEDWINDOW};
 
     const SS_CENTER: u32 = 1;
     const SS_NOTIFY: u32 = 256;
@@ -405,6 +403,14 @@ mod windows {
                 0
             }
             WM_MOUSEWHEEL => {
+                if modifiers() & (4 | 8 | 64) != 0 {
+                    let parent = unsafe { GetParent(hwnd) };
+                    return if parent.is_null() {
+                        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+                    } else {
+                        unsafe { SendMessageW(parent, message, wparam, lparam) }
+                    };
+                }
                 let (x, y) = wheel_point(hwnd, lparam);
                 let delta = ((wparam >> 16) & 0xffff) as u16 as i16;
                 dispatch(
