@@ -91,6 +91,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let oscillator_section = match vectors::validate_oscillator_section_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -103,6 +110,7 @@ fn main() {
             "session_workflow_reopen_revision": session_workflow.reopened_revision,
             "envelope_adsr_focus_count": envelope_adsr.focus_order.len(),
             "filter_response_focus_count": filter_response.focus_order.len(),
+            "oscillator_section_focus_count": oscillator_section.focus_order.len(),
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
@@ -113,6 +121,7 @@ fn main() {
             "session_workflow": session_workflow,
             "envelope_adsr": envelope_adsr,
             "filter_response": filter_response,
+            "oscillator_section": oscillator_section,
         }))
         .expect("serialize vector reports")
     );

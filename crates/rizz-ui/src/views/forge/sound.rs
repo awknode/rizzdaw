@@ -5,8 +5,26 @@ use crate::vm::forge::filter::{
     FILTER_RESPONSE_COMPACT_WIDTH, FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView,
     filter_response_required_height, filter_response_view, handle_layout as filter_handle_layout,
 };
+use crate::vm::forge::oscillator::{
+    OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
+    OSCILLATOR_SECTION_VALUE_SUFFIXES, OscillatorSectionView, oscillator_key,
+    oscillator_section_required_height, oscillator_section_view_with_frames,
+};
 use rizz_dsp::forge::recipes;
+use serde_json::Value;
+use std::sync::Arc;
 use std::thread::JoinHandle;
+
+#[derive(Clone, PartialEq)]
+pub(super) struct OscillatorSectionSettings([Value; OSCILLATOR_SECTION_VALUE_SUFFIXES.len()]);
+
+fn oscillator_section_settings(draft: &Draft, number: usize) -> OscillatorSectionSettings {
+    OscillatorSectionSettings(std::array::from_fn(|index| {
+        oscillator_key(number, OSCILLATOR_SECTION_VALUE_SUFFIXES[index])
+            .and_then(|key| draft.value(key))
+            .unwrap_or_default()
+    }))
+}
 
 #[derive(Default)]
 pub(super) struct Cache {
@@ -14,6 +32,12 @@ pub(super) struct Cache {
     workers: [Option<JoinHandle<Frames>>; 2],
     pub(super) filters: [Option<(Response, ResponseCurve)>; 2],
     pub(super) filter_sections: [Option<(Response, u32, u32, FilterResponseSectionView)>; 2],
+    pub(super) oscillator_sections: [Option<(
+        OscillatorSectionSettings,
+        u32,
+        u32,
+        Arc<OscillatorSectionView>,
+    )>; 2],
     pub(super) envelopes: [Option<(EnvelopeShape, Vec<f32>)>; 3],
 }
 
@@ -41,6 +65,18 @@ pub(super) fn contextual_destination_feedback(ui: &mut Ui, d: &Draft, prefix: &s
 }
 
 impl Editor {
+    fn host_reserved_direct_modifiers(ui: &Ui) -> bool {
+        ui.input(|input| {
+            crate::vm::forge::control::rotary_input_modifiers(
+                input.modifiers.shift,
+                input.modifiers.ctrl,
+                input.modifiers.alt,
+                input.modifiers.command || input.modifiers.mac_cmd,
+            )
+            .host_reserved
+        })
+    }
+
     pub(super) fn cancel_direct_drag(&mut self, d: &mut Draft) {
         let Some(state) = self.direct_drag.take() else {
             return;
@@ -80,6 +116,10 @@ impl Editor {
         number: usize,
         response: &egui::Response,
     ) {
+        if Self::host_reserved_direct_modifiers(ui) {
+            self.cancel_direct_drag(d);
+            return;
+        }
         if response.drag_started_by(egui::PointerButton::Primary) && self.direct_drag.is_none() {
             let origin = ui.input(|input| input.pointer.press_origin());
             let key = format!("osc{number}.pos");
@@ -157,6 +197,10 @@ impl Editor {
     }
 
     fn filter_direct(&mut self, ui: &Ui, d: &mut Draft, number: usize, response: &egui::Response) {
+        if Self::host_reserved_direct_modifiers(ui) {
+            self.cancel_direct_drag(d);
+            return;
+        }
         if response.drag_started_by(egui::PointerButton::Primary) && self.direct_drag.is_none() {
             let origin = ui.input(|input| input.pointer.press_origin());
             if let (Some(origin), Some(drag)) = (origin, FilterDrag::begin(d, number)) {
@@ -221,6 +265,10 @@ impl Editor {
         response: &egui::Response,
         shape: &EnvelopeShape,
     ) {
+        if Self::host_reserved_direct_modifiers(ui) {
+            self.cancel_direct_drag(d);
+            return;
+        }
         if response.drag_started_by(egui::PointerButton::Primary) && self.direct_drag.is_none() {
             let origin = ui.input(|input| input.pointer.press_origin());
             if let Some(origin) = origin
@@ -262,6 +310,128 @@ impl Editor {
         }
     }
 
+    fn oscillator_detail_section(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Draft,
+        number: usize,
+        color: Color32,
+    ) {
+        let width = ui.available_width();
+        if width < OSCILLATOR_SECTION_MINIMUM_WIDTH {
+            ui.colored_label(
+                theme::WARNING,
+                format!(
+                    "Oscillator section requires at least {OSCILLATOR_SECTION_MINIMUM_WIDTH:.0} pt width; host scrolling or expansion is required"
+                ),
+            );
+            return;
+        }
+        let compact = width < OSCILLATOR_SECTION_COMPACT_WIDTH;
+        let height = oscillator_section_required_height(compact);
+        let settings = oscillator_section_settings(d, number);
+        let Some(table) = settings.0[0].as_str().map(str::to_owned) else {
+            ui.colored_label(theme::WARNING, "Oscillator table is unavailable");
+            return;
+        };
+        let Some(recipe) = recipes::find(&table) else {
+            ui.colored_label(theme::WARNING, format!("Unknown oscillator table: {table}"));
+            return;
+        };
+        let i = number - 1;
+        if self.sound.workers[i]
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+            && let Some(job) = self.sound.workers[i].take()
+        {
+            self.sound.frames[i] = job.join().ok();
+        }
+        let frames_ready = self.sound.frames[i]
+            .as_ref()
+            .is_some_and(|frames| frames.name == recipe.name);
+        if !frames_ready {
+            if self.sound.workers[i].is_none() {
+                self.sound.workers[i] = Some(std::thread::spawn(move || Frames::build(recipe)));
+            }
+            ui.add_sized(
+                [ui.available_width(), 120.],
+                egui::Label::new("Preparing table…"),
+            );
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+            return;
+        }
+
+        let width_bits = width.to_bits();
+        let height_bits = height.to_bits();
+        let cache_current = self.sound.oscillator_sections[i].as_ref().is_some_and(
+            |(previous, cached_width, cached_height, _)| {
+                previous == &settings
+                    && *cached_width == width_bits
+                    && *cached_height == height_bits
+            },
+        );
+        let mut load_error = None;
+        if !cache_current {
+            match self.sound.frames[i]
+                .as_ref()
+                .map(|frames| oscillator_section_view_with_frames(d, number, width, height, frames))
+            {
+                Some(Ok(view)) => {
+                    self.sound.oscillator_sections[i] =
+                        Some((settings, width_bits, height_bits, Arc::new(view)));
+                }
+                Some(Err(error)) => load_error = Some(error),
+                None => load_error = Some("oscillator frame bank is unavailable".into()),
+            }
+        }
+        let cached_view = self.sound.oscillator_sections[i]
+            .as_ref()
+            .map(|(_, _, _, view)| Arc::clone(view));
+        if let Some(error) = load_error {
+            ui.colored_label(theme::WARNING, format!("Oscillator section: {error}"));
+            return;
+        }
+        let Some(view) = cached_view else {
+            return;
+        };
+
+        describe(
+            ui.colored_label(theme::TEXT_DIM, &view.status_text),
+            &view.title,
+            &view.accessibility_status,
+        );
+        ui.horizontal_wrapped(|ui| {
+            self.control(ui, d, &view.table.key, &view.table.caption);
+            self.control(ui, d, &view.warp_mode.key, &view.warp_mode.caption);
+        });
+        let touch_active = ui.input(|input| input.any_touches());
+        let plot_response = if touch_active {
+            plot(ui, &view.preview.samples, view.preview.bounds.height, color)
+        } else {
+            plot_interactive(ui, &view.preview.samples, view.preview.bounds.height, color)
+                .on_hover_cursor(egui::CursorIcon::Grab)
+        };
+        let help = if touch_active {
+            "Canonical interpolated wavetable frame at the current oscillator position. Use the Position control for touch adjustment so vertical swipes remain available for scrolling."
+        } else {
+            view.preview.accessibility_help.as_str()
+        };
+        let response = describe(plot_response, &view.preview.accessibility_label, help);
+        oscillator_position_marker(ui, response.rect, view.preview.position, color);
+        self.oscillator_direct(ui, d, number, &response);
+        ui.horizontal_wrapped(|ui| {
+            for control in &view.primary_controls {
+                self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for control in &view.tuning_controls {
+                self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
+            }
+        });
+    }
+
     pub(super) fn sound_page(&mut self, ui: &mut Ui, d: &mut Draft) {
         let osc = self.page == Page::Oscillators;
         let mut section = |ui: &mut Ui, i: usize| {
@@ -272,31 +442,7 @@ impl Editor {
             let title = if osc { "OSCILLATOR" } else { "FILTER" };
             card(ui, &format!("{title}  0{number}"), |ui| {
                 if osc {
-                    ui.horizontal_wrapped(|ui| {
-                        self.control(ui, d, &key("table"), "Wavetable");
-                        self.control(ui, d, &key("warp.mode"), "Warp mode");
-                    });
-                    let table = d.value(&key("table")).unwrap_or_default();
-                    if let Some(recipe) = table.as_str().and_then(recipes::find) {
-                        let x = d.plain(&key("pos")).unwrap_or_default() as f32;
-                        self.frame(ui, d, i, recipe, x, color);
-                        ui.colored_label(theme::TEXT_DIM, recipe.description);
-                    }
-                    self.control(ui, d, &key("unison"), "Unison");
-                    ui.horizontal_wrapped(|ui| {
-                        for (k, label) in [
-                            ("pos", "Position"),
-                            ("warp.amount", "Warp"),
-                            ("level", "Level"),
-                            ("detune", "Detune"),
-                            ("curve", "Curve"),
-                            ("spread", "Spread"),
-                            ("blend", "Blend"),
-                            ("random", "Random"),
-                        ] {
-                            self.control_sized(ui, d, &key(k), label, 60.);
-                        }
-                    });
+                    self.oscillator_detail_section(ui, d, number, color);
                     ui.horizontal_wrapped(|ui| {
                         contextual_destination_feedback(ui, d, &format!("osc{number}."));
                     });
@@ -562,55 +708,6 @@ impl Editor {
         }
         if let Some((response, settings)) = plotted {
             self.envelope_direct(ui, d, number, &response, &settings);
-        }
-    }
-
-    fn frame(
-        &mut self,
-        ui: &mut Ui,
-        d: &mut Draft,
-        i: usize,
-        recipe: &'static recipes::Recipe,
-        x: f32,
-        color: Color32,
-    ) {
-        let worker = &mut self.sound.workers[i];
-        let cache = &mut self.sound.frames[i];
-        if worker.as_ref().is_some_and(JoinHandle::is_finished)
-            && let Some(job) = worker.take()
-        {
-            *cache = job.join().ok();
-        }
-        if let Some(frames) = cache.as_ref().filter(|f| f.name == recipe.name) {
-            let touch_active = ui.input(|input| input.any_touches());
-            let plot_response = if touch_active {
-                plot(ui, &frames.samples(x), 120., color)
-            } else {
-                plot_interactive(ui, &frames.samples(x), 120., color)
-                    .on_hover_cursor(egui::CursorIcon::Grab)
-            };
-            let help = if touch_active {
-                "Interpolated wavetable frame at the current oscillator position. Use the Position control for touch adjustment so vertical swipes remain available for scrolling."
-            } else {
-                "Interpolated wavetable frame at the current oscillator position. Drag horizontally to sweep the canonical table position; Escape cancels the drag."
-            };
-            let response = describe(
-                plot_response,
-                &format!("Oscillator {} waveform preview", i + 1),
-                help,
-            );
-            oscillator_position_marker(ui, response.rect, x, color);
-            self.oscillator_direct(ui, d, i + 1, &response);
-        } else {
-            if worker.is_none() {
-                *worker = Some(std::thread::spawn(move || Frames::build(recipe)));
-            }
-            ui.add_sized(
-                [ui.available_width(), 120.],
-                egui::Label::new("Preparing table…"),
-            );
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
 }

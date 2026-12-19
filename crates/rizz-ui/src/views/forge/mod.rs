@@ -862,9 +862,22 @@ impl Editor {
                     }
                 }
                 Taper::Integer => {
+                    if mapping.is_none() {
+                        let height = diameter + 34.;
+                        if let Some(outcome) =
+                            scalar::integer_stepper(ui, draft, key, caption, diameter, height)
+                            && outcome.error.is_some()
+                        {
+                            self.error = outcome.error;
+                        }
+                        return;
+                    }
                     let mut n = current.as_u64().unwrap_or_default();
-                    let r = ui
-                        .add(egui::Slider::new(&mut n, d.min as u64..=d.max as u64).text(caption));
+                    let width = diameter.max(forge_control::ROTARY_CONTROL_MINIMUM_SIZE.width);
+                    let r = ui.add_sized(
+                        [width, 24.],
+                        egui::Slider::new(&mut n, d.min as u64..=d.max as u64).text(caption),
+                    );
                     if describe(r, &label, d.help).changed() {
                         self.error = draft.set(key, json!(n)).err();
                     }

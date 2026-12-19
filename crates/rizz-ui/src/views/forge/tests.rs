@@ -835,7 +835,7 @@ fn voice_routing_shows_glide_destination_feedback() {
 }
 
 #[test]
-fn wide_oscillator_page_keeps_scalar_row_and_voice_routing_in_initial_viewport() {
+fn wide_oscillator_page_groups_control_rows_and_keeps_voice_routing_visible() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 720.))
         .with_context_setup(theme::install)
@@ -853,10 +853,20 @@ fn wide_oscillator_page_keeps_scalar_row_and_voice_routing_in_initial_viewport()
         );
     h.run_steps(4);
     let position = h.get_by_label("Position · osc1.pos").rect();
+    let level = h.get_by_label("Level · osc1.level").rect();
+    let warp = h.get_by_label("Warp · osc1.warp.amount").rect();
+    assert!(
+        (position.top() - level.top()).abs() < 1. && (position.top() - warp.top()).abs() < 1.,
+        "oscillator primary row: {position:?} / {level:?} / {warp:?}"
+    );
+    let unison = h.get_by_label("Unison · osc1.unison").rect();
+    let detune = h.get_by_label("Detune · osc1.detune").rect();
     let random = h.get_by_label("Random · osc1.random").rect();
     assert!(
-        (position.top() - random.top()).abs() < 1.,
-        "oscillator scalar row: {position:?} / {random:?}"
+        unison.top() > position.bottom()
+            && (unison.top() - detune.top()).abs() < 1.
+            && (unison.top() - random.top()).abs() < 1.,
+        "oscillator tuning row: {position:?} / {unison:?} / {detune:?} / {random:?}"
     );
     let voice = h.get_by_label("Voice mode · mode").rect();
     assert!(voice.bottom() <= 720., "voice routing clipped: {voice:?}");
@@ -2393,6 +2403,105 @@ fn oscillator_detail_harness() -> Harness<'static, (Editor, Draft)> {
 }
 
 #[test]
+fn oscillator_unison_stepper_keyboard_exact_reset_and_accesskit_actions() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let label = "Unison · osc1.unison";
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.unison"], json!(2));
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.unison"], json!(2));
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.unison"], json!(3));
+    h.key_press(egui::Key::Home);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.unison"], json!(1));
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("16".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch()["set"]["osc1.unison"], json!(16));
+
+    h.key_press(egui::Key::Home);
+    h.run_steps(3);
+    h.get_by_label(label).increment_accesskit();
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["osc1.unison"], json!(2));
+}
+
+#[test]
+fn oscillator_sections_expose_independent_state_frames_and_pitch_labels() {
+    use crate::vm::forge::analysis::Frames;
+    use rizz_dsp::forge::recipes;
+
+    let basic = recipes::find("Basic").unwrap();
+    let mut editor = Editor {
+        page: Page::Oscillators,
+        ..Editor::default()
+    };
+    editor.sound.frames = [Some(Frames::build(basic)), Some(Frames::build(basic))];
+    let draft = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        json!({"version":1,"set":{
+            "osc1.pos":0.75,"osc1.level":0.8,"osc1.detune":0.25,"osc1.curve":0.75,
+            "osc2.pos":0.25,"osc2.level":0.2
+        }}),
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (editor, draft),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains("Basic · pos 0.750 · level 0.800 · unison 1")
+            .count()
+            == 1
+    );
+    assert!(
+        h.query_all_by_label_contains("Basic · pos 0.250 · level 0.200 · unison 1")
+            .count()
+            == 1
+    );
+    let osc1 = h.state().0.sound.oscillator_sections[0]
+        .as_ref()
+        .map(|(_, _, _, view)| view)
+        .unwrap();
+    let osc2 = h.state().0.sound.oscillator_sections[1]
+        .as_ref()
+        .map(|(_, _, _, view)| view)
+        .unwrap();
+    assert_eq!(osc1.preview.position, 0.75);
+    assert_eq!(osc2.preview.position, 0.25);
+    assert_ne!(osc1.preview.samples, osc2.preview.samples);
+    assert!(osc1.tuning_text.contains("detune 25.00 cents"));
+    assert!(osc1.tuning_text.contains("curve 2.000 r"));
+    assert_eq!(osc1.tuning_controls[1].unit, "cents");
+    assert_eq!(osc1.tuning_controls[2].unit, "r");
+}
+
+#[test]
 fn osc1_position_control_drag_commits_canonical_travel() {
     let mut h = oscillator_detail_harness();
     h.run_steps(4);
@@ -2713,6 +2822,36 @@ fn oscillator_waveform_drop_applies_release_position() {
     h.run_steps(3);
     let end_pos = h.state().1.plain("osc1.pos").unwrap();
     assert!(end_pos > mid_pos, "{mid_pos} -> {end_pos}");
+}
+
+#[test]
+fn oscillator_waveform_host_reserved_pointer_noise_does_not_edit() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let before = h.state().1.patch().clone();
+    let rect = h.get_by_label("Oscillator 1 waveform preview").rect();
+    let start = pos2(rect.left() + rect.width() * 0.5, rect.center().y);
+    let end = start + vec2(rect.width() * 0.18, 0.);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::CTRL));
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(start),
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::CTRL,
+        },
+        egui::Event::PointerMoved(end),
+        egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::CTRL,
+        },
+        egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+    ]);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &before);
 }
 
 #[test]

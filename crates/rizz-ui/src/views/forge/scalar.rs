@@ -353,6 +353,226 @@ fn rotary_one_shot(
     }
 }
 
+fn scalar_one_shot(
+    draft: &mut Draft,
+    key: &str,
+    mutate: impl FnOnce(&mut control::ScalarTransaction, &mut Draft) -> Result<bool, String>,
+) -> Result<ScalarChange, String> {
+    let mut transaction = control::ScalarTransaction::begin(draft, key)
+        .ok_or(format!("Missing Forge {key} transaction"))?;
+    mutate(&mut transaction, draft)?;
+    match transaction.commit(draft)? {
+        control::ScalarGestureEnd::Commit { changed: true } => Ok(ScalarChange::Changed),
+        control::ScalarGestureEnd::Commit { changed: false } => Ok(ScalarChange::Unchanged),
+        control::ScalarGestureEnd::Cancel { .. } => Ok(ScalarChange::Unchanged),
+    }
+}
+
+/// Render one canonical integer scalar as a compact stepper with exact entry,
+/// keyboard/accesskit steps and reset routed through `ScalarTransaction`.
+/// Discrete controls commit one-shot gestures immediately; there is no active
+/// drag transaction to cancel. Hosts still own focus chrome and publication.
+pub fn integer_stepper(
+    ui: &mut Ui,
+    draft: &mut Draft,
+    key: &str,
+    caption: &str,
+    width: f32,
+    height: f32,
+) -> Option<ScalarOutcome> {
+    let control = ScalarControl::bind(draft, key)?;
+    if !matches!(
+        control.descriptor().taper,
+        rizz_dsp::forge::params::Taper::Integer
+    ) {
+        return None;
+    }
+    let width = width.max(ROTARY_CONTROL_MINIMUM_SIZE.width);
+    let height = height.max(ROTARY_CONTROL_MINIMUM_SIZE.height);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
+    let id = response.id;
+    let caption_height = 20.;
+    let caption_rect = egui::Rect::from_min_size(rect.left_top(), vec2(width, caption_height));
+    let body_rect = egui::Rect::from_min_size(
+        pos2(rect.left(), caption_rect.bottom()),
+        vec2(width, (height - caption_height).max(32.)),
+    );
+    let mut error = None;
+    let mut change = ScalarChange::Idle;
+    let exact_active = exact_entry_active(ui, id);
+
+    if exact_active {
+        let entry_rect =
+            egui::Rect::from_center_size(body_rect.center(), vec2(body_rect.width().max(56.), 24.));
+        let mut typed_text = String::new();
+        if entry_with(ui, id, entry_rect, &(0.0..=1.0), |text| {
+            typed_text = text.to_owned();
+            control::parse(control.descriptor(), text)
+                .ok()
+                .and_then(|wire| control::position(control.descriptor(), &wire))
+        })
+        .is_some()
+        {
+            match scalar_one_shot(draft, key, |transaction, draft| {
+                transaction.change(draft, Gesture::Type(typed_text.clone()))
+            }) {
+                Ok(next) => change = next,
+                Err(message) => error = Some(message),
+            }
+        }
+    } else {
+        let (right, left, up, down, reset_key, enter_key, host_modified, command_click) =
+            ui.input(|input| {
+                (
+                    input.key_pressed(Key::ArrowRight),
+                    input.key_pressed(Key::ArrowLeft),
+                    input.key_pressed(Key::ArrowUp),
+                    input.key_pressed(Key::ArrowDown),
+                    input.key_pressed(Key::Home) || input.key_pressed(Key::Delete),
+                    input.key_pressed(Key::Enter),
+                    rotary_modifiers(input.modifiers).host_reserved,
+                    input.modifiers.command,
+                )
+            });
+        let mut step_delta = accesskit_steps(ui, id);
+        step_delta += f64::from(wheel(ui, &response));
+        if response.has_focus() {
+            lock_arrows(ui, id);
+            if !host_modified {
+                step_delta += f64::from(right as i8 + up as i8);
+                step_delta -= f64::from(left as i8 + down as i8);
+            }
+            if enter_key {
+                let plain = control.value().as_u64().unwrap_or_default() as f64;
+                begin_exact_entry(ui, id, plain, 3);
+                ui.ctx().request_repaint();
+            }
+        }
+        if response.clicked() {
+            ui.memory_mut(|memory| memory.request_focus(id));
+            if command_click {
+                let plain = control.value().as_u64().unwrap_or_default() as f64;
+                begin_exact_entry(ui, id, plain, 3);
+                ui.ctx().request_repaint();
+            } else if !host_modified
+                && let Some(pos) = response.interact_pointer_pos()
+                && body_rect.contains(pos)
+            {
+                step_delta += if pos.y < body_rect.center().y {
+                    1.
+                } else {
+                    -1.
+                };
+            }
+        }
+
+        let accesskit_positions: Vec<f64> = ui.input(|input| {
+            use egui::accesskit::{Action, ActionData};
+            input
+                .accesskit_action_requests(id, Action::SetValue)
+                .filter_map(|request| match request.data {
+                    Some(ActionData::NumericValue(value)) => Some(value),
+                    _ => None,
+                })
+                .collect()
+        });
+        if !host_modified && (response.double_clicked() || (response.has_focus() && reset_key)) {
+            match scalar_one_shot(draft, key, |transaction, draft| {
+                transaction.change(draft, Gesture::Reset)
+            }) {
+                Ok(next) => change = next,
+                Err(message) => error = Some(message),
+            }
+        } else if step_delta != 0. {
+            match scalar_one_shot(draft, key, |transaction, draft| {
+                transaction.change(draft, Gesture::Step(step_delta))
+            }) {
+                Ok(next) => change = next,
+                Err(message) => error = Some(message),
+            }
+        } else if let Some(position) = accesskit_positions.last().copied() {
+            match scalar_one_shot(draft, key, |transaction, draft| {
+                transaction.change(draft, Gesture::SetPosition(position))
+            }) {
+                Ok(next) => change = next,
+                Err(message) => error = Some(message),
+            }
+        }
+    }
+
+    let control = ScalarControl::bind(draft, key)?;
+    let label = format!("{caption} · {key}");
+    let help = control.accessibility_help().to_owned();
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::slider(true, control.normalized(), &label);
+        info.current_text_value = Some(control.readout());
+        info
+    });
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_numeric_value_step(control.normalized_step());
+        node.set_min_numeric_value(0.);
+        node.set_max_numeric_value(1.);
+    });
+    response = describe(response, &label, &help);
+
+    if ui.is_rect_visible(rect) {
+        let state = InteractState::new(ui, &response, true);
+        let painter = ui.painter();
+        painter.rect(
+            body_rect.shrink(1.),
+            8.,
+            lerp_color(RAISED, TEXT, 0.04 + 0.05 * state.hover),
+            egui::Stroke::new(1., lerp_color(STROKE, ACCENT_A, 0.5 * state.hover)),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            body_rect.center(),
+            Align2::CENTER_CENTER,
+            control.readout(),
+            theme::mono(17.),
+            TEXT,
+        );
+        let arrow_color = lerp_color(TEXT_DIM, TEXT, state.hover);
+        let center_x = body_rect.center().x;
+        let top_y = body_rect.top() + 10.;
+        let bottom_y = body_rect.bottom() - 10.;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                pos2(center_x, top_y - 3.),
+                pos2(center_x - 5., top_y + 3.),
+                pos2(center_x + 5., top_y + 3.),
+            ],
+            arrow_color,
+            egui::Stroke::NONE,
+        ));
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                pos2(center_x, bottom_y + 3.),
+                pos2(center_x - 5., bottom_y - 3.),
+                pos2(center_x + 5., bottom_y - 3.),
+            ],
+            arrow_color,
+            egui::Stroke::NONE,
+        ));
+        painter.text(
+            caption_rect.center(),
+            Align2::CENTER_CENTER,
+            caption,
+            theme::medium(11.),
+            TEXT_DIM,
+        );
+        if response.has_focus() {
+            theme::paint_focus_ring(painter, rect, 8);
+        }
+    }
+
+    Some(ScalarOutcome {
+        response,
+        error,
+        canonical_change: change,
+    })
+}
+
 fn active_transaction_error(
     active: &mut Option<control::ScalarTransaction>,
     draft: &mut Draft,
