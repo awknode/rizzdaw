@@ -35,7 +35,7 @@ Required physical rows are real Ctrl+N from Welcome with absent/existing/obstruc
 
 ## 2. Welcome recovery/bottom-strip successor evidence
 
-Run against the structured producer/QA evidence for the redesigned corrective successor over rejected `7d8cb2f9`/`0419f27b`/`0b602fac`:
+Run against the structured producer/QA evidence for the redesigned corrective successor over rejected `7d8cb2f9`/`0419f27b`/`0b602fac` (`docs/handoff/091-welcome-recovery-evidence.template.json` is the schema v3 collection template):
 
 ```bash
 python3 -B docs/handoff/check_welcome_recovery_successor.py \
