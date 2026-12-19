@@ -2329,9 +2329,9 @@
       "Linux x86-64 GNU for platform-independent release-engineering checks"
     ],
     "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
-    "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-and-native-source-scope-pending-residual-interactive-hardware-and-owner-gates",
+    "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-native-source-and-interactive-scope-pending-hardware-and-owner-gates",
     "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
-    "generated_utc": "2026-12-19T03:42:19Z",
+    "generated_utc": "2026-12-19T03:58:14Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 exact final ZIP is privately delivered and QA-accepted within artifact/package/cloud-VM scope, but no publication, tag or release until physical hardware rows, final source gate, remaining owner decisions and explicit owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -3352,17 +3352,27 @@
           "label": "QA control \u00a77 verdict",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305"
+        },
+        {
+          "label": "QA residual pair-order/menu-Quit receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860279895"
+        },
+        {
+          "label": "RE residual pair-order/menu-Quit ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-residual-pair-menu-quit-review.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "usability-sprint-rc4-pending",
-      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 is independently accepted in isolated scope and packaged physical recovery click-through/distinctive-content/original-intact evidence is closed. Final integration, composition validation, artifact verification and remaining owner-carried combined-gate rows remain open; the template-location successor correction additionally holds formal packaging at the source gate.",
+      "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 was independently accepted in isolated scope, integrated in frozen final source 251cba2f, and validated on the exact final artifact. Packaged physical recovery click-through/distinctive-content/original-intact evidence, cloud keyboard/scaled runtime rows and the residual pair-order/menu-Quit probe are now closed within their respective accepted scopes. Physical GPU/DPI/hardware/desktop rows remain separately tracked.",
       "owner": "Windows Verification Agent / Windows integrator",
-      "recommended_resolution": "Windows integrator assembles the authorized combined input set with exact R4 f92979da and returns full composition/provenance/evidence. Windows QA carries the uncovered affected checks into one final combined gate without rerunning the isolated matrix. Release Engineering validates exact composition and binds f92979da through --expected-usability-input.",
-      "required_verification": "Final combined candidate passes composition/source validation, exact artifact verification, and the remaining combined interactive/runtime rows. \u00a77 closed exact 7190-second accounting, scaled keyboard chooser evidence, worker/session invalidation source tests and rapid-close/dirty-close source tests within cloud scope; one residual pair-order/menu-Quit probe remains because pair ordering and actual menu-Quit behavior are not yet closed.",
-      "status": "in_progress",
-      "title": "Usability R4 isolated acceptance passed; final folding and combined-gate coverage remain pending",
-      "current_evidence": "QA consolidated \u00a77 closeout now closes exact 7190-second mtime accounting (strictly below 7200s, not the >=7200s boundary), scaled keyboard chooser evidence, worker/session invalidation source tests, rapid-close/dirty-close source tests and extracted edit/save/export within cloud scope; QA control independently accepts that closeout within the same scope. Owner direction still retains one residual pair-order/menu-Quit probe: \u00a77 measured the age of one checkpoint, while the dirty-close source test sets Close, so pair ordering and actual visible menu-Quit behavior require the pending single receipt."
+      "recommended_resolution": "No further cloud interactive usability action remains. Keep physical GPU/DPI/hardware/desktop acceptance and owner publication authorization in their separate gates.",
+      "required_verification": "Final combined candidate passes composition/source validation, exact artifact verification, and the combined interactive/runtime rows. \u00a77 closed exact 7190-second accounting, scaled keyboard chooser evidence, worker/session invalidation source tests and rapid-close/dirty-close source tests within cloud scope; the residual receipt now closes newest-first pair ordering and actual visible menu-Quit dirty-close/cancel/save-continuation behavior within the same exact-final-byte cloud scope.",
+      "status": "passed",
+      "title": "Usability R4 isolated acceptance passed and final combined interactive residual probes passed within cloud scope",
+      "current_evidence": "QA consolidated \u00a77 closeout closed exact 7190-second mtime accounting (strictly below 7200s, not the >=7200s boundary), scaled keyboard chooser evidence, worker/session invalidation source tests, rapid-close/dirty-close source tests and extracted edit/save/export within cloud scope; QA control independently accepted that closeout. QA residual receipt 7860279895 then passed pair ordering in both recents directions and the actual visible File -> Quit RizzDAW path on exact packaged studio.exe. Physical hardware/GPU/DPI rows remain separate."
     },
     {
       "evidence": [
@@ -4414,10 +4424,10 @@
         }
       ],
       "id": "usability-r4-input",
-      "include_decision": "Exact independently accepted usability input `f92979da` / tree `f49b1438` plus exact evaluation artifact `a66f8393`. Windows QA formal matrix passed in isolated R4 scope; this authorizes use as the usability input to the combined assembly but is not final-candidate evidence or release authorization. Carry the specified production-content, keyboard/scaled, worker/session-invalidation and rapid-close/menu-Quit gaps into the single combined gate.",
+      "include_decision": "Exact independently accepted usability input `f92979da` / tree `f49b1438` plus exact evaluation artifact `a66f8393`. Windows QA formal matrix passed in isolated R4 scope; it was integrated into frozen final source 251cba2f and final artifact QA closed the carried cloud interactive rows, including the residual pair-order/menu-Quit probe. This is not physical hardware evidence or release authorization.",
       "owner": "Windows Verification Agent / Windows integrator",
       "status": "passed",
-      "title": "Exact usability R4 recovery/recents correction input \u2014 isolated acceptance passed, combined integration pending"
+      "title": "Exact usability R4 recovery/recents correction input \u2014 isolated and final combined cloud interactive acceptance passed"
     },
     {
       "branch_revision": "task/091x-audio-device-memory \u00b7 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3",
@@ -5377,14 +5387,24 @@
           "label": "QA control \u00a77 verdict",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305"
+        },
+        {
+          "label": "QA residual pair-order/menu-Quit receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860279895"
+        },
+        {
+          "label": "RE residual pair-order/menu-Quit ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-residual-pair-menu-quit-review.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "verify-usability-successor-interactive",
-      "notes": "Final artifact QA closed the combined-gate keyboard/scaled runtime coverage represented by row0/row1 keyboard recovery, dismiss/transport isolation, pointer Recover, guarded Ctrl+S, background inertness, and 1024x640 150% compact/z-order/long-title sanity. QA consolidated \u00a77 additionally closes exact 7190-second accounting at observed 7194.05s (kept distinct from >=7200s), 150% scaled keyboard chooser restore, worker/session invalidation source tests, rapid-close/dirty-close source tests and exact-final-byte edit/save/export; QA control accepts that closeout within cloud scope. Owner direction still leaves exactly one residual pair-order/menu-Quit probe because \u00a77 measured the age of one checkpoint and the dirty-close source test sets Close rather than proving actual visible menu-Quit/pair-order behavior.",
+      "notes": "Final artifact QA closed the combined-gate keyboard/scaled runtime coverage represented by row0/row1 keyboard recovery, dismiss/transport isolation, pointer Recover, guarded Ctrl+S, background inertness, and 1024x640 150% compact/z-order/long-title sanity. QA consolidated \u00a77 additionally closes exact 7190-second accounting at observed 7194.05s (kept distinct from >=7200s), 150% scaled keyboard chooser restore, worker/session invalidation source tests, rapid-close/dirty-close source tests and exact-final-byte edit/save/export; QA control accepts that closeout within cloud scope. The residual receipt now proves newest-first pair ordering in both recents directions and the actual visible File -> Quit RizzDAW dirty-close cancel/save-continuation behavior on exact packaged studio.exe. Physical GPU/DPI/hardware/desktop rows remain separate and do not reopen this cloud interactive row.",
       "owner": "Windows Verification Agent",
-      "status": "in_progress",
-      "title": "Exact usability R4 isolated artifact passed the scoped formal matrix; specified uncovered/content/keyboard/scaled/worker/quit rows carry into the combined gate"
+      "status": "passed",
+      "title": "Exact usability R4 isolated artifact and final combined interactive residual probes passed within cloud scope"
     },
     {
       "evidence": [

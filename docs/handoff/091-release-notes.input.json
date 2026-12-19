@@ -157,7 +157,7 @@
   ],
   "known_limitations": [
     {
-      "summary": "Publication remains on HOLD. Package/cloud and native-source acceptance do not authorize publication, tagging, merging or live distribution. The residual pair-order/menu-Quit probe, physical hardware/desktop rows, remaining explicit gate dispositions and owner publication authorization remain open.",
+      "summary": "Publication remains on HOLD. Package/cloud, native-source and cloud interactive acceptance do not authorize publication, tagging, merging or live distribution. Physical hardware/desktop rows, remaining explicit gate dispositions and owner publication authorization remain open.",
       "evidence": [
         {
           "type": "repository",
@@ -173,6 +173,11 @@
           "type": "repository",
           "path": "docs/handoff/091-final-residual-list.md",
           "label": "Final C1 residual list"
+        },
+        {
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-residual-pair-menu-quit-review.json",
+          "label": "Residual interactive closure evidence"
         }
       ]
     },

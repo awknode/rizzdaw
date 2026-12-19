@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "tool": "release-engineering-final-residual-list",
-  "generated_utc": "2026-12-19T03:42:19Z",
+  "generated_utc": "2026-12-19T03:58:17Z",
   "publication_hold": true,
   "frozen_source": "251cba2fcef174b59c52d2cba01e2ea59245409e",
   "frozen_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
@@ -76,14 +76,16 @@
       ]
     },
     {
-      "classification": "missing",
+      "classification": "satisfied",
       "item": "Residual pair-order/menu-Quit probe",
       "owner": "Windows Verification Agent",
-      "acceptance": "QA control accepts the broader \u00a77 closeout within cloud scope, but owner direction still requires this single pending receipt. On exact packaged studio.exe, prove newest-first pair ordering regardless of recents/alphabetical order with both rows selectable/originals unchanged, and drive the actual visible menu Quit path through dirty-close defer/save-continuation and cancel behavior. Machine-readable paths/hashes/timestamps/window/process evidence plus screenshots required.",
+      "acceptance": "Exact packaged studio.exe passed the owner-required residual probe: newest checkpoint ZetaFresh177 sorted to row 0 in both recents directions despite alphabetical order; row 0/row 1 keyboard recovery selected the correct projects and originals stayed byte-identical. The actual visible File -> Quit RizzDAW path deferred on a dirty project, Cancel and Save As cancel left the app open/dirty, and completed Save As flushed a valid project before continuing the pending quit with exit 0.",
       "evidence": [
         "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860109435",
         "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305",
-        "docs/evidence/091-final-rc4-qa-control-verdict.json"
+        "docs/evidence/091-final-rc4-qa-control-verdict.json",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860279895",
+        "docs/evidence/091-final-rc4-residual-pair-menu-quit-review.json"
       ]
     },
     {
@@ -108,7 +110,7 @@
       "classification": "missing",
       "item": "Final release notes generation",
       "owner": "Release Engineering Agent",
-      "acceptance": "Generate final notes only after tracked blockers close; preserve MPL source availability and exact display/first-run/second-F12/upgrade-rollback wording. Current final gate correctly refuses with three open tracked blockers.",
+      "acceptance": "Generate final notes only after tracked blockers close; preserve MPL source availability and exact display/first-run/second-F12/upgrade-rollback wording. Current final gate correctly refuses with two open tracked blockers.",
       "evidence": [
         "docs/handoff/091-release-notes-draft.md",
         "docs/evidence/091-release-notes-final-gate.json"
@@ -174,7 +176,7 @@
       "classification": "proposed explicit disposition",
       "item": "Owner disposition alternative for residual probes",
       "owner": "owner",
-      "acceptance": "If any missing physical/pair-order/menu-Quit row is not executed, the owner may explicitly accept the limitation in writing with scope and consequences; otherwise it remains a release blocker.",
+      "acceptance": "If any missing physical row is not executed, the owner may explicitly accept the limitation in writing with scope and consequences; otherwise it remains a release blocker.",
       "evidence": [
         "docs/handoff/091-readiness.json"
       ]

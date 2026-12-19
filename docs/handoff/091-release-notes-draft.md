@@ -34,8 +34,8 @@ Candidate revision: `251cba2fcef174b59c52d2cba01e2ea59245409e`
 
 ## Known limitations
 
-- Publication remains on HOLD. Package/cloud and native-source acceptance do not authorize publication, tagging, merging or live distribution. The residual pair-order/menu-Quit probe, physical hardware/desktop rows, remaining explicit gate dispositions and owner publication authorization remain open.
-  Evidence: Readiness manifest (`docs/handoff/091-readiness.json`); Acceptance scope boundary (`docs/evidence/091-final-rc4-re-receipt-reconciliation.json`); Final C1 residual list (`docs/handoff/091-final-residual-list.md`).
+- Publication remains on HOLD. Package/cloud, native-source and cloud interactive acceptance do not authorize publication, tagging, merging or live distribution. Physical hardware/desktop rows, remaining explicit gate dispositions and owner publication authorization remain open.
+  Evidence: Readiness manifest (`docs/handoff/091-readiness.json`); Acceptance scope boundary (`docs/evidence/091-final-rc4-re-receipt-reconciliation.json`); Final C1 residual list (`docs/handoff/091-final-residual-list.md`); Residual interactive closure evidence (`docs/evidence/091-final-rc4-residual-pair-menu-quit-review.json`).
 - Cloud QA did not claim physical primary-desktop/GPU/DPI/WASAPI/MIDI/OneDrive rows. Those rows remain Windows Integrator/owner acceptance work on the exact final artifact.
   Evidence: Delegated QA scope (`docs/evidence/091-final-rc4-windows-qa-report.md`); RE physical evidence pre-review (`docs/evidence/091-final-rc4-physical-pre-review.json`).
 - Windows 10/11 x64 is the intended packaged target. Linux is tested from source but is not a packaged verified 0.9.1 target; macOS is unsupported.
@@ -47,4 +47,4 @@ Candidate revision: `251cba2fcef174b59c52d2cba01e2ea59245409e`
 
 ## Release gate status
 
-This is a draft because 3 tracked release blocker(s) remain open or `--final` was not requested.
+This is a draft because 2 tracked release blocker(s) remain open or `--final` was not requested.
