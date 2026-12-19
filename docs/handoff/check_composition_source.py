@@ -153,6 +153,32 @@ def welcome_test_hygiene_shape(welcome):
     return "zz_zoom_probe_throwaway" not in welcome and "PROBE zoom-input" not in welcome
 
 
+def welcome_recovery_space_capture_shape(studio, welcome):
+    """Whether plain Space can reach focused controls in the recovery modal.
+
+    The negative runtime defect is `studio_key_capture` consuming Space as a
+    transport shortcut before focused modal controls see it. Accept either the
+    concise `!w.offers().is_empty()` guard or the equivalent raw recovery +
+    non-dismissed predicate inside that capture function. This intentionally
+    checks only the capture exemption; keyboard runtime evidence remains
+    mandatory.
+    """
+    if not studio.strip() or not welcome.strip() or "welcome-recovery" not in welcome:
+        return False
+    # `studio.rs` may contain early cfg(test) helper imports, so unlike
+    # module-scoped welcome/session sources a split at the first cfg(test) can
+    # truncate production entry-point code. Use the full file; the exact guard
+    # is confined to the named capture function either way.
+    capture = function_region(studio, "fn studio_key_capture")
+    if not capture:
+        capture = function_region(studio, "pub(crate) fn studio_key_capture")
+    if not capture or "s.welcome" not in capture:
+        return False
+    offers_guard = "!w.offers().is_empty()" in capture
+    raw_guard = "!w.recovery.is_empty()" in capture and "!w.recovery_dismissed" in capture
+    return offers_guard or raw_guard
+
+
 def welcome_recovery_strip_shape(welcome):
     if not welcome.strip():
         return False
@@ -656,12 +682,16 @@ def main():
         hygiene_shape = welcome_test_hygiene_shape(welcome)
         ok &= add(checks, "welcome-test-hygiene", hygiene_shape,
                   "final Welcome source must not carry committed non-asserting throwaway probe instrumentation such as zz_zoom_probe_throwaway")
+        if studio is not None:
+            space_capture_shape = welcome_recovery_space_capture_shape(studio, welcome)
+            ok &= add(checks, "welcome-recovery-space-capture-effect", space_capture_shape,
+                      "studio_key_capture exempts the active Welcome recovery modal from the plain-Space transport shortcut so focused Recover/dismiss controls can receive Space; physical keyboard evidence remains mandatory")
     if menus is not None:
         ok &= add(checks, "collect-save-menu-effect", "collect-save" in menus,
                   "Collect and save menu registration is present")
 
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "tool": TOOL,
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "candidate_revision": candidate,

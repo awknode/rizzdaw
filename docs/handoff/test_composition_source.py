@@ -139,7 +139,19 @@ def main():
     expect("helperless-modal-union-shape-admitted-for-runtime", module.welcome_union_layout_shape(helperless_modal))
     renamed_cap = zero_cap_shape.replace('fn recovery_layout', 'fn recovery_metrics')
     expect("renamed-zero-cap-shape-still-rejected", not module.welcome_recovery_usable_surface_shape(renamed_cap))
-    print("composition-source helper fixtures: 50 passed")
+
+    modal_welcome = 'pub fn view() { root.child(el().key("welcome-recovery")); }'
+    capture_with_offers_guard = 'pub(crate) fn studio_key_capture() { if s.prompt || s.welcome.as_ref().is_some_and(|w| !w.offers().is_empty()) { return false; } }'
+    capture_with_raw_guard = 'pub(crate) fn studio_key_capture() { if s.prompt || s.welcome.as_ref().is_some_and(|w| !w.recovery.is_empty() && !w.recovery_dismissed) { return false; } }'
+    capture_without_guard = 'pub(crate) fn studio_key_capture() { if s.prompt { return false; } }'
+    capture_without_dismissal_guard = 'pub(crate) fn studio_key_capture() { if s.welcome.as_ref().is_some_and(|w| !w.recovery.is_empty()) { return false; } }'
+    expect("offers-space-capture-guard-accepted", module.welcome_recovery_space_capture_shape(capture_with_offers_guard, modal_welcome))
+    expect("raw-space-capture-guard-accepted", module.welcome_recovery_space_capture_shape(capture_with_raw_guard, modal_welcome))
+    expect("missing-space-capture-guard-rejected", not module.welcome_recovery_space_capture_shape(capture_without_guard, modal_welcome))
+    expect("dismissal-unaware-space-capture-guard-rejected", not module.welcome_recovery_space_capture_shape(capture_without_dismissal_guard, modal_welcome))
+    early_test_import = '#[cfg(test)]\nuse super::*;\n' + capture_with_raw_guard
+    expect("early-cfg-test-does-not-hide-capture-guard", module.welcome_recovery_space_capture_shape(early_test_import, modal_welcome))
+    print("composition-source helper fixtures: 55 passed")
     return 0
 
 
