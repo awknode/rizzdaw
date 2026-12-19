@@ -1,6 +1,6 @@
 //! Offline recipe/score replay. Each invocation starts with fresh banks and voices.
 use hound::{SampleFormat, WavSpec, WavWriter};
-use rizz_core::{ConstantTempoMap, TempoBpm};
+use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
 use rizz_engine::{
     alloc_guard,
     forge_node::{CompiledNote, ForgeNode},
@@ -13,7 +13,7 @@ static ALLOC: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
 
 fn main() {
     let a: Vec<_> = env::args().collect();
-    assert_eq!(a.len(), 6);
+    assert!((6..=7).contains(&a.len()));
     let hz: u32 = a[3].parse().unwrap();
     let block: usize = a[4].parse().unwrap();
     assert!([44100, 48000, 88200, 96000].contains(&hz) && (1..=2048).contains(&block));
@@ -21,7 +21,10 @@ fn main() {
     let (end, score): (u32, Vec<(u32, u32, u8, u8, u8)>) =
         serde_json::from_slice(&fs::read(&a[2]).unwrap()).unwrap();
     assert!((1..=30000).contains(&end));
-    let frame = |t: u32| (i64::from(t) * i64::from(hz) + 960) / 1920;
+    let bpm = a.get(6).map_or(120., |s| s.parse().unwrap());
+    assert!((60.0..=240.0).contains(&bpm));
+    let map = ConstantTempoMap::new(TempoBpm::new(bpm).unwrap(), hz).unwrap();
+    let frame = |t: u32| map.ticks_to_samples(Ticks(i64::from(t))).get();
     let notes: Vec<_> = score
         .into_iter()
         .map(|(t, u, key, velocity, lane)| {
@@ -36,7 +39,6 @@ fn main() {
             }
         })
         .collect();
-    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, hz).unwrap();
     let mut node =
         ForgeNode::prepare(map, RecipeBanks::default().bind(&patch).unwrap(), &notes).unwrap();
     let pos: Vec<_> = (0..frame(end)).collect();
