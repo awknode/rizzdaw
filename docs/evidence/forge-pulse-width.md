@@ -328,6 +328,54 @@ fixture checks repeatability within each binary. The grid remains opt-in:
 the higher peaks, altered harmonics, static-only width and unmeasured host
 callback costs still matter. Reverting the index alone restores the search.
 
+### Chord workload and partition checks
+
+Copy `crates/rizz-dsp/examples/forge_pulse_chords.rs` unchanged to a clean
+`48f83c9d` baseline and an indexed `b80347d6` tree. Use separate Cargo targets
+or clean the package between builds. Run this in each, substituting `before`
+and `after` for `TAG`:
+
+```sh
+CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo run --locked --offline -p rizz-dsp --example forge_pulse_chords -- TAG > TAG.csv
+```
+
+Then compare the two output directories and CSVs:
+
+```sh
+OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-dsp/examples/forge_pulse_chords.py before before.csv after after.csv
+```
+
+The example drives a seeded chord through the canonical oscillator, one
+oscillator per voice, Basic position 0→1→0 and ±6 semitones at 8 Hz with
+fixed PW amount 0.875. The render lasts `floor(rate / 8)` frames. Gain is
+`0.25 / sqrt(voices)` per voice. It times the voice loop and stereo sum,
+including evolving morph and pitch, excluding preparation and file output.
+The cases cover 44.1/48/88.2/96 kHz × 1/4/8/16/32 voices × 1/5 detuned
+lanes × legacy/quarter/dense. Each full render is compared byte-for-byte to
+32/64/127/256/511/1024/2048-frame partitions, with rotating bank order.
+
+All 840 partition comparisons passed per build. All 120 full PCM hashes
+matched across the two builds. SHA-256 of the sorted `sha256sum` list
+(basenames, LF) is `87362c5b83a60710bd31ac9a7020febb12a83d3745dab1b47deb57b1412a6f9b`.
+The local replay used this manifest in place of the first directory after
+comparing both sets of hashes. The analyzer also rejected missing, duplicate
+and non-finite timing rows and a mismatched manifest on synthetic data.
+
+| Across the 40 cases per mode | Legacy | Quarter | Dense |
+|---|---:|---:|---:|
+| Largest absolute sample | 1.2362 | 0.5214 | 0.5232 |
+| Median raw RMS | 0.4193 | 0.1000 | 0.1000 |
+| Largest absolute channel mean | 0.8783 | 0.00156 | 0.00156 |
+| Largest adjacent sample change | 0.1843 | 0.3140 | 0.3164 |
+
+The channel mean is over a short changing chord. It includes finite-window
+effects. The median paired change in RMS from legacy to dense was −12.54 dB
+raw, but −1.34 dB after subtracting each channel's mean (range −4.79 to
++4.58 dB). After also matching stereo AC RMS, the median relative waveform
+difference was 81.16% versus legacy and 1.61% versus quarter. These are
+differences between modes, not errors against a reference or listening
+judgments. Keep the original mode for existing sessions.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
