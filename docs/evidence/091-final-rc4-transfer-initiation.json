@@ -80,7 +80,8 @@
     "artifact_attachment": "https://app.devin.ai/attachments/ef4fe081-d604-4cf2-830b-88816194a66d/rizzdaw-0.9.1-rc4-final-windows-x64.zip",
     "sender_log_attachment": "https://app.devin.ai/attachments/6013c91d-7dd2-4a62-977c-778cde0815ad/private-sender-log.json",
     "receiver_message_sent_utc": "2026-12-19T02:31:00Z",
-    "status": "AVAILABLE_TO_RECEIVER pending receiver acknowledgement/rehash"
+    "status": "AVAILABLE_TO_RECEIVER pending receiver acknowledgement/rehash",
+    "sender_log_repository_copy": "docs/evidence/091-final-rc4-private-sender-log.json"
   },
   "verification_scope": "C1 final combined RC4 artifact verification: raw archive audit before extraction, consolidated package verification, runtime C1 rows, owner-carried R4 gaps, native Windows interactive verification, and physical primary-desktop/GPU/DPI/audio-endpoint evidence as assigned; no publication authorization",
   "boundaries": [

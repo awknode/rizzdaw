@@ -1,16 +1,16 @@
-# 0.9.1 final RC4 verifier invocation template
+# 0.9.1 final RC4 verifier invocation
 
-Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 artifact. Combined source `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7`, corrective successor `0419f27bed343144aa083aaf69d6e5cfc160cbae` and test-only descendant `0b602facfc7cc86e0bc7fb0724dc89d666761d3b` remain rejected; initial rehearsal `d016680dbc27507b2fc535183ab2cf9ff8db0713` is superseded; branch descendants `9f932476`/`fadfa7ee` are excluded supplementary work only. Exact detached `251cba2fcef174b59c52d2cba01e2ea59245409e` / tree `1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44` is now the selected final combined source for one private deterministic POSIX ZIP production attempt. RE independently replays producer schema-v3 evidence 8/8, composition-source 38/38 and overlay `69f23874` with zero mismatches, verifies the clean detached local source and exact producer binary 63,139,840 bytes / SHA-256 `cee481ae443680ffec6d6102d7058d209ba9beeb5b1e296fe83819fd0ea63dc1`, and validates the pre-artifact composition manifest 35/2 with exactly artifact identity/repack pending (`docs/evidence/091-rehearsal-251cba-re-source-concurrence.json`). This is source/packaging concurrence only. It is not final artifact acceptance, transfer acceptance, final QA verification or publication authorization.
+Publication remains on HOLD. This file is the Release Engineering invocation contract for the exact final combined RC4 artifact. Combined source `7d8cb2f991aa178436334d2e64a0b902f4e5b7e7`, corrective successor `0419f27bed343144aa083aaf69d6e5cfc160cbae` and test-only descendant `0b602facfc7cc86e0bc7fb0724dc89d666761d3b` remain rejected; initial rehearsal `d016680dbc27507b2fc535183ab2cf9ff8db0713` is superseded; branch descendants `9f932476`/`fadfa7ee` are excluded supplementary work only. Exact detached `251cba2fcef174b59c52d2cba01e2ea59245409e` / tree `1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44` is the selected final combined source. Exactly one private artifact now exists: `rizzdaw-0.9.1-rc4-final-windows-x64.zip`, 88,154,251 bytes / SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`. RE independently rechecked the completed composition manifest 39/0, archive integrity 10/0, payload SHA256SUMS 516/516, inventory 517/517 and same-host byte-identical repack, then froze the sender log at `TRANSFER_INITIATED` and delivered the artifact privately to Windows Verification Agent session `8586c001a9014d108028e349ae196b57` (`docs/evidence/091-final-rc4-transfer-initiation.json`). Receiver rehash, raw audit before extraction, runtime/final verification and final ACCEPTED/REJECTED receipt remain pending. This is not final artifact acceptance or publication authorization.
 
 ## Required inputs
 
-- exact final commit: `<FINAL_COMMIT>` (full 40 lowercase hex)
-- exact final tree: `<FINAL_TREE>` (full 40 lowercase hex)
-- exact final ZIP: `<FINAL_ZIP>` and externally measured `<FINAL_ZIP_SHA256>` / byte count
+- exact final commit: `251cba2fcef174b59c52d2cba01e2ea59245409e` (full 40 lowercase hex)
+- exact final tree: `1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44` (full 40 lowercase hex)
+- exact final ZIP: `rizzdaw-0.9.1-rc4-final-windows-x64.zip`, externally measured as 88,154,251 bytes / SHA-256 `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`
 - exact extracted trusted package root: `<EXTRACTED_ROOT>`
-- matching source checkout at `<FINAL_COMMIT>`: `<SOURCE_ROOT>`
-- Windows integrator composition manifest: `<COMPOSITION_MANIFEST>`
-- frozen three-event sender log: `<PRIVATE_SENDER_LOG>`; receiver log: `<PRIVATE_RECEIPT_JSON>`; independently declared verification scope: `<DECLARED_VERIFICATION_SCOPE>`; approved private route: `<APPROVED_PRIVATE_ROUTE>`
+- matching source checkout at `251cba2fcef174b59c52d2cba01e2ea59245409e`: `<SOURCE_ROOT>`
+- Windows integrator composition manifest: `docs/evidence/091-final-rc4-composition-manifest.json`
+- frozen three-event sender log: `docs/evidence/091-final-rc4-private-sender-log.json`; receiver log: `<PRIVATE_RECEIPT_JSON>` once QA returns it; exact declared verification scope: `C1 final combined RC4 artifact verification: raw archive audit before extraction, consolidated package verification, runtime C1 rows, owner-carried R4 gaps, native Windows interactive verification, and physical primary-desktop/GPU/DPI/audio-endpoint evidence as assigned; no publication authorization`; approved private route: `Private Devin attachment`
 - accepted usability input: `f92979da49343cd9c739439d4b2fa7e89d178b4a` unless owner explicitly accepts a later successor
 - successor-aware overlay checker: exact revision `69f2387435b2b0c764256d812196d655132ec087` / tree `32480559592ff84c92ef9e467b5648cffcf70f4d`
 - independently Linux-reviewed Welcome successor pins: `251cba2fcef174b59c52d2cba01e2ea59245409e` / `1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44` / Welcome blob `a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef`; never derive these from the proposed final candidate
@@ -53,12 +53,12 @@ Required coverage is the owner-amended C1 development-rehearsal matrix from `tas
 
 ```bash
 python3 -B docs/handoff/check_composition_manifest.py \
-  <COMPOSITION_MANIFEST> \
+  docs/evidence/091-final-rc4-composition-manifest.json \
   --repo-root <SOURCE_ROOT> \
-  --expect-candidate-revision <FINAL_COMMIT> \
-  --expect-candidate-tree <FINAL_TREE> \
-  --expect-artifact-sha256 <FINAL_ZIP_SHA256> \
-  --expect-artifact-bytes <FINAL_ZIP_BYTES> \
+  --expect-candidate-revision 251cba2fcef174b59c52d2cba01e2ea59245409e \
+  --expect-candidate-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 \
+  --expect-artifact-sha256 f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5 \
+  --expect-artifact-bytes 88154251 \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \
   --expected-template-location-tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
@@ -74,7 +74,7 @@ python3 -B docs/handoff/check_composition_manifest.py \
 
 python3 -B docs/handoff/check_composition_source.py \
   --repo-root <SOURCE_ROOT> \
-  --candidate-revision <FINAL_COMMIT> \
+  --candidate-revision 251cba2fcef174b59c52d2cba01e2ea59245409e \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \
   --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
@@ -82,7 +82,7 @@ python3 -B docs/handoff/check_composition_source.py \
   --json <OUT>/composition-source.json
 
 python3 -B <CHECK_091_OVERLAY_PY> \
-  <FINAL_COMMIT> <FINAL_TREE> --r4-inputs \
+  251cba2fcef174b59c52d2cba01e2ea59245409e 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 --r4-inputs \
   --location-successor 8cd1af7040e671a802582be50a733aaf2be85d4e 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
   --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 \
   --menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9 \
@@ -98,8 +98,8 @@ Before extraction, validate raw archive member names and payload identity throug
 
 ```bash
 python3 -B scripts/zip_package.py <EXTRACTED_ROOT> <OUT>/repack.zip
-sha256sum <FINAL_ZIP> <OUT>/repack.zip
-cmp <FINAL_ZIP> <OUT>/repack.zip
+sha256sum rizzdaw-0.9.1-rc4-final-windows-x64.zip <OUT>/repack.zip
+cmp rizzdaw-0.9.1-rc4-final-windows-x64.zip <OUT>/repack.zip
 ```
 
 Acceptance requires byte-for-byte equality. `scripts/zip_package.py` must be the exact source-controlled producer revision recorded in the composition manifest; do not use manual `Compress-Archive`. RE's exact R4 probe found Python's host-dependent ZIP `create_system` metadata is the sole Linux/Windows repack difference; see `docs/evidence/091-r4-repack-portability-probe.json` and integrator-owned hardening request `docs/changes/CR-draft-zip-portable-repack.md`. Do not waive final `cmp`; either run producer/repack on matching supported hosts or apply the reviewed portability hardening before cross-host comparison.
@@ -110,15 +110,15 @@ Use the fully pinned recipient-bound checker; substitute the final artifact iden
 
 ```bash
 python3 -B docs/handoff/check_artifact_transfer.py <TRANSFER_EVIDENCE_JSON> \
-  --expected-sha256 <FINAL_ZIP_SHA256> \
-  --expected-bytes <FINAL_ZIP_BYTES> \
-  --expected-receiver <RECEIVER_SESSION_ID> \
-  --expected-source-revision <FINAL_COMMIT> \
-  --expected-source-tree <FINAL_TREE> \
+  --expected-sha256 f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5 \
+  --expected-bytes 88154251 \
+  --expected-receiver 8586c001a9014d108028e349ae196b57 \
+  --expected-source-revision 251cba2fcef174b59c52d2cba01e2ea59245409e \
+  --expected-source-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 \
   --expected-sender-role windows-integrator \
   --expected-transfer-owner-role release-engineering \
   --expected-receiver-role windows-verification \
-  --expected-receipt-witness '<RECEIVER_WITNESS_IDENTITY>' \
+  --expected-receipt-witness 'Windows Verification Agent session 8586c001a9014d108028e349ae196b57' \
   --json <OUT>/artifact-transfer-check.json
 ```
 
@@ -126,15 +126,15 @@ Also require the complete ordered receiver log against the actual local final ZI
 
 ```bash
 python3 -B docs/handoff/check_private_receipt.py <PRIVATE_RECEIPT_JSON> \
-  --local <FINAL_ZIP> \
-  --sender-log <PRIVATE_SENDER_LOG> \
-  --expected-scope '<DECLARED_VERIFICATION_SCOPE>' \
-  --expected-mechanism '<APPROVED_PRIVATE_ROUTE>' \
-  --expected-receiver '<EXPECTED_RECEIVER>' \
-  --expected-revision <FINAL_COMMIT> \
-  --expected-tree <FINAL_TREE> \
-  --expected-sha256 <FINAL_ZIP_SHA256> \
-  --expected-bytes <FINAL_ZIP_BYTES> \
+  --local rizzdaw-0.9.1-rc4-final-windows-x64.zip \
+  --sender-log docs/evidence/091-final-rc4-private-sender-log.json \
+  --expected-scope 'C1 final combined RC4 artifact verification: raw archive audit before extraction, consolidated package verification, runtime C1 rows, owner-carried R4 gaps, native Windows interactive verification, and physical primary-desktop/GPU/DPI/audio-endpoint evidence as assigned; no publication authorization' \
+  --expected-mechanism 'Private Devin attachment' \
+  --expected-receiver 'Windows Verification Agent session 8586c001a9014d108028e349ae196b57' \
+  --expected-revision 251cba2fcef174b59c52d2cba01e2ea59245409e \
+  --expected-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 \
+  --expected-sha256 f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5 \
+  --expected-bytes 88154251 \
   --require-complete
 ```
 
@@ -145,21 +145,21 @@ Use Python 3.12+ because smoke/compatibility execute packaged CLIs:
 ```bash
 python3 -B docs/handoff/verify_release_candidate.py \
   <EXTRACTED_ROOT> \
-  --zip <FINAL_ZIP> \
+  --zip rizzdaw-0.9.1-rc4-final-windows-x64.zip \
   --output-dir <EMPTY_VERIFIER_OUT> \
   --release-version 0.9.1 \
-  --source-revision <FINAL_COMMIT> \
+  --source-revision 251cba2fcef174b59c52d2cba01e2ea59245409e \
   --source-root <SOURCE_ROOT> \
   --run-smoke \
   --old-cli <OLD_CLI> \
   --upgrade-project <UPGRADE_PROJECT> \
   --strict-warnings \
-  --expected-zip-sha256 <FINAL_ZIP_SHA256> \
+  --expected-zip-sha256 f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5 \
   --readme-variant release \
   --root-inventory <ROOT_INVENTORY> \
   --rune-inventory <RUNE_INVENTORY> \
   --git-source-review <GIT_SOURCE_REVIEW> \
-  --composition-manifest <COMPOSITION_MANIFEST> \
+  --composition-manifest docs/evidence/091-final-rc4-composition-manifest.json \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \
   --expected-template-location-tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
