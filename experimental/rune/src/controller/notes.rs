@@ -336,7 +336,68 @@ impl DocumentController {
         self.append_phrase(id, Some(path))
     }
 
+    /// Commit one recorded MIDI take at its exact arrangement position.
+    /// Placement refuses overlap: clipping a performance silently would be
+    /// worse than asking the musician to move the playhead. One undo step.
+    pub fn record_midi(&mut self, id: TrackId, start: i64, notes: Vec<Note>) -> Result<ClipId> {
+        ensure!(!notes.is_empty(), "No notes played");
+        ensure!(start >= 0, "Invalid take position");
+        ensure!(notes.len() <= 4096, "Take exceeds the pattern note ceiling");
+        for note in &notes {
+            ensure!(
+                note.key <= 127 && note.duration >= 1,
+                "Invalid recorded note"
+            );
+        }
+        let end_tick = notes
+            .iter()
+            .map(|n| n.start + n.duration)
+            .max()
+            .unwrap_or(0);
+        let bars = (end_tick + BAR - 1) / BAR;
+        ensure!(
+            (1..=128).contains(&bars),
+            "Take exceeds the 128-bar recording bound"
+        );
+        let length = bars * BAR;
+        let track = self.project().track(id).context("Select a track")?;
+        let end = start.checked_add(length).context("Track too long")?;
+        ensure!(
+            track
+                .clips()
+                .iter()
+                .all(|c| c.end().get() <= start || c.start().get() >= end),
+            "A clip already occupies the take range"
+        );
+        self.place_phrase(id, start, bars, notes, "Record MIDI")
+    }
+
     fn append_phrase(&mut self, id: TrackId, path: Option<&std::path::Path>) -> Result<ClipId> {
+        let (bars, notes, label) = if let Some(path) = path {
+            let (bars, notes) = smf::load(path)?;
+            (bars, notes, "Import MIDI")
+        } else {
+            (1, vec![], "Create MIDI clip")
+        };
+        let track = self.project().track(id).context("Select a track")?;
+        let end = track
+            .clips()
+            .iter()
+            .map(|c| c.end().get())
+            .max()
+            .unwrap_or(0);
+        let start = end.checked_add(BAR - 1).context("Track too long")? / BAR * BAR;
+        self.place_phrase(id, start, bars, notes, label)
+    }
+
+    fn place_phrase(
+        &mut self,
+        id: TrackId,
+        start: i64,
+        bars: i64,
+        notes: Vec<Note>,
+        label: &str,
+    ) -> Result<ClipId> {
         ensure!(
             self.extensions.newer_schema.is_none(),
             "Newer project is read-only"
@@ -349,20 +410,7 @@ impl DocumentController {
         self.audio.ensure_ready()?;
         let track = self.project().track(id).context("Select a track")?;
         editable(track)?;
-        let (bars, notes, label) = if let Some(path) = path {
-            let (bars, notes) = smf::load(path)?;
-            (bars, notes, "Import MIDI")
-        } else {
-            (1, vec![], "Create MIDI clip")
-        };
         let length = bars * BAR;
-        let end = track
-            .clips()
-            .iter()
-            .map(|c| c.end().get())
-            .max()
-            .unwrap_or(0);
-        let start = end.checked_add(BAR - 1).context("Track too long")? / BAR * BAR;
         ensure!(
             start.checked_add(length).is_some_and(|n| self
                 .audio

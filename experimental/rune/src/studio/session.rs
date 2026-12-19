@@ -177,6 +177,11 @@ impl Studio {
             self.notice = "Finish or discard the automation pass first".into();
             return true;
         }
+        if self.midiin.active() {
+            self.switch(Page::Record);
+            self.notice = "Stop or discard the MIDI take first".into();
+            return true;
+        }
         if !self.record.active() {
             return false;
         }

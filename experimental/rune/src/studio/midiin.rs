@@ -1,0 +1,571 @@
+//! MIDI input lifecycle and take recording, surfaced beside audio recording.
+//! The driver-facing service lives in `rizzdaw_rune::midi_input`; this module
+//! owns port enumeration on a background thread, loss verification, the
+//! armed-target capture and commit flow, and the panel section.
+use super::{Page, Palette, Studio};
+use rizzdaw_rune::controller::Note;
+use rizzdaw_rune::midi_input::{Input, Taken};
+use rune::{El, Tx, el};
+use std::thread::{Builder, JoinHandle};
+use std::time::{Duration, Instant};
+
+type Ports = Vec<(String, String)>;
+
+/// A finished take awaiting the musician's decision: the target identity is
+/// captured at start so mid-take track selection changes never redirect it.
+struct Pending {
+    track: rizz_core::TrackId,
+    start: i64,
+    notes: Vec<Taken>,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub input: Input,
+    ports: Ports,
+    selected: Option<usize>,
+    scan: Option<JoinHandle<Result<Ports, String>>>,
+    last_verify: Option<Instant>,
+    pending: Option<Pending>,
+}
+
+impl State {
+    /// Block close and project changes while a take or a pending commit
+    /// would be stranded.
+    pub fn active(&self) -> bool {
+        self.input.recording() || self.pending.is_some()
+    }
+}
+
+fn scan(s: &mut Studio) {
+    if s.midiin.scan.is_some() {
+        return;
+    }
+    match Builder::new()
+        .name("midi-in-list".into())
+        .spawn(Input::scan)
+    {
+        Ok(handle) => {
+            s.midiin.scan = Some(handle);
+            s.notice = "Finding MIDI inputs…".into();
+        }
+        Err(e) => s.notice = e.to_string(),
+    }
+}
+
+fn connect_selected(s: &mut Studio) {
+    let Some((id, label)) = s
+        .midiin
+        .selected
+        .and_then(|i| s.midiin.ports.get(i))
+        .map(|(id, name)| (id.clone(), name.clone()))
+    else {
+        s.notice = "Scan and choose a MIDI input first".into();
+        return;
+    };
+    s.notice = match s.midiin.input.connect(&id, label.clone()) {
+        Ok(()) => format!("MIDI input: {label}"),
+        Err(e) => e,
+    };
+}
+
+fn start(s: &mut Studio) {
+    if !s.midiin.input.connected() {
+        s.notice = "Connect a MIDI input first".into();
+        return;
+    }
+    if s.midiin.input.recording() {
+        s.notice = "Finish the current take first".into();
+        return;
+    }
+    if s.playing {
+        s.notice = "Stop playback before recording MIDI".into();
+        return;
+    }
+    let Some(track) = s.song.doc().tracks().get(s.track).map(|t| t.id()) else {
+        s.notice = "Select a track first".into();
+        return;
+    };
+    let bpm = s.song.doc().tempo().get();
+    let start = s.position.max(0);
+    s.midiin.pending = Some(Pending {
+        track,
+        start,
+        notes: Vec::new(),
+    });
+    match s.midiin.input.start_take(Instant::now(), bpm, start) {
+        Ok(()) => s.notice = "Recording MIDI · Stop in Record".into(),
+        Err(e) => {
+            s.midiin.pending = None;
+            s.notice = e;
+        }
+    }
+}
+
+fn stop(s: &mut Studio) {
+    match s.midiin.input.stop_take(Instant::now()) {
+        Ok((start, notes)) => {
+            if let Some(pending) = &mut s.midiin.pending {
+                pending.start = start;
+                pending.notes = notes;
+            }
+            s.notice = "Take captured · Commit or discard in Record".into();
+        }
+        Err(e) => {
+            s.midiin.pending = None;
+            s.notice = e;
+        }
+    }
+}
+
+fn discard(s: &mut Studio) {
+    s.midiin.input.cancel_take();
+    s.midiin.pending = None;
+    s.notice = "Take discarded".into();
+}
+
+fn commit(s: &mut Studio) {
+    let Some(pending) = s.midiin.pending.take() else {
+        s.notice = "No captured take".into();
+        return;
+    };
+    let notes: Vec<Note> = pending
+        .notes
+        .iter()
+        .map(|t| Note {
+            start: i64::from(t.start),
+            duration: i64::from(t.duration),
+            key: t.key,
+            velocity: t.velocity,
+        })
+        .collect();
+    let mut placed = None;
+    let track = pending.track;
+    let start = pending.start;
+    s.run(|ctl| {
+        placed = Some(ctl.record_midi(track, start, notes.clone()));
+        Ok(())
+    });
+    match placed {
+        Some(Ok(id)) => {
+            if let Some((track_i, clip_i)) = s
+                .song
+                .doc()
+                .tracks()
+                .iter()
+                .enumerate()
+                .find_map(|(i, t)| t.clips().iter().position(|c| c.id() == id).map(|j| (i, j)))
+            {
+                s.select_clip(track_i, clip_i);
+                s.first = track_i;
+                s.scroll(0);
+                s.switch(Page::Arrange);
+                s.notice = "MIDI take added · Save the project to keep the edit".into();
+            }
+        }
+        outcome => {
+            // The take is not lost: restore it untouched so the musician can
+            // clear the overlap or unlock the track and commit again.
+            if let Some(Err(e)) = outcome {
+                s.notice = format!("{e:#}");
+            }
+            s.midiin.pending = Some(pending);
+        }
+    }
+}
+
+/// Keep draining the input even with another page visible; verify a hardware
+/// connection against periodic rescans so a vanished device fails the take
+/// instead of dropping events silently.
+pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    if let Some(handle) = s.midiin.scan.take() {
+        if !handle.is_finished() {
+            s.midiin.scan = Some(handle);
+        } else {
+            match handle.join() {
+                Ok(Ok(ports)) => {
+                    let found = ports.len();
+                    // Reselection honesty: if the connected hardware port is
+                    // gone, the take fails now rather than losing events.
+                    if s.midiin.input.connected() && !s.midiin.input.injected() {
+                        let label = s.midiin.input.device_label().unwrap_or("").to_owned();
+                        if !ports.iter().any(|(_, name)| *name == label) {
+                            s.midiin.input.disconnect("MIDI input lost");
+                            if s.midiin.input.take_failure().is_some() {
+                                s.midiin.pending = None;
+                            }
+                            s.notice = "MIDI input lost · Take ended".into();
+                            s.midiin.ports = ports;
+                            s.midiin.last_verify = Some(Instant::now());
+                            return true;
+                        }
+                    }
+                    s.midiin.ports = ports;
+                    s.midiin.last_verify = Some(Instant::now());
+                    if s.midiin.selected.is_none() && !s.midiin.ports.is_empty() {
+                        s.midiin.selected = Some(0);
+                    }
+                    s.notice = format!("{found} MIDI inputs found");
+                }
+                Ok(Err(e)) => s.notice = format!("MIDI scan: {e}"),
+                Err(_) => s.notice = "MIDI scan failed".into(),
+            }
+            return true;
+        }
+    }
+    let hardware = s.midiin.input.connected() && !s.midiin.input.injected();
+    if hardware
+        && s.midiin.scan.is_none()
+        && s.midiin
+            .last_verify
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(2))
+    {
+        scan(s);
+    }
+    let bpm = s.song.doc().tempo().get();
+    s.midiin.input.poll(Instant::now(), bpm);
+    // An involuntary end (overflow, reset, panic, disconnect) drops the
+    // pending commit. This is an invariant, not a transition observation:
+    // panics and disconnects raised inside event handlers never present a
+    // recording frame for poll to compare against.
+    if !s.midiin.input.recording()
+        && s.midiin.pending.is_some()
+        && let Some(reason) = s.midiin.input.take_failure()
+    {
+        let broken = s
+            .midiin
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.notes.is_empty());
+        if broken {
+            s.midiin.pending = None;
+            s.notice = reason.to_owned();
+        }
+    }
+    if s.midiin.input.recording() || s.midiin.input.connected() {
+        tx.wake_after(Duration::from_millis(75));
+    }
+    false
+}
+
+/// The MIDI input section inside the Record page, laid out below the audio
+/// recording controls.
+pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
+    let input = &s.midiin.input;
+    let connected = input.connected();
+    let recording = input.recording();
+    let device = if connected {
+        input.device_label().unwrap_or("MIDI input").to_owned()
+    } else if let Some(i) = s.midiin.selected {
+        s.midiin
+            .ports
+            .get(i)
+            .map(|(_, name)| {
+                format!(
+                    "{} · not connected",
+                    name.chars().take(22).collect::<String>()
+                )
+            })
+            .unwrap_or_else(|| "No MIDI input".into())
+    } else {
+        "No MIDI input".into()
+    };
+    let (sounding, pedal) = input.activity();
+    let status = if recording {
+        let bars = input
+            .take_position(Instant::now())
+            .map(|(_, pos)| (pos / rizz_core::time::TICKS_PER_BAR as f64) as u32 + 1)
+            .unwrap_or(1);
+        format!(
+            "Recording · bar {bars} · {sounding} sounding · Sustain {}",
+            if pedal { "on" } else { "off" }
+        )
+    } else if s.midiin.pending.is_some() {
+        let count = s
+            .midiin
+            .pending
+            .as_ref()
+            .map(|p| p.notes.len())
+            .unwrap_or(0);
+        format!("{count} notes captured · Commit or discard")
+    } else if connected {
+        format!(
+            "Connected · {sounding} sounding · Sustain {}",
+            if pedal { "on" } else { "off" }
+        )
+    } else {
+        "Scan and connect an input, then Record captures a take at the playhead.".into()
+    };
+    let mut sect = el()
+        .child(
+            p.label("MIDI input", 16., 700., p.accent)
+                .absolute(28. * u, 424. * u),
+        )
+        .child(
+            p.label(status, 13., 550., p.dim)
+                .absolute(28. * u, 452. * u),
+        )
+        .child(
+            p.label(device, 13., 550., p.dim)
+                .absolute(180. * u, 480. * u),
+        );
+    if !connected && !recording {
+        sect = sect.child(
+            p.control("midi-scan", "Scan", 70., false, scan)
+                .absolute(28. * u, 476. * u),
+        );
+        if !s.midiin.ports.is_empty() {
+            sect = sect.child(
+                p.control("midi-connect", "Connect", 90., false, connect_selected)
+                    .absolute(106. * u, 476. * u),
+            );
+        }
+    } else if connected && !recording && s.midiin.pending.is_none() {
+        sect = sect
+            .child(
+                p.control("midi-record", "Record", 90., true, start)
+                    .absolute(28. * u, 476. * u),
+            )
+            .child(
+                p.control("midi-disconnect", "Disconnect", 105., false, |s| {
+                    s.midiin.input.disconnect("");
+                    s.notice = "MIDI input disconnected".into();
+                })
+                .absolute(126. * u, 476. * u),
+            )
+            .child(
+                p.control("midi-panic", "Panic", 80., false, |s| {
+                    s.midiin.input.panic("All keys released");
+                })
+                .absolute(239. * u, 476. * u),
+            );
+    } else if recording {
+        sect = sect
+            .child(
+                p.control("midi-stop", "Stop", 80., true, stop)
+                    .absolute(28. * u, 476. * u),
+            )
+            .child(
+                p.control("midi-cancel-take", "Cancel", 85., false, discard)
+                    .absolute(116. * u, 476. * u),
+            )
+            .child(
+                p.control("midi-panic", "Panic", 80., false, |s| {
+                    s.midiin.input.panic("All keys released");
+                })
+                .absolute(209. * u, 476. * u),
+            );
+    } else if s.midiin.pending.is_some() {
+        sect = sect
+            .child(
+                p.control("midi-commit", "Commit take", 120., true, commit)
+                    .absolute(28. * u, 476. * u),
+            )
+            .child(
+                p.control("midi-discard", "Discard", 85., false, discard)
+                    .absolute(156. * u, 476. * u),
+            );
+    }
+    sect
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Controller, Score};
+    use rune::{Env, Runtime};
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn studio(tag: &str) -> anyhow::Result<(Folder, Studio)> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-midiin-{tag}-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        Ok((folder, Studio::new(Score::load(&path, true)?)))
+    }
+
+    fn harness(s: Studio) -> Runtime<Studio> {
+        let mut rt = Runtime::new(s, crate::view, (1100., 900.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.update(|s, _| s.switch(crate::Page::Record));
+        rt.frame(0.016);
+        rt
+    }
+
+    fn write(rt: &mut Runtime<Studio>, writer: &mut rizzdaw_rune::midi_input::Writer, msg: &[u8]) {
+        writer.receive(0, msg, std::time::Instant::now());
+        rt.frame(0.016);
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn midi_take_records_commits_and_undoes_once() -> anyhow::Result<()> {
+        let (_folder, s) = studio("journey")?;
+        let mut rt = harness(s);
+        // The section renders inside the Record page with scan available.
+        assert!(rt.find("midi-scan").is_some(), "scan control missing");
+        let mut writer = None;
+        rt.update(|s, _| writer = Some(s.midiin.input.inject("Test rig")));
+        rt.frame(0.016);
+        let mut writer = writer.unwrap();
+        assert!(
+            rt.find("midi-record").is_some(),
+            "connected input offers recording"
+        );
+
+        rt.click("midi-record");
+        rt.frame(0.016);
+        assert!(rt.find("midi-stop").is_some(), "recording offers stop");
+        // A small performance: two notes plus a pedal gesture on channel 0.
+        write(&mut rt, &mut writer, &[0xb0, 64, 127]);
+        write(&mut rt, &mut writer, &[0x90, 60, 85]);
+        write(&mut rt, &mut writer, &[0x80, 60, 0]);
+        write(&mut rt, &mut writer, &[0xb0, 64, 0]);
+        write(&mut rt, &mut writer, &[0x90, 64, 90]);
+        write(&mut rt, &mut writer, &[0x80, 64, 0]);
+
+        rt.click("midi-stop");
+        rt.frame(0.016);
+        assert!(
+            rt.find("midi-commit").is_some(),
+            "a captured take offers commit"
+        );
+        rt.click("midi-commit");
+        rt.frame(0.016);
+
+        // The committed clip carries both notes with their keys and velocities.
+        let mut found = None;
+        rt.update(|s, _| {
+            let track = &s.song.doc().tracks()[0];
+            found = track.clips().first().map(|c| c.id());
+        });
+        let clip = found.expect("take must commit a clip");
+        let mut grid = None;
+        rt.update(|s, _| {
+            let clip = s.song.doc().tracks()[0]
+                .clips()
+                .iter()
+                .find(|c| c.id() == clip)
+                .unwrap();
+            grid = crate::Controller::midi_grid(clip).ok();
+        });
+        let grid = grid.expect("clip decodes as a pattern");
+        assert_eq!(
+            grid.notes.len(),
+            2,
+            "both played gates recorded: {:?}",
+            grid.notes
+        );
+        assert!(
+            grid.notes.iter().any(|n| n.key == 60 && n.velocity == 85),
+            "first note identity survives"
+        );
+        assert!(
+            grid.notes.iter().any(|n| n.key == 64 && n.velocity == 90),
+            "second note identity survives"
+        );
+
+        // One undo removes the whole take: the commit is a single edit.
+        rt.update(|s, _| {
+            s.run(|ctl| ctl.undo().map(|_| ()));
+        });
+        rt.frame(0.016);
+        let mut clips = usize::MAX;
+        rt.update(|s, _| clips = s.song.doc().tracks()[0].clips().len());
+        assert_eq!(clips, 0, "one undo reverts the whole take");
+        Ok(())
+    }
+
+    #[test]
+    fn midi_overflow_panic_reselection_and_disconnect_lifecycle() -> anyhow::Result<()> {
+        let (_folder, s) = studio("lifecycle")?;
+        let mut rt = harness(s);
+        let mut writer = None;
+        rt.update(|s, _| writer = Some(s.midiin.input.inject("Rig A")));
+        rt.frame(0.016);
+        let mut writer = writer.unwrap();
+
+        // Overflow: flooding past the bounded ring fails the take honestly.
+        rt.click("midi-record");
+        rt.frame(0.016);
+        write(&mut rt, &mut writer, &[0x90, 60, 85]);
+        for i in 0..(rizzdaw_rune::midi_input::CAPACITY + 8) {
+            writer.receive(
+                0,
+                &[0x90, 30 + (i % 60) as u8, 60],
+                std::time::Instant::now(),
+            );
+        }
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let mut recording = true;
+        let mut failure = None;
+        rt.update(|s, _| {
+            recording = s.midiin.input.recording();
+            failure = s.midiin.input.take_failure().map(str::to_owned);
+        });
+        assert!(!recording, "overflow ends the take");
+        assert!(
+            failure.as_deref().is_some_and(|r| r.contains("overflow")),
+            "sticky overflow reason: {failure:?}"
+        );
+        assert!(
+            rt.find("midi-commit").is_none(),
+            "a broken take offers no commit"
+        );
+
+        // Reselection: injecting rig B replaces rig A with clean state.
+        rt.update(|s, _| {
+            writer = s.midiin.input.inject("Rig B");
+        });
+        rt.frame(0.016);
+        let mut clean = (usize::MAX, true);
+        rt.update(|s, _| clean = s.midiin.input.activity());
+        assert_eq!(clean, (0, false), "reselection clears owned state");
+
+        // Panic: the device stays connected but the take dies.
+        rt.click("midi-record");
+        rt.frame(0.016);
+        let mut guard = false;
+        rt.update(|s, _| guard = s.midiin.active());
+        assert!(guard, "an active take blocks close and project changes");
+        write(&mut rt, &mut writer, &[0x90, 62, 80]);
+        rt.click("midi-panic");
+        rt.frame(0.016);
+        let mut state = (true, true);
+        rt.update(|s, _| {
+            state = (s.midiin.input.recording(), s.midiin.input.connected());
+        });
+        assert_eq!(
+            state,
+            (false, true),
+            "panic ends the take, keeps the device"
+        );
+        rt.update(|s, _| guard = s.midiin.active());
+        assert!(!guard, "a failed take no longer blocks the session");
+
+        // Disconnect mid-take fails it the same way.
+        rt.click("midi-record");
+        rt.frame(0.016);
+        write(&mut rt, &mut writer, &[0x90, 65, 80]);
+        rt.update(|s, _| s.midiin.input.disconnect("MIDI input lost"));
+        rt.frame(0.016);
+        let mut lost = None;
+        rt.update(|s, _| lost = s.midiin.input.take_failure().map(str::to_owned));
+        assert_eq!(lost.as_deref(), Some("MIDI input lost"));
+        assert!(
+            rt.find("midi-record").is_none(),
+            "a disconnected input offers no recording"
+        );
+        Ok(())
+    }
+}

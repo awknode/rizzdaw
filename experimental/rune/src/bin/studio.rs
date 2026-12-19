@@ -61,6 +61,8 @@ mod ideas;
 mod macro_lanes;
 #[path = "../studio/menus.rs"]
 mod menus;
+#[path = "../studio/midiin.rs"]
+mod midiin;
 #[path = "../studio/mix.rs"]
 mod mix;
 #[path = "../studio/notes.rs"]
@@ -104,6 +106,7 @@ pub struct Studio {
     tracks: tracks::State,
     plugins: plugins::State,
     record: record::State,
+    midiin: midiin::State,
     automation: automation::State,
     bounce: bounce::State,
     comp: comp::State,
@@ -309,6 +312,7 @@ impl Studio {
             tracks: Default::default(),
             plugins: Default::default(),
             record: Default::default(),
+            midiin: Default::default(),
             automation: Default::default(),
             bounce: Default::default(),
             comp: Default::default(),
@@ -616,6 +620,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
+    finished |= midiin::poll(s, tx);
     finished |= forge::poll(s, tx);
     if !cfg!(test) {
         float::restore_floats(s, tx);
