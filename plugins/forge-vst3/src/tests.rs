@@ -1553,6 +1553,9 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
         let logical_height = (size.bottom - size.top) as f32 / scale;
         let bounds = editor::scalar_control_bounds(2, 7, logical_width, logical_height);
         let center = bounds.center();
+        eprintln!(
+            "capture geometry scale={scale} logical=({logical_width},{logical_height}) bounds={bounds:?} center={center:?}"
+        );
         let x = (center.x * scale).round() as i32;
         let y = (center.y * scale).round() as i32;
 
@@ -2292,15 +2295,12 @@ fn editor_compact_browser_overlay_intercepts_covered_rotary_input() {
         assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
 
         let control_bounds = crate::editor::scalar_control_bounds(2, 7, 720., 532.);
-        let covered_point = rizz_vm::forge::control::LogicalPoint::new(
-            control_bounds.center().x,
-            control_bounds.y + 40.,
-        );
-        assert_eq!(control_bounds.center().x, 276.);
-        assert_eq!(control_bounds.y + 40., 260.);
+        let covered_point = control_bounds.center();
+        assert_eq!(covered_point.x, 292.);
+        assert_eq!(covered_point.y, 77.);
         assert!(
-            (8. ..=308.).contains(&covered_point.x) && (252. ..=272.).contains(&covered_point.y),
-            "test point must be inside the compact browser status overlay"
+            (8. ..=308.).contains(&covered_point.x) && (34. ..=274.).contains(&covered_point.y),
+            "test point must be inside the compact browser overlay"
         );
 
         let press = |point: rizz_vm::forge::control::LogicalPoint| {
@@ -2437,12 +2437,280 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     let stale = rizz_vm::forge::vectors::validate_stale_apply_fixture(target)
         .unwrap_or_else(|error| panic!("stale Apply fixture: {error}"));
     assert!(stale.dirty_preserved);
+    let envelope = rizz_vm::forge::vectors::validate_envelope_adsr_vectors(target)
+        .unwrap_or_else(|error| panic!("envelope ADSR vectors: {error}"));
+    assert_eq!(envelope.focus_keys.len(), 8);
+    assert_eq!(envelope.focus_keys[0], "env1.attack");
+    assert_eq!(envelope.focus_keys[7], "env1.retrigger");
+    assert!(envelope.sustain_cancel_restored_opening_patch);
+    assert_eq!(envelope.preview_sample_count, 192);
+    assert_eq!(envelope.retrigger_mode, "legato");
     let accessibility = rizz_vm::forge::vectors::validate_accessibility_vectors(target)
         .unwrap_or_else(|error| panic!("accessibility vectors: {error}"));
     assert!(!accessibility.sections.is_empty());
     assert_eq!(accessibility.controls.len(), 8);
     assert_eq!(accessibility.typed_entry_vectors.len(), 5);
     assert_eq!(accessibility.editable_value_vectors.len(), 5);
+}
+
+#[test]
+fn env1_local_scalar_edits_publish_patch_without_host_automation_events() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        assert_eq!(edit.getParameterCount(), PARAM_COUNT as i32);
+        let view = recording_editor(&plugin);
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.73), kResultOk);
+
+        assert_eq!(view.begin_scalar("env1.attack"), kResultOk);
+        assert_eq!(view.type_scalar("0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(patch["set"]["env1.attack"], serde_json::json!(0.025));
+        assert_eq!(
+            patch["set"]["osc1.pos"],
+            serde_json::json!(0.73),
+            "local ENV publication must preserve the current host-backed scalar overlay"
+        );
+        assert_eq!(
+            view.test_factory_status(),
+            Some((
+                "Wobble 1/8T".into(),
+                "Modified".into(),
+                "Local changes".into()
+            ))
+        );
+
+        assert_eq!(view.begin_scalar("env1.decay"), kResultOk);
+        assert_eq!(view.change_plain_scalar(2.), kResultOk);
+        assert_eq!(view.cancel_scalar(), kResultOk);
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert!(
+            patch["set"].get("env1.decay").is_none(),
+            "local cancellation must restore the original implicit decay entry"
+        );
+
+        assert_eq!(view.begin_scalar("env1.attack"), kResultOk);
+        assert_eq!(view.step_active_scalar(1., true), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert!(
+            (patch["set"]["env1.attack"].as_f64().unwrap() - 0.026).abs() < 1e-12,
+            "Shift-fine ENV movement must use the canonical 0.001 normalized step"
+        );
+
+        assert_eq!(view.begin_scalar("env1.retrigger"), kResultOk);
+        assert_eq!(view.step_active_scalar(1., false), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(patch["set"]["env1.retrigger"], serde_json::json!("legato"));
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "ENV1 local lanes must not emit host automation gestures: {:?}",
+            recorder.0.borrow()
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_env1_section_renders_canonical_curve_and_binds_native_lane_input() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let (expanded_centers, expanded_attack, expanded_retrigger) = view.test_env_geometry();
+        assert_eq!(expanded_centers.len(), 7);
+        let expanded_attack = expanded_attack.expect("expanded ENV1 attack hit region");
+        assert_eq!(expanded_attack.width, 76.);
+        assert!(expanded_retrigger.x > 0.);
+        assert!(view.test_paint_has_text("ENV 1 / ADSR"));
+        assert!(view.test_paint_has_text("Retrigger ·"));
+        let curve_lines = view
+            .last_paint_commands()
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    crate::native_view::PaintCommand::Line {
+                        color: 0x0075_c7aa,
+                        width: 1,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(
+            curve_lines >= 150,
+            "canonical 192-point envelope preview must paint as a dense polyline, got {curve_lines} qualifying segments"
+        );
+
+        recorder.0.borrow_mut().clear();
+        let before = plugin.control.lock().unwrap().patch_json.clone();
+        let attack_center = expanded_centers[0];
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: attack_center.x.round() as i32,
+            y: attack_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: attack_center.x.round() as i32,
+            y: attack_center.y.round() as i32 - 30,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: attack_center.x.round() as i32,
+            y: attack_center.y.round() as i32 - 30,
+            button: 1,
+            state: 0,
+        });
+        let after = plugin.control.lock().unwrap().patch_json.clone();
+        assert_ne!(
+            before, after,
+            "native ENV1 attack hit/drag must reach the local canonical lane"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "native ENV1 lane input must not emit host automation events: {:?}",
+            recorder.0.borrow()
+        );
+
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 720,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+        let (compact_centers, compact_attack, compact_retrigger) = view.test_env_geometry();
+        assert_eq!(compact_centers.len(), 7);
+        let compact_attack = compact_attack.expect("compact ENV1 attack hit region");
+        assert_eq!(compact_attack.width, 60.);
+        assert!(compact_retrigger.y < 532.);
+        assert!(compact_centers.iter().all(|point| point.y < 532.));
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: compact_retrigger.x.round() as i32,
+            y: compact_retrigger.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            patch["set"]["env1.retrigger"],
+            serde_json::json!("legato"),
+            "native retrigger choice input must cycle the DSP-backed canonical choice"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn env1_local_edits_restore_per_instance_without_host_ids_and_preserve_pcm() {
+    {
+        let edit_attack = |view: &ComWrapper<editor::EditorView>, text: &str| {
+            assert_eq!(view.begin_scalar("env1.attack"), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        let state_attack = |bytes: &[u8]| {
+            let state: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            let patch: serde_json::Value =
+                serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+            patch["set"]["env1.attack"].clone()
+        };
+        let rig_a = plugin_rig(1024);
+        let rig_b = plugin_rig(1024);
+        let view_a = recording_editor(&rig_a.plugin);
+        let view_b = recording_editor(&rig_b.plugin);
+        edit_attack(&view_a, "0.01");
+        edit_attack(&view_b, "1");
+        assert!(
+            rig_a.recorder.0.borrow().is_empty(),
+            "instance A ENV edit emitted host automation: {:?}",
+            rig_a.recorder.0.borrow()
+        );
+        assert!(
+            rig_b.recorder.0.borrow().is_empty(),
+            "instance B ENV edit emitted host automation: {:?}",
+            rig_b.recorder.0.borrow()
+        );
+
+        let saved_a = save_state_bytes(&rig_a.component);
+        let saved_b = save_state_bytes(&rig_b.component);
+        assert_eq!(state_attack(&saved_a), serde_json::json!(0.001));
+        assert_eq!(state_attack(&saved_b), serde_json::json!(0.1));
+        assert_ne!(
+            state_attack(&saved_a),
+            state_attack(&saved_b),
+            "the two ENV1 edits must remain instance-local"
+        );
+        let partitions = [1024, 1024, 1024, 1024];
+        let expected_a = process_note_partitioned_bits(&rig_a.processor, &partitions);
+        let expected_b = process_note_partitioned_bits(&rig_b.processor, &partitions);
+        assert_ne!(
+            expected_a, expected_b,
+            "distinct ENV1 attack lanes must alter the shared-runtime audio"
+        );
+        rig_a.shutdown();
+        rig_b.shutdown();
+
+        let restored_b = instance();
+        let restored_a = instance();
+        assert_eq!(restore_state_bytes(&restored_b, &saved_b), kResultOk);
+        assert_eq!(restore_state_bytes(&restored_a, &saved_a), kResultOk);
+        assert_eq!(
+            state_attack(&save_state_bytes(&restored_a)),
+            serde_json::json!(0.001)
+        );
+        assert_eq!(
+            state_attack(&save_state_bytes(&restored_b)),
+            serde_json::json!(0.1)
+        );
+        let processor_a = restored_a.cast::<IAudioProcessor>().unwrap();
+        let processor_b = restored_b.cast::<IAudioProcessor>().unwrap();
+        prepare(&restored_a, &processor_a, 1024);
+        prepare(&restored_b, &processor_b, 1024);
+        assert_eq!(
+            process_note_partitioned_bits(&processor_a, &partitions),
+            expected_a,
+            "reversed restore of instance A must reproduce its pre-save ENV PCM"
+        );
+        assert_eq!(
+            process_note_partitioned_bits(&processor_b, &partitions),
+            expected_b,
+            "reversed restore of instance B must reproduce its pre-save ENV PCM"
+        );
+        terminate_instance(&restored_a);
+        terminate_instance(&restored_b);
+    }
 }
 
 #[test]

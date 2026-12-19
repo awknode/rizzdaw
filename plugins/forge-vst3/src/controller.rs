@@ -9,6 +9,7 @@ impl Plugin {
     ) -> bool {
         self.structural
             .replace_patch_classified(patch, params, recipe_state, None)
+            .is_some()
     }
 
     /// Select a canonical factory preset for editor/program control. This is

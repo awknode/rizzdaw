@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     controller::same_c_string,
     native_view::{NativeInputEvent, NativeWindow, PaintCommand},
-    scalar::HeadlessScalarAdapter,
+    scalar::{ENV1_CONTINUOUS_LOCAL_COUNT, ENV1_LOCAL_KEYS, HeadlessScalarAdapter},
 };
 use rizz_vm::forge::{
     FactoryModification, ForgeEditState, Preset as ForgePreset,
@@ -13,10 +13,11 @@ use rizz_vm::forge::{
     control::{
         LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS, RotaryControlLayout,
         RotaryControlPaint, RotaryControlText, RotaryPlayableFlowLayout, ScalarGestureVisualState,
-        rotary_control_hit, rotary_control_view, rotary_input_modifiers,
-        rotary_playable_flow_layout_auto,
+        ScalarSnapshot, rotary_control_hit, rotary_control_view, rotary_input_modifiers,
+        rotary_playable_flow_layout,
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
+    envelope::{env1_adsr_view, envelope_adsr_required_height},
 };
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -27,6 +28,11 @@ use vst3::Steinberg::Linux::IRunLoopTrait;
 const MAX_WIDTH: i32 = 4096;
 const MAX_HEIGHT: i32 = 4096;
 const SCALAR_SURFACE_COUNT: usize = 7;
+const ENV_CONTROL_OFFSET: usize = SCALAR_SURFACE_COUNT;
+const ENV_CONTINUOUS_SURFACE_COUNT: usize = ENV1_CONTINUOUS_LOCAL_COUNT;
+const ENV_RETRIGGER_CONTROL: usize = ENV_CONTROL_OFFSET + ENV_CONTINUOUS_SURFACE_COUNT;
+const ENV_SURFACE_COUNT: usize = ENV_CONTINUOUS_SURFACE_COUNT + 1;
+const ENV_SECTION_SPACING: f32 = 4.;
 
 fn arrow_key_index(key_code: int16) -> Option<usize> {
     if key_code == VirtualKeyCodes_::KEY_UP as int16 {
@@ -141,6 +147,8 @@ struct EditorViewState {
     focused: bool,
     focused_control: usize,
     hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
+    env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
+    env_retrigger_bounds: LogicalRect,
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
     browser: PresetBrowser,
@@ -155,6 +163,7 @@ struct EditorViewState {
     browser_row_hits: Vec<BrowserRowHit>,
     last_visual_revisions: [u64; SCALAR_SURFACE_COUNT],
     last_visual_values: [f64; SCALAR_SURFACE_COUNT],
+    last_visual_structural_sequence: u64,
     size: ViewRect,
     scale_factor: f32,
     view: usize,
@@ -178,6 +187,9 @@ const HOST_RESERVED_MASK: u32 = CONTROL_MASK | ALT_MASK | COMMAND_MASK;
 struct PaintedVisualScene {
     commands: Vec<PaintCommand>,
     hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
+    env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
+    env_retrigger_bounds: LogicalRect,
+    structural_sequence: u64,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
@@ -285,10 +297,59 @@ fn scalar_flow_geometry(
     if visible_count != ROTARY_HOST_BACKED_KEYS.len() {
         return None;
     }
-    let playable = rotary_playable_flow_layout_auto(logical_width, logical_height).ok()?;
+    let expanded = rotary_playable_flow_layout(logical_width, false).ok()?;
+    let compact = rotary_playable_flow_layout(logical_width, true).ok()?;
+    let room_for_expanded_env = logical_height - expanded.required_height - ENV_SECTION_SPACING
+        >= envelope_adsr_required_height(false);
+    let room_for_compact_env = logical_height - compact.required_height - ENV_SECTION_SPACING
+        >= envelope_adsr_required_height(true);
+    let expanded_fits = expanded.flow.rows == 1
+        && expanded.required_width <= logical_width
+        && expanded.required_height <= logical_height;
+    let env_visible = (expanded_fits && room_for_expanded_env) || room_for_compact_env;
+    let playable = if expanded_fits && room_for_expanded_env {
+        expanded
+    } else if room_for_compact_env {
+        compact
+    } else if expanded_fits {
+        expanded
+    } else {
+        compact
+    };
     let x_offset = ((logical_width - playable.required_width) * 0.5).max(0.);
-    let y_offset = ((logical_height - playable.required_height) * 0.5).max(0.);
+    let y_offset = if env_visible {
+        0.
+    } else {
+        ((logical_height - playable.required_height) * 0.5).max(0.)
+    };
     Some((playable, x_offset, y_offset))
+}
+
+fn env1_section_geometry(
+    logical_width: f32,
+    surface_height: f32,
+    playable: &RotaryPlayableFlowLayout,
+) -> Option<(LogicalPoint, f32, f32)> {
+    let y = playable.required_height + ENV_SECTION_SPACING;
+    let remaining = surface_height - y;
+    let available_width = logical_width - 16.;
+    if available_width < 280. {
+        return None;
+    }
+    let expanded_height = envelope_adsr_required_height(false);
+    let compact_height = envelope_adsr_required_height(true);
+    let (width, height) = if remaining >= expanded_height && available_width >= 640. {
+        (640., expanded_height)
+    } else if remaining >= compact_height {
+        (available_width.min(559.), compact_height)
+    } else {
+        return None;
+    };
+    Some((
+        LogicalPoint::new(((logical_width - width) * 0.5).max(8.), y),
+        width,
+        height,
+    ))
 }
 
 #[allow(dead_code)] // Regression tests address geometry directly.
@@ -312,6 +373,17 @@ pub(crate) fn scalar_control_bounds(
         local.width,
         local.height,
     )
+}
+
+#[derive(Clone, Copy)]
+struct EnvSectionPaintInput {
+    origin: LogicalPoint,
+    width: f32,
+    height: f32,
+    focused: bool,
+    focused_control: usize,
+    gesture_control: Option<usize>,
+    scale: f32,
 }
 
 impl EditorView {
@@ -340,6 +412,8 @@ impl EditorView {
                 focused: false,
                 focused_control: Self::osc1_index(),
                 hit_regions: std::array::from_fn(|_| None),
+                env_hit_regions: std::array::from_fn(|_| None),
+                env_retrigger_bounds: LogicalRect::new(0., 0., 0., 0.),
                 pointer_drag: None,
                 pointer_grabbed: false,
                 browser: PresetBrowser::new(),
@@ -354,6 +428,7 @@ impl EditorView {
                 browser_row_hits: Vec::new(),
                 last_visual_revisions: [0; SCALAR_SURFACE_COUNT],
                 last_visual_values: [f64::NAN; SCALAR_SURFACE_COUNT],
+                last_visual_structural_sequence: 0,
                 size: default_rect(),
                 scale_factor: FALLBACK_SCALE_FACTOR,
                 view: 0,
@@ -381,10 +456,13 @@ impl EditorView {
     }
 
     fn begin_scalar_index(&self, index: usize) -> tresult {
-        if index >= SCALAR_SURFACE_COUNT {
-            return kInvalidArgument;
+        if index < SCALAR_SURFACE_COUNT {
+            self.begin_scalar(DESCRIPTORS[index].key)
+        } else if index < ENV_CONTROL_OFFSET + ENV_SURFACE_COUNT {
+            self.begin_scalar(ENV1_LOCAL_KEYS[index - ENV_CONTROL_OFFSET])
+        } else {
+            kInvalidArgument
         }
-        self.begin_scalar(DESCRIPTORS[index].key)
     }
 
     #[cfg(test)]
@@ -428,6 +506,14 @@ impl EditorView {
             return kResultFalse;
         }
         self.scalar.lock().unwrap().type_text(text)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn step_active_scalar(&self, units: f64, fine: bool) -> tresult {
+        if self.ui_thread_error() {
+            return kResultFalse;
+        }
+        self.scalar.lock().unwrap().step_with_fine(units, fine)
     }
 
     pub(crate) fn reset_scalar(&self) -> tresult {
@@ -713,6 +799,180 @@ impl EditorView {
         );
     }
 
+    fn push_env1_section_commands(
+        commands: &mut Vec<PaintCommand>,
+        draft: &rizz_vm::forge::Draft,
+        input: EnvSectionPaintInput,
+        hit_regions: &mut [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
+        retrigger_bounds: &mut LogicalRect,
+    ) -> Option<()> {
+        let EnvSectionPaintInput {
+            origin,
+            width,
+            height,
+            focused,
+            focused_control,
+            gesture_control,
+            scale,
+        } = input;
+        let view = env1_adsr_view(draft, width, height).ok()?;
+        let panel = LogicalRect::new(origin.x, origin.y, width, height);
+        push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
+        Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+
+        let title_bounds = logical_offset_rect(view.frame.title_bounds, origin);
+        push_left_text(
+            commands,
+            &view.title,
+            LogicalPoint::new(title_bounds.x + 8., title_bounds.y + 3.),
+            10.,
+            0x00f2_f6f4,
+            scale,
+        );
+        let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.status_text, width - 16., 8.5),
+            LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
+            8.5,
+            0x0072_7f89,
+            scale,
+        );
+
+        let preview = logical_offset_rect(view.preview.bounds, origin);
+        push_logical_fill_rect(commands, preview, 0x000c_1115, scale);
+        let sustain_x = preview.x + preview.width * view.preview.sustain_start_x;
+        let sustain_width =
+            preview.width * (view.preview.sustain_end_x - view.preview.sustain_start_x);
+        push_logical_fill_rect(
+            commands,
+            LogicalRect::new(
+                sustain_x,
+                preview.y + 1.,
+                sustain_width,
+                preview.height - 2.,
+            ),
+            0x0015_2b25,
+            scale,
+        );
+        let gate_logical_x = preview.x + preview.width * view.preview.gate_off_x;
+        let (gate_x, gate_y1) =
+            Self::scale_point(LogicalPoint::new(gate_logical_x, preview.y), scale);
+        let (_, gate_y2) =
+            Self::scale_point(LogicalPoint::new(gate_logical_x, preview.bottom()), scale);
+        commands.push(PaintCommand::Line {
+            x1: gate_x,
+            y1: gate_y1,
+            x2: gate_x,
+            y2: gate_y2,
+            width: 1,
+            color: 0x0072_7f89,
+        });
+        let sample_count = view.preview.samples.len();
+        if sample_count > 1 {
+            let plot_width = (preview.width - 8.).max(1.);
+            let plot_height = (preview.height - 8.).max(1.);
+            let point_at = |index: usize| {
+                let sample = view.preview.samples[index].clamp(0., 1.);
+                LogicalPoint::new(
+                    preview.x + 4. + plot_width * index as f32 / (sample_count - 1) as f32,
+                    preview.y + 4. + (1. - sample) * plot_height,
+                )
+            };
+            for index in 0..sample_count - 1 {
+                let (x1, y1) = Self::scale_point(point_at(index), scale);
+                let (x2, y2) = Self::scale_point(point_at(index + 1), scale);
+                commands.push(PaintCommand::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    width: 1,
+                    color: 0x0075_c7aa,
+                });
+            }
+        }
+        for handle in view.preview.handles {
+            let plot_height = (preview.height - 8.).max(1.);
+            let center = LogicalPoint::new(
+                preview.x + preview.width * handle.x,
+                preview.y + 4. + (1. - handle.level) * plot_height,
+            );
+            Self::push_circle(
+                commands,
+                rizz_vm::forge::control::CircleGeometry { center, radius: 3. },
+                0x00e5_f0ea,
+                scale,
+            );
+        }
+
+        for (index, control) in view
+            .adsr_controls
+            .iter()
+            .chain(view.curve_controls.iter())
+            .enumerate()
+        {
+            let snapshot = ScalarSnapshot::bind(draft, &control.key)?;
+            let bounds = logical_offset_rect(control.bounds, origin);
+            let control_index = ENV_CONTROL_OFFSET + index;
+            let gesture = if gesture_control == Some(control_index) {
+                ScalarGestureVisualState::Active
+            } else {
+                ScalarGestureVisualState::Idle
+            };
+            let rotary = rotary_control_view(
+                bounds,
+                &snapshot,
+                focused && focused_control == control_index,
+                gesture,
+            )
+            .ok()?;
+            Self::push_rotary_control_commands(
+                commands,
+                &rotary.paint,
+                &rotary.text,
+                gesture,
+                scale,
+            );
+            hit_regions[index] = Some(rotary.layout);
+        }
+
+        let choice_bounds = logical_offset_rect(view.retrigger.bounds, origin);
+        *retrigger_bounds = choice_bounds;
+        push_logical_fill_rect(commands, choice_bounds, 0x0027_313a, scale);
+        Self::push_rect_outline(
+            commands,
+            choice_bounds,
+            if focused && focused_control == ENV_RETRIGGER_CONTROL {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
+            scale,
+        );
+        push_left_text(
+            commands,
+            &clipped_text(
+                &format!("Retrigger · {}", view.retrigger.value),
+                choice_bounds.width - 12.,
+                8.5,
+            ),
+            LogicalPoint::new(choice_bounds.x + 6., choice_bounds.y + 4.),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+        push_left_text(
+            commands,
+            &clipped_text(&view.retrigger_text, choice_bounds.width - 12., 7.),
+            LogicalPoint::new(choice_bounds.x + 6., choice_bounds.y + 15.),
+            7.,
+            0x0072_7f89,
+            scale,
+        );
+        Some(())
+    }
+
     fn visual_scene(
         &self,
         width: u32,
@@ -722,13 +982,14 @@ impl EditorView {
         focused_control: usize,
         gesture_control: Option<usize>,
     ) -> Option<PaintedVisualScene> {
-        let (snapshots, session) = {
+        let (snapshots, session, structural_sequence) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
                 .map(|index| scalar.scalar_snapshot(index))
                 .collect::<Option<Vec<_>>>();
             let session = scalar.mirrored_session_draft();
-            (snapshots, session)
+            let structural_sequence = scalar.structural_sequence();
+            (snapshots, session, structural_sequence)
         };
         let snapshots = snapshots?;
         let (session_draft, local_changes) = session?;
@@ -756,6 +1017,9 @@ impl EditorView {
         }];
         let mut hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
+        let mut env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT] =
+            std::array::from_fn(|_| None);
+        let mut env_retrigger_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
 
@@ -1020,10 +1284,34 @@ impl EditorView {
             revisions[index] = *revision;
             values[index] = snapshot.control().normalized();
         }
+        if let Some((surface_origin, env_width, env_height)) =
+            env1_section_geometry(logical_width, surface_height, &playable)
+        {
+            let env_origin =
+                LogicalPoint::new(surface_origin.x, surface_origin.y + FACTORY_CHROME_HEIGHT);
+            let _ = Self::push_env1_section_commands(
+                &mut commands,
+                &session_draft,
+                EnvSectionPaintInput {
+                    origin: env_origin,
+                    width: env_width,
+                    height: env_height,
+                    focused,
+                    focused_control,
+                    gesture_control,
+                    scale,
+                },
+                &mut env_hit_regions,
+                &mut env_retrigger_bounds,
+            );
+        }
         commands.extend(browser_commands);
         Some(PaintedVisualScene {
             commands,
             hit_regions,
+            env_hit_regions,
+            env_retrigger_bounds,
+            structural_sequence,
             browser_button_bounds,
             browser_search_bounds,
             browser_list_bounds,
@@ -1076,6 +1364,8 @@ impl EditorView {
         native.paint(&scene.commands);
         let mut state = self.state.lock().unwrap();
         state.hit_regions = scene.hit_regions;
+        state.env_hit_regions = scene.env_hit_regions;
+        state.env_retrigger_bounds = scene.env_retrigger_bounds;
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
         state.browser_list_bounds = scene.browser_list_bounds;
@@ -1088,6 +1378,7 @@ impl EditorView {
         // pixels behind a fresh acknowledgement.
         state.last_visual_revisions = scene.revisions;
         state.last_visual_values = scene.values;
+        state.last_visual_structural_sequence = scene.structural_sequence;
     }
 
     fn register_run_loop(&self) {
@@ -1199,23 +1490,25 @@ impl EditorView {
 
     fn process_visual_timer(&self) {
         let mut visual_states = [(0u64, 0f64, false); SCALAR_SURFACE_COUNT];
-        {
+        let structural_sequence = {
             let scalar = self.scalar.lock().unwrap();
             for (index, visual_state) in visual_states.iter_mut().enumerate() {
                 *visual_state = scalar.host_visual_state(index);
             }
-        }
+            scalar.structural_sequence()
+        };
         let refresh = {
             let state = self.state.lock().unwrap();
-            visual_states
-                .iter()
-                .enumerate()
-                .any(|(index, (revision, value, writing))| {
-                    state.hit_regions[index].is_none()
-                        || state.last_visual_revisions[index] != *revision
-                        || state.last_visual_values[index].to_bits() != value.to_bits()
-                        || *writing
-                })
+            state.last_visual_structural_sequence != structural_sequence
+                || visual_states
+                    .iter()
+                    .enumerate()
+                    .any(|(index, (revision, value, writing))| {
+                        state.hit_regions[index].is_none()
+                            || state.last_visual_revisions[index] != *revision
+                            || state.last_visual_values[index].to_bits() != value.to_bits()
+                            || *writing
+                    })
         };
         if refresh {
             self.refresh_visual();
@@ -1555,13 +1848,47 @@ impl EditorView {
                 if self.browser_pointer_press(point) {
                     return;
                 }
+                let retrigger_press = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.env_retrigger_bounds.contains(point) {
+                        state.focused_control = ENV_RETRIGGER_CONTROL;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if retrigger_press {
+                    let direction = if modifiers & SHIFT_MASK != 0 { -1. } else { 1. };
+                    if self.begin_scalar_index(ENV_RETRIGGER_CONTROL) == kResultOk {
+                        let stepped = self.scalar.lock().unwrap().step_with_fine(direction, false);
+                        let committed = self.commit_scalar();
+                        if stepped == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    }
+                    return;
+                }
                 let hit_control = {
                     let state = self.state.lock().unwrap();
-                    state.hit_regions.iter().position(|layout| {
-                        layout
-                            .as_ref()
-                            .is_some_and(|layout| rotary_control_hit(layout, point))
-                    })
+                    state
+                        .hit_regions
+                        .iter()
+                        .position(|layout| {
+                            layout
+                                .as_ref()
+                                .is_some_and(|layout| rotary_control_hit(layout, point))
+                        })
+                        .or_else(|| {
+                            state
+                                .env_hit_regions
+                                .iter()
+                                .position(|layout| {
+                                    layout
+                                        .as_ref()
+                                        .is_some_and(|layout| rotary_control_hit(layout, point))
+                                })
+                                .map(|index| ENV_CONTROL_OFFSET + index)
+                        })
                 };
                 if let Some(control) = hit_control
                     && self.begin_scalar_index(control) == kResultOk
@@ -1673,6 +2000,37 @@ impl EditorView {
                 .first()
                 .map(|row| (row.match_index, row.bounds.center())),
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_env_geometry(
+        &self,
+    ) -> (Vec<LogicalPoint>, Option<LogicalRect>, LogicalPoint) {
+        let state = self.state.lock().unwrap();
+        (
+            state
+                .env_hit_regions
+                .iter()
+                .filter_map(|layout| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            state
+                .env_hit_regions
+                .first()
+                .and_then(|layout| layout.as_ref())
+                .map(|layout| layout.hit_region),
+            state.env_retrigger_bounds.center(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_paint_has_text(&self, needle: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        state.native.as_ref().is_some_and(|native| {
+            native
+                .last_paint_commands()
+                .iter()
+                .any(|command| matches!(command, PaintCommand::Text { text, .. } if text.contains(needle)))
+        })
     }
 
     #[cfg(test)]
@@ -1861,6 +2219,8 @@ impl IPlugViewTrait for EditorView {
         state.frame = None;
         state.run_loop = None;
         state.hit_regions = std::array::from_fn(|_| None);
+        state.env_hit_regions = std::array::from_fn(|_| None);
+        state.env_retrigger_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.pointer_drag = None;
         state.pointer_grabbed = false;
         kResultOk

@@ -216,6 +216,15 @@ impl HostGestureChannel {
         self.structural.structural_published.load(SeqCst)
     }
 
+    fn local_edit_sequence(&self) -> u64 {
+        self.structural.local_edit_published.load(SeqCst)
+    }
+
+    fn replace_local_patch(&self, patch: &serde_json::Value) -> bool {
+        self.structural
+            .replace_local_patch_preserving_params(patch.to_string())
+    }
+
     fn select_factory_preset(&self, name: &str) -> bool {
         self.structural.select_factory_preset(name)
     }
@@ -357,6 +366,7 @@ struct StructuralContext {
     editor_gesture_host_invalidations: Arc<[AtomicU64; PARAM_COUNT]>,
     structural_sequence: Arc<AtomicU64>,
     structural_published: Arc<AtomicU64>,
+    local_edit_published: Arc<AtomicU64>,
 }
 
 impl StructuralContext {
@@ -405,12 +415,12 @@ impl StructuralContext {
         params: [f64; PARAM_COUNT],
         recipe_state: RecipeStateClass,
         sequence: Option<u64>,
-    ) -> bool {
+    ) -> Option<u64> {
         let queue_only = sequence.is_some();
         let sequence = sequence.unwrap_or_else(|| self.next_sequence());
         let values = std::array::from_fn(|index| normalized(index, params[index]));
         let Ok(mut control) = self.control.lock() else {
-            return false;
+            return None;
         };
         if queue_only
             && program_index_for_normalized(f64::from_bits(
@@ -420,7 +430,7 @@ impl StructuralContext {
             // A queue point for the already selected program is not a value
             // change. Treat it as a no-op so host initial/duplicate playback
             // cannot erase edits or retrigger a structural replacement.
-            return false;
+            return None;
         }
         let was_dirty = control.dirty;
         self.exchange.reclaim_retired();
@@ -428,7 +438,7 @@ impl StructuralContext {
             Ok(prepared) => {
                 if sequence <= self.structural_published.load(SeqCst) {
                     control.dirty = was_dirty;
-                    return false;
+                    return None;
                 }
                 control.patch_json = patch;
                 control.dirty = true;
@@ -437,10 +447,61 @@ impl StructuralContext {
                 self.structural_published.store(sequence, SeqCst);
                 self.exchange.publish(&mut control, prepared);
                 self.end_host_replacement_write();
-                true
+                Some(sequence)
             }
-            Err(_) => false,
+            Err(_) => None,
         }
+    }
+
+    fn replace_local_patch_preserving_params(&self, patch: String) -> bool {
+        let Ok(mut patch_json) = serde_json::from_str::<serde_json::Value>(&patch) else {
+            return false;
+        };
+        if !patch_json.get("set").is_some_and(|set| set.is_object()) {
+            patch_json["set"] = serde_json::json!({});
+        }
+        let Ok(mut control) = self.control.lock() else {
+            return false;
+        };
+        let values: [f64; PARAM_COUNT] = std::array::from_fn(|index| {
+            f64::from_bits(control.current_params.values[index].load(Relaxed))
+        });
+        let recipe_state = control.recipe_state;
+        let Some(set) = patch_json
+            .get_mut("set")
+            .and_then(|set| set.as_object_mut())
+        else {
+            return false;
+        };
+        for index in 0..7 {
+            set.insert(
+                DESCRIPTORS[index].key.into(),
+                serde_json::json!(values[index]),
+            );
+        }
+        let Ok(patch) = serde_json::to_string(&patch_json) else {
+            return false;
+        };
+        let sequence = self.next_sequence();
+        let normalized_values = std::array::from_fn(|index| normalized(index, values[index]));
+        let was_dirty = control.dirty;
+        self.exchange.reclaim_retired();
+        let Ok(prepared) = control.prepare_generation(&patch, normalized_values) else {
+            return false;
+        };
+        if sequence <= self.structural_published.load(SeqCst) {
+            control.dirty = was_dirty;
+            return false;
+        }
+        control.patch_json = patch;
+        control.dirty = true;
+        control.recipe_state = recipe_state;
+        self.begin_host_replacement_write(&normalized_values);
+        self.structural_published.store(sequence, SeqCst);
+        self.exchange.publish(&mut control, prepared);
+        self.end_host_replacement_write();
+        self.local_edit_published.store(sequence, SeqCst);
+        true
     }
 
     fn select_factory_program(&self, program: usize, sequence: Option<u64>) -> bool {
@@ -451,6 +512,7 @@ impl StructuralContext {
         let mut params = patch_parameters(&patch);
         params[PROGRAM] = normalized_program(program);
         self.replace_patch_classified(patch, params, RecipeStateClass::Exact, sequence)
+            .is_some()
     }
 
     fn select_factory_preset(&self, name: &str) -> bool {
@@ -568,6 +630,7 @@ impl Plugin {
             editor_gesture_host_invalidations: editor_gesture_host_invalidations.clone(),
             structural_sequence,
             structural_published,
+            local_edit_published: Arc::new(AtomicU64::new(u64::MAX)),
         };
         let program_request = Arc::new(AtomicU64::new(0));
         let program_shutdown = Arc::new(AtomicBool::new(false));

@@ -13,9 +13,23 @@ use rizz_vm::forge::{
     },
 };
 
+pub(crate) const ENV1_LOCAL_KEYS: [&str; 8] = [
+    "env1.attack",
+    "env1.decay",
+    "env1.sustain",
+    "env1.release",
+    "env1.attack_curve",
+    "env1.decay_curve",
+    "env1.release_curve",
+    "env1.retrigger",
+];
+pub(crate) const ENV1_CONTINUOUS_LOCAL_COUNT: usize = 7;
+const LOCAL_SCALAR_INDEX: usize = usize::MAX;
+
 struct SharedScalarGesture {
     index: usize,
     revision: u64,
+    local: bool,
     draft: Draft,
     transaction: ScalarTransaction,
     drag: Option<RotaryControlDrag>,
@@ -112,6 +126,10 @@ impl HeadlessScalarAdapter {
         self.scalar_snapshot(index)
     }
 
+    pub(crate) fn structural_sequence(&self) -> u64 {
+        self.channel.structural_sequence()
+    }
+
     pub(crate) fn host_visual_state(&self, index: usize) -> (u64, f64, bool) {
         (
             self.channel.revision(index),
@@ -121,14 +139,20 @@ impl HeadlessScalarAdapter {
     }
 
     pub(crate) fn mirrored_session_draft(&mut self) -> Option<(Draft, bool)> {
-        let (_, draft) = self.mirrored_draft_with_probe(0, &mut |_| {})?;
+        let draft = if let Some(gesture) = self.gesture.as_ref() {
+            Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
+        } else {
+            self.mirrored_draft_with_probe(0, &mut |_| {})?.1
+        };
         let sequence = self.channel.structural_sequence();
         let current = draft.patch().clone();
+        let local_edit_sequence = self.channel.local_edit_sequence();
         let baseline_matches = self
             .session_baseline
             .as_ref()
             .is_some_and(|(baseline_sequence, _)| *baseline_sequence == sequence);
-        if !baseline_matches {
+        if self.session_baseline.is_none() || (!baseline_matches && sequence != local_edit_sequence)
+        {
             self.session_baseline = Some((sequence, current.clone()));
         }
         let local_changes = self
@@ -177,36 +201,67 @@ impl HeadlessScalarAdapter {
         &self,
         key: &str,
         index: usize,
+        local: bool,
         probe: &mut dyn FnMut(&'static str),
     ) -> Option<SharedScalarGesture> {
-        let (revision, draft) = self.mirrored_draft_with_probe(index, probe)?;
+        let (host_revision, draft, structural_revision) = if local {
+            let mut mirrored = None;
+            for _ in 0..4 {
+                let before = self.channel.structural_sequence();
+                let (host_revision, draft) = self.mirrored_draft_with_probe(index, probe)?;
+                if before == self.channel.structural_sequence() {
+                    mirrored = Some((host_revision, draft, before));
+                    break;
+                }
+            }
+            mirrored?
+        } else {
+            let (host_revision, draft) = self.mirrored_draft_with_probe(index, probe)?;
+            (host_revision, draft, 0)
+        };
         let transaction = ScalarTransaction::begin(&draft, key)?;
+        let revision = if local {
+            structural_revision
+        } else {
+            host_revision
+        };
         Some(SharedScalarGesture {
-            index,
+            index: if local { LOCAL_SCALAR_INDEX } else { index },
             revision,
+            local,
             draft,
             transaction,
             drag: None,
         })
     }
 
-    fn begin_transaction(&self, key: &str, index: usize) -> Option<SharedScalarGesture> {
-        self.begin_transaction_with_probe(key, index, &mut |_| {})
-    }
-
     fn begin_impl(&mut self, key: &str, probe: &mut dyn FnMut(&'static str)) -> tresult {
-        let Some(index) = DESCRIPTORS[..7]
+        let host_index = DESCRIPTORS[..7]
             .iter()
-            .position(|descriptor| descriptor.key == key)
-        else {
+            .position(|descriptor| descriptor.key == key);
+        let local = host_index.is_none() && ENV1_LOCAL_KEYS.contains(&key);
+        if host_index.is_none() && !local {
             return kInvalidArgument;
-        };
+        }
         if self.gesture.is_some() {
             return kResultFalse;
         }
-        let Some(gesture) = self.begin_transaction_with_probe(key, index, probe) else {
+        let mirror_index = host_index.unwrap_or(0);
+        let Some(gesture) = self.begin_transaction_with_probe(key, mirror_index, local, probe)
+        else {
             return kResultFalse;
         };
+        if local {
+            if self.session_baseline.is_none() {
+                self.session_baseline = Some((
+                    self.channel.structural_sequence(),
+                    gesture.draft.patch().clone(),
+                ));
+            }
+            self.gesture = Some(gesture);
+            return kResultOk;
+        }
+        let index = host_index.unwrap();
         let baseline = gesture.transaction.baseline_normalized();
         let result = self.channel.begin_edit(index);
         if result == kResultOk {
@@ -230,8 +285,12 @@ impl HeadlessScalarAdapter {
     }
 
     fn fresh(gesture: &SharedScalarGesture, channel: &HostGestureChannel) -> bool {
-        channel.revision(gesture.index) == gesture.revision
-            && !channel.host_write_in_progress(gesture.index)
+        if gesture.local {
+            channel.structural_sequence() == gesture.revision
+        } else {
+            channel.revision(gesture.index) == gesture.revision
+                && !channel.host_write_in_progress(gesture.index)
+        }
     }
 
     fn host_superseded(index: usize, revision: u64, channel: &HostGestureChannel) -> bool {
@@ -335,16 +394,20 @@ impl HeadlessScalarAdapter {
         }
         match gesture.transaction.change(&mut gesture.draft, input) {
             Ok(true) => {
-                let normalized = gesture.transaction.control().normalized();
-                if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
-                    kResultFalse
+                if gesture.local {
+                    kResultOk
                 } else {
-                    Self::perform_preserving_host(
-                        &self.channel,
-                        gesture.index,
-                        gesture.revision,
-                        normalized,
-                    )
+                    let normalized = gesture.transaction.control().normalized();
+                    if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
+                        kResultFalse
+                    } else {
+                        Self::perform_preserving_host(
+                            &self.channel,
+                            gesture.index,
+                            gesture.revision,
+                            normalized,
+                        )
+                    }
                 }
             }
             Ok(false) => kResultOk,
@@ -383,16 +446,20 @@ impl HeadlessScalarAdapter {
             modifiers,
         ) {
             Ok(true) => {
-                let normalized = gesture.transaction.control().normalized();
-                if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
-                    kResultFalse
+                if gesture.local {
+                    kResultOk
                 } else {
-                    Self::perform_preserving_host(
-                        &self.channel,
-                        gesture.index,
-                        gesture.revision,
-                        normalized,
-                    )
+                    let normalized = gesture.transaction.control().normalized();
+                    if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
+                        kResultFalse
+                    } else {
+                        Self::perform_preserving_host(
+                            &self.channel,
+                            gesture.index,
+                            gesture.revision,
+                            normalized,
+                        )
+                    }
                 }
             }
             Ok(false) => kResultOk,
@@ -464,7 +531,7 @@ impl HeadlessScalarAdapter {
                 gesture.transaction.commit(&mut gesture.draft)
             };
             match end {
-                Ok(ScalarGestureEnd::Cancel { restored: true }) => {
+                Ok(ScalarGestureEnd::Cancel { restored: true }) if !gesture.local => {
                     if let Some(control) =
                         ScalarControl::bind(&gesture.draft, DESCRIPTORS[gesture.index].key)
                     {
@@ -486,18 +553,25 @@ impl HeadlessScalarAdapter {
                         result = kResultFalse;
                     }
                 }
-                Ok(ScalarGestureEnd::Cancel { restored: false })
-                | Ok(ScalarGestureEnd::Commit { .. }) => {}
+                Ok(ScalarGestureEnd::Commit { changed: true }) if gesture.local => {
+                    if !self.channel.replace_local_patch(gesture.draft.patch()) {
+                        result = kResultFalse;
+                    }
+                }
+                Ok(ScalarGestureEnd::Cancel { .. }) | Ok(ScalarGestureEnd::Commit { .. }) => {}
                 Err(_) => result = kResultFalse,
             }
         }
-        if !fresh {
+        if !fresh && !gesture.local {
             // A superseding host write owns the bank even if a perform race
             // already wrote a later local draft into it. Repairing to the last
             // validated authoritative host value is not user writeback: it
             // prevents the stale draft from being serialized after the host
             // wins and then stops emitting parameter-change queues.
             let _ = Self::reconcile_host_value(&self.channel, gesture.index);
+        }
+        if gesture.local {
+            return result;
         }
         // Closing the editor never writes a baseline or current value back.
         // It only closes the host gesture so automation recording is not left open.

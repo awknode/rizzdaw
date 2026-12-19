@@ -1,8 +1,8 @@
 # Forge editor adapter contract
 
 Status: active plugin-owned headless adapter contract. The plugin consumes
-Interface commit `f17a297510475358d80e066b8aff206c52a66d10` through the exact
-`crates/rizz-vm` tree `e4efe438ad0a21949f314a1010dc04a5036c6bc4`. This
+Interface commit `b31bd8a2875d2e839162d3c94ad15b97079f1180` through the exact
+`crates/rizz-vm` tree `a6712ac2dabd8b1b01f0cceb2bde05b5b485ce8f`. This
 document defines the plugin-owned boundary only; it does not assign the shared
 visual implementation to the plugin agent.
 
@@ -117,15 +117,21 @@ canonical patch and matching parameter bank. It prepares off the audio callback,
 publishes atomically at the next render boundary and emits one
 `restartComponent(kParamValuesChanged)` rather than per-parameter edits.
 
-Structural patch editing (for example oscillator table selection, envelope or
-routing fields) is deliberately outside the first embedding phase. Before it is
-implemented, Plugin, Interface and the owner must decide how visual draft
-values, host parameter overlays, grouping/Apply semantics and preservation of
-existing automation interact. Until then structural controls may be read-only
-or preset-driven; no partial mutation of `patch_json` is permitted. The
-host-neutral `EnvelopeDrag` and `FilterDrag` contracts are consumed as shared
-mechanics for that later visual phase; they do not by themselves authorize new
-host parameters, partial patch writes or graph gestures in the plugin shell.
+Most structural patch editing (for example oscillator table selection or
+routing fields) remains outside the current embedding phase. ENV1 ADSR is the
+first deliberate local structural exception: the seven continuous ADSR/bend
+lanes and the DSP-backed retrigger choice use ordinary `ScalarTransaction`
+semantics over the editor-local canonical draft, then commit by preparing and
+publishing one complete replacement patch. That publication preserves the
+current seven host-backed parameter values, does not create host parameter IDs
+and does not emit `IComponentHandler` begin/perform/end automation gestures.
+Cancellation restores the transaction draft without publication. Other
+structural controls remain read-only or preset-driven until their transition
+contract is reviewed; no partial mutation outside the ENV1 lane set is
+permitted. The host-neutral `EnvelopeDrag` and `FilterDrag` contracts are
+shared mechanics for later direct-manipulation phases; they do not by
+themselves authorize new host parameters, partial patch writes or graph
+gestures in the plugin shell.
 
 Waveform/scalar preview must be derived from canonical patch JSON, canonical
 descriptors and the current host-parameter overlay. Interface owns the visual
@@ -246,9 +252,9 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
 
 Current plugin harness status: production `createView` returns a native
 editor shell for `ViewType::kEditor`. On Windows it creates a child `HWND`
-and rasterizes the shared seven-control rotary/factory-browser surface through
-GDI; text commands are baseline-aligned to match the logical Interface text
-contract. On Linux it creates a mapped X11 child window carrying
+and rasterizes the shared seven-control rotary, ENV1 ADSR and factory-browser
+surface through GDI; text commands are baseline-aligned to match the logical
+Interface text contract. On Linux it creates a mapped X11 child window carrying
 `_XEMBED_INFO` version/flags `(0, 1)` after mapping, dynamically loading
 libX11 at runtime so headless or non-X11 installations can still load the
 audio plugin. Interface owns logical geometry, text and interaction semantics,
@@ -260,9 +266,13 @@ re-open, UI-thread confinement, parent-first destruction robustness,
 independent scalar-gesture lifetime and non-unit scale negotiation for
 simultaneous overlapping views, canonical keyboard/wheel scalar stepping,
 close-without-writeback for open scalar gestures, shared control
-geometry/text, browser overlay z-order/input interception and host-value
-visual invalidation. This is not yet the complete professional Forge editor,
-deep sections, focus traversal or accessibility surface.
+geometry/text, browser overlay z-order/input interception, host-value visual
+invalidation, canonical ENV1 curve painting and ENV1 lane input. At sizes that
+can fit the section, the seven host-backed rotaries move to the top row and
+the canonical ENV1 ADSR section is placed beneath them; smaller sizes retain
+the prior centered rotary layout without clipping a partial envelope section.
+This is not yet the complete professional Forge editor, deep sections, focus
+traversal or accessibility surface.
 
 ## Threading and real-time rules
 
@@ -321,9 +331,9 @@ gesture without cancellation writeback before dropping the component handler.
 `rizz_vm::forge::vectors` is the shared host-neutral conformance catalog. The
 plugin harness validates the pinned eighteen scalar, nine direct and six
 structural/topology interaction vectors, the factory-browser vectors, the
-factory session workflow, the stale-Apply fixture and the canonical
-accessibility-vector report including five editable-value vectors against a
-plugin conformance target.
+factory session workflow, the stale-Apply fixture, the ENV1 ADSR vector report
+and the canonical accessibility-vector report including five editable-value
+vectors against a plugin conformance target.
 Production behavior still uses the underlying
 `ScalarControl`, transaction, embedding and direct-drag primitives rather than
 embedding vector replay or the example binary; structural vectors are shared
@@ -438,7 +448,8 @@ named host on each supported OS.
 ## Current gaps
 
 - Production `IPlugView` exposure now provides the native shell, seven
-  host-backed rotary controls and the factory browser described above,
+  host-backed rotary controls, the canonical ENV1 ADSR section and the factory
+  browser described above,
   including VST3 content-scale negotiation against the shared logical
   embedding contract. REAPER Linux scripted XTEST pointer input, host-value
   visual invalidation, playback editor reopen and save/reopen render evidence
@@ -454,7 +465,8 @@ named host on each supported OS.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness. The
   seven-control playable surface is wired through it; deeper shared visual
-  sections are not.
-- Structural patch editing UX, visual modulation telemetry, accessibility and
-  DPI-aware visual content belong to the shared editor milestone. Structural
-  editing also requires the explicit baseline/overlay publication decision above.
+  sections beyond ENV1 ADSR are not.
+- Structural patch editing UX beyond the ENV1 lane set, visual modulation
+  telemetry, accessibility and DPI-aware visual content belong to the shared
+  editor milestone. ENV1 direct graph-handle manipulation is not yet routed by
+  the plugin even though the scalar lanes and canonical preview are bound.
