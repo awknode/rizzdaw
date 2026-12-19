@@ -1729,6 +1729,150 @@ fn scalar_delayed_host_echo_does_not_invalidate_cumulative_drag() {
 }
 
 #[test]
+fn scalar_mixed_host_queue_with_echo_endpoint_invalidates_drag() {
+    static MIXED: [(i32, f64); 2] = [(0, 0.10), (63, 0.40)];
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 64);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.40), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        let revision_before_host = plugin.param_revisions[index].load(SeqCst);
+
+        let automation = changes(ID_OSC1_POS, &MIXED);
+        let _ = process_with(&processor, null_mut(), automation.as_ptr(), 64);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_host,
+            "a mixed host queue must invalidate the drag even when its endpoint matches an editor echo"
+        );
+        assert_eq!(plugin.value(index), 0.40);
+        assert_eq!(scalar.change_position(0.55), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        assert_eq!(plugin.value(index), 0.40);
+        drop(scalar);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_prior_gesture_history_does_not_filter_restarted_zero_frame_host_edit() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        for value in [0.40, 0.50, 0.62] {
+            assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+            assert_eq!(scalar.change_position(value), kResultOk);
+            assert_eq!(scalar.commit(), kResultOk);
+        }
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        let revision_before_host = plugin.param_revisions[index].load(SeqCst);
+
+        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.40)]);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_host,
+            "a value echoed only by a prior gesture is authoritative host input in the restarted gesture"
+        );
+        assert_eq!(plugin.value(index), 0.40);
+        assert_eq!(scalar.change_position(0.55), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_prior_gesture_history_does_not_filter_active_multipoint_ramp() {
+    static RAMP: [(i32, f64); 2] = [(0, 0.40), (63, 0.50)];
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 64);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        for value in [0.40, 0.50, 0.62] {
+            assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+            assert_eq!(scalar.change_position(value), kResultOk);
+            assert_eq!(scalar.commit(), kResultOk);
+        }
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        let revision_before_host = plugin.param_revisions[index].load(SeqCst);
+
+        let automation = changes(ID_OSC1_POS, &RAMP);
+        let _ = process_with(&processor, null_mut(), automation.as_ptr(), 64);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_host,
+            "an authoritative multi-point ramp must remain host input even when its values appeared in prior gestures"
+        );
+        assert_eq!(plugin.value(index), 0.50);
+        assert_eq!(scalar.change_position(0.55), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        drop(scalar);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_inactive_prior_echo_value_is_authoritative_host_input() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.40), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(scalar.commit(), kResultOk);
+        let revision_before_host = plugin.param_revisions[index].load(SeqCst);
+
+        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.40)]);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_host,
+            "once the gesture is inactive the same value is ordinary authoritative host automation"
+        );
+        assert_eq!(plugin.value(index), 0.40);
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn scalar_different_host_automation_still_invalidates_cumulative_drag() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
