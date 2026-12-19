@@ -29,6 +29,11 @@ use rizz_vm::forge::{
         OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
         OscillatorScalarTaper, OscillatorSectionView, oscillator_section_required_height,
     },
+    peak::{
+        OutputPeakMeter, PEAK_INDICATOR_COMPACT_WIDTH, PEAK_INDICATOR_MINIMUM_WIDTH,
+        PeakIndicatorStatus,
+        peak_indicator_required_height, peak_indicator_view,
+    },
 };
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -59,6 +64,8 @@ const OSCILLATOR_FOCUS_SURFACE_COUNT: usize = OSCILLATOR_FOCUS_PER_SECTION * 2;
 const OSC_SECTION_SPACING: f32 = 8.;
 const OSC_PAGE_MINIMUM_TWO_COLUMN_WIDTH: f32 =
     OSCILLATOR_SECTION_MINIMUM_WIDTH * 2. + OSC_SECTION_SPACING * 3.;
+pub(crate) const PEAK_RESET_CONTROL: usize = OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT;
+const PEAK_SECTION_SPACING: f32 = 8.;
 const ENV_SECTION_SPACING: f32 = 4.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +73,7 @@ enum EditorPage {
     Play,
     Filters,
     Oscillators,
+    Output,
 }
 
 fn filter_control_index(filter_index: usize, lane: usize) -> usize {
@@ -245,6 +253,10 @@ struct EditorViewState {
     oscillator_selection: usize,
     filter_page_bounds: LogicalRect,
     oscillator_page_bounds: LogicalRect,
+    output_page_bounds: LogicalRect,
+    output_peak_reset_bounds: LogicalRect,
+    output_peak_revision: u64,
+    peak_reset_key_consumed: Option<ConsumedKey>,
     filter_selector_bounds: [LogicalRect; 2],
     oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT],
     oscillator_integer_bounds: [LogicalRect; OSCILLATOR_INTEGER_SURFACE_COUNT],
@@ -278,6 +290,8 @@ struct EditorViewState {
 /// remains Interface-owned.
 pub(crate) struct EditorView {
     scalar: Arc<Mutex<HeadlessScalarAdapter>>,
+    output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
+    output_peak_revision: Arc<AtomicU64>,
     ui_thread: ThreadId,
     state: Mutex<EditorViewState>,
 }
@@ -299,6 +313,9 @@ struct PaintedVisualScene {
     filter_direct_enabled: [bool; 2],
     filter_page_bounds: LogicalRect,
     oscillator_page_bounds: LogicalRect,
+    output_page_bounds: LogicalRect,
+    output_peak_reset_bounds: LogicalRect,
+    output_peak_revision: u64,
     filter_selector_bounds: [LogicalRect; 2],
     oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT],
     oscillator_integer_bounds: [LogicalRect; OSCILLATOR_INTEGER_SURFACE_COUNT],
@@ -372,6 +389,26 @@ fn push_logical_fill_rect(
         y,
         width: EditorView::scale_extent(rect.width, scale),
         height: EditorView::scale_extent(rect.height, scale),
+        color,
+    });
+}
+
+fn push_logical_line(
+    commands: &mut Vec<PaintCommand>,
+    start: LogicalPoint,
+    end: LogicalPoint,
+    width: f32,
+    color: u32,
+    scale: f32,
+) {
+    let (x1, y1) = EditorView::scale_point(start, scale);
+    let (x2, y2) = EditorView::scale_point(end, scale);
+    commands.push(PaintCommand::Line {
+        x1,
+        y1,
+        x2,
+        y2,
+        width: EditorView::scale_extent(width, scale),
         color,
     });
 }
@@ -605,6 +642,46 @@ fn oscillator_sections_geometry(
     }]
 }
 
+fn output_peak_geometry(
+    logical_width: f32,
+    surface_height: f32,
+) -> Option<(LogicalPoint, f32, f32)> {
+    let width = (logical_width - PEAK_SECTION_SPACING * 2.).min(720.);
+    if width < PEAK_INDICATOR_MINIMUM_WIDTH {
+        return None;
+    }
+    let height = peak_indicator_required_height(width < PEAK_INDICATOR_COMPACT_WIDTH);
+    if surface_height < height + PEAK_SECTION_SPACING {
+        return None;
+    }
+    Some((
+        LogicalPoint::new(
+            ((logical_width - width) * 0.5).max(PEAK_SECTION_SPACING),
+            FACTORY_CHROME_HEIGHT + PEAK_SECTION_SPACING * 0.5,
+        ),
+        width,
+        height,
+    ))
+}
+
+fn peak_status_color(status: PeakIndicatorStatus) -> u32 {
+    match status {
+        PeakIndicatorStatus::Unavailable => 0x0072_7f89,
+        PeakIndicatorStatus::WithinFullScale => 0x0075_c7aa,
+        PeakIndicatorStatus::AtFullScale => 0x00d7_a24a,
+        PeakIndicatorStatus::OverFullScale => 0x00e0_6155,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PeakSectionPaintInput {
+    origin: LogicalPoint,
+    width: f32,
+    height: f32,
+    focused: bool,
+    scale: f32,
+}
+
 #[derive(Clone, Copy)]
 struct EnvSectionPaintInput {
     origin: LogicalPoint,
@@ -639,10 +716,23 @@ pub(crate) struct OscillatorTestGeometry {
     pub(crate) selector_centers: Vec<LogicalPoint>,
 }
 
+#[cfg(test)]
+pub(crate) struct OutputPeakTestGeometry {
+    pub(crate) page_button: LogicalPoint,
+    pub(crate) reset_center: LogicalPoint,
+    pub(crate) reset_bounds: LogicalRect,
+}
+
 impl EditorView {
-    pub(crate) fn new(scalar: Arc<Mutex<HeadlessScalarAdapter>>) -> Self {
+    pub(crate) fn new(
+        scalar: Arc<Mutex<HeadlessScalarAdapter>>,
+        output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
+        output_peak_revision: Arc<AtomicU64>,
+    ) -> Self {
         Self {
             scalar,
+            output_peak_meter,
+            output_peak_revision,
             ui_thread: std::thread::current().id(),
             state: Mutex::new(EditorViewState {
                 attached: false,
@@ -676,6 +766,10 @@ impl EditorView {
                 oscillator_selection: 1,
                 filter_page_bounds: LogicalRect::new(0., 0., 0., 0.),
                 oscillator_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                output_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                output_peak_reset_bounds: LogicalRect::new(0., 0., 0., 0.),
+                output_peak_revision: 0,
+                peak_reset_key_consumed: None,
                 filter_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 oscillator_hit_regions: std::array::from_fn(|_| None),
                 oscillator_integer_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
@@ -1116,6 +1210,146 @@ impl EditorView {
             0x00f2_f6f4,
             scale,
         );
+    }
+
+    fn push_peak_indicator_commands(
+        commands: &mut Vec<PaintCommand>,
+        meter: &OutputPeakMeter,
+        input: PeakSectionPaintInput,
+        output_reset_bounds: &mut LogicalRect,
+    ) -> Option<()> {
+        let PeakSectionPaintInput {
+            origin,
+            width,
+            height,
+            focused,
+            scale,
+        } = input;
+        let view = peak_indicator_view(meter, width, height).ok()?;
+        let panel = LogicalRect::new(origin.x, origin.y, width, view.frame.required_height);
+        push_logical_fill_rect(commands, panel, 0x0017_2027, scale);
+        Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+        let title = logical_offset_rect(view.frame.title_bounds, origin);
+        push_left_text(
+            commands,
+            "OUTPUT / MEASURED PEAK",
+            LogicalPoint::new(title.x + 10., title.y + 4.),
+            8.5,
+            0x0089_d7c4,
+            scale,
+        );
+        let status = logical_offset_rect(view.frame.status_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.status_text, status.width - 20., 8.5),
+            LogicalPoint::new(status.x + 10., status.y + 4.),
+            8.5,
+            peak_status_color(view.status),
+            scale,
+        );
+
+        let meter_outer = logical_offset_rect(view.frame.meter_bounds, origin);
+        let meter_rect = LogicalRect::new(
+            meter_outer.x + 10.,
+            meter_outer.y,
+            (meter_outer.width - 20.).max(1.),
+            meter_outer.height,
+        );
+        push_logical_fill_rect(commands, meter_rect, 0x0010_1418, scale);
+        Self::push_rect_outline(commands, meter_rect, 0x0039_434e, scale);
+        let full_x = meter_rect.x + meter_rect.width * view.full_scale_position;
+        push_logical_line(
+            commands,
+            LogicalPoint::new(full_x, meter_rect.y + 2.),
+            LogicalPoint::new(full_x, meter_rect.bottom() - 2.),
+            1.,
+            0x00d7_a24a,
+            scale,
+        );
+        if view.status != PeakIndicatorStatus::Unavailable {
+            let lane_gap = if view.frame.compact { 5. } else { 4. };
+            let lane_height = ((meter_rect.height - lane_gap - 8.) * 0.5).max(3.);
+            let lanes = [
+                (meter_rect.y + 4., view.current_left_position, 0x0089_d7c4),
+                (
+                    meter_rect.y + 4. + lane_height + lane_gap,
+                    view.current_right_position,
+                    0x00b8_88e8,
+                ),
+            ];
+            for (top, position, color) in lanes {
+                let lane = LogicalRect::new(meter_rect.x + 3., top, meter_rect.width - 6., lane_height);
+                push_logical_fill_rect(commands, lane, 0x0020_2931, scale);
+                let fill_width = lane.width * position.clamp(0., 1.);
+                if fill_width > 0. {
+                    push_logical_fill_rect(
+                        commands,
+                        LogicalRect::new(lane.x, lane.y, fill_width, lane.height),
+                        if view.status == PeakIndicatorStatus::OverFullScale {
+                            0x00e0_6155
+                        } else {
+                            color
+                        },
+                        scale,
+                    );
+                }
+            }
+            let held_color = peak_status_color(view.status);
+            for position in [view.held_left_position, view.held_right_position] {
+                let x = meter_rect.x + meter_rect.width * position.clamp(0., 1.);
+                push_logical_line(
+                    commands,
+                    LogicalPoint::new(x, meter_rect.y + 1.),
+                    LogicalPoint::new(x, meter_rect.bottom() - 1.),
+                    1.5,
+                    held_color,
+                    scale,
+                );
+            }
+        }
+
+        let value = logical_offset_rect(view.frame.value_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.value_text, value.width - 12., 8.),
+            LogicalPoint::new(value.x + 6., value.y + 4.),
+            8.,
+            0x00c4_d0d6,
+            scale,
+        );
+        let reset = logical_offset_rect(view.reset.bounds, origin);
+        *output_reset_bounds = reset;
+        push_logical_fill_rect(
+            commands,
+            reset,
+            if view.reset.enabled { 0x0027_313a } else { 0x001b_2229 },
+            scale,
+        );
+        Self::push_rect_outline(
+            commands,
+            reset,
+            if focused {
+                0x00e5_f0ea
+            } else if view.reset.enabled {
+                0x0039_434e
+            } else {
+                0x0028_3037
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            commands,
+            view.reset.label,
+            reset.center(),
+            8.5,
+            if view.reset.enabled {
+                0x00e5_f0ea
+            } else {
+                0x0072_7f89
+            },
+            scale,
+        );
+        Some(())
     }
 
     fn push_env1_section_commands(
@@ -1901,6 +2135,16 @@ impl EditorView {
         } else {
             Vec::new()
         };
+        let output_peak_geometry = if page == EditorPage::Output {
+            output_peak_geometry(logical_width, surface_height)
+        } else {
+            None
+        };
+        // Read the revision before copying the meter. A concurrent update then
+        // leaves the scene intentionally stale and the next timer repaints it;
+        // the opposite order could acknowledge a newer revision with older pixels.
+        let output_peak_revision = self.output_peak_revision.load(SeqCst);
+        let output_peak_meter = *self.output_peak_meter.lock().unwrap();
         let (snapshots, session, structural_sequence, filter_views, oscillator_views) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
@@ -2007,6 +2251,7 @@ impl EditorView {
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut oscillator_selector_bounds =
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut output_peak_reset_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
 
@@ -2055,8 +2300,14 @@ impl EditorView {
             );
         }
         let browser_button_bounds = LogicalRect::new((logical_width - 78.).max(8.), 4., 70., 22.);
+        let output_page_bounds = LogicalRect::new(
+            (browser_button_bounds.x - 68.).max(8.),
+            4.,
+            60.,
+            22.,
+        );
         let filter_page_bounds = LogicalRect::new(
-            (browser_button_bounds.x - 76.).max(8.),
+            (output_page_bounds.x - 76.).max(8.),
             4.,
             68.,
             22.,
@@ -2119,6 +2370,34 @@ impl EditorView {
             &mut commands,
             "Osc",
             oscillator_page_bounds.center(),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+        push_logical_fill_rect(
+            &mut commands,
+            output_page_bounds,
+            if page == EditorPage::Output {
+                0x0027_4a42
+            } else {
+                0x0027_313a
+            },
+            scale,
+        );
+        Self::push_rect_outline(
+            &mut commands,
+            output_page_bounds,
+            if page == EditorPage::Output {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            &mut commands,
+            "Output",
+            output_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
             scale,
@@ -2384,7 +2663,7 @@ impl EditorView {
                     &mut filter_selector_bounds,
                 );
             }
-        } else {
+        } else if page == EditorPage::Oscillators {
             let show_selector = oscillator_views.len() == 1;
             for (geometry, view) in &oscillator_views {
                 let _ = Self::push_oscillator_section_commands(
@@ -2406,6 +2685,21 @@ impl EditorView {
                     &mut oscillator_selector_bounds,
                 );
             }
+        } else if page == EditorPage::Output
+            && let Some((origin, peak_width, peak_height)) = output_peak_geometry
+        {
+            let _ = Self::push_peak_indicator_commands(
+                &mut commands,
+                &output_peak_meter,
+                PeakSectionPaintInput {
+                    origin,
+                    width: peak_width,
+                    height: peak_height,
+                    focused: focused && focused_control == PEAK_RESET_CONTROL,
+                    scale,
+                },
+                &mut output_peak_reset_bounds,
+            );
         }
         commands.extend(browser_commands);
         Some(PaintedVisualScene {
@@ -2419,6 +2713,9 @@ impl EditorView {
             filter_direct_enabled,
             filter_page_bounds,
             oscillator_page_bounds,
+            output_page_bounds,
+            output_peak_reset_bounds,
+            output_peak_revision,
             filter_selector_bounds,
             oscillator_hit_regions,
             oscillator_integer_bounds,
@@ -2487,6 +2784,9 @@ impl EditorView {
         state.filter_direct_enabled = scene.filter_direct_enabled;
         state.filter_page_bounds = scene.filter_page_bounds;
         state.oscillator_page_bounds = scene.oscillator_page_bounds;
+        state.output_page_bounds = scene.output_page_bounds;
+        state.output_peak_reset_bounds = scene.output_peak_reset_bounds;
+        state.output_peak_revision = scene.output_peak_revision;
         state.filter_selector_bounds = scene.filter_selector_bounds;
         state.oscillator_hit_regions = scene.oscillator_hit_regions;
         state.oscillator_integer_bounds = scene.oscillator_integer_bounds;
@@ -2625,9 +2925,11 @@ impl EditorView {
             }
             scalar.structural_sequence()
         };
+        let output_peak_revision = self.output_peak_revision.load(SeqCst);
         let refresh = {
             let state = self.state.lock().unwrap();
-            state.last_visual_structural_sequence != structural_sequence
+            state.output_peak_revision != output_peak_revision
+                || state.last_visual_structural_sequence != structural_sequence
                 || visual_states
                     .iter()
                     .enumerate()
@@ -2876,6 +3178,25 @@ impl EditorView {
         changed
     }
 
+    fn reset_output_peak(&self) -> bool {
+        let mut meter = self.output_peak_meter.lock().unwrap();
+        if !meter.available() {
+            return false;
+        }
+        meter.reset_held();
+        self.output_peak_revision.fetch_add(1, SeqCst);
+        true
+    }
+
+    fn step_output_peak_focus(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Output {
+            return false;
+        }
+        state.focused_control = PEAK_RESET_CONTROL;
+        true
+    }
+
     fn page_pointer_press(&self, point: LogicalPoint) -> bool {
         enum PagePress {
             None,
@@ -2883,7 +3204,16 @@ impl EditorView {
         }
         let action = {
             let mut state = self.state.lock().unwrap();
-            if state.filter_page_bounds.contains(point) {
+            if state.output_page_bounds.contains(point) {
+                state.page = if state.page == EditorPage::Output {
+                    state.focused_control = Self::osc1_index();
+                    EditorPage::Play
+                } else {
+                    state.focused_control = PEAK_RESET_CONTROL;
+                    EditorPage::Output
+                };
+                PagePress::Change
+            } else if state.filter_page_bounds.contains(point) {
                 state.page = if state.page == EditorPage::Filters {
                     state.focused_control = Self::osc1_index();
                     EditorPage::Play
@@ -3039,6 +3369,23 @@ impl EditorView {
                     return;
                 }
                 if self.browser_pointer_press(point) {
+                    return;
+                }
+                let output_reset_press = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.page == EditorPage::Output
+                        && state.output_peak_reset_bounds.width > 0.
+                        && state.output_peak_reset_bounds.contains(point)
+                    {
+                        state.focused_control = PEAK_RESET_CONTROL;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if output_reset_press {
+                    let _ = self.reset_output_peak();
+                    self.refresh_visual();
                     return;
                 }
                 let retrigger_press = {
@@ -3573,6 +3920,21 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_output_peak_geometry(&self) -> OutputPeakTestGeometry {
+        let state = self.state.lock().unwrap();
+        OutputPeakTestGeometry {
+            page_button: state.output_page_bounds.center(),
+            reset_center: state.output_peak_reset_bounds.center(),
+            reset_bounds: state.output_peak_reset_bounds,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_process_visual_timer(&self) {
+        self.process_visual_timer();
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_focused_control(&self) -> usize {
         self.state.lock().unwrap().focused_control
     }
@@ -3832,7 +4194,9 @@ impl IPlugViewTrait for EditorView {
                 | KeyModifier_::kCommandKey as int16
                 | KeyModifier_::kAlternateKey as int16;
             if modifiers & host_reserved == 0
-                && self.step_oscillator_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                && (self.step_oscillator_focus(
+                    modifiers & KeyModifier_::kShiftKey as int16 != 0,
+                ) || self.step_output_peak_focus())
             {
                 self.refresh_visual();
                 return kResultOk;
@@ -3845,6 +4209,25 @@ impl IPlugViewTrait for EditorView {
                 modifiers,
             });
             return kResultOk;
+        }
+        if (key_code == VirtualKeyCodes_::KEY_ENTER as int16
+            || key_code == VirtualKeyCodes_::KEY_RETURN as int16)
+            && modifiers == 0
+        {
+            let output_reset = {
+                let state = self.state.lock().unwrap();
+                state.page == EditorPage::Output && state.focused_control == PEAK_RESET_CONTROL
+            };
+            if output_reset {
+                if self.reset_output_peak() {
+                    self.refresh_visual();
+                }
+                self.state.lock().unwrap().peak_reset_key_consumed = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+                return kResultOk;
+            }
         }
         if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
             if modifiers != 0 {
@@ -3882,6 +4265,13 @@ impl IPlugViewTrait for EditorView {
     unsafe fn onKeyUp(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
         if !self.on_ui_thread() {
             return kResultFalse;
+        }
+        let peak_reset_consumed = {
+            let mut state = self.state.lock().unwrap();
+            take_consumed_key(&mut state.peak_reset_key_consumed, key_code, modifiers)
+        };
+        if peak_reset_consumed {
+            return kResultOk;
         }
         let browser_consumed = {
             let mut state = self.state.lock().unwrap();

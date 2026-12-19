@@ -333,6 +333,7 @@ impl IAudioProcessorTrait for Plugin {
         if !runnable {
             left.fill(0.);
             right.fill(0.);
+            self.output_peak_feed.publish_output_block(left, right);
             unsafe { (*data.outputs).silenceFlags = 3 };
             return kResultOk;
         }
@@ -371,9 +372,11 @@ impl IAudioProcessorTrait for Plugin {
         if !render.render_live_block(base, left, right) {
             left.fill(0.);
             right.fill(0.);
+            self.output_peak_feed.publish_output_block(left, right);
             return kResultFalse;
         }
         render.finish_control_levels(frames);
+        self.output_peak_feed.publish_output_block(left, right);
         unsafe { (*data.outputs).silenceFlags = 0 };
         kResultOk
     }

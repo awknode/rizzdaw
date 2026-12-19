@@ -1,10 +1,11 @@
 # Forge editor adapter contract
 
 Status: active plugin-owned headless adapter contract. The plugin consumes
-Interface commit `474018187663424eb604de9fc51c1ea4665d2705` through the exact
-`crates/rizz-vm` tree `4140b3c235f86d48cd6cdccb4d8b6240d2218bc3`. This
-document defines the plugin-owned boundary only; it does not assign the shared
-visual implementation to the plugin agent.
+Interface commit `0dfbaf60b4ee2bfb25d86927049324cecbc7cbc4` through the exact
+`crates/rizz-vm` tree `29e30a3be40c8b895d58aade65b564c0d9e8be4d`. That tree is
+additive over the IF-OSC tree and includes the corrected measured-output peak
+semantics. This document defines the plugin-owned boundary only; it does not
+assign the shared visual implementation to the plugin agent.
 
 ## Ownership boundary
 
@@ -161,6 +162,27 @@ descriptors and the current host-parameter overlay. Interface owns the visual
 rendering. Neither side may copy DSP, generate a parallel wavetable renderer or
 read audio-thread mutable state directly.
 
+## Measured output peak indicator
+
+The measured-output peak surface is read-only instrument feedback, not a patch
+control. The VST3 audio callback scans the actual stereo output buffers after
+rendering and publishes bounded per-block absolute peak magnitudes through
+atomic max accumulators. It performs no allocation, lock, I/O, patch write or
+gain correction. A control-side service consumes those accumulators at its
+existing polling cadence and owns exactly one `OutputPeakMeter` per plugin
+instance; editor views only read that meter. If the host stops supplying
+process callbacks, the service marks the meter unavailable after a bounded
+stale cadence rather than presenting stale measurements as current evidence.
+
+The indicator uses `peak_indicator_view` logical y-down geometry. Over-range
+is strictly a measured magnitude greater than `1.0`; resonance, cascade,
+gain or other patch state are never inferred. `Reset held peak` calls only
+`OutputPeakMeter::reset_held`, so it clears indicator history/latch according
+to the shared semantics and must never write patch/document state or emit host
+automation gestures. In particular, reset during an over-range measurement
+keeps that measured value as truthful post-reset held evidence; reset after
+the measurement has fallen clears the older overload normally.
+
 ## Framework-free interaction model
 
 The reusable control should depend only on a small host-provided binding surface:
@@ -285,7 +307,8 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
 Current plugin harness status: production `createView` returns a native
 editor shell for `ViewType::kEditor`. On Windows it creates a child `HWND`
 and rasterizes the shared seven-control rotary, ENV1 ADSR, cohesive
-filter-response sections and factory-browser surface through GDI; text commands
+filter-response sections, cohesive oscillator-source sections, measured-output
+peak page and factory-browser surface through GDI; text commands
 are baseline-aligned to match the logical Interface text contract. On Linux it
 creates a mapped X11 child window carrying
 `_XEMBED_INFO` version/flags `(0, 1)` after mapping, dynamically loading
@@ -305,7 +328,9 @@ filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
 input, off-mode direct-manipulation rejection, exact direct-drag cancellation,
 atomic mixed-lane publication, canonical oscillator active-frame previews,
 host-backed oscillator position/level input, structural warp/unison/tuning
-input and oscillator focus-order traversal. At sizes that can fit the section, the
+input and oscillator focus-order traversal. The adapter-owned Output page paints
+the canonical measured stereo lanes, held-peak markers, full-scale reference,
+explicit unavailable state and indicator-only reset button. At sizes that can fit the section, the
 seven host-backed rotaries move to the top row and the canonical ENV1 ADSR
 section is placed beneath them; smaller sizes retain the prior centered rotary
 layout without clipping a partial envelope section. The adapter-owned Filters
@@ -313,9 +338,10 @@ page places the two cohesive response sections side by side when their minimum
 logical width fits and uses an F1/F2 selector in narrower single-column
 geometry. Oscillator sections use the same adapter-owned page model, with an
 O1/O2 selector in narrow single-column geometry and compact minimum-height
-geometry that uses only unused factory-strip padding. This is not yet the
-complete professional Forge editor, remaining deep sections, complete global
-focus traversal or accessibility surface.
+geometry that uses only unused factory-strip padding. The Output page keeps the
+peak indicator independently reachable instead of squeezing it into the already
+dense playable surface. This is not yet the complete professional Forge editor,
+remaining deep sections, complete global focus traversal or accessibility surface.
 
 ## Threading and real-time rules
 
@@ -329,6 +355,9 @@ focus traversal or accessibility surface.
   shared parameter-bank allocation.
 - Telemetry for visual modulation feedback must be bounded, revisioned and
   snapshot-based; no shared mutable audio object is read by the UI.
+- Output peak measurement is the inverse direction: audio publishes only
+  bounded atomic per-block maxima; control/UI threads own meter state, locks,
+  reset input and painting.
 - `Draft::modulation_travel` is the shared static travel-bound query for one
   continuous scalar destination. Its low/base/high values are conservative
   normalized positions inferred from current route source ranges before the
@@ -375,6 +404,7 @@ gesture without cancellation writeback before dropping the component handler.
 plugin harness validates the pinned eighteen scalar, nine direct and six
 structural/topology interaction vectors, the factory-browser vectors, the
 factory session workflow, the stale-Apply fixture, the ENV1 ADSR vector report
+the oscillator-section vector report, the measured-output peak vector report
 and the canonical accessibility-vector report including five editable-value
 vectors against a plugin conformance target.
 Production behavior still uses the underlying
@@ -493,7 +523,12 @@ Required cases:
 22. filter-response sections bind paired cutoff/resonance lanes and structural
     choices, reject direct manipulation while off, cancel exactly, publish a
     changed `FilterDrag` as one local structural edit without cutoff automation,
-    and keep independent cutoff rotary input host-backed.
+    and keep independent cutoff rotary input host-backed;
+23. measured output peaks come from actual stereo output blocks, remain
+    per-instance, accumulate across fast offline blocks until the control-side
+    cadence consumes them, expose the explicit unavailable state when process
+    input stops, and route reset only to indicator state with no patch or host
+    automation write.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
@@ -503,7 +538,8 @@ named host on each supported OS.
 
 - Production `IPlugView` exposure now provides the native shell, seven
   host-backed rotary controls, the canonical ENV1 ADSR section, cohesive
-  filter-response sections and the factory browser described above,
+  filter-response sections, cohesive oscillator sections, measured-output peak
+  page and the factory browser described above,
   including VST3 content-scale negotiation against the shared logical
   embedding contract. REAPER Linux scripted XTEST pointer input, host-value
   visual invalidation, playback editor reopen and save/reopen render evidence
@@ -520,8 +556,9 @@ named host on each supported OS.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness. The
   seven-control playable surface is wired through it; ENV1 ADSR, filter
-  response and oscillator-source sections are wired through the same binding.
-  Deeper shared visual sections beyond those lane sets are not.
+  response and oscillator-source sections are wired through the same binding;
+  measured output uses the shared read-only peak contract rather than scalar
+  transactions. Deeper shared visual sections beyond those lane sets are not.
 - Structural patch editing UX beyond the ENV1/filter/oscillator lane sets,
   visual modulation telemetry, accessibility and DPI-aware visual
   content belong to the shared editor milestone. ENV1 direct graph-handle

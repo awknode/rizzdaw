@@ -277,7 +277,11 @@ fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
 }
 
 fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorView> {
-    let view = ComWrapper::new(editor::EditorView::new(plugin.editor_scalar_adapter()));
+    let view = ComWrapper::new(editor::EditorView::new(
+        plugin.editor_scalar_adapter(),
+        plugin.output_peak_meter.clone(),
+        plugin.output_peak_revision.clone(),
+    ));
     if let Some(ptr) = view.to_com_ptr::<IPlugView>() {
         view.set_view_ptr(ptr.as_ptr());
     }
@@ -2445,6 +2449,27 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(envelope.sustain_cancel_restored_opening_patch);
     assert_eq!(envelope.preview_sample_count, 192);
     assert_eq!(envelope.retrigger_mode, "legato");
+    let filter = rizz_vm::forge::vectors::validate_filter_response_vectors(target)
+        .unwrap_or_else(|error| panic!("filter response vectors: {error}"));
+    assert_eq!(filter.focus_order, [1, 2, 3, 4, 5]);
+    assert!(filter.off_preview_flat);
+    assert!(!filter.off_direct_manipulation_enabled);
+    assert!(filter.resonance_cancel_restored_opening_patch);
+    let oscillator = rizz_vm::forge::vectors::validate_oscillator_section_vectors(target)
+        .unwrap_or_else(|error| panic!("oscillator section vectors: {error}"));
+    assert_eq!(oscillator.focus_order, (1..=11).collect::<Vec<_>>());
+    assert!(oscillator.preview_matches_canonical_analysis);
+    assert!(oscillator.active_frames_follow_independent_positions);
+    assert!(oscillator.position_cancel_restored_opening_patch);
+    assert!(oscillator.stale_frame_bank_rejected);
+    let peak = rizz_vm::forge::vectors::validate_peak_indicator_vectors()
+        .unwrap_or_else(|error| panic!("peak indicator vectors: {error}"));
+    assert!(peak.over_latch_survives_lower_current);
+    assert!(peak.reset_cleared_over_latch);
+    assert!(peak.reset_over_baseline_survives_quieter_input);
+    assert!(peak.invalid_input_preserved_state);
+    assert!(peak.unavailable_after_mark);
+    assert_eq!(peak.reset_focus_order, 1);
     let accessibility = rizz_vm::forge::vectors::validate_accessibility_vectors(target)
         .unwrap_or_else(|error| panic!("accessibility vectors: {error}"));
     assert!(!accessibility.sections.is_empty());
@@ -3521,6 +3546,243 @@ fn oscillator_local_edits_restore_per_instance_without_host_ids_and_alter_pcm() 
         terminate_instance(&restored_a);
         terminate_instance(&restored_b);
     }
+}
+
+fn wait_for_peak_meter(
+    plugin: &ComWrapper<Plugin>,
+    label: &str,
+    predicate: impl Fn(OutputPeakMeter) -> bool,
+) -> OutputPeakMeter {
+    for _ in 0..160 {
+        let meter = *plugin.output_peak_meter.lock().unwrap();
+        if predicate(meter) {
+            return meter;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("timed out waiting for output peak meter condition: {label}");
+}
+
+#[test]
+fn output_peak_feed_accumulates_blocks_and_rejects_nonfinite_input() {
+    let feed = OutputPeakFeed::new();
+    feed.publish_output_block(&[0.2, -0.4], &[0.1, 0.3]);
+    feed.publish_output_block(&[0.25, -0.1], &[-0.5, 0.2]);
+    let first = feed.take_measurement().unwrap();
+    let measurement = first.measurement.unwrap();
+    assert_eq!(measurement.left_peak, 0.4);
+    assert_eq!(measurement.right_peak, 0.5);
+    assert_ne!(first.sequence, 0);
+
+    feed.publish_output_block(&[0.05], &[0.075]);
+    let quieter = feed.take_measurement().unwrap();
+    let measurement = quieter.measurement.unwrap();
+    assert_eq!(measurement.left_peak, 0.05);
+    assert_eq!(measurement.right_peak, 0.075);
+
+    let before = quieter.sequence;
+    feed.publish_output_block(&[f32::NAN], &[0.25]);
+    let unchanged = feed.take_measurement().unwrap();
+    assert_eq!(unchanged.sequence, before);
+    let measurement = unchanged.measurement.unwrap();
+    assert_eq!(measurement.left_peak, 0.);
+    assert_eq!(measurement.right_peak, 0.);
+}
+
+#[test]
+fn output_peak_service_marks_absent_host_measurement_unavailable() {
+    let feed = OutputPeakFeed::new();
+    let meter = Arc::new(Mutex::new(OutputPeakMeter::default()));
+    let revision = Arc::new(AtomicU64::new(0));
+    let mut last_sequence = 0;
+    let mut stale_polls = 0;
+
+    feed.publish_output_block(&[0.25, -0.5], &[0.125]);
+    service_output_peak_meter(
+        &feed,
+        &meter,
+        &revision,
+        &mut last_sequence,
+        &mut stale_polls,
+    );
+    assert!(meter.lock().unwrap().available());
+    let available_revision = revision.load(SeqCst);
+
+    for _ in 0..50 {
+        service_output_peak_meter(
+            &feed,
+            &meter,
+            &revision,
+            &mut last_sequence,
+            &mut stale_polls,
+        );
+    }
+    assert!(!meter.lock().unwrap().available());
+    assert!(revision.load(SeqCst) > available_revision);
+}
+
+#[test]
+fn measured_plugin_output_reaches_one_per_instance_peak_meter() {
+    let rig = plugin_rig(64);
+    let silent = plugin_rig(64);
+    let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let (left, right) = process(&rig.processor, events.as_ptr(), 64);
+    let expected_left = left.iter().copied().map(f32::abs).fold(0f32, f32::max);
+    let expected_right = right.iter().copied().map(f32::abs).fold(0f32, f32::max);
+    assert!(expected_left > 0. || expected_right > 0.);
+
+    let meter = wait_for_peak_meter(&rig.plugin, "measured process output", |meter| {
+        meter.current().is_some_and(|current| {
+            (current.left_peak - expected_left).abs() < 1e-7
+                && (current.right_peak - expected_right).abs() < 1e-7
+        })
+    });
+    let current = meter.current().unwrap();
+    assert!(meter.held().unwrap().left_peak >= current.left_peak);
+    assert!(meter.held().unwrap().right_peak >= current.right_peak);
+    assert!(
+        silent.plugin.output_peak_meter.lock().unwrap().current().is_none(),
+        "an unprocessed independent instance must remain explicitly unavailable"
+    );
+    rig.shutdown();
+    silent.shutdown();
+}
+
+#[test]
+fn editor_output_peak_page_paints_measurements_and_reset_is_indicator_only() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(64);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let geometry = view.test_output_peak_geometry();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: geometry.page_button.x.round() as i32,
+            y: geometry.page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("OUTPUT / MEASURED PEAK"));
+        assert!(view.test_paint_has_text("measurement unavailable"));
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+
+        rig.plugin
+            .output_peak_feed
+            .publish_output_block(&[0.3, -0.2], &[1.2, 0.1]);
+        wait_for_peak_meter(&rig.plugin, "over-range measurement", |meter| {
+            meter.current().is_some_and(|current| current.maximum() == 1.2)
+                && meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale
+        });
+        view.test_process_visual_timer();
+        assert!(view.test_paint_has_text("over full scale"));
+        assert!(view.test_paint_has_text("+1.6 dBFS"));
+
+        rig.plugin
+            .output_peak_feed
+            .publish_output_block(&[0.2], &[0.1]);
+        wait_for_peak_meter(&rig.plugin, "quieter current measurement", |meter| {
+            meter.current().is_some_and(|current| {
+                (current.left_peak - 0.2).abs() < 1e-7
+                    && (current.right_peak - 0.1).abs() < 1e-7
+            })
+        });
+        let geometry = view.test_output_peak_geometry();
+        assert!(geometry.reset_bounds.width > 0.);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: geometry.reset_center.x.round() as i32,
+            y: geometry.reset_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let meter = *rig.plugin.output_peak_meter.lock().unwrap();
+        assert_eq!(
+            meter.status(),
+            rizz_vm::forge::peak::PeakIndicatorStatus::WithinFullScale
+        );
+        assert!((meter.held().unwrap().maximum() - 0.2).abs() < 1e-7);
+        assert!(view.test_paint_has_text("within full scale"));
+        assert_eq!(
+            rig.plugin.control.lock().unwrap().patch_json,
+            patch_before,
+            "peak reset must never write patch or document state"
+        );
+        assert!(
+            rig.recorder.0.borrow().is_empty(),
+            "peak display/reset must never write host automation or restart patch state: {:?}",
+            rig.recorder.0.borrow()
+        );
+
+        rig.plugin
+            .output_peak_feed
+            .publish_output_block(&[1.1], &[0.2]);
+        wait_for_peak_meter(&rig.plugin, "second over-range measurement", |meter| {
+            meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale
+        });
+        rig.plugin
+            .output_peak_feed
+            .publish_output_block(&[1.05], &[0.2]);
+        wait_for_peak_meter(&rig.plugin, "lower over-range current", |meter| {
+            meter.current().is_some_and(|current| current.left_peak == 1.05)
+                && meter.held().is_some_and(|held| held.left_peak == 1.1)
+        });
+        view.test_process_visual_timer();
+        assert_eq!(view.test_focused_control(), editor::PEAK_RESET_CONTROL);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let meter = *rig.plugin.output_peak_meter.lock().unwrap();
+        assert_eq!(
+            meter.status(),
+            rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale,
+            "reset during an over-range current measurement keeps the corrected truthful baseline"
+        );
+        assert!(
+            meter.held().is_some_and(|held| held.left_peak == 1.05),
+            "the keyboard reset must replace the older 1.1 held peak with the measured 1.05 baseline: {:?}",
+            meter.held()
+        );
+        assert!(rig.recorder.0.borrow().is_empty());
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(rig.plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn output_peak_meters_are_independent_per_plugin_instance() {
+    let first = plugin_rig(64);
+    let second = plugin_rig(64);
+    first
+        .plugin
+        .output_peak_feed
+        .publish_output_block(&[0.75], &[0.5]);
+    wait_for_peak_meter(&first.plugin, "first instance measurement", |meter| {
+        meter.current().is_some_and(|current| current.left_peak == 0.75)
+    });
+    assert!(
+        second.plugin.output_peak_meter.lock().unwrap().current().is_none(),
+        "the second instance must not observe the first instance's measured output"
+    );
+    first.shutdown();
+    second.shutdown();
 }
 
 #[test]

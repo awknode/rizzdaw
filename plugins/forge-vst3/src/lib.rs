@@ -25,6 +25,7 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+use rizz_vm::forge::peak::{OutputLevelMeasurement, OutputPeakMeter};
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
 mod controller;
@@ -158,6 +159,11 @@ struct Plugin {
     // view. These adapters are control/UI-thread only and are closed during
     // teardown before the component handler drops.
     scalar_adapters: Mutex<Vec<Weak<Mutex<scalar::HeadlessScalarAdapter>>>>,
+    // Lock-free measured-output channel. Audio publishes block peaks only;
+    // the control-side program worker owns the single per-instance meter.
+    output_peak_feed: OutputPeakFeed,
+    output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
+    output_peak_revision: Arc<AtomicU64>,
     // Host-neutral audio-owned generation exchange. VST3 host process calls
     // are serialized; control hands off fully prepared replacements only.
     exchange: Arc<GenerationExchange>,
@@ -602,6 +608,123 @@ impl StructuralContext {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct OutputPeakFeed {
+    left_peak_bits: Arc<AtomicU32>,
+    right_peak_bits: Arc<AtomicU32>,
+    sequence: Arc<AtomicU64>,
+}
+
+pub(crate) struct OutputPeakSample {
+    pub(crate) sequence: u64,
+    pub(crate) measurement: Option<OutputLevelMeasurement>,
+}
+
+impl OutputPeakFeed {
+    fn new() -> Self {
+        Self {
+            left_peak_bits: Arc::new(AtomicU32::new(0)),
+            right_peak_bits: Arc::new(AtomicU32::new(0)),
+            sequence: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// Publish measured peak magnitudes for one valid stereo output block.
+    /// This is audio-thread safe: it performs bounded arithmetic and atomic
+    /// operations only. Peaks accumulate until the control-side meter service
+    /// consumes them, so fast offline blocks cannot overwrite earlier peaks.
+    fn publish_output_block(&self, left: &[f32], right: &[f32]) {
+        let mut left_peak = 0f32;
+        let mut right_peak = 0f32;
+        for sample in left {
+            if !sample.is_finite() {
+                return;
+            }
+            left_peak = left_peak.max(sample.abs());
+        }
+        for sample in right {
+            if !sample.is_finite() {
+                return;
+            }
+            right_peak = right_peak.max(sample.abs());
+        }
+        let start = self.sequence.load(Relaxed);
+        self.sequence.store(start.wrapping_add(1), Relaxed);
+        self.left_peak_bits.fetch_max(left_peak.to_bits(), Relaxed);
+        self.right_peak_bits.fetch_max(right_peak.to_bits(), Relaxed);
+        self.sequence.store(start.wrapping_add(2), Release);
+    }
+
+    /// Consume accumulated peaks on a control/UI thread. A torn concurrent
+    /// publication is folded back into the accumulators and retried briefly;
+    /// no measurement is fabricated when a consistent sample is unavailable.
+    fn take_measurement(&self) -> Option<OutputPeakSample> {
+        for _ in 0..8 {
+            let before = self.sequence.load(Acquire);
+            if before & 1 != 0 {
+                continue;
+            }
+            let left_bits = self.left_peak_bits.swap(0, Acquire);
+            let right_bits = self.right_peak_bits.swap(0, Acquire);
+            let after = self.sequence.load(Acquire);
+            if before == after {
+                let measurement = OutputLevelMeasurement::new(
+                    f32::from_bits(left_bits),
+                    f32::from_bits(right_bits),
+                )
+                .ok();
+                return Some(OutputPeakSample {
+                    sequence: before,
+                    measurement,
+                });
+            }
+            if left_bits != 0 {
+                self.left_peak_bits.fetch_max(left_bits, Relaxed);
+            }
+            if right_bits != 0 {
+                self.right_peak_bits.fetch_max(right_bits, Relaxed);
+            }
+        }
+        None
+    }
+}
+
+fn service_output_peak_meter(
+    feed: &OutputPeakFeed,
+    meter: &Arc<Mutex<OutputPeakMeter>>,
+    revision: &Arc<AtomicU64>,
+    last_sequence: &mut u64,
+    stale_polls: &mut u32,
+) {
+    let Some(sample) = feed.take_measurement() else {
+        return;
+    };
+    if sample.sequence != *last_sequence {
+        *last_sequence = sample.sequence;
+        *stale_polls = 0;
+        if let Some(measurement) = sample.measurement {
+            let mut guard = meter.lock().unwrap();
+            let before = *guard;
+            if guard.observe(measurement).is_ok() && *guard != before {
+                revision.fetch_add(1, SeqCst);
+            }
+        }
+        return;
+    }
+    *stale_polls = stale_polls.saturating_add(1);
+    // At the two-millisecond service cadence, fifty unchanged process
+    // sequences mean roughly one hundred milliseconds without host output
+    // measurement. Silence inside live processing still advances the sequence;
+    // only a genuinely absent process stream becomes unavailable.
+    if *stale_polls >= 50 {
+        let mut guard = meter.lock().unwrap();
+        if guard.available() {
+            guard.mark_unavailable();
+            revision.fetch_add(1, SeqCst);
+        }
+    }
+}
+
 const PROGRAM_REQUEST_INDEX_BITS: u64 = 16;
 const PROGRAM_WORKER_POLL: Duration = Duration::from_millis(2);
 
@@ -622,12 +745,17 @@ fn spawn_program_worker(
     structural: StructuralContext,
     request: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
+    output_peak_feed: OutputPeakFeed,
+    output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
+    output_peak_revision: Arc<AtomicU64>,
     #[cfg(test)] gate: Arc<AtomicBool>,
 ) -> Option<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("forge-program-worker".into())
         .spawn(move || {
             let mut seen = 0;
+            let mut peak_sequence = 0;
+            let mut peak_stale_polls = 0;
             while !shutdown.load(SeqCst) {
                 #[cfg(test)]
                 if !gate.load(SeqCst) {
@@ -641,6 +769,13 @@ fn spawn_program_worker(
                         structural.select_factory_program(program, Some(sequence));
                     }
                 }
+                service_output_peak_meter(
+                    &output_peak_feed,
+                    &output_peak_meter,
+                    &output_peak_revision,
+                    &mut peak_sequence,
+                    &mut peak_stale_polls,
+                );
                 std::thread::sleep(PROGRAM_WORKER_POLL);
             }
         })
@@ -707,6 +842,9 @@ impl Plugin {
             structural_published,
             local_edit_published: Arc::new(AtomicU64::new(u64::MAX)),
         };
+        let output_peak_feed = OutputPeakFeed::new();
+        let output_peak_meter = Arc::new(Mutex::new(OutputPeakMeter::default()));
+        let output_peak_revision = Arc::new(AtomicU64::new(0));
         let program_request = Arc::new(AtomicU64::new(0));
         let program_shutdown = Arc::new(AtomicBool::new(false));
         #[cfg(test)]
@@ -716,6 +854,9 @@ impl Plugin {
             structural.clone(),
             program_request.clone(),
             program_shutdown.clone(),
+            output_peak_feed.clone(),
+            output_peak_meter.clone(),
+            output_peak_revision.clone(),
             program_worker_gate.clone(),
         );
         #[cfg(not(test))]
@@ -723,6 +864,9 @@ impl Plugin {
             structural.clone(),
             program_request.clone(),
             program_shutdown.clone(),
+            output_peak_feed.clone(),
+            output_peak_meter.clone(),
+            output_peak_revision.clone(),
         );
         let process_block_counter = Arc::new(AtomicU64::new(0));
         let processing_epoch = Arc::new(AtomicU64::new(0));
@@ -748,6 +892,9 @@ impl Plugin {
             process_block_counter,
             automation_revision_mask: AtomicU32::new(0),
             scalar_adapters: Mutex::new(Vec::new()),
+            output_peak_feed,
+            output_peak_meter,
+            output_peak_revision,
             exchange,
             structural,
             program_request,
