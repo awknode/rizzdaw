@@ -1,5 +1,5 @@
 use super::*;
-use crate::vm::forge::{Preset, Target};
+use crate::vm::forge::{Preset, Target, peak::OutputLevelMeasurement};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
@@ -37,7 +37,7 @@ fn forge_editor_pages_1280x720() {
         .renderer(renderer)
         .build_ui_state(
             move |ui, (editor, draft): &mut (Editor, Draft)| {
-                editor.show(
+                editor.show_with_output_levels(
                     ui,
                     draft,
                     Inputs {
@@ -45,6 +45,7 @@ fn forge_editor_pages_1280x720() {
                         waveform: &waveform,
                         mappings: &maps,
                     },
+                    OutputLevelMeasurement::new(0.5, 0.25).ok(),
                 );
             },
             (editor, draft),
@@ -135,6 +136,83 @@ fn mappings() -> Vec<Mapping> {
         key: key.into(),
     })
     .collect()
+}
+
+fn peak_harness(width: f32) -> Harness<'static, (Editor, Draft, Option<OutputLevelMeasurement>)> {
+    Harness::builder()
+        .with_size(vec2(width, 1400.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (editor, draft, measurement): &mut (Editor, Draft, Option<OutputLevelMeasurement>)| {
+                let maps = mappings();
+                editor.show_with_output_levels(
+                    ui,
+                    draft,
+                    Inputs {
+                        mappings: &maps,
+                        ..Inputs::default()
+                    },
+                    *measurement,
+                );
+            },
+            (Editor::default(), fixture(), None),
+        )
+}
+
+#[test]
+fn peak_indicator_unavailable_state_is_accessible_and_reset_disabled() {
+    let mut h = peak_harness(1280.);
+    h.run_steps(3);
+    let indicator = h.get_by_label("Measured output peak indicator, measurement unavailable");
+    let help = indicator.accesskit_node().description().unwrap();
+    assert!(help.contains("host is not supplying output levels"));
+    assert!(help.contains("No patch inference is substituted"));
+    let reset = h.get_by_label("Reset held measured output peak");
+    assert!(reset.accesskit_node().is_disabled());
+}
+
+#[test]
+fn peak_indicator_measured_hold_over_reset_and_full_scale_are_read_only() {
+    let mut h = peak_harness(1280.);
+    h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();
+    h.run_steps(3);
+    let indicator = h.get_by_label("Measured output peak indicator, within full scale");
+    assert!(
+        indicator
+            .accesskit_node()
+            .description()
+            .unwrap()
+            .contains("held peak -6.0 dBFS")
+    );
+
+    h.state_mut().2 = OutputLevelMeasurement::new(1.412_537_5, 0.25).ok();
+    h.run_steps(2);
+    h.state_mut().2 = OutputLevelMeasurement::new(0.25, 0.2).ok();
+    h.run_steps(3);
+    let indicator = h.get_by_label("Measured output peak indicator, over full scale");
+    let help = indicator.accesskit_node().description().unwrap();
+    assert!(help.contains("Current left -12.0 dBFS"));
+    assert!(help.contains("held peak +3.0 dBFS"));
+    assert!(help.contains("does not alter audio"));
+
+    h.get_by_label("Reset held measured output peak").click();
+    h.run_steps(3);
+    h.get_by_label("Measured output peak indicator, within full scale");
+
+    h.state_mut().2 = OutputLevelMeasurement::new(1., 1.).ok();
+    h.run_steps(3);
+    h.get_by_label("Measured output peak indicator, at full scale");
+    assert!(h.state().1.patch()["set"].get("output").is_none());
+}
+
+#[test]
+fn peak_indicator_compact_width_keeps_reset_accessible() {
+    let mut h = peak_harness(360.);
+    h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();
+    h.run_steps(3);
+    h.get_by_label("Measured output peak indicator, within full scale");
+    let reset = h.get_by_label("Reset held measured output peak");
+    assert!(!reset.accesskit_node().is_disabled());
 }
 
 #[test]

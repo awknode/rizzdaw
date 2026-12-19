@@ -11,6 +11,7 @@ use crate::vm::forge::{
     envelope::{EnvelopeDrag, EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view},
     filter::FilterDrag,
     modulation::destinations,
+    peak::OutputLevelMeasurement,
 };
 use crate::{
     theme::{
@@ -26,6 +27,7 @@ use rizz_dsp::forge::params::{Taper, V1};
 use serde_json::json;
 use std::collections::HashMap;
 mod modulation;
+mod peak;
 mod scalar;
 mod sound;
 pub use scalar::{ScalarChange, ScalarOutcome, scalar_slider, scalar_slider_with_travel};
@@ -92,6 +94,7 @@ pub struct Editor {
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
+    output_peaks: crate::vm::forge::peak::OutputPeakMeter,
     lfo: usize,
     env: usize,
 }
@@ -120,6 +123,19 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) -> Option<Action> {
+        self.show_with_output_levels(ui, draft, inputs, None)
+    }
+
+    /// Render the reference editor with optional host-supplied stereo output
+    /// peak magnitudes. `None` deliberately renders measurement as
+    /// unavailable; no patch or resonance inference is substituted.
+    pub fn show_with_output_levels(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        inputs: Inputs<'_>,
+        output_levels: Option<OutputLevelMeasurement>,
+    ) -> Option<Action> {
         let mut action = None;
         ui.push_id(("Forge", draft.target()), |ui| {
             ui.spacing_mut().item_spacing = vec2(10., 9.);
@@ -199,7 +215,9 @@ impl Editor {
                 .id_salt(("forge-page", self.page))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.page {
-                    Page::Instrument => self.instrument_page(ui, draft, inputs),
+                    Page::Instrument => {
+                        self.instrument_page(ui, draft, inputs, output_levels)
+                    }
                     Page::Playable => self.playable_page(ui, draft),
                     Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
                     Page::Mod => self.modulation(ui, draft),
@@ -382,7 +400,20 @@ impl Editor {
         });
     }
 
-    fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
+    fn instrument_page(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        inputs: Inputs<'_>,
+        output_levels: Option<OutputLevelMeasurement>,
+    ) {
+        if let Some(measurement) = output_levels {
+            if let Err(error) = self.output_peaks.observe(measurement) {
+                self.error = Some(error);
+            }
+        } else {
+            self.output_peaks.mark_unavailable();
+        }
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let narrow = ui.available_width() < 540.;
@@ -584,6 +615,7 @@ impl Editor {
             });
         });
         self.instrument_overview(ui, draft, inputs.waveform);
+        self.output_peak_section(ui);
         let macros = draft.mappings(inputs.mappings).to_vec();
         if !macros.is_empty() && ui.available_width() >= 1100. {
             ui.columns(3, |cols| {

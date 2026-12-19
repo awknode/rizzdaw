@@ -21,9 +21,18 @@ use rizz_ui::{
         browser::{PresetNameConflict, custom_preset_name_conflict},
         editor::SlotEditor,
         embedding,
+        peak::OutputLevelMeasurement,
     },
 };
 use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutputFixture {
+    Unavailable,
+    Within,
+    OverPulse,
+    FullScale,
+}
 
 struct App {
     editor: Editor,
@@ -36,6 +45,8 @@ struct App {
     frames: Option<Frames>,
     frame_position: Option<f32>,
     waveform: Vec<f32>,
+    output_fixture: OutputFixture,
+    output_pulse_frames: u8,
     notice: String,
 }
 
@@ -86,6 +97,8 @@ impl App {
             frames: None,
             frame_position: None,
             waveform: Vec::new(),
+            output_fixture: OutputFixture::Within,
+            output_pulse_frames: 0,
             notice: "Native slot harness · Apply updates local instrument state".into(),
         })
     }
@@ -147,6 +160,22 @@ impl App {
         }
     }
 
+    fn next_output_measurement(&mut self) -> Option<OutputLevelMeasurement> {
+        let pulse_active = self.output_pulse_frames > 0;
+        if pulse_active {
+            self.output_pulse_frames -= 1;
+        }
+        match self.output_fixture {
+            OutputFixture::Unavailable => None,
+            OutputFixture::Within => OutputLevelMeasurement::new(0.5, 0.25).ok(),
+            OutputFixture::OverPulse if pulse_active => {
+                OutputLevelMeasurement::new(1.412_537_5, 0.25).ok()
+            }
+            OutputFixture::OverPulse => OutputLevelMeasurement::new(0.25, 0.2).ok(),
+            OutputFixture::FullScale => OutputLevelMeasurement::new(1., 1.).ok(),
+        }
+    }
+
     fn update_waveform(&mut self) {
         let table = self.session.draft().value("osc1.table");
         let Some(recipe) = table
@@ -177,6 +206,34 @@ impl eframe::App for App {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(theme::TEXT_DIM, &self.notice);
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(theme::TEXT_DIM, "Host output measurement fixture");
+            ui.selectable_value(
+                &mut self.output_fixture,
+                OutputFixture::Unavailable,
+                "Unavailable",
+            );
+            ui.selectable_value(&mut self.output_fixture, OutputFixture::Within, "Within");
+            ui.selectable_value(
+                &mut self.output_fixture,
+                OutputFixture::OverPulse,
+                "Over pulse",
+            );
+            ui.selectable_value(
+                &mut self.output_fixture,
+                OutputFixture::FullScale,
+                "Full scale",
+            );
+            if self.output_fixture == OutputFixture::OverPulse
+                && ui.button("Feed +3 dBFS pulse").clicked()
+            {
+                self.output_pulse_frames = 45;
+            }
+        });
+        let output_levels = self.next_output_measurement();
+        if self.output_pulse_frames > 0 {
+            ui.ctx().request_repaint();
+        }
         ui.separator();
         if let Err(error) = self.session.validate(&self.track, self.revision) {
             self.notice = format!("Editor source invalidated: {error}");
@@ -188,7 +245,10 @@ impl eframe::App for App {
             waveform: &self.waveform,
             mappings: &self.mappings,
         };
-        if let Some(action) = self.editor.show(ui, self.session.draft_mut(), inputs) {
+        if let Some(action) =
+            self.editor
+                .show_with_output_levels(ui, self.session.draft_mut(), inputs, output_levels)
+        {
             self.notice = match action {
                 Action::Apply(_) => match self.install_applied_draft() {
                     Ok(message) => message,

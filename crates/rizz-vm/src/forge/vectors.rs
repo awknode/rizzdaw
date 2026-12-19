@@ -3818,6 +3818,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let unavailable_after_mark = unavailable_view.status == PeakIndicatorStatus::Unavailable;
     let unavailable_positions_zero = unavailable_view.current_left_position == 0.
         && unavailable_view.current_right_position == 0.
+        && unavailable_view.held_left_position == 0.
+        && unavailable_view.held_right_position == 0.
         && unavailable_view.held_position == 0.;
     if !unavailable_after_mark || !unavailable_positions_zero {
         return Err("peak unavailable clearing mismatch".into());

@@ -301,6 +301,8 @@ pub struct PeakIndicatorView {
     pub status: PeakIndicatorStatus,
     pub current_left_position: f32,
     pub current_right_position: f32,
+    pub held_left_position: f32,
+    pub held_right_position: f32,
     pub held_position: f32,
     pub full_scale_position: f32,
     pub status_text: String,
@@ -356,6 +358,12 @@ pub fn peak_indicator_view(
             .map(|measurement| peak_meter_position(measurement.left_peak))
             .unwrap_or(0.),
         current_right_position: current
+            .map(|measurement| peak_meter_position(measurement.right_peak))
+            .unwrap_or(0.),
+        held_left_position: held
+            .map(|measurement| peak_meter_position(measurement.left_peak))
+            .unwrap_or(0.),
+        held_right_position: held
             .map(|measurement| peak_meter_position(measurement.right_peak))
             .unwrap_or(0.),
         held_position: peak_meter_position(held_maximum),
