@@ -1310,6 +1310,12 @@ impl Editor {
                     }
                     let performance_key = physical_key.unwrap_or(key);
                     if performance_key == egui::Key::Space {
+                        if !pressed && self.keybed_space_pedal {
+                            self.keybed_space_pedal = false;
+                            let intents = self.keybed.set_pedal(false);
+                            self.queue_keybed_intents(intents);
+                            continue;
+                        }
                         if self.keybed_pedal_focused {
                             // Focused-button activation owns Space. Let egui
                             // deliver the activation click instead of making
@@ -1319,10 +1325,6 @@ impl Editor {
                         if pressed && !self.keybed.pedal() {
                             self.keybed_space_pedal = true;
                             let intents = self.keybed.set_pedal(true);
-                            self.queue_keybed_intents(intents);
-                        } else if !pressed && self.keybed_space_pedal {
-                            self.keybed_space_pedal = false;
-                            let intents = self.keybed.set_pedal(false);
                             self.queue_keybed_intents(intents);
                         }
                         continue;

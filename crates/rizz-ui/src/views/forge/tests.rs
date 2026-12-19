@@ -3014,6 +3014,29 @@ fn playable_keybed_unrelated_mouse_release_survives_same_frame_touch_input() {
 }
 
 #[test]
+fn playable_keybed_momentary_space_release_survives_late_pedal_focus() {
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+
+    h.event(keybed_key_event(egui::Key::Space, true, false));
+    h.run_steps(2);
+    assert!(h.state().0.keybed.pedal());
+
+    h.get_by_label("Keybed pedal").focus();
+    h.run_steps(2);
+    assert!(h.get_by_label("Keybed pedal").is_focused());
+    assert!(h.state().0.keybed_pedal_focused);
+
+    h.event(keybed_key_event(egui::Key::Space, false, false));
+    h.run_steps(2);
+    assert!(
+        !h.state().0.keybed.pedal(),
+        "late focus must not swallow release of an active momentary pedal hold"
+    );
+    assert!(!h.state().0.keybed_space_pedal);
+}
+
+#[test]
 fn playable_keybed_focused_pedal_space_activates_instead_of_dead_key() {
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
