@@ -15670,6 +15670,252 @@ fn assert_historical_clock_fingerprint(actual: &str, expected_linux: &str, label
     let _ = (actual, expected_linux, label);
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+const CLOCK_GRID_REFERENCE: &str = include_str!("../fixtures/clock-grid/passing-linux.json");
+
+fn stereo_words_hex(words: &[u32]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(words.len() * 8);
+    for word in words {
+        write!(&mut out, "{word:08x}").unwrap();
+    }
+    out
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn hex_stereo_words(hex: &str) -> Vec<u32> {
+    assert_eq!(hex.len() % 8, 0, "packed stereo words must be whole u32s");
+    (0..hex.len() / 8)
+        .map(|index| {
+            u32::from_str_radix(&hex[index * 8..index * 8 + 8], 16)
+                .expect("reference stereo word must be lowercase hex")
+        })
+        .collect()
+}
+
+fn clock_table_identities() -> serde_json::Value {
+    let raw = clock_probe_patch();
+    let references = table_references(&raw).unwrap();
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(&raw).unwrap();
+    let tables: Vec<_> = references
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let recipe = recipes::find(name).expect("clock probe table must be canonical");
+            serde_json::json!({
+                "lane": format!("osc{}", index + 1),
+                "name": recipe.name,
+                "family": format!("{:?}", recipe.family),
+                "revision": recipe.revision,
+                "catalog_version": recipe.identity().catalog_version,
+                "source_frames_blake3": patch.tables[index].fingerprint().to_hex().to_string(),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "patch_sha256": format!("{:x}", Sha256::digest(raw.as_bytes())),
+        "tables": tables,
+    })
+}
+
+fn clock_grid_sequence_entry(
+    sample_rate: u32,
+    historical_hash: &str,
+    stereo: &(Vec<f32>, Vec<f32>),
+) -> serde_json::Value {
+    let bits = stereo_bits(stereo);
+    let actual_hash = stereo_fingerprint(&stereo.0, &stereo.1);
+    assert_historical_clock_fingerprint(
+        &actual_hash,
+        historical_hash,
+        "passing reference export no longer matches the historical Linux pin",
+    );
+    serde_json::json!({
+        "sample_rate": sample_rate,
+        "frames": stereo.0.len(),
+        "historical_hash_fnv1a64": historical_hash,
+        "actual_hash_fnv1a64": actual_hash,
+        "first_nonzero_stereo_sample": first_nonzero_stereo_sample(stereo),
+        "left_u32_hex": stereo_words_hex(&bits.0),
+        "right_u32_hex": stereo_words_hex(&bits.1),
+    })
+}
+
+fn continuous_clock_steps() -> [ClockStep; 5] {
+    [
+        clock_step(0, Some(0.), true),
+        clock_step(64, None, true),
+        clock_step(128, None, true),
+        clock_step(192, None, true),
+        clock_step(256, Some(clock_music(256, 120.)), true),
+    ]
+}
+
+fn restart_clock_steps() -> [ClockStep; 6] {
+    [
+        clock_step(0, Some(0.), true),
+        clock_step(64, Some(clock_music(64, 120.)), true),
+        clock_step(128, None, false),
+        clock_step(192, None, false),
+        clock_step(256, Some(clock_music(128, 120.)), true),
+        clock_step(320, Some(clock_music(192, 120.)), true),
+    ]
+}
+
+fn seek_clock_steps() -> [ClockStep; 4] {
+    let seek_music = 2.0;
+    [
+        clock_step(0, Some(0.), true),
+        clock_step(64, Some(clock_music(64, 120.)), true),
+        clock_step(1024, Some(seek_music), true),
+        clock_step(1088, Some(seek_music + clock_music(64, 120.)), true),
+    ]
+}
+
+fn clock_grid_reference_document() -> serde_json::Value {
+    let frames = 64;
+    let continuous = render_clock_steps(&continuous_clock_steps(), frames);
+    let restart = render_clock_steps(&restart_clock_steps(), frames);
+    let seek = render_clock_steps(&seek_clock_steps(), frames);
+    let rate = 44100.;
+    let anchor95_music = 95. * 120. / (60. * rate);
+    let origin = render_square_clock_probe(0, 0., 512, 367, rate);
+    let anchor95 = render_square_clock_probe(95, anchor95_music, 417, 272, rate);
+    serde_json::json!({
+        "format": 1,
+        "purpose": "passing-machine reference for isolating the Linux historical PPQ output discrepancy; compare exact f32 bit words before using hashes",
+        "word_format": "packed lowercase hexadecimal f32 bit words in render order; each eight hex digits are one u32 sample word",
+        "patch": clock_table_identities(),
+        "sequences": {
+            "continuous_missing_recovered_ppq_48000": clock_grid_sequence_entry(48000, "c0bb2db72299d9c5", &continuous),
+            "stopped_restart_48000": clock_grid_sequence_entry(48000, "ee10f4a5719eaba5", &restart),
+            "seek_48000": clock_grid_sequence_entry(48000, "d2d2dff9d4ea5b81", &seek),
+            "origin_zero_44100": clock_grid_sequence_entry(44100, "0e24ef702b05d225", &origin),
+            "sample95_44100": clock_grid_sequence_entry(44100, "4ca60d2daa9c6465", &anchor95),
+        },
+    })
+}
+
+#[test]
+#[ignore = "diagnostic reference export runs only when FORGE_CLOCK_GRID_REFERENCE_OUT is set"]
+fn write_passing_clock_grid_reference_when_requested() {
+    let Some(path) = std::env::var_os("FORGE_CLOCK_GRID_REFERENCE_OUT") else {
+        return;
+    };
+    let document = clock_grid_reference_document();
+    std::fs::write(
+        path,
+        format!("{}\n", serde_json::to_string_pretty(&document).unwrap()),
+    )
+    .unwrap();
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn first_word_differences(
+    expected: &[u32],
+    actual: &[u32],
+    channel: &str,
+    limit: usize,
+) -> (usize, Vec<String>) {
+    let shared = expected.len().min(actual.len());
+    let mut count = expected.len().abs_diff(actual.len());
+    let mut lines = Vec::new();
+    for index in 0..shared {
+        if expected[index] == actual[index] {
+            continue;
+        }
+        count += 1;
+        if lines.len() < limit {
+            lines.push(format!(
+                "{channel}[{index}] expected_bits={:08x} expected={:.9e} actual_bits={:08x} actual={:.9e}",
+                expected[index],
+                f32::from_bits(expected[index]),
+                actual[index],
+                f32::from_bits(actual[index])
+            ));
+        }
+    }
+    if expected.len() != actual.len() {
+        lines.push(format!(
+            "{channel} length expected={} actual={actual_len}",
+            expected.len(),
+            actual_len = actual.len()
+        ));
+    }
+    (count, lines)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn clock_table_identity_report(reference: &serde_json::Value) -> String {
+    let actual = clock_table_identities();
+    let mut lines = vec![
+        "table identities:".to_string(),
+        format!(
+            "patch_sha256 expected={} actual={}",
+            reference["patch"]["patch_sha256"].as_str().unwrap_or("?"),
+            actual["patch_sha256"].as_str().unwrap_or("?")
+        ),
+    ];
+    for index in 0..2 {
+        let expected = &reference["patch"]["tables"][index];
+        let actual_entry = &actual["tables"][index];
+        let same = expected == actual_entry;
+        lines.push(format!(
+            "{} lane={} expected name={} revision={} catalog={} source_frames_blake3={} actual name={} revision={} catalog={} source_frames_blake3={}",
+            if same { "MATCH" } else { "DIFF" },
+            expected["lane"].as_str().unwrap_or("?"),
+            expected["name"].as_str().unwrap_or("?"),
+            expected["revision"],
+            expected["catalog_version"],
+            expected["source_frames_blake3"].as_str().unwrap_or("?"),
+            actual_entry["name"].as_str().unwrap_or("?"),
+            actual_entry["revision"],
+            actual_entry["catalog_version"],
+            actual_entry["source_frames_blake3"].as_str().unwrap_or("?"),
+        ));
+    }
+    lines.join("\n")
+}
+
+fn assert_clock_grid_passing_reference(
+    sequence_name: &str,
+    stereo: &(Vec<f32>, Vec<f32>),
+    label: &str,
+) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let reference: serde_json::Value = serde_json::from_str(CLOCK_GRID_REFERENCE)
+            .expect("passing clock-grid reference must be valid JSON");
+        let sequence = &reference["sequences"][sequence_name];
+        assert!(
+            sequence.is_object(),
+            "missing passing clock-grid sequence {sequence_name}"
+        );
+        let expected_left = hex_stereo_words(sequence["left_u32_hex"].as_str().unwrap());
+        let expected_right = hex_stereo_words(sequence["right_u32_hex"].as_str().unwrap());
+        let actual = stereo_bits(stereo);
+        if actual.0 != expected_left || actual.1 != expected_right {
+            let (left_count, left_lines) =
+                first_word_differences(&expected_left, &actual.0, "L", 4);
+            let (right_count, right_lines) =
+                first_word_differences(&expected_right, &actual.1, "R", 4);
+            let mut lines = vec![
+                format!("{label}: output differs from the passing Linux reference"),
+                format!(
+                    "first differing stereo words: left_differences={left_count} right_differences={right_count}"
+                ),
+            ];
+            lines.extend(left_lines);
+            lines.extend(right_lines);
+            lines.push(clock_table_identity_report(&reference));
+            panic!("{}", lines.join("\n"));
+        }
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = (sequence_name, stereo, label);
+}
+
 fn render_clock_steps(steps: &[ClockStep], frames: i32) -> (Vec<f32>, Vec<f32>) {
     unsafe {
         let c = instance();
@@ -15883,11 +16129,13 @@ fn equivalent_44100_transport_grids_preserve_historical_cutoff_onset() {
     assert_eq!(direct_square_cutoff_onset(95, anchor95_music, 44100), 368);
     assert_eq!(first_nonzero_stereo_sample(&origin), Some(367));
     assert_eq!(first_nonzero_stereo_sample(&anchor95), Some(272));
+    assert_clock_grid_passing_reference("origin_zero_44100", &origin, "origin-zero PPQ grid");
     assert_historical_clock_fingerprint(
         &stereo_fingerprint(&origin.0, &origin.1),
         "0e24ef702b05d225",
         "historical origin-zero output hash changed",
     );
+    assert_clock_grid_passing_reference("sample95_44100", &anchor95, "sample-95 PPQ grid");
     assert_historical_clock_fingerprint(
         &stereo_fingerprint(&anchor95.0, &anchor95.1),
         "4ca60d2daa9c6465",
@@ -15898,13 +16146,7 @@ fn equivalent_44100_transport_grids_preserve_historical_cutoff_onset() {
 #[test]
 fn missing_and_recovered_ppq_preserve_clock_and_pin_output_history() {
     let frames = 64;
-    let continuous_steps = [
-        clock_step(0, Some(0.), true),
-        clock_step(64, None, true),
-        clock_step(128, None, true),
-        clock_step(192, None, true),
-        clock_step(256, Some(clock_music(256, 120.)), true),
-    ];
+    let continuous_steps = continuous_clock_steps();
     let continuous = render_clock_steps(&continuous_steps, frames);
     let all_valid_steps = continuous_steps
         .map(|step| clock_step(step.sample, Some(clock_music(step.sample, 120.)), true));
@@ -15915,6 +16157,11 @@ fn missing_and_recovered_ppq_preserve_clock_and_pin_output_history() {
         "several missing-PPQ playing blocks must not perturb the recovered clock"
     );
     assert_eq!(first_nonzero_stereo_sample(&continuous), Some(17));
+    assert_clock_grid_passing_reference(
+        "continuous_missing_recovered_ppq_48000",
+        &continuous,
+        "continuous missing/recovered PPQ",
+    );
     assert_historical_clock_fingerprint(
         &stereo_fingerprint(&continuous.0, &continuous.1),
         "c0bb2db72299d9c5",
@@ -15925,31 +16172,20 @@ fn missing_and_recovered_ppq_preserve_clock_and_pin_output_history() {
 #[test]
 fn stopped_restart_and_seek_clock_sequences_pin_output_history() {
     let frames = 64;
-    let restart_steps = [
-        clock_step(0, Some(0.), true),
-        clock_step(64, Some(clock_music(64, 120.)), true),
-        clock_step(128, None, false),
-        clock_step(192, None, false),
-        clock_step(256, Some(clock_music(128, 120.)), true),
-        clock_step(320, Some(clock_music(192, 120.)), true),
-    ];
+    let restart_steps = restart_clock_steps();
     let restart = render_clock_steps(&restart_steps, frames);
     assert_eq!(first_nonzero_stereo_sample(&restart), Some(17));
+    assert_clock_grid_passing_reference("stopped_restart_48000", &restart, "stopped/restart");
     assert_historical_clock_fingerprint(
         &stereo_fingerprint(&restart.0, &restart.1),
         "ee10f4a5719eaba5",
         "historical stopped/restart output hash changed",
     );
 
-    let seek_music = 2.0;
-    let seek_steps = [
-        clock_step(0, Some(0.), true),
-        clock_step(64, Some(clock_music(64, 120.)), true),
-        clock_step(1024, Some(seek_music), true),
-        clock_step(1088, Some(seek_music + clock_music(64, 120.)), true),
-    ];
+    let seek_steps = seek_clock_steps();
     let seek = render_clock_steps(&seek_steps, frames);
     assert_eq!(first_nonzero_stereo_sample(&seek), Some(17));
+    assert_clock_grid_passing_reference("seek_48000", &seek, "seek");
     assert_historical_clock_fingerprint(
         &stereo_fingerprint(&seek.0, &seek.1),
         "d2d2dff9d4ea5b81",
