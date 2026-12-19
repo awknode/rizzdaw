@@ -26,6 +26,8 @@ def git(*args):
 
 
 def harness(backend):
+    if backend == 'lantern-load':
+        return {'lab/lantern_load.rs': digest(HERE/'lab/lantern_load.rs')}
     module = {'live': 'lab/performance.rs', 'score': 'lab/native_score.rs'}[backend]
     return {name: digest(HERE / name) for name in ['forge_lab.rs', 'lab/portable.rs', module]}
 
@@ -34,7 +36,7 @@ def build(dest, source=None, backend='live', *, phrase=False, song=False):
     # The dev binary is for correctness and relative timing triage. Do not
     # change workspace settings or present this as an optimized host benchmark.
     start = time.monotonic()
-    source = source or (BASE if backend == 'live' else STUDIO)
+    source = source or (BASE if backend in ('live', 'lantern-load') else STUDIO)
     rev = git('rev-parse', '--verify', '--end-of-options', source + '^{commit}').decode().strip()
     target = Path(os.environ['CARGO_TARGET_DIR']).resolve()
     dest = dest.resolve()
@@ -58,7 +60,7 @@ def build(dest, source=None, backend='live', *, phrase=False, song=False):
             archive.extractall(src, filter='data')
         for name in trace['harness']:
             target_name = 'lab/performance.rs' if name == 'lab/native_score.rs' else name
-            if phrase:
+            if phrase or backend == 'lantern-load':
                 target_name = 'forge_lab.rs'
             path = src / HERE.relative_to(ROOT) / target_name
             path.parent.mkdir(parents=True, exist_ok=True)

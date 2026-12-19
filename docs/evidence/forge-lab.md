@@ -481,6 +481,33 @@ Run these examples under the quick build slot, with a fresh final directory:
   four held-out hits. Click stays on the beat. Peak −5.12 dBTP, −18.19 LUFS.
   Audition the trial at 2.4 and 3.6 seconds in the 9.6-second comparison.
 
+### Lantern Sound: phrasing and simultaneous load
+
+`forge_lab_chime.py SONG_WORKER PROJECT OUT` changed just the 15 Beacon
+attacks within one semitone of the lead, beginning up to 60 ms ahead of or
+during it. Around the lead fundamental (±7%, first 100 ms) median Beacon to
+Arcwire energy was −10.37 dB, −13.63 with lower velocity and −73.31 when
+raised an octave. The octave moves the fundamental outside that window by
+design; harmonics can still overlap. Both retained −5.54 dBTP, with zero
+elapsed overruns in 14,880 guarded calls. Keep both for listening.
+
+Run `forge_lab_build.py NEW_WORKER 6196e56ed10f8f8e0c94943e51b98c876b12ab3f lantern-load`,
+then `NEW_WORKER/forge_lab SCORE BLOCK RAW` (each command under the quick
+slot; `RAW` contains the seven pre-gain WAVs from the stock individual
+render). Both sizes matched every raw stereo sample. The probe times seven
+serial node calls at the same musical position, including allocation guards,
+then ranks their per-block sums. No allocations or invalid samples across
+261,618 calls. Linux elapsed observations at 48 kHz:
+
+| Frames | Blocks | Sum p50/p95/p99 ms | Past deadline | Haze p50 ms |
+|---|---:|---|---:|---:|
+| 127 | 29,934 | 0.644 / 1.064 / 1.276 | 23 | 0.373 |
+| 511 | 7,440 | 2.601 / 4.474 / 5.892 | 9 | 1.494 |
+
+Haze costs the most at both sizes. Bars 24–27 gave the highest median times
+at 127. The probe excludes mixing, host and device scheduling. Elapsed
+overruns include descheduling and do not establish audio-device xruns.
+
 ### Pedal and event overflow
 
 On `21e6bbcc`, install `lab/pressure_hold.rs` and `lab/breath.patch.json` in
