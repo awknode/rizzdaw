@@ -89,12 +89,11 @@ fn hit_geometry_valid(view: &MatrixSectionView) -> bool {
     }) {
         return false;
     }
-    if let Some(add) = &view.add_route {
-        if add.bounds.bottom() > view.frame.required_height + 0.001
-            || interactive.iter().any(|rect| overlaps(*rect, add.bounds))
-        {
-            return false;
-        }
+    if let Some(add) = &view.add_route
+        && (add.bounds.bottom() > view.frame.required_height + 0.001
+            || interactive.iter().any(|rect| overlaps(*rect, add.bounds)))
+    {
+        return false;
     }
     true
 }

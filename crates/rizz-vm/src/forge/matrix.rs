@@ -415,7 +415,7 @@ fn matrix_choice(
         keyboard_step,
         accessibility_label: format!("Matrix slot {slot} · {caption}"),
         accessibility_value: current_value,
-        accessibility_help: help.into(),
+        accessibility_help: help,
         bounds,
         focus_order,
     })
