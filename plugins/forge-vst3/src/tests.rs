@@ -2256,9 +2256,11 @@ fn windows_child_key_messages_drive_browser_search_and_release_focus() {
         assert!(view.test_browser_search_focused());
         SendMessageW(child as _, WM_KEYDOWN, VK_CONTROL as usize, 0);
         assert!(
-            !view.test_browser_search_focused(),
-            "a native host-reserved modifier must release browser search focus"
+            view.test_browser_search_focused(),
+            "a bare native modifier must keep search focused until an actual chord arrives"
         );
+        SendMessageW(child as _, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+        assert!(!view.test_browser_search_focused());
 
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
