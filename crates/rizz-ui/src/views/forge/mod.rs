@@ -91,6 +91,7 @@ pub struct Editor {
     browser_scrolled_cursor: Option<usize>,
     preset_keyboard_scope: bool,
     preset_picker_was_open: bool,
+    pending_playable_focus: Option<egui::Id>,
     save_name: String,
     save_preset_request: Option<crate::vm::forge::Preset>,
     custom_preset_capture: bool,
@@ -709,6 +710,9 @@ impl Editor {
 
     fn playable_page(&mut self, ui: &mut Ui, draft: &mut Draft) {
         card(ui, "PLAYABLE CONTROLS", |ui| {
+            if let Some(id) = self.pending_playable_focus.take() {
+                ui.ctx().memory_mut(|memory| memory.request_focus(id));
+            }
             let first_key = forge_control::ROTARY_HOST_BACKED_KEYS[0];
             let last_key = forge_control::ROTARY_HOST_BACKED_KEYS
                 [forge_control::ROTARY_HOST_BACKED_KEYS.len() - 1];
@@ -800,9 +804,9 @@ impl Editor {
             }
             if let (Some(first_id), Some(last_id)) = (first_id, last_id) {
                 if wraps_forward {
-                    ui.ctx().memory_mut(|memory| memory.request_focus(first_id));
+                    self.pending_playable_focus = Some(first_id);
                 } else if wraps_reverse {
-                    ui.ctx().memory_mut(|memory| memory.request_focus(last_id));
+                    self.pending_playable_focus = Some(last_id);
                 }
             }
             ui.horizontal_wrapped(|ui| {

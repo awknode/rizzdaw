@@ -1634,6 +1634,23 @@ fn playable_surface_flow_wraps_without_shrinking_at_narrow_width() {
 }
 
 #[test]
+fn playable_tab_wrap_scrolls_wrapped_control_into_view() {
+    let mut h = playable_harness(vec2(240., 260.));
+    h.run_steps(4);
+    let initial_glide = h.get_by_label("Glide time · glide.time").rect();
+    h.get_by_label("Cutoff · filter1.cutoff").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run_steps(8);
+    let wrapped_glide = h.get_by_label("Glide time · glide.time").rect();
+    assert!(h.get_by_label("Glide time · glide.time").is_focused());
+    assert!(
+        wrapped_glide.top() < initial_glide.top() - 100.,
+        "wrapped focus must scroll toward the target: initial {initial_glide:?}, wrapped {wrapped_glide:?}"
+    );
+}
+
+#[test]
 fn detailed_filter_knob_uses_canonical_normalized_contract() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 1400.))
