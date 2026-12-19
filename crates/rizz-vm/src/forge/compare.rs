@@ -90,7 +90,9 @@ impl DraftCompare {
     }
 
     fn validate_target(&self, draft: &Draft) -> Result<(), String> {
-        if self.target.is_some_and(|target| target != draft.target()) {
+        if let Some(target) = self.target
+            && (target.track != draft.target().track || target.slot != draft.target().slot)
+        {
             return Err("Forge compare session belongs to a different target".into());
         }
         Ok(())
@@ -102,12 +104,26 @@ impl DraftCompare {
         }
     }
 
-    /// Exit compare mode when a newer local edit arrives. The edit already
-    /// made the draft authoritative again, so this transition is not a patch
-    /// restore and does not mutate the document.
+    /// Exit compare mode when a newer local edit arrives or the host reopens
+    /// this instrument at a new document revision. Either transition makes the
+    /// current draft authoritative again; it is not a patch restore and does
+    /// not mutate the document. A different track or slot remains an error.
     pub fn sync(&mut self, draft: &Draft) -> Result<bool, String> {
+        let revision_changed = self
+            .target
+            .is_some_and(|target| target.revision != draft.target().revision);
         self.validate_target(draft)?;
         self.bind_target(draft);
+        if revision_changed {
+            self.target = Some(draft.target());
+            self.captured_edit_revision = draft.edit_revision();
+            if self.comparing() {
+                self.phase = DraftComparePhase::Draft;
+                self.compare_revision = self.compare_revision.wrapping_add(1);
+                return Ok(true);
+            }
+            return Ok(false);
+        }
         if self.comparing() && draft.edit_revision() != self.captured_edit_revision {
             self.phase = DraftComparePhase::Draft;
             self.compare_revision = self.compare_revision.wrapping_add(1);

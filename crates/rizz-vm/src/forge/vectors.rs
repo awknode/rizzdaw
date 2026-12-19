@@ -61,7 +61,7 @@ use super::voice::{
     VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
 };
 use super::{Draft, Preset, Target, json};
-use rizz_core::{NativeInstrumentSlot, Rgb, Track};
+use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -5089,6 +5089,8 @@ pub struct DraftCompareVectorReport {
     pub dirty_after_restore: bool,
     pub edit_during_compare_exits: bool,
     pub newer_edit_preserved: bool,
+    pub revision_rebind_exits_compare: bool,
+    pub compare_after_revision_rebind: bool,
     pub cross_target_rejected: bool,
     pub topology_route_change_count: usize,
     pub topology_preset_identity_changed: bool,
@@ -5152,8 +5154,17 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
             .is_some_and(|value| (value - 8800.).abs() < 1.)
         && draft.edit_revision() > before_revision;
 
-    let mut other_target = target;
-    other_target.revision = other_target.revision.wrapping_add(1);
+    assert_compare(compare.begin(&draft)?, "re-enter compare before reopen")?;
+    let mut reopened_target = target;
+    reopened_target.revision = reopened_target.revision.wrapping_add(1);
+    let mut reopened = Draft::new(reopened_target, draft.patch().clone())?;
+    let revision_rebind_exits_compare =
+        compare.sync(&reopened)? && compare.phase() == DraftComparePhase::Draft;
+    reopened.set_plain("osc1.level", 0.2)?;
+    let compare_after_revision_rebind = compare.begin(&reopened)?;
+
+    let mut other_target = reopened_target;
+    other_target.slot = DeviceId::new();
     let other = Draft::new(other_target, opening.clone())?;
     let cross_target_rejected = compare.sync(&other).is_err();
 
@@ -5199,6 +5210,8 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         dirty_after_restore,
         edit_during_compare_exits,
         newer_edit_preserved,
+        revision_rebind_exits_compare,
+        compare_after_revision_rebind,
         cross_target_rejected,
         topology_route_change_count: topology_view.route_change_count,
         topology_preset_identity_changed: topology_view.preset_identity_changed,
@@ -5225,6 +5238,8 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         || !report.dirty_after_restore
         || !report.edit_during_compare_exits
         || !report.newer_edit_preserved
+        || !report.revision_rebind_exits_compare
+        || !report.compare_after_revision_rebind
         || !report.cross_target_rejected
         || report.topology_route_change_count != 2
         || !report.topology_preset_identity_changed

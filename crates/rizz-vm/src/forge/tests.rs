@@ -2978,9 +2978,36 @@ fn draft_compare_rejects_cross_target_reuse() {
     assert!(compare.begin(&draft).unwrap());
 
     let mut other_target = target();
-    other_target.revision = 99;
+    other_target.slot = DeviceId::new();
     let other = Draft::new(other_target, json!({"version":1,"set":{},"route":[]})).unwrap();
     assert!(compare.sync(&other).is_err());
     assert!(compare.begin(&other).is_err());
     assert!(compare.restore(&other).is_err());
+}
+
+#[test]
+fn draft_compare_rebinds_same_instrument_after_apply_revision() {
+    use crate::forge::compare::DraftCompare;
+
+    let original_target = target();
+    let mut draft = Draft::new(original_target, json!({"version":1,"set":{},"route":[]})).unwrap();
+    draft.set_plain("osc1.level", 0.2).unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(compare.begin(&draft).unwrap());
+
+    let mut reopened_target = original_target;
+    reopened_target.revision = reopened_target.revision.wrapping_add(1);
+    let mut reopened = Draft::new(
+        reopened_target,
+        json!({"version":1,"set":{"osc1.level":0.2},"route":[]}),
+    )
+    .unwrap();
+    assert!(compare.sync(&reopened).unwrap());
+    assert!(!compare.comparing());
+
+    reopened.set_plain("filter1.cutoff", 8800.).unwrap();
+    assert!(compare.begin(&reopened).unwrap());
+    let view = compare.view(&reopened).unwrap();
+    assert_eq!(view.scalar_change_count, 1);
+    assert_eq!(view.changes[0].key, "filter1.cutoff");
 }
