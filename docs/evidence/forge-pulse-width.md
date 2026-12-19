@@ -184,6 +184,30 @@ Moving-width results above apply to the sine only.
 Local `analysis.json` SHA-256:
 `8ecdd8cdd400fd22919cb07a980ad1be3cf6831ea161c303a3d59b6a6d5d9eee`.
 
+### Keeping the same 41 levels
+
+`OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-dsp/examples/forge_pulse_grid.py NEW_FRAMES`
+models 4,008 cases using the same four source frames and three widths, now
+at whole MIDI notes 21–108 and 44.1/48/88.2/96 kHz. Exclude ratios ≥1024
+where the 2048-point cycle itself limits bandwidth. Compare analytic complex
+spectra before interpolation, using cumulative partial power. Direct vector
+comparison at 285 ratios including exact cutoffs confirmed the calculation.
+
+| Layout | Median error | 95th percentile | Maximum | 5th percentile AC gain |
+|---|---:|---:|---:|---:|
+| Quarter-octave | 4.058% | 25.664% | 48.477% | −0.438 dB |
+| Exact 1–16, geometric above, full fade | 3.257% | 15.689% | 38.330% | −0.198 dB |
+| Same, half fade | 2.431% | 13.002% | 36.138% | −0.109 dB |
+| Same, quarter fade | 1.902% | 12.073% | 33.612% | −0.079 dB |
+| Exact 1–20, geometric above, quarter fade | 1.801% | 11.444% | 35.172% | −0.080 dB |
+
+The new spacing spends previously repeated levels on distinct partial limits.
+When the next band is legal, fade it in over the specified fraction of the
+gap to the following threshold. Shorter fades can change timbre more abruptly
+on pitch sweeps. Compare the 16-partial half fade with the quarter fade on
+glides before adoption. This model excludes aliasing from motion, CPU cost,
+and interpolation errors. It predicts equal sample storage, 328 KiB per frame.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
