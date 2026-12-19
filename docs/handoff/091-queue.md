@@ -77,8 +77,9 @@ case at the next boundary. One result batch per new question; mark absent hardwa
 | QA-EXPR-10 | COMPLETED | N | [Prototype tests and gaps](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861346510): v2 admission, note expression UI and hosted playback remain open. | Linux |
 | QA-ARR-04 | COMPLETED | N | [Windows arrangement report](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861261442): pattern edit, duplicate, automation, undo/redo and persistence. | Linux |
 | QA-KEY-12 | COMPLETED | N | [Compensated rebind on Windows](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861395779) passed. | Linux |
-| QA-VST-08 | ACTIVE | B | Receiver claimed original gated ID after B delivery. This supersedes QA-VST-13; one run only. Native ordinary/compact selection, dirty indicator, automation, independent recalls and teardown; report Windows search input limitation. | Plugin |
-| QA-STUDIO-07 | READY | T | Independent native user-input journey on real instrument including Apply/Cancel, undo/redo and reload; return capture and defects. | Integrator |
+| QA-VST-08 | COMPLETED | B | [Native input, automation, independent recall, teardown and pluginval 5/10 passed](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861494668). Replaces QA-VST-13. GDI and native text entry follow-ups remain. | Plugin |
+| QA-STUDIO-07 | ACTIVE | T | Independent native user-input journey on real instrument including Apply/Cancel, undo/redo and reload; return capture and defects. | Integrator |
+| QA-NOTES-14 | READY | N | Edit notes across repeated loop passes and tempo changes; switch track while holding a preview, undo/redo, reload and verify no wrong-track event or orphan note. Use the real app path and distinguish simulated input. | Linux + Integrator |
 | QA-REF-11 | READY | W+S | [Portable score and live engine references](https://github.com/mojomast/rizzdaw/blob/84a4d662947d0e2b6dc6fddcbfd26cb9c09f41a2/docs/evidence/forge-lab.md#shared-host-input): compare programs 0 and 32 at 48 kHz on Windows. Report local first differing frame if present; separate cross-platform fingerprints from local parity. | Linux + Plugin |
 | QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
 | QA-G7-06 | READY | L | Capture G7 creation and drop evidence and D1 guided bass journey on matching preview. Label physical listening NOT RUN if unavailable. | Linux |
@@ -92,9 +93,10 @@ Option A and legacy state. No new parameter IDs; flag unexposed controls to Inte
 | ID | State | Input | Outcome, scope and acceptance | To |
 |---|---|---|---|---|
 | PL-BROWSER-01 | COMPLETED | P+V | [128-program selector, modified feedback and session checkpoints](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7861366013). Windows review queued. | QA + Interface |
-| PL-AUTO-02 | ACTIVE | P | Extend stale-gesture fixtures: replacement during an automated drag, same-block host update and stopped restart; one balanced gesture, no old writeback or stale sound. | QA |
+| PL-AUTO-02 | COMPLETED | P | [Automated drag/replacement, same-block write and restart](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7861481872) at `420b457c`; Linux matched exact VM and test-only diff. | QA |
+| PL-GDI-11 | READY | B | [Win32 visual findings](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861494668): honor text baseline, ensure compact overlay intercepts covered controls, check 720×532 and 1280×720. Supply native comparison points. | QA + Interface |
 | PL-SEARCH-10 | READY | B | Native Windows browser text input, search-only key capture and focus release. Verify typing, Backspace, Escape and host shortcut return without changing parameter IDs. | QA + Interface |
-| PL-STATE-03 | READY | P | Exercise two live instances with clean/edited programs, reversed restore order and different block partitions; independent normalized values and same-history PCM after reopen. | RE + QA |
+| PL-STATE-03 | ACTIVE | P | Exercise two live instances with clean/edited programs, reversed restore order and different block partitions; independent normalized values and same-history PCM after reopen. | RE + QA |
 | PL-PEDAL-04 | READY | P+H | Review explicit-ID reuse via VST3 events, sustain, held-ID retrigger, channel overlap, panic and legacy trace. Compare isolated delta; return adoption decision, no wholesale DSP import. | Linux |
 | PL-ROTARY-05 | READY | P+V | Adapter modifier continuity, reserved Delete, host capture loss and fine entry with shared vectors; no retroactive rescaling or unbalanced end. | Interface |
 | PL-PORT-06 | READY | P+S | Use existing Studio patch JSON as input to Plugin import/export fixtures, including routes and patterns. Verify semantic round trip, stable program ID and no mutation on invalid input. | Integrator + RE |
@@ -113,6 +115,7 @@ expanded view with logical hit geometry, focus order, labels and change/cancel v
 | IF-BROWSER-01 | COMPLETED | V | [Delivered](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860724999) replacement rotary, session, search and modified-state contracts from `ea563814`; Linux matched all three tree identities. | Both hosts |
 | IF-ENV-01 | COMPLETED | V | [ENV1 ADSR shared section](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7861257314): `b31bd8a2`. Linux matched repository and VM trees. | Both hosts |
 | IF-FILTER-02 | ACTIVE | V | Pair cutoff and resonance with mode-aware response, unit readouts and safe reset; verify control endpoints and preview against canonical analysis. | Both hosts + Linux |
+| IF-PEAK-07 | READY | V | Prototype an accessible read-only peak/over indicator using supplied host levels, including over-range and unavailable states. Simulate held peaks and reset, label risk without a resonance threshold, no audio callback or automatic gain changes. | Plugin + Integrator |
 | IF-OSC-03 | READY | V | Coherent oscillator source, position, mix and tuning section; show active frame and verify independent A/B edits, defaults and pitch labels. | Both hosts |
 | IF-LFO-04 | READY | V | Free/sync rates, note/transport origin and modulation preview. Check division labels, phase and inactive states without a second clock. | Both hosts |
 | IF-MOD-05 | READY | V | Existing routes: source, destination, bipolar depth and removal; validate full matrix, invalid route, cancellation and canonical patch restore. | Both hosts |
