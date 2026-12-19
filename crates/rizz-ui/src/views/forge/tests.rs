@@ -2800,6 +2800,45 @@ fn playable_keybed_physical_keys_capture_velocity_ignore_repeat_and_release_on_l
 }
 
 #[test]
+fn playable_keybed_piano_keys_use_physical_layout_position() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let physical_a = |pressed| egui::Event::Key {
+        // AZERTY reports the logical letter at the physical A position as Q.
+        key: egui::Key::Q,
+        physical_key: Some(egui::Key::A),
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.input_mut().events.push(physical_a(true));
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        opening.len(),
+        1,
+        "physical A must open C4 on AZERTY: {opening:?}"
+    );
+    let KeybedIntent::NoteOn {
+        token,
+        key: 60,
+        velocity: 100,
+        ..
+    } = opening[0]
+    else {
+        panic!("unexpected physical-layout opening: {opening:?}");
+    };
+    h.input_mut().events.push(physical_a(false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token }]
+    );
+}
+
+#[test]
 fn playable_keybed_controls_precede_audition_controls_in_tab_order() {
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);

@@ -1244,6 +1244,7 @@ impl Editor {
                 },
                 egui::Event::Key {
                     key,
+                    physical_key,
                     pressed,
                     repeat,
                     modifiers,
@@ -1255,7 +1256,8 @@ impl Editor {
                     if pressed && (repeat || text_editing) {
                         continue;
                     }
-                    if let Some(physical) = Self::keybed_physical_key(key) {
+                    let performance_key = physical_key.unwrap_or(key);
+                    if let Some(physical) = Self::keybed_physical_key(performance_key) {
                         if pressed {
                             match self.keybed.press_physical(physical) {
                                 Ok(intents) => self.queue_keybed_intents(intents),
