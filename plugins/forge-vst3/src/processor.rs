@@ -51,7 +51,20 @@ unsafe fn collect_events(render: &mut RenderState, list: *mut IEventList, frames
         return;
     };
     unsafe {
-        for index in 0..list.getEventCount().min(MAX_HOST_EVENTS as i32) {
+        // An unread suffix can contain releases for currently held keys, so
+        // overflow cannot be treated as a lossless prefix. Reserve the final
+        // adapter slot for a bounded end-of-block panic in that case. This is
+        // deliberately conservative: it can retire notes whose unread suffix
+        // was irrelevant, but it never leaves a stuck voice or scans an
+        // unbounded host list. Lists within the host capacity are unchanged.
+        let count = list.getEventCount();
+        let overflow = count > MAX_HOST_EVENTS as i32;
+        let limit = if overflow {
+            MAX_HOST_EVENTS as i32 - 1
+        } else {
+            count
+        };
+        for index in 0..limit {
             let mut event: Event = std::mem::zeroed();
             if list.getEvent(index, &mut event) != kResultOk
                 || event.busIndex != 0
@@ -107,6 +120,15 @@ unsafe fn collect_events(render: &mut RenderState, list: *mut IEventList, frames
                 }
                 _ => {}
             }
+        }
+        if overflow {
+            render.dropped_events = render.dropped_events.saturating_add((count - limit) as u64);
+            push_adapter(
+                render,
+                AdapterEvent::Panic {
+                    sample: (frames - 1) as u32,
+                },
+            );
         }
     }
 }

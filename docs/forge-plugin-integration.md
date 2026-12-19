@@ -174,7 +174,16 @@ Current implementation rules:
 
 - event and automation queues have fixed maximum counts and preallocated
   backing vectors;
-- queue overflow increments a bounded drop counter rather than allocating;
+- host event overflow increments a bounded drop counter rather than allocating.
+  Lists of at most 256 events keep their exact existing prefix behavior. For an
+  oversize list, the adapter reads only the first 255 events and reserves the
+  final adapter slot for a panic at the last frame of the block, because an
+  unread suffix could contain releases for currently held keys. This overflow
+  policy is deliberately conservative rather than lossless: it can retire held
+  or newly accepted notes even when the unread suffix was irrelevant, but it is
+  pedal-independent, bounded, allocation-free and never leaves a stuck voice;
+  the following block can allocate new notes normally. Hosts requiring musical
+  continuity must chunk input so no block exceeds the fixed event capacity;
 - event-to-lane conversion uses fixed arrays and bounded scans;
 - `ForgeNode` resources are constructed in `setupProcessing`, state restore,
   controller preset selection or the bounded queue-only program worker, never

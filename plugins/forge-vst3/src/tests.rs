@@ -16391,6 +16391,163 @@ fn sustain_retrigger_release_matches_shared_runtime_bit_exactly() {
     );
 }
 
+fn host_event_limit_input(count: usize) -> Vec<Event> {
+    assert!(count >= 2);
+    let mut input = vec![note_on_id_channel(0, 60, 7, 0.9, 0)];
+    // Otherwise inert unmatched releases isolate the host-list limit from
+    // polyphony, stealing and retrigger behavior.
+    for i in 1..count - 1 {
+        input.push(note_off_id_channel(i as i32, 62, 11, 1));
+    }
+    input.push(note_off_id_channel(300, 60, 7, 0));
+    input
+}
+
+#[test]
+fn host_event_capacity_boundary_preserves_in_range_event_semantics() {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let notes = ComWrapper::new(Events(host_event_limit_input(256)))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let plugin = process_with(&p, notes.as_ptr(), null_mut(), 512);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        let events = [
+            LiveEvent {
+                sample: 0,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 0.9,
+                },
+            },
+            LiveEvent {
+                sample: 300,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+        ];
+        let direct = direct_live_blocks(&[(0, &events)], 512);
+        assert_eq!(
+            stereo_bits(&plugin),
+            stereo_bits(&direct),
+            "a 256-event in-range list must retain exact host-event semantics"
+        );
+    }
+}
+
+#[test]
+fn host_event_overflow_bounded_panic_prevents_stuck_note() {
+    fn run(count: usize) -> f32 {
+        unsafe {
+            let c = instance();
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            prepare(&c, &p, 512);
+            let notes = ComWrapper::new(Events(host_event_limit_input(count)))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let none = std::ptr::null_mut();
+            let initial = process_with(&p, notes.as_ptr(), none, 512);
+            assert!(initial.0[..300].iter().any(|&v| v != 0.));
+            let mut peak = 0_f32;
+            for index in 0..384 {
+                let (left, right) = process_with(&p, std::ptr::null_mut(), none, 512);
+                for sample in left.iter().chain(&right) {
+                    assert!(sample.is_finite());
+                    if index >= 336 {
+                        peak = peak.max(sample.abs());
+                    }
+                }
+            }
+            assert_eq!(p.setProcessing(0), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+            peak
+        }
+    }
+    let control = run(256);
+    let overflow = run(257);
+    assert_eq!(control, 0., "256-event control did not drain normally");
+    assert_eq!(
+        overflow, 0.,
+        "257-event overflow must use bounded panic recovery instead of losing the final release"
+    );
+}
+
+#[test]
+fn host_event_overflow_panic_is_pedal_safe_and_next_attack_recovers_without_allocation() {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 64);
+        let chord = ComWrapper::new(Events(vec![
+            note_on(0, 60, 0.9),
+            note_on(0, 64, 0.9),
+            note_on(0, 67, 0.9),
+        ]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        static DOWN: &[(i32, f64)] = &[(0, 1.)];
+        static UP: &[(i32, f64)] = &[(0, 0.)];
+        let down = changes(ID_SUSTAIN, DOWN);
+        let up = changes(ID_SUSTAIN, UP);
+        let mut input = vec![note_off(0, 60), note_off(0, 64), note_off(0, 67)];
+        for i in 3..254 {
+            input.push(note_off_id_channel(i % 63, 71, 55, 2));
+        }
+        input.extend([note_on(63, 69, 1.), note_on(63, 72, 1.), note_off(63, 69)]);
+        let dense = ComWrapper::new(Events(input))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let next = ComWrapper::new(Events(vec![note_on(0, 69, 1.), note_off(60, 69)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut left = [0.; 64];
+        let mut right = [0.; 64];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: 64,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: chord.as_ptr(),
+            inputParameterChanges: down.as_ptr(),
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(p.process(&mut data), kResultOk);
+            data.inputEvents = dense.as_ptr();
+            data.inputParameterChanges = null_mut();
+            assert_eq!(p.process(&mut data), kResultOk);
+            data.inputEvents = null_mut();
+            // Allow the canonical bounded panic transition to complete.
+            assert_eq!(p.process(&mut data), kResultOk);
+            assert_eq!(p.process(&mut data), kResultOk);
+        });
+        assert!(
+            left.iter().chain(&right).all(|&v| v == 0.),
+            "overflow panic must retire even pedal-held voices"
+        );
+        data.inputParameterChanges = up.as_ptr();
+        data.inputEvents = next.as_ptr();
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(p.process(&mut data), kResultOk);
+        });
+        assert!(
+            left.iter().chain(&right).any(|v| v.abs() > 0.0001),
+            "a following block must recover lane allocation after overflow panic"
+        );
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
 type AutomationBlockSpec<'a> = (i64, usize, &'a [(i32, f64)]);
 
 fn direct_automation_blocks(
