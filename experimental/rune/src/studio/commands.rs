@@ -651,6 +651,33 @@ mod tests {
 
     #[test]
     fn text_focus_keeps_window_shortcuts_out_of_browser_and_palette() -> anyhow::Result<()> {
+        fn type_text(rt: &mut Runtime<Studio>, text: &str) {
+            for c in text.chars() {
+                let event = KeyEvent::from(Key::Text(c.to_string()));
+                rt.key(event.clone());
+                rt.key_up(event);
+                rt.frame(0.016);
+            }
+        }
+
+        fn finish_query(rt: &mut Runtime<Studio>, field: fn(&Studio) -> &TextEdit) {
+            assert_eq!(field(&rt.state).text, "lead");
+            // Outside composition Rune's IME area follows the painted caret.
+            // Check its advance while the space is still the last character.
+            let before = rt.ime_area.expect("focused search caret")[0];
+            type_text(rt, " ");
+            let edit = field(&rt.state);
+            assert_eq!(edit.text, "lead ");
+            assert_eq!(edit.range(), (5, 5));
+            let after = rt.ime_area.expect("search caret after Space")[0];
+            assert!(
+                after > before,
+                "Space must advance the caret: {before} -> {after}"
+            );
+            type_text(rt, "one");
+            assert_eq!(field(&rt.state).text, "lead one");
+        }
+
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
         let mut s = Studio::new(crate::Score::load(&path, true)?);
@@ -708,20 +735,15 @@ mod tests {
             rt.key_up(ev);
         }
         rt.frame(0.016);
-        assert_eq!(crate::browser::search_text(&rt.state), "lead");
+        finish_query(&mut rt, crate::browser::search_edit);
         rt.update(|_, tx| tx.focus("arrangement", true));
         rt.frame(0.016);
         let open_palette = KeyEvent::from(Key::Command('k'));
         rt.key(open_palette.clone());
         rt.key_up(open_palette);
-        for c in "lead one".chars() {
-            let event = KeyEvent::from(Key::Text(c.to_string()));
-            rt.key(event.clone());
-            rt.key_up(event);
-            rt.frame(0.016);
-        }
+        type_text(&mut rt, "lead");
+        finish_query(&mut rt, |s| &s.commands.query);
         check(&mut rt);
-        assert_eq!(rt.state.commands.query.text, "lead one");
         assert_eq!(rt.state.song.doc().loop_enabled(), initial_loop);
         assert_eq!(rt.state.edit.group, selected);
         rt.key(KeyEvent::from(Key::Escape));

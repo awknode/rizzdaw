@@ -152,6 +152,33 @@ fn run(count: usize, case: Case, frames: usize) -> Result<()> {
             "invalid DSP sample"
         );
     }
+    // Diagnose bursts without adding branch instrumentation to a timed block.
+    // Classify by actual attack offsets, not by approximate callback number.
+    if case == Case::Active {
+        let mut stats = [(0usize, 0usize, 0u128); 3];
+        for (i, &ns) in times.iter().enumerate() {
+            let phase = (i + warmup) * frames % PERIOD;
+            let class = if (PERIOD - phase) % PERIOD < frames {
+                0
+            } else if (PERIOD + 9000 - phase) % PERIOD < frames {
+                1
+            } else {
+                2
+            };
+            let (total, misses, worst) = &mut stats[class];
+            *total += 1;
+            *misses += usize::from(ns * RATE as u128 > frames as u128 * 1_000_000_000);
+            *worst = (*worst).max(ns);
+        }
+        for (kind, (total, misses, worst)) in
+            ["attack", "release", "between"].into_iter().zip(stats)
+        {
+            eprintln!(
+                "frames={frames} tracks={count} {kind} misses={misses}/{total} worst_us={:.3}",
+                worst as f64 / 1000.
+            );
+        }
+    }
     times.sort_unstable();
     let us = |p: usize| times[(blocks * p).div_ceil(100) - 1] as f64 / 1000.;
     let mean = times.iter().sum::<u128>() as f64 / blocks as f64 / 1000.;

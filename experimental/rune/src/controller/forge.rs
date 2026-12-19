@@ -1227,6 +1227,78 @@ mod tests {
     }
 
     #[test]
+    fn quartet_reopens_with_independent_patches_notes_and_curved_effect() -> Result<()> {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        use rizz_engine::automation::{Point, Shape};
+        let dir = folder("quartet")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let mut parts = Vec::new();
+        for (preset, start, key, velocity) in [
+            ("Gold Finch", 3937, 76, 92),
+            ("Balsa Hammer", 3872, 62, 83),
+            ("Ballast", 3840, 38, 110),
+            ("Soft Focus", 3910, 69, 73),
+        ] {
+            let owner = ctl.add_forge_track(preset)?;
+            let track = ctl.project().track(owner).unwrap();
+            let slot = track.native_instrument().unwrap().id;
+            let source = track.clips()[0].clone();
+            ctl.add_note(&source, start, key, velocity)?;
+            parts.push((owner, slot, source.id(), preset, start, key, velocity));
+        }
+        let target = DeviceTarget::Track(parts[1].0);
+        let filter = ctl.insert_builtin(target, 0, BuiltinKind::Filter)?;
+        for (tick, value) in [(0, 500.), (960, 1500.)] {
+            ctl.edit_automation(
+                target,
+                filter,
+                "freq_hz",
+                None,
+                Some(Point {
+                    tick,
+                    value,
+                    shape: Shape::Curved,
+                }),
+            )?;
+        }
+        let previous = ctl.project().clone();
+        ctl.assign_live_preset(parts[0].0, "Ballast")?;
+        for &(owner, _, clip, ..) in &parts {
+            assert!(Arc::ptr_eq(
+                previous.track(owner).unwrap().clip(clip).unwrap(),
+                ctl.project().track(owner).unwrap().clip(clip).unwrap()
+            ));
+        }
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&previous, ctl.project()));
+        let mut reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(
+            reopened.automation_lane(target, filter, "freq_hz")?.at(240),
+            Some(656.25)
+        );
+        for (owner, slot, clip, preset, start, key, velocity) in parts {
+            let track = reopened.project().track(owner).unwrap();
+            let instrument = track.native_instrument().unwrap();
+            assert!(live_midi(track));
+            assert_eq!(instrument.id, slot);
+            assert_eq!(
+                patch_preset(&instrument.patch_json).as_deref(),
+                Some(preset)
+            );
+            assert_eq!(reopened.audio.plan.device_available(slot), Some(true));
+            let source = track.clip(clip).unwrap().clone();
+            let note = DocumentController::midi_grid(&source)?.notes[0];
+            assert_eq!(
+                (note.start, note.key, note.velocity),
+                (start, key, velocity)
+            );
+            reopened.transpose_midi(&source, 1)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn live_track_creation_is_one_edit_with_a_four_bar_pattern() -> Result<()> {
         let dir = folder("live-new")?;
         let path = DocumentController::create(&dir.0.join("Song.rizz"))?;

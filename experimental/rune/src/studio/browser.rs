@@ -2625,8 +2625,8 @@ fn compact_row_view(
 }
 
 #[cfg(test)]
-pub(super) fn search_text(s: &Studio) -> &str {
-    &s.browser.search.text
+pub(super) fn search_edit(s: &Studio) -> &TextEdit {
+    &s.browser.search
 }
 
 #[cfg(test)]
