@@ -45,10 +45,38 @@ pub const ROTARY_CONTROL_FLOW_SPACING: f32 = 8.;
 
 const _: () = assert!(ROTARY_CONTROL_MINIMUM_SIZE.width < ROTARY_CONTROL_COMPACT_SIZE.width);
 
+const STEP_VALUE_CAPTIONS: [&str; 32] = [
+    "Step 1", "Step 2", "Step 3", "Step 4", "Step 5", "Step 6", "Step 7", "Step 8", "Step 9",
+    "Step 10", "Step 11", "Step 12", "Step 13", "Step 14", "Step 15", "Step 16", "Step 17",
+    "Step 18", "Step 19", "Step 20", "Step 21", "Step 22", "Step 23", "Step 24", "Step 25",
+    "Step 26", "Step 27", "Step 28", "Step 29", "Step 30", "Step 31", "Step 32",
+];
+const STEP_GLIDE_CAPTIONS: [&str; 32] = [
+    "Glide 1", "Glide 2", "Glide 3", "Glide 4", "Glide 5", "Glide 6", "Glide 7", "Glide 8",
+    "Glide 9", "Glide 10", "Glide 11", "Glide 12", "Glide 13", "Glide 14", "Glide 15", "Glide 16",
+    "Glide 17", "Glide 18", "Glide 19", "Glide 20", "Glide 21", "Glide 22", "Glide 23", "Glide 24",
+    "Glide 25", "Glide 26", "Glide 27", "Glide 28", "Glide 29", "Glide 30", "Glide 31", "Glide 32",
+];
+
+fn step_lane_caption(key: &str) -> Option<&'static str> {
+    for prefix in ["lfo1.step.", "lfo2.step.", "lfo3.step.", "lfo4.step."] {
+        let Some(rest) = key.strip_prefix(prefix) else {
+            continue;
+        };
+        let (number, kind) = rest.split_once('.')?;
+        let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+        return match kind {
+            "value" => STEP_VALUE_CAPTIONS.get(index).copied(),
+            "glide" => STEP_GLIDE_CAPTIONS.get(index).copied(),
+            _ => None,
+        };
+    }
+    None
+}
+
 /// Canonical concise caption for production rotary scalar controls. Keys are
 /// deliberately enumerated so hosts cannot invent inconsistent captions for
-/// the shared instrument surface. Step-sequencer lanes are intentionally
-/// outside this rotary component.
+/// the shared instrument surface.
 pub fn rotary_control_caption(key: &str) -> Option<&'static str> {
     if key == "glide.time" {
         return Some("Glide time");
@@ -57,6 +85,9 @@ pub fn rotary_control_caption(key: &str) -> Option<&'static str> {
         && (1..=16).contains(&slot)
     {
         return Some("Depth");
+    }
+    if let Some(caption) = step_lane_caption(key) {
+        return Some(caption);
     }
     match key {
         "macro1" => return Some("Macro 1"),
@@ -741,17 +772,7 @@ mod tests {
     fn production_rotary_captions_cover_primary_continuous_keys() {
         for descriptor in rizz_dsp::forge::params::DESCRIPTORS.iter() {
             let key = descriptor.key;
-            let production_key = key.starts_with("osc1.")
-                || key.starts_with("osc2.")
-                || key.starts_with("filter1.")
-                || key.starts_with("filter2.")
-                || key.starts_with("env1.")
-                || key.starts_with("env2.")
-                || key.starts_with("env3.")
-                || (key.starts_with("lfo") && !key.contains(".step."))
-                || key.starts_with("macro")
-                || key == "glide.time";
-            if production_key && matches!(descriptor.taper, Taper::Linear | Taper::Log) {
+            if matches!(descriptor.taper, Taper::Linear | Taper::Log) {
                 assert!(
                     rotary_control_caption(key).is_some(),
                     "missing caption for {key}"
@@ -767,7 +788,11 @@ mod tests {
             Some("Release bend")
         );
         assert_eq!(rotary_control_caption("lfo4.rate"), Some("Free rate"));
-        assert_eq!(rotary_control_caption("lfo1.step.1.value"), None);
+        assert_eq!(rotary_control_caption("lfo1.step.1.value"), Some("Step 1"));
+        assert_eq!(
+            rotary_control_caption("lfo4.step.32.glide"),
+            Some("Glide 32")
+        );
         assert_eq!(rotary_control_caption("matrix.1.depth"), Some("Depth"));
         assert_eq!(rotary_control_caption("matrix.17.depth"), None);
     }

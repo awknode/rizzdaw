@@ -958,6 +958,8 @@ fn production_rotary_controls_cover_oscillator_and_voice_scalars() {
 
 #[test]
 fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
+    let mut draft = fixture();
+    draft.set("lfo1.shape", json!("steps")).unwrap();
     let mut h = Harness::builder()
         .with_size(vec2(1280., 1100.))
         .with_step_dt(1. / 60.)
@@ -971,7 +973,7 @@ fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
                     page: Page::Mod,
                     ..Editor::default()
                 },
-                fixture(),
+                draft,
             ),
         );
     h.run_steps(4);
@@ -981,6 +983,8 @@ fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
         "Attack · env1.attack",
         "Decay · env1.decay",
         "Release bend · env1.release_curve",
+        "Step 1 · lfo1.step.1.value",
+        "Glide 1 · lfo1.step.1.glide",
     ] {
         assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
     }
@@ -998,6 +1002,17 @@ fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(3);
     assert!(h.state().1.plain("lfo1.rate").unwrap() > rate_before);
+
+    h.get_by_label("Step 1 · lfo1.step.1.value").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.state().1.plain("lfo1.step.1.value").unwrap() > 0.);
+    h.get_by_label("Glide 1 · lfo1.step.1.glide").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["lfo1.step.1.glide"], json!(0.01));
 
     let depth_before = h.state().1.plain("matrix.1.depth").unwrap();
     h.get_by_label("Depth · matrix.1.depth").focus();
