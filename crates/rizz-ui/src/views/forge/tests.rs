@@ -1765,6 +1765,66 @@ fn keyboard_preset_browsing_previews_and_cancel_restores_opening_sound() {
 }
 
 #[test]
+fn scoped_preset_clear_restores_selected_identity_in_zero_match_and_compact_lists() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Find preset").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("deep".into()));
+    h.run_steps(3);
+    assert!(h.query_all_by_label("No matches").count() > 0);
+    assert!(h.query_all_by_label("0 / 128").count() > 0);
+    assert_eq!(h.query_all_by_label("Clear preset search").count(), 1);
+    assert!(
+        h.get_by_label("Find preset").is_focused(),
+        "search focus before Escape"
+    );
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.state().0.browser.query(), "");
+    assert_eq!(h.state().0.browser.cursor(), Some(0));
+
+    h.event(egui::Event::Text("deep".into()));
+    h.run_steps(3);
+    h.get_by_label("Clear preset search").click();
+    h.run_steps(3);
+    assert_eq!(h.state().0.browser.query(), "");
+    assert_eq!(h.state().0.browser.cursor(), Some(0));
+    assert!(h.query_all_by_label("1 of 128 · 128 total").count() > 0);
+
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label("Wobble 1/8T").any(|row| {
+            row.accesskit_node()
+                .description()
+                .is_some_and(|description| description.contains("Keyboard cursor"))
+        }),
+        "compact browser row exposes restored keyboard cursor"
+    );
+}
+
+#[test]
 fn custom_preset_capture_is_hidden_until_host_opts_in() {
     let draft = fixture();
     let mut h = Harness::builder()

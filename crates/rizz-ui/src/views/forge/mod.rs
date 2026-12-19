@@ -419,14 +419,20 @@ impl Editor {
                     300.
                 };
                 let browser_frame = factory_browser_frame(picker_width, 240.).ok();
+                let escape_pressed = ui.input(|input| input.key_pressed(egui::Key::Escape));
                 let browser_view = browser_frame
                     .map(|frame| factory_browser_view(&self.browser, inputs.presets, draft, frame));
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut query_text)
-                        .desired_width(if narrow { 112. } else { 192. })
+                        .desired_width(
+                            browser_frame
+                                .map(|frame| frame.search_bounds.width)
+                                .unwrap_or(if narrow { 112. } else { 192. }),
+                        )
                         .hint_text("Find preset"),
                 );
                 let search_id = search.id;
+                let search_escape_focused = search.has_focus() || search.lost_focus();
                 let enter_pressed = preset_enter_pressed(ui);
                 let search_focused =
                     search.has_focus() || (enter_pressed && search.lost_focus());
@@ -441,6 +447,25 @@ impl Editor {
                         .map(|view| view.search_help.as_str())
                         .unwrap_or("Filter presets by name or exact factory metadata."),
                 );
+                if search_escape_focused && escape_pressed {
+                    let selected_name = draft.name().to_owned();
+                    self.browser
+                        .clear_query_to_selection(inputs.presets, &selected_name);
+                    ui.ctx().memory_mut(|memory| memory.request_focus(search_id));
+                }
+                if let Some(view) = &browser_view {
+                    let clear = describe(
+                        ui.add_enabled(view.clear.enabled, egui::Button::new(&view.clear.label)),
+                        &view.clear.accessibility_label,
+                        &view.clear.accessibility_help,
+                    );
+                    if clear.clicked() {
+                        let selected_name = draft.name().to_owned();
+                        self.browser
+                            .clear_query_to_selection(inputs.presets, &selected_name);
+                        ui.ctx().memory_mut(|memory| memory.request_focus(search_id));
+                    }
+                }
                 let matches: Vec<_> = self
                     .browser
                     .matching_indices(inputs.presets)
@@ -497,6 +522,7 @@ impl Editor {
                                                 &row.accessibility_help,
                                             );
                                             if row.cursor {
+                                                choice.scroll_to_me(Some(egui::Align::Center));
                                                 ui.painter().rect_stroke(
                                                     choice.rect.expand2(vec2(2., 1.)),
                                                     3.,
@@ -507,7 +533,12 @@ impl Editor {
                                             if choice.clicked() {
                                                 self.error = self
                                                     .browser
-                                                    .choose_match(draft, inputs.presets, row.match_index)
+                                                    .choose_match_named(
+                                                        draft,
+                                                        inputs.presets,
+                                                        row.match_index,
+                                                        &row.name,
+                                                    )
                                                     .err();
                                             }
                                         }
@@ -521,13 +552,6 @@ impl Editor {
                         "Choose preset",
                         "Replace the local draft with a preset.",
                     );
-                    if let Some(view) = &browser_view {
-                        describe(
-                            ui.colored_label(theme::TEXT_DIM, &view.status_text),
-                            "Preset browser status",
-                            &view.status_accessibility,
-                        );
-                    }
                     if let Some(factory) = rizz_dsp::forge::presets::find(draft.name()) {
                         let mut filter_query = None;
                         for (field, value) in [
@@ -553,6 +577,13 @@ impl Editor {
                             ui.ctx().memory_mut(|memory| memory.request_focus(search_id));
                         }
                     }
+                }
+                if let Some(view) = &browser_view {
+                    describe(
+                        ui.colored_label(theme::TEXT_DIM, &view.status_text),
+                        "Preset browser status",
+                        &view.status_accessibility,
+                    );
                 }
                 if self.custom_preset_capture {
                     ui.separator();

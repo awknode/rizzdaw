@@ -1207,16 +1207,26 @@ fn factory_browser_vectors_cover_selection_edit_cancel_focus_hierarchy_and_resiz
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(report.compact.compact);
     assert!(!report.expanded.compact);
-    assert_eq!(report.focus_order, [1, 2, 3]);
+    assert_eq!(report.focus_order, [2, 3, 4]);
     assert_eq!(report.hierarchy.len(), 3);
     assert!(report.explicit_choice_cleared_query);
     assert!(report.explicit_choice_cleared_cursor);
+    assert_eq!(report.clear_restore_match_index, 0);
+    assert!(report.clear_restored_selected_cursor);
+    assert!(report.clear_kept_draft_patch);
+    assert!(report.stale_out_of_range_rejected);
+    assert!(report.stale_mismatched_in_range_rejected);
+    assert!(report.stale_rejection_preserved_patch);
     assert!(report.cancel_restored_opening_patch);
     assert!(report.narrow_width_rejected);
     assert!(report.short_height_rejected);
     assert!(report.edited_status.contains("modified from factory"));
     assert!(report.canceled_status.contains("factory unmodified"));
-    assert!(report.row_activation_contract.contains("choose_match"));
+    assert!(
+        report
+            .row_activation_contract
+            .contains("choose_match_named")
+    );
 }
 
 #[test]
@@ -2192,6 +2202,15 @@ fn factory_browser_view_exposes_hierarchy_focus_geometry_and_session_status() {
         compact.search_bounds.height,
         browser::FACTORY_BROWSER_SEARCH_HEIGHT
     );
+    assert_eq!(
+        compact.clear_bounds.height,
+        browser::FACTORY_BROWSER_SEARCH_HEIGHT
+    );
+    assert_eq!(
+        compact.search_bounds.right() + browser::FACTORY_BROWSER_SPACING,
+        compact.clear_bounds.x
+    );
+    assert_eq!(compact.clear_bounds.right(), 300.);
     assert_eq!(compact.status_bounds.bottom(), 180.);
     let expanded = browser::factory_browser_frame(640., 360.).unwrap();
     assert!(!expanded.compact);
@@ -2201,7 +2220,7 @@ fn factory_browser_view_exposes_hierarchy_focus_geometry_and_session_status() {
 
     let view = browser::factory_browser_view(&browser, &presets, &draft, compact);
     assert_eq!(view.rows.len(), 3);
-    assert_eq!(view.rows[0].focus_order, 1);
+    assert_eq!(view.rows[0].focus_order, 2);
     assert_eq!(view.rows[0].match_index, 0);
     assert!(view.rows[0].selected);
     assert!(view.rows[0].cursor);
@@ -2213,7 +2232,13 @@ fn factory_browser_view_exposes_hierarchy_focus_geometry_and_session_status() {
             .accessibility_help
             .contains("Replace the local draft")
     );
-    assert_eq!(view.rows[1].focus_order, 2);
+    assert_eq!(view.rows[1].focus_order, 3);
+    assert_eq!(view.clear.label, "Clear");
+    assert!(!view.clear.enabled);
+    assert_eq!(view.clear.restore_match_index, Some(0));
+    assert_eq!(view.clear.focus_order, 1);
+    assert_eq!(view.clear.bounds, compact.clear_bounds);
+    assert!(view.clear.accessibility_help.contains("current sound"));
     assert!(!view.rows[1].selected);
     assert!(!view.groups.is_empty());
     assert!(view.groups.iter().all(|group| group.row_count > 0));
@@ -2356,6 +2381,62 @@ fn failed_preset_choice_preserves_browser_query_and_cursor() {
     );
     assert_eq!(browser.query(), "broken");
     assert_eq!(draft.patch(), &json!({"version":1,"set":{}}));
+}
+
+#[test]
+fn scoped_browser_clear_restores_selection_and_named_activation_rejects_stale_rows() {
+    let presets = ["Wobble 1/8T", "Deep Diction", "Cloud Map"]
+        .into_iter()
+        .map(|name| Preset::from_factory(rizz_dsp::forge::presets::find(name).unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    let cloud = rizz_dsp::forge::presets::find("Cloud Map").unwrap();
+    let mut draft =
+        Draft::new(target(), serde_json::from_str(&cloud.patch_json()).unwrap()).unwrap();
+    let opening = draft.patch().clone();
+    let mut browser = browser::PresetBrowser::new();
+
+    browser.set_query("deep");
+    assert_eq!(browser.matching_indices(&presets), vec![1]);
+    assert_eq!(
+        browser.clear_query_to_selection(&presets, draft.name()),
+        Some(2)
+    );
+    assert_eq!(browser.query(), "");
+    assert_eq!(browser.cursor(), Some(2));
+    assert_eq!(draft.patch(), &opening);
+
+    browser.set_query("cloud");
+    assert_eq!(
+        browser.restore_cursor_to_selection(&presets, draft.name()),
+        Some(0)
+    );
+    assert_eq!(browser.query(), "cloud");
+
+    browser.set_query("deep");
+    assert!(
+        browser
+            .choose_match_named(&mut draft, &presets, 0, "Cloud Map")
+            .is_err()
+    );
+    assert_eq!(browser.query(), "deep");
+    assert_eq!(draft.patch(), &opening);
+
+    browser.set_query("cloud");
+    assert!(
+        browser
+            .choose_match_named(&mut draft, &presets, 0, "Deep Diction")
+            .is_err()
+    );
+    assert_eq!(browser.query(), "cloud");
+    assert_eq!(draft.patch(), &opening);
+
+    let chosen = browser
+        .choose_match_named(&mut draft, &presets, 0, "Cloud Map")
+        .unwrap();
+    assert_eq!(chosen.name, "Cloud Map");
+    assert_eq!(browser.query(), "");
+    assert_eq!(browser.cursor(), None);
+    assert_eq!(draft.name(), "Cloud Map");
 }
 
 #[test]

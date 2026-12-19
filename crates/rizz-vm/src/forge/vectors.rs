@@ -1386,6 +1386,7 @@ pub struct FactoryBrowserResizeVector {
     pub compact: bool,
     pub row_height: f32,
     pub search_bounds: LogicalRect,
+    pub clear_bounds: LogicalRect,
     pub list_bounds: LogicalRect,
     pub status_bounds: LogicalRect,
     pub list_content_height: f32,
@@ -1428,6 +1429,7 @@ fn browser_resize_vector(
         compact: frame.compact,
         row_height: frame.row_height,
         search_bounds: frame.search_bounds,
+        clear_bounds: frame.clear_bounds,
         list_bounds: frame.list_bounds,
         status_bounds: frame.status_bounds,
         list_content_height: view.list_content_height,
@@ -1455,6 +1457,12 @@ pub struct FactoryBrowserVectorReport {
     pub previewed_status: String,
     pub explicit_choice_cleared_query: bool,
     pub explicit_choice_cleared_cursor: bool,
+    pub clear_restore_match_index: usize,
+    pub clear_restored_selected_cursor: bool,
+    pub clear_kept_draft_patch: bool,
+    pub stale_out_of_range_rejected: bool,
+    pub stale_mismatched_in_range_rejected: bool,
+    pub stale_rejection_preserved_patch: bool,
     pub edited_status: String,
     pub cancel_restored_opening_patch: bool,
     pub canceled_status: String,
@@ -1517,7 +1525,7 @@ pub fn validate_factory_browser_vectors(
         .iter()
         .map(|row| row.hierarchy.clone())
         .collect::<Vec<_>>();
-    if focus_order != [1, 2, 3] || hierarchy.iter().any(|path| !path.contains('/')) {
+    if focus_order != [2, 3, 4] || hierarchy.iter().any(|path| !path.contains('/')) {
         return Err("factory browser hierarchy/focus vector mismatch".into());
     }
 
@@ -1551,7 +1559,7 @@ pub fn validate_factory_browser_vectors(
     if !previewed_status.contains("local changes") {
         return Err("factory browser preview did not remain local-edit state".into());
     }
-    let chosen = browser.choose_match(&mut draft, &presets, 0)?;
+    let chosen = browser.choose_match_named(&mut draft, &presets, 0, &scoped_match_names[0])?;
     if chosen.name != scoped_match_names[0] {
         return Err("factory browser explicit row choice mismatch".into());
     }
@@ -1559,6 +1567,41 @@ pub fn validate_factory_browser_vectors(
     let explicit_choice_cleared_cursor = browser.cursor().is_none();
     if !explicit_choice_cleared_query || !explicit_choice_cleared_cursor {
         return Err("factory browser explicit choice did not clear query/cursor".into());
+    }
+
+    browser.set_query("deep");
+    if browser.matching_indices(&presets) != [1] {
+        return Err("factory browser clear fixture query mismatch".into());
+    }
+    let patch_before_clear = draft.patch().clone();
+    let clear_restore_match_index = browser
+        .clear_query_to_selection(&presets, draft.name())
+        .ok_or("factory browser clear did not restore selected identity")?;
+    let clear_kept_draft_patch = draft.patch() == &patch_before_clear;
+    let clear_view = factory_browser_view(&browser, &presets, &draft, frame);
+    let clear_restored_selected_cursor = clear_view
+        .rows
+        .get(clear_restore_match_index)
+        .is_some_and(|row| row.selected && row.cursor && row.name == draft.name());
+    if !browser.query().is_empty() || !clear_kept_draft_patch || !clear_restored_selected_cursor {
+        return Err("factory browser clear did not restore selection without mutation".into());
+    }
+
+    browser.set_query("deep");
+    let stale_patch = draft.patch().clone();
+    let stale_out_of_range_rejected = browser
+        .choose_match_named(&mut draft, &presets, 1, "Deep Diction")
+        .is_err();
+    browser.set_query("cloud");
+    let stale_mismatched_in_range_rejected = browser
+        .choose_match_named(&mut draft, &presets, 0, "Deep Diction")
+        .is_err();
+    let stale_rejection_preserved_patch = draft.patch() == &stale_patch;
+    if !stale_out_of_range_rejected
+        || !stale_mismatched_in_range_rejected
+        || !stale_rejection_preserved_patch
+    {
+        return Err("factory browser stale row activation was not rejected safely".into());
     }
 
     draft.set_plain("osc1.pos", 0.625)?;
@@ -1584,13 +1627,19 @@ pub fn validate_factory_browser_vectors(
         previewed_status,
         explicit_choice_cleared_query,
         explicit_choice_cleared_cursor,
+        clear_restore_match_index,
+        clear_restored_selected_cursor,
+        clear_kept_draft_patch,
+        stale_out_of_range_rejected,
+        stale_mismatched_in_range_rejected,
+        stale_rejection_preserved_patch,
         edited_status,
         cancel_restored_opening_patch,
         canceled_status,
         focus_order,
         hierarchy,
-        preview_contract: "keyboard preview_move/preview_key preview locally; explicit choose/choose_match commits the editor selection",
-        row_activation_contract: "row activation is immediate explicit choose_match selection, not hover preview",
+        preview_contract: "keyboard preview_move/preview_key preview locally; explicit choose/choose_match_named commits the editor selection",
+        row_activation_contract: "row activation is immediate explicit choose_match_named selection with row identity validation, not hover preview",
     })
 }
 
