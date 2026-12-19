@@ -236,8 +236,9 @@ def client_matches_target(row, width, height, target_width, target_height):
     if (width, height) == (target_width, target_height):
         return True
     return (chrome_documented(row) and isinstance(width, int) and isinstance(height, int)
-            and target_width - 32 <= width < target_width
-            and target_height - 32 <= height <= target_height)
+            and target_width - 32 <= width <= target_width
+            and target_height - 32 <= height <= target_height
+            and (width < target_width or height < target_height))
 
 
 def scenario_problems(row):

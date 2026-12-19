@@ -281,7 +281,13 @@ def main():
     row(cosmetic, "K")["blocking_defects"] = [{"severity": "tier-4-cosmetic", "summary": "minor cosmetic artifact"}]
     expect("tier4-cosmetic-alone-not-blocking", check(cosmetic))
 
-    print("welcome-recovery-successor fixtures: 33 passed")
+    height_chrome = copy.deepcopy(valid)
+    row(height_chrome, "C")["physical_height"] = 900
+    row(height_chrome, "C")["logical_client_height"] = 884
+    row(height_chrome, "C")["window_chrome"] = "1600x900 target window; 16 logical vertical pixels consumed by window chrome"
+    expect("documented-height-only-window-chrome-accepted", check(height_chrome))
+
+    print("welcome-recovery-successor fixtures: 34 passed")
     return 0
 
 
