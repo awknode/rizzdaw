@@ -1019,6 +1019,169 @@ fn oscillators_page_exposes_voice_and_routing_controls() {
     }
 }
 
+fn voice_harness_with_draft(
+    draft: Draft,
+    width: f32,
+    height: f32,
+) -> Harness<'static, (Editor, Draft)> {
+    Harness::builder()
+        .with_size(vec2(width, height))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        )
+}
+
+#[test]
+fn voice_section_exposes_conditional_enabled_states_and_integer_keyboard_input() {
+    let mut draft = fixture();
+    draft.set("polyphony", json!(4)).unwrap();
+    let mut h = voice_harness_with_draft(draft, 1280., 900.);
+    h.run_steps(4);
+    assert!(
+        !h.get_by_label("Polyphony · polyphony")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.get_by_label("Glide trigger · glide.trigger")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.get_by_label("Glide type · glide.type")
+            .accesskit_node()
+            .is_disabled()
+    );
+
+    h.get_by_label("Polyphony · polyphony").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["polyphony"], json!(5));
+
+    h.state_mut().1.set("mode", json!("mono")).unwrap();
+    h.run_steps(4);
+    assert!(
+        h.get_by_label("Polyphony · polyphony")
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["polyphony"], json!(5));
+
+    h.state_mut().1.set_plain("glide.time", 0.2).unwrap();
+    h.run_steps(4);
+    assert!(
+        !h.get_by_label("Glide trigger · glide.trigger")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        !h.get_by_label("Glide type · glide.type")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.query_all_by_label_contains("Mono · 1 shared voice · 200.0 ms glide")
+            .count()
+            > 0
+    );
+}
+
+#[test]
+fn compact_voice_section_uses_deterministic_wrapped_rows_without_overlap() {
+    let mut h = voice_harness_with_draft(fixture(), 360., 1100.);
+    h.run_steps(4);
+    let mode = h.get_by_label("Voice mode · mode").rect();
+    let polyphony = h.get_by_label("Polyphony · polyphony").rect();
+    let routing = h.get_by_label("Filter routing · routing").rect();
+    let glide = h.get_by_label("Glide time · glide.time").rect();
+    let trigger = h.get_by_label("Glide trigger · glide.trigger").rect();
+    let glide_type = h.get_by_label("Glide type · glide.type").rect();
+    assert!(
+        (mode.top() - polyphony.top()).abs() < 40.,
+        "compact first-row mismatch: {mode:?} {polyphony:?}"
+    );
+    assert!(
+        routing.top() > mode.top() + 40.,
+        "routing did not wrap: {mode:?} {routing:?}"
+    );
+    assert!(
+        (glide.top() - trigger.top()).abs() < 40.,
+        "compact glide row mismatch: {glide:?} {trigger:?}"
+    );
+    assert!(
+        glide_type.top() > glide.top() + 40.,
+        "glide type did not wrap: {glide:?} {glide_type:?}"
+    );
+    for (name, a, b) in [
+        ("mode/polyphony", mode, polyphony),
+        ("routing/glide", routing, glide),
+        ("trigger/glide type", trigger, glide_type),
+    ] {
+        assert!(
+            a.right() <= b.left() + 1.
+                || b.right() <= a.left() + 1.
+                || a.bottom() <= b.top() + 1.
+                || b.bottom() <= a.top() + 1.,
+            "{name} overlap: {a:?} {b:?}"
+        );
+    }
+}
+
+#[test]
+fn voice_bass_to_lead_edit_preserves_unrelated_routes_and_sound_state() {
+    let route = json!({"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4});
+    let draft = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        json!({
+            "version":1,
+            "set":{"osc1.level":0.35,"filter1.cutoff":0.18},
+            "route":[route.clone()]
+        }),
+    )
+    .unwrap();
+    let mut h = voice_harness_with_draft(draft, 1280., 900.);
+    h.run_steps(4);
+    h.state_mut().1.set("mode", json!("mono")).unwrap();
+    h.state_mut().1.set("polyphony", json!(1)).unwrap();
+    h.state_mut().1.set_plain("glide.time", 0.18).unwrap();
+    h.state_mut()
+        .1
+        .set("glide.trigger", json!("legato"))
+        .unwrap();
+    h.state_mut().1.set("glide.type", json!("rate")).unwrap();
+    h.state_mut().1.set_plain("filter1.cutoff", 4000.).unwrap();
+    h.run_steps(4);
+    let patch = h.state().1.patch();
+    assert_eq!(patch["route"], json!([route]));
+    assert_eq!(patch["set"]["osc1.level"], json!(0.35));
+    assert_eq!(patch["set"]["mode"], json!("mono"));
+    assert_eq!(patch["set"]["glide.trigger"], json!("legato"));
+    assert_eq!(patch["set"]["glide.type"], json!("rate"));
+    assert!(
+        h.query_all_by_label_contains("Mono · 1 shared voice · 180.0 ms glide")
+            .count()
+            > 0
+    );
+}
+
 #[test]
 fn instrument_overview_modulation_card_is_visible_and_navigates() {
     let mut h = Harness::builder()

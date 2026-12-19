@@ -10,6 +10,10 @@ use crate::vm::forge::oscillator::{
     OSCILLATOR_SECTION_VALUE_SUFFIXES, OscillatorSectionView, oscillator_key,
     oscillator_section_required_height, oscillator_section_view_with_frames,
 };
+use crate::vm::forge::voice::{
+    VOICE_SECTION_COMPACT_WIDTH, VOICE_SECTION_MINIMUM_WIDTH, VoiceChoiceView, VoiceScalarView,
+    voice_section_required_height, voice_section_view,
+};
 use rizz_dsp::forge::recipes;
 use serde_json::Value;
 use std::sync::Arc;
@@ -312,6 +316,142 @@ impl Editor {
         }
     }
 
+    fn voice_choice_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &VoiceChoiceView) {
+        let label = format!("{} · {}", lane.caption, lane.key);
+        let mut selected_wire = None;
+        ui.add_enabled_ui(lane.enabled, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.colored_label(theme::TEXT_DIM, &lane.caption);
+                let response = egui::ComboBox::from_id_salt(("forge-voice", &lane.key))
+                    .width((lane.bounds.width - 8.).clamp(92., 132.))
+                    .selected_text(&lane.value)
+                    .show_ui(ui, |ui| {
+                        for option in &lane.choices {
+                            let widget = egui::Button::selectable(option.selected, &option.label);
+                            let response = ui.add_enabled(option.enabled, widget);
+                            let response = if let Some(reason) = &option.disabled_reason {
+                                response.on_hover_text(reason)
+                            } else {
+                                response
+                            };
+                            if response.clicked() {
+                                selected_wire = Some(option.wire.clone());
+                            }
+                        }
+                    })
+                    .response;
+                describe(response, &label, &lane.accessibility_help);
+            });
+        });
+        if let Some(wire) = selected_wire {
+            self.error = d.set(&lane.key, wire).err();
+        }
+    }
+
+    fn voice_scalar_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &VoiceScalarView) {
+        if lane.enabled {
+            self.control_sized(ui, d, &lane.key, &lane.caption, lane.bounds.width);
+        } else {
+            ui.add_enabled_ui(false, |ui| {
+                self.control_sized(ui, d, &lane.key, &lane.caption, lane.bounds.width);
+            });
+        }
+    }
+
+    fn voice_detail_section(&mut self, ui: &mut Ui, d: &mut Draft) {
+        let width = ui.available_width();
+        if width < VOICE_SECTION_MINIMUM_WIDTH {
+            ui.colored_label(
+                theme::WARNING,
+                format!(
+                    "Voice section requires at least {VOICE_SECTION_MINIMUM_WIDTH:.0} logical points; host scrolling or expansion is required"
+                ),
+            );
+            return;
+        }
+        let height = match voice_section_required_height(width) {
+            Ok(height) => height,
+            Err(error) => {
+                ui.colored_label(theme::WARNING, format!("Voice section: {error}"));
+                return;
+            }
+        };
+        let view = match voice_section_view(d, width, height) {
+            Ok(view) => view,
+            Err(error) => {
+                ui.colored_label(theme::WARNING, format!("Voice section: {error}"));
+                return;
+            }
+        };
+        let compact = width < VOICE_SECTION_COMPACT_WIDTH;
+        debug_assert_eq!(compact, view.frame.compact);
+        let (outer, _) = ui.allocate_exact_size(
+            egui::vec2(
+                width.max(VOICE_SECTION_MINIMUM_WIDTH),
+                view.frame.required_height,
+            ),
+            egui::Sense::hover(),
+        );
+        for (bounds, text, label, help, strong) in [
+            (
+                view.frame.title_bounds,
+                view.title.to_ascii_uppercase(),
+                view.title.clone(),
+                view.accessibility_status.clone(),
+                true,
+            ),
+            (
+                view.frame.status_bounds,
+                view.status_text.clone(),
+                format!("{} status", view.title),
+                view.accessibility_status.clone(),
+                false,
+            ),
+        ] {
+            let rect = egui::Rect::from_min_size(
+                outer.min + egui::vec2(bounds.x, bounds.y),
+                egui::vec2(bounds.width, bounds.height),
+            );
+            let mut text_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            let mut rich = egui::RichText::new(text).size(if compact { 10. } else { 11. });
+            if strong {
+                rich = rich.strong();
+            }
+            let response =
+                text_ui.colored_label(if strong { theme::TEXT_DIM } else { theme::TEXT }, rich);
+            describe(response, &label, &help);
+        }
+        for item in &view.frame.items {
+            let rect = egui::Rect::from_min_size(
+                outer.min + egui::vec2(item.bounds.x, item.bounds.y),
+                egui::vec2(item.bounds.width, item.bounds.height),
+            );
+            let mut control_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .id_salt(("forge-voice-control", item.key)),
+            );
+            match item.key {
+                "mode" => self.voice_choice_control(&mut control_ui, d, &view.mode),
+                "polyphony" => self.voice_scalar_control(&mut control_ui, d, &view.polyphony),
+                "routing" => self.voice_choice_control(&mut control_ui, d, &view.routing),
+                "glide.time" => self.voice_scalar_control(&mut control_ui, d, &view.glide_time),
+                "glide.trigger" => {
+                    self.voice_choice_control(&mut control_ui, d, &view.glide_trigger);
+                }
+                "glide.type" => self.voice_choice_control(&mut control_ui, d, &view.glide_type),
+                _ => (),
+            }
+        }
+        if !view.inactive_summary.is_empty() {
+            ui.colored_label(theme::TEXT_DIM, view.inactive_summary.join(" · "));
+        }
+    }
+
     fn oscillator_detail_section(
         &mut self,
         ui: &mut Ui,
@@ -548,14 +688,7 @@ impl Editor {
         }
         if osc {
             card(ui, "VOICE  /  ROUTING", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    self.control(ui, d, "mode", "Voice mode");
-                    self.control(ui, d, "polyphony", "Polyphony");
-                    self.control(ui, d, "routing", "Filter routing");
-                    self.control(ui, d, "glide.trigger", "Glide trigger");
-                    self.control(ui, d, "glide.type", "Glide type");
-                    self.control_sized(ui, d, "glide.time", "Glide time", 48.);
-                });
+                self.voice_detail_section(ui, d);
                 destination_feedback(ui, d, "glide.time");
             });
         }
