@@ -94,10 +94,11 @@ mod windows {
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GetClientRect, IsWindow, KillTimer, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, WM_CANCELMODE, WM_CAPTURECHANGED,
-        WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-        WM_PAINT, WM_TIMER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+        CreateWindowExW, DestroyWindow, GetClientRect, HTCLIENT, IsWindow, KillTimer,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, WM_CANCELMODE,
+        WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+        WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_TIMER, WS_CHILD, WS_CLIPCHILDREN,
+        WS_CLIPSIBLINGS, WS_VISIBLE,
     };
     #[cfg(test)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -105,6 +106,7 @@ mod windows {
     };
 
     const SS_CENTER: u32 = 1;
+    const SS_NOTIFY: u32 = 256;
     const SS_CENTERIMAGE: u32 = 512;
     const SUBCLASS_ID: usize = 0x464f_5247;
     const TIMER_ID: usize = 1;
@@ -360,6 +362,7 @@ mod windows {
                 0
             }
             WM_ERASEBKGND => 1,
+            WM_NCHITTEST => HTCLIENT as isize,
             WM_LBUTTONDOWN => {
                 dispatch(
                     hwnd,
@@ -508,7 +511,8 @@ mod windows {
                     | WS_CLIPSIBLINGS
                     | WS_CLIPCHILDREN
                     | SS_CENTER
-                    | SS_CENTERIMAGE,
+                    | SS_CENTERIMAGE
+                    | SS_NOTIFY,
             )
         }
 
