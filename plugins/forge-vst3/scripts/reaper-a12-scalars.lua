@@ -5,6 +5,8 @@ local renderdir = os.getenv('FORGE_A12_RENDER_DIR') or '.'
 local renderpattern = os.getenv('FORGE_A12_RENDER_PATTERN') or 'forge-a12-input'
 local inputtoken = os.getenv('FORGE_A12_INPUT_READY') or 'forge-a12-input-ready'
 local finaltoken = os.getenv('FORGE_A12_FINAL_READY') or 'forge-a12-final-ready'
+local contentiontoken = os.getenv('FORGE_A12_CONTENTION_READY') or 'forge-a12-contention-ready'
+local postreleasetoken = os.getenv('FORGE_A12_POST_RELEASE') or 'forge-a12-post-release'
 
 local function log(s)
   local f = io.open(logpath, 'a')
@@ -87,6 +89,7 @@ local frames = 0
 local last_values = {}
 local input_saved = false
 local contention_started = false
+local postrelease_logged = false
 local final_saved = false
 local final_frame = nil
 local function loop()
@@ -136,7 +139,7 @@ local function loop()
     log_state('inputonly_state', frames)
   end
 
-  if input_saved and not contention_started then
+  if input_saved and not contention_started and exists(contentiontoken) then
     local value = param(tr1, fx1, 2)
     contention_started = true
     contention_envelope = reaper.GetFXEnvelope(tr1, fx1, 2, true)
@@ -150,12 +153,23 @@ local function loop()
         ' position=' .. string.format('%.6f', position) ..
         ' start=' .. string.format('%.17g', value) ..
         ' end=0.4')
-    else
-      reaper.TrackFX_SetParam(tr1, fx1, 2, 0.4)
     end
+    -- REAPER touch automation does not override an open editor gesture merely
+    -- because a future envelope point exists. This direct host write is the
+    -- concurrent takeover being tested; the envelope then preserves that host
+    -- value after release.
+    reaper.TrackFX_SetParam(tr1, fx1, 2, 0.4)
+    log('directtakeover frame=' .. tostring(frames) ..
+      ' value=' .. string.format('%.17g', param(tr1, fx1, 2)))
     log('hostoverwrite frame=' .. tostring(frames) ..
       ' value=' .. string.format('%.17g', param(tr1, fx1, 2)) ..
       ' playstate=' .. tostring(reaper.GetPlayState()))
+  end
+
+  if contention_started and not postrelease_logged and exists(postreleasetoken) then
+    postrelease_logged = true
+    log('postrelease frame=' .. tostring(frames))
+    log_state('postrelease_state', frames)
   end
 
   if contention_started and not final_saved and exists(finaltoken) then

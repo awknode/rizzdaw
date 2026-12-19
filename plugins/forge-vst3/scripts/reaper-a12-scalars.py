@@ -176,6 +176,22 @@ def wait_param(proc, log_path, lane, index, expected, timeout=6.0):
     )
 
 
+def wait_param_movement(proc, log_path, lane, index, initial, minimum_delta=0.01, timeout=3.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if log_path.exists():
+            value = latest_param(log_path.read_text(errors="replace"), lane, index)
+            if value is not None and abs(value - initial) >= minimum_delta:
+                return value
+        if proc.poll() is not None:
+            raise RuntimeError(f"REAPER exited {proc.returncode} while waiting for observed drag movement")
+        time.sleep(0.03)
+    raise TimeoutError(
+        f"lane{lane} param{index} did not move observably from {initial}; "
+        f"latest={latest_param(log_path.read_text(errors='replace'), lane, index)}"
+    )
+
+
 def drag_control_to(target, control_index, initial, expected, trace, key):
     # Fine rotary travel is exactly 1800 logical points per normalized unit.
     # Convert through the integer pixel travel first, then validate the value
@@ -233,6 +249,8 @@ def main():
 
     input_token = work / "input-ready"
     final_token = work / "final-ready"
+    contention_token = work / "contention-ready"
+    postrelease_token = work / "post-release"
     env = os.environ.copy()
     env.update(
         {
@@ -245,6 +263,8 @@ def main():
             "FORGE_A12_RENDER_PATTERN": "a12-input",
             "FORGE_A12_INPUT_READY": str(input_token),
             "FORGE_A12_FINAL_READY": str(final_token),
+            "FORGE_A12_CONTENTION_READY": str(contention_token),
+            "FORGE_A12_POST_RELEASE": str(postrelease_token),
         }
     )
     if not env.get("DISPLAY"):
@@ -273,13 +293,11 @@ def main():
         a11.wait_for_log(proc, log_path, r"^editor_reopened_during_playback open=true playstate=1", 15)
         trace.append({"event": "editor_reopened_during_playback", "time": time.time()})
         window = a11.wait_for_editor_window(proc.pid)
-        outer_target, _ = a11.parse_window_target(window)
-        capture_handle = outer_target["handle"]
         target, tree = embedded_plugin_target(window)
         (log_dir / "editor-tree.txt").write_text(tree)
         time.sleep(0.4)
         initial_png = work / "initial-compact.png"
-        visual["initial_compact"] = a11.capture_window(capture_handle, initial_png)
+        visual["initial_compact"] = a11.capture_window(target["handle"], initial_png)
         visual["initial_compact_crop"] = a11.crop_center(initial_png, work / "initial-compact-crop.png", 320, 240)
 
         input_targets = {}
@@ -300,22 +318,27 @@ def main():
             )
 
         after_input_png = work / "after-seven-inputs.png"
-        visual["after_input"] = a11.capture_window(capture_handle, after_input_png)
+        visual["after_input"] = a11.capture_window(target["handle"], after_input_png)
         visual["after_input_crop"] = a11.crop_center(after_input_png, work / "after-seven-inputs-crop.png", 320, 240)
 
         a11.xdotool("windowsize", window, 720, 560)
         time.sleep(0.5)
         expanded_png = work / "expanded.png"
-        visual["expanded"] = a11.capture_window(capture_handle, expanded_png)
+        visual["expanded"] = a11.capture_window(target["handle"], expanded_png)
+        visual["expanded_same_size_crop"] = a11.crop_center(expanded_png, work / "expanded-same-size-crop.png", 320, 240)
         expanded_target, expanded_tree = embedded_plugin_target(window)
         (log_dir / "editor-tree-expanded.txt").write_text(expanded_tree)
         a11.xdotool("windowsize", window, 420, 320)
         time.sleep(0.5)
         compact_png = work / "compact-resized.png"
-        visual["compact_resized"] = a11.capture_window(capture_handle, compact_png)
+        visual["compact_resized"] = a11.capture_window(target["handle"], compact_png)
+        visual["compact_resized_same_size_crop"] = a11.crop_center(compact_png, work / "compact-resized-same-size-crop.png", 320, 240)
         target, tree = embedded_plugin_target(window)
         (log_dir / "editor-tree-compact-resized.txt").write_text(tree)
-        visual["compact_expanded_changed"] = visual["expanded"]["sha256"] != visual["compact_resized"]["sha256"]
+        visual["compact_expanded_changed"] = (
+            visual["expanded_same_size_crop"]["sha256"]
+            != visual["compact_resized_same_size_crop"]["sha256"]
+        )
         visual["input_changed_from_initial"] = visual["after_input_crop"]["sha256"] != visual["initial_compact_crop"]["sha256"]
 
         input_token.write_text("ready\n")
@@ -344,18 +367,46 @@ def main():
         a11.xdotool("keydown", "Shift_L")
         a11.xdotool("mousedown", 1)
         steps = 42
+        contention_triggered = False
         for step in range(1, steps + 1):
             travel = round(drag_pixels * step / steps)
             a11.xdotool("mousemove", x, y - travel)
             time.sleep(0.018)
-        time.sleep(0.25)
+            if step == 6 and not contention_triggered:
+                moved = wait_param_movement(proc, log_path, 1, 2, osc_initial)
+                contention_token.write_text("ready\n")
+                contention_triggered = True
+                trace.append(
+                    {
+                        "event": "contention_triggered_after_observed_drag",
+                        "time": time.time(),
+                        "observed_value": moved,
+                    }
+                )
+        if not contention_triggered:
+            raise RuntimeError("contention automation was not triggered during an observed drag")
+        a11.wait_for_log(proc, log_path, r"^automationoverwrite frame=", 4)
+        takeover = wait_param(proc, log_path, 1, 2, 0.4, 4.0)
+        trace.append(
+            {
+                "event": "host_contention_takeover_before_release",
+                "time": time.time(),
+                "value": takeover,
+            }
+        )
         a11.xdotool("mouseup", 1)
         a11.xdotool("keyup", "Shift_L")
         trace.append({"event": "contention_drag_release", "time": time.time(), "steps": steps})
-        contested = wait_param(proc, log_path, 1, 2, 0.4, 8.0)
-        trace.append({"event": "host_contention_value_observed", "time": time.time(), "value": contested})
+        postrelease_token.write_text("ready\n")
+        a11.wait_for_log(proc, log_path, r"^postrelease frame=", 4)
+        postrelease_text = log_path.read_text(errors="replace")
+        postrelease_state = parse_state(postrelease_text, "postrelease_state")
+        contested = postrelease_state.get((1, 2))
+        if contested is None or abs(contested - 0.4) > TOLERANCE:
+            raise RuntimeError(f"fresh post-release osc1.pos readback was {contested}, expected 0.4")
+        trace.append({"event": "host_contention_postrelease_readback", "time": time.time(), "value": contested})
         contention_png = work / "after-host-contention.png"
-        visual["after_contention"] = a11.capture_window(capture_handle, contention_png)
+        visual["after_contention"] = a11.capture_window(target["handle"], contention_png)
         visual["contention_changed_from_input"] = (
             visual["after_contention"]["sha256"] != visual["after_input"]["sha256"]
         )
@@ -522,6 +573,20 @@ def main():
             "balanced_sequence": ["beginEdit", "performEdit", "performEdit", "endEdit"],
         },
         "comparisons": comparisons,
+        "postrelease_state": {
+            f"lane{lane}_param{index}": value
+            for (lane, index), value in sorted(parse_state(final_text, "postrelease_state").items())
+        },
+        "reopened_readback": {
+            "input": {
+                f"track{track}_param{index}": value
+                for (track, index), value in sorted(input_readback.items())
+            },
+            "final": {
+                f"track{track}_param{index}": value
+                for (track, index), value in sorted(final_readback.items())
+            },
+        },
         "visual": visual,
         "performance": samples,
         "artifacts": {
