@@ -2221,11 +2221,14 @@ fn scalar_inactive_baseline_lifecycle_echo_does_not_overwrite_commit() {
 fn scalar_repeated_endpoint_echo_preserves_commit_and_lifecycle_window() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
         let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
         let edit = plugin.to_com_ptr::<IEditController>().unwrap();
         let recorder = ComWrapper::new(RecordingComponentHandler::default());
         let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
         assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 64);
         let index = param_index(ID_OSC1_POS).unwrap();
 
         let adapter = plugin.editor_scalar_adapter();
@@ -2252,6 +2255,8 @@ fn scalar_repeated_endpoint_echo_preserves_commit_and_lifecycle_window() {
         );
         assert_eq!(plugin.value(index), 0.62);
         drop(scalar);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
     }
 }
@@ -2280,6 +2285,69 @@ fn scalar_lifecycle_baseline_window_expires_while_stopped() {
         );
         assert_eq!(plugin.value(index), 0.50);
         drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_stopped_or_restarted_baseline_write_is_not_lifecycle_echo() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 64);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(scalar.commit(), kResultOk);
+        let revision_before_flush = plugin.param_revisions[index].load(SeqCst);
+        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.50)]);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_flush,
+            "a zero-frame baseline flush while processing is stopped is authoritative reset input"
+        );
+        assert_eq!(plugin.value(index), 0.50);
+        drop(scalar);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 64);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(scalar.commit(), kResultOk);
+        assert_eq!(processor.setProcessing(1), kResultOk);
+        let revision_before_restart = plugin.param_revisions[index].load(SeqCst);
+        let baseline = changes(ID_OSC1_POS, &[(0, 0.50)]);
+        let _ = process_with(&processor, null_mut(), baseline.as_ptr(), 64);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_restart,
+            "the first restarted-epoch baseline block is authoritative reset input, not stale pre-stop synchronization"
+        );
+        assert_eq!(plugin.value(index), 0.50);
+        drop(scalar);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
     }
 }

@@ -248,7 +248,12 @@ impl IAudioProcessorTrait for Plugin {
     }
 
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
-        self.processing.store(state != 0, Relaxed);
+        let processing = state != 0;
+        let was_processing = self.processing.load(SeqCst);
+        if processing && !was_processing {
+            self.processing_epoch.fetch_add(1, SeqCst);
+        }
+        self.processing.store(processing, SeqCst);
         if state == 0 {
             self.request_live_reset();
         }

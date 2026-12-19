@@ -146,8 +146,10 @@ struct Plugin {
     editor_gesture_end_generations: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gesture_end_process_blocks: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gesture_end_milliseconds: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_end_processing_epochs: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gesture_host_invalidations: Arc<[AtomicU64; PARAM_COUNT]>,
     process_block_counter: Arc<AtomicU64>,
+    processing_epoch: Arc<AtomicU64>,
     // Bitset of host automation lanes that were accepted as authoritative
     // writes for the process call currently being annotated. Exact echoes of
     // editor-published values do not enter the bitset or invalidate gestures.
@@ -193,8 +195,10 @@ struct HostGestureChannel {
     editor_gesture_end_generations: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gesture_end_process_blocks: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gesture_end_milliseconds: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_end_processing_epochs: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gesture_host_invalidations: Arc<[AtomicU64; PARAM_COUNT]>,
     process_block_counter: Arc<AtomicU64>,
+    processing_epoch: Arc<AtomicU64>,
 }
 
 fn monotonic_milliseconds() -> u64 {
@@ -269,6 +273,8 @@ impl HostGestureChannel {
             self.editor_gesture_end_process_blocks[index]
                 .store(self.process_block_counter.load(SeqCst), SeqCst);
             self.editor_gesture_end_milliseconds[index].store(monotonic_milliseconds(), SeqCst);
+            self.editor_gesture_end_processing_epochs[index]
+                .store(self.processing_epoch.load(SeqCst), SeqCst);
         }
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
@@ -539,9 +545,12 @@ impl Plugin {
         let editor_gesture_end_process_blocks =
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let editor_gesture_end_milliseconds = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let editor_gesture_end_processing_epochs =
+            Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let editor_gesture_host_invalidations =
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let process_block_counter = Arc::new(AtomicU64::new(0));
+        let processing_epoch = Arc::new(AtomicU64::new(0));
         Self {
             control,
             component_handler,
@@ -559,6 +568,7 @@ impl Plugin {
             editor_gesture_end_generations,
             editor_gesture_end_process_blocks,
             editor_gesture_end_milliseconds,
+            editor_gesture_end_processing_epochs,
             editor_gesture_host_invalidations,
             process_block_counter,
             automation_revision_mask: AtomicU32::new(0),
@@ -574,6 +584,7 @@ impl Plugin {
             audio_out: AtomicBool::new(true),
             active: AtomicBool::new(false),
             processing: AtomicBool::new(false),
+            processing_epoch,
             tail: AtomicU32::new(0),
         }
     }
@@ -626,8 +637,10 @@ impl Plugin {
             editor_gesture_end_generations: self.editor_gesture_end_generations.clone(),
             editor_gesture_end_process_blocks: self.editor_gesture_end_process_blocks.clone(),
             editor_gesture_end_milliseconds: self.editor_gesture_end_milliseconds.clone(),
+            editor_gesture_end_processing_epochs: self.editor_gesture_end_processing_epochs.clone(),
             editor_gesture_host_invalidations: self.editor_gesture_host_invalidations.clone(),
             process_block_counter: self.process_block_counter.clone(),
+            processing_epoch: self.processing_epoch.clone(),
         }
     }
 
@@ -695,21 +708,28 @@ impl Plugin {
         self.tracked_editor_echo_sequence(index, value).is_some()
     }
 
-    fn consume_editor_lifecycle_baseline_echo(&self, index: usize, value: f64) -> bool {
-        if index >= 7 || self.editor_gesture_baselines[index].load(SeqCst) != value.to_bits() {
-            return false;
-        }
+    fn editor_lifecycle_synchronization(&self, index: usize) -> bool {
         let generation = self.editor_gesture_generations[index].load(SeqCst);
         if generation == 0 || self.editor_gesture_end_generations[index].load(SeqCst) != generation
         {
             return false;
         }
-        // Only the narrow synchronization window demonstrated by endEdit is
-        // suppressible. The process-block half expires even when offline or
-        // realtime processing races ahead faster than wall time; the wall-time
-        // half expires undo/reset input while a stopped host is not invoking
-        // process at all. Both bounds are deliberate: outside either one, the
-        // baseline is ordinary authoritative host input again.
+        // Only live processing in the same activation epoch can demonstrate
+        // endEdit synchronization. A stopped flush, or the first block after a
+        // restart, cannot be distinguished from undo/reset input and therefore
+        // remains authoritative even when the process counter has not advanced.
+        let end_epoch = self.editor_gesture_end_processing_epochs[index].load(SeqCst);
+        if end_epoch == 0
+            || !self.processing.load(SeqCst)
+            || self.processing_epoch.load(SeqCst) != end_epoch
+        {
+            return false;
+        }
+        // The process-block half expires even when offline or realtime
+        // processing races ahead faster than wall time; the wall-time half
+        // expires input if a host stalls processing inside one activation
+        // epoch. Both bounds are deliberate: outside either one, the baseline
+        // is ordinary authoritative host input again.
         let end_block = self.editor_gesture_end_process_blocks[index].load(SeqCst);
         if self
             .process_block_counter
@@ -721,6 +741,12 @@ impl Plugin {
         }
         let end_milliseconds = self.editor_gesture_end_milliseconds[index].load(SeqCst);
         monotonic_milliseconds().saturating_sub(end_milliseconds) <= EDITOR_LIFECYCLE_MILLISECONDS
+    }
+
+    fn consume_editor_lifecycle_baseline_echo(&self, index: usize, value: f64) -> bool {
+        index < 7
+            && self.editor_gesture_baselines[index].load(SeqCst) == value.to_bits()
+            && self.editor_lifecycle_synchronization(index)
     }
 
     fn begin_host_value_write(&self, index: usize, value: f64) {
@@ -763,23 +789,14 @@ impl Plugin {
             }
             let points = &automation.points[index][..count];
             let baseline_bits = self.editor_gesture_baselines[index].load(SeqCst);
-            let generation = self.editor_gesture_generations[index].load(SeqCst);
-            let end_generation = self.editor_gesture_end_generations[index].load(SeqCst);
-            let end_block = self.editor_gesture_end_process_blocks[index].load(SeqCst);
-            let in_lifecycle_process_window = generation != 0
-                && end_generation == generation
-                && self
-                    .process_block_counter
-                    .load(SeqCst)
-                    .saturating_sub(end_block)
-                    <= EDITOR_LIFECYCLE_PROCESS_BLOCKS;
+            let in_lifecycle_process_window = self.editor_lifecycle_synchronization(index);
             // REAPER can restore the gesture baseline immediately around
             // endEdit as a zero-frame point or a constant full-block ramp. The
             // shape must start at sample zero and consist only of that exact
             // baseline; a single nonzero-offset point is sample-accurate host
-            // automation, not lifecycle synchronization. The process callback
-            // bound above prevents this narrow ambiguity from persisting into
-            // later undo/reset writes.
+            // automation, not lifecycle synchronization. The epoch, process
+            // callback and wall-clock bounds above prevent this narrow ambiguity
+            // from persisting into later undo/reset writes or across a restart.
             let lifecycle_baseline_queue = in_lifecycle_process_window
                 && points[0].0 == 0
                 && points
