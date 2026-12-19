@@ -83,7 +83,8 @@ factory, checks bitwise parity with `ForgeNode` (including host project
 position and sample-offset cutoff automation), exercises self-contained
 session restore, invalid-state rejection and harness-level standard
 `.vstpreset` component/controller-container exchange (including the checked-in
-Linux-authored `fixtures/preset-exchange/rain-chain-linux.vstpreset` artifact),
+Linux-authored `fixtures/preset-exchange/rain-chain-linux.vstpreset` and
+`fixtures/preset-exchange/flood-lock-legacy-linux.vstpreset` artifacts),
 immutable nonautomatable factory program-list selection plus compatibility-tolerant
 queue-only program preparation on the bounded control worker,
 uniform and irregular block sizes, note IDs and event ordering,
@@ -121,10 +122,13 @@ evaluation executable, `scripts/reaper-smoke.sh` additionally instantiates the
 VST3i in that unmodified third-party DAW, saves/reopens default and altered-state
 projects, verifies portable recipe/session state plus recall of all seven first-
 phase stable scalar IDs (including `osc1.pos` at 0.62), loads the checked-in
-`rain-chain-linux.vstpreset` through REAPER's documented full-path
-`TrackFX_SetPreset` API and requires host-saved `Rain Chain` state plus PCM
-byte-identical to exact session-state restoration (scripted API ingestion, not
-manual preset-browser UI validation), selects `Rain Chain`
+`rain-chain-linux.vstpreset` and legacy-authored
+`flood-lock-legacy-linux.vstpreset` through REAPER's documented full-path
+`TrackFX_SetPreset` API. `Rain Chain` must expose host-saved `Rain Chain` state
+plus PCM byte-identical to exact session-state restoration; legacy `Flood
+Lock` must render PCM byte-identically to both exact and legacy `Flood Lock`
+session-state restoration. Both are scripted API ingestion, not manual
+preset-browser UI validation. The harness then selects `Rain Chain`
 directly through the host-visible factory-program parameter, verifies that the
 nonautomatable factory-program parameter exposes no new REAPER automation lane,
 that an archived pre-upgrade legacy lane is unavailable on reopen, dropped by

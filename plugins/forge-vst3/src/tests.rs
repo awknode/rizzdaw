@@ -7984,6 +7984,121 @@ fn checked_in_linux_vstpreset_fixture_restores_bit_exactly() {
 }
 
 #[test]
+fn checked_in_legacy_flood_lock_vstpreset_matches_exact_and_legacy_state_audio() {
+    unsafe {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/preset-exchange/flood-lock-legacy-linux.vstpreset"
+        );
+        let preset = std::fs::read(path).unwrap();
+        assert_eq!(preset.len(), 1238);
+        assert_eq!(
+            sha256_hex(&preset),
+            "906d0c973c0ee0d8e75c546cb91e0b7180562d1fcf002e4efc982a7457d3246a"
+        );
+        assert_eq!(&preset[..4], b"VST3");
+        assert_eq!(&preset[8..40], class_id_hex().as_bytes());
+
+        let exact_state = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/portable-state/states/presets/exact/001-flood-lock.json"
+        ))
+        .unwrap();
+        let legacy_state = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/portable-state/states/presets/legacy/001-flood-lock.json"
+        ))
+        .unwrap();
+        let (component_state, controller_state) = parse_vstpreset_container(&preset).unwrap();
+        assert_eq!(component_state.len(), 571);
+        assert_eq!(
+            sha256_hex(&component_state),
+            "698675b6b0dc49906c73cbba6b1fe7609e8e1f7902218a47593c409a61aef799"
+        );
+        assert_eq!(component_state, legacy_state);
+        assert_eq!(
+            controller_state.as_deref(),
+            Some(legacy_state.as_slice()),
+            "the legacy container must carry the same legacy component/controller chunks"
+        );
+
+        let through_preset = instance();
+        let preset_ctrl = through_preset.cast::<IEditController>().unwrap();
+        restore_vstpreset_container(&through_preset, &preset_ctrl, &preset).unwrap();
+        let exact_direct = instance();
+        assert_eq!(restore_state_bytes(&exact_direct, &exact_state), kResultOk);
+        let legacy_direct = instance();
+        assert_eq!(restore_state_bytes(&legacy_direct, &legacy_state), kResultOk);
+
+        let flood = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Flood Lock")
+            .unwrap();
+        assert_eq!(
+            preset_ctrl.getParamNormalized(ID_PROGRAM_CHANGE).to_bits(),
+            normalized_program(flood).to_bits()
+        );
+
+        let preset_processor = through_preset.cast::<IAudioProcessor>().unwrap();
+        let exact_processor = exact_direct.cast::<IAudioProcessor>().unwrap();
+        let legacy_processor = legacy_direct.cast::<IAudioProcessor>().unwrap();
+        prepare(&through_preset, &preset_processor, 256);
+        prepare(&exact_direct, &exact_processor, 256);
+        prepare(&legacy_direct, &legacy_processor, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let preset_audio = process(&preset_processor, on.as_ptr(), 256);
+        let exact_audio = process(&exact_processor, on.as_ptr(), 256);
+        let legacy_audio = process(&legacy_processor, on.as_ptr(), 256);
+        assert_eq!(
+            stereo_bits(&preset_audio),
+            stereo_bits(&exact_audio),
+            "legacy Flood Lock .vstpreset diverged from exact session-state rendering"
+        );
+        assert_eq!(
+            stereo_bits(&preset_audio),
+            stereo_bits(&legacy_audio),
+            "legacy Flood Lock .vstpreset diverged from legacy session-state rendering"
+        );
+
+        let mut wrong_class = preset.clone();
+        wrong_class[8] = b'0';
+        assert!(parse_vstpreset_container(&wrong_class).is_err());
+        assert!(parse_vstpreset_container(&preset[..preset.len() - 1]).is_err());
+        let mut invalid_chunk_count = preset.clone();
+        let list_offset = i64::from_le_bytes(preset[40..48].try_into().unwrap()) as usize;
+        invalid_chunk_count[list_offset + 4..list_offset + 8]
+            .copy_from_slice(&0i32.to_le_bytes());
+        assert!(parse_vstpreset_container(&invalid_chunk_count).is_err());
+        let malformed_component = write_vstpreset_container(b"not json", &legacy_state);
+        let negative = instance();
+        let negative_ctrl = negative.cast::<IEditController>().unwrap();
+        assert_eq!(
+            negative_ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.8),
+            kResultOk
+        );
+        assert!(restore_vstpreset_container(&negative, &negative_ctrl, &malformed_component).is_err());
+        assert_eq!(
+            negative_ctrl.getParamNormalized(ID_FILTER1_CUTOFF),
+            0.8,
+            "malformed preset-container component JSON must not partially restore"
+        );
+
+        assert_eq!(preset_processor.setProcessing(0), kResultOk);
+        assert_eq!(exact_processor.setProcessing(0), kResultOk);
+        assert_eq!(legacy_processor.setProcessing(0), kResultOk);
+        assert_eq!(through_preset.setActive(0), kResultOk);
+        assert_eq!(exact_direct.setActive(0), kResultOk);
+        assert_eq!(legacy_direct.setActive(0), kResultOk);
+        assert_eq!(negative.terminate(), kResultOk);
+        assert_eq!(legacy_direct.terminate(), kResultOk);
+        assert_eq!(exact_direct.terminate(), kResultOk);
+        assert_eq!(through_preset.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn factory_selection_during_active_scalar_gesture_preserves_replacement() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
