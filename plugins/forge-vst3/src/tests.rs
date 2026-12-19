@@ -1999,7 +1999,7 @@ fn scalar_prior_gesture_history_does_not_filter_active_multipoint_ramp() {
 }
 
 #[test]
-fn scalar_same_order_time_varying_echo_queue_does_not_invalidate_drag() {
+fn scalar_same_order_time_varying_queue_is_authoritative_host_input() {
     static ECHO_QUEUE: [(i32, f64); 4] = [(0, 0.50), (21, 0.51), (42, 0.55), (63, 0.60)];
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
@@ -2021,17 +2021,27 @@ fn scalar_same_order_time_varying_echo_queue_does_not_invalidate_drag() {
         }
         let revision_before_echo = plugin.param_revisions[index].load(SeqCst);
 
+        let notes = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
         let automation = changes(ID_OSC1_POS, &ECHO_QUEUE);
-        let _ = process_with(&processor, null_mut(), automation.as_ptr(), 64);
-        assert_eq!(
-            plugin.param_revisions[index].load(SeqCst),
-            revision_before_echo,
-            "a time-varying queue that preserves the editor notification order is still echo-only"
+        let rendered = process_with(&processor, notes.as_ptr(), automation.as_ptr(), 64);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_echo,
+            "a sample-timed multi-point queue is authoritative even when its values match ordered editor notifications"
         );
         assert_eq!(plugin.value(index), 0.60);
-        assert_eq!(scalar.change_position(0.62), kResultOk);
-        assert_eq!(scalar.commit(), kResultOk);
-        assert_eq!(plugin.value(index), 0.62);
+        let direct = direct_forge_automated_control(64, index, 0.60, &ECHO_QUEUE);
+        assert_eq!(
+            stereo_bits(&rendered),
+            stereo_bits(&direct),
+            "the accepted same-order queue must retain its sample-timed ramp rather than collapse to the endpoint"
+        );
+        let constant = direct_forge_automated_control(64, index, 0.60, &[]);
+        assert_ne!(stereo_bits(&rendered), stereo_bits(&constant));
+        assert_eq!(scalar.change_position(0.62), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        assert_eq!(plugin.value(index), 0.60);
         drop(scalar);
         assert_eq!(processor.setProcessing(0), kResultOk);
         assert_eq!(component.setActive(0), kResultOk);
@@ -2137,11 +2147,14 @@ fn scalar_active_endpoint_reverse_time_ramp_is_authoritative() {
 fn scalar_inactive_baseline_lifecycle_echo_does_not_overwrite_commit() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
         let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
         let edit = plugin.to_com_ptr::<IEditController>().unwrap();
         let recorder = ComWrapper::new(RecordingComponentHandler::default());
         let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
         assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 1024);
         let index = param_index(ID_OSC1_POS).unwrap();
 
         let adapter = plugin.editor_scalar_adapter();
@@ -2159,36 +2172,53 @@ fn scalar_inactive_baseline_lifecycle_echo_does_not_overwrite_commit() {
         );
         assert_eq!(plugin.value(index), 0.62);
 
-        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.50), (1023, 0.50)]);
+        let constant_baseline = changes(ID_OSC1_POS, &[(0, 0.50), (1023, 0.50)]);
+        let _ = process_with(&processor, null_mut(), constant_baseline.as_ptr(), 1024);
         assert_eq!(
             plugin.param_revisions[index].load(SeqCst),
             revision_before_echo,
-            "a constant block restoration of the just-ended gesture baseline is also a lifecycle echo"
+            "a constant full-block restoration of the just-ended gesture baseline is also a lifecycle echo"
         );
         assert_eq!(plugin.value(index), 0.62);
 
-        // The same lifecycle pattern can also arrive as a direct controller
-        // synchronization before any process queue. Suppress that restoration,
-        // while proving an intervening authoritative host write closes the
-        // post-gesture window and a later deliberate baseline write is accepted.
+        // The same lifecycle pattern can also arrive as an immediate direct
+        // controller synchronization. It is bounded by both host process
+        // callbacks and wall time, so quiet processing expires it even when the
+        // offline test finishes in far less than the wall-clock bound.
         assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.50), kResultOk);
         assert_eq!(plugin.value(index), 0.62);
         assert_eq!(
             plugin.param_revisions[index].load(SeqCst),
             revision_before_echo
         );
-        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.40), kResultOk);
-        assert_eq!(plugin.value(index), 0.40);
+        for _ in 0..1024 {
+            let _ = process_with(&processor, null_mut(), null_mut(), 64);
+        }
+        let revision_after_quiet = plugin.param_revisions[index].load(SeqCst);
         assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.50), kResultOk);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_after_quiet,
+            "after quiet processing, a direct return to the baseline is ordinary undo/reset input"
+        );
         assert_eq!(plugin.value(index), 0.50);
-        assert!(plugin.param_revisions[index].load(SeqCst) > revision_before_echo);
+
+        let revision_before_timed = plugin.param_revisions[index].load(SeqCst);
+        let timed_baseline = changes(ID_OSC1_POS, &[(31, 0.50)]);
+        let _ = process_with(&processor, null_mut(), timed_baseline.as_ptr(), 64);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_timed,
+            "a nonzero-offset baseline point is sample-accurate host automation even when it repeats the current value"
+        );
+        assert_eq!(plugin.value(index), 0.50);
         drop(scalar);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
     }
 }
 
 #[test]
-fn scalar_active_direct_baseline_lifecycle_echo_does_not_invalidate_commit() {
+fn scalar_repeated_endpoint_echo_preserves_commit_and_lifecycle_window() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
         let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
@@ -2202,13 +2232,82 @@ fn scalar_active_direct_baseline_lifecycle_echo_does_not_invalidate_commit() {
         let mut scalar = adapter.lock().unwrap();
         assert_eq!(scalar.begin("osc1.pos"), kResultOk);
         assert_eq!(scalar.change_position(0.62), kResultOk);
-        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.50), kResultOk);
-        assert_eq!(plugin.value(index), 0.62);
+        assert_eq!(scalar.change_position(0.50), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
         assert_eq!(scalar.commit(), kResultOk);
-        assert_eq!(plugin.value(index), 0.62);
+        let revision_before_echo = plugin.param_revisions[index].load(SeqCst);
 
-        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.50)]);
+        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.62)]);
+        assert_eq!(
+            plugin.param_revisions[index].load(SeqCst),
+            revision_before_echo,
+            "a repeated final endpoint must resolve to the newest perform notification, not an older ring entry"
+        );
         assert_eq!(plugin.value(index), 0.62);
+        flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.50)]);
+        assert_eq!(
+            plugin.param_revisions[index].load(SeqCst),
+            revision_before_echo,
+            "because the final endpoint echo was consumed, the immediate baseline restoration remains lifecycle synchronization"
+        );
+        assert_eq!(plugin.value(index), 0.62);
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_lifecycle_baseline_window_expires_while_stopped() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(scalar.commit(), kResultOk);
+        let revision_before_host = plugin.param_revisions[index].load(SeqCst);
+        std::thread::sleep(Duration::from_millis(EDITOR_LIFECYCLE_MILLISECONDS + 20));
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.50), kResultOk);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_host,
+            "without process callbacks, wall-clock expiry preserves a later stopped-host undo/reset write"
+        );
+        assert_eq!(plugin.value(index), 0.50);
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_active_direct_baseline_host_write_is_authoritative() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        let revision_before_host = plugin.param_revisions[index].load(SeqCst);
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.50), kResultOk);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_host,
+            "an active host return to the gesture baseline is authoritative input, not lifecycle synchronization"
+        );
+        assert_eq!(plugin.value(index), 0.50);
+        assert_eq!(scalar.change_position(0.55), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        assert_eq!(plugin.value(index), 0.50);
         drop(scalar);
         assert_eq!(plugin.terminate(), kResultOk);
     }

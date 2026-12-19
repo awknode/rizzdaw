@@ -265,6 +265,10 @@ impl IAudioProcessorTrait for Plugin {
         if frames < 0 || data.symbolicSampleSize != FLOAT {
             return kInvalidArgument;
         }
+        // This invocation counter is also the expiry clock for end-of-gesture
+        // lifecycle echo suppression. It is a plain atomic increment and does
+        // not allocate, lock or depend on a wall-clock read in the audio path.
+        self.process_block_counter.fetch_add(1, SeqCst);
         self.apply_published();
         let generation = unsafe { &mut *self.exchange.generation_ptr() };
         let params = &generation.params.values;
