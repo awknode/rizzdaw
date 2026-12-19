@@ -2,6 +2,12 @@
 
 Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Round 2 was on `7e906e2c`. Round 3 was on `4f9ccfa92ca69f6f0e7c0910af5c95319457a985`. No independent merge for musicians.
 
+### Automation and transport · LX-MONITOR-106
+
+[QA and Baba extension](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7874957670) `bcd2735a8be6e099c9806426ade4c4349539e7a5` tree `2a85e6c41148a9aa520dac5bed1533fd066793bf`. Add an oscillator-level sweep on a direct Forge track. Hold a chord in Notes or via Record monitoring. Play through the sweep, loop and seek. Listen for the change at the loop boundary without a second attack. At rest, move the playhead to either end and play again: the automation holds its value while oscillators, envelopes and LFOs keep moving. Explicit Stop releases the live keys.
+
+[Before](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874861320): toggling a two-bar M5 lane changed 0 of 95,744 monitor samples. [After](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874948636): measured stopped peaks 0.0226 and 0.1043 at opposite ends; rolling signal distinct from both. Engine positions 4/4, Studio instrument 14/14, Forge node 29/29, monitor 9/9, typing 1/1 and MIDI 7/7 at `4c1d050a`. [Renderer 1/1](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874955161) on the test-only successor above, same-rate resize 128 → 5280 frames, one held key across a queued loop. Dry instrument signal: [inserts and pan](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874902772) are outside this path. Native desktop and physical listening remain separate.
+
 ### Live MIDI monitor · LX-INPUT-110
 
 [QA and Baba extension](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7874439388) `51549a773dc5c5e4a73e20fa0bdb8c9f44dd6d6b`, tree `f06707bde1fce83328ca3f734079038153df4bc7`. Select a direct Forge instrument, then Record → Scan → Next input if needed → Connect → Monitor off. Wait for Monitor on. Silent driver identifies a null device. Record → Stop → Commit take adds one editable history entry. Cancel, changing tracks or losing focus silences the old monitor. A monitor-only overflow disarms monitoring and preserves capture; actual input loss fails the incomplete take.
