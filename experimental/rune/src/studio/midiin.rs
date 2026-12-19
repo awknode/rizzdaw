@@ -4,6 +4,7 @@
 //! armed-target capture and commit flow, and the panel section.
 use super::{Page, Palette, Studio};
 use rizzdaw_rune::controller::MidiNote as Note;
+use rizzdaw_rune::controller::forge::live_midi;
 use rizzdaw_rune::midi_input::{Input, MAX_TAKE_BARS, Taken};
 use rune::{El, Tx, el};
 use std::thread::{Builder, JoinHandle};
@@ -22,11 +23,111 @@ struct Pending {
 #[derive(Default)]
 pub struct State {
     pub input: Input,
+    pub monitor: bool,
+    monitor_track: Option<rizz_core::TrackId>,
+    monitor_generation: u64,
+    connected_id: Option<String>,
     ports: Ports,
     selected: Option<usize>,
     scan: Option<JoinHandle<Result<Ports, String>>>,
     last_verify: Option<Instant>,
     pending: Option<Pending>,
+}
+
+fn instrument(s: &Studio) -> Option<rizz_core::TrackId> {
+    let t = s.song.doc().tracks().get(s.track)?;
+    (t.native_instrument()?.enabled && live_midi(t)).then_some(t.id())
+}
+
+/// Arming is explicit. A different selection can never take over a running
+/// performance, even when two tracks have identical patches and names.
+pub fn monitoring(s: &Studio) -> bool {
+    s.midiin.monitor
+        && matches!(s.page, Page::Record | Page::Notes)
+        && s.midiin.input.connected()
+        && s.midiin.monitor_generation == s.midiin.input.generation()
+        && !s.lost
+        && s.midiin.monitor_track.is_some()
+        && s.midiin.monitor_track == instrument(s)
+        && s.midiin
+            .pending
+            .as_ref()
+            .is_none_or(|p| s.midiin.input.recording() && Some(p.track) == s.midiin.monitor_track)
+}
+
+fn disarm(s: &mut Studio) {
+    if s.midiin.monitor {
+        crate::typing::cancel(s);
+    }
+    s.midiin.monitor = false;
+    s.midiin.monitor_track = None;
+    s.midiin.input.clear_monitor_events();
+}
+
+fn toggle_monitor(s: &mut Studio) {
+    if s.midiin.monitor {
+        disarm(s);
+        s.notice = "Forge monitor off".into();
+        return;
+    }
+    let Some(track) = instrument(s) else {
+        s.notice = "Select an enabled Forge instrument track to monitor MIDI".into();
+        return;
+    };
+    if s.midiin
+        .pending
+        .as_ref()
+        .is_some_and(|p| !s.midiin.input.recording() || p.track != track)
+    {
+        s.notice = "Return to the recording track or finish the take first".into();
+        return;
+    }
+    if !s.midiin.input.connected() || s.lost {
+        s.notice = "Connect MIDI and an audio output first".into();
+        return;
+    }
+    s.midiin.input.clear_monitor_events();
+    s.midiin.monitor_track = Some(track);
+    s.midiin.monitor_generation = s.midiin.input.generation();
+    s.midiin.monitor = true;
+    s.notice = "Forge monitor · dry instrument · expression is live only".into();
+}
+
+fn panic_input(s: &mut Studio) {
+    disarm(s);
+    s.midiin.input.panic("All keys released");
+    s.notice = "MIDI panic · all keys released".into();
+}
+
+/// Drain the projection exactly once. While warming or unfocused we still
+/// record, but a note already released must never attack on a later frame.
+fn route_input(s: &mut Studio, tx: &mut Tx) -> bool {
+    if !monitoring(s) {
+        disarm(s);
+        return false;
+    }
+    if tx.text_focused() || !crate::typing::ready(s) {
+        s.midiin.input.clear_monitor_events();
+        return false;
+    }
+    let result = s.midiin.input.take_monitor_events().and_then(|events| {
+        if events.is_empty() {
+            return Ok(false);
+        }
+        s.song
+            .ctl
+            .monitor_inputs(&events)
+            .map_err(|e| e.to_string())?;
+        Ok(true)
+    });
+    match result {
+        Ok(changed) => changed,
+        Err(message) => {
+            disarm(s);
+            s.notice = format!("Monitor stopped · {message}");
+            true
+        }
+    }
 }
 
 impl State {
@@ -47,7 +148,9 @@ fn scan(s: &mut Studio) {
     {
         Ok(handle) => {
             s.midiin.scan = Some(handle);
-            s.notice = "Finding MIDI inputs…".into();
+            if !s.midiin.input.connected() {
+                s.notice = "Finding MIDI inputs…".into();
+            }
         }
         Err(e) => s.notice = e.to_string(),
     }
@@ -64,7 +167,11 @@ fn connect_selected(s: &mut Studio) {
         return;
     };
     s.notice = match s.midiin.input.connect(&id, label.clone()) {
-        Ok(()) => format!("MIDI input: {label}"),
+        Ok(()) => {
+            disarm(s);
+            s.midiin.connected_id = Some(id);
+            format!("MIDI input: {label}")
+        }
         Err(e) => e,
     };
 }
@@ -74,7 +181,7 @@ fn start(s: &mut Studio) {
         s.notice = "Connect a MIDI input first".into();
         return;
     }
-    if s.midiin.input.recording() {
+    if s.midiin.active() {
         s.notice = "Finish the current take first".into();
         return;
     }
@@ -88,6 +195,11 @@ fn start(s: &mut Studio) {
     };
     let bpm = s.song.doc().tempo().get();
     let start = s.position.max(0);
+    // start_take drains the pre-roll. Close its monitored gates too; keep
+    // the prepared voice so the first recorded chord needs no new worker.
+    if s.midiin.monitor {
+        s.song.ctl.panic_monitor();
+    }
     s.midiin.pending = Some(Pending {
         track,
         start,
@@ -103,6 +215,7 @@ fn start(s: &mut Studio) {
 }
 
 fn stop(s: &mut Studio) {
+    disarm(s);
     match s.midiin.input.stop_take(Instant::now()) {
         Ok((start, notes)) => {
             if let Some(pending) = &mut s.midiin.pending {
@@ -119,6 +232,7 @@ fn stop(s: &mut Studio) {
 }
 
 fn discard(s: &mut Studio) {
+    disarm(s);
     s.midiin.input.cancel_take();
     s.midiin.pending = None;
     s.notice = "Take discarded".into();
@@ -178,39 +292,60 @@ fn commit(s: &mut Studio) {
 /// connection against periodic rescans so a vanished device fails the take
 /// instead of dropping events silently.
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let mut changed = false;
     if let Some(handle) = s.midiin.scan.take() {
         if !handle.is_finished() {
             s.midiin.scan = Some(handle);
+            tx.wake_after(Duration::from_millis(16));
         } else {
+            changed = true;
+            s.midiin.last_verify = Some(Instant::now());
             match handle.join() {
                 Ok(Ok(ports)) => {
                     let found = ports.len();
                     // Reselection honesty: if the connected hardware port is
                     // gone, the take fails now rather than losing events.
-                    if s.midiin.input.connected() && !s.midiin.input.injected() {
-                        let label = s.midiin.input.device_label().unwrap_or("").to_owned();
-                        if !ports.iter().any(|(_, name)| *name == label) {
-                            s.midiin.input.disconnect("MIDI input lost");
-                            if s.midiin.input.take_failure().is_some() {
-                                s.midiin.pending = None;
-                            }
-                            s.notice = "MIDI input lost · Take ended".into();
-                            s.midiin.ports = ports;
-                            s.midiin.last_verify = Some(Instant::now());
-                            return true;
+                    if s.midiin.input.connected()
+                        && !s.midiin.input.injected()
+                        && !ports
+                            .iter()
+                            .any(|(id, _)| Some(id) == s.midiin.connected_id.as_ref())
+                    {
+                        disarm(s);
+                        s.midiin.connected_id = None;
+                        s.midiin.input.disconnect("MIDI input lost");
+                        if s.midiin
+                            .pending
+                            .as_ref()
+                            .is_some_and(|p| p.notes.is_empty())
+                        {
+                            s.midiin.pending = None;
                         }
+                        s.notice = "MIDI input lost · reconnect in Record".into();
+                        s.midiin.ports = ports;
+                        s.midiin.selected = (!s.midiin.ports.is_empty()).then_some(0);
+                        return true;
                     }
+                    let selected = s
+                        .midiin
+                        .selected
+                        .and_then(|i| s.midiin.ports.get(i))
+                        .and_then(|(id, _)| ports.iter().position(|(other, _)| other == id));
+                    s.midiin.selected = selected.or_else(|| (!ports.is_empty()).then_some(0));
                     s.midiin.ports = ports;
-                    s.midiin.last_verify = Some(Instant::now());
-                    if s.midiin.selected.is_none() && !s.midiin.ports.is_empty() {
-                        s.midiin.selected = Some(0);
+                    if !s.midiin.input.connected() {
+                        s.notice = format!("{found} MIDI inputs found");
                     }
-                    s.notice = format!("{found} MIDI inputs found");
                 }
-                Ok(Err(e)) => s.notice = format!("MIDI scan: {e}"),
-                Err(_) => s.notice = "MIDI scan failed".into(),
+                Ok(Err(e)) => {
+                    disarm(s);
+                    s.notice = format!("MIDI scan: {e}");
+                }
+                Err(_) => {
+                    disarm(s);
+                    s.notice = "MIDI scan failed".into();
+                }
             }
-            return true;
         }
     }
     let hardware = s.midiin.input.connected() && !s.midiin.input.injected();
@@ -232,7 +367,15 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         stop(s);
         return true;
     }
-    s.midiin.input.poll(now, bpm);
+    let before = s.midiin.input.activity();
+    if !s.midiin.input.poll(now, bpm) {
+        disarm(s);
+        s.notice = s.midiin.input.notice().to_owned();
+        changed = true;
+    } else {
+        changed |= route_input(s, tx);
+    }
+    changed |= before != s.midiin.input.activity();
     // An involuntary end (overflow, reset, panic, disconnect) drops the
     // pending commit. This is an invariant, not a transition observation:
     // panics and disconnects raised inside event handlers never present a
@@ -249,12 +392,13 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         if broken {
             s.midiin.pending = None;
             s.notice = reason.to_owned();
+            changed = true;
         }
     }
     if s.midiin.input.recording() || s.midiin.input.connected() {
-        tx.wake_after(Duration::from_millis(75));
+        tx.wake_after(Duration::from_millis(if monitoring(s) { 4 } else { 75 }));
     }
-    false
+    changed
 }
 
 /// The MIDI input section inside the Record page, laid out below the audio
@@ -264,7 +408,12 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
     let connected = input.connected();
     let recording = input.recording();
     let device = if connected {
-        input.device_label().unwrap_or("MIDI input").to_owned()
+        input
+            .device_label()
+            .unwrap_or("MIDI input")
+            .chars()
+            .take(25)
+            .collect()
     } else if let Some(i) = s.midiin.selected {
         s.midiin
             .ports
@@ -316,9 +465,23 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
         )
         .child(
             p.label(device, 13., 550., p.dim)
-                .absolute(180. * u, 480. * u),
+                .absolute(146. * u, 427. * u),
         );
-    if !connected && !recording {
+    if connected && (recording || s.midiin.pending.is_none()) {
+        let label = if !s.midiin.monitor {
+            "Monitor off"
+        } else if !crate::typing::ready(s) {
+            "Preparing…"
+        } else if s.null {
+            "Silent driver"
+        } else {
+            "Monitor on"
+        };
+        sect = sect.child(p.control("midi-monitor", label, 118., s.midiin.monitor, toggle_monitor)
+            .label("Monitor selected Forge instrument · dry signal · notes recorded, expression live only")
+            .absolute(330. * u, 476. * u));
+    }
+    if !connected && !recording && s.midiin.pending.is_none() {
         sect = sect.child(
             p.control("midi-scan", "Scan", 70., false, scan)
                 .absolute(28. * u, 476. * u),
@@ -328,6 +491,18 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
                 p.control("midi-connect", "Connect", 90., false, connect_selected)
                     .absolute(106. * u, 476. * u),
             );
+            if s.midiin.ports.len() > 1 {
+                sect = sect.child(
+                    p.control("midi-next", "Next input", 100., false, |s| {
+                        let count = s.midiin.ports.len();
+                        if count > 0 {
+                            s.midiin.selected =
+                                Some(s.midiin.selected.map_or(0, |i| (i + 1) % count));
+                        }
+                    })
+                    .absolute(205. * u, 476. * u),
+                );
+            }
         }
     } else if connected && !recording && s.midiin.pending.is_none() {
         sect = sect
@@ -337,16 +512,16 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
             )
             .child(
                 p.control("midi-disconnect", "Disconnect", 105., false, |s| {
+                    disarm(s);
+                    s.midiin.connected_id = None;
                     s.midiin.input.disconnect("");
                     s.notice = "MIDI input disconnected".into();
                 })
                 .absolute(126. * u, 476. * u),
             )
             .child(
-                p.control("midi-panic", "Panic", 80., false, |s| {
-                    s.midiin.input.panic("All keys released");
-                })
-                .absolute(239. * u, 476. * u),
+                p.control("midi-panic", "Panic", 80., false, panic_input)
+                    .absolute(239. * u, 476. * u),
             );
     } else if recording {
         sect = sect
@@ -359,10 +534,8 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
                     .absolute(116. * u, 476. * u),
             )
             .child(
-                p.control("midi-panic", "Panic", 80., false, |s| {
-                    s.midiin.input.panic("All keys released");
-                })
-                .absolute(209. * u, 476. * u),
+                p.control("midi-panic", "Panic", 80., false, panic_input)
+                    .absolute(209. * u, 476. * u),
             );
     } else if s.midiin.pending.is_some() {
         sect = sect
@@ -377,6 +550,10 @@ pub fn section(s: &Studio, p: &Palette, u: f32) -> El {
     }
     sect
 }
+
+#[cfg(test)]
+#[path = "midiin/monitor_tests.rs"]
+mod monitor_tests;
 
 #[cfg(test)]
 mod tests {

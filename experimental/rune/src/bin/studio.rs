@@ -1410,11 +1410,7 @@ fn main() -> anyhow::Result<()> {
     let mut app = app
         .on_key_capture(studio_key_capture)
         .on_key_up_capture(typing::up)
-        .on_focus(|s, focused, _| {
-            if !focused {
-                typing::cancel(s);
-            }
-        })
+        .on_focus(|s, focused, _| typing::focus(s, focused))
         .settle_ready(std::time::Duration::from_secs(10), |s: &Studio| {
             !s.browser.work_active()
                 && !s.song.ctl.browser_import_active()

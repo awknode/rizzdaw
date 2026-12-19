@@ -1,13 +1,16 @@
-//! One focused MIDI lane owns the computer-keyboard monitor. Never route
-//! text fields or command chords here. The device callback only sees IDs.
+//! Notes typing and armed MIDI share one worker and one audio owner. Never
+//! route text fields or command chords here. The device callback only sees IDs.
 use super::{Page, Studio};
-use rizz_core::{DeviceId, TrackId};
+use rizz_core::Track;
 use rizzdaw_rune::controller::{
     forge::live_midi,
     monitor::{Input, Voice},
 };
 use rune::{Key, KeyEvent, Tx};
-use std::{sync::mpsc, time::Duration};
+use std::{
+    sync::{Arc, mpsc},
+    time::Duration,
+};
 
 const KEYS: &[u8] = b"awsedftgyhujk";
 
@@ -19,14 +22,21 @@ pub struct State {
     preparing: Option<mpsc::Receiver<Result<Voice, String>>>,
     discarded: bool,
     ready: bool,
+    suspended: bool,
 }
 
 struct Target {
-    track: TrackId,
-    slot: DeviceId,
-    patch: String,
+    // Keep the immutable instrument snapshot, including rack macro bases.
+    track: Arc<Track>,
     rate: u32,
     bpm: f64,
+}
+
+pub fn focus(s: &mut Studio, focused: bool) {
+    s.typing.suspended = !focused;
+    if !focused {
+        cancel(s);
+    }
 }
 
 pub fn cancel(s: &mut Studio) {
@@ -38,8 +48,9 @@ pub fn cancel(s: &mut Studio) {
     s.typing.discarded = true;
 }
 
-fn selected(s: &Studio) -> Option<&rizz_core::NativeInstrumentSlot> {
-    if s.page != Page::Notes
+fn selected(s: &Studio) -> Option<&Arc<Track>> {
+    if (s.page != Page::Notes && !crate::midiin::monitoring(s))
+        || s.typing.suspended
         || s.lost
         || s.welcome.is_some()
         || s.prompt.is_some()
@@ -54,50 +65,50 @@ fn selected(s: &Studio) -> Option<&rizz_core::NativeInstrumentSlot> {
     }
     let track = s.song.doc().tracks().get(s.track)?;
     let slot = track.native_instrument()?;
-    (slot.enabled && live_midi(track)).then_some(slot)
+    (slot.enabled && live_midi(track)).then_some(track)
 }
 
 fn matches(s: &Studio) -> bool {
     let Some(target) = &s.typing.target else {
         return false;
     };
-    selected(s).is_some_and(|slot| {
-        target.slot == slot.id
-            && target.track == s.song.doc().tracks()[s.track].id()
-            && target.patch == slot.patch_json
+    selected(s).is_some_and(|track| {
+        Arc::ptr_eq(&target.track, track)
             && target.rate == s.song.ctl.render_rate()
             && target.bpm == s.song.doc().tempo().get()
     })
+}
+
+pub fn ready(s: &Studio) -> bool {
+    s.typing.ready && matches(s)
 }
 
 fn prepare(s: &mut Studio, tx: &mut Tx) {
     if s.typing.preparing.is_some() || s.typing.target.is_some() {
         return;
     }
-    let Some(slot) = selected(s) else {
+    let Some(track) = selected(s).cloned() else {
         return;
     };
     let rate = s.song.ctl.render_rate();
     let bpm = s.song.doc().tempo().get();
-    let patch = slot.patch_json.clone();
     s.typing.target = Some(Target {
-        track: s.song.doc().tracks()[s.track].id(),
-        slot: slot.id,
-        patch: patch.clone(),
+        track: track.clone(),
         rate,
         bpm,
     });
     s.typing.discarded = false;
     let (send, receive) = mpsc::sync_channel(1);
     let worker = std::thread::Builder::new()
-        .name("forge-keys".into())
+        .name("forge-monitor".into())
         .spawn(move || {
-            let result = Voice::prepare(&patch, rate, rizz_engine::forge_studio::MAX_FRAMES)
-                .map(|mut voice| {
-                    voice.set_transport(bpm, 0, 0.);
-                    voice
-                })
-                .map_err(|_| "Unable to prepare Forge keyboard".to_owned());
+            let result =
+                Voice::prepare_for_track(&track, rate, rizz_engine::forge_studio::MAX_FRAMES)
+                    .map(|mut voice| {
+                        voice.set_transport(bpm, 0, 0.);
+                        voice
+                    })
+                    .map_err(|_| "Unable to prepare Forge monitor".to_owned());
             let _ = send.send(result);
         });
     match worker {
@@ -105,7 +116,10 @@ fn prepare(s: &mut Studio, tx: &mut Tx) {
             s.typing.preparing = Some(receive);
             tx.wake_after(Duration::from_millis(8));
         }
-        Err(err) => s.notice = format!("Keyboard unavailable: {err}"),
+        Err(err) => {
+            s.notice = format!("Monitor unavailable: {err}");
+            s.midiin.monitor = false;
+        }
     }
 }
 
@@ -169,6 +183,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
                 Err(message) => {
                     s.notice = message;
                     s.typing.held = 0;
+                    s.midiin.monitor = false;
                 }
             }
             return true;
@@ -190,7 +205,8 @@ fn index(ev: &KeyEvent) -> Option<usize> {
 }
 
 pub fn down(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if !matches!(&ev.key, Key::Text(_))
+    if s.page != Page::Notes
+        || !matches!(&ev.key, Key::Text(_))
         || ev.mods.cmd
         || ev.mods.ctrl
         || ev.mods.logo
@@ -236,7 +252,7 @@ pub fn up(s: &mut Studio, ev: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 pub fn status(s: &Studio) -> Option<String> {
-    if !matches(s) {
+    if s.page != Page::Notes || !matches(s) {
         return None;
     }
     let notes = KEYS
@@ -255,6 +271,7 @@ pub fn status(s: &Studio) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rizz_core::TrackId;
     use rune::{Env, Runtime};
     use std::{fs, sync::Arc, time::Instant};
 

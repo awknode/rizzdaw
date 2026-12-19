@@ -15,13 +15,15 @@
 
 use crate::{
     forge_live::{
-        AdapterEvent, BEND, ForgeLiveError, PRESSURE, RenderState, SUSTAIN, WHEEL,
+        AdapterEvent, BEND, ControlHook, ForgeLiveError, PRESSURE, RenderState, SUSTAIN, WHEEL,
         patch_parameters, push_adapter,
     },
-    forge_node::ForgeNode,
+    forge_node::{ForgeNode, Hooks, lanes::RackInputs},
     forge_patch::RecipeBanks,
+    music_rack::MusicRack,
+    rack::macro_lanes,
 };
-use rizz_core::{ConstantTempoMap, TempoBpm};
+use rizz_core::{ConstantTempoMap, NativeInstrumentSlot, TempoBpm, Track};
 
 pub const MAX_FRAMES: usize = 4096;
 pub const MAX_EVENTS: usize = crate::forge_live::MAX_HOST_EVENTS;
@@ -124,6 +126,48 @@ pub enum ProcessError {
 /// Move this small handle, never clone or share its render state.
 pub struct StudioInstrument {
     render: Box<RenderState>,
+    rack_bases: bool,
+}
+
+// The score node owns the exact plain bases (including logarithmic ranges).
+// A full host ControlHook would overwrite all seven with patch parameters.
+struct PerformanceOnly([f32; 3]);
+
+impl Hooks for PerformanceOnly {
+    fn performance(&mut self) -> [f32; 3] {
+        self.0
+    }
+}
+
+fn manual_rack(track: &Track) -> Result<Option<RackInputs>, String> {
+    // Keep the same neutral instrument-chain constraint as BoundSource::live_midi.
+    // RackInputs also validates the mappings, stages and direct lane conflicts.
+    let Some(rack) = MusicRack::read(track)? else {
+        return RackInputs::read(track);
+    };
+    if rack.bypass {
+        return RackInputs::read(track).map(|_| None);
+    }
+    let [chain] = rack.chains.as_slice() else {
+        return Err("Layered racks cannot drive Forge MIDI".into());
+    };
+    if chain.mute
+        || chain.gain_db != 0.
+        || chain.pan != 0.
+        || chain.keys != [0, 127]
+        || chain.velocities != [1, 127]
+        || chain.transpose != 0
+        || chain.swing != 0.
+    {
+        return Err("Expected a neutral Forge macro rack".into());
+    }
+    // With no macro lanes the canonical rack compiler uses each manual value
+    // as a constant. Project onto a worker-local copy only when necessary.
+    if macro_lanes::Lanes::read(track)?.lanes.is_empty() {
+        return RackInputs::read(track);
+    }
+    let fields = macro_lanes::Lanes::default().apply(track)?;
+    RackInputs::read(&track.clone().with_passthrough(fields))
 }
 
 impl StudioInstrument {
@@ -134,18 +178,46 @@ impl StudioInstrument {
         sample_rate: u32,
         max_frames: usize,
     ) -> Result<Self, ForgeLiveError> {
+        Self::prepare_with_rack(patch_json, None, sample_rate, max_frames)
+    }
+
+    /// Worker only. Snapshot the enabled native instrument and the manual
+    /// Forge rack bases. No score, automation playback or track FX are run.
+    pub fn prepare_for_track(
+        track: &Track,
+        sample_rate: u32,
+        max_frames: usize,
+    ) -> Result<Self, ForgeLiveError> {
+        let slot = track
+            .native_instrument()
+            .filter(|slot| {
+                slot.enabled && slot.patch_json.len() <= NativeInstrumentSlot::MAX_PATCH_BYTES
+            })
+            .ok_or(ForgeLiveError::InvalidPatch)?;
+        let rack = manual_rack(track).map_err(|_| ForgeLiveError::InvalidPatch)?;
+        Self::prepare_with_rack(&slot.patch_json, rack, sample_rate, max_frames)
+    }
+
+    fn prepare_with_rack(
+        patch_json: &str,
+        rack: Option<RackInputs>,
+        sample_rate: u32,
+        max_frames: usize,
+    ) -> Result<Self, ForgeLiveError> {
         if !(1..=MAX_FRAMES).contains(&max_frames) {
             return Err(ForgeLiveError::InvalidPatch);
         }
         let map = ConstantTempoMap::new(TempoBpm::DEFAULT, sample_rate)
             .map_err(|_| ForgeLiveError::InvalidPatch)?;
-        let patch = RecipeBanks::default()
+        let mut patch = RecipeBanks::default()
             .bind(patch_json)
             .map_err(|_| ForgeLiveError::InvalidPatch)?;
+        let rack_bases = rack.is_some();
+        patch.rack = rack;
         let node = ForgeNode::prepare(map, patch, &[]).map_err(|_| ForgeLiveError::InvalidPatch)?;
         let mut render = Box::new(RenderState::prepared(node, max_frames));
         render.automation.initial = patch_parameters(patch_json);
-        Ok(Self { render })
+        Ok(Self { render, rack_bases })
     }
 
     /// Optional project clock anchor for the next sample. Live voices survive
@@ -309,9 +381,24 @@ impl StudioInstrument {
         // The shared runtime seeds every block from its parameter bank. Here
         // sustain is a MIDI edge, so carry its resulting level across segments.
         render.automation.initial[SUSTAIN] = f64::from(render.lanes.sustain);
-        render.render_live_block(render.frame, left, right);
+        if !self.rack_bases {
+            render.render_live_block(render.frame, left, right);
+        } else if let Some(node) = &mut render.node {
+            // process checked scratch capacity and clock bounds. MIDI levels
+            // are constant until the next event boundary, including bend.
+            let positions = &mut render.positions[..left.len()];
+            for position in positions.iter_mut() {
+                *position = render.frame;
+                render.frame += 1;
+            }
+            let mut hook = PerformanceOnly(ControlHook::new(&render.automation).performance());
+            node.render_live(positions, &render.live_events, left, right, &mut hook);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod track_tests;
