@@ -69,8 +69,10 @@ layout size separately. Use representative client sizes, not exact window border
   against logical client and app zoom for each row. Producer reports a 2560×1600
   display at 125%, headless capture with DPI compensation, P1/P2 at 1920×1080
   logical and E at 682.67×426.67 after zoom, with wheel and Tab navigation.
-  Preserve capture metadata and actual geometry command (the named filter
-  selects one test; `recovery_modal_` selects six). Linux validated the record;
+  [Producer clarification §1](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7858879280)
+  records `proof251c/rows.json` and the actual six-test command `cargo test
+  --bin studio recovery_modal`. This corrects the narrative; the embedded
+  JSON still lists the one-test filter. Linux replayed the posted update (8/8);
   independent QA covered live interaction within its VM limits. Native primary
   desktop/DPI on the final bytes remains in B. No repeat extreme sweep for
   unrelated changes.
@@ -124,8 +126,15 @@ explicit delta review and corresponding witness update before use.
 
 ## B. One exact private candidate
 
-- [ ] **Windows Integrator** freezes source commit/tree and composition manifest
-  (include input effects, manual unions, lockfiles, extras, producer/archiver and
+- [x] **Windows Integrator — source freeze**: [producer report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7858879280)
+  identifies the detached reviewed commit/tree above, `composition-manifest-251c.json`
+  and 35/37 preliminary manifest checks. Archive identity and repack are pending.
+  Linux confirmed `scripts/package.ps1` and `scripts/package-readme.md` match
+  `5d9d135c`; `scripts/zip_package.py` at `251cba2f` is separately pinned to
+  blob `497496c525354b1c9ab2c65b26d2dc377178c192`. Root/Rune lockfile blobs:
+  `78275963e7cbd883975968ee426fa462456e3ab0` / `89a4306b176365eee94cecf001aec76a675df6e3`.
+- [ ] **Windows Integrator — artifact**: after RE concurrence complete manifest
+  (input effects, manual unions, lockfiles, extras, producer/archiver and
   witness). Produce one deterministic POSIX ZIP. Declare name, bytes, SHA-256,
   scope, sender, approved private route and intended Windows Verification receiver.
 - [ ] **RE** owns the single delivery. Preserve frozen sender log and independent
