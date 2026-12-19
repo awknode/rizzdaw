@@ -1,0 +1,805 @@
+//! MIDI driver callback -> bounded SPSC -> application drain, adapted from the
+//! sequencer lineage for Rune Studio recording. Only the application owns a
+//! take. Hardware access is isolated behind `cfg(not(test))`; library tests
+//! inject synthetic devices and packets instead of opening driver ports.
+//!
+//! Lifecycle contract adapted from the pin implementation:
+//! - the driver callback never blocks: one bounded ring per device, the final
+//!   slot reserved for the first loss, published as an ordered overflow marker
+//! - device-relative microsecond timestamps anchor to the monotonic UI clock
+//!   with rollover and clock-change recovery, never extrapolating far ahead
+//! - each drain processes exactly the prefix present at the cutoff, so events
+//!   arriving mid-drain belong to the next interval
+//! - channels own independent state: pedal, controllers and sounding keys are
+//!   per-channel, and the same key on two channels is two independent gates
+//! - panic, reset and disconnect end the take as failed and release every
+//!   held gate; no stuck notes survive any of them
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use rizz_core::time::{PPQ, TICKS_PER_BAR};
+use rtrb::{Consumer, Producer, RingBuffer};
+
+#[cfg(not(test))]
+use midir::{Ignore, MidiInput, MidiInputConnection};
+
+/// One bounded ring capacity in packets. The producer reserves the final
+/// slot for the first loss, so a full queue never loses the fact of loss
+/// itself: it surfaces as an ordered overflow marker.
+pub const CAPACITY: usize = 512;
+/// Note ceiling for one take, matching the documented pattern ceiling.
+pub const MAX_TAKE_NOTES: usize = 4096;
+/// Manual takes fail at this many bars even if never stopped.
+pub const MAX_TAKE_BARS: u32 = 16;
+
+/// One recorded gate: positions are ticks inside the take, relative to the
+/// arrangement position recording began at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub start: u32,
+    pub duration: u32,
+    pub key: u8,
+    pub velocity: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Event {
+    time: Instant,
+    channel: u8,
+    key: u8,
+    velocity: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Packet {
+    Key(Event),
+    Control(u8, u8, u8, Instant),
+    Bend(u8, i16),
+    Reset(Instant),
+    Overflow(Instant),
+}
+
+/// Per-channel controller state. Bend centres on zero; modulation is the
+/// last cc1 value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wheels {
+    pub bend: i16,
+    pub modulation: u8,
+}
+
+/// The sole producer side of one device queue. Driver callbacks call
+/// [`Writer::receive`]; nothing here may block or allocate.
+pub struct Writer {
+    tx: Producer<Packet>,
+    overflow: Arc<AtomicBool>,
+    anchor: Option<(u64, Instant)>,
+    last: Option<Instant>,
+}
+
+impl Writer {
+    pub fn receive(&mut self, micros: u64, data: &[u8], now: Instant) {
+        if self.overflow.load(Ordering::Acquire) {
+            return;
+        }
+        let packet = match data {
+            [status @ 0x80..=0x9f, k @ 0..=127, v @ 0..=127] => Packet::Key(Event {
+                time: self.timestamp(micros, now),
+                channel: status & 15,
+                key: *k,
+                velocity: if *status < 0x90 { 0 } else { *v },
+            }),
+            // MIDI 1.0 Tables 1 and 3: bend is LSB first, centred on 0x2000.
+            [
+                status @ 0xb0..=0xbf,
+                cc @ (1 | 64 | 120 | 121 | 123..=127),
+                v @ 0..=127,
+            ] => Packet::Control(status & 15, *cc, *v, self.timestamp(micros, now)),
+            [status @ 0xe0..=0xef, lo @ 0..=127, hi @ 0..=127] => {
+                self.timestamp(micros, now);
+                Packet::Bend(status & 15, i16::from(*hi) * 128 + i16::from(*lo) - 8192)
+            }
+            [0xff] => Packet::Reset(self.timestamp(micros, now)),
+            _ => return,
+        };
+        // The sole producer reserves the last slot for the first loss.
+        // Suspend publishing until the consumer acknowledges the marker.
+        let packet = if self.tx.slots() == 1 {
+            self.overflow.store(true, Ordering::Release);
+            Packet::Overflow(self.last.unwrap_or(now))
+        } else {
+            packet
+        };
+        let _ = self.tx.push(packet);
+    }
+
+    fn timestamp(&mut self, micros: u64, now: Instant) -> Instant {
+        // Anchor device-relative microseconds to the monotonic UI clock.
+        // Recover from timestamp rollover and driver clock changes without
+        // extrapolating far ahead.
+        let time = match self
+            .anchor
+            .and_then(|(first, t)| t.checked_add(Duration::from_micros(micros.checked_sub(first)?)))
+        {
+            Some(t)
+                if now.saturating_duration_since(t) < Duration::from_millis(250)
+                    && t.saturating_duration_since(now) < Duration::from_millis(25)
+                    && self.last.is_none_or(|last| t >= last) =>
+            {
+                t.min(now)
+            }
+            _ => {
+                self.anchor = Some((micros, now));
+                now
+            }
+        };
+        self.last = Some(time);
+        time
+    }
+}
+
+/// One connected or injected input device: the consumer half of the ring,
+/// the overflow flag shared with its writer and the driver connection hold.
+/// Dropping the hold stops the driver stream.
+pub struct Device {
+    hold: Option<Box<dyn std::any::Any + Send>>,
+    rx: Consumer<Packet>,
+    overflow: Arc<AtomicBool>,
+    label: String,
+}
+
+impl Device {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+fn queue(label: String) -> (Writer, Device) {
+    let (tx, rx) = RingBuffer::new(CAPACITY + 1);
+    let overflow = Arc::<AtomicBool>::default();
+    (
+        Writer {
+            tx,
+            overflow: overflow.clone(),
+            anchor: None,
+            last: None,
+        },
+        Device {
+            hold: None,
+            rx,
+            overflow,
+            label,
+        },
+    )
+}
+
+/// One in-flight capture: epoch-anchored tick mapping plus every held gate.
+struct Take {
+    epoch: Instant,
+    start_tick: i64,
+    ticks: f64,
+    bpm: f64,
+    held: BTreeMap<(u8, u8), (u64, u8)>,
+    notes: Vec<Taken>,
+    failed: Option<String>,
+}
+
+impl Take {
+    fn position(&self, t: Instant) -> f64 {
+        self.ticks
+            + t.saturating_duration_since(self.epoch).as_secs_f64() * self.bpm / 60. * PPQ as f64
+    }
+}
+
+/// The MIDI input service: device lifecycle, per-channel ownership, bounded
+/// event semantics and take capture. Everything here is deterministic and
+/// test-injectable; only [`Input::scan`] and [`Input::connect`] touch the
+/// driver, and both are disabled in unit tests.
+pub struct Input {
+    device: Option<Device>,
+    take: Option<Take>,
+    wheels: [Wheels; 16],
+    pedal: [bool; 16],
+    /// Raw (channel, key) -> the key is physically down. Releases may be
+    /// deferred by the pedal; the gate closes when both agree.
+    sounding: BTreeMap<(u8, u8), bool>,
+    /// Sticky reason a take ended involuntarily, cleared by the next start.
+    take_failure: Option<String>,
+    notice: String,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Input {
+    pub fn new() -> Self {
+        Self {
+            device: None,
+            take: None,
+            wheels: [Wheels::default(); 16],
+            pedal: [false; 16],
+            sounding: BTreeMap::new(),
+            take_failure: None,
+            notice: String::new(),
+        }
+    }
+
+    pub fn notice(&self) -> &str {
+        &self.notice
+    }
+
+    pub fn device_label(&self) -> Option<&str> {
+        self.device.as_ref().map(|d| d.label.as_str())
+    }
+
+    /// Test-injected devices have no driver behind them: the host must skip
+    /// port-loss verification for them.
+    pub fn injected(&self) -> bool {
+        self.device.as_ref().is_some_and(|d| d.hold.is_none())
+    }
+
+    pub fn connected(&self) -> bool {
+        self.device.is_some()
+    }
+
+    pub fn recording(&self) -> bool {
+        self.take.is_some()
+    }
+
+    /// The sticky reason the last take ended involuntarily (overflow, system
+    /// reset, panic or disconnect), cleared by the next `start_take`.
+    pub fn take_failure(&self) -> Option<&str> {
+        self.take_failure.as_deref()
+    }
+
+    /// Live activity readout: sounding gate count, then any pedal down.
+    pub fn activity(&self) -> (usize, bool) {
+        (self.sounding.len(), self.pedal.iter().any(|pedal| *pedal))
+    }
+
+    pub fn wheels(&self, channel: u8) -> Wheels {
+        self.wheels
+            .get(channel as usize)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Enumerate driver ports as (stable OS id, display name). May block
+    /// inside the host driver; call on a background thread. Disabled in
+    /// unit tests.
+    pub fn scan() -> Result<Vec<(String, String)>, String> {
+        #[cfg(not(test))]
+        {
+            let midi = MidiInput::new("RizzDAW input").map_err(|e| e.to_string())?;
+            let mut ports = Vec::new();
+            for port in midi.ports() {
+                if let Ok(name) = midi.port_name(&port) {
+                    ports.push((port.id(), name));
+                }
+            }
+            Ok(ports)
+        }
+        #[cfg(test)]
+        {
+            Err("Hardware MIDI disabled in unit tests".into())
+        }
+    }
+
+    /// Connect a driver port by stable OS id. Disabled in unit tests; use
+    /// [`Input::inject`] there.
+    #[cfg(not(test))]
+    pub fn connect(&mut self, id: &str, label: String) -> Result<(), String> {
+        let mut midi = MidiInput::new("RizzDAW input").map_err(|e| e.to_string())?;
+        // Ignore SysEx, timing and active sensing before application dispatch.
+        midi.ignore(Ignore::All);
+        let port = midi
+            .find_port_by_id(id)
+            .ok_or("MIDI device unavailable; scan again")?;
+        let (writer, mut device) = queue(label);
+        let connection: MidiInputConnection<Writer> = midi
+            .connect(
+                &port,
+                "RizzDAW notes",
+                |t, data, w| w.receive(t, data, Instant::now()),
+                writer,
+            )
+            .map_err(|e| e.to_string())?;
+        device.hold = Some(Box::new(connection));
+        self.release_all();
+        self.device = Some(device);
+        self.notice.clear();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn connect(&mut self, _id: &str, _label: String) -> Result<(), String> {
+        Err("Hardware MIDI disabled in unit tests".into())
+    }
+
+    /// Test injection: install a synthetic device and return its writer, so
+    /// tests drive packets through the exact driver-callback path.
+    pub fn inject(&mut self, label: &str) -> Writer {
+        let (writer, device) = queue(label.to_owned());
+        self.release_all();
+        self.device = Some(device);
+        self.notice.clear();
+        writer
+    }
+
+    /// User disconnect, reselection replacement or verified loss: every held
+    /// gate releases and an in-flight take fails rather than completing half
+    /// captured.
+    pub fn disconnect(&mut self, why: &str) {
+        self.device = None;
+        self.fail_take(why);
+        self.release_all();
+        if !why.is_empty() {
+            self.notice = why.into();
+        }
+    }
+
+    /// Panic: end the take as failed and release every gate regardless of
+    /// pedal state. The device stays connected; only musical state resets.
+    pub fn panic(&mut self, why: &str) {
+        self.fail_take(why);
+        self.release_all();
+        self.notice = why.into();
+    }
+
+    fn fail_take(&mut self, why: &str) {
+        if self.take.take().is_some() && !why.is_empty() {
+            self.take_failure = Some(why.into());
+        }
+    }
+
+    fn release_all(&mut self) {
+        self.sounding.clear();
+        self.pedal.fill(false);
+        self.wheels.fill(Wheels::default());
+    }
+
+    /// Begin capturing at arrangement `start_tick` under `bpm`. One take at a
+    /// time; the clock is the monotonic UI clock, so the capture stays correct
+    /// with the transport stopped.
+    pub fn start_take(&mut self, now: Instant, bpm: f64, start_tick: i64) -> Result<(), String> {
+        if self.take.is_some() {
+            return Err("Finish the current take first".into());
+        }
+        if !(20.0..=999.0).contains(&bpm) {
+            return Err("Invalid tempo".into());
+        }
+        if start_tick < 0 {
+            return Err("Invalid take position".into());
+        }
+        self.drain();
+        self.take_failure = None;
+        self.take = Some(Take {
+            epoch: now,
+            start_tick,
+            ticks: 0.,
+            bpm,
+            held: BTreeMap::new(),
+            notes: Vec::new(),
+            failed: None,
+        });
+        self.notice.clear();
+        Ok(())
+    }
+
+    /// End the take, closing every still-held gate at the stop position.
+    /// Returns the arrangement start tick and the captured notes, or the
+    /// failure reason when overflow, reset, panic or disconnect broke it.
+    pub fn stop_take(&mut self, now: Instant) -> Result<(i64, Vec<Taken>), String> {
+        self.drain();
+        let Some(mut take) = self.take.take() else {
+            if let Some(reason) = self.take_failure.take() {
+                return Err(reason);
+            }
+            return Err("No take in progress".into());
+        };
+        let off = take.position(now).round() as u64;
+        let held: Vec<(u64, u8, u8)> = take
+            .held
+            .iter()
+            .map(|(&(_, key), &(on, velocity))| (on, velocity, key))
+            .collect();
+        for (on, velocity, key) in held {
+            Self::gate(&mut take, key, velocity, on, off);
+        }
+        if let Some(reason) = take.failed.take() {
+            return Err(reason);
+        }
+        if take.notes.is_empty() {
+            return Err("No notes played".into());
+        }
+        Ok((take.start_tick, take.notes))
+    }
+
+    /// Discard the in-flight take without committing anything.
+    pub fn cancel_take(&mut self) {
+        self.release_all();
+        self.take = None;
+    }
+
+    /// The take span so far: arrangement start tick and current position in
+    /// take ticks, for progress readouts.
+    pub fn take_position(&self, now: Instant) -> Option<(i64, f64)> {
+        self.take.as_ref().map(|t| (t.start_tick, t.position(now)))
+    }
+
+    /// Drain at most one queue capacity per update and advance take bounds.
+    /// `bpm` re-anchors the tick mapping when the project tempo changes
+    /// mid-take. Returns false when overflow or reset broke the capture.
+    pub fn poll(&mut self, now: Instant, bpm: f64) -> bool {
+        let ok = self.drain();
+        if let Some(take) = &mut self.take {
+            if take.bpm != bpm && (20.0..=999.0).contains(&bpm) {
+                take.ticks = take.position(now);
+                take.epoch = now;
+                take.bpm = bpm;
+            }
+            let end = f64::from(MAX_TAKE_BARS * TICKS_PER_BAR as u32);
+            if take.position(now) >= end {
+                take.failed = Some(format!("Take reached {MAX_TAKE_BARS} bars"));
+                if let Some(reason) = take.failed.clone() {
+                    self.take_failure = Some(reason);
+                }
+                self.take = None;
+                self.release_all();
+            }
+        }
+        ok
+    }
+
+    // slots() acquires the consumer head once. Process that exact prefix;
+    // later arrivals belong to the next interval.
+    fn drain(&mut self) -> bool {
+        let Some(mut device) = self.device.take() else {
+            return true;
+        };
+        let mut ok = true;
+        for _ in 0..device.rx.slots() {
+            let Ok(packet) = device.rx.pop() else {
+                break;
+            };
+            match packet {
+                Packet::Overflow(_t) => {
+                    let why = if self.recording() {
+                        "MIDI overflow: incomplete take stopped"
+                    } else {
+                        "MIDI overflow: input lost"
+                    };
+                    self.reset(why);
+                    device.overflow.store(false, Ordering::Release);
+                    ok = false;
+                }
+                _ if !ok => (),
+                Packet::Reset(_t) => {
+                    self.reset("MIDI system reset");
+                    ok = false;
+                }
+                Packet::Control(ch, cc, value, time) => self.control(ch, cc, value, time),
+                Packet::Bend(ch, bend) => {
+                    self.wheels[ch as usize].bend = bend;
+                }
+                Packet::Key(event) => self.event(event),
+            }
+        }
+        self.device = Some(device);
+        ok
+    }
+
+    fn control(&mut self, channel: u8, cc: u8, value: u8, time: Instant) {
+        let i = channel as usize;
+        match cc {
+            1 => {
+                self.wheels[i].modulation = value;
+                return;
+            }
+            121 => {
+                self.wheels[i] = Wheels::default();
+                self.pedal[i] = false;
+            }
+            64 => {
+                self.pedal[i] = value >= 64;
+                if self.pedal[i] {
+                    return;
+                }
+            }
+            _ => (),
+        }
+        // Pedal lift releases only the gates deferred beneath it; cc120/121
+        // and the channel modes close every sounding gate on the channel.
+        let all = !matches!(cc, 64 | 121);
+        let keys: Vec<_> = self
+            .sounding
+            .range((channel, 0)..=(channel, 127))
+            .filter_map(|(&(_, key), &down)| (!down || all).then_some(key))
+            .collect();
+        for key in keys {
+            if cc == 120 {
+                self.sounding.remove(&(channel, key));
+            }
+            self.event(Event {
+                channel,
+                key,
+                velocity: 0,
+                time,
+            });
+        }
+    }
+
+    fn event(&mut self, e: Event) {
+        let id = (e.channel, e.key);
+        if e.velocity == 0
+            && self.pedal[e.channel as usize]
+            && let Some(down) = self.sounding.get_mut(&id)
+        {
+            // Pedal holds the gate open; the release lands when it lifts.
+            *down = false;
+            return;
+        }
+        if e.velocity == 0 {
+            self.sounding.remove(&id);
+        } else {
+            self.sounding.insert(id, true);
+        }
+        let Some(take) = &mut self.take else {
+            return;
+        };
+        let tick = take.position(e.time).round() as u64;
+        let previous = take.held.remove(&id);
+        if e.velocity > 0 {
+            take.held.insert(id, (tick, e.velocity));
+        }
+        if let Some((on, velocity)) = previous {
+            Self::gate(take, e.key, velocity, on, tick);
+        }
+    }
+
+    fn gate(take: &mut Take, key: u8, velocity: u8, on: u64, off: u64) {
+        let end = u64::from(MAX_TAKE_BARS * TICKS_PER_BAR as u32);
+        if on >= end {
+            return;
+        }
+        if take.notes.len() >= MAX_TAKE_NOTES {
+            if take.failed.is_none() {
+                take.failed = Some(format!("MIDI take full ({MAX_TAKE_NOTES} notes)"));
+            }
+            return;
+        }
+        let duration = off.min(end).saturating_sub(on).max(1) as u32;
+        take.notes.push(Taken {
+            start: on as u32,
+            duration,
+            key,
+            velocity,
+        });
+    }
+
+    fn reset(&mut self, why: &str) {
+        self.fail_take(why);
+        self.release_all();
+        self.notice = why.into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(micros: u64, msg: &[u8], w: &mut Writer, epoch: Instant, at: u64) {
+        w.receive(micros * 1000, msg, epoch + Duration::from_millis(at));
+    }
+
+    fn started() -> (Input, Writer, Instant) {
+        let mut input = Input::new();
+        let writer = input.inject("test rig");
+        let now = Instant::now();
+        input.start_take(now, 120., 0).unwrap();
+        (input, writer, now)
+    }
+
+    #[test]
+    fn pedal_defers_release_per_channel_and_lift_closes_only_deferred_gates() {
+        let (mut input, mut writer, epoch) = started();
+        // Channel 0: pedal down, key attack, physical release beneath the pedal.
+        ms(0, &[0xb0, 64, 127], &mut writer, epoch, 0);
+        ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
+        ms(125, &[0x80, 60, 0], &mut writer, epoch, 125);
+        // Channel 1: same key number, no pedal — independent ownership.
+        ms(0, &[0x91, 60, 77], &mut writer, epoch, 0);
+        ms(125, &[0x81, 60, 0], &mut writer, epoch, 125);
+        input.poll(epoch + Duration::from_millis(200), 120.);
+        assert_eq!(
+            input.activity().0,
+            1,
+            "only the pedal-deferred gate still sounds; channel 1 closed cleanly"
+        );
+        // Pedal lift on channel 0 closes its deferred gate.
+        ms(200, &[0xb0, 64, 0], &mut writer, epoch, 200);
+        input.poll(epoch + Duration::from_millis(210), 120.);
+        assert_eq!(input.activity().0, 0, "the deferred gate releases on lift");
+        let (_, notes) = input.stop_take(epoch + Duration::from_millis(400)).unwrap();
+        let ch0 = notes.iter().find(|n| n.velocity == 85).unwrap();
+        let ch1 = notes.iter().find(|n| n.velocity == 77).unwrap();
+        assert!(
+            ch0.duration > ch1.duration,
+            "pedal extended the deferred gate: {ch0:?} vs {ch1:?}"
+        );
+    }
+
+    #[test]
+    fn cc121_resets_only_its_channel_and_cc120_closes_under_pedal() {
+        let (mut input, mut writer, epoch) = started();
+        ms(0, &[0xb0, 64, 127], &mut writer, epoch, 0);
+        ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
+        ms(50, &[0x80, 60, 0], &mut writer, epoch, 50);
+        ms(0, &[0xb1, 64, 127], &mut writer, epoch, 0);
+        ms(0, &[0x91, 64, 90], &mut writer, epoch, 0);
+        ms(50, &[0x81, 64, 0], &mut writer, epoch, 50);
+        input.poll(epoch + Duration::from_millis(100), 120.);
+        assert_eq!(input.activity().0, 2);
+        // cc121 on channel 0: pedal resets, deferred gate releases.
+        ms(100, &[0xb0, 121, 0], &mut writer, epoch, 100);
+        input.poll(epoch + Duration::from_millis(110), 120.);
+        assert_eq!(input.activity().0, 1, "channel 1 pedal survives cc121 on 0");
+        ms(0, &[0xb1, 1, 99], &mut writer, epoch, 0);
+        input.poll(epoch + Duration::from_millis(115), 120.);
+        assert_eq!(
+            input.wheels(1).modulation,
+            99,
+            "cc1 survives cc121 on another channel"
+        );
+        assert_eq!(
+            input.wheels(0).modulation,
+            0,
+            "cc121 cleared its own modulation"
+        );
+        // cc120 all-sound-off on channel 1 closes even beneath the pedal.
+        ms(120, &[0xb1, 120, 0], &mut writer, epoch, 120);
+        input.poll(epoch + Duration::from_millis(130), 120.);
+        assert_eq!(input.activity().0, 0);
+        let (_, notes) = input.stop_take(epoch + Duration::from_millis(400)).unwrap();
+        assert_eq!(notes.len(), 2);
+    }
+
+    #[test]
+    fn reattack_closes_the_prior_gate_at_the_new_attack() {
+        let (mut input, mut writer, epoch) = started();
+        ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
+        ms(250, &[0x90, 60, 90], &mut writer, epoch, 250);
+        ms(500, &[0x80, 60, 0], &mut writer, epoch, 500);
+        input.poll(epoch + Duration::from_millis(510), 120.);
+        let (_, notes) = input.stop_take(epoch + Duration::from_millis(600)).unwrap();
+        assert_eq!(notes.len(), 2, "two independent gates: {notes:?}");
+        // 120 bpm: one beat is 500ms = 960 ticks; the 250ms reattack lands
+        // halfway through the first beat.
+        assert_eq!(notes[0].start, 0);
+        assert_eq!(notes[0].duration, 480, "first gate closes at reattack");
+        assert_eq!(notes[1].start, 480);
+    }
+
+    #[test]
+    fn overflow_fails_the_take_and_releases_everything() {
+        let (mut input, mut writer, epoch) = started();
+        ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
+        // Flood past capacity: the final slot becomes the ordered loss marker.
+        for i in 0..(CAPACITY + 8) {
+            let key = 30 + (i % 60) as u8;
+            ms(0, &[0x90, key, 60], &mut writer, epoch, 0);
+        }
+        input.poll(epoch + Duration::from_millis(10), 120.);
+        assert!(!input.recording(), "overflow ends the take");
+        assert_eq!(input.activity().0, 0, "no gates survive overflow");
+        assert!(
+            input.take_failure().is_some_and(|r| r.contains("overflow")),
+            "sticky overflow reason: {:?}",
+            input.take_failure()
+        );
+        let err = input
+            .stop_take(epoch + Duration::from_millis(20))
+            .unwrap_err();
+        assert!(err.contains("overflow"), "{err}");
+    }
+
+    #[test]
+    fn system_reset_fails_the_take() {
+        let (mut input, mut writer, epoch) = started();
+        ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
+        ms(10, &[0xff], &mut writer, epoch, 10);
+        input.poll(epoch + Duration::from_millis(20), 120.);
+        assert!(!input.recording());
+        assert_eq!(input.take_failure(), Some("MIDI system reset"));
+    }
+
+    #[test]
+    fn panic_and_disconnect_fail_the_take_with_their_reasons() {
+        // Panic keeps the device connected but kills the take.
+        let (mut input, _writer, _epoch) = started();
+        input.panic("All keys released");
+        assert!(!input.recording() && input.connected());
+        assert_eq!(input.take_failure(), Some("All keys released"));
+        // Disconnect drops the device and fails the same way.
+        let (mut input, _writer, _epoch) = started();
+        input.disconnect("MIDI input lost");
+        assert!(!input.recording() && !input.connected());
+        assert_eq!(input.take_failure(), Some("MIDI input lost"));
+        // The next take starts clean.
+        let now = Instant::now();
+        input.start_take(now, 120., 0).unwrap();
+        assert!(input.take_failure().is_none());
+    }
+
+    #[test]
+    fn tempo_reanchor_keeps_elapsed_ticks() {
+        let (mut input, mut writer, epoch) = started();
+        ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
+        input.poll(epoch + Duration::from_millis(500), 120.);
+        // Doubling tempo must not rewrite elapsed time, only the rate ahead.
+        input.poll(epoch + Duration::from_millis(500), 240.);
+        ms(0, &[0x80, 60, 0], &mut writer, epoch, 1000);
+        input.poll(epoch + Duration::from_millis(1010), 240.);
+        let (_, notes) = input
+            .stop_take(epoch + Duration::from_millis(1100))
+            .unwrap();
+        // 500ms at 120 (960 ticks) + 500ms at 240 (1920 ticks) = 2880.
+        assert_eq!(notes[0].duration, 2880, "{notes:?}");
+    }
+
+    #[test]
+    fn stop_closes_held_gates_and_empty_or_missing_takes_error() {
+        let (mut input, mut writer, epoch) = started();
+        ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
+        input.poll(epoch + Duration::from_millis(10), 120.);
+        let (_, notes) = input.stop_take(epoch + Duration::from_millis(500)).unwrap();
+        assert_eq!(notes.len(), 1, "held gate closes at stop");
+        assert_eq!(notes[0].duration, 960);
+        assert!(input.stop_take(epoch).unwrap_err().contains("No take"));
+        // Empty take is an explicit error, never a silent empty clip.
+        let (mut input, _w, epoch) = started();
+        assert_eq!(
+            input
+                .stop_take(epoch + Duration::from_millis(100))
+                .unwrap_err(),
+            "No notes played"
+        );
+    }
+
+    #[test]
+    fn bend_and_modulation_decode_per_channel() {
+        let mut input = Input::new();
+        let mut writer = input.inject("rig");
+        let epoch = Instant::now();
+        ms(0, &[0xe0, 0x00, 0x40], &mut writer, epoch, 0); // centre
+        ms(0, &[0xb1, 1, 99], &mut writer, epoch, 0);
+        input.poll(epoch + Duration::from_millis(10), 120.);
+        assert_eq!(input.wheels(0).bend, 0);
+        assert_eq!(input.wheels(1).modulation, 99);
+        assert_eq!(input.wheels(0).modulation, 0, "channels own controllers");
+        ms(0, &[0xe2, 0x00, 0x60], &mut writer, epoch, 0); // 0x60*128 - 8192
+        input.poll(epoch + Duration::from_millis(20), 120.);
+        assert_eq!(input.wheels(2).bend, 4096, "bend is LSB-first centred");
+    }
+
+    #[test]
+    fn drain_processes_each_packet_exactly_once() {
+        let mut input = Input::new();
+        let mut writer = input.inject("rig");
+        let epoch = Instant::now();
+        input.start_take(epoch, 120., 0).unwrap();
+        ms(0, &[0x90, 60, 85], &mut writer, epoch, 0);
+        for _ in 0..8 {
+            input.poll(epoch + Duration::from_millis(5), 120.);
+        }
+        ms(0, &[0x80, 60, 0], &mut writer, epoch, 100);
+        input.poll(epoch + Duration::from_millis(110), 120.);
+        let (_, notes) = input.stop_take(epoch + Duration::from_millis(200)).unwrap();
+        assert_eq!(notes.len(), 1, "no double processing: {notes:?}");
+    }
+}

@@ -590,6 +590,61 @@ impl DocumentController {
         Ok(id)
     }
 
+    /// A captured take is one edit. An untouched starter can receive notes
+    /// in place; any other intersection leaves the take pending for retry.
+    pub fn record_midi(&mut self, id: TrackId, start: i64, notes: Vec<Note>) -> Result<ClipId> {
+        self.ensure_midi_batch_ready()?;
+        ensure!(!self.track_locked(id)?, "Unlock the track first");
+        ensure!(
+            start >= 0 && !notes.is_empty() && notes.len() <= MAX_NOTES,
+            "Invalid MIDI take"
+        );
+        ensure!(
+            notes.iter().all(|n| n.fits(MAX_BARS * BAR)),
+            "Take must fit in 16 editable bars"
+        );
+        let last = notes.iter().map(|n| n.start + n.duration).max().unwrap();
+        let bars = (last + BAR - 1) / BAR;
+        let end = start.checked_add(bars * BAR).context("Track too long")?;
+        let track = self.project().track(id).context("Select a track")?;
+        editable(track)?;
+        let mut overlaps = track
+            .clips()
+            .iter()
+            .filter(|c| c.end().get() > start && c.start().get() < end);
+        if let Some(clip) = overlaps.next() {
+            ensure!(
+                overlaps.next().is_none()
+                    && super::forge::live_midi(track)
+                    && clip.start().get() == start
+                    && clip.source_offset().get() == 0
+                    && clip.end().get() >= end,
+                "A clip already occupies the take range"
+            );
+            let clip = clip.clone();
+            self.change_midi(&clip, "Record MIDI", |grid| {
+                ensure!(
+                    grid.notes.is_empty() && grid.bars >= bars,
+                    "A clip already occupies the take range"
+                );
+                grid.notes = notes;
+                Ok(true)
+            })?;
+            return Ok(clip.id());
+        }
+        self.place_phrase(
+            self.project().clone(),
+            id,
+            Phrase {
+                bars,
+                notes,
+                start,
+                label: "Record MIDI",
+            },
+            |doc, _| Ok(doc),
+        )
+    }
+
     fn stage_phrase(
         &mut self,
         staged: Arc<Document>,
@@ -612,7 +667,6 @@ impl DocumentController {
         } else {
             (empty_bars, vec![], "Create MIDI clip")
         };
-        let length = bars * BAR;
         let end = track
             .clips()
             .iter()
@@ -620,6 +674,45 @@ impl DocumentController {
             .max()
             .unwrap_or(0);
         let start = end.checked_add(BAR - 1).context("Track too long")? / BAR * BAR;
+        let label = if new_instrument {
+            "Add Forge instrument"
+        } else {
+            label
+        };
+        self.place_phrase(
+            staged,
+            id,
+            Phrase {
+                bars,
+                notes,
+                start,
+                label,
+            },
+            bind,
+        )
+    }
+
+    fn place_phrase(
+        &mut self,
+        staged: Arc<Document>,
+        id: TrackId,
+        phrase: Phrase,
+        bind: impl FnOnce(Document, TrackId) -> Result<Document>,
+    ) -> Result<ClipId> {
+        let Phrase {
+            bars,
+            notes,
+            start,
+            label,
+        } = phrase;
+        let length = bars * BAR;
+        self.audio.ensure_ready()?;
+        let track = staged.track(id).context("Select a track")?;
+        ensure!(
+            !super::forge::has_forge(track)
+                || (track.native_instrument().is_some() && super::forge::live_midi(track)),
+            "Choose an editable MIDI instrument instead of a Forge print"
+        );
         ensure!(
             start.checked_add(length).is_some_and(|n| self
                 .audio
@@ -686,14 +779,7 @@ impl DocumentController {
                 cache: Some(self.audio.cache.clone()),
                 ..options
             })?;
-            self.publish_midi(
-                next,
-                if new_instrument {
-                    "Add Forge instrument"
-                } else {
-                    label
-                },
-            )?;
+            self.publish_midi(next, label)?;
             self.import_remaining -= cost;
             Ok(cid)
         })();
@@ -703,6 +789,13 @@ impl DocumentController {
         }
         result
     }
+}
+
+struct Phrase {
+    bars: i64,
+    start: i64,
+    notes: Vec<Note>,
+    label: &'static str,
 }
 
 #[cfg(test)]
@@ -715,6 +808,50 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn take_fills_empty_starter_once_and_rejects_uneditable_timing() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("take-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.add_forge_track("Gold Finch")?;
+        let before = ctl.project().clone();
+        let source = &before.track(id).unwrap().clips()[0];
+        let note = Note {
+            key: 65,
+            start: 3853,
+            duration: 211,
+            velocity: 95,
+        };
+        assert_eq!(ctl.record_midi(id, 0, vec![note])?, source.id());
+        let placed = ctl.project().clone();
+        assert_eq!(
+            DocumentController::midi_grid(&placed.track(id).unwrap().clips()[0])?.notes,
+            [note]
+        );
+        assert!(ctl.record_midi(id, 0, vec![note]).is_err());
+        for bad in [
+            Note {
+                start: 16 * BAR,
+                ..note
+            },
+            Note {
+                duration: i64::MAX,
+                ..note
+            },
+            Note {
+                velocity: 0,
+                ..note
+            },
+        ] {
+            assert!(ctl.record_midi(id, 4 * BAR, vec![bad]).is_err());
+        }
+        assert!(Arc::ptr_eq(&placed, ctl.project()));
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        Ok(())
     }
 
     #[test]

@@ -564,7 +564,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(202. * u, 344. * u),
         );
     }
-    panel
+    panel.child(super::midiin::section(s, p, u))
 }
 
 #[cfg(test)]
