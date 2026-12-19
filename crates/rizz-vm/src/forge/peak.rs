@@ -122,7 +122,9 @@ impl OutputPeakMeter {
 
     /// Clear held peaks and the over-range latch. The current measurement
     /// becomes the new held baseline; the next observation can latch again.
-    /// This affects only indicator history and never audio or patch state.
+    /// If that measured baseline is itself over full scale, it remains
+    /// truthful post-reset held evidence rather than being hidden. This
+    /// affects only indicator history and never audio or patch state.
     pub fn reset_held(&mut self) {
         self.held = self.current;
         self.over_since_reset = false;
@@ -145,6 +147,7 @@ impl OutputPeakMeter {
             || self
                 .current
                 .is_some_and(|measurement| measurement.maximum() > 1.)
+            || self.held.is_some_and(|held| held.maximum() > 1.)
     }
 
     pub fn status(&self) -> PeakIndicatorStatus {

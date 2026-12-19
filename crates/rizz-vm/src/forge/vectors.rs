@@ -3777,6 +3777,13 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     if !reset_does_not_hide_current_over {
         return Err("reset incorrectly hid a currently over-range measurement".into());
     }
+    current_over.observe(OutputLevelMeasurement::new(0.25, 0.2)?)?;
+    if current_over.status() != PeakIndicatorStatus::OverFullScale {
+        return Err(
+            "reset-time over-range baseline was inconsistently reported within range after quieter input"
+                .into(),
+        );
+    }
 
     meter.observe(OutputLevelMeasurement::new(1., 1.)?)?;
     let full_scale_view = peak_indicator_view(&meter, 300., compact_height)?;
