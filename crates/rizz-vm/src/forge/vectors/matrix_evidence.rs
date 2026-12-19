@@ -156,6 +156,7 @@ pub fn validate_matrix_section_vectors(
         || first.via.value != "none"
         || first.destination.value != "filter1.cutoff"
         || first.depth.value_text != "0.000"
+        || first.depth.accessibility_label != "Depth · matrix.1.depth"
     {
         return Err(format!("matrix neutral route mismatch: {first:?}"));
     }

@@ -461,7 +461,7 @@ fn matrix_depth(
         keyboard_step,
         keyboard_fine_step: keyboard_step * super::control::FINE_STEP_RATIO,
         role: control.role(),
-        accessibility_label: format!("Depth modulation matrix slot {slot}"),
+        accessibility_label: control.accessibility_label("Depth"),
         accessibility_value: control.readout(),
         accessibility_help,
         bounds,
