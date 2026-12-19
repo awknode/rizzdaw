@@ -1151,6 +1151,17 @@ impl Editor {
         let text_editing = ui.ctx().text_edit_focused();
         let visible_clip = ui.clip_rect();
         let visible_position = |pos: egui::Pos2| visible_clip.contains(pos);
+        let mut primary_down = ui.input(|input| input.pointer.primary_down());
+        for event in events.iter().rev() {
+            if let egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                pressed,
+                ..
+            } = event
+            {
+                primary_down = !pressed;
+            }
+        }
         if !window_focused {
             self.keybed_host_blur();
             return;
@@ -1180,11 +1191,11 @@ impl Editor {
                         let intents = self.keybed.pointer_up(MOUSE_POINTER, button);
                         self.queue_keybed_intents(intents);
                     }
+                    if button == KeybedPointerButton::Primary {
+                        primary_down = pressed;
+                    }
                 }
-                egui::Event::PointerMoved(pos) if !mirrored_touch(pos) => {
-                    // Moves are inert without an open owner. Processing them in
-                    // event order preserves a slide when the move and release
-                    // are batched into one frame.
+                egui::Event::PointerMoved(pos) if primary_down && !mirrored_touch(pos) => {
                     if visible_position(pos)
                         && let Some(key) = Self::keybed_key_at(frame, outer, pos)
                     {

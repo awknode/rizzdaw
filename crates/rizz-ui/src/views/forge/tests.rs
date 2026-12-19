@@ -2460,6 +2460,47 @@ fn playable_keybed_mouse_move_and_release_in_one_frame_keep_slide_order() {
 }
 
 #[test]
+fn playable_keybed_release_then_move_in_one_frame_does_not_reopen_slide() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let c4 = h.get_by_label("White key C4").rect().center();
+    let d4 = h.get_by_label("White key D4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(c4),
+        egui::Event::PointerButton {
+            pos: c4,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn { token, .. } = opening[0] else {
+        panic!("unexpected opening: {opening:?}");
+    };
+
+    h.input_mut().events.extend([
+        egui::Event::PointerButton {
+            pos: c4,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerMoved(d4),
+    ]);
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token }],
+        "movement after release must not transfer or reopen the mouse owner"
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
 fn playable_keybed_multitouch_overlap_and_cancel_use_distinct_exact_tokens() {
     use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
 
