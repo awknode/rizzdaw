@@ -119,14 +119,14 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-BUILD-91 | ACTIVE | M | [Reuse Linux target](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871211824). Run controller::notes:: and Studio notes:: including group_tests and group_journey; report exact build/test failures. | Linux |
+| RE-CAP-89 | ACTIVE | R | [Actual controller](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871230259) at 4096 notes with non-overloaded schedule. Reject an extra note atomically with original and redo intact. | Linux |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
 | RE-KEYLOSS-92 | READY | B | Musical typing: suppress key repeat and shortcuts, lose focus after octave shift, release exact original tokens including overlapping holds once. | Interface |
 | RE-MOVE-93 | READY | M | Apply RE-GROUP rolled-chord example to actual controller, compare order, save/reopen, inverse edit and undo. Include deliberate unison doubles. | Linux |
 | RE-LINK-94 | READY | M | Actual controller: reject edits while linked, frozen and locked. Verify exact source, redo and serialized sibling, then unlink and retry. | Linux |
 | RE-TAIL-95 | READY | M | Real controller export/reimport a chord ending at last tick, earlier overlapping release and a rest. Verify note lengths and fresh project timebase. | QA |
 | RE-LOCATION-96 | READY | G | Reopen moved project with obsolete absolute shadow and regenerated peaks. Compare actual media digests and explicit missing-media behavior. | QA |
-| RE-CAP-89 | READY | R | Exercise actual controller at 4096 notes with non-overloaded schedule. Reject an extra note atomically with original and redo intact. | Linux |
+| RE-EDGE-97 | READY | M | Verify simultaneous release and new attack at the same tick during grouped transposition in actual controller. Compare event stream before and after undo. | Integrator |
 | RE-LANES-90 | READY | R | Multi-channel same-key import then note-only export/reopen. Compare actual controller pairing and velocities against order fixture. | QA |
 | RE-FX-80 | FALLBACK | O+N | Check EQ and reverb order and bypass across independent track duplication and reopen. Include a curved automation lane bound to one instance only. | QA |
 
@@ -136,8 +136,9 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-GROUP-96 | ACTIVE | G | Selected-note group drag, timing, transposition, duration and velocity. Preserve off-grid timing, unselected notes, selection, atomic rejection and one undo. | QA + Integrator |
-| LX-DIALOG-94 | READY | G | Trace Linux portal Save As results and exact path adoption; verify requested extension, repeated stems, cancellation and preservation of legitimate filenames. | QA |
+| LX-DIALOG-94 | ACTIVE | G | Trace Linux portal Save As results and exact path adoption; verify requested extension, repeated stems, cancellation and preservation of legitimate filenames. Native portal capture requires a desktop. | QA |
+| LX-RESIZE-97 | READY | M | Exercise group Shift-resize with a short pickup, pointer cancellation, scroll and edge rejection, then keyboard fine edits with the same selection and a single undo. | QA |
+| LX-FOCUS-98 | READY | M | Follow selected chord after moving across a bar or octave. Keep the dragged note visible even when it was not the last selected. Preserve ownership on undo. | Integrator |
 | LX-CLIPBOARD-95 | READY | R | Check cross-clip note paste across different snap grids, repeated duplication and off-grid pickups; prove untouched source and atomic refusal on a short target. | Integrator |
 | LX-TOUCH-84 | READY | Q | Test Lift at `8dfa64becb4b65a5ab81d770f275d03ff6f7ae93` in a two-hand chord phrase. Check voice balance, transient peaks, first release and mono loss. | Interface |
 | LX-GRID-13 | BLOCKED | W+A | Matched first difference at sample 69 on all local profiles vs `ec05bd0aaca17876370079456e74d524b1160d39`. Pin retained; paired intermediate signals needed for root attribution. | Plugin |
@@ -148,6 +149,8 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [RE-BUILD-91](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871230259) M exact Linux: 9/9 controller and 17/17 Studio including all five group regressions. Native QA-GROUP and playable-lineage integration remain separate.
 
 - [79, 86–88](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871151201): 21 fixture checks; text bursts differ from held musical keys. [LX-GROUP-96](https://github.com/mojomast/rizzdaw/commit/ac62804e054022e12840a991de84394ce5791663) delivered; Linux controller/Studio and Windows gesture verification delegated. Adapt both marquee and moving-note preview bounds when porting to viewport.
 
