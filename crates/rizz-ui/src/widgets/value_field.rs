@@ -61,6 +61,8 @@ pub enum ExactEntryOutcome {
     Open,
     /// Valid input was confirmed and clamped to the widget range.
     Commit(f64),
+    /// Valid input was confirmed after a malformed retry; callers should clear transient parse feedback.
+    CommitInvalid(f64),
     /// Escape, unchanged confirmation, or focus loss ended input without mutation.
     Cancelled,
     /// Cancellation ended input after a malformed retry; callers should clear the transient parse error.
@@ -153,7 +155,12 @@ fn entry_with_mode(
             };
         } else if let Some(v) = parse(&st.text).filter(|v| v.is_finite()) {
             if enter || !retry_invalid {
-                outcome = ExactEntryOutcome::Commit(v.clamp(*range.start(), *range.end()));
+                let value = v.clamp(*range.start(), *range.end());
+                outcome = if st.rejected_invalid {
+                    ExactEntryOutcome::CommitInvalid(value)
+                } else {
+                    ExactEntryOutcome::Commit(value)
+                };
             } else {
                 outcome = if st.rejected_invalid {
                     ExactEntryOutcome::CancelledInvalid

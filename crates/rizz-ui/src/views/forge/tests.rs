@@ -1632,6 +1632,29 @@ fn playable_rotary_invalid_exact_entry_stays_retryable_and_escape_cancels() {
     h.run_steps(4);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(2);
+    h.event(egui::Event::Text("not a number".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("1.25 kHz".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!((h.state().1.plain("filter1.cutoff").unwrap() - 1250.).abs() < 1e-6);
+    assert_eq!(
+        h.query_all_by_label("Enter a number for filter1.cutoff")
+            .count(),
+        0,
+        "successful unchanged-value retry clears the invalid-entry error"
+    );
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
     h.event(egui::Event::Text("2 kHz".into()));
     h.run_steps(2);
     h.key_press(egui::Key::Escape);

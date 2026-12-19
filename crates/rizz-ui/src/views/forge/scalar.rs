@@ -727,7 +727,8 @@ pub fn rotary_control(
                 .ok()
                 .and_then(|wire| control::position(descriptor, &wire))
         }) {
-            ExactEntryOutcome::Commit(_) => {
+            outcome @ (ExactEntryOutcome::Commit(_) | ExactEntryOutcome::CommitInvalid(_)) => {
+                clear_error = matches!(outcome, ExactEntryOutcome::CommitInvalid(_));
                 match rotary_one_shot(draft, key, |transaction, draft| {
                     rotary_control_type(transaction, draft, &typed_text)
                 }) {
