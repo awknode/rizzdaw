@@ -294,6 +294,40 @@ pre-refactor outputs byte-for-byte, and the five table tests passed again.
 `rustfmt --edition 2024 --check` passed on the three changed Rust files.
 Windows PowerShell gate unavailable on Linux; no native consumer adoption.
 
+### Removing the dense interval search
+
+Compared with `48f83c9db88b134a9785a9e2e9dad3c89c845133`, replace only the
+experimental dense grid's binary search with a compile-time 1,025-byte count
+table. For any integer cutoff `k` and nonnegative harmonic budget `h`,
+`k <= h` iff `k <= floor(h)`. Saturating the index at 1024 also handles
+zero rate; keep the original floating-point `h` for the final fade through
+1209. No additional mutable cache state, preparation or per-voice storage.
+
+Build `forge_pulse_cost` at each revision with its **own** empty target
+directory, `CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo build --locked --offline
+-p rizz-dsp --example forge_pulse_cost`. An initial shared-target run was
+discarded because Cargo reused the same executable. Alternate execution order
+for six pairs of the distinct binaries. Below are medians of the six run
+medians (eight observations per case per run), in ns per stereo output frame.
+The ratio is the median of the six paired dense ratios.
+
+| Input | Lanes | Dense search | Dense index | Index/search | Quarter-octave control before → after |
+|---|---:|---:|---:|---:|---:|
+| 440 Hz | 1 | 31.73 | 31.53 | 0.985 | 32.03 → 31.83 |
+| 440 Hz | 16 | 568.49 | 557.19 | 0.997 | 562.94 → 554.47 |
+| Fast glide | 1 | 82.51 | 41.62 | 0.500 | 50.92 → 51.30 |
+| Fast glide | 16 | 1402.04 | 713.68 | 0.516 | 893.66 → 858.58 |
+
+All six fast-glide pairs favored the index (ratios 0.447–0.516 for one
+lane and 0.440–0.542 for 16). The held-rate results do not establish a
+speedup. The same focused test and Clippy commands above passed (23 tests,
+including a bitwise coordinate comparison with the former search at 4,104
+inputs). `forge_pulse_frames` regenerated all 292 `.f32` arrays byte-identical
+to the search baseline. This comparison covers the frame corpus; the timing
+fixture checks repeatability within each binary. The grid remains opt-in:
+the higher peaks, altered harmonics, static-only width and unmeasured host
+callback costs still matter. Reverting the index alone restores the search.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.

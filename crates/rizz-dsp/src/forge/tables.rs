@@ -21,13 +21,29 @@ const LIMITS: [usize; PULSE_LEVELS] = [
     100, 118, 139, 164, 194, 229, 271, 320, 377, 446, 526, 622, 734, 867, 1024,
 ];
 
+// Limits are integers, so floor(h) selects the same interval as a binary
+// search. Share this 1,025-byte index across all banks and oscillator lanes.
+const DENSE_COUNTS: [u8; CYCLE / 2 + 1] = {
+    let mut counts = [0; CYCLE / 2 + 1];
+    let mut count = 0;
+    let mut harmonic = 0;
+    while harmonic < counts.len() {
+        if count < LIMITS.len() && LIMITS[count] == harmonic {
+            count += 1;
+        }
+        counts[harmonic] = count as u8;
+        harmonic += 1;
+    }
+    counts
+};
+
 // Fade a new band in only *after* its highest partial becomes legal. The
 // last fade ends one geometric interval above the final limit, including DC
 // playback (zero rate). At the Nyquist endpoint retain the fundamental.
 #[inline]
 fn dense_coordinates(rate: f64) -> (u8, f32) {
     let h = 0.5 / rate.abs();
-    let count = LIMITS.partition_point(|&k| k as f64 <= h);
+    let count = usize::from(DENSE_COUNTS[(h as usize).min(CYCLE / 2)]);
     if count < 2 {
         return (0, 0.);
     }
@@ -456,6 +472,28 @@ fn prepared_pulse_is_dc_free_and_cached_reads_follow_bank_changes() {
             assert!(energy / 8192. > 0.05);
         }
     });
+}
+
+#[test]
+fn dense_index_matches_search_at_and_between_every_cutoff() {
+    for harmonic in 0..=CYCLE / 2 + 1 {
+        let h = harmonic as f64;
+        for ratio in [h.next_down(), h, h.next_up(), h + 0.5] {
+            let rate = 0.5 / ratio;
+            let actual = dense_coordinates(rate);
+            let x = 0.5 / rate.abs();
+            let count = LIMITS.partition_point(|&k| k as f64 <= x);
+            let expected = if count < 2 {
+                (0, 0.)
+            } else {
+                let lo = LIMITS[count - 1] as f64;
+                let hi = LIMITS.get(count).map_or(1209., |&k| k as f64);
+                ((count - 2) as u8, ((x - lo) / (hi - lo)).min(1.) as f32)
+            };
+            assert_eq!(actual.0, expected.0);
+            assert_eq!(actual.1.to_bits(), expected.1.to_bits());
+        }
+    }
 }
 
 #[test]
