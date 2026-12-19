@@ -2162,6 +2162,41 @@ fn playable_audition_batched_mouse_click_is_complete_tap_not_orphaned_hold() {
 }
 
 #[test]
+fn playable_audition_keyboard_repeat_does_not_toggle_latch() {
+    use crate::vm::forge::touch::AuditionIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let hold = h.get_by_label("Audition hold C4");
+    hold.focus();
+    h.run_steps(2);
+    h.key_down(egui::Key::Enter);
+    h.run_steps(2);
+    let intents = h.state_mut().0.take_audition_intents();
+    assert_eq!(intents.len(), 1, "first activation should latch one hold");
+    let AuditionIntent::NoteOn { token, .. } = intents[0] else {
+        panic!("unexpected latch opening: {intents:?}");
+    };
+    assert_eq!(h.state().0.audition_touch.held_count(), 1);
+
+    h.key_down(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(
+        h.state_mut().0.take_audition_intents().is_empty(),
+        "holding the key must not toggle the latch on repeat"
+    );
+    assert_eq!(h.state().0.audition_touch.held_count(), 1);
+    h.key_up(egui::Key::Enter);
+    h.run_steps(2);
+
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let intents = h.state_mut().0.take_audition_intents();
+    assert_eq!(intents, vec![AuditionIntent::NoteOff { token }]);
+    assert_eq!(h.state().0.audition_touch.held_count(), 0);
+}
+
+#[test]
 fn playable_audition_pointer_hold_survives_click_threshold_movement() {
     use crate::vm::forge::touch::AuditionIntent;
 

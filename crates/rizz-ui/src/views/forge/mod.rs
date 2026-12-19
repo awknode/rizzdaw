@@ -1013,6 +1013,27 @@ impl Editor {
                         // A press+release batched into one frame is still a
                         // complete momentary touch, never a stuck latched note.
                         let pointer_clicked = response.clicked_by(egui::PointerButton::Primary);
+                        let keyboard_activation = response.has_focus()
+                            && response.ctx.input(|input| {
+                                input.events.iter().any(|event| {
+                                    matches!(
+                                        event,
+                                        egui::Event::Key {
+                                            key: egui::Key::Space | egui::Key::Enter,
+                                            pressed: true,
+                                            repeat: false,
+                                            ..
+                                        }
+                                    )
+                                })
+                            });
+                        let accesskit_activation = response.ctx.input(|input| {
+                            input.has_accesskit_action_request(
+                                response.id,
+                                egui::accesskit::Action::Click,
+                            )
+                        });
+                        let non_pointer_activation = keyboard_activation || accesskit_activation;
                         if pointer_clicked && !pointer_released {
                             if let Some((_, token)) = self.audition_latched_hold.take() {
                                 let intents = self.audition_touch.release(token);
@@ -1022,9 +1043,13 @@ impl Editor {
                                 let off = self.audition_touch.release(token);
                                 self.queue_audition_intents(on.into_iter().chain(off));
                             }
-                        } else if response.clicked() && !pointer_clicked && !pointer_released {
+                        } else if response.clicked()
+                            && non_pointer_activation
+                            && !pointer_clicked
+                            && !pointer_released
+                        {
                             // Keyboard and assistive-technology activation toggles a
-                            // sustained hold; pointer activation remains momentary.
+                            // sustained hold; key repeat never retriggers it.
                             let intents =
                                 if let Some((_, token)) = self.audition_latched_hold.take() {
                                     self.audition_touch.release(token)
