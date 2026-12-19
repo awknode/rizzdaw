@@ -51,8 +51,13 @@ fn visible_rows(s: &Studio) -> u8 {
     let rows = s.notes.tiers.get().rows;
     if rows == 0 { ROWS } else { rows }
 }
-/// Lowest allowed bottom key: the top row never exceeds 127.
-const LOW_MAX: u8 = 127 - (ROWS - 1);
+/// Highest bottom key the viewport may hold for a live row count: the top
+/// row never exceeds 127, so compact tiers clamp *higher* than the canonical
+/// three-octave ceiling (92 at 36 rows) — fewer rows reach further up the
+/// keyboard, and every one of the 128 keys stays reachable at any height.
+fn max_low(rows: u8) -> u8 {
+    127u8.saturating_sub(rows.saturating_sub(1))
+}
 const ZOOMS: [i64; 4] = [1, 2, 4, 8];
 
 impl Viewport {
@@ -67,7 +72,7 @@ impl Viewport {
     fn clamped(mut self, bars: i64, rows: u8) -> Self {
         self.zoom = self.zoom.clamp(1, 8);
         self.bar = self.bar.clamp(0, (bars - self.zoom).max(0));
-        self.low = self.low.min(127u8.saturating_sub(rows - 1).min(LOW_MAX));
+        self.low = self.low.min(max_low(rows));
         self
     }
 
@@ -102,7 +107,7 @@ fn viewport(s: &Studio, clip: &Arc<Clip>, grid: &rizzdaw_rune::controller::Grid)
             Viewport {
                 clip: id,
                 bar: first.map_or(0, |n| n.start / BAR),
-                low: first.map_or(60, |n| (n.key / 12 * 12).min(LOW_MAX)),
+                low: first.map_or(60, |n| n.key / 12 * 12),
                 zoom: 4,
             }
         })
@@ -535,7 +540,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         ("notes-prev-bar", vp.bar > 0),
         ("notes-next-bar", vp.bar < (grid.bars - vp.zoom).max(0)),
         ("notes-down", vp.low > 0),
-        ("notes-up", vp.low < LOW_MAX),
+        ("notes-up", vp.low < max_low(visible_rows(s))),
         ("notes-zoom-out", vp.zoom < 8 && vp.zoom < grid.bars),
         ("notes-zoom-in", vp.zoom > 1),
     ] {
@@ -994,8 +999,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // Every toolbar control is a tree child of the composite so assistive
     // technology sees the grouping. The container takes no pointer hits
     // itself, so its empty regions fall through to the grid below.
-    toolbar = toolbar
-        .child(
+    if !tiers.slim {
+        toolbar = toolbar.child(
             toolbar_wire(
                 p.control("notes-import", "Import .mid", 94., false, |_| {})
                     .on_press(import),
@@ -1004,41 +1009,42 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.accent,
             )
             .absolute(w - 338. * u, 10. * u),
-        )
-        .child(
-            toolbar_wire(
-                p.control("notes-new", "+ MIDI at end", 122., false, move |s| {
-                    if s.song
+        );
+    }
+    toolbar = toolbar.child(
+        toolbar_wire(
+            p.control("notes-new", "+ MIDI at end", 122., false, move |s| {
+                if s.song
+                    .doc()
+                    .tracks()
+                    .get(s.track)
+                    .is_none_or(|t| t.id() != tid)
+                {
+                    return;
+                }
+                let mut added = None;
+                s.run(|ctl| {
+                    added = Some(ctl.append_midi(tid)?);
+                    Ok(())
+                });
+                if let Some(id) = added
+                    && let Some(index) = s
+                        .song
                         .doc()
                         .tracks()
                         .get(s.track)
-                        .is_none_or(|t| t.id() != tid)
-                    {
-                        return;
-                    }
-                    let mut added = None;
-                    s.run(|ctl| {
-                        added = Some(ctl.append_midi(tid)?);
-                        Ok(())
-                    });
-                    if let Some(id) = added
-                        && let Some(index) = s
-                            .song
-                            .doc()
-                            .tracks()
-                            .get(s.track)
-                            .and_then(|t| t.clips().iter().position(|c| c.id() == id))
-                    {
-                        s.select_clip(s.track, index);
-                        s.notes = State::default();
-                    }
-                }),
-                "notes-new",
-                cursor_key.as_deref() == Some("notes-new"),
-                p.accent,
-            )
-            .absolute(if tiers.slim { 16. * u } else { w - 138. * u }, 10. * u),
-        );
+                        .and_then(|t| t.clips().iter().position(|c| c.id() == id))
+                {
+                    s.select_clip(s.track, index);
+                    s.notes = State::default();
+                }
+            }),
+            "notes-new",
+            cursor_key.as_deref() == Some("notes-new"),
+            p.accent,
+        )
+        .absolute(w - 138. * u, 10. * u),
+    );
     let Some(clip) = current(s) else {
         return panel.child(toolbar).child(
             p.label(
@@ -1110,7 +1116,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             vp.bar < (grid.bars - vp.zoom).max(0),
         ),
         ("notes-down", "− Oct", 58., 206., vp.low > 0),
-        ("notes-up", "+ Oct", 58., 336., vp.low < LOW_MAX),
+        (
+            "notes-up",
+            "+ Oct",
+            58.,
+            336.,
+            vp.low < max_low(visible_rows(s)),
+        ),
         (
             "notes-zoom-out",
             "−",
@@ -1240,15 +1252,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // zooming never rewrite the music.
     let cols = BAR / grid.step;
     let vis_cols = cols * zoom;
-    let (top, lane_h, slack) = if cramped {
-        (78. * u, 0., 8. * u)
-    } else if compact {
-        (82. * u, 30. * u, 44. * u)
-    } else {
-        (106. * u, 46. * u, 96. * u)
-    };
+    // Vertical budget, computed honestly in both directions instead of
+    // independent magic numbers that collided under compression. Top-down:
+    // the nav row ends at 76 and the beat ruler needs its 22-point band
+    // directly below — except in the cramped tier, where ruler labels yield
+    // with the rest of the secondary chrome and only the grid's painted bar
+    // lines keep the beat layout. Bottom-up: the strip's upper row (row A)
+    // sits 36 points above its baseline, and the velocity lane ends just
+    // above it — never inside it, the compact overlap QA-ROLL-56 showed.
+    let top = if cramped { 80. * u } else { 102. * u };
     let rows = visible_rows(s);
-    let row_h = ((h - top - slack - lane_h) / f32::from(rows)).max(2. * u);
+    let strip_y = if compact { h - 38. * u } else { h - 43. * u };
+    let row_a_top = strip_y - 36. * u;
+    let full_lane_h = if cramped {
+        0.
+    } else if compact {
+        30. * u
+    } else {
+        46. * u
+    };
+    // The lane renders only when the grid keeps at least floor-height rows
+    // beneath it; otherwise it yields first, the same progressive order in
+    // which cramped already drops the secondary chrome.
+    let lane_visible = full_lane_h > 0.
+        && row_a_top - 4. * u - full_lane_h - 2. * u - top >= f32::from(rows) * 2. * u;
+    let lane_h = if lane_visible { full_lane_h } else { 0. };
+    let lane_bottom = row_a_top - 4. * u;
+    let lane_y = lane_bottom - lane_h;
+    let grid_bottom = if cramped {
+        h - 8. * u
+    } else if lane_visible {
+        lane_y - 2. * u
+    } else {
+        row_a_top - 2. * u
+    };
+    let row_h = ((grid_bottom - top) / f32::from(rows)).max(2. * u);
     let cell_w = (w - 84. * u) / vis_cols as f32;
     let left = 68. * u;
     let mut hits = vec![None; rows as usize * vis_cols as usize];
@@ -1351,7 +1389,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     return true;
                 }
                 s.notes.wheel_keys -= keys as f32;
-                next.low = (i64::from(next.low) + keys).clamp(0, i64::from(LOW_MAX)) as u8;
+                next.low =
+                    (i64::from(next.low) + keys).clamp(0, i64::from(max_low(rows))) as u8;
             }
             if apply_viewport(s, &clip, &grid, next) {
                 tx.instant();
@@ -1372,7 +1411,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let in_bar = col % cols;
         let bar_start = in_bar == 0;
         let beat = col % (cols / 4) == 0;
-        if beat && (beat_w >= 40. * u || bar_start) {
+        if beat && (beat_w >= 40. * u || bar_start) && !cramped {
             panel = panel.child(
                 p.label(
                     format!("{}.{}", bar + col / cols + 1, 1 + in_bar / (cols / 4)),
@@ -1622,11 +1661,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // Paint every visible attack in a column together, including chords.
     // The preview lives only in Studio; publish once at pointer-up. The lane
     // hides in the cramped tier, yielding its space to the rows.
-    let lane_y = if compact {
-        h - 44. * u - lane_h
-    } else {
-        h - 90. * u - lane_h
-    };
     let source = clip.clone();
     let stroke = s
         .notes
@@ -1661,7 +1695,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
     }
     let lane_w = cell_w * vis_cols as f32;
-    if !cramped {
+    if lane_visible {
         panel = panel
             .child(
                 p.label("Drag", 12., 550., p.dim)
@@ -1720,7 +1754,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(left, lane_y),
             );
     }
-    let y = if compact { h - 38. * u } else { h - 43. * u };
+    let y = strip_y;
     let nav = neighbors(
         grid.notes
             .iter()
@@ -1886,7 +1920,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 );
             }
         }
-    } else if !cramped {
+    } else if !cramped && !tiers.slim {
         panel = panel.child(
             p.label(
                 "Click or drag to add   ·   Drag to move   ·   Shift-drag to resize   ·   Right-click or Delete erases   ·   Drag Vel to paint visible chords",
@@ -2734,6 +2768,168 @@ mod tests {
                         x_overlap <= 0.5 || y_overlap <= 0.5,
                         "{w}x{h}: {ka} and {kb} do not overlap"
                     );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// QA-ROLL-56 defect 3, generalized: the toolbar model and the rendered
+    /// tree must agree at every tier, or roving keyboard navigation either
+    /// strands focus on invisible controls or leaves visible ones
+    /// unreachable. The full-size consistency test covers 1100x620; this
+    /// sweeps the slim, narrow, compact and cramped tier combinations.
+    #[test]
+    fn toolbar_model_matches_rendered_tree_at_every_tier() -> anyhow::Result<()> {
+        for (w, h, tier) in [
+            (1100., 620., "full"),
+            (1000., 620., "narrow"),
+            (740., 520., "slim"),
+            (1100., 330., "compact"),
+            (740., 330., "slim-compact"),
+            (1100., 220., "cramped"),
+            (740., 220., "slim-cramped"),
+        ] {
+            let mut rt = studio_runtime_sized(w, h)?;
+            rt.frame(0.0);
+            let model: std::collections::BTreeSet<String> = toolbar_model(&rt.state)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+            let tree: std::collections::BTreeSet<String> = rt
+                .elements()
+                .iter()
+                .filter_map(|e| e.key.as_deref())
+                .filter(|key| {
+                    key.starts_with("notes-")
+                        && *key != "notes-toolbar"
+                        && *key != "notes-grid"
+                        && *key != "notes-editor"
+                        && *key != "notes-velocity-lane"
+                        && !key.starts_with("notes-cell-")
+                })
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(
+                model, tree,
+                "{tier}: model and tree agree on the toolbar controls"
+            );
+        }
+        Ok(())
+    }
+
+    /// QA-ROLL-56 defect 1: compact layouts clamped the bottom key to the
+    /// 36-row ceiling (92), so at 24 visible rows the top row capped at 115
+    /// and keys 116..=127 were unreachable by any input. The clamp must
+    /// follow the live row count: at 24 rows the bottom key reaches 104,
+    /// putting key 127 inside the viewport.
+    #[test]
+    fn compact_viewport_reaches_all_128_pitches() -> anyhow::Result<()> {
+        let mut rt = studio_runtime_sized(1100., 300.)?;
+        rt.frame(0.0);
+        assert_eq!(
+            rt.state.notes.tiers.get().rows,
+            24,
+            "300pt height is the compact 24-row tier"
+        );
+        for _ in 0..8 {
+            if rt.find("notes-up").is_none() {
+                break;
+            }
+            rt.click("notes-up");
+            rt.frame(0.016);
+        }
+        let vp = rt.state.notes.window.expect("scrolled viewport");
+        assert_eq!(
+            vp.low, 104,
+            "24-row compact clamp: bottom key reaches 127 - 24 + 1"
+        );
+        assert!(
+            vp.low + 24 - 1 == 127,
+            "the top visible row is key 127 itself"
+        );
+        // Positive control at full height: 36 rows clamp at 92 exactly.
+        let mut full = studio_runtime()?;
+        full.frame(0.0);
+        for _ in 0..8 {
+            if full.find("notes-up").is_none() {
+                break;
+            }
+            full.click("notes-up");
+            full.frame(0.016);
+        }
+        let vp = full.state.notes.window.expect("scrolled viewport");
+        assert_eq!(vp.low, 92, "36-row clamp unchanged");
+        Ok(())
+    }
+
+    /// QA-ROLL-56 defects 2+3: at slim widths the toolbar model omits
+    /// notes-import yet construction still painted it, and notes-new was
+    /// relocated to x16 where it collided with the title label. Geometry
+    /// must be consistent at every tier: no control overlaps another keyed
+    /// surface, the velocity strip never paints over the velocity lane, and
+    /// the ruler band stays clear of the nav row.
+    #[test]
+    fn slim_layout_geometry_has_no_collisions() -> anyhow::Result<()> {
+        for (w, h, tier) in [
+            (740., 520., "slim"),
+            (860., 330., "compact"),
+            (740., 330., "slim-compact"),
+        ] {
+            let mut rt = studio_runtime_sized(w, h)?;
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let rect = |key: &str| -> Option<(f32, f32, f32, f32)> {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .map(|e| {
+                        let [x, y, w, h] = e.rect;
+                        (x, y, w, h)
+                    })
+            };
+            if w < 850. {
+                assert!(
+                    rect("notes-import").is_none(),
+                    "{tier}: slim width omits Import .mid per the toolbar model"
+                );
+            } else {
+                assert!(
+                    rect("notes-import").is_some(),
+                    "{tier}: full width keeps Import .mid"
+                );
+            }
+            // notes-new stays right-anchored clear of the title zone.
+            let (nx, _, _nw, _) = rect("notes-new").expect("notes-new exists");
+            assert!(
+                nx >= 212.,
+                "{tier}: notes-new x {nx} clears the title label zone (~211pt)"
+            );
+            // Nav row bottom must leave the 22pt ruler band clear above the
+            // grid: ruler labels render at grid.top - 22.
+            let grid = rect("notes-grid").expect("grid");
+            for nav in ["notes-prev-bar", "notes-next-bar", "notes-up", "notes-down"] {
+                let (_, ny, _, nh) = rect(nav).unwrap_or((0., 0., 0., 0.));
+                if nh == 0.0 {
+                    continue;
+                }
+                assert!(
+                    ny + nh <= grid.1 - 20.,
+                    "{tier}: {nav} bottom {} must clear the ruler band above grid top {}",
+                    ny + nh,
+                    grid.1
+                );
+            }
+            // Velocity delta buttons never intersect the velocity lane.
+            if let Some((lx, ly, lw, lh)) = rect("notes-velocity-lane") {
+                for delta in ["-10", "-1", "1", "10"] {
+                    if let Some((bx, by, bw, bh)) = rect(&format!("notes-new-velocity-{delta}")) {
+                        let overlap = bx < lx + lw && bx + bw > lx && by < ly + lh && by + bh > ly;
+                        assert!(
+                            !overlap,
+                            "{tier}: velocity button {delta} intersects the velocity lane"
+                        );
+                    }
                 }
             }
         }
