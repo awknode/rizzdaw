@@ -246,24 +246,23 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
 
 Current plugin harness status: production `createView` returns a native
 editor shell for `ViewType::kEditor`. On Windows it creates a child `HWND`
-with placeholder identification text; native Windows painting/pointer capture
-remain later platform-backend work. On Linux it creates a mapped X11 child
-window carrying `_XEMBED_INFO` version/flags `(0, 1)` after mapping,
-dynamically loading libX11 at runtime so headless or non-X11 installations can
-still load the audio plugin. The Linux backend paints the first additive
-Interface `osc1.pos` rotary control from
-`rizz_vm::forge::control::osc1_position_view`; Interface owns logical geometry,
-text and interaction semantics, while Plugin owns physical scaling, colors,
-core X11 rasterization, pointer capture and host notification. The harness
-verifies production view creation, platform support reporting, real native
-child parenting, XEmbed registration, native resize geometry, detach
-destruction, re-open, UI-thread confinement, parent-first destruction
-robustness, independent scalar-gesture lifetime and non-unit scale negotiation
-for simultaneous overlapping views, canonical keyboard/wheel scalar stepping,
-close-without-writeback for open scalar gestures, shared control geometry/text,
-and host-value visual invalidation. This is still a one-control milestone, not
-the complete professional Forge editor, preset browser, focus traversal or
-accessibility surface.
+and rasterizes the shared seven-control rotary/factory-browser surface through
+GDI; text commands are baseline-aligned to match the logical Interface text
+contract. On Linux it creates a mapped X11 child window carrying
+`_XEMBED_INFO` version/flags `(0, 1)` after mapping, dynamically loading
+libX11 at runtime so headless or non-X11 installations can still load the
+audio plugin. Interface owns logical geometry, text and interaction semantics,
+while Plugin owns physical scaling, colors, native rasterization, pointer
+capture, browser input routing and host notification. The harness verifies
+production view creation, platform support reporting, real native child
+parenting, XEmbed registration, native resize geometry, detach destruction,
+re-open, UI-thread confinement, parent-first destruction robustness,
+independent scalar-gesture lifetime and non-unit scale negotiation for
+simultaneous overlapping views, canonical keyboard/wheel scalar stepping,
+close-without-writeback for open scalar gestures, shared control
+geometry/text, browser overlay z-order/input interception and host-value
+visual invalidation. This is not yet the complete professional Forge editor,
+deep sections, focus traversal or accessibility surface.
 
 ## Threading and real-time rules
 
@@ -435,14 +434,15 @@ named host on each supported OS.
 
 ## Current gaps
 
-- Production `IPlugView` exposure now provides the native shell and first
-  visible `osc1.pos` control described above, including VST3 content-scale
-  negotiation against the shared logical embedding contract. REAPER Linux
-  scripted XTEST pointer input, host-value visual invalidation, playback
-  editor reopen and save/reopen render evidence are covered by the interactive
-  A1.1 harness; Carla Linux covers wheel/drag state in the `.carxs` harness.
-  Wayland, macOS `NSView`, host keyboard delivery/traversal, clipping, full
-  multi-control layout and the remaining visual editor surface remain open.
+- Production `IPlugView` exposure now provides the native shell, seven
+  host-backed rotary controls and the factory browser described above,
+  including VST3 content-scale negotiation against the shared logical
+  embedding contract. REAPER Linux scripted XTEST pointer input, host-value
+  visual invalidation, playback editor reopen and save/reopen render evidence
+  are covered by the interactive A1.1 harness; Carla Linux covers wheel/drag
+  state in the `.carxs` harness. Wayland, macOS `NSView`, full keyboard
+  traversal, clipping, deep editor sections, true per-monitor DPI validation
+  and commercial-host visual validation remain open.
 - The production headless adapter consumes `rizz-vm` `ScalarTransaction`
   directly from the pinned Interface VM tree. Its normal dependency chain
   introduces no GUI framework, Rune, egui or desktop application dependency.
@@ -450,8 +450,8 @@ named host on each supported OS.
   dynamically at runtime only when a host attaches an X11 editor view.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness. The
-  shared `osc1.pos` visual control is wired through it; broader shared visual
-  controls are not.
-- Preset browser UI, structural patch editing UX, visual modulation telemetry,
-  accessibility and DPI-aware visual content belong to the shared editor milestone.
-  Structural editing also requires the explicit baseline/overlay publication decision above.
+  seven-control playable surface is wired through it; deeper shared visual
+  sections are not.
+- Structural patch editing UX, visual modulation telemetry, accessibility and
+  DPI-aware visual content belong to the shared editor milestone. Structural
+  editing also requires the explicit baseline/overlay publication decision above.
