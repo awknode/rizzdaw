@@ -298,13 +298,28 @@
           "label": "RE final artifact static preflight 12 passed plus Windows-execution host limitation",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-re-static-preflight.json"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "artifact-version-consistency",
-      "notes": "Exact rc3 artifact version check passed 0.9.1 across workspace, desktop, CLI, rizzdaw-rune, and rizzdaw-cli --version; final RC4 artifact still requires fresh verification. Exact final source/workspace/package versions pass static validation, but packaged Windows CLI --version remains unexecuted on the Linux RE host and must close in native QA.",
+      "notes": "Exact final artifact passed native Windows version verification in QA consolidated verifier: workspace/source/package versions and packaged rizzdaw-cli.exe --version all report 0.9.1.",
       "owner": "Windows integrator",
-      "status": "in_progress",
+      "status": "passed",
       "title": "Workspace, CLI, legacy desktop, Rune Studio package, release notes, manifest and archive names all report 0.9.1"
     },
     {
@@ -917,13 +932,33 @@
           "label": "RE final archive integrity recheck 10/0",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
+        },
+        {
+          "label": "Eight-stage private receiver receipt ACCEPTED",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-private-receipt-8stage.json"
         }
       ],
       "id": "artifact-final-rc4-combined-zip",
       "owner": "Windows Verification Agent / Windows integrator",
       "sha256": "f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5",
-      "status": "in_progress",
-      "title": "Final combined RC4 ZIP from exact detached 251cba2f \u2014 produced and privately available to Windows Verification; independent rehash/final verification pending"
+      "status": "passed",
+      "title": "Final combined RC4 ZIP from exact detached 251cba2f \u2014 accepted within assigned artifact/package/cloud-VM scope; physical hardware rows delegated"
     }
   ],
   "deferred_features": [
@@ -1326,13 +1361,29 @@
           "label": "Replacement notices verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "dep-cargo-about",
       "owner": "Release Engineering Agent / Windows integrator",
-      "status": "in_progress",
-      "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph in the final combined artifact"
+      "status": "passed",
+      "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph in the final combined artifact",
+      "notes": "Exact final artifact notice validation passes on Linux RE static preflight and native Windows QA final verification; root and Rune graphs have regenerated exact final inventories, and shipping notices cover both graphs. Owner/integrator pinned-git-source approval remains tracked separately."
     },
     {
       "evidence": [
@@ -2228,11 +2279,11 @@
       "Python 3.12+ for smoke/compatibility checks"
     ],
     "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
-    "candidate_stage": "publication-hold-final-combined-rc4-private-artifact-available-to-windows-verification-pending-rehash",
+    "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-scope-pending-hardware-source-and-owner-gates",
     "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
-    "generated_utc": "2026-12-19T02:35:02Z",
+    "generated_utc": "2026-12-19T03:05:00Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
-    "publication_hold": "active \u2014 exact final ZIP has been produced and privately delivered for verification, but no publication, tag or release until receiver rehash, artifact/runtime/compatibility/rollback verification, physical hardware rows and explicit owner authorization are complete",
+    "publication_hold": "active \u2014 exact final ZIP is privately delivered and QA-accepted within artifact/package/cloud-VM scope, but no publication, tag or release until physical hardware rows, final source gate, remaining owner/dependency decisions and explicit owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
     "status": "in_progress",
     "supported_operating_systems": [
@@ -2247,7 +2298,7 @@
   },
   "release_blockers": [
     {
-      "current_evidence": "",
+      "current_evidence": "Exact detached 251cba2f/tree 1e81d53f is the final combined candidate; exactly one private artifact f2958f1e exists and is QA-accepted in package/cloud scope.",
       "evidence": [
         {
           "label": "final verifier invocation template",
@@ -2678,17 +2729,32 @@
           "label": "Linux packaging-concurrence instruction",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7858893949"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "candidate-not-selected",
-      "impact": "Combined candidates 7d8cb2f9, 0419f27b and 0b602fac remain rejected and their declared ZIPs must not be transferred; branch descendants 9f932476/fadfa7ee remain excluded. Exact detached 251cba2fcef174b59c52d2cba01e2ea59245409e / tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 is now the selected final combined source for one private ZIP production attempt: RE independently replays producer schema-v3 evidence 8/8, composition-source 38/38 and overlay 69f23874 with zero mismatches, verifies the clean detached local source and exact producer binary 63,139,840 bytes / cee481ae443680ffec6d6102d7058d209ba9beeb5b1e296fe83819fd0ea63dc1, and validates the frozen pre-artifact composition manifest 35/2 with exactly artifact-identity and deterministic-repack pending because no ZIP exists yet. This is source/packaging concurrence only \u2014 not final artifact acceptance, transfer acceptance, final QA verification or publication authorization.",
+      "impact": "Closed for final artifact/package/cloud scope; publication HOLD and separately tracked hardware/source/owner gates remain.",
       "owner": "Windows integrator",
       "recommended_resolution": "Windows Integrator may produce exactly one deterministic private POSIX ZIP from the clean detached exact 251cba2f worktree using the pinned scripts/package.ps1 and scripts/zip_package.py commands recorded in the concurrence evidence. Record exact bytes/SHA-256/inventory, raw POSIX member names and byte-identical deterministic repack, complete the two pending manifest artifact rows, then use the recipient-bound private transfer path for independent QA rehash and final artifact verification. Do not substitute branch HEAD, 9f932476, fadfa7ee or any unreviewed successor.",
       "required_evidence": "",
       "required_verification": "Before final candidate acceptance: exact artifact identity/hash/inventory/raw central-directory audit, deterministic byte-identical repack, completed composition manifest 37/37, recipient-bound transfer and independent QA rehash, consolidated verification, runtime/compatibility/rollback evidence on the extracted package, physical primary-desktop/GPU/DPI/audio-endpoint rows, evidence reuse/invalidation closure and explicit owner publication authorization. Schema-v3 development-rehearsal evidence is closed at 8/8 subject to the recorded geometry-command erratum; final artifact scopes remain open.",
-      "status": "in_progress",
-      "title": "Final combined RC4 revision/tree/ZIP is held pending formal assembly"
+      "status": "passed",
+      "title": "Final combined RC4 revision/tree selected and exact artifact produced"
     },
     {
       "evidence": [
@@ -2900,16 +2966,32 @@
           "label": "Replacement verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "package-script-not-updated",
-      "impact": "5d9d135c corrects reproducible README/notices; scripts/zip_package.py at the recovery-recents line fixes the Compress-Archive separator defect; corrected probe bd868997 carries the README correction and byte-identical package.ps1, but final combined RC4 packaging has not been declared or verified as an exact artifact",
+      "impact": "Closed for final artifact/package/cloud scope; publication HOLD and separately tracked hardware/source/owner gates remain.",
       "owner": "Windows integrator",
       "recommended_resolution": "Windows integrator carries scripts/package.ps1, package-readme template and the pinned zip_package.py producer into the final composition, records exact archiver provenance, and does not use manual Compress-Archive",
       "required_verification": "Exact final artifact passes raw central-directory validation, deterministic repack comparison, package-readme validation including attached/detached byte equality, notices validation, manifest/checksum verification and full consolidated verification",
-      "status": "in_progress",
-      "title": "Packaging path is corrected for notices/README/POSIX ZIP input but must land and be exercised in the final combined assembly"
+      "status": "passed",
+      "title": "Packaging path corrected and exercised in final artifact",
+      "current_evidence": "Approved package.ps1 plus deterministic zip_package.py produced the exact final artifact; independent cross-host Windows repack is byte-identical."
     },
     {
       "evidence": [
@@ -2997,6 +3079,16 @@
           "label": "machine-readable owner decision ingest",
           "path": "docs/evidence/091-owner-release-decisions.json",
           "type": "repository"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
         }
       ],
       "gate_type": "existing_gate",
@@ -3006,7 +3098,8 @@
       "recommended_resolution": "After the exact RC4 pin is declared, Windows Verification reruns the authoritative gate, fault injection, focused save/transport, CLI/capture and package verification without duplicating superseded RC3 work except where the delta requires it",
       "required_verification": "Pinned RC4 report with commit/tree, host/toolchain, commands, exits and pass/fail/ignored counts; WARP software-renderer differences are owner-accepted, but hardware-GPU visual evidence is still required separately",
       "status": "in_progress",
-      "title": "Final RC4 candidate has not passed the independent full native Windows gate and fault-injection suite"
+      "title": "Final RC4 candidate has not passed the independent full native Windows gate and fault-injection suite",
+      "current_evidence": "QA verified the packaged artifact and runtime scope; full native Windows repository gate/fault-injection on final exact source remains a distinct open source gate."
     },
     {
       "evidence": [
@@ -3139,6 +3232,16 @@
           "label": "corrected post-R2 input effect reconciliation",
           "path": "docs/evidence/091-corrected-input-effects.json",
           "type": "local"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
         }
       ],
       "gate_type": "existing_gate",
@@ -3148,7 +3251,8 @@
       "recommended_resolution": "Windows integrator assembles the authorized combined input set with exact R4 f92979da and returns full composition/provenance/evidence. Windows QA carries the uncovered affected checks into one final combined gate without rerunning the isolated matrix. Release Engineering validates exact composition and binds f92979da through --expected-usability-input.",
       "required_verification": "Final combined candidate passes composition/source validation, exact artifact verification, and the remaining combined interactive/runtime rows including exact 7190-second mtime accounting, keyboard/scaled chooser capture, worker/session invalidation and rapid close/menu Quit.",
       "status": "in_progress",
-      "title": "Usability R4 isolated acceptance passed; final folding and combined-gate coverage remain pending"
+      "title": "Usability R4 isolated acceptance passed; final folding and combined-gate coverage remain pending",
+      "current_evidence": "Final artifact QA closed keyboard/scaled runtime rows; exact 7190-second mtime accounting, worker/session invalidation and rapid close/menu Quit remain separately evidenced or open."
     },
     {
       "evidence": [
@@ -3218,6 +3322,21 @@
           "label": "machine-readable owner decision ingest",
           "path": "docs/evidence/091-owner-release-decisions.json",
           "type": "repository"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "RE physical evidence pre-review with P2 long-title defect",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-physical-pre-review.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -3227,7 +3346,8 @@
       "recommended_resolution": "Cover the remaining interactive/hardware matrix on the final RC4 artifact using the owner-authorized desktop; do not duplicate owner-verified traversal, docking, export and Save As continuity evidence",
       "required_verification": "Dated interactive evidence with project copies, device rates, display scale and artifacts preserved",
       "status": "in_progress",
-      "title": "Interactive Collect, physical audio switching, mixed-DPI scaling and real-speaker listening remain unverified"
+      "title": "Interactive Collect, physical audio switching, mixed-DPI scaling and real-speaker listening remain unverified",
+      "current_evidence": "Cloud QA explicitly does not claim physical primary-desktop/GPU/DPI/WASAPI/MIDI/OneDrive rows; Windows Integrator physical evidence remains required/independently reviewed. RE pre-review of current producer physical captures confirms real GPU/audio/DPI host classes but rejects PHYS-P2-longtitle as non-evidence because the harness hardcoded missing longtitle/Song.rizz; correction/recapture required."
     },
     {
       "evidence": [
@@ -3385,16 +3505,32 @@
           "label": "RE final archive integrity recheck 10/0",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "release-zip-missing",
-      "impact": "Exactly one final combined RC4 ZIP now exists and is privately available to Windows Verification, but it is not accepted yet. Exact artifact identity is 88,154,251 bytes / SHA-256 f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5 from detached 251cba2f. RE independently validated the completed composition manifest 39/0, archive integrity 10/0, payload SHA256SUMS 516/516, inventory 517/517 and same-host byte-identical repack; receiver rehash, raw audit before extraction, runtime/final verification and ACCEPTED/REJECTED receipt remain pending. Prior artifacts remain rejected or out of scope.",
+      "impact": "Closed for final artifact/package/cloud scope; publication HOLD and separately tracked hardware/source/owner gates remain.",
       "owner": "Windows integrator",
       "recommended_resolution": "Windows Verification must use only the privately attached exact ZIP, independently rehash it before extraction or execution, perform raw archive audit, append the frozen private-receipt stages, run consolidated artifact/runtime verification, and return the complete eight-stage ACCEPTED or REJECTED receipt. Integrator may run physical rows in parallel on the same exact bytes. Do not transfer additional copies or publish.",
       "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",
-      "status": "in_progress",
-      "title": "No accepted final combined RC4 ZIP exists; replacement notices-only ZIP is verified but out of final scope"
+      "status": "passed",
+      "title": "Accepted final combined RC4 ZIP exists within package/cloud scope",
+      "current_evidence": "Final artifact 88,154,251 bytes / SHA-256 f2958f1e passed eight-stage private receipt and native Windows QA artifact/package/cloud verification. Publication remains held."
     },
     {
       "evidence": [
@@ -3477,6 +3613,21 @@
           "label": "machine-readable owner decision ingest",
           "path": "docs/evidence/091-owner-release-decisions.json",
           "type": "repository"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "RE physical evidence pre-review with P2 long-title defect",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-physical-pre-review.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -3486,7 +3637,8 @@
       "recommended_resolution": "Windows integrator uses the owner-authorized desktop solely for real GPU, dialog and keyboard/GUI checks on the final exact RC4 artifact; retain artifacts and owner acceptance",
       "required_verification": "Native hardware-backed capture/tree_check, snapshot and keyboard evidence on the exact RC4 artifact, plus explicit owner acceptance if differences remain",
       "status": "in_progress",
-      "title": "Real-GPU visual review and interactive keyboard/GUI acceptance remain required before publishing"
+      "title": "Real-GPU visual review and interactive keyboard/GUI acceptance remain required before publishing",
+      "current_evidence": "Cloud keyboard/z-order evidence passed, but real-GPU visual review and physical interactive acceptance remain open. RE pre-review of current producer physical captures confirms real GPU/audio/DPI host classes but rejects PHYS-P2-longtitle as non-evidence because the harness hardcoded missing longtitle/Song.rizz; correction/recapture required."
     },
     {
       "evidence": [
@@ -3609,16 +3761,32 @@
           "label": "Replacement notices verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "rune-license-policy-open",
-      "impact": "The POSIX replacement payload passes rune-notices 25/25 with required BSL/Rune attribution; this closes the rc3 notice defect for that input only, while final combined artifact evidence remains absent",
+      "impact": "Closed for final artifact/package/cloud scope; publication HOLD and separately tracked hardware/source/owner gates remain.",
       "owner": "Release Engineering Agent / Windows integrator",
       "recommended_resolution": "Carry the corrected notice generation unchanged into final composition and re-run extracted check_rune_notices.py on the exact final artifact",
       "required_verification": "Final extracted artifact passes check_rune_notices.py 25/25 and retains root/Rune notice hashes; owner/integrator approval of pinned git sources remains separately tracked",
-      "status": "in_progress",
-      "title": "Rune notice content passes in the verified notices-only input but must be preserved and reverified in the final combined artifact"
+      "status": "passed",
+      "title": "Rune notice content preserved and reverified in final artifact",
+      "current_evidence": "Exact final artifact passes Rune/root notice validation in Linux static preflight and native Windows QA final verification; pinned-git-source owner approval remains a separate dependency decision."
     },
     {
       "evidence": [
@@ -3651,16 +3819,32 @@
           "label": "current final evidence reuse/invalidation preflight",
           "path": "docs/evidence/091-final-evidence-reuse-preflight.json",
           "type": "local"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "final-evidence-reuse-unresolved",
-      "impact": "The bd868997 evidence-reuse preflight is now invalidated for final composition because it carries rejected R3 344b566b. It remains useful preparation evidence only; all R3/probe runtime and composition evidence must be regenerated or explicitly remapped after r4.",
+      "impact": "Closed for final artifact/package/cloud scope; publication HOLD and separately tracked hardware/source/owner gates remain.",
       "owner": "Release Engineering Agent / Windows integrator",
       "recommended_resolution": "Windows integrator publishes composition manifest using docs/handoff/091-composition-manifest.template.json with exact source inputs, conflict resolutions, extra files and lock/manifest changes; Release Engineering validates it with check_composition_manifest.py plus independent composition-source path effects and maps every prior evidence item to reused or invalidated before final verification",
       "required_verification": "check_composition_manifest.py passes against the integrator manifest using the externally accepted exact usability successor pin supplied as --expected-usability-input, validates inclusion evidence separately from input tree identity, check_composition_source.py independently confirms release-critical path effects including checkpoint recency ordering, and the consolidated final artifact verifier includes both composition steps with zero skipped checks",
-      "status": "in_progress",
-      "title": "Evidence reuse versus invalidation for the combined candidate is not yet reconciled"
+      "status": "passed",
+      "title": "Final evidence reuse and invalidation reconciled",
+      "current_evidence": "Completed composition manifest 39/39 explicitly distinguishes regenerated final inventories/git-source review from inherited evidence; QA final verifier passed composition source 38/38 and manifest 39/39 on exact bytes."
     }
   ],
   "schema_version": 1,
@@ -4471,13 +4655,29 @@
           "label": "Replacement 14/14 notices-input verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "verify-clean-install-smoke",
       "owner": "Windows Verification Agent",
-      "status": "in_progress",
-      "title": "smoke_091_cli.py passes from a fresh extraction outside the checkout with version 0.9.1"
+      "status": "passed",
+      "title": "smoke_091_cli.py passes from a fresh extraction outside the checkout with version 0.9.1",
+      "notes": "smoke_091_cli.py passed on native Windows from fresh extraction outside the checkout with expected version 0.9.1."
     },
     {
       "evidence": [
@@ -4510,13 +4710,29 @@
           "label": "offline exact v0.9.0 archive inspection",
           "path": "docs/evidence/090-historical-archive-offline.json",
           "type": "repository"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "verify-cross-version-compat",
       "owner": "Windows Verification Agent",
-      "status": "in_progress",
-      "title": "check_091_compat.py passes on native Windows using the released 0.9.0 CLI and independently rebuilt exact-candidate CLI payload"
+      "status": "passed",
+      "title": "check_091_compat.py passes on native Windows using the released 0.9.0 CLI and independently rebuilt exact-candidate CLI payload",
+      "notes": "check_091_compat.py passed on native Windows using released v0.9.0 rizzdaw-cli.exe and exact final packaged rizzdaw-cli.exe."
     },
     {
       "evidence": [
@@ -4645,13 +4861,24 @@
           "label": "ingested Windows gate/rebuild accounting",
           "path": "docs/evidence/091-candidate-ade891-windows-gate.json",
           "type": "repository"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
         }
       ],
       "gate_type": "existing_gate",
       "id": "verify-desktop-launch",
       "owner": "Windows integrator",
       "status": "in_progress",
-      "title": "Desktop launches from the extracted package without the source checkout, including factory samples, Forge audition and first-run creation"
+      "title": "Desktop launches from the extracted package without the source checkout, including factory samples, Forge audition and first-run creation",
+      "notes": "Exact final packaged studio.exe launched outside the checkout and passed cloud-VM runtime smoke, including recovery keyboard/pointer rows, transport isolation, guarded Ctrl+S and compact z-order. Factory-sample browsing, Forge audition, first-run creation, physical hardware and musician acceptance remain outside this cloud scope."
     },
     {
       "evidence": [
@@ -4674,14 +4901,30 @@
           "label": "Replacement 14/14 notices-input verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "Windows QA native final verifier 16/16",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "verify-upgrade-rollback",
       "owner": "Release Engineering Agent",
-      "status": "in_progress",
+      "status": "passed",
       "title": "Exact rc3 project-format upgrade/rollback passed 20/20 with documented scope boundary; final RC4 artifact still requires fresh verification",
-      "verification": "Exact rc3 supplemental verifier run with --upgrade-project Night Market.rizz.json passed 20/20 project-format upgrade/rollback checks; boundary excludes installer/shell/GUI recovery, hardware and user-data migration. Final RC4 artifact must be rechecked."
+      "verification": "Exact final RC4 artifact passed native Windows upgrade/rollback as part of consolidated verifier 16/16. Scope remains CLI/project-format verification, excluding installer, shell, hardware and user-data migration.",
+      "notes": "check_upgrade_rollback.py passed on native Windows with released v0.9.0 CLI, exact final packaged CLI and sample-v1.rizz. Boundary remains project-format/CLI scope, not installer or hardware migration."
     },
     {
       "evidence": [
@@ -4866,11 +5109,21 @@
           "label": "Windows QA r4 acceptance matrix",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7831122737"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
         }
       ],
       "gate_type": "existing_gate",
       "id": "verify-usability-successor-interactive",
-      "notes": "Windows QA formal exact-artifact matrix passed isolated R4 scope at comment 7840071877, and owner-directed physical evidence at 7840146838/7840168859 closes packaged R4 click-through plus distinctive duplicated-clip recovery with original intact. Remaining owner-carried combined-gate rows are exact 7190-second mtime accounting, keyboard/scaled capture, worker/session invalidation, and rapid close/menu Quit coverage. This is not final-composition candidate evidence.",
+      "notes": "Final artifact QA closed the combined-gate keyboard/scaled runtime coverage represented by row0/row1 keyboard recovery, dismiss/transport isolation, pointer Recover, guarded Ctrl+S, background inertness, and 1024x640 150% compact/z-order/long-title sanity. Exact 7190-second mtime accounting, worker/session invalidation, and rapid close/menu Quit remain unclosed owner-carried rows unless separately evidenced.",
       "owner": "Windows Verification Agent",
       "status": "in_progress",
       "title": "Exact usability R4 isolated artifact passed the scoped formal matrix; specified uncovered/content/keyboard/scaled/worker/quit rows carry into the combined gate"
@@ -4921,6 +5174,16 @@
           "label": "RE final archive integrity recheck 10/0",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
+        },
+        {
+          "label": "RE final artifact receiver receipt reconciliation 11/0",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json"
+        },
+        {
+          "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
         }
       ],
       "gate_type": "existing_gate",
@@ -4928,7 +5191,7 @@
       "owner": "Windows integrator / Release Engineering Agent",
       "status": "passed",
       "title": "Final combined source-to-result composition manifest passes automated input, conflict, artifact-provenance, evidence-reuse and rollback accounting validation",
-      "notes": "Completed producer manifest composition-manifest-251c.json independently replayed by RE at 39 passed / 0 failed with exact candidate, source/input/overlay/Welcome pins and artifact bytes/SHA-256 externally bound. This validates composition/provenance accounting only; final artifact runtime verification remains pending."
+      "notes": "Completed producer manifest independently replayed by RE at 39/0 and rerun by Windows QA at 39/39 on exact final bytes; composition source 38/38 and overlay witness 10/10 also passed in QA final verification."
     }
   ]
 }
