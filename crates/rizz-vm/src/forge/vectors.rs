@@ -34,6 +34,7 @@ use super::oscillator::{
     OscillatorScalarTaper, OscillatorSectionView, osc1_section_view, oscillator_section_frame,
     oscillator_section_required_height, oscillator_section_view,
 };
+use super::peak::{PeakIndicatorStatus, PeakIndicatorView};
 use super::{Draft, Preset, Target, json};
 use rizz_core::{NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
@@ -3657,6 +3658,229 @@ pub fn validate_direct_vector(
         ));
     }
     Ok(report)
+}
+
+/// Serializable measured-output peak vector evidence. The levels in this
+/// report are deterministic host-input fixtures, not synthesized audio and
+/// not patch/DSP inference.
+#[derive(Clone, Debug, Serialize)]
+pub struct PeakIndicatorVectorReport {
+    pub compact: PeakIndicatorView,
+    pub expanded: PeakIndicatorView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub initial_status: PeakIndicatorStatus,
+    pub initial_value_text: String,
+    pub initial_reset_enabled: bool,
+    pub quiet_status: PeakIndicatorStatus,
+    pub quiet_status_text: String,
+    pub quiet_value_text: String,
+    pub over_then_low_status: PeakIndicatorStatus,
+    pub over_then_low_value_text: String,
+    pub over_latch_survives_lower_current: bool,
+    pub reset_status: PeakIndicatorStatus,
+    pub reset_status_text: String,
+    pub reset_cleared_over_latch: bool,
+    pub reset_does_not_hide_current_over: bool,
+    pub full_scale_status: PeakIndicatorStatus,
+    pub full_scale_status_text: String,
+    pub invalid_negative_rejected: bool,
+    pub invalid_nonfinite_rejected: bool,
+    pub invalid_input_preserved_status: PeakIndicatorStatus,
+    pub unavailable_after_mark: bool,
+    pub unavailable_positions_zero: bool,
+    pub current_left_position: f32,
+    pub current_right_position: f32,
+    pub held_position: f32,
+    pub full_scale_position: f32,
+    pub reset_focus_order: u8,
+    pub reset_enabled_after_observe: bool,
+    pub compact_hit_geometry_valid: bool,
+    pub measurement_contract: &'static str,
+}
+
+/// Validate unavailable, within-range, over-range, held-peak, reset,
+/// full-scale, invalid-input and compact/expanded presentation semantics.
+/// The validator never renders audio and never derives levels from patch
+/// parameters; every level is an explicit host-input fixture.
+pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, String> {
+    use super::peak::{
+        OutputLevelMeasurement, OutputPeakMeter, PeakIndicatorStatus, peak_indicator_frame,
+        peak_indicator_required_height, peak_indicator_view,
+    };
+
+    let compact_height = peak_indicator_required_height(true);
+    let expanded_height = peak_indicator_required_height(false);
+    let mut meter = OutputPeakMeter::default();
+    let initial_compact = peak_indicator_view(&meter, 300., compact_height)?;
+    let initial_expanded = peak_indicator_view(&meter, 640., expanded_height)?;
+    if initial_compact.status != PeakIndicatorStatus::Unavailable
+        || initial_compact.reset.enabled
+        || initial_compact.value_text != "no host output levels supplied"
+    {
+        return Err("initial peak unavailable state mismatch".into());
+    }
+    let narrow_width_rejected = peak_indicator_frame(279., compact_height).is_err();
+    let short_height_rejected = peak_indicator_frame(300., compact_height - 1.).is_err();
+    if !narrow_width_rejected || !short_height_rejected {
+        return Err("peak indicator geometry rejection mismatch".into());
+    }
+
+    let quiet = OutputLevelMeasurement::new(0.5, 0.25)?;
+    meter.observe(quiet)?;
+    let quiet_view = peak_indicator_view(&meter, 300., compact_height)?;
+    let quiet_status = quiet_view.status;
+    let quiet_status_text = quiet_view.status_text.clone();
+    let quiet_value_text = quiet_view.value_text.clone();
+    if quiet_status != PeakIndicatorStatus::WithinFullScale
+        || quiet_status_text != "held -6.0 dBFS · within full scale"
+        || quiet_value_text != "now L -6.0 dBFS · R -12.0 dBFS · held -6.0 dBFS"
+    {
+        return Err(format!(
+            "quiet peak text mismatch: {quiet_status:?} {quiet_status_text} / {quiet_value_text}"
+        ));
+    }
+
+    meter.observe(OutputLevelMeasurement::new(1.412_537_5, 0.25)?)?;
+    meter.observe(OutputLevelMeasurement::new(0.25, 0.2)?)?;
+    let over_then_low = peak_indicator_view(&meter, 300., compact_height)?;
+    let over_latch_survives_lower_current = over_then_low.status
+        == PeakIndicatorStatus::OverFullScale
+        && over_then_low.value_text.contains("now L -12.0 dBFS")
+        && over_then_low.value_text.contains("held +3.0 dBFS");
+    if !over_latch_survives_lower_current {
+        return Err(format!(
+            "held over peak did not survive lower current: {:?} {}",
+            over_then_low.status, over_then_low.value_text
+        ));
+    }
+
+    meter.reset_held();
+    let reset_view = peak_indicator_view(&meter, 300., compact_height)?;
+    let reset_cleared_over_latch = reset_view.status == PeakIndicatorStatus::WithinFullScale
+        && reset_view.status_text == "held -12.0 dBFS · within full scale";
+    if !reset_cleared_over_latch {
+        return Err(format!(
+            "peak reset did not clear held over state: {:?} {}",
+            reset_view.status, reset_view.status_text
+        ));
+    }
+
+    let mut current_over = OutputPeakMeter::default();
+    current_over.observe(OutputLevelMeasurement::new(1.412_537_5, 1.)?)?;
+    current_over.reset_held();
+    let reset_does_not_hide_current_over =
+        current_over.status() == PeakIndicatorStatus::OverFullScale;
+    if !reset_does_not_hide_current_over {
+        return Err("reset incorrectly hid a currently over-range measurement".into());
+    }
+
+    meter.observe(OutputLevelMeasurement::new(1., 1.)?)?;
+    let full_scale_view = peak_indicator_view(&meter, 300., compact_height)?;
+    if full_scale_view.status != PeakIndicatorStatus::AtFullScale
+        || full_scale_view.status_text != "held +0.0 dBFS · at full scale"
+    {
+        return Err(format!(
+            "full-scale peak state mismatch: {:?} {}",
+            full_scale_view.status, full_scale_view.status_text
+        ));
+    }
+
+    let before_invalid = meter.status();
+    let invalid_negative = OutputLevelMeasurement {
+        left_peak: -0.1,
+        right_peak: 0.5,
+    };
+    let invalid_nonfinite = OutputLevelMeasurement {
+        left_peak: f32::NAN,
+        right_peak: 0.5,
+    };
+    let invalid_negative_rejected = meter.observe(invalid_negative).is_err();
+    let invalid_nonfinite_rejected = meter.observe(invalid_nonfinite).is_err();
+    if !invalid_negative_rejected || !invalid_nonfinite_rejected || meter.status() != before_invalid
+    {
+        return Err("invalid peak input handling mismatch".into());
+    }
+
+    let current_left_position = full_scale_view.current_left_position;
+    let current_right_position = full_scale_view.current_right_position;
+    let held_position = full_scale_view.held_position;
+    let full_scale_position = full_scale_view.full_scale_position;
+    if (current_left_position - full_scale_position).abs() > f32::EPSILON
+        || (current_right_position - full_scale_position).abs() > f32::EPSILON
+        || (held_position - full_scale_position).abs() > f32::EPSILON
+    {
+        return Err("peak meter canonical positions mismatch".into());
+    }
+
+    meter.mark_unavailable();
+    let unavailable_view = peak_indicator_view(&meter, 300., compact_height)?;
+    let unavailable_after_mark = unavailable_view.status == PeakIndicatorStatus::Unavailable;
+    let unavailable_positions_zero = unavailable_view.current_left_position == 0.
+        && unavailable_view.current_right_position == 0.
+        && unavailable_view.held_position == 0.;
+    if !unavailable_after_mark || !unavailable_positions_zero {
+        return Err("peak unavailable clearing mismatch".into());
+    }
+
+    let display_bounds = [
+        initial_compact.frame.title_bounds,
+        initial_compact.frame.status_bounds,
+        initial_compact.frame.meter_bounds,
+        initial_compact.frame.value_bounds,
+        initial_compact.frame.reset_bounds,
+    ];
+    let overlaps = |a: LogicalRect, b: LogicalRect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    let compact_hit_geometry_valid = initial_compact.reset.bounds.width >= 56.
+        && initial_compact.reset.bounds.height >= 28.
+        && initial_compact.reset.bounds.right() <= initial_compact.frame.width
+        && initial_compact.reset.bounds.bottom() <= initial_compact.frame.required_height
+        && !display_bounds.iter().enumerate().any(|(index, bounds)| {
+            display_bounds
+                .iter()
+                .skip(index + 1)
+                .any(|other| overlaps(*bounds, *other))
+        });
+    if !compact_hit_geometry_valid {
+        return Err("compact peak logical hit geometry mismatch".into());
+    }
+
+    Ok(PeakIndicatorVectorReport {
+        compact: initial_compact.clone(),
+        expanded: initial_expanded,
+        narrow_width_rejected,
+        short_height_rejected,
+        initial_status: initial_compact.status,
+        initial_value_text: initial_compact.value_text.clone(),
+        initial_reset_enabled: initial_compact.reset.enabled,
+        quiet_status,
+        quiet_status_text,
+        quiet_value_text,
+        over_then_low_status: over_then_low.status,
+        over_then_low_value_text: over_then_low.value_text.clone(),
+        over_latch_survives_lower_current,
+        reset_status: reset_view.status,
+        reset_status_text: reset_view.status_text.clone(),
+        reset_cleared_over_latch,
+        reset_does_not_hide_current_over,
+        full_scale_status: full_scale_view.status,
+        full_scale_status_text: full_scale_view.status_text.clone(),
+        invalid_negative_rejected,
+        invalid_nonfinite_rejected,
+        invalid_input_preserved_status: before_invalid,
+        unavailable_after_mark,
+        unavailable_positions_zero,
+        current_left_position,
+        current_right_position,
+        held_position,
+        full_scale_position,
+        reset_focus_order: initial_compact.reset.focus_order,
+        reset_enabled_after_observe: quiet_view.reset.enabled,
+        compact_hit_geometry_valid,
+        measurement_contract: "linear host-measured output peak magnitudes; read-only presentation; no resonance threshold, gain change, audio callback or patch inference",
+    })
 }
 
 mod topology;

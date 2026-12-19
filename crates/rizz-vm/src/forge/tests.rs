@@ -2359,6 +2359,11 @@ fn failed_preset_choice_preserves_browser_query_and_cursor() {
 }
 
 #[test]
+fn peak_indicator_vectors_cover_measurement_hold_reset_overrange_and_unavailable_states() {
+    vectors::validate_peak_indicator_vectors().unwrap();
+}
+
+#[test]
 fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() {
     let report = vectors::validate_envelope_adsr_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
