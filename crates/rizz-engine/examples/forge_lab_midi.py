@@ -31,7 +31,7 @@ def chunk(events, length):
     return b'MTrk'+struct.pack('>I',len(data))+data
 
 
-def export(source, dest):
+def export(source, dest, parts=False):
     settings = json.loads((source/'mix.json').read_bytes())
     ppq = settings['ppq']
     length = 33*4*ppq
@@ -42,6 +42,7 @@ def export(source, dest):
     for bar, title in settings['sections']:
         conductor.append(((bar-1)*4*ppq,3,meta(6,title)))
     tracks = [chunk(conductor,length)]
+    individual = []
     for channel, name in enumerate(settings['tracks']):
         end, notes = json.loads((source/(name+'.score.json')).read_bytes())
         if end != length or channel >= 9:
@@ -54,7 +55,20 @@ def export(source, dest):
             last[key] = stop
             events.extend([(start,2,bytes([0x90+channel,key,velocity])),
                            (stop,1,bytes([0x80+channel,key,0]))])
-        tracks.append(chunk(events,length))
+        if parts:
+            # Use numbered filenames, never interpolate an edited track title
+            # into a filesystem path. Meta events precede any note at tick 0.
+            timing = [(t,-1,data) for t,_,data in conductor[1:]]
+            individual.append(chunk(timing+events,length))
+        else:
+            tracks.append(chunk(events,length))
+    if parts:
+        dest.mkdir(mode=0o700)
+        for i, track in enumerate(individual, 1):
+            with (dest/f'{i:02}.mid').open('xb') as f:
+                f.write(struct.pack('>4sIHHH',b'MThd',6,0,1,ppq))
+                f.write(track)
+        return
     with dest.open('xb') as f:
         f.write(struct.pack('>4sIHHH',b'MThd',6,1,len(tracks),ppq))
         f.writelines(tracks)
@@ -64,4 +78,5 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source',type=Path)
     parser.add_argument('dest',type=Path)
+    parser.add_argument('--parts',action='store_true',help='Write one type 0 MIDI per part into a fresh directory')
     export(**vars(parser.parse_args()))

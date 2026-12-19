@@ -24,6 +24,15 @@ Keep notes in chronological order; no overlapping notes on one lane.
 The thirty-third bar gives the releases space to finish. No pressure lane,
 external samples, new oscillator mode or experimental engine is required.
 
+For a note editor that combines MIDI tracks on import, set the project to
+**100 BPM** first. Generate seven separate type 0 files with `--parts`
+and import each at bar 1 on its own track. Files `01.mid` through `07.mid`
+correspond to Keel, Haze, Arcwire, Beacon, Thump, Brush and Fleck. Each
+includes all six markers, 4/4, 960 PPQ, and a 600,000 µs beat. The host may
+use its own tempo. Neither note import nor a new note-on reconstructs a
+part's previous voice history. To rehearse the exact mix over bars 23–26,
+run `lab --bars 23:26 Stems Lanterns.rizz` in the extracted project folder.
+
 ## Reproduce or edit
 
 Use a complete checkout of the `task/forge-dsp-warp` revision in `Revision.txt`
@@ -41,6 +50,7 @@ slot() { python3 -B ../nl1/docs/next-level/build_slot.py --quick "$@"; }
 slot python3 -B -c 'import os; from forge_lab_build import build,Path; build(Path(os.environ["WORK"])/"worker",phrase=True,song=True)'
 slot python3 -B "$PYTHONPATH/forge_lab_lantern.py" "$WORK/worker" "$SONG/Score" "$WORK/mix"
 python3 -B "$PYTHONPATH/forge_lab_midi.py" "$SONG/Score" "$WORK/mix/Lantern Sound.mid"
+python3 -B "$PYTHONPATH/forge_lab_midi.py" "$SONG/Score" "$WORK/mix/Parts" --parts
 slot cargo run --locked --offline -p rizz-engine --example lab -- "$WORK/mix/Stems" "$WORK/mix/Lantern Sound.rizz"
 slot ffmpeg -n -i "$WORK/mix/Lantern Sound.wav" -c:a libmp3lame -b:a 320k -compression_level 0 -ar 48000 -ac 2 "$WORK/mix/Lantern Sound.mp3"
 ```
