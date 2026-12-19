@@ -13992,6 +13992,142 @@ fn manual_glide_reset_before_slur_matches_clean_instance() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn glide_octave_track(patch: &str, glide: f64) -> Track {
+    // Studio expands the stock M7 range to the full two seconds for an
+    // explicit 1.42 s glide edit, so 0.71 is the corresponding macro value.
+    let fields = serde_json::json!({
+        (MusicRack::KEY): {
+            "version":1,"name":"Monitor","instrument":true,"bypass":false,
+            "labels":["A","B","C","D","E","F","Glide","H"],
+            "macros":[0,0,0,0,0,0,glide,0],
+            "chains":[{"name":"Forge","mute":false,"gain_db":0,"pan":0,"tone":"Silk",
+                "keys":[0,127],"velocities":[1,127],"transpose":0,"swing":0,"beats":1,"stages":[]}]
+        },
+        (RACK_KEY): {"version":1,"mappings":[
+            {"macro":7,"target":"forge.glide.time","start":0,"end":2}
+        ]}
+    });
+    Track::new(TrackId::new(), "Monitor", Rgb::new(1, 2, 3))
+        .with_native_instrument(Some(NativeInstrumentSlot {
+            id: DeviceId::new(),
+            enabled: true,
+            patch_json: patch.into(),
+        }))
+        .with_passthrough(Passthrough::from_json(fields.to_string()))
+}
+
+#[cfg(target_os = "linux")]
+fn glide_octave_live_events() -> Vec<LiveEvent> {
+    vec![
+        LiveEvent {
+            sample: 0,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 48,
+                velocity: 1.,
+            },
+        },
+        LiveEvent {
+            sample: 400,
+            gate: LiveGate::NoteOn {
+                lane: 1,
+                key: 72,
+                velocity: 1.,
+            },
+        },
+    ]
+}
+
+#[cfg(target_os = "linux")]
+struct StepPressureHook {
+    frame: usize,
+    at: usize,
+    value: f32,
+}
+
+#[cfg(target_os = "linux")]
+impl rizz_engine::forge_node::Hooks for StepPressureHook {
+    // Do not use ControlHook here: its first seven control bases would
+    // overwrite the rack-owned glide base that this Studio comparison tests.
+    fn performance(&mut self) -> [f32; 3] {
+        let pressure = if self.frame >= self.at {
+            self.value
+        } else {
+            0.
+        };
+        self.frame += 1;
+        [0., 0., pressure]
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn direct_glide_octave_render(raw: &str, track: &Track, pressure: f64, frames: usize) -> Stereo {
+    let mut banks = RecipeBanks::default();
+    let mut patch = banks.bind(raw).unwrap();
+    let rack = RackInputs::read(track)
+        .unwrap()
+        .expect("glide rack mapping");
+    assert!(rack.drives("forge.glide.time"));
+    patch.rack = Some(rack);
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let positions: Vec<_> = (0..frames as i64).collect();
+    let mut hook = StepPressureHook {
+        frame: 0,
+        at: 200,
+        value: pressure as f32,
+    };
+    let events = glide_octave_live_events();
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    node.render_live(&positions, &events, &mut left, &mut right, &mut hook);
+    (left, right)
+}
+
+#[cfg(target_os = "linux")]
+fn exact_input_glide_states(patch: &str) -> (Vec<u8>, Vec<u8>) {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        restore_patch_on_instance(&component, patch);
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        assert_eq!(view.begin_scalar("glide.time"), kResultOk);
+        assert_eq!(view.type_scalar("1.42 s"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert!(
+            (plugin.value(param_index(ID_GLIDE_TIME).unwrap()) - 0.71).abs() < 1e-12,
+            "exact 1.42 s input must normalize to 0.71 over the two-second host range"
+        );
+        let slow = save_state_bytes(&component);
+        assert_eq!(view.begin_scalar("glide.time"), kResultOk);
+        assert_eq!(view.type_scalar("0"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(plugin.value(param_index(ID_GLIDE_TIME).unwrap()), 0.);
+        let zero = save_state_bytes(&component);
+        assert_ne!(
+            slow, zero,
+            "the two exact-entry sessions must persist distinct glide values"
+        );
+        assert!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .any(|(kind, id, _)| *kind == 1 && *id == ID_GLIDE_TIME),
+            "exact glide input must use the existing host-backed parameter"
+        );
+        assert_eq!(component.terminate(), kResultOk);
+        (slow, zero)
+    }
+}
+
 fn step_macro_track() -> (String, Track) {
     let fields = serde_json::json!({
         (MusicRack::KEY): {
@@ -14101,6 +14237,89 @@ fn rizzdaw_native_host_oscillator_level_steps_match_studio_lane() {
             .chain(&plugin.1)
             .any(|sample| sample.abs() > 0.001),
         "native oscillator-level step comparison must render audible output"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_exact_input_glide_persistence_pressure_octave_matches_studio_lane() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    const FRAMES: usize = 1024;
+    const PRESSURE: f64 = 0.25;
+    let patch = pressure_slur_patch();
+    let (slow_state, zero_state) = exact_input_glide_states(&patch);
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+    let mut render = |state: &[u8]| {
+        let instance = rizz_core::PluginInstanceId::new();
+        host.authorize_instrument(instance, FORGE_ID).unwrap();
+        let state = native_vst3_state_envelope(state);
+        assert_eq!(
+            host.restore_instance(FORGE_ID, "Forge", instance, Some(&state)),
+            rizz_plugin_clap::host_service::RestoreOutcome::Restored
+        );
+        let (mut processor, _) = host.checkout_processor(instance, 48_000, 256).unwrap();
+        let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(8);
+        events.parameter(0, ID_PRESSURE, 0.);
+        events.note(0, 48, 48, 127);
+        events.parameter(200, ID_PRESSURE, PRESSURE);
+        events.note(400, 72, 72, 127);
+        let mut left = vec![0.; FRAMES];
+        let mut right = vec![0.; FRAMES];
+        processor.play(&mut left, &mut right, &events);
+        drop(processor);
+        host.poll();
+        assert!(!host.is_active(instance));
+        host.remove_instance(instance);
+        (left, right)
+    };
+    let slow = render(&slow_state);
+    let zero = render(&zero_state);
+
+    let slow_track = glide_octave_track(&patch, 0.71);
+    let zero_track = glide_octave_track(&patch, 0.);
+    let direct_slow = direct_glide_octave_render(&patch, &slow_track, PRESSURE, FRAMES);
+    let direct_zero = direct_glide_octave_render(&patch, &zero_track, PRESSURE, FRAMES);
+    let slow_mismatch = (0..FRAMES).find(|&index| {
+        slow.0[index].to_bits() != direct_slow.0[index].to_bits()
+            || slow.1[index].to_bits() != direct_slow.1[index].to_bits()
+    });
+    assert_eq!(
+        stereo_bits(&slow),
+        stereo_bits(&direct_slow),
+        "persisted exact 1.42 s glide diverged from the corresponding Studio lane at {slow_mismatch:?}"
+    );
+    assert_eq!(
+        stereo_bits(&zero),
+        stereo_bits(&direct_zero),
+        "persisted exact zero glide diverged from the corresponding Studio lane"
+    );
+    assert_eq!(slow.0[..400], zero.0[..400]);
+    assert_eq!(slow.1[..400], zero.1[..400]);
+    assert_ne!(
+        stereo_bits_from(&slow, 400),
+        stereo_bits_from(&zero, 400),
+        "the held-octave retarget did not distinguish 1.42 s glide from zero"
+    );
+    let unpressed = direct_glide_octave_render(&patch, &slow_track, 0., FRAMES);
+    assert_ne!(
+        stereo_bits_from(&direct_slow, 200),
+        stereo_bits_from(&unpressed, 200),
+        "the pressure step must be audible in the comparison fixture"
+    );
+    assert!(
+        slow.0
+            .iter()
+            .chain(&slow.1)
+            .any(|sample| sample.abs() > 0.001),
+        "exact-input glide persistence comparison must render audible output"
     );
 }
 

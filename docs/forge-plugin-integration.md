@@ -427,6 +427,15 @@ Implemented and covered by the embedded host harness:
   corresponding Studio lane on both the upward and downward edges. External
   host-supplied VST3 automation queues remain piecewise-linear input; this
   encoding is only the native host's step-event adaptation;
+- exact-entry glide persistence on a held octave: exact text input of 1.42
+  seconds normalizes to `0.71` over the two-second host range, exact zero is a
+  distinct persisted session, and both values restore through the actual
+  native host. Held overlapping notes 48/72 with a channel-pressure step at
+  sample 200 render bit-identically to the corresponding Studio rack lane;
+  matching Studio's explicit 1.42-second edit expands M7 to the full
+  two-second range, so macro value `0.71` denotes 1.42 seconds there. The
+  first note is bit-identical across the two glide sessions, the octave
+  retarget is render-distinct, and the pressure step is independently audible;
 - block-size-independent rendering across uniform 32-1024 sample blocks and
   irregular changing block sizes;
 - pitch bend through the shared voice path;
