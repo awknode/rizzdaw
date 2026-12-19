@@ -1358,7 +1358,7 @@ impl Editor {
             Stroke::new(1., stroke),
             egui::StrokeKind::Inside,
         );
-        if !key.black && key.key % 12 == 0 {
+        if !key.black && key.key.is_multiple_of(12) {
             ui.painter().text(
                 pos2(rect.center().x, rect.bottom() - 9.),
                 Align2::CENTER_CENTER,

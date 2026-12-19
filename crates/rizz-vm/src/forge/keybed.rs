@@ -294,10 +294,10 @@ impl Keybed {
             .values()
             .find(|held| held.owner == owner)
             .map(|held| (held.token, held.key));
-        if let Some((_, old_key)) = existing {
-            if old_key == key {
-                return Ok(Vec::new());
-            }
+        if let Some((_, old_key)) = existing
+            && old_key == key
+        {
+            return Ok(Vec::new());
         }
         let mut intents = Vec::new();
         if let Some((old_token, _)) = existing {
