@@ -693,3 +693,46 @@ fn playable_ring_navigation() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Audition renders through the playable session: a settled edit queues a
+/// speculative render against the genuine clip score and the worker finishes
+/// it — the lifecycle contract behind "audition changes" (playback itself is
+/// environmental and not asserted here).
+#[test]
+fn playable_audition_renders_settled_edits() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("audition", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+
+    key(&mut rt, rune::Key::Up);
+    assert!(rt.state.forge.editor.as_ref().unwrap().draft.dirty());
+
+    // Settle and render are wall-clock; pump frames while real time passes.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        rt.frame(0.016);
+        let done = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.audition.generation >= 1 && e.audition.in_flight == 0);
+        if done || Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let e = rt.state.forge.editor.as_ref().unwrap();
+    assert!(
+        e.audition.generation >= 1,
+        "a settled edit must queue a speculative render"
+    );
+    assert_eq!(e.audition.in_flight, 0, "the render completed");
+    assert!(
+        e.audition.status().is_none(),
+        "the render finished clean: {:?}",
+        e.audition.status()
+    );
+    Ok(())
+}
