@@ -1501,7 +1501,20 @@ fn editor_arrows_use_canonical_keyboard_step_input() {
             kResultOk
         );
         assert_eq!(plugin.value(index), default);
-        assert_eq!(recorder.0.borrow().len(), 21);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+            kResultOk,
+            "releasing an overlapping arrow must not drop Delete release ownership"
+        );
+        assert_eq!(recorder.0.borrow().len(), 24);
         assert!(
             recorder
                 .0

@@ -95,6 +95,13 @@ struct ConsumedKey {
     modifiers: int16,
 }
 
+fn take_consumed_key(slot: &mut Option<ConsumedKey>, key_code: int16, modifiers: int16) -> bool {
+    if slot.as_ref().map_or(true, |key| key.key_code != key_code) {
+        return false;
+    }
+    slot.take().unwrap().modifiers == modifiers
+}
+
 #[derive(Clone, Copy)]
 struct PointerDrag {
     start: LogicalPoint,
@@ -1908,18 +1915,14 @@ impl IPlugViewTrait for EditorView {
         }
         let browser_consumed = {
             let mut state = self.state.lock().unwrap();
-            state.browser_key_consumed.take().is_some_and(|consumed| {
-                consumed.key_code == key_code && consumed.modifiers == modifiers
-            })
+            take_consumed_key(&mut state.browser_key_consumed, key_code, modifiers)
         };
         if browser_consumed {
             return kResultOk;
         }
         let reset_consumed = {
             let mut state = self.state.lock().unwrap();
-            state.reset_key_consumed.take().is_some_and(|consumed| {
-                consumed.key_code == key_code && consumed.modifiers == modifiers
-            })
+            take_consumed_key(&mut state.reset_key_consumed, key_code, modifiers)
         };
         if reset_consumed {
             return kResultOk;
