@@ -1416,6 +1416,29 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
             "Ctrl-modified wheel input must not step the focused scalar"
         );
 
+        view.handle_native_event(native_view::NativeInputEvent::Wheel {
+            x,
+            y,
+            delta: 0.25,
+            state: 0,
+        });
+        assert!(
+            (plugin.value(index) - 0.5025).abs() < 1e-12,
+            "fractional wheel detents must preserve fractional step distance"
+        );
+        assert_eq!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>(),
+            [0, 1, 2],
+            "fractional wheel input must produce one balanced host gesture"
+        );
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.5), kResultOk);
+        recorder.0.borrow_mut().clear();
+
         view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
             x,
             y,

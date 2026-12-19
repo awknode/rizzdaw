@@ -868,6 +868,20 @@ impl EditorView {
                     self.refresh_visual();
                 }
             }
+            NativeInputEvent::Wheel {
+                delta,
+                state: modifiers,
+                ..
+            } => {
+                if modifiers & HOST_RESERVED_MASK != 0 {
+                    return;
+                }
+                let result =
+                    self.step_focused_scalar(f64::from(delta), modifiers & SHIFT_MASK != 0);
+                if result == kResultOk {
+                    self.refresh_visual();
+                }
+            }
             NativeInputEvent::ButtonPress {
                 x,
                 y,

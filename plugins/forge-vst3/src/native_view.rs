@@ -62,6 +62,12 @@ pub(crate) enum NativeInputEvent {
         y: i32,
         state: u32,
     },
+    Wheel {
+        x: i32,
+        y: i32,
+        delta: f32,
+        state: u32,
+    },
     #[cfg(windows)]
     CaptureLost,
     #[cfg(windows)]
@@ -95,10 +101,10 @@ mod windows {
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, GetClientRect, HTCLIENT, IsWindow, KillTimer,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, WM_CANCELMODE,
-        WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-        WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_TIMER, WS_CHILD, WS_CLIPCHILDREN,
-        WS_CLIPSIBLINGS, WS_VISIBLE,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, WHEEL_DELTA,
+        WM_CANCELMODE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_TIMER, WS_CHILD,
+        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
     };
     #[cfg(test)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -403,10 +409,10 @@ mod windows {
                 let delta = ((wparam >> 16) & 0xffff) as u16 as i16;
                 dispatch(
                     hwnd,
-                    super::NativeInputEvent::ButtonPress {
+                    super::NativeInputEvent::Wheel {
                         x,
                         y,
-                        button: if delta > 0 { 4 } else { 5 },
+                        delta: f32::from(delta) / WHEEL_DELTA as f32,
                         state: modifiers(),
                     },
                 );
