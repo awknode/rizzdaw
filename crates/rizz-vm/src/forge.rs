@@ -18,6 +18,7 @@ pub mod modulation;
 pub mod oscillator;
 pub mod peak;
 pub mod vectors;
+pub mod voice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Target {

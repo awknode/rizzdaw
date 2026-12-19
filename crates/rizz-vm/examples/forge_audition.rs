@@ -83,6 +83,7 @@ mod audition {
             RatePattern,
             Performance,
             MatrixTopology,
+            VoiceBassToLead,
             Preset,
         }
 
@@ -177,6 +178,21 @@ mod audition {
                 route_change: false,
             },
             Scenario {
+                name: "voice-bass-to-lead",
+                key: "glide.time",
+                input: "mono legato constant-rate 180 ms glide, 4 kHz lead cutoff",
+                kind: EditKind::VoiceBassToLead,
+                expected_keys: &[
+                    "filter1.cutoff",
+                    "glide.time",
+                    "glide.trigger",
+                    "glide.type",
+                    "mode",
+                    "polyphony",
+                ],
+                route_change: false,
+            },
+            Scenario {
                 name: "matrix-topology",
                 key: "route",
                 input: "set slot 1 source exactly to env1",
@@ -209,6 +225,7 @@ mod audition {
                 EditKind::RatePattern => apply_rate_pattern(&mut session)?,
                 EditKind::Performance => apply_performance_grit(&mut session)?,
                 EditKind::MatrixTopology => apply_matrix_topology(&mut session)?,
+                EditKind::VoiceBassToLead => apply_voice_bass_to_lead(&mut session)?,
                 EditKind::Preset => apply_preset(&mut session)?,
             }
             let request = session
@@ -326,6 +343,10 @@ mod audition {
                 }
                 EditKind::MatrixTopology => {
                     rollback_exact_matrix_topology(&track)?;
+                    println!("{name}.draft_rollback=exact");
+                }
+                EditKind::VoiceBassToLead => {
+                    rollback_exact_voice_bass_to_lead(&track)?;
                     println!("{name}.draft_rollback=exact");
                 }
                 EditKind::Preset => {
@@ -522,6 +543,47 @@ mod audition {
         }
         if session.apply_request(track, 1)?.is_some() {
             return Err("Cancel left a spurious performance Apply request".into());
+        }
+        Ok(())
+    }
+
+    fn apply_voice_bass_to_lead(session: &mut SlotEditor) -> Result<(), String> {
+        apply_type(session, "glide.time", "180 ms")?;
+        apply_type(session, "filter1.cutoff", "4 kHz")?;
+        session
+            .draft_mut()
+            .set("mode", Value::String("mono".into()))
+            .map_err(|e| format!("Set voice mode: {e}"))?;
+        session
+            .draft_mut()
+            .set("polyphony", Value::from(1_u64))
+            .map_err(|e| format!("Set voice limit: {e}"))?;
+        session
+            .draft_mut()
+            .set("glide.trigger", Value::String("legato".into()))
+            .map_err(|e| format!("Set glide trigger: {e}"))?;
+        session
+            .draft_mut()
+            .set("glide.type", Value::String("rate".into()))
+            .map_err(|e| format!("Set glide type: {e}"))
+    }
+
+    fn rollback_exact_voice_bass_to_lead(track: &Track) -> Result<(), String> {
+        let original = track
+            .native_instrument()
+            .ok_or("Missing native instrument")?
+            .patch_json
+            .clone();
+        let mut session = SlotEditor::open(track, 1)?;
+        apply_voice_bass_to_lead(&mut session)?;
+        session.cancel()?;
+        let original: Value = serde_json::from_str(&original)
+            .map_err(|e| format!("Decode voice rollback opening patch: {e}"))?;
+        if session.draft().patch() != &original {
+            return Err("Cancel did not restore the opening voice patch".into());
+        }
+        if session.apply_request(track, 1)?.is_some() {
+            return Err("Cancel left a spurious voice Apply request".into());
         }
         Ok(())
     }

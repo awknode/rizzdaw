@@ -265,6 +265,40 @@ DSP state. Topology activation must not leave keyboard focus on an invisible
 row or destructive button; the adapter moves focus to a safe neighboring depth
 control (or Add when no row remains) and scrolls it into view.
 
+## Cohesive voice, routing and glide section
+
+The adapter-owned Voice page consumes `voice_section_view` rather than
+duplicating voice-mode, polyphony, filter-routing or glide validation,
+activity reasons, canonical readouts, wrapping geometry or focus order. The
+canonical cyclic focus order is Voice mode, Polyphony, Filter routing, Glide
+time, Glide trigger and Glide type. Choice lanes apply only exact wire values
+supplied by the shared view. Disabled lanes remain visible and focusable for
+inspection but are inert: mono/legato mode disables Polyphony, and zero base
+glide disables Glide trigger/type only when no positive static modulation
+route can raise `glide.time`.
+
+Polyphony is a canonical integer lane. Upper/lower stepper zones step exactly
+one count, a center click focuses, a rapid center double-click resets, and
+transactional exact entry uses the shared integer parser with the same
+nonmutating-invalid/retry and cancellation semantics as other exact input.
+Glide time reuses the existing host-backed scalar and stable host parameter
+ID; the other five lanes are local structural patch edits with no new host
+parameter IDs or automation gestures. Compact widths wrap the section instead
+of shrinking hit targets. When the host supplies less height than the wrapped
+canonical content requires, the adapter clips a host-owned viewport, scrolls
+that full logical content with wheel input, and scrolls focused lanes into
+view during cyclic keyboard traversal.
+
+Structural voice edits use the same complete prepared-generation replacement
+as other local structural edits. The explicit active-note policy is
+replacement, not voice transfer: at the audio block boundary where the
+replacement is adopted, voices already sounding in the outgoing generation
+are not transferred and do not continue rendering from that generation; newly
+rendered notes use the replacement patch. This preserves the current shared
+generation-swap semantics and does not add voice-tail continuity. Safe scalar
+edit cancellation restores the opening transaction value, and session recall
+restores the complete structural patch plus existing host-backed scalar state.
+
 ## Measured output peak indicator
 
 The measured-output peak surface is read-only instrument feedback, not a patch
@@ -411,7 +445,8 @@ Current plugin harness status: production `createView` returns a native
 editor shell for `ViewType::kEditor`. On Windows it creates a child `HWND`
 and rasterizes the shared seven-control rotary, ENV1 ADSR, cohesive
 filter-response sections, cohesive oscillator-source sections, cohesive LFO
-sections, measured-output peak page and factory-browser surface through GDI;
+sections, cohesive voice/routing/glide sections, measured-output peak page
+and factory-browser surface through GDI;
 text commands
 are baseline-aligned to match the logical Interface text contract. On Linux it
 creates a mapped X11 child window carrying
@@ -518,8 +553,8 @@ plugin harness validates the pinned eighteen scalar, nine direct and six
 structural/topology interaction vectors, the factory-browser vectors, the
 factory session workflow, the stale-Apply fixture, the ENV1 ADSR vector report
 the oscillator-section vector report, the measured-output peak vector report,
-the LFO-section vector report and the canonical accessibility-vector
-report, including five editable-value vectors and the seven-control
+the LFO-section vector report, the voice-section vector report and the
+canonical accessibility-vector report, including five editable-value vectors and the seven-control
 rotary-surface report, against a plugin conformance target.
 Production behavior still uses the underlying
 `ScalarControl`, transaction, embedding and direct-drag primitives rather than
@@ -656,7 +691,12 @@ Required cases:
     keep independent per-LFO state, publish continuous and integer lanes only
     as local structural replacements, restore cancellation exactly, retain the
     compact LFO selector and paint structural rate patterns without dense
-    waveform approximation.
+    waveform approximation;
+25. cohesive voice sections use exact supplied choice wires, visible-but-inert
+    disabled lanes, positive-modulated zero-base glide enablement, canonical
+    integer and glide exact entry/cancellation, six-item cyclic focus,
+    compact wrapping, clipped host-owned scrolling/focus reveal, no new host
+    IDs and complete session recall.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
@@ -667,7 +707,8 @@ named host on each supported OS.
 - Production `IPlugView` exposure now provides the native shell, seven
   host-backed rotary controls, the canonical ENV1 ADSR section, cohesive
   filter-response sections, cohesive oscillator sections, cohesive LFO
-  sections, measured-output peak page and the factory browser described above,
+  sections, cohesive voice/routing/glide sections, measured-output peak page
+  and the factory browser described above,
   including VST3 content-scale negotiation against the shared logical
   embedding contract. REAPER Linux scripted XTEST pointer input, host-value
   visual invalidation, playback editor reopen and save/reopen render evidence
@@ -684,12 +725,12 @@ named host on each supported OS.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness. The
   seven-control playable surface is wired through it; ENV1 ADSR, filter
-  response, oscillator-source and cohesive LFO sections are wired through the
-  same binding; measured output uses the shared read-only peak contract rather
+  response, oscillator-source, cohesive LFO and cohesive voice sections are
+  wired through the same binding; measured output uses the shared read-only peak contract rather
   than scalar transactions. Deeper shared visual sections beyond those lane
   sets are not.
-- Structural patch editing UX beyond the ENV1/filter/oscillator/LFO lane sets,
-  visual modulation telemetry, OS accessibility exposure and DPI-aware visual
+- Structural patch editing UX beyond the ENV1/filter/oscillator/LFO/voice
+  lane sets, visual modulation telemetry, OS accessibility exposure and DPI-aware visual
   content belong to the shared editor milestone. ENV1 direct graph-handle
   manipulation is not yet routed by the plugin even though the scalar lanes and
   canonical preview are bound.

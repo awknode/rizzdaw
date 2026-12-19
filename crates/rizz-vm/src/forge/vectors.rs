@@ -39,6 +39,9 @@ use super::oscillator::{
     oscillator_section_required_height, oscillator_section_view,
 };
 use super::peak::{PeakIndicatorStatus, PeakIndicatorView};
+use super::voice::{
+    VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
+};
 use super::{Draft, Preset, Target, json};
 use rizz_core::{NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
@@ -4607,3 +4610,222 @@ pub use topology::{
     replay_topology_vector, topology_vectors, validate_stale_apply_fixture,
     validate_topology_vector,
 };
+
+/// Canonical evidence for the cohesive Forge voice/polyphony/glide section.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceSectionVectorReport {
+    pub compact: VoiceSectionView,
+    pub expanded: VoiceSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub default_status: String,
+    pub default_polyphony_enabled: bool,
+    pub glide_controls_inactive_at_zero: bool,
+    pub mono_polyphony_enabled: bool,
+    pub legato_polyphony_enabled: bool,
+    pub glide_controls_enabled_at_nonzero: bool,
+    pub modulated_zero_glide_controls_enabled: bool,
+    pub negative_only_glide_modulation_stays_inactive: bool,
+    pub modulated_zero_glide_status: String,
+    pub typed_glide_normalized: f64,
+    pub integer_keyboard_step: f64,
+    pub reset_glide_normalized: f64,
+    pub glide_cancel_restored_opening_patch: bool,
+    pub bass_to_lead_patch: Value,
+    pub bass_to_lead_changed_keys: Vec<String>,
+    pub unrelated_routes_preserved: bool,
+    pub unrelated_sound_state_preserved: bool,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+}
+
+fn voice_hit_geometry_valid(view: &VoiceSectionView) -> bool {
+    let items = &view.frame.items;
+    items.len() == 6
+        && items.iter().enumerate().all(|(index, item)| {
+            item.bounds.width >= 56.
+                && item.bounds.height >= 28.
+                && item.bounds.x >= 0.
+                && item.bounds.y >= 0.
+                && item.bounds.right() <= view.frame.width + 0.01
+                && item.bounds.bottom() <= view.frame.required_height + 0.01
+                && item.focus_order == index + 1
+                && items.iter().enumerate().all(|(other_index, other)| {
+                    other_index == index
+                        || item.bounds.right() <= other.bounds.x + 0.01
+                        || other.bounds.right() <= item.bounds.x + 0.01
+                        || item.bounds.bottom() <= other.bounds.y + 0.01
+                        || other.bounds.bottom() <= item.bounds.y + 0.01
+                })
+        })
+}
+
+fn commit_choice(draft: &mut Draft, key: &str, value: &str) -> Result<(), String> {
+    draft.set(key, Value::String(value.into()))
+}
+
+/// Validate compact/expanded voice geometry, canonical focus order, mode and
+/// glide conditional enabled states, exact entry, integer stepping, safe
+/// reset/cancellation and a playable bass-to-lead edit that preserves
+/// unrelated modulation routes and sound state.
+pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty)?;
+    let compact_height = voice_section_required_height(300.)?;
+    let expanded_height = voice_section_required_height(640.)?;
+    let compact = voice_section_view(&draft, 300., compact_height)?;
+    let expanded = voice_section_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || expanded.frame.compact
+        || compact.mode.choices.len() != 3
+        || compact.routing.choices.len() != 2
+        || compact.glide_trigger.choices.len() != 2
+        || compact.glide_type.choices.len() != 2
+    {
+        return Err("voice section vector frame shape mismatch".into());
+    }
+    let focus_order: Vec<_> = compact
+        .frame
+        .items
+        .iter()
+        .map(|item| item.focus_order)
+        .collect();
+    let focus_keys: Vec<_> = compact
+        .frame
+        .items
+        .iter()
+        .map(|item| item.key.to_owned())
+        .collect();
+    let default_status = compact.status_text.clone();
+    let default_polyphony_enabled = compact.polyphony.enabled;
+    let glide_controls_inactive_at_zero =
+        !compact.glide_trigger.enabled && !compact.glide_type.enabled;
+
+    commit_choice(&mut draft, "mode", "mono")?;
+    let mono = voice_section_view(&draft, 640., expanded_height)?;
+    let mono_polyphony_enabled = mono.polyphony.enabled;
+    commit_choice(&mut draft, "mode", "legato")?;
+    let legato = voice_section_view(&draft, 640., expanded_height)?;
+    let legato_polyphony_enabled = legato.polyphony.enabled;
+
+    commit_scalar_type(&mut draft, "glide.time", "0.25")?;
+    let typed_glide_normalized = ScalarControl::bind(&draft, "glide.time")
+        .map(|control| control.normalized())
+        .ok_or("missing voice vector glide control")?;
+    let active = voice_section_view(&draft, 640., expanded_height)?;
+    let glide_controls_enabled_at_nonzero =
+        active.glide_trigger.enabled && active.glide_type.enabled;
+
+    let modulated_patch = json!({
+        "version":1,
+        "set":{},
+        "route":[{"slot":1,"source":"constant","dest":"glide.time","depth":0.2}]
+    });
+    let modulated_draft = Draft::new(target, modulated_patch)?;
+    let modulated = voice_section_view(&modulated_draft, 640., expanded_height)?;
+    let modulated_zero_glide_controls_enabled =
+        modulated.glide_trigger.enabled && modulated.glide_type.enabled;
+    let negative_patch = json!({
+        "version":1,
+        "set":{},
+        "route":[{"slot":1,"source":"constant","dest":"glide.time","depth":-0.2}]
+    });
+    let negative_draft = Draft::new(target, negative_patch)?;
+    let negative = voice_section_view(&negative_draft, 640., expanded_height)?;
+    let negative_only_glide_modulation_stays_inactive =
+        !negative.glide_trigger.enabled && !negative.glide_type.enabled;
+
+    commit_choice(&mut draft, "mode", "poly")?;
+    let reset_glide_normalized = commit_scalar_reset(&mut draft, "glide.time")?;
+
+    let opening_patch = json!({
+        "version":1,
+        "set":{"glide.time":0.125,"filter1.cutoff":0.18,"osc1.level":0.35},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4}]
+    });
+    let mut cancel_draft = Draft::new(target, opening_patch.clone())?;
+    let mut transaction = ScalarTransaction::begin(&cancel_draft, "glide.time")
+        .ok_or("missing voice vector glide transaction")?;
+    transaction.change(&mut cancel_draft, Gesture::Type("1.50".into()))?;
+    transaction.cancel(&mut cancel_draft)?;
+    let glide_cancel_restored_opening_patch = cancel_draft.patch() == &opening_patch;
+
+    let mut lead = Draft::new(target, opening_patch.clone())?;
+    commit_choice(&mut lead, "mode", "mono")?;
+    draft_set_integer(&mut lead, "polyphony", 1)?;
+    commit_scalar_type(&mut lead, "glide.time", "0.18")?;
+    commit_choice(&mut lead, "glide.trigger", "legato")?;
+    commit_choice(&mut lead, "glide.type", "rate")?;
+    commit_scalar_type(&mut lead, "filter1.cutoff", "4000")?;
+    let bass_to_lead_patch = lead.patch().clone();
+    let bass_to_lead_changed_keys = bass_to_lead_patch["set"]
+        .as_object()
+        .map(|set| {
+            let mut keys: Vec<_> = set
+                .iter()
+                .filter(|(key, value)| opening_patch["set"].get(*key) != Some(*value))
+                .map(|(key, _)| key.clone())
+                .collect();
+            keys.sort();
+            keys
+        })
+        .unwrap_or_default();
+    let unrelated_routes_preserved = bass_to_lead_patch["route"] == opening_patch["route"];
+    let unrelated_sound_state_preserved =
+        bass_to_lead_patch["set"]["osc1.level"] == opening_patch["set"]["osc1.level"];
+
+    let report = VoiceSectionVectorReport {
+        compact_hit_geometry_valid: voice_hit_geometry_valid(&compact),
+        expanded_hit_geometry_valid: voice_hit_geometry_valid(&expanded),
+        narrow_width_rejected: voice_section_frame(279., compact_height).is_err(),
+        short_height_rejected: voice_section_frame(300., compact_height - 1.).is_err(),
+        focus_order,
+        focus_keys,
+        default_status,
+        default_polyphony_enabled,
+        glide_controls_inactive_at_zero,
+        mono_polyphony_enabled,
+        legato_polyphony_enabled,
+        glide_controls_enabled_at_nonzero,
+        modulated_zero_glide_controls_enabled,
+        negative_only_glide_modulation_stays_inactive,
+        modulated_zero_glide_status: modulated.status_text.clone(),
+        typed_glide_normalized,
+        integer_keyboard_step: compact.polyphony.keyboard_step,
+        reset_glide_normalized,
+        glide_cancel_restored_opening_patch,
+        bass_to_lead_patch,
+        bass_to_lead_changed_keys,
+        unrelated_routes_preserved,
+        unrelated_sound_state_preserved,
+        compact,
+        expanded,
+    };
+    if !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.narrow_width_rejected
+        || !report.short_height_rejected
+        || !report.default_polyphony_enabled
+        || !report.glide_controls_inactive_at_zero
+        || report.mono_polyphony_enabled
+        || report.legato_polyphony_enabled
+        || !report.glide_controls_enabled_at_nonzero
+        || !report.modulated_zero_glide_controls_enabled
+        || !report.negative_only_glide_modulation_stays_inactive
+        || !report
+            .modulated_zero_glide_status
+            .contains("modulated glide")
+        || !report.glide_cancel_restored_opening_patch
+        || !report.unrelated_routes_preserved
+        || !report.unrelated_sound_state_preserved
+    {
+        return Err("voice section vector semantic mismatch".into());
+    }
+    Ok(report)
+}
+
+fn draft_set_integer(draft: &mut Draft, key: &str, value: u64) -> Result<(), String> {
+    draft.set(key, json!(value))
+}

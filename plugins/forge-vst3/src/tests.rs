@@ -5124,6 +5124,579 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
 }
 
 #[test]
+fn editor_voice_section_binds_canonical_choices_integer_glide_focus_and_recall() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let route_row = |slot: u64| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["route"].as_array().and_then(|routes| {
+                routes
+                    .iter()
+                    .find(|row| row["slot"].as_u64() == Some(slot))
+                    .cloned()
+            })
+        };
+        let polyphony_value = || match patch_value("polyphony") {
+            serde_json::Value::Null => serde_json::json!(32),
+            value => value,
+        };
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+
+        assert_eq!(view.begin_scalar("osc1.pos"), kResultOk);
+        assert_eq!(view.type_scalar("0.70"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert!((plugin.value(2) - 0.70).abs() < 1e-12);
+
+        assert_eq!(
+            view.test_set_matrix_route_field(
+                1,
+                rizz_vm::forge::modulation::RouteField::Destination,
+                &serde_json::json!("glide.time"),
+            ),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_set_matrix_route_field(
+                1,
+                rizz_vm::forge::modulation::RouteField::Source,
+                &serde_json::json!("constant"),
+            ),
+            kResultOk
+        );
+        assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+        assert_eq!(view.type_scalar("0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.625));
+        assert_eq!(
+            route_row(1).unwrap()["dest"],
+            serde_json::json!("glide.time")
+        );
+
+        click(view.test_voice_geometry().page_button, 0);
+        assert!(view.test_paint_has_text("Voice / routing"));
+        assert!(view.test_paint_has_text("Poly · up to 32 voices"));
+        assert!(
+            view.test_voice_lane_enabled(4),
+            "positive static modulation travel must keep zero-base glide trigger editable"
+        );
+        let geometry = view.test_voice_geometry();
+        assert_eq!(geometry.choice_centers.len(), 4);
+        assert_eq!(geometry.scalar_centers.len(), 1);
+        assert!(geometry.integer_center.is_some());
+
+        recorder.0.borrow_mut().clear();
+        click(geometry.choice_centers[2], 0);
+        assert_eq!(patch_value("glide.trigger"), serde_json::json!("legato"));
+        assert!(
+            (plugin.value(2) - 0.70).abs() < 1e-12,
+            "voice structural replacement must preserve unrelated host-backed scalar state"
+        );
+        assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.625));
+
+        click(geometry.choice_centers[0], 0);
+        assert_eq!(patch_value("mode"), serde_json::json!("mono"));
+        assert!(!view.test_voice_lane_enabled(1));
+        click(geometry.integer_center.unwrap(), 0);
+        assert_eq!(
+            polyphony_value(),
+            serde_json::json!(32),
+            "mono polyphony must remain visible but inert"
+        );
+        click(geometry.exact_readout_bounds.center(), 4);
+        assert_eq!(
+            view.test_exact_entry_state(),
+            None,
+            "disabled integer lanes must not open transactional exact entry"
+        );
+        let _ = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0);
+        assert_eq!(
+            view.test_exact_entry_state(),
+            None,
+            "keyboard exact entry must also leave a disabled integer lane inert"
+        );
+        click(geometry.choice_centers[0], 0);
+        click(geometry.choice_centers[0], 0);
+        assert_eq!(patch_value("mode"), serde_json::json!("poly"));
+        click(geometry.choice_centers[1], 0);
+        assert_eq!(patch_value("routing"), serde_json::json!("parallel"));
+        click(geometry.choice_centers[3], 0);
+        assert_eq!(patch_value("glide.type"), serde_json::json!("rate"));
+        let structural_events = recorder.0.borrow();
+        assert!(
+            !structural_events.is_empty()
+                && structural_events
+                    .iter()
+                    .all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "voice structural input must emit only dirty restarts and no host automation: {:?}",
+            structural_events
+        );
+        drop(structural_events);
+
+        click(geometry.choice_centers[0], 0);
+        assert_eq!(view.test_focused_control(), 171);
+        for expected in [172, 173, 6, 174, 175, 171] {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+            assert_eq!(
+                view.test_focused_control(),
+                expected,
+                "voice focus must follow the canonical six-lane order and wrap inside the section"
+            );
+        }
+        click(geometry.choice_centers[0], 0);
+        click(geometry.choice_centers[0], 0);
+        assert_eq!(patch_value("mode"), serde_json::json!("poly"));
+
+        let geometry = view.test_voice_geometry();
+        let integer = geometry.integer_bounds;
+        click(
+            rizz_vm::forge::control::LogicalPoint::new(
+                integer.x + integer.width / 2.,
+                integer.y + 24.,
+            ),
+            0,
+        );
+        assert_eq!(polyphony_value(), serde_json::json!(32));
+        click(
+            rizz_vm::forge::control::LogicalPoint::new(
+                integer.x + integer.width / 2.,
+                integer.bottom() - 8.,
+            ),
+            0,
+        );
+        assert_eq!(polyphony_value(), serde_json::json!(31));
+        let integer_center = rizz_vm::forge::control::LogicalPoint::new(
+            integer.x + integer.width / 2.,
+            integer.y + integer.height * 0.5,
+        );
+        click(integer_center, 0);
+        click(integer_center, 0);
+        assert_eq!(
+            polyphony_value(),
+            serde_json::json!(32),
+            "rapid center double-click must reset polyphony to the canonical default"
+        );
+        click(
+            rizz_vm::forge::control::LogicalPoint::new(
+                integer.x + integer.width / 2.,
+                integer.y + 24.,
+            ),
+            0,
+        );
+        assert_eq!(polyphony_value(), serde_json::json!(32));
+
+        let replace_exact_text = |text: &str| {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+                kResultOk
+            );
+            for _ in 0..24 {
+                assert_eq!(
+                    view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                    kResultOk
+                );
+            }
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+
+        let geometry = view.test_voice_geometry();
+        click(geometry.exact_readout_bounds.center(), 4);
+        assert_eq!(view.test_exact_entry_state().unwrap().0, 172);
+        replace_exact_text("bad");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert!(
+            view.test_exact_entry_state().unwrap().2.is_some(),
+            "invalid integer exact input must remain visibly retryable"
+        );
+        assert_eq!(polyphony_value(), serde_json::json!(32));
+        replace_exact_text("17");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        assert_eq!(patch_value("polyphony"), serde_json::json!(17));
+
+        click(geometry.exact_readout_bounds.center(), 4);
+        replace_exact_text("9");
+        click(rizz_vm::forge::control::LogicalPoint::new(1265., 705.), 0);
+        assert_eq!(
+            view.test_exact_entry_state(),
+            None,
+            "click-away before confirmation must cancel integer exact entry"
+        );
+        assert_eq!(patch_value("polyphony"), serde_json::json!(17));
+
+        assert_eq!(view.test_focused_control(), 172);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), 173);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), 6);
+        recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state().unwrap().0, 6);
+        replace_exact_text("250 ms");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        assert!((plugin.value(6) - 0.125).abs() < 1e-12);
+        let exact_events = recorder.0.borrow();
+        assert!(
+            exact_events
+                .iter()
+                .any(|(kind, id, _)| *kind == 1 && *id == ID_GLIDE_TIME),
+            "glide exact entry must use the existing host-backed parameter: {:?}",
+            exact_events
+        );
+        assert!(
+            exact_events
+                .iter()
+                .all(|(_, id, _)| *id == 0 || *id == ID_GLIDE_TIME),
+            "voice editing must not create or use any new host parameter ID: {:?}",
+            exact_events
+        );
+        drop(exact_events);
+
+        let saved = save_state_bytes(&plugin.to_com_ptr::<IComponent>().unwrap());
+        click(view.test_voice_geometry().choice_centers[0], 0);
+        assert_eq!(patch_value("mode"), serde_json::json!("mono"));
+        assert_eq!(
+            restore_state_bytes(&plugin.to_com_ptr::<IComponent>().unwrap(), &saved),
+            kResultOk
+        );
+        assert_eq!(patch_value("mode"), serde_json::json!("poly"));
+        assert_eq!(patch_value("routing"), serde_json::json!("parallel"));
+        assert_eq!(patch_value("polyphony"), serde_json::json!(17));
+        assert_eq!(patch_value("glide.trigger"), serde_json::json!("legato"));
+        assert_eq!(patch_value("glide.type"), serde_json::json!("rate"));
+        assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.625));
+        assert!((plugin.value(6) - 0.125).abs() < 1e-12);
+        assert!((plugin.value(2) - 0.70).abs() < 1e-12);
+
+        assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+        assert_eq!(view.type_scalar("-0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.375));
+        assert_eq!(
+            route_row(1).unwrap()["source"],
+            serde_json::json!("constant")
+        );
+        assert_eq!(view.begin_scalar("glide.time"), kResultOk);
+        assert_eq!(view.type_scalar("0"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(plugin.value(6), 0.);
+        view.test_process_visual_timer();
+        assert!(!view.test_voice_lane_enabled(4));
+        click(view.test_voice_geometry().choice_centers[2], 0);
+        assert_eq!(
+            patch_value("glide.trigger"),
+            serde_json::json!("legato"),
+            "negative-only glide modulation travel must leave the visible lane inert"
+        );
+    }
+}
+
+#[test]
+fn editor_voice_structural_replacement_does_not_transfer_active_notes() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        prepare(&component, &processor, 64);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (before_left, before_right) = process(&processor, events.as_ptr(), 64);
+        assert!(
+            before_left
+                .iter()
+                .chain(before_right.iter())
+                .any(|sample| sample.abs() > 1e-6),
+            "test setup must produce an actively sounding note before replacement"
+        );
+
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        click(view.test_voice_geometry().page_button);
+        click(view.test_voice_geometry().choice_centers[0]);
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(patch["set"]["mode"], serde_json::json!("mono"));
+
+        let (after_left, after_right) = process(&processor, null_mut(), 64);
+        assert!(
+            after_left
+                .iter()
+                .chain(after_right.iter())
+                .all(|sample| *sample == 0.),
+            "explicit policy: structural generation replacement does not transfer or continue active voices"
+        );
+        let _ = processor.setProcessing(0);
+        assert_eq!(component.setActive(0), kResultOk);
+    }
+}
+
+#[test]
+fn voice_zeroed_host_glide_survives_matrix_structural_replacements() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        assert_eq!(view.begin_scalar("glide.time"), kResultOk);
+        assert_eq!(view.type_scalar("250 ms"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(plugin.value(6), 0.125);
+        assert_eq!(view.begin_scalar("glide.time"), kResultOk);
+        assert_eq!(view.type_scalar("0"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(plugin.value(6), 0.);
+        assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+        assert_eq!(view.type_scalar("0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(plugin.value(6), 0.);
+        assert_eq!(patch_value("glide.time"), serde_json::json!(0.));
+        assert_eq!(
+            view.test_set_matrix_route_field(
+                1,
+                rizz_vm::forge::modulation::RouteField::Source,
+                &serde_json::json!("constant"),
+            ),
+            kResultOk
+        );
+        assert_eq!(plugin.value(6), 0.);
+        assert_eq!(patch_value("glide.time"), serde_json::json!(0.));
+    }
+}
+
+#[test]
+fn editor_voice_section_compact_layout_wraps_without_shrinking_targets() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+        let page_button = view.test_voice_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("Voice / routing"));
+        assert!(view.test_paint_has_text("Poly · up to 32 voices · glide off"));
+        let geometry = view.test_voice_geometry();
+        assert_eq!(geometry.choice_centers.len(), 4);
+        assert_eq!(geometry.scalar_centers.len(), 1);
+        assert!(geometry.integer_center.is_some());
+        assert!(
+            geometry.integer_bounds.width >= 60. && geometry.integer_bounds.height >= 94.,
+            "compact wrapping must not shrink the integer hit target: {:?}",
+            geometry.integer_bounds
+        );
+        let rows = geometry
+            .choice_centers
+            .iter()
+            .chain(geometry.scalar_centers.iter())
+            .chain(geometry.integer_center.iter())
+            .map(|point| (point.y / 20.).round() as i32)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            rows.len() > 1,
+            "compact voice geometry must wrap instead of overflowing horizontally: {:?}",
+            geometry.choice_centers
+        );
+    }
+}
+
+#[test]
+fn editor_voice_section_short_host_viewport_scrolls_and_keyboard_focus_reveals_items() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut short = ViewRect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 200,
+        };
+        assert_eq!(view_ptr.onSize(&mut short), kResultOk);
+        let page_button = view.test_voice_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let geometry = view.test_voice_geometry();
+        assert!(geometry.viewport_bounds.height > 0.);
+        assert!(
+            geometry.content_height > geometry.viewport_bounds.height,
+            "short test geometry must require host-owned scrolling"
+        );
+        let (clips, unclips) = view.last_paint_commands().iter().fold(
+            (0usize, 0usize),
+            |(clips, unclips), command| match command {
+                native_view::PaintCommand::PushClip { .. } => (clips + 1, unclips),
+                native_view::PaintCommand::PopClip => (clips, unclips + 1),
+                _ => (clips, unclips),
+            },
+        );
+        assert_eq!((clips, unclips), (1, 1));
+
+        let clipped_choice = geometry
+            .choice_centers
+            .iter()
+            .copied()
+            .find(|point| point.y > geometry.viewport_bounds.bottom())
+            .expect("short voice viewport must clip at least one choice lane");
+        let patch_before_clipped_click = plugin.control.lock().unwrap().patch_json.clone();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: clipped_choice.x.round() as i32,
+            y: clipped_choice.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            patch_before_clipped_click,
+            "clipped voice geometry outside the visible viewport must not receive input"
+        );
+
+        let wheel_point = geometry.viewport_bounds.center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: wheel_point.x.round() as i32,
+            y: wheel_point.y.round() as i32,
+            button: 5,
+            state: 0,
+        });
+        assert!(
+            view.test_voice_geometry().scroll > 0.,
+            "wheel input inside the voice viewport must scroll logical content"
+        );
+        for _ in 0..6 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(view.test_focused_control(), 171);
+        assert_eq!(
+            view.test_voice_geometry().scroll,
+            0.,
+            "cyclic keyboard focus back to the first voice lane must reveal it at the viewport top"
+        );
+    }
+}
+
+#[test]
 fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
     unsafe {
         let _native_window_serial = native_window_test_guard();

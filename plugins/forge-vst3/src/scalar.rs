@@ -63,6 +63,13 @@ pub(crate) const OSCILLATOR_LOCAL_KEYS: [&str; 18] = [
     "osc2.blend",
     "osc2.random",
 ];
+pub(crate) const VOICE_LOCAL_KEYS: [&str; 5] = [
+    "mode",
+    "polyphony",
+    "routing",
+    "glide.trigger",
+    "glide.type",
+];
 pub(crate) const LFO_LOCAL_KEYS: [&str; 48] = [
     "lfo1.shape",
     "lfo1.sync",
@@ -128,6 +135,7 @@ fn local_scalar_key(key: &str) -> bool {
         || FILTER_LOCAL_KEYS.contains(&key)
         || OSCILLATOR_LOCAL_KEYS.contains(&key)
         || LFO_LOCAL_KEYS.contains(&key)
+        || VOICE_LOCAL_KEYS.contains(&key)
         || matrix_depth_key(key)
 }
 
@@ -270,6 +278,13 @@ impl HeadlessScalarAdapter {
         self.scalar_snapshot(index)
     }
 
+    pub(crate) fn key_scalar_snapshot(&self, key: &str) -> Option<(ScalarSnapshot, u64)> {
+        let (revision, draft) = self.mirrored_draft_with_probe(0, &mut |_| {})?;
+        let snapshot = ScalarSnapshot::bind(&draft, key)?;
+        snapshot.validate(&draft).ok()?;
+        Some((snapshot, revision))
+    }
+
     pub(crate) fn structural_sequence(&self) -> u64 {
         self.channel.structural_sequence()
     }
@@ -390,7 +405,8 @@ impl HeadlessScalarAdapter {
     }
 
     pub(crate) fn set_local_choice_wire(&mut self, key: &str, wire: &serde_json::Value) -> tresult {
-        if !LFO_LOCAL_KEYS.contains(&key) {
+        let voice_choice = matches!(key, "mode" | "routing" | "glide.trigger" | "glide.type");
+        if !LFO_LOCAL_KEYS.contains(&key) && !voice_choice {
             return kInvalidArgument;
         }
         self.mutate_local_patch(|draft| draft.set(key, wire.clone()))

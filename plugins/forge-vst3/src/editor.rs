@@ -4,7 +4,7 @@ use crate::{
     native_view::{NativeInputEvent, NativeWindow, PaintCommand},
     scalar::{
         ENV1_CONTINUOUS_LOCAL_COUNT, ENV1_LOCAL_KEYS, FILTER_LOCAL_KEYS, HeadlessScalarAdapter,
-        LFO_LOCAL_KEYS, OSCILLATOR_LOCAL_KEYS,
+        LFO_LOCAL_KEYS, OSCILLATOR_LOCAL_KEYS, VOICE_LOCAL_KEYS,
     },
 };
 use rizz_dsp::forge::params::V1;
@@ -42,6 +42,10 @@ use rizz_vm::forge::{
     peak::{
         OutputPeakMeter, PEAK_INDICATOR_COMPACT_WIDTH, PEAK_INDICATOR_MINIMUM_WIDTH,
         PeakIndicatorStatus, peak_indicator_required_height, peak_indicator_view,
+    },
+    voice::{
+        VOICE_SECTION_MINIMUM_WIDTH, VoiceChoiceOptionView, VoiceSectionView,
+        voice_section_required_height, voice_section_view,
     },
 };
 use std::rc::Rc;
@@ -87,6 +91,12 @@ const MATRIX_SLOT_STRIDE: usize = 5;
 const MATRIX_FOCUS_SURFACE_COUNT: usize = MATRIX_SLOT_COUNT * MATRIX_SLOT_STRIDE + 1;
 const MATRIX_ADD_CONTROL: usize = MATRIX_CONTROL_OFFSET + MATRIX_SLOT_COUNT * MATRIX_SLOT_STRIDE;
 const MATRIX_SECTION_SPACING: f32 = 8.;
+const VOICE_CONTROL_OFFSET: usize = MATRIX_ADD_CONTROL + 1;
+const VOICE_LOCAL_SURFACE_COUNT: usize = VOICE_LOCAL_KEYS.len();
+const VOICE_CHOICE_LANES: usize = 4;
+const VOICE_FOCUS_SURFACE_COUNT: usize = 6;
+const VOICE_SECTION_TITLE_HEIGHT: f32 = 20.;
+const VOICE_SECTION_SPACING: f32 = 8.;
 const MOD_SECTION_SELECTOR_HEIGHT: f32 = 22.;
 const PEAK_SECTION_SPACING: f32 = 8.;
 const ENV_SECTION_SPACING: f32 = 4.;
@@ -97,6 +107,7 @@ enum EditorPage {
     Filters,
     Oscillators,
     Modulation,
+    Voice,
     Output,
 }
 
@@ -151,6 +162,60 @@ fn lfo_control_parts(control: usize) -> Option<(usize, usize)> {
         offset / LFO_FOCUS_PER_SECTION,
         offset % LFO_FOCUS_PER_SECTION,
     ))
+}
+
+const VOICE_LOCAL_ITEMS: [usize; VOICE_LOCAL_SURFACE_COUNT] = [0, 1, 2, 4, 5];
+
+fn voice_item_control_index(item: usize) -> usize {
+    if item == 3 {
+        DESCRIPTORS[..7]
+            .iter()
+            .position(|descriptor| descriptor.key == "glide.time")
+            .unwrap_or(6)
+    } else {
+        VOICE_CONTROL_OFFSET
+            + VOICE_LOCAL_ITEMS
+                .iter()
+                .position(|local_item| *local_item == item)
+                .unwrap_or(0)
+    }
+}
+
+fn voice_control_parts(control: usize) -> Option<(usize, usize)> {
+    if !(VOICE_CONTROL_OFFSET..VOICE_CONTROL_OFFSET + VOICE_LOCAL_SURFACE_COUNT).contains(&control)
+    {
+        return None;
+    }
+    let local_index = control - VOICE_CONTROL_OFFSET;
+    Some((VOICE_LOCAL_ITEMS[local_index], local_index))
+}
+
+fn voice_focus_item(control: usize) -> Option<usize> {
+    if control == voice_item_control_index(3) {
+        Some(3)
+    } else {
+        voice_control_parts(control).map(|(item, _)| item)
+    }
+}
+
+fn voice_choice_state_index(item: usize) -> Option<usize> {
+    match item {
+        0 => Some(0),
+        2 => Some(1),
+        4 => Some(2),
+        5 => Some(3),
+        _ => None,
+    }
+}
+
+fn voice_choice_item_index(choice_index: usize) -> Option<usize> {
+    match choice_index {
+        0 => Some(0),
+        1 => Some(2),
+        2 => Some(4),
+        3 => Some(5),
+        _ => None,
+    }
 }
 
 fn matrix_control_index(slot: u64, lane: usize) -> usize {
@@ -387,6 +452,17 @@ struct EditorViewState {
     matrix_scroll: f32,
     matrix_focus_sequence: [usize; MATRIX_FOCUS_SURFACE_COUNT],
     matrix_button_key_consumed: Option<ConsumedKey>,
+    voice_page_bounds: LogicalRect,
+    voice_choice_bounds: [LogicalRect; VOICE_CHOICE_LANES],
+    voice_choice_options: [Vec<VoiceChoiceOptionView>; VOICE_CHOICE_LANES],
+    voice_integer_bounds: LogicalRect,
+    voice_integer_last_click: Option<(usize, LogicalPoint, Instant)>,
+    voice_lane_enabled: [bool; VOICE_FOCUS_SURFACE_COUNT],
+    voice_focus_sequence: [usize; VOICE_FOCUS_SURFACE_COUNT],
+    voice_item_bounds: [LogicalRect; VOICE_FOCUS_SURFACE_COUNT],
+    voice_viewport_bounds: LogicalRect,
+    voice_content_height: f32,
+    voice_scroll: f32,
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
     exact_entry: Option<ExactEntryState>,
@@ -468,6 +544,16 @@ struct PaintedVisualScene {
     matrix_content_height: f32,
     matrix_row_pitch: f32,
     matrix_focus_sequence: [usize; MATRIX_FOCUS_SURFACE_COUNT],
+    voice_page_bounds: LogicalRect,
+    voice_choice_bounds: [LogicalRect; VOICE_CHOICE_LANES],
+    voice_choice_options: [Vec<VoiceChoiceOptionView>; VOICE_CHOICE_LANES],
+    voice_integer_bounds: LogicalRect,
+    voice_lane_enabled: [bool; VOICE_FOCUS_SURFACE_COUNT],
+    voice_focus_sequence: [usize; VOICE_FOCUS_SURFACE_COUNT],
+    voice_item_bounds: [LogicalRect; VOICE_FOCUS_SURFACE_COUNT],
+    voice_viewport_bounds: LogicalRect,
+    voice_content_height: f32,
+    voice_scroll: f32,
     structural_sequence: u64,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
@@ -893,6 +979,56 @@ fn modulation_sections_geometry(
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct VoiceSectionGeometry {
+    origin: LogicalPoint,
+    width: f32,
+    height: f32,
+    content_origin: LogicalPoint,
+    content_height: f32,
+    visible_content_height: f32,
+}
+
+fn voice_integer_readout_bounds(bounds: LogicalRect) -> LogicalRect {
+    let body = LogicalRect::new(
+        bounds.x + 5.,
+        bounds.y + 20.,
+        bounds.width - 10.,
+        bounds.height - 28.,
+    );
+    let zone_height = body.height / 3.;
+    LogicalRect::new(
+        body.x + 2.,
+        body.y + zone_height,
+        (body.width - 4.).max(1.),
+        zone_height.max(1.),
+    )
+}
+
+fn voice_section_geometry(logical_width: f32, surface_height: f32) -> Option<VoiceSectionGeometry> {
+    let width = (logical_width - VOICE_SECTION_SPACING * 2.).min(760.);
+    if width < VOICE_SECTION_MINIMUM_WIDTH {
+        return None;
+    }
+    let content_height = voice_section_required_height(width).ok()?;
+    let available_content =
+        (surface_height - VOICE_SECTION_TITLE_HEIGHT - VOICE_SECTION_SPACING * 2.).max(1.);
+    let visible_content_height = content_height.min(available_content);
+    let height = visible_content_height + VOICE_SECTION_TITLE_HEIGHT + VOICE_SECTION_SPACING;
+    let origin = LogicalPoint::new(
+        ((logical_width - width) * 0.5).max(VOICE_SECTION_SPACING),
+        FACTORY_CHROME_HEIGHT + VOICE_SECTION_SPACING * 0.5,
+    );
+    Some(VoiceSectionGeometry {
+        origin,
+        width,
+        height,
+        content_origin: LogicalPoint::new(origin.x, origin.y + VOICE_SECTION_TITLE_HEIGHT),
+        content_height,
+        visible_content_height,
+    })
+}
+
 fn output_peak_geometry(
     logical_width: f32,
     surface_height: f32,
@@ -986,6 +1122,19 @@ pub(crate) struct MatrixTestGeometry {
     pub(crate) remove_centers: Vec<LogicalPoint>,
     pub(crate) add_center: Option<LogicalPoint>,
     pub(crate) viewport_bounds: LogicalRect,
+    pub(crate) scroll: f32,
+}
+
+#[cfg(test)]
+pub(crate) struct VoiceTestGeometry {
+    pub(crate) page_button: LogicalPoint,
+    pub(crate) choice_centers: Vec<LogicalPoint>,
+    pub(crate) scalar_centers: Vec<LogicalPoint>,
+    pub(crate) integer_center: Option<LogicalPoint>,
+    pub(crate) integer_bounds: LogicalRect,
+    pub(crate) exact_readout_bounds: LogicalRect,
+    pub(crate) viewport_bounds: LogicalRect,
+    pub(crate) content_height: f32,
     pub(crate) scroll: f32,
 }
 
@@ -1085,6 +1234,17 @@ impl EditorView {
                 matrix_scroll: 0.,
                 matrix_focus_sequence: [usize::MAX; MATRIX_FOCUS_SURFACE_COUNT],
                 matrix_button_key_consumed: None,
+                voice_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                voice_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                voice_choice_options: std::array::from_fn(|_| Vec::new()),
+                voice_integer_bounds: LogicalRect::new(0., 0., 0., 0.),
+                voice_integer_last_click: None,
+                voice_lane_enabled: [true; VOICE_FOCUS_SURFACE_COUNT],
+                voice_focus_sequence: [usize::MAX; VOICE_FOCUS_SURFACE_COUNT],
+                voice_item_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                voice_viewport_bounds: LogicalRect::new(0., 0., 0., 0.),
+                voice_content_height: 0.,
+                voice_scroll: 0.,
                 pointer_drag: None,
                 pointer_grabbed: false,
                 exact_entry: None,
@@ -1129,22 +1289,37 @@ impl EditorView {
         self.scalar.lock().unwrap().begin(key)
     }
 
-    fn begin_scalar_index(&self, index: usize) -> tresult {
+    fn scalar_control_key(index: usize) -> Option<String> {
         if index < SCALAR_SURFACE_COUNT {
-            self.begin_scalar(DESCRIPTORS[index].key)
+            Some(DESCRIPTORS[index].key.into())
         } else if index < ENV_CONTROL_OFFSET + ENV_SURFACE_COUNT {
-            self.begin_scalar(ENV1_LOCAL_KEYS[index - ENV_CONTROL_OFFSET])
+            Some(ENV1_LOCAL_KEYS[index - ENV_CONTROL_OFFSET].into())
         } else if index < FILTER_CONTROL_OFFSET + FILTER_LOCAL_SURFACE_COUNT {
-            self.begin_scalar(FILTER_LOCAL_KEYS[index - FILTER_CONTROL_OFFSET])
+            Some(FILTER_LOCAL_KEYS[index - FILTER_CONTROL_OFFSET].into())
         } else if index < OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT {
-            self.begin_scalar(OSCILLATOR_LOCAL_KEYS[index - OSC_CONTROL_OFFSET])
+            Some(OSCILLATOR_LOCAL_KEYS[index - OSC_CONTROL_OFFSET].into())
         } else if index < LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT {
-            self.begin_scalar(LFO_LOCAL_KEYS[index - LFO_CONTROL_OFFSET])
+            Some(LFO_LOCAL_KEYS[index - LFO_CONTROL_OFFSET].into())
         } else if let Some((slot, 3)) = matrix_control_parts(index) {
-            self.begin_scalar(&format!("matrix.{slot}.depth"))
+            Some(format!("matrix.{slot}.depth"))
+        } else if let Some((_, local_index)) = voice_control_parts(index) {
+            Some(VOICE_LOCAL_KEYS[local_index].into())
         } else {
-            kInvalidArgument
+            None
         }
+    }
+
+    fn begin_scalar_index(&self, index: usize) -> tresult {
+        let Some(key) = Self::scalar_control_key(index) else {
+            return kInvalidArgument;
+        };
+        if let Some((item, _)) = voice_control_parts(index) {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Voice || !state.voice_lane_enabled[item] {
+                return kResultFalse;
+            }
+        }
+        self.begin_scalar(&key)
     }
 
     #[cfg(test)]
@@ -1225,10 +1400,9 @@ impl EditorView {
     }
 
     fn exact_opening_text(snapshot: &ScalarSnapshot) -> String {
-        let plain = snapshot
-            .control()
-            .plain()
-            .unwrap_or_else(|| snapshot.control().normalized());
+        let Some(plain) = snapshot.control().plain() else {
+            return snapshot.control().readout();
+        };
         let mut text = format!("{plain:.6}");
         if text.contains('.') {
             while text.ends_with('0') {
@@ -1250,28 +1424,80 @@ impl EditorView {
         let Some(entry) = state.exact_entry.as_ref() else {
             return false;
         };
-        state
-            .hit_regions
-            .get(entry.control_index)
-            .and_then(Option::as_ref)
-            .is_some_and(|layout| layout.readout_rect.contains(point))
+        let control = entry.control_index;
+        drop(state);
+        self.exact_bounds_for_control(control)
+            .is_some_and(|bounds| bounds.contains(point))
+    }
+
+    fn exact_control_visible(control_index: usize, page: EditorPage) -> bool {
+        if page == EditorPage::Voice {
+            control_index == voice_item_control_index(1)
+                || control_index == voice_item_control_index(3)
+        } else {
+            control_index < SCALAR_SURFACE_COUNT
+        }
+    }
+
+    fn exact_bounds_for_control(&self, control_index: usize) -> Option<LogicalRect> {
+        let state = self.state.lock().unwrap();
+        if control_index < SCALAR_SURFACE_COUNT {
+            return state
+                .hit_regions
+                .get(control_index)
+                .and_then(Option::as_ref)
+                .map(|layout| layout.readout_rect);
+        }
+        if voice_control_parts(control_index).is_some_and(|(item, _)| item == 1)
+            && state.page == EditorPage::Voice
+            && state.voice_integer_bounds.width > 0.
+        {
+            return Some(voice_integer_readout_bounds(state.voice_integer_bounds));
+        }
+        None
     }
 
     fn exact_activation_control_at(&self, point: LogicalPoint) -> Option<usize> {
         let state = self.state.lock().unwrap();
-        state.hit_regions.iter().position(|layout| {
-            layout.as_ref().is_some_and(|layout| {
-                rotary_control_hit(layout, point) && layout.readout_rect.contains(point)
+        if let Some(control) = state
+            .hit_regions
+            .iter()
+            .enumerate()
+            .position(|(index, layout)| {
+                layout.as_ref().is_some_and(|layout| {
+                    rotary_control_hit(layout, point)
+                        && layout.readout_rect.contains(point)
+                        && (state.page != EditorPage::Voice
+                            || index != voice_item_control_index(3)
+                            || state.voice_viewport_bounds.contains(point))
+                })
             })
-        })
+        {
+            return Self::exact_control_visible(control, state.page).then_some(control);
+        }
+        if state.page == EditorPage::Voice
+            && state.voice_integer_bounds.width > 0.
+            && state.voice_viewport_bounds.contains(point)
+            && voice_integer_readout_bounds(state.voice_integer_bounds).contains(point)
+        {
+            return Some(voice_item_control_index(1));
+        }
+        None
     }
 
     fn open_exact_entry(&self, control_index: usize) -> bool {
-        if control_index >= SCALAR_SURFACE_COUNT {
+        if control_index >= SCALAR_SURFACE_COUNT
+            && self.exact_bounds_for_control(control_index).is_none()
+        {
             return false;
         }
         {
             let state = self.state.lock().unwrap();
+            if let Some((item, _)) = voice_control_parts(control_index)
+                && (state.page != EditorPage::Voice || !state.voice_lane_enabled[item])
+            {
+                return false;
+            }
             if state
                 .exact_entry
                 .as_ref()
@@ -1283,10 +1509,13 @@ impl EditorView {
         if self.exact_entry_active() {
             self.cancel_exact_entry();
         }
+        let Some(key) = Self::scalar_control_key(control_index) else {
+            return false;
+        };
         let opening = {
             let scalar = self.scalar.lock().unwrap();
             scalar
-                .scalar_snapshot(control_index)
+                .key_scalar_snapshot(&key)
                 .map(|(snapshot, _)| Self::exact_opening_text(&snapshot))
         };
         let Some(opening) = opening else {
@@ -1326,8 +1555,8 @@ impl EditorView {
     }
 
     fn exact_parse_error(control_index: usize, text: &str) -> Option<String> {
-        let key = DESCRIPTORS.get(control_index)?.key;
-        let descriptor = V1::get(key)?;
+        let key = Self::scalar_control_key(control_index)?;
+        let descriptor = V1::get(&key)?;
         parse(descriptor, text).err()
     }
 
@@ -1420,9 +1649,8 @@ impl EditorView {
                         state.browser_search_focused,
                     )
                 };
-                return page == EditorPage::Play
-                    && focused_control < SCALAR_SURFACE_COUNT
-                    && !browser_search_focused
+                return !browser_search_focused
+                    && Self::exact_control_visible(focused_control, page)
                     && self.open_exact_entry(focused_control);
             }
             return false;
@@ -1631,6 +1859,60 @@ impl EditorView {
         true
     }
 
+    fn scroll_voice_focus_locked(state: &mut EditorViewState) -> bool {
+        if state.page != EditorPage::Voice || state.voice_viewport_bounds.height <= 0. {
+            return false;
+        }
+        let Some(item) = voice_focus_item(state.focused_control) else {
+            return false;
+        };
+        let bounds = state.voice_item_bounds[item];
+        if bounds.width <= 0. {
+            return false;
+        }
+        let viewport = state.voice_viewport_bounds;
+        let maximum = (state.voice_content_height - viewport.height).max(0.);
+        let opening = state.voice_scroll;
+        if bounds.y < viewport.y {
+            state.voice_scroll = (state.voice_scroll - (viewport.y - bounds.y)).clamp(0., maximum);
+        } else if bounds.bottom() > viewport.bottom() {
+            state.voice_scroll =
+                (state.voice_scroll + (bounds.bottom() - viewport.bottom())).clamp(0., maximum);
+        }
+        state.voice_scroll.to_bits() != opening.to_bits()
+    }
+
+    fn step_voice_focus(&self, reverse: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Voice {
+            return false;
+        }
+        let visible = state
+            .voice_focus_sequence
+            .iter()
+            .copied()
+            .filter(|control| *control != usize::MAX)
+            .collect::<Vec<_>>();
+        if visible.is_empty() {
+            return false;
+        }
+        let current = state.focused_control;
+        let next = if let Some(position) = visible.iter().position(|control| *control == current) {
+            if reverse {
+                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)]
+            } else {
+                visible[(position + 1) % visible.len()]
+            }
+        } else if reverse {
+            visible[visible.len() - 1]
+        } else {
+            visible[0]
+        };
+        state.focused_control = next;
+        let _ = Self::scroll_voice_focus_locked(&mut state);
+        true
+    }
+
     fn scroll_matrix_focus_locked(state: &mut EditorViewState) -> bool {
         let next = state.focused_control;
         let opening = state.matrix_scroll;
@@ -1705,6 +1987,55 @@ impl EditorView {
             .set_local_choice_wire(key, &wire)
     }
 
+    fn step_voice_choice(&self, control: usize, units: f64) -> tresult {
+        let Some((item, local_index)) = voice_control_parts(control) else {
+            return kInvalidArgument;
+        };
+        if voice_choice_state_index(item).is_none() || units == 0. || !units.is_finite() {
+            return kInvalidArgument;
+        }
+        let (key, wire) = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Voice || !state.voice_lane_enabled[item] {
+                return kResultFalse;
+            }
+            let state_index = voice_choice_state_index(item).unwrap();
+            if state.voice_choice_bounds[state_index].width <= 0. {
+                return kResultFalse;
+            }
+            let options = &state.voice_choice_options[state_index];
+            if options.is_empty() {
+                return kResultFalse;
+            }
+            let Some(current) = options.iter().position(|choice| choice.selected) else {
+                return kResultFalse;
+            };
+            let direction = if units.is_sign_negative() {
+                -1isize
+            } else {
+                1isize
+            };
+            let len = options.len() as isize;
+            let mut target = None;
+            for step in 1..len {
+                let position = (current as isize + direction * step).rem_euclid(len);
+                let choice = &options[position as usize];
+                if choice.enabled {
+                    target = Some(choice.wire.clone());
+                    break;
+                }
+            }
+            let Some(wire) = target else {
+                return kResultFalse;
+            };
+            (VOICE_LOCAL_KEYS[local_index], wire)
+        };
+        self.scalar
+            .lock()
+            .unwrap()
+            .set_local_choice_wire(key, &wire)
+    }
+
     fn step_matrix_choice(&self, control: usize, units: f64) -> tresult {
         let Some((slot, lane)) = matrix_control_parts(control) else {
             return kInvalidArgument;
@@ -1766,6 +2097,11 @@ impl EditorView {
         }
         if matrix_control_parts(control).is_some_and(|(_, lane)| lane < MATRIX_CHOICE_LANES) {
             return self.step_matrix_choice(control, units);
+        }
+        if voice_control_parts(control)
+            .is_some_and(|(item, _)| voice_choice_state_index(item).is_some())
+        {
+            return self.step_voice_choice(control, units);
         }
         if self.begin_scalar_index(control) != kResultOk {
             return kResultFalse;
@@ -2062,11 +2398,10 @@ impl EditorView {
 
     fn push_exact_entry_commands(
         commands: &mut Vec<PaintCommand>,
-        layout: &RotaryControlLayout,
+        rect: LogicalRect,
         entry: &ExactEntryState,
         scale: f32,
     ) {
-        let rect = layout.readout_rect;
         push_logical_fill_rect(commands, rect, 0x000b_1015, scale);
         Self::push_rect_outline(
             commands,
@@ -3666,6 +4001,310 @@ impl EditorView {
         Some(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn push_voice_section_commands(
+        commands: &mut Vec<PaintCommand>,
+        draft: &Draft,
+        geometry: VoiceSectionGeometry,
+        view: &VoiceSectionView,
+        focused: bool,
+        focused_control: usize,
+        gesture_control: Option<usize>,
+        exact_entry: Option<&ExactEntryState>,
+        scale: f32,
+        hit_regions: &mut [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
+        integer_bounds: &mut LogicalRect,
+        choice_bounds: &mut [LogicalRect; VOICE_CHOICE_LANES],
+        choice_options: &mut [Vec<VoiceChoiceOptionView>; VOICE_CHOICE_LANES],
+        lane_enabled: &mut [bool; VOICE_FOCUS_SURFACE_COUNT],
+        focus_sequence: &mut [usize; VOICE_FOCUS_SURFACE_COUNT],
+        item_bounds: &mut [LogicalRect; VOICE_FOCUS_SURFACE_COUNT],
+        scroll: f32,
+    ) -> Option<(LogicalRect, f32)> {
+        let panel = LogicalRect::new(
+            geometry.origin.x,
+            geometry.origin.y,
+            geometry.width,
+            geometry.height,
+        );
+        push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
+        Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+        push_left_text(
+            commands,
+            &clipped_text(&view.title, geometry.width * 0.42, 10.),
+            LogicalPoint::new(panel.x + 8., panel.y + 4.),
+            10.,
+            0x00f2_f6f4,
+            scale,
+        );
+        push_left_text(
+            commands,
+            &clipped_text(
+                "Voice edits replace the generation; sounding voices are cut, not transferred",
+                geometry.width * 0.54,
+                7.5,
+            ),
+            LogicalPoint::new(panel.x + geometry.width * 0.44, panel.y + 6.),
+            7.5,
+            0x0072_7f89,
+            scale,
+        );
+
+        let origin = geometry.content_origin;
+        let viewport = LogicalRect::new(
+            origin.x,
+            origin.y,
+            geometry.width,
+            geometry.visible_content_height,
+        );
+        let scroll = scroll.clamp(0., (geometry.content_height - viewport.height).max(0.));
+        let scrolled = |rect: LogicalRect| {
+            LogicalRect::new(
+                origin.x + rect.x,
+                origin.y + rect.y - scroll,
+                rect.width,
+                rect.height,
+            )
+        };
+        push_logical_clip(commands, viewport, scale);
+        let mut mark_focus = |focus_order: usize, control: usize| {
+            if (1..=VOICE_FOCUS_SURFACE_COUNT).contains(&focus_order) {
+                focus_sequence[focus_order - 1] = control;
+            }
+        };
+        for (item, choice) in [
+            (0usize, &view.mode),
+            (2usize, &view.routing),
+            (4usize, &view.glide_trigger),
+            (5usize, &view.glide_type),
+        ] {
+            let control = voice_item_control_index(item);
+            lane_enabled[item] = choice.enabled;
+            mark_focus(choice.focus_order, control);
+            let bounds = scrolled(choice.bounds);
+            item_bounds[item] = bounds;
+            let Some(state_index) = voice_choice_state_index(item) else {
+                commands.push(PaintCommand::PopClip);
+                return None;
+            };
+            choice_bounds[state_index] = bounds;
+            choice_options[state_index] = choice.choices.clone();
+            push_logical_fill_rect(
+                commands,
+                bounds,
+                if choice.enabled {
+                    0x0027_313a
+                } else {
+                    0x001d_242b
+                },
+                scale,
+            );
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if focused && focused_control == control {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            push_left_text(
+                commands,
+                &clipped_text(
+                    &format!("{} · {}", choice.caption, choice.value),
+                    bounds.width - 12.,
+                    8.5,
+                ),
+                LogicalPoint::new(bounds.x + 6., bounds.y + 4.),
+                8.5,
+                if choice.enabled {
+                    0x00e5_f0ea
+                } else {
+                    0x0072_7f89
+                },
+                scale,
+            );
+            if !choice.enabled {
+                push_left_text(
+                    commands,
+                    &clipped_text(
+                        if choice.activity_text.is_empty() {
+                            "inactive"
+                        } else {
+                            &choice.activity_text
+                        },
+                        bounds.width - 12.,
+                        7.,
+                    ),
+                    LogicalPoint::new(bounds.x + 6., bounds.y + 27.),
+                    7.,
+                    0x005d_6973,
+                    scale,
+                );
+            }
+        }
+
+        let polyphony = &view.polyphony;
+        let polyphony_control = voice_item_control_index(1);
+        lane_enabled[1] = polyphony.enabled;
+        mark_focus(polyphony.focus_order, polyphony_control);
+        let bounds = scrolled(polyphony.bounds);
+        item_bounds[1] = bounds;
+        *integer_bounds = bounds;
+        Self::push_centered_text(
+            commands,
+            &polyphony.caption,
+            LogicalPoint::new(bounds.x + bounds.width * 0.5, bounds.y + 9.),
+            8.5,
+            if polyphony.enabled {
+                0x009a_a8b2
+            } else {
+                0x005d_6973
+            },
+            scale,
+        );
+        let body = LogicalRect::new(
+            bounds.x + 5.,
+            bounds.y + 20.,
+            bounds.width - 10.,
+            bounds.height - 28.,
+        );
+        let active = gesture_control == Some(polyphony_control);
+        push_logical_fill_rect(
+            commands,
+            body,
+            if active {
+                0x0031_3d47
+            } else if polyphony.enabled {
+                0x0027_313a
+            } else {
+                0x001d_242b
+            },
+            scale,
+        );
+        Self::push_rect_outline(
+            commands,
+            body,
+            if focused && focused_control == polyphony_control {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
+            scale,
+        );
+        let zone_height = body.height / 3.;
+        for line in 1..3 {
+            let y = body.y + zone_height * line as f32;
+            push_logical_line(
+                commands,
+                LogicalPoint::new(body.x, y),
+                LogicalPoint::new(body.right(), y),
+                1.,
+                0x0039_434e,
+                scale,
+            );
+        }
+        let dim_color = if polyphony.enabled {
+            0x0072_7f89
+        } else {
+            0x0049_535c
+        };
+        Self::push_centered_text(
+            commands,
+            "+",
+            LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 0.5),
+            8.,
+            dim_color,
+            scale,
+        );
+        Self::push_centered_text(
+            commands,
+            &polyphony.value_text,
+            LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 1.5),
+            9.,
+            if polyphony.enabled {
+                0x00f2_f6f4
+            } else {
+                0x0072_7f89
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            commands,
+            "−",
+            LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 2.5),
+            8.,
+            dim_color,
+            scale,
+        );
+        if exact_entry.is_some_and(|entry| entry.control_index == polyphony_control)
+            && let Some(entry) = exact_entry
+        {
+            Self::push_exact_entry_commands(
+                commands,
+                voice_integer_readout_bounds(bounds),
+                entry,
+                scale,
+            );
+        }
+
+        let glide = &view.glide_time;
+        let glide_control = voice_item_control_index(3);
+        lane_enabled[3] = glide.enabled;
+        mark_focus(glide.focus_order, glide_control);
+        let glide_bounds = scrolled(glide.bounds);
+        item_bounds[3] = glide_bounds;
+        let Some(snapshot) = ScalarSnapshot::bind(draft, &glide.key) else {
+            commands.push(PaintCommand::PopClip);
+            return None;
+        };
+        let active = gesture_control == Some(glide_control);
+        let Ok(rotary) = rotary_control_view(
+            glide_bounds,
+            &snapshot,
+            focused && focused_control == glide_control,
+            if active {
+                ScalarGestureVisualState::Active
+            } else {
+                ScalarGestureVisualState::Idle
+            },
+        ) else {
+            commands.push(PaintCommand::PopClip);
+            return None;
+        };
+        let gesture = if active {
+            ScalarGestureVisualState::Active
+        } else {
+            ScalarGestureVisualState::Idle
+        };
+        Self::push_rotary_control_commands(commands, &rotary.paint, &rotary.text, gesture, scale);
+        let glide_readout = rotary.layout.readout_rect;
+        hit_regions[glide_control] = Some(rotary.layout);
+        if exact_entry.is_some_and(|entry| entry.control_index == glide_control)
+            && let Some(entry) = exact_entry
+        {
+            Self::push_exact_entry_commands(commands, glide_readout, entry, scale);
+        }
+
+        let mut status_text = view.status_text.clone();
+        if !view.inactive_summary.is_empty() {
+            status_text.push_str(" · ");
+            status_text.push_str(&view.inactive_summary.join(" · "));
+        }
+        let status_bounds = scrolled(view.frame.status_bounds);
+        push_left_text(
+            commands,
+            &clipped_text(&status_text, geometry.width - 16., 8.5),
+            LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
+            8.5,
+            0x0072_7f89,
+            scale,
+        );
+        commands.push(PaintCommand::PopClip);
+        Some((viewport, scroll))
+    }
+
     fn visual_scene(
         &self,
         width: u32,
@@ -3685,6 +4324,7 @@ impl EditorView {
             lfo_selection,
             modulation_section,
             matrix_scroll,
+            stored_voice_scroll,
         ) = {
             let state = self.state.lock().unwrap();
             (
@@ -3694,6 +4334,7 @@ impl EditorView {
                 state.lfo_selection,
                 state.modulation_section,
                 state.matrix_scroll,
+                state.voice_scroll,
             )
         };
         let filter_geometries = if page == EditorPage::Filters {
@@ -3722,6 +4363,11 @@ impl EditorView {
         };
         let lfo_geometry = modulation_geometry.lfo;
         let matrix_geometry = modulation_geometry.matrix;
+        let voice_geometry = if page == EditorPage::Voice {
+            voice_section_geometry(logical_width, surface_height)
+        } else {
+            None
+        };
         let output_peak_geometry = if page == EditorPage::Output {
             output_peak_geometry(logical_width, surface_height)
         } else {
@@ -3740,6 +4386,7 @@ impl EditorView {
             oscillator_views,
             lfo_view,
             matrix_view,
+            voice_view,
         ) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
@@ -3797,6 +4444,11 @@ impl EditorView {
                 );
                 matrix_section_view(draft, geometry.width, required_height).ok()
             })();
+            let voice_view = (|| {
+                let (draft, _) = session.as_ref()?;
+                let geometry = voice_geometry?;
+                voice_section_view(draft, geometry.width, geometry.content_height).ok()
+            })();
             (
                 snapshots,
                 session,
@@ -3805,12 +4457,16 @@ impl EditorView {
                 oscillator_views,
                 lfo_view,
                 matrix_view,
+                voice_view,
             )
         };
         let snapshots = snapshots?;
         let (session_draft, local_changes) = session?;
         let filter_views = filter_views?;
         let oscillator_views = oscillator_views?;
+        if page == EditorPage::Voice && voice_view.is_none() {
+            return None;
+        }
         let (
             browser,
             browser_open,
@@ -3892,6 +4548,16 @@ impl EditorView {
         let mut matrix_content_height = 0.;
         let mut matrix_row_pitch = 0.;
         let mut matrix_focus_sequence = [usize::MAX; MATRIX_FOCUS_SURFACE_COUNT];
+        let mut voice_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut voice_choice_options: [Vec<VoiceChoiceOptionView>; VOICE_CHOICE_LANES] =
+            std::array::from_fn(|_| Vec::new());
+        let mut voice_integer_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut voice_lane_enabled = [true; VOICE_FOCUS_SURFACE_COUNT];
+        let mut voice_focus_sequence = [usize::MAX; VOICE_FOCUS_SURFACE_COUNT];
+        let mut voice_item_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut voice_viewport_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut voice_content_height = 0.;
+        let mut voice_scroll = 0.;
         let mut mod_section_selector_bounds =
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut output_peak_reset_bounds = LogicalRect::new(0., 0., 0., 0.);
@@ -3904,7 +4570,9 @@ impl EditorView {
             0x0017_2027,
             scale,
         );
-        let name = clipped_text(session_draft.name(), 150., 10.);
+        let compact_header = logical_width < 560.;
+        let name_width = if compact_header { 54. } else { 150. };
+        let name = clipped_text(session_draft.name(), name_width, 10.);
         push_left_text(
             &mut commands,
             &name,
@@ -3924,7 +4592,6 @@ impl EditorView {
         } else {
             ForgeEditState::SavedPatch
         };
-        let compact_header = logical_width < 560.;
         let browser_width = if compact_header { 36. } else { 70. };
         let output_width = if compact_header { 36. } else { 60. };
         let filter_width = if compact_header { 36. } else { 68. };
@@ -3948,8 +4615,14 @@ impl EditorView {
             filter_width,
             22.,
         );
-        let lfo_page_bounds = LogicalRect::new(
+        let voice_page_bounds = LogicalRect::new(
             (filter_page_bounds.x - page_width - header_gap).max(8.),
+            4.,
+            page_width,
+            22.,
+        );
+        let lfo_page_bounds = LogicalRect::new(
+            (voice_page_bounds.x - page_width - header_gap).max(8.),
             4.,
             page_width,
             22.,
@@ -3961,18 +4634,23 @@ impl EditorView {
             22.,
         );
         let factory_width = factory_modification.visual_caption().len() as f32 * 6.;
-        let factory_fits = 174. + factory_width + 8. <= oscillator_page_bounds.x;
+        let factory_x = if compact_header {
+            10. + name_width + 10.
+        } else {
+            174.
+        };
+        let factory_fits = factory_x + factory_width + 8. <= oscillator_page_bounds.x;
         if factory_fits {
             push_left_text(
                 &mut commands,
                 factory_modification.visual_caption(),
-                LogicalPoint::new(174., 8.),
+                LogicalPoint::new(factory_x, 8.),
                 9.,
                 factory_color,
                 scale,
             );
         }
-        let edit_status_x = 174. + factory_width + 12.;
+        let edit_status_x = factory_x + factory_width + 12.;
         let edit_status_width = edit_state.visual_caption().len() as f32 * 6.;
         if factory_fits && edit_status_x + edit_status_width + 8. <= oscillator_page_bounds.x {
             push_left_text(
@@ -4064,6 +4742,34 @@ impl EditorView {
             &mut commands,
             "Mod",
             lfo_page_bounds.center(),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+        push_logical_fill_rect(
+            &mut commands,
+            voice_page_bounds,
+            if page == EditorPage::Voice {
+                0x0027_4a42
+            } else {
+                0x0027_313a
+            },
+            scale,
+        );
+        Self::push_rect_outline(
+            &mut commands,
+            voice_page_bounds,
+            if page == EditorPage::Voice {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            &mut commands,
+            if compact_header { "Vce" } else { "Voice" },
+            voice_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
             scale,
@@ -4381,7 +5087,7 @@ impl EditorView {
                 {
                     Self::push_exact_entry_commands(
                         &mut commands,
-                        &view.layout,
+                        view.layout.readout_rect,
                         exact_entry.as_ref().unwrap(),
                         scale,
                     );
@@ -4546,6 +5252,32 @@ impl EditorView {
                     &mut matrix_focus_sequence,
                 );
             }
+        } else if page == EditorPage::Voice
+            && let (Some(geometry), Some(voice_view)) = (voice_geometry, voice_view)
+        {
+            if let Some((viewport, applied_scroll)) = Self::push_voice_section_commands(
+                &mut commands,
+                &session_draft,
+                geometry,
+                &voice_view,
+                focused,
+                focused_control,
+                gesture_control,
+                exact_entry.as_ref(),
+                scale,
+                &mut hit_regions,
+                &mut voice_integer_bounds,
+                &mut voice_choice_bounds,
+                &mut voice_choice_options,
+                &mut voice_lane_enabled,
+                &mut voice_focus_sequence,
+                &mut voice_item_bounds,
+                stored_voice_scroll,
+            ) {
+                voice_viewport_bounds = viewport;
+                voice_content_height = geometry.content_height;
+                voice_scroll = applied_scroll;
+            }
         } else if page == EditorPage::Output
             && let Some((origin, peak_width, peak_height)) = output_peak_geometry
         {
@@ -4604,6 +5336,16 @@ impl EditorView {
             matrix_content_height,
             matrix_row_pitch,
             matrix_focus_sequence,
+            voice_page_bounds,
+            voice_choice_bounds,
+            voice_choice_options,
+            voice_integer_bounds,
+            voice_lane_enabled,
+            voice_focus_sequence,
+            voice_item_bounds,
+            voice_viewport_bounds,
+            voice_content_height,
+            voice_scroll,
             structural_sequence,
             browser_button_bounds,
             browser_search_bounds,
@@ -4698,6 +5440,16 @@ impl EditorView {
         state.matrix_content_height = scene.matrix_content_height;
         state.matrix_row_pitch = scene.matrix_row_pitch;
         state.matrix_focus_sequence = scene.matrix_focus_sequence;
+        state.voice_page_bounds = scene.voice_page_bounds;
+        state.voice_choice_bounds = scene.voice_choice_bounds;
+        state.voice_choice_options = scene.voice_choice_options;
+        state.voice_integer_bounds = scene.voice_integer_bounds;
+        state.voice_lane_enabled = scene.voice_lane_enabled;
+        state.voice_focus_sequence = scene.voice_focus_sequence;
+        state.voice_item_bounds = scene.voice_item_bounds;
+        state.voice_viewport_bounds = scene.voice_viewport_bounds;
+        state.voice_content_height = scene.voice_content_height;
+        state.voice_scroll = scene.voice_scroll;
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
         state.browser_clear_bounds = scene.browser_clear_bounds;
@@ -5165,6 +5917,32 @@ impl EditorView {
         }
     }
 
+    fn scroll_voice_at(&self, point: LogicalPoint, delta: f32) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if state.page != EditorPage::Voice
+                || state.voice_viewport_bounds.width <= 0.
+                || !state.voice_viewport_bounds.contains(point)
+            {
+                false
+            } else {
+                let maximum =
+                    (state.voice_content_height - state.voice_viewport_bounds.height).max(0.);
+                let next = (state.voice_scroll - delta * 24.).clamp(0., maximum);
+                if next.to_bits() == state.voice_scroll.to_bits() {
+                    true
+                } else {
+                    state.voice_scroll = next;
+                    true
+                }
+            }
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
     fn scroll_matrix_at(&self, point: LogicalPoint, delta: f32) -> bool {
         let changed = {
             let mut state = self.state.lock().unwrap();
@@ -5289,6 +6067,16 @@ impl EditorView {
                 } else {
                     state.focused_control = PEAK_RESET_CONTROL;
                     EditorPage::Output
+                };
+                PagePress::Change
+            } else if state.voice_page_bounds.contains(point) {
+                state.page = if state.page == EditorPage::Voice {
+                    state.focused_control = Self::osc1_index();
+                    EditorPage::Play
+                } else {
+                    state.focused_control = voice_item_control_index(0);
+                    state.voice_scroll = 0.;
+                    EditorPage::Voice
                 };
                 PagePress::Change
             } else if state.lfo_page_bounds.contains(point) {
@@ -5469,6 +6257,7 @@ impl EditorView {
                 }
                 let units = if button == WHEEL_UP { 1. } else { -1. };
                 if self.scroll_browser_at(self.logical_point(x, y), units)
+                    || self.scroll_voice_at(self.logical_point(x, y), units)
                     || self.scroll_matrix_at(self.logical_point(x, y), units)
                 {
                     return;
@@ -5489,6 +6278,7 @@ impl EditorView {
                     return;
                 }
                 if self.scroll_browser_at(self.logical_point(x, y), delta)
+                    || self.scroll_voice_at(self.logical_point(x, y), delta)
                     || self.scroll_matrix_at(self.logical_point(x, y), delta)
                 {
                     return;
@@ -5621,6 +6411,33 @@ impl EditorView {
                     if self.step_matrix_choice(control, direction) == kResultOk {
                         self.refresh_visual();
                     }
+                    return;
+                }
+                let voice_choice = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.page != EditorPage::Voice {
+                        None
+                    } else {
+                        state
+                            .voice_choice_bounds
+                            .iter()
+                            .position(|bounds| {
+                                bounds.width > 0.
+                                    && state.voice_viewport_bounds.contains(point)
+                                    && bounds.contains(point)
+                            })
+                            .and_then(voice_choice_item_index)
+                            .map(|item| {
+                                let control = voice_item_control_index(item);
+                                state.focused_control = control;
+                                control
+                            })
+                    }
+                };
+                if let Some(control) = voice_choice {
+                    let direction = if modifiers & SHIFT_MASK != 0 { -1. } else { 1. };
+                    let _ = self.step_voice_choice(control, direction);
+                    self.refresh_visual();
                     return;
                 }
                 let lfo_choice = {
@@ -5840,6 +6657,77 @@ impl EditorView {
                     }
                     return;
                 }
+                let voice_integer_hit = {
+                    let state = self.state.lock().unwrap();
+                    if state.page == EditorPage::Voice
+                        && state.voice_integer_bounds.width > 0.
+                        && state.voice_viewport_bounds.contains(point)
+                        && state.voice_integer_bounds.contains(point)
+                    {
+                        Some((state.voice_integer_bounds, state.voice_lane_enabled[1]))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((bounds, enabled)) = voice_integer_hit {
+                    let control = voice_item_control_index(1);
+                    let (direction, double_center) = {
+                        let mut state = self.state.lock().unwrap();
+                        state.focused_control = control;
+                        let body = LogicalRect::new(
+                            bounds.x + 5.,
+                            bounds.y + 20.,
+                            bounds.width - 10.,
+                            bounds.height - 28.,
+                        );
+                        let direction = if !enabled || !body.contains(point) {
+                            0.
+                        } else {
+                            let zone = body.height / 3.;
+                            if point.y < body.y + zone {
+                                1.
+                            } else if point.y >= body.bottom() - zone {
+                                -1.
+                            } else {
+                                0.
+                            }
+                        };
+                        let now = Instant::now();
+                        let double_center = enabled
+                            && direction == 0.
+                            && body.contains(point)
+                            && state.voice_integer_last_click.is_some_and(
+                                |(last_control, last_point, last_time)| {
+                                    last_control == control
+                                        && now.duration_since(last_time).as_millis() <= 500
+                                        && (last_point.x - point.x).abs() < 8.
+                                        && (last_point.y - point.y).abs() < 8.
+                                },
+                            );
+                        state.voice_integer_last_click = if direction == 0. {
+                            Some((control, point, now))
+                        } else {
+                            None
+                        };
+                        (direction, double_center)
+                    };
+                    if direction != 0. && self.begin_scalar_index(control) == kResultOk {
+                        let stepped = self.scalar.lock().unwrap().step_with_fine(direction, false);
+                        let committed = self.commit_scalar();
+                        if stepped == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    } else if double_center && self.begin_scalar_index(control) == kResultOk {
+                        let reset = self.reset_scalar();
+                        let committed = self.commit_scalar();
+                        if reset == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    } else {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
                 let filter_preview = {
                     let state = self.state.lock().unwrap();
                     state
@@ -5918,10 +6806,14 @@ impl EditorView {
                     state
                         .hit_regions
                         .iter()
-                        .position(|layout| {
-                            layout
-                                .as_ref()
-                                .is_some_and(|layout| rotary_control_hit(layout, point))
+                        .enumerate()
+                        .position(|(index, layout)| {
+                            layout.as_ref().is_some_and(|layout| {
+                                rotary_control_hit(layout, point)
+                                    && (state.page != EditorPage::Voice
+                                        || index != voice_item_control_index(3)
+                                        || state.voice_viewport_bounds.contains(point))
+                            })
                         })
                         .or_else(|| {
                             state
@@ -6351,6 +7243,34 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_voice_geometry(&self) -> VoiceTestGeometry {
+        let state = self.state.lock().unwrap();
+        VoiceTestGeometry {
+            page_button: state.voice_page_bounds.center(),
+            choice_centers: state
+                .voice_choice_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            scalar_centers: state
+                .hit_regions
+                .iter()
+                .enumerate()
+                .filter(|(index, layout)| *index == voice_item_control_index(3) && layout.is_some())
+                .filter_map(|(_, layout)| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            integer_center: (state.voice_integer_bounds.width > 0.)
+                .then(|| state.voice_integer_bounds.center()),
+            integer_bounds: state.voice_integer_bounds,
+            exact_readout_bounds: voice_integer_readout_bounds(state.voice_integer_bounds),
+            viewport_bounds: state.voice_viewport_bounds,
+            content_height: state.voice_content_height,
+            scroll: state.voice_scroll,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_output_peak_geometry(&self) -> OutputPeakTestGeometry {
         let state = self.state.lock().unwrap();
         OutputPeakTestGeometry {
@@ -6358,6 +7278,24 @@ impl EditorView {
             reset_center: state.output_peak_reset_bounds.center(),
             reset_bounds: state.output_peak_reset_bounds,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_matrix_route_field(
+        &self,
+        slot: u64,
+        field: RouteField,
+        wire: &serde_json::Value,
+    ) -> tresult {
+        self.scalar
+            .lock()
+            .unwrap()
+            .set_matrix_route_field(slot, field, wire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_voice_lane_enabled(&self, item: usize) -> bool {
+        self.state.lock().unwrap().voice_lane_enabled[item]
     }
 
     #[cfg(test)]
@@ -6663,6 +7601,7 @@ impl IPlugViewTrait for EditorView {
                     || self
                         .step_oscillator_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_lfo_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                    || self.step_voice_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_output_peak_focus())
             {
                 self.refresh_visual();

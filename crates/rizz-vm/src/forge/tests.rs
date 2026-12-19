@@ -2563,6 +2563,59 @@ fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() 
 }
 
 #[test]
+fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_routes() {
+    let report = vectors::validate_voice_section_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert_eq!(report.focus_order, vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        report.focus_keys,
+        [
+            "mode",
+            "polyphony",
+            "routing",
+            "glide.time",
+            "glide.trigger",
+            "glide.type"
+        ]
+    );
+    assert_eq!(report.default_status, "Poly · up to 32 voices · glide off");
+    assert!(report.default_polyphony_enabled);
+    assert!(report.glide_controls_inactive_at_zero);
+    assert!(!report.mono_polyphony_enabled);
+    assert!(!report.legato_polyphony_enabled);
+    assert!(report.glide_controls_enabled_at_nonzero);
+    assert!(report.modulated_zero_glide_controls_enabled);
+    assert!(report.negative_only_glide_modulation_stays_inactive);
+    assert!(
+        report
+            .modulated_zero_glide_status
+            .contains("modulated glide")
+    );
+    assert_eq!(report.typed_glide_normalized, 0.125);
+    assert!((report.integer_keyboard_step - 1. / 31.).abs() < 1e-12);
+    assert_eq!(report.reset_glide_normalized, 0.);
+    assert!(report.glide_cancel_restored_opening_patch);
+    assert_eq!(
+        report.bass_to_lead_changed_keys,
+        [
+            "filter1.cutoff",
+            "glide.time",
+            "glide.trigger",
+            "glide.type",
+            "mode",
+            "polyphony"
+        ]
+    );
+    assert!(report.unrelated_routes_preserved);
+    assert!(report.unrelated_sound_state_preserved);
+    assert!(report.compact_hit_geometry_valid);
+    assert!(report.expanded_hit_geometry_valid);
+}
+
+#[test]
 fn oscillator_section_vectors_cover_source_frame_independence_reset_and_resize() {
     let report = vectors::validate_oscillator_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
