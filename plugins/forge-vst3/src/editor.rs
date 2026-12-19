@@ -6,9 +6,10 @@ use crate::{
 };
 use rizz_vm::forge::{
     control::{
-        LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS, RotaryControlFlowLayout,
-        RotaryControlLayout, RotaryControlPaint, RotaryControlText, ScalarGestureVisualState,
-        rotary_control_flow_layout, rotary_control_hit, rotary_control_view,
+        FINE_STEP_RATIO, LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS,
+        RotaryControlFlowLayout, RotaryControlLayout, RotaryControlPaint, RotaryControlText,
+        ScalarGestureVisualState, rotary_control_flow_layout, rotary_control_hit,
+        rotary_control_view,
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
 };
@@ -93,6 +94,7 @@ struct PointerDrag {
     start: LogicalPoint,
     last_accepted: LogicalPoint,
     control: usize,
+    accepted_fine: bool,
     modifier_suspended: bool,
 }
 
@@ -847,6 +849,7 @@ impl EditorView {
                             start: point,
                             last_accepted: point,
                             control,
+                            accepted_fine: modifiers & SHIFT_MASK != 0,
                             modifier_suspended: false,
                         });
                         state.pointer_grabbed = true;
@@ -869,17 +872,26 @@ impl EditorView {
                         None
                     } else {
                         if drag.modifier_suspended {
-                            let accepted_dx = drag.last_accepted.x - drag.start.x;
-                            let accepted_dy = drag.last_accepted.y - drag.start.y;
+                            let fine = state & SHIFT_MASK != 0;
+                            let sensitivity_scale = match (drag.accepted_fine, fine) {
+                                (false, true) => (1. / FINE_STEP_RATIO) as f32,
+                                (true, false) => FINE_STEP_RATIO as f32,
+                                _ => 1.,
+                            };
+                            let accepted_dx =
+                                (drag.last_accepted.x - drag.start.x) * sensitivity_scale;
+                            let accepted_dy =
+                                (drag.last_accepted.y - drag.start.y) * sensitivity_scale;
                             drag.start.x = point.x - accepted_dx;
                             drag.start.y = point.y - accepted_dy;
                             drag.modifier_suspended = false;
                         }
                         drag.last_accepted = point;
+                        drag.accepted_fine = state & SHIFT_MASK != 0;
                         Some((
                             point.x - drag.start.x,
                             point.y - drag.start.y,
-                            state & SHIFT_MASK != 0,
+                            drag.accepted_fine,
                         ))
                     }
                 };

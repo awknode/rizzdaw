@@ -1450,12 +1450,12 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
         view.handle_native_event(native_view::NativeInputEvent::Motion {
             x,
             y: resume_y,
-            state: 0,
+            state: 1,
         });
         assert_eq!(
             plugin.value(index),
             accepted_value,
-            "releasing Alt must resume from the frozen drag position instead of counting skipped travel"
+            "releasing Alt with Shift held must resume from the frozen drag value instead of replaying travel at fine sensitivity"
         );
         assert_eq!(recorder.0.borrow().len(), 2);
 
@@ -1463,7 +1463,7 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
         view.handle_native_event(native_view::NativeInputEvent::Motion {
             x,
             y: continued_y,
-            state: 0,
+            state: 1,
         });
         assert_eq!(recorder.0.borrow().len(), 3);
         assert_ne!(plugin.value(index), accepted_value);
