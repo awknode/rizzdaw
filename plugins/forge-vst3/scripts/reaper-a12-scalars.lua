@@ -92,6 +92,7 @@ local contention_started = false
 local postrelease_logged = false
 local final_saved = false
 local final_frame = nil
+local contention_end_position = nil
 local function loop()
   frames = frames + 1
   if fx1 >= 0 and fx2 >= 0 and frames % 5 == 0 then
@@ -150,8 +151,9 @@ local function loop()
     log('contentionenvelope=' .. tostring(contention_envelope ~= nil))
     if contention_envelope then
       local position = reaper.GetPlayPosition()
+      contention_end_position = position + 0.25
       reaper.InsertEnvelopePoint(contention_envelope, position, value, 0, 0, false, true)
-      reaper.InsertEnvelopePoint(contention_envelope, position + 0.25, 0.4, 0, 0, false, true)
+      reaper.InsertEnvelopePoint(contention_envelope, contention_end_position, 0.4, 0, 0, false, true)
       reaper.Envelope_SortPoints(contention_envelope)
       log('automationoverwrite frame=' .. tostring(frames) ..
         ' position=' .. string.format('%.6f', position) ..
@@ -181,10 +183,15 @@ local function loop()
     final_saved = true
     final_frame = frames
     local final_position = reaper.GetPlayPosition()
+    local recall_position = final_position
+    if contention_end_position ~= nil and recall_position < contention_end_position + 0.02 then
+      recall_position = contention_end_position + 0.02
+    end
     reaper.Main_OnCommand(1016, 0)
-    reaper.SetEditCurPos(final_position, false, false)
+    reaper.SetEditCurPos(recall_position, false, false)
     reaper.Main_SaveProjectEx(0, finalproject, 0)
-    log('finalsaved frame=' .. tostring(frames))
+    log('finalsaved frame=' .. tostring(frames) ..
+      ' recallposition=' .. string.format('%.6f', recall_position))
     log_state('final_state', frames)
   end
 
