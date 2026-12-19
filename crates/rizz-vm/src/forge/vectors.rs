@@ -43,7 +43,7 @@ use super::lfo::{
     lfo_section_required_height, lfo_section_view, lfo1_section_view,
 };
 use super::macro_base::{
-    MacroAutomationCursor, MacroBaseDescription, MacroBaseDisplaySource, MacroBaseDriveState,
+    MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
     MacroBaseObservation, forge_macro_target_mapping, macro_base_description,
 };
 use super::macro_strip::{
@@ -6350,7 +6350,7 @@ pub fn validate_macro_strip_vectors(target: Target) -> Result<MacroStripVectorRe
 pub struct MacroBaseVectorCaseReport {
     pub id: &'static str,
     pub value_text: String,
-    pub display_source: MacroBaseDisplaySource,
+    pub input_source: MacroBaseInputSource,
     pub drive_state: MacroBaseDriveState,
     pub active: bool,
     pub manual_text: String,
@@ -6382,7 +6382,7 @@ fn macro_base_case(
     Ok(MacroBaseVectorCaseReport {
         id,
         value_text: view.value_text,
-        display_source: view.display_source,
+        input_source: view.input_source,
         drive_state: view.drive_state,
         active: view.active,
         manual_text: view.manual_text,
@@ -6521,7 +6521,7 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
             .accessibility_description
             .contains("Macro values are percentages")
         || playing.value_text != "62.5%"
-        || playing.display_source != MacroBaseDisplaySource::AutomationCursor
+        || playing.input_source != MacroBaseInputSource::AutomationCursor
         || !playing
             .summary
             .contains("Automated 62.5% at the playing cursor")
@@ -6529,7 +6529,7 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
         || stopped.value_text != "62.5%"
         || !stopped.summary.contains("held at the stopped cursor")
         || !stopped.state_text.contains("not advancing")
-        || no_value.display_source != MacroBaseDisplaySource::ManualBase
+        || no_value.input_source != MacroBaseInputSource::ManualBase
         || !no_value
             .summary
             .contains("automation lane has no value at the cursor")

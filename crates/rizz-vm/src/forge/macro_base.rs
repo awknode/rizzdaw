@@ -139,10 +139,10 @@ pub struct MacroBaseObservation {
     pub mappings: Vec<MacroTargetMapping>,
 }
 
-/// Which value the control currently displays.
+/// Which value feeds the mappings when the macro is active.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum MacroBaseDisplaySource {
+pub enum MacroBaseInputSource {
     ManualBase,
     AutomationCursor,
 }
@@ -164,8 +164,11 @@ pub struct MacroBaseDescription {
     pub automated: Option<f64>,
     pub automated_text: Option<String>,
     pub automation: MacroAutomationCursor,
-    pub displayed_value: f64,
-    pub display_source: MacroBaseDisplaySource,
+    /// Value fed to active mappings; automation at the cursor when present,
+    /// otherwise the stored manual base. Hosts choose whether the editable
+    /// control position follows this input or remains the manual base.
+    pub input_value: f64,
+    pub input_source: MacroBaseInputSource,
     pub drive_state: MacroBaseDriveState,
     pub active: bool,
     pub bypassed: bool,
@@ -207,12 +210,12 @@ pub fn macro_base_description(
     }
 
     let automated = automation.value();
-    let display_source = if automated.is_some() {
-        MacroBaseDisplaySource::AutomationCursor
+    let input_source = if automated.is_some() {
+        MacroBaseInputSource::AutomationCursor
     } else {
-        MacroBaseDisplaySource::ManualBase
+        MacroBaseInputSource::ManualBase
     };
-    let displayed_value = automated.unwrap_or(observation.manual);
+    let input_value = automated.unwrap_or(observation.manual);
     let mapped = !observation.mappings.is_empty();
     let drive_state = if observation.bypassed {
         MacroBaseDriveState::Bypassed
@@ -308,13 +311,13 @@ pub fn macro_base_description(
         automated,
         automated_text,
         automation,
-        displayed_value,
-        display_source,
+        input_value,
+        input_source,
         drive_state,
         active: drive_state == MacroBaseDriveState::Active,
         bypassed: observation.bypassed,
         mapped,
-        value_text: percent_text(displayed_value),
+        value_text: percent_text(input_value),
         summary,
         state_text,
         target_summary,
@@ -403,7 +406,7 @@ mod tests {
             mappings: vec![mapping()],
         })
         .unwrap();
-        assert_eq!(view.display_source, MacroBaseDisplaySource::ManualBase);
+        assert_eq!(view.input_source, MacroBaseInputSource::ManualBase);
         assert_eq!(view.value_text, "45.0%");
         assert!(view.summary.contains("no value at the cursor"));
     }
