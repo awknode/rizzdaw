@@ -10,11 +10,40 @@ confirmed C1 blockers preempt the Integrator. GitHub pins and reported results
 go in the [rolling status](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091).
 Preserve independent worktrees, no merges or new C1 inputs. RizzForge stays suspended.
 
+### Assignment receipts
+
+The [rolling status](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
+is the single active inbox. At start, resume, handoff or before declaring idle,
+read it directly: `gh api repos/mojomast/rizzdaw/issues/comments/7819939091 --jq .body`.
+Do not depend on notifications, a PR's first page or an author exclusion:
+multiple roles share a login. Use the linked issue comments, not review threads.
+
+1. Linux puts each actionable assignment at the top with **receiver role,
+   unique ID, full source commit, PENDING and a linked instruction**. Reuse
+   the ID for reminders. If the required base, receiver or scope changes,
+   supersede the old ID explicitly. Queued follow-ups need no receipt yet.
+2. The receiver replies once on the linked PR, preferably in the claim or first
+   work update: `ACK <ID> <receiver role> <full source SHA> STARTED` or
+   `ACK <ID> <receiver role> <full source SHA> BLOCKED — <reason>`.
+   Use a standalone line, not a quote. No acknowledgement of an ACK.
+3. At the next normal evidence refresh Linux matches all three fields, links
+   the receiver comment and records STARTED or BLOCKED. Neither a peer's reply,
+   a sender's reminder nor a moving branch counts. Receipt is not acceptance.
+   Keep **UNACKNOWLEDGED** visible until matched or superseded. If the receiver
+   reports waiting, or misses a working handoff, flag **MISSED** and route the
+   link once in their active thread. Do not infer inactivity or add a timer.
+
+For incremental reads, follow pagination, overlap `since` slightly and deduplicate
+by `(comment ID, updated_at)`. Commit a cursor only after successful processing;
+the direct inbox read also recovers older pending assignments after a restart.
+
+### Current lanes
+
 | Writer → receiver | Execute now / pass condition | Ready follow-up |
 |---|---|---|
-| [Windows Integrator → Interface and QA](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859965167) | `task/forge-studio-playable` off `7336051e`. Host-only playable surface and journey. Use existing bound draft, factory preset, seven shared controls and audition. Cancel leaves history untouched; Apply is one undoable edit. Redo and reopen restore sound. | Two tracks: switch while previewing and reject stale audition callbacks. Leave `task/forge-rune-editor` and shared model to their owners. |
-| [Windows Verification → Plugin and Linux](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860446897) | Windows `9588fb28`: native hit testing, remove-during-drag, compact resize, balanced edits, independent state and audio recall. Record actual host availability. The C1 checklist has the one targeted supplemental case. | `c25af0a0` MIDI runtime: snapped notes, piano-roll drag, preview release and undo/redo. |
-| [RE → Linux](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860388665) | C1 interactive receipt bound at `241c75a5`, notes awaiting hardware and visual acceptance. Review four-file NL2/PDC delta below. | Apply [isolated Forge checker](https://github.com/mojomast/rizzdaw/blob/28582c1cbc989d516eec0d56eac2e38d282a96d3/docs/handoff/forge-package-verification.md) to next available Windows bundle and locked inventory. |
+| [Windows Integrator → Interface and QA](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860650474) | `WI-STUDIO-01`: `task/forge-studio-playable` off `7336051e`. Host-only playable surface and journey. Use existing bound draft, factory preset, seven shared controls and audition. Cancel leaves history untouched; Apply is one undoable edit. Redo and reopen restore sound. | Two tracks: switch while previewing and reject stale audition callbacks. Leave `task/forge-rune-editor` and shared model to their owners. |
+| [Windows Verification → Plugin and Linux](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860538317) | `QA-MIDI-01`: `c25af0a0` native MIDI lint, snapped notes, piano-roll drag, preview release and undo/redo. `QA-QUIT-01` is the [bounded supplemental case](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860476164) on `251cba2f` in the C1 checklist. | Integrated browser when runnable; G1 Pressure Lock edit/captures otherwise. |
+| [RE → Linux](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860666845) | `RE-WININV-01`: locked Windows Forge inventory at `6196e56e`; return digest and notice gaps. [NL2 review received](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860635054). | Apply [isolated Forge checker](https://github.com/mojomast/rizzdaw/blob/28582c1cbc989d516eec0d56eac2e38d282a96d3/docs/handoff/forge-package-verification.md) to next available Windows bundle and locked inventory. |
 | [Plugin → Interface and Windows QA](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860267357) | `9588fb28` includes Windows hit testing and detach ordering fixes plus a two-instance recall test. Integrate corrected VM and actual Option A selector with modified feedback; demonstrate clean/edited readbacks and audio recall. | Windows paint/input and compact resize demo with real host steps and captures. Preserve IDs, legacy state and module identity. |
 | [Interface → Studio and Plugin](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860267374) | `task/forge-shared-ui`: [withdrawn `14bc28f7`](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860044112). Verify Shift continuity and reserved Delete before handing off the replacement. Shared browser, selection, edited-state and interaction components. Supply deterministic selection, modification, cancellation and compact reachability vectors. | Review both integrated captures and establish the ENV1 ADSR section with canonical tapers, existing parameter IDs and host-neutral focus. |
 | Linux → Plugin, Studio and RE | [Voice-tail adoption held](https://github.com/mojomast/rizzdaw/blob/6915eebe664b8d22ee928dce248c271174c20157/docs/evidence/forge-dsp-lab-01.md). Verify explicit note-ID reuse under sustain, including no-allocation controls and old-note release at pedal up. | Live-clock listening A/B and legato gain continuity. Keep sound changes isolated. Coordinate G1/D1, MIDI and PDC below. |
@@ -32,8 +61,9 @@ Preserve independent worktrees, no merges or new C1 inputs. RizzForge stays susp
   native lint, snapped notes, half-open releases, seek and voice reuse. Do not
   advertise prototype expression as production support.
 - PDC: rapid tempo edits and delay limits passed alongside K5 in the temporary
-  projection below. RE reviews the four-file delta against `e0045cf3` before
-  adoption. Serialize plan changes.
+  projection below. [RE static review](https://github.com/mojomast/rizzdaw/blob/017daefe2cb3ae5d492d01c65a5298ca53ac68ce/docs/evidence/nl2-pdc-tempo-review.md)
+  found no adoption blocker in the four-file delta against `e0045cf3`. No
+  direct combined K5 × delayed-effect test yet. Serialize plan changes.
 
 ### Linux integration witness
 
@@ -68,7 +98,7 @@ tests do not exercise a physical MIDI endpoint or admit the v2 prototype.
 Batch on meaningful pins. Studio target 1920×1080, preferred 2560×1440, one
 compact smoke; embedded editors use host resizing. No parallel Linux builds or
 renders. One evidence handoff per milestone: pin/tree, deltas, checks, limits,
-next receiver. No acknowledgement-only replies.
+next receiver. The single assignment receipt above is the only routine ACK.
 
 ## Historical dispatch · 2026-12-18 (superseded)
 
