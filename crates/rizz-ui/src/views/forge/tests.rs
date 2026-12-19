@@ -180,6 +180,45 @@ fn draft_compare_inspects_loaded_patch_and_restores_focus_without_mutation() {
 }
 
 #[test]
+fn forge_draft_compare_capture() {
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+
+    let Some(path) = std::env::var_os("RIZZ_FORGE_COMPARE_CAPTURE") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(path);
+    assert!(folder.is_absolute());
+    std::fs::create_dir(&folder).expect("choose a fresh capture directory");
+    for (width, height, name) in [(1280., 720., "wide"), (420., 720., "compact")] {
+        let mut draft = fixture();
+        draft.set_plain("filter1.cutoff", 8800.).unwrap();
+        draft.set_plain("filter1.resonance", 0.65).unwrap();
+        let renderer = WgpuTestRenderer::from_render_state(create_render_state(
+            default_wgpu_setup(),
+            egui_wgpu::RendererOptions::PREDICTABLE,
+        ));
+        let mut h = Harness::builder()
+            .with_size(vec2(width, height))
+            .with_step_dt(1. / 60.)
+            .with_context_setup(theme::install)
+            .renderer(renderer)
+            .build_ui_state(
+                move |ui, (editor, draft): &mut (Editor, Draft)| {
+                    editor.show(ui, draft, Inputs::default());
+                },
+                (Editor::default(), draft),
+            );
+        h.run_steps(4);
+        h.get_by_label("Compare loaded patch").click();
+        h.run_steps(4);
+        let frame = h.render().expect("Forge draft compare snapshot");
+        frame
+            .save(folder.join(format!("draft-compare-{name}-{width}x{height}.png")))
+            .unwrap();
+    }
+}
+
+#[test]
 fn draft_compare_new_edit_exits_inspection_without_losing_it() {
     let mut h = compare_harness();
     h.state_mut().1.set_plain("filter1.cutoff", 8800.).unwrap();

@@ -312,20 +312,22 @@ impl Editor {
         let comparing = view.phase == DraftComparePhase::LoadedPatch;
         card(ui, "COMPARE  /  LOADED PATCH", |ui| {
             ui.horizontal_wrapped(|ui| {
-                let compare_help = "Inspect canonical differences from the loaded patch without changing, canceling or applying the draft.";
-                let compare_response = describe(
-                    ui.add_enabled(
-                        view.compare_enabled,
-                        egui::Button::new(RichText::new(&view.compare_label).color(AQUA)),
-                    ),
-                    &view.compare_label,
-                    compare_help,
-                );
-                if compare_response.clicked() {
-                    match self.draft_compare.begin(draft) {
-                        Ok(true) => self.pending_compare_restore_focus = true,
-                        Ok(false) => {}
-                        Err(error) => self.error = Some(error),
+                if !comparing {
+                    let compare_help = "Inspect canonical differences from the loaded patch without changing, canceling or applying the draft.";
+                    let compare_response = describe(
+                        ui.add_enabled(
+                            view.compare_enabled,
+                            egui::Button::new(RichText::new(&view.compare_label).color(AQUA)),
+                        ),
+                        &view.compare_label,
+                        compare_help,
+                    );
+                    if compare_response.clicked() {
+                        match self.draft_compare.begin(draft) {
+                            Ok(true) => self.pending_compare_restore_focus = true,
+                            Ok(false) => {}
+                            Err(error) => self.error = Some(error),
+                        }
                     }
                 }
                 if comparing {
