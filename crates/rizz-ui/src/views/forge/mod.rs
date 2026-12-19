@@ -607,15 +607,18 @@ impl Editor {
             });
         });
         self.instrument_overview(ui, draft, inputs.waveform);
-        self.output_peak_section(ui);
         let macros = draft.mappings(inputs.mappings).to_vec();
-        if !macros.is_empty() && ui.available_width() >= 1100. {
+        if ui.available_width() >= 1100. {
             ui.columns(3, |cols| {
-                self.performance_card(&mut cols[0], draft, &macros);
+                self.output_peak_section(&mut cols[0]);
+                if !macros.is_empty() {
+                    self.performance_card(&mut cols[0], draft, &macros);
+                }
                 self.macro_matrix_card(&mut cols[1], draft);
                 self.modulation_overview_card(&mut cols[2], draft);
             });
         } else {
+            self.output_peak_section(ui);
             if !macros.is_empty() {
                 self.performance_card(ui, draft, &macros);
             }
