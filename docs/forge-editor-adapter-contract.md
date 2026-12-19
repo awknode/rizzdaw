@@ -733,9 +733,11 @@ Required cases:
     remain host-owned; overlapping arrows keep independent release ownership
     and focus loss clears stale consumed-key state;
 21. rotary drag continuity re-anchors Shift transitions and post-reserved
-    modifier noise without retroactive rescaling, and capture loss cancels a
+    modifier noise without retroactive rescaling, capture loss cancels a
     fresh drag or closes a host-superseded drag exactly once without stale
-    writeback;
+    writeback, expanded-to-compact row reflow preserves the captured
+    destination through balanced commit, and compact-to-expanded view loss
+    closes exactly one gesture without stale reattached input;
 22. filter-response sections bind paired cutoff/resonance lanes and structural
     choices, reject direct manipulation while off, cancel exactly, publish a
     changed `FilterDrag` as one local structural edit without cutoff automation,

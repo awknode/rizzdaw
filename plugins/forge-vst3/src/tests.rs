@@ -2343,6 +2343,188 @@ fn editor_capture_loss_cancels_fresh_drag_but_not_host_superseded_value() {
 }
 
 #[test]
+fn editor_resize_reflow_preserves_drag_destination_and_view_loss_balances_end() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+
+        let glide_index = param_index(ID_GLIDE_TIME).unwrap();
+        let osc_index = param_index(ID_OSC1_POS).unwrap();
+        let initial_values = std::array::from_fn::<f64, 7, _>(|index| plugin.value(index));
+        let wide_center = view.test_playable_readout_center(glide_index).unwrap();
+        let x = wide_center.x.round() as i32;
+        let y = wide_center.y.round() as i32;
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_pointer_capture_active());
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y - 36,
+            state: 0,
+        });
+        let first_drag_value = plugin.value(glide_index);
+        assert_ne!(first_drag_value, initial_values[glide_index]);
+
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 420,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+        assert!(
+            view.test_pointer_capture_active(),
+            "expanded-to-compact reflow must preserve pointer capture"
+        );
+        let compact_center = view.test_playable_readout_center(glide_index).unwrap();
+        assert!(
+            compact_center.y - wide_center.y > 40.,
+            "test must cross the row-reflow threshold: wide {wide_center:?}, compact {compact_center:?}"
+        );
+        assert!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .filter(|(_, id, _)| *id == ID_GLIDE_TIME)
+                .all(|(kind, _, _)| *kind != 2),
+            "resize implicitly ended the captured host gesture"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y - 72,
+            state: 0,
+        });
+        let continued_value = plugin.value(glide_index);
+        assert_ne!(continued_value, first_drag_value);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x,
+            y: y - 72,
+            button: 1,
+            state: 0,
+        });
+        assert!(!view.test_pointer_capture_active());
+        assert_eq!(plugin.value(glide_index), continued_value);
+        for index in 0..7 {
+            if index != glide_index {
+                assert_eq!(
+                    plugin.value(index),
+                    initial_values[index],
+                    "reflowed drag wrote wrong host-backed destination {index}"
+                );
+            }
+        }
+        let events = recorder.0.borrow();
+        let glide_events = events
+            .iter()
+            .filter(|(_, id, _)| *id == ID_GLIDE_TIME)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(glide_events.first().map(|event| event.0), Some(0));
+        assert_eq!(glide_events.last().map(|event| event.0), Some(2));
+        assert_eq!(glide_events.iter().filter(|event| event.0 == 0).count(), 1);
+        assert_eq!(glide_events.iter().filter(|event| event.0 == 2).count(), 1);
+        assert!(glide_events.iter().filter(|event| event.0 == 1).count() >= 2);
+        drop(events);
+        drop(glide_events);
+
+        recorder.0.borrow_mut().clear();
+        let osc_center = view.test_playable_readout_center(osc_index).unwrap();
+        let x = osc_center.x.round() as i32;
+        let y = osc_center.y.round() as i32;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y + 36,
+            state: 0,
+        });
+        let detached_value = plugin.value(osc_index);
+        assert_ne!(detached_value, initial_values[osc_index]);
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        assert!(
+            view.test_pointer_capture_active(),
+            "compact-to-expanded reflow must preserve pointer capture before view loss"
+        );
+        let events_before_loss = recorder.0.borrow().len();
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert!(!view.test_pointer_capture_active());
+        assert_eq!(plugin.value(osc_index), detached_value);
+        assert_eq!(
+            recorder.0.borrow().len(),
+            events_before_loss + 1,
+            "view loss may only close the open host gesture"
+        );
+        let loss_events = recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_OSC1_POS)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(loss_events.first().map(|event| event.0), Some(0));
+        assert_eq!(loss_events.last().map(|event| event.0), Some(2));
+        assert_eq!(loss_events.iter().filter(|event| event.0 == 0).count(), 1);
+        assert_eq!(loss_events.iter().filter(|event| event.0 == 2).count(), 1);
+        drop(loss_events);
+
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y + 96,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x,
+            y: y + 96,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(plugin.value(osc_index), detached_value);
+        assert_eq!(
+            recorder.0.borrow().len(),
+            events_before_loss + 1,
+            "stale input after view loss must not write a reflowed destination"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_arrow_keyup_requires_consumed_matching_keydown() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());

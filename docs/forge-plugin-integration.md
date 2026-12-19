@@ -383,6 +383,11 @@ Implemented and covered by the embedded host harness:
   preset replacement and fresh embedded recall render bit-identically to the
   shared runtime, and the actual Linux native VST3 loader accepts, restores,
   renders and captures the recalled state byte-exactly;
+- native editor resize/reflow input continuity: a captured glide-time drag
+  crossing the expanded-to-compact row threshold remains on `glide.time`,
+  writes no other host-backed destination, completes as one balanced host
+  gesture, and a compact-to-expanded drag lost with the view closes exactly one
+  gesture without baseline/current writeback or stale reattached input;
 - bitwise plugin-versus-shared-runtime parity for the initial factory case,
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all
