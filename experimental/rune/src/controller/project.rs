@@ -118,6 +118,7 @@ pub(super) fn snapshot_limit(doc: &Document, rate: u32) -> Result<u64> {
 /// Check existing files before committing an edit that could preclude reopen.
 pub(super) fn admission(doc: &Document, rate: u32, source: &Path) -> Result<u64> {
     let limit = snapshot_limit(doc, rate)?;
+    super::drums::pending(doc)?.publish()?;
     for existing in doc.media().values() {
         let original = match resolve_verified_media(existing, Some(source))? {
             MediaLocation::Absolute(p) | MediaLocation::Relative(p) => p,

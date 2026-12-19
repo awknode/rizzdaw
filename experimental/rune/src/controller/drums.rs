@@ -1,17 +1,19 @@
 //! A drum recipe is editable metadata, but its sound comes from ordinary media.
-//! Publish a fresh native-rate print and the recipe as one history snapshot.
+//! Hold immutable native prints in the playback cache. Only snapshots crossing
+//! a file boundary need ordinary WAV siblings for older readers.
 
-use std::fs::File;
-use std::io::{BufWriter, Write};
+mod prints;
+pub(super) use prints::pending;
+
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use rizz_core::{
-    Clip, ClipId, ConstantTempoMap, MediaId, MediaRef, PPQ, Passthrough, Rgb, Samples, Ticks,
-    TimeMap, Track, TrackId,
+    Clip, ClipId, ConstantTempoMap, MediaId, PPQ, Passthrough, Rgb, Samples, Ticks, TimeMap, Track,
+    TrackId,
 };
 use rizz_engine::rack::{Groove, Pad, Rack};
-use rizz_media::{ImportOptions, import::VerifiedSnapshot};
+use rizz_media::DecodedBuffer;
 use serde_json::Value;
 
 use super::{DocumentController, project};
@@ -313,8 +315,8 @@ impl DocumentController {
     ) -> Result<()> {
         let doc = self.project().clone();
         let native = ConstantTempoMap::new(doc.tempo(), rate)?;
-        let frames =
-            (rack.steps() as f64 * 15. * f64::from(rate) / doc.tempo().get()).round() as u64;
+        let step_frames = 15. * f64::from(rate) / doc.tempo().get();
+        let frames = (rack.steps() as f64 * step_frames).round() as u64;
         let offset = u64::try_from(clip.source_offset().get())?;
         let length = u64::try_from(native.ticks_to_samples(clip.length()).get())?;
         ensure!(
@@ -328,16 +330,33 @@ impl DocumentController {
             (frames * u64::from(engine_rate)).div_ceil(u64::from(rate))
         };
         let cost = (frames + extra) * 8;
-        let remaining = self
-            .import_remaining
-            .checked_sub(cost)
-            .context("Resident drum budget exhausted")?;
-        ensure!(remaining >= cost + 44, "Insufficient drum render workspace");
+        ensure!(
+            self.import_remaining >= frames * 8,
+            "Insufficient drum render workspace"
+        );
         self.audio.ensure_ready()?;
 
-        let media_id = clip.media();
+        let pcm = rack
+            .render(doc.tempo().get(), rate, None)
+            .map_err(anyhow::Error::msg)?;
+        ensure!(pcm.len() as u64 == frames, "Unexpected drum print length");
+        let media = prints::reference(self, &pcm, rate, clip.media())?;
+        let media_id = media.id();
+        let fresh = clip.media() == media_id;
+        let clip = if fresh {
+            clip
+        } else {
+            Clip::new(clip.id(), media_id, clip.start(), clip.length())?
+                .with_source_offset(clip.source_offset())?
+                .with_gain_db(clip.gain_db())?
+                .with_fades(clip.fade_in(), clip.fade_out(), clip.fade_shape())?
+                .with_color(clip.color())
+                .with_name(clip.name())
+                .with_passthrough(clip.passthrough().clone())
+        };
         let clip = Arc::new(clip);
         let mut tracks = doc.tracks().to_vec();
+        let mut next = (*doc).clone();
         match target {
             Destination::NewTrack => {
                 let track = Track::new(TrackId::new(), "Drum Rack", Rgb::new(241, 163, 77));
@@ -348,44 +367,37 @@ impl DocumentController {
             }
             Destination::Replace(lane, index) => {
                 let mut clips = tracks[lane].clips().to_vec();
+                let old = clips[index].media();
                 clips[index] = clip;
                 tracks[lane] = Arc::new((*tracks[lane]).clone().with_clips(clips));
+                // Never prune imported/loaded assets. Only the replaced print,
+                // created here and no longer used in this snapshot, can leave
+                // the active media table. Undo and clipboard still own theirs.
+                if old != media_id && prints::superseded(&doc.media()[&old], &tracks) {
+                    next = next.without_media(old);
+                }
             }
         }
-
-        let pcm = rack
-            .render(doc.tempo().get(), rate, None)
-            .map_err(anyhow::Error::msg)?;
-        let name = format!("Rune Drums {media_id}.wav");
-        let path = self.source.with_file_name(&name);
-        let file = File::create_new(&path).context("Creating drum audio beside project")?;
+        let next = Arc::new(next.with_tracks(tracks).with_media(media.clone()));
+        let limit = project::snapshot_limit(&next, engine_rate)?;
+        prints::check_sources(&next, self.source(), fresh.then_some(media_id), limit)?;
+        if !fresh {
+            self.audio.rebuild(&next)?;
+            self.history.push(label, next);
+            return Ok(());
+        }
+        let remaining = self
+            .import_remaining
+            .checked_sub(cost)
+            .context("Resident drum budget exhausted")?;
+        ensure!(remaining >= cost + 44, "Insufficient drum render workspace");
+        let (left, right) = pcm.into_iter().map(|[l, r]| (l, r)).unzip();
+        let native =
+            Arc::new(DecodedBuffer::new(vec![left, right], rate).context("Invalid drum print")?);
+        self.audio.cache.insert_native(media_id, native.clone());
         let result = (|| -> Result<()> {
-            write_wave(file, &pcm, rate)?;
-            let count = pcm.len() as u64;
-            drop(pcm);
-            let media = MediaRef::new(
-                media_id,
-                path.to_string_lossy().into_owned(),
-                rizz_media::to_hex(&rizz_media::hash_file(&path)?),
-                2,
-                rate,
-                count,
-            )?
-            .with_path_relative(Some(name));
-            let next = Arc::new(
-                (*doc)
-                    .clone()
-                    .with_tracks(tracks)
-                    .with_media(Arc::new(media.clone())),
-            );
-            let limit = project::admission(&next, engine_rate, self.source())?;
-            VerifiedSnapshot::capture(&path, &media, limit.min(remaining))?.import(
-                ImportOptions {
-                    engine_rate: Some(engine_rate),
-                    cache: Some(self.audio.cache.clone()),
-                    ..Default::default()
-                },
-            )?;
+            self.audio.cache.get_or_resample(media_id, engine_rate)?;
+            prints::register(&media, &native, &self.audio.cache);
             self.audio.rebuild(&next)?;
             self.import_remaining = remaining;
             self.history.push(label, next);
@@ -393,28 +405,9 @@ impl DocumentController {
         })();
         if result.is_err() {
             self.audio.cache.evict(media_id);
-            let _ = std::fs::remove_file(path);
         }
         result
     }
-}
-
-fn write_wave(file: File, pcm: &[[f32; 2]], rate: u32) -> Result<()> {
-    let mut out = BufWriter::new(file);
-    let bytes = u32::try_from(pcm.len() * 8)?;
-    out.write_all(b"RIFF")?;
-    out.write_all(&(36 + bytes).to_le_bytes())?;
-    out.write_all(b"WAVEfmt \x10\0\0\0\x03\0\x02\0")?;
-    out.write_all(&rate.to_le_bytes())?;
-    out.write_all(&(rate * 8).to_le_bytes())?;
-    out.write_all(b"\x08\0\x20\0data")?;
-    out.write_all(&bytes.to_le_bytes())?;
-    for sample in pcm.iter().flatten() {
-        out.write_all(&sample.to_le_bytes())?;
-    }
-    out.flush()?;
-    out.get_ref().sync_all()?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -436,6 +429,153 @@ mod tests {
         fs::create_dir(&song.0)?;
         let path = DocumentController::create(&song.0.join("Beat.rizz"))?;
         Ok((song, DocumentController::open(path, true)?))
+    }
+
+    fn wave_count(song: &Song) -> Result<usize> {
+        let mut count = 0;
+        for entry in fs::read_dir(&song.0)? {
+            if entry?.path().extension().is_some_and(|e| e == "wav") {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    // The timed null driver accepts a bounded queue of plans. Fast machines
+    // can finish a burst of edits before the next callback drains the queue.
+    fn burst_step(ctl: &mut DocumentController, beat: ClipId, velocity: u8) -> Result<()> {
+        use rizz_core::engine_api::SinkError;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        loop {
+            match ctl.set_drum_step(beat, 0, 0, velocity) {
+                Err(err)
+                    if matches!(err.downcast_ref::<SinkError>(), Some(SinkError::QueueFull))
+                        && start.elapsed() < Duration::from_secs(2) =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_steps_reuse_two_prints_and_exact_undo_snapshots() -> Result<()> {
+        let (song, mut ctl) = blank()?;
+        let beat = ctl.add_drum_track()?;
+        let original = ctl.project().clone();
+        let first = original.tracks()[1].clips()[0].media();
+        let saved = ctl.save_copy()?;
+        ctl.set_drum_step(beat, 0, 0, 0)?;
+        let second = ctl.project().tracks()[1].clips()[0].media();
+        assert_ne!(first, second);
+        let remaining = ctl.import_remaining;
+        for n in 1..39 {
+            let on = n % 2 == 1;
+            burst_step(&mut ctl, beat, if on { 121 } else { 0 })?;
+            assert!(ctl.project().media().len() <= 2);
+            assert_eq!(
+                ctl.project().tracks()[1].clips()[0].media(),
+                if on { first } else { second }
+            );
+        }
+        assert_eq!(ctl.import_remaining, remaining);
+        let final_doc = ctl.project().clone();
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(wave_count(&song)?, 2);
+        assert_eq!(reopened.drum_rack(beat)?.pads[0].steps[0], 0);
+        assert_eq!(reopened.native_audio(second), ctl.native_audio(second));
+        assert_eq!(
+            DocumentController::open(saved, true)?.drum_rack(beat)?.pads[0].steps[0],
+            121
+        );
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.project().tracks()[1].clips()[0].media(), first);
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &final_doc));
+        Ok(())
+    }
+
+    #[test]
+    fn clipboard_pins_previous_print_for_paste_and_reopen() -> Result<()> {
+        let (_song, mut ctl) = blank()?;
+        let beat = ctl.add_drum_track()?;
+        let copied = ctl.copy_clip(beat)?;
+        ctl.set_drum_step(beat, 0, 0, 18)?;
+        let pasted = ctl.paste_clip(&copied, ctl.project().tracks()[1].id(), BAR)?;
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(reopened.drum_rack(beat)?.pads[0].steps[0], 18);
+        assert_eq!(reopened.drum_rack(pasted)?.pads[0].steps[0], 121);
+        Ok(())
+    }
+
+    #[test]
+    fn detached_snapshot_pins_pcm_and_does_not_replace_an_occupied_name() -> Result<()> {
+        let (song, ctl) = blank()?;
+        let pcm = [[0.25, -0.5]; 16];
+        let native =
+            Arc::new(DecodedBuffer::new(vec![vec![0.25; 16], vec![-0.5; 16]], 48_000).unwrap());
+        let media = prints::reference(&ctl, &pcm, 48_000, MediaId::new())?;
+        prints::register(&media, &native, &ctl.audio.cache);
+        let snapshot = (**ctl.project()).clone().with_media(media.clone());
+        let checkpoint = pending(&snapshot)?;
+        let save = pending(&snapshot)?;
+        let other = prints::reference(&ctl, &pcm, 44_100, MediaId::new())?;
+        let other_native =
+            Arc::new(DecodedBuffer::new(vec![vec![0.25; 16], vec![-0.5; 16]], 44_100).unwrap());
+        prints::register(&other, &other_native, &ctl.audio.cache);
+        let occupied = pending(&(**ctl.project()).clone().with_media(other.clone()))?;
+        fs::write(other.path_absolute(), b"unrelated audio")?;
+        drop((ctl, native, other_native));
+        checkpoint.publish()?;
+        save.publish()?;
+        assert_eq!(
+            rizz_media::to_hex(&rizz_media::hash_file(std::path::Path::new(
+                media.path_absolute()
+            ))?),
+            *media.content_hash()
+        );
+        assert!(occupied.publish().is_err());
+        assert_eq!(fs::read(other.path_absolute())?, b"unrelated audio");
+        assert_eq!(fs::read_dir(&song.0)?.count(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn different_edits_retain_only_current_print_and_independent_variations() -> Result<()> {
+        let (song, mut ctl) = blank()?;
+        let beat = ctl.add_drum_track()?;
+        for velocity in 1..=39 {
+            burst_step(&mut ctl, beat, velocity)?;
+            assert_eq!(ctl.project().media().len(), 1);
+        }
+        assert_eq!(wave_count(&song)?, 0, "editing does not publish WAVs");
+        let first = ctl.append_drum_variation(beat)?;
+        let budget = ctl.import_remaining;
+        let second = ctl.append_drum_variation(beat)?;
+        assert_eq!(ctl.import_remaining, budget);
+        let pair = ctl.project().clone();
+        let clips = pair.tracks()[1].clips();
+        assert_eq!(clips[1].media(), clips[2].media());
+        let shared = clips[1].media();
+        ctl.set_drum_step(second, 0, 0, 97)?;
+        assert_eq!(ctl.project().media().len(), 3);
+        assert!(ctl.project().media().contains_key(&shared));
+        assert_eq!(ctl.drum_rack(first)?.pads[0].steps[0], 39);
+        let saved = ctl.save_copy()?;
+        let files = wave_count(&song)?;
+        assert_eq!(files, 3);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &pair));
+        assert!(ctl.redo()?);
+        let mut reopened = DocumentController::open(saved, true)?;
+        assert_eq!(reopened.drum_rack(second)?.pads[0].steps[0], 97);
+        assert_eq!(reopened.native_audio(shared), ctl.native_audio(shared));
+        reopened.set_drum_step(second, 0, 0, 39)?;
+        assert_eq!(reopened.project().tracks()[1].clips()[2].media(), shared);
+        assert_eq!(wave_count(&song)?, files);
+        Ok(())
     }
 
     #[test]

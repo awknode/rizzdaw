@@ -23,6 +23,7 @@ impl DocumentController {
             "Wait for pending plugin changes before collecting"
         );
         let doc = self.captured_project()?;
+        super::drums::pending(&doc)?.publish()?;
         let source = self.source();
         let ext = self.extensions();
         let limit = project::snapshot_limit(&doc, self.render_rate())?;

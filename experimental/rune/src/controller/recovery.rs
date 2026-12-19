@@ -299,6 +299,8 @@ impl Recovery {
         }
         let source = self.source.clone();
         let doc = ctl.project().clone();
+        // Keep this exact generation alive across further edits or shutdown.
+        let drums = super::drums::pending(&doc)?;
         let extensions = ctl.extensions().clone();
         self.last_time = timestamp().max(
             self.last_time
@@ -310,6 +312,7 @@ impl Recovery {
             Builder::new()
                 .name("rune-checkpoint".into())
                 .spawn(move || {
+                    drums.publish()?;
                     project::publish(&source, &target, &doc, &extensions)?;
                     Ok(doc)
                 })?,
@@ -350,6 +353,30 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10));
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn checkpoint_pins_old_beat_while_collected_copy_tracks_the_next_edit() -> Result<()> {
+        let folder = Folder::new()?;
+        let source = Controller::create(&folder.0.join("Session.rizz"))?;
+        let original = fs::read(&source)?;
+        let mut ctl = Controller::open(&source, true)?;
+        let beat = ctl.add_drum_track()?;
+        ctl.set_drum_step(beat, 0, 0, 55)?;
+        let mut state = Recovery::default();
+        assert!(state.snapshot(&ctl)?);
+        ctl.set_drum_step(beat, 0, 0, 91)?;
+        settle(&mut state, &ctl)?;
+        let mut scan = Recovery::default();
+        settle(&mut scan, &ctl)?;
+        let checkpoint = Controller::open(scan.candidate().unwrap(), true)?;
+        assert_eq!(checkpoint.drum_rack(beat)?.pads[0].steps[0], 55);
+        let copy = Controller::open(ctl.collect_copy(&folder.0)?, true)?;
+        assert_eq!(copy.drum_rack(beat)?.pads[0].steps[0], 91);
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.drum_rack(beat)?.pads[0].steps[0], 55);
+        assert_eq!(fs::read(source)?, original);
+        Ok(())
     }
 
     #[test]
