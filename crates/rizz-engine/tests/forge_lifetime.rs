@@ -69,6 +69,49 @@ fn pedal_up_releases_only_the_old_note_under_retrigger_and_channel_overlap() {
 }
 
 #[test]
+fn released_note_id_can_retrigger_without_stealing_the_pedal_tail() {
+    // Reusing an ID after key-up differs from retriggering a still-held ID.
+    // The old lane belongs to the pedal until sample 20, even when the next
+    // key has the same channel, pitch and explicit ID.
+    for (old, new) in [(3, 4), (-1, -1), (3, 3)] {
+        let mut r = RenderState::new();
+        r.automation.push(SUSTAIN, 1, 1., 64);
+        r.automation.push(SUSTAIN, 20, 0., 64);
+        for event in [
+            note(0, 0, old, true),
+            note(3, 0, old, false),
+            note(4, 0, new, true),
+            note(29, 0, new, false),
+        ] {
+            push_adapter(&mut r, event);
+        }
+        assert_no_alloc(|| r.merge_and_convert(64));
+        assert_eq!(r.dropped_events, 0);
+        assert_eq!(r.live_events.len(), 4);
+        for (event, (sample, lane, on)) in
+            r.live_events
+                .iter()
+                .zip([(0, 0, true), (4, 1, true), (20, 0, false), (29, 1, false)])
+        {
+            let expected = if on {
+                LiveGate::NoteOn {
+                    lane,
+                    key: 60,
+                    velocity: 0.75,
+                }
+            } else {
+                LiveGate::NoteOff { lane }
+            };
+            assert_eq!(
+                (event.sample, event.gate),
+                (sample, expected),
+                "IDs {old}/{new}"
+            );
+        }
+    }
+}
+
+#[test]
 fn expression_uses_current_frame_and_bipolar_bend() {
     let mut a = AutomationBlock::new();
     a.initial[BEND] = 0.5;
