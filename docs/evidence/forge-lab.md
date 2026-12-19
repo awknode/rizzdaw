@@ -191,6 +191,39 @@ five independent substitution controls. Report digest:
   Mud Skipper before generalizing: the window includes intended harmonics.
   No experimental processing is enabled in either consumer.
 
+### Kite String — touch versus chord placement (LX-FLOOR-86)
+
+`python3 -B ../nl1/docs/next-level/build_slot.py --quick python3 -B crates/rizz-engine/examples/forge_lab_floor.py /dev/shm/forge-lab-6196/phrase04 /dev/shm/forge-lab-6196/floor02`
+uses the `6196e56e` phrase worker. Supply a fresh output directory.
+Use `lead.mid` with Prism or Lift and `bed.mid` or `open.mid` with Breath.
+Align both tracks at bar one, 100 BPM; use unity gains and zero pressure.
+The 33-note lead quotes a rising fifth in two registers over six rolled
+chords. Bar seven is for release. A is Prism with the written chords in
+each player comparison; B changes only touch, only voicing, or both.
+
+For each note, compare stereo power in the first six harmonic bands of the
+lead key in each stem 20–180 ms after onset. Earlier releases remain. This
+measures competing energy, not perceived audibility. On the 22 quiet notes,
+Lift raised the ratio every time (median +1.12 dB, minimum +0.83); the six
+accents changed by less than 0.04 dB. Median broadband change was +1.05 dB:
+most of the difference is dynamics rather than frequency separation.
+
+Score-only octave search initially introduced a G4 unison in bar two,
+costing 12.69 dB on the accent. Excluding new accent unisons restored its
+exact original ratio. Seven other octave moves remained. They helped only
+7/22 quiet notes by over 0.01 dB; adding Lift helped 19/22 but still lost
+2.31 dB on the worst note. Keep the written chords with Lift as the first
+listening choice. The closing bars were available to the search and are
+not an independent generalization test.
+
+Four stems matched exactly at 127/511 frames with balanced gates, silent
+ends, 31,716 guarded callbacks, no allocations and four elapsed overruns in
+the corrected run. Maximum raw mix −17.46 dBTP; mono loss below 0.003 dB.
+`python3 -B crates/rizz-engine/examples/forge_floor_midi.py` and
+`OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-engine/examples/forge_floor_bands.py`
+passed the MIDI and frequency controls. Native host and listening checks
+remain separate.
+
 ### Prism Lift — a softer pickup
 
 `lab/prism-lift.patch.json` keeps Prism's three moving routes. Its Felt
