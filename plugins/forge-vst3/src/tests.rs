@@ -639,6 +639,37 @@ fn editor_timer_invalidates_visual_state_after_host_write() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn editor_timer_tracks_per_control_host_invalidation() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let timer = view.to_com_ptr::<Linux::ITimerHandler>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let filter_index = param_index(ID_FILTER1_CUTOFF).unwrap();
+        let (_, revision_before, value_before) = view.visual_state_for_control(filter_index);
+        assert_eq!(revision_before, 0);
+
+        assert_eq!(edit.setParamNormalized(ID_FILTER1_CUTOFF, 0.62), kResultOk);
+        Linux::ITimerHandlerTrait::onTimer(&timer);
+        let (_, revision_after, value_after) = view.visual_state_for_control(filter_index);
+        assert_eq!(revision_after, 1);
+        assert_eq!(value_after, 0.62);
+        assert_ne!(value_before.to_bits(), value_after.to_bits());
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn editor_registers_native_input_and_timer_with_host_run_loop() {
     unsafe {
         let _native_window_serial = native_window_test_guard();

@@ -18,6 +18,7 @@ use vst3::Steinberg::Linux::IRunLoopTrait;
 
 const MAX_WIDTH: i32 = 4096;
 const MAX_HEIGHT: i32 = 4096;
+const SCALAR_SURFACE_COUNT: usize = 7;
 
 fn arrow_key_index(key_code: int16) -> Option<usize> {
     if key_code == VirtualKeyCodes_::KEY_UP as int16 {
@@ -87,6 +88,7 @@ struct ConsumedArrowKey {
 #[derive(Clone, Copy)]
 struct PointerDrag {
     start: LogicalPoint,
+    control: usize,
 }
 
 struct EditorViewState {
@@ -101,11 +103,12 @@ struct EditorViewState {
     event_registered: bool,
     timer_registered: bool,
     focused: bool,
-    hit_region: Option<RotaryControlLayout>,
+    focused_control: usize,
+    hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
-    last_visual_revision: u64,
-    last_visual_value: f64,
+    last_visual_revisions: [u64; SCALAR_SURFACE_COUNT],
+    last_visual_values: [f64; SCALAR_SURFACE_COUNT],
     size: ViewRect,
     scale_factor: f32,
     view: usize,
@@ -137,11 +140,12 @@ impl EditorView {
                 event_registered: false,
                 timer_registered: false,
                 focused: false,
-                hit_region: None,
+                focused_control: Self::osc1_index(),
+                hit_regions: std::array::from_fn(|_| None),
                 pointer_drag: None,
                 pointer_grabbed: false,
-                last_visual_revision: 0,
-                last_visual_value: f64::NAN,
+                last_visual_revisions: [0; SCALAR_SURFACE_COUNT],
+                last_visual_values: [f64::NAN; SCALAR_SURFACE_COUNT],
                 size: default_rect(),
                 scale_factor: FALLBACK_SCALE_FACTOR,
                 view: 0,
@@ -168,8 +172,16 @@ impl EditorView {
         self.scalar.lock().unwrap().begin(key)
     }
 
+    fn begin_scalar_index(&self, index: usize) -> tresult {
+        if index >= SCALAR_SURFACE_COUNT {
+            return kInvalidArgument;
+        }
+        self.begin_scalar(DESCRIPTORS[index].key)
+    }
+
+    #[cfg(test)]
     pub(crate) fn begin_osc1_pos(&self) -> tresult {
-        self.begin_scalar("osc1.pos")
+        self.begin_scalar_index(Self::osc1_index())
     }
 
     #[cfg(test)]
@@ -232,12 +244,14 @@ impl EditorView {
         self.finish_gesture(true, false)
     }
 
+    #[cfg(test)]
     pub(crate) fn commit_osc1_pos(&self) -> tresult {
         self.commit_scalar()
     }
 
-    fn step_osc1_pos(&self, units: f64, fine: bool) -> tresult {
-        if self.begin_osc1_pos() != kResultOk {
+    fn step_focused_scalar(&self, units: f64, fine: bool) -> tresult {
+        let control = self.state.lock().unwrap().focused_control;
+        if self.begin_scalar_index(control) != kResultOk {
             return kResultFalse;
         }
         let performed = if self.ui_thread_error() {
@@ -245,7 +259,7 @@ impl EditorView {
         } else {
             self.scalar.lock().unwrap().step_with_fine(units, fine)
         };
-        let committed = self.commit_osc1_pos();
+        let committed = self.commit_scalar();
         if performed == kResultOk {
             committed
         } else {
@@ -265,10 +279,21 @@ impl EditorView {
     #[cfg(test)]
     pub(crate) fn visual_test_state(&self) -> (bool, u64, f64) {
         let state = self.state.lock().unwrap();
+        let osc1 = Self::osc1_index();
         (
-            state.hit_region.is_some(),
-            state.last_visual_revision,
-            state.last_visual_value,
+            state.hit_regions[osc1].is_some(),
+            state.last_visual_revisions[osc1],
+            state.last_visual_values[osc1],
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn visual_state_for_control(&self, index: usize) -> (bool, u64, f64) {
+        let state = self.state.lock().unwrap();
+        (
+            state.hit_regions[index].is_some(),
+            state.last_visual_revisions[index],
+            state.last_visual_values[index],
         )
     }
 
@@ -499,15 +524,19 @@ impl EditorView {
             return;
         };
         native.paint(&commands);
-        let (revision, value, _) = self
-            .scalar
-            .lock()
-            .unwrap()
-            .host_visual_state(Self::osc1_index());
+        let mut visual_states = [(0u64, 0f64, false); SCALAR_SURFACE_COUNT];
+        {
+            let scalar = self.scalar.lock().unwrap();
+            for (index, visual_state) in visual_states.iter_mut().enumerate() {
+                *visual_state = scalar.host_visual_state(index);
+            }
+        }
         let mut state = self.state.lock().unwrap();
-        state.hit_region = Some(hit_region);
-        state.last_visual_revision = revision;
-        state.last_visual_value = value;
+        state.hit_regions[Self::osc1_index()] = Some(hit_region);
+        for (index, (revision, value, _)) in visual_states.iter().copied().enumerate() {
+            state.last_visual_revisions[index] = revision;
+            state.last_visual_values[index] = value;
+        }
     }
 
     fn register_run_loop(&self) {
@@ -620,7 +649,7 @@ impl EditorView {
                 ..
             } if button == WHEEL_UP || button == WHEEL_DOWN => {
                 let units = if button == WHEEL_UP { 1. } else { -1. };
-                let result = self.step_osc1_pos(units, modifiers & SHIFT_MASK != 0);
+                let result = self.step_focused_scalar(units, modifiers & SHIFT_MASK != 0);
                 if result == kResultOk {
                     self.refresh_visual();
                 }
@@ -632,18 +661,25 @@ impl EditorView {
                 ..
             } => {
                 let point = self.logical_point(x, y);
-                let hit = self
-                    .state
-                    .lock()
-                    .unwrap()
-                    .hit_region
-                    .as_ref()
-                    .is_some_and(|layout| osc1_position_hit(layout, point));
-                if hit && self.begin_osc1_pos() == kResultOk {
+                let hit_control = {
+                    let state = self.state.lock().unwrap();
+                    state.hit_regions.iter().position(|layout| {
+                        layout
+                            .as_ref()
+                            .is_some_and(|layout| osc1_position_hit(layout, point))
+                    })
+                };
+                if let Some(control) = hit_control
+                    && self.begin_scalar_index(control) == kResultOk
+                {
                     let native = self.state.lock().unwrap().native.clone();
                     if native.as_ref().is_some_and(|native| native.grab_pointer()) {
                         let mut state = self.state.lock().unwrap();
-                        state.pointer_drag = Some(PointerDrag { start: point });
+                        state.focused_control = control;
+                        state.pointer_drag = Some(PointerDrag {
+                            start: point,
+                            control,
+                        });
                         state.pointer_grabbed = true;
                         drop(state);
                         self.refresh_visual();
@@ -657,11 +693,15 @@ impl EditorView {
                     return;
                 };
                 let point = self.logical_point(x, y);
-                let result = self.scalar.lock().unwrap().drag_osc1_position(
-                    point.x - drag.start.x,
-                    point.y - drag.start.y,
-                    state & SHIFT_MASK != 0,
-                );
+                let result = if drag.control == Self::osc1_index() {
+                    self.scalar.lock().unwrap().drag_osc1_position(
+                        point.x - drag.start.x,
+                        point.y - drag.start.y,
+                        state & SHIFT_MASK != 0,
+                    )
+                } else {
+                    kResultFalse
+                };
                 if result == kResultOk {
                     self.refresh_visual();
                 }
@@ -672,7 +712,7 @@ impl EditorView {
             } if self.state.lock().unwrap().pointer_drag.is_some() => {
                 self.state.lock().unwrap().pointer_drag.take();
                 self.release_pointer_capture();
-                let _ = self.commit_osc1_pos();
+                let _ = self.commit_scalar();
                 self.refresh_visual();
             }
             _ => {}
@@ -741,17 +781,24 @@ impl Linux::ITimerHandlerTrait for EditorView {
                 self.handle_native_event(event);
             }
         }
-        let (revision, value, writing) = self
-            .scalar
-            .lock()
-            .unwrap()
-            .host_visual_state(Self::osc1_index());
+        let mut visual_states = [(0u64, 0f64, false); SCALAR_SURFACE_COUNT];
+        {
+            let scalar = self.scalar.lock().unwrap();
+            for (index, visual_state) in visual_states.iter_mut().enumerate() {
+                *visual_state = scalar.host_visual_state(index);
+            }
+        }
         let refresh = {
             let state = self.state.lock().unwrap();
-            state.hit_region.is_none()
-                || state.last_visual_revision != revision
-                || state.last_visual_value.to_bits() != value.to_bits()
-                || writing
+            visual_states
+                .iter()
+                .enumerate()
+                .any(|(index, (revision, value, writing))| {
+                    (index == Self::osc1_index() && state.hit_regions[index].is_none())
+                        || state.last_visual_revisions[index] != *revision
+                        || state.last_visual_values[index].to_bits() != value.to_bits()
+                        || *writing
+                })
         };
         if refresh {
             self.refresh_visual();
@@ -848,7 +895,7 @@ impl IPlugViewTrait for EditorView {
         state.native = None;
         state.frame = None;
         state.run_loop = None;
-        state.hit_region = None;
+        state.hit_regions = std::array::from_fn(|_| None);
         state.pointer_drag = None;
         state.pointer_grabbed = false;
         kResultOk
@@ -858,7 +905,7 @@ impl IPlugViewTrait for EditorView {
         if self.ui_thread_error() || distance == 0. {
             return kResultFalse;
         }
-        let result = self.step_osc1_pos(f64::from(distance), false);
+        let result = self.step_focused_scalar(f64::from(distance), false);
         if result == kResultOk {
             self.refresh_visual();
         }
@@ -873,7 +920,7 @@ impl IPlugViewTrait for EditorView {
             return kResultFalse;
         };
         let fine = modifiers & KeyModifier_::kShiftKey as int16 != 0;
-        let result = self.step_osc1_pos(units, fine);
+        let result = self.step_focused_scalar(units, fine);
         if result == kResultOk
             && let Some(index) = arrow_key_index(key_code)
         {
