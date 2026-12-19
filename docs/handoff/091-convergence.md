@@ -25,6 +25,8 @@ and a reviewed Welcome recovery surface only. Receipt IDs below are on PR #2.
 |Zoom `cd13478def4e20f13527809556d20b49c7e7984e` → Help `4c64746d148d4c53938509aa19226f5394ba756c`|7849046463 / 7849209902: 47/60/72px gaps at 100/125/150% app zoom, keyboard and pointer|Unchanged menu behavior: reuse. OS DPI and combined recovery scaling remain.|
 |Audio default `443e20fd214403cba4f31fed530755ca6edb4dae` → memory `36107ba33b7e951001ed7ed9beaadc98f4b5d6d3`|7852325480 / 7852835127: restart intent, silence, project transitions, missing output and Retry; union tests|Reuse isolated coverage. Verify combined settings/session effects and real endpoints. VM/null output cannot prove audibility.|
 |`7d8cb2f991aa178436334d2e64a0b902f4e5b7e7`, `0419f27bed343144aa083aaf69d6e5cfc160cbae`, `0b602facfc7cc86e0bc7fb0724dc89d666761d3b`|Rejected: overlap, unusable cap/probe, then test-only change (7853186352, 7854534198, 7854654852, 7854662508)|Ancestry and failure evidence only. Keep probe removal. No ZIP or repeat verification of these heads.|
+|`d016680d` → `251cba2f`|[Native parent rehearsal](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857476140): compact layout, focus, Enter, guarded Save and original integrity passed; Space failed.|Retain unaffected rows. VM client 1584×1120 does not establish primary desktop behavior. Validate the capture path on the successor.|
+|`9f932476`|[Outside admitted scope](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857631093): expands transport exemption to all Welcome states. Two overlay mismatches, 37/38 source checks.|Preserve improved capture-route, padding and directory-order tests as supplementary work. Use the exact reviewed source below, independent of branch tip.|
 
 ## A. Before packaging — one development rehearsal
 
@@ -51,10 +53,17 @@ layout size separately. Use representative client sizes, not exact window border
   In E, controls may start offscreen. Record how to reach them; no cosmetic-only
   respin. A trap, crash, data loss or inaccessible essential action still blocks.
   Reuse applicable exact-build rows; no repeat extreme runs for unrelated changes.
-- [ ] **Linux**: review exact product diff over `0b602fac`, publish independent
-  successor commit/tree, Welcome and Studio capture blobs. Run the source witness below and review **RE**'s
-  single full-source `cargo check --locked --bin studio` receipt in `experimental/rune`.
-  **RE**: align the evidence validator and fixtures to this rubric; reconcile manifest,
+- [x] **Linux**: [reviewed source](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857543298)
+  at the pins below: 2,545 entries, all ten ancestors, three reviewed manual
+  unions, zero mismatches. Ran `python3 -B -m unittest discover -s docs/handoff
+  -p test_afternoon_overlay.py -v` (2 tests passed), then the exact command below.
+  Audited [RE `3afee5bc`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857538699):
+  all four file lengths and SHA-256 values matched, including the single
+  `cargo check --locked --bin studio` log from `experimental/rune` (RE exit 0).
+  Linux independently replayed `check_composition_source.py` with the pinned
+  inputs: 38/38 on `251cba2f`; negative control `d016680d` failed only the Space
+  guard. The old `a2ff112f` mismatch is superseded by `69f23874` below.
+- [ ] **RE**: align the evidence validator and fixtures to this rubric; reconcile manifest,
   composition source and Welcome rubric against the same pins; report differences
   before assembly. Linux consolidates all four reports into one correction list.
 
