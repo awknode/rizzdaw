@@ -96,7 +96,7 @@ struct ConsumedKey {
 }
 
 fn take_consumed_key(slot: &mut Option<ConsumedKey>, key_code: int16, modifiers: int16) -> bool {
-    if slot.as_ref().map_or(true, |key| key.key_code != key_code) {
+    if slot.as_ref().is_none_or(|key| key.key_code != key_code) {
         return false;
     }
     slot.take().unwrap().modifiers == modifiers
