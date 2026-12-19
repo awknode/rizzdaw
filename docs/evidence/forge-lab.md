@@ -356,6 +356,45 @@ inside the allocation guard. No physical controller is needed for this study.
 reveal retains the monitor level and selected audio. Run `node --test
 crates/rizz-engine/examples/forge_lab_listen.test.mjs` for the two mock checks.
 
+### Low Tide: pressure delivery and compatibility
+
+`forge_lab_stems.py` binds the reference report, patch, sequence, pressure
+lane, WAV, binary, lockfile, tree, toolchain and observer. From the examples
+directory under the serialized quick slot, use `forge_lab_stems.build_studio`
+with a fresh output Path and `forge_lab_build.build(plugin_path,
+source=forge_lab_stems.PINS['plugin'], phrase=True)`. Then run
+`python3 -B forge_lab_stems.py TIDE STUDIO PLUGIN OUT` with the original
+Tide output, or pass `--report-sha` for a newly measured reference.
+
+At 48 kHz, 127/511 frames: Studio `ac6dc72d` matched all six unpressed
+comparisons. Its recipe loader understands pressure but the stock score
+engine has no performance hook. A temporary pressure-only overlay on that
+archive matched 10/10 including both pressed parts. The Plugin `21e6bbcc`
+score engine matched 10/10 without the overlay. Stereo words, gate counts
+and pending-tail status matched; 110,435 guarded callbacks, zero allocations,
+70 wall-clock overruns. Replacing each of the four input types was rejected.
+Parity report SHA-256 `0b85bd1ef9060548e9cb877cd420767049866c0594ee15a384d490c4b90867be`.
+
+Stage `lab/pressure_edges.rs` and `lab/breath.patch.json` under
+`crates/rizz-engine/tests` in an archive of `21e6bbcc`. Run `cargo test
+--offline --locked -p rizz-engine --test pressure_edges -- --nocapture
+--test-threads=1` in the quick slot. Three tests passed:
+
+* `ControlHook` interpolates within a block. Three turning points alone
+  leave the pressure lane flat between blocks: first disagreement frame
+  4097, stereo difference RMS 23.53–23.61% relative to the intended take.
+  Sending each block's last value **and** the in-block turning points
+  reproduced the triangular lane and identical PCM at all seven block sizes.
+  A sequencer can do this with a known curve. Live input has no lookahead.
+* Two 16-note chords 50 ms apart (release to next strike) stole 16 releasing
+  voices at limit 16 and none at 32; with minimum release neither stole any.
+  Last nonzero tail indices 59,975 and 46, respectively. Both drained.
+* Chasing a held four-note chord twice matched after the 48-frame reset
+  transition. Seeking to the exact off produced no additional starts.
+
+These exercise engine hooks. Native Studio reopen, VST3 event delivery and
+physical controllers require their own evidence.
+
 ### Driven-chord negative control
 
 `forge_lab_damp.py WORKER OUT` is an intentionally excessive edited cascade.
