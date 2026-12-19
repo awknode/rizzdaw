@@ -112,7 +112,9 @@ def moduleinfo_schema_consistent(document):
     )
 
 
-def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False):
+def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False, context=None):
+    if context is None:
+        context = {}
     ok = True
     if not zip_path or not zip_path.is_file():
         return add(checks, "forge-package-zip-readable", False, f"ZIP is not a file: {zip_path}")
@@ -142,6 +144,7 @@ def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False):
         ok &= add(checks, "forge-vst3-class-id", manifest.get("vst3_class_id") == CLASS_ID,
                   "manifest carries the expected VST3 class ID")
         modules = manifest.get("modules") if isinstance(manifest.get("modules"), dict) else {}
+        context["manifest_modules"] = modules
         ok &= add(checks, "forge-modules-present", bool(modules), f"manifest declares {len(modules)} module(s)")
         module_rows_ok = True
         module_payloads_ok = True
@@ -203,6 +206,8 @@ def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False):
                 and sha256_bytes(payload) == moduleinfo_digest
                 and moduleinfo_schema_consistent(document)
             )
+            if moduleinfo_ok and isinstance(document, dict):
+                context["moduleinfo_version"] = document.get("Version")
             moduleinfo_detail = (
                 "moduleinfo member, manifest hash and Unicode factory metadata are consistent"
                 if moduleinfo_ok else
@@ -213,7 +218,9 @@ def validate_zip(zip_path, expected_revision, checks, require_moduleinfo=False):
             notices = archive.read("THIRD_PARTY_LICENSES.md").decode("utf-8")
         except (KeyError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
             notices = ""
-        missing_notices = [name for name in NOTICE_NAMES if not re.search(rf"(?m)^-\s+`?{re.escape(name)}\s+[0-9]", notices)]
+        context["notices_text"] = notices
+        notice_rows = re.findall(r"(?m)^- `([^`]+)`", notices)
+        missing_notices = [name for name in NOTICE_NAMES if not any(row.startswith(name + " ") for row in notice_rows)]
         ok &= add(checks, "forge-required-notices", not missing_notices,
                   "required dependency notice rows are present" if not missing_notices else "missing: " + ", ".join(missing_notices))
         validation = manifest.get("validation") if isinstance(manifest.get("validation"), dict) else {}
@@ -308,6 +315,106 @@ def validate_matrix(matrix_path, fixture_root, checks):
     return ok
 
 
+def validate_inventory(inventory_path, lockfile_path, context, checks, expected_target):
+    ok = True
+    inventory = read_json_file(inventory_path) if inventory_path else None
+    ok &= add(checks, "forge-inventory-readable", isinstance(inventory, dict), "locked dependency/license inventory JSON is readable")
+    if not isinstance(inventory, dict):
+        return False
+    basic_ok = (
+        inventory.get("schema_version") == 1
+        and inventory.get("tool") == "inventory_dependencies"
+        and inventory.get("ok") is True
+        and inventory.get("findings") == []
+        and inventory.get("include_dev_dependencies") is False
+    )
+    ok &= add(checks, "forge-inventory-schema", basic_ok,
+              "inventory is a passing locked runtime inventory without dev dependencies or findings")
+    roots = inventory.get("root_package_names") if isinstance(inventory.get("root_package_names"), list) else []
+    targets = inventory.get("target_triples") if isinstance(inventory.get("target_triples"), list) else []
+    scope_ok = roots == ["forge-vst3"] and expected_target in targets
+    ok &= add(checks, "forge-inventory-scope", scope_ok,
+              f"inventory root is forge-vst3 and includes target {expected_target}")
+    lock_ok = False
+    if lockfile_path and lockfile_path.is_file() and HEX64.fullmatch(str(inventory.get("cargo_lock_sha256", ""))):
+        lock_ok = inventory.get("cargo_lock_sha256") == sha256_file(lockfile_path)
+    ok &= add(checks, "forge-inventory-lockfile-current", lock_ok,
+              "inventory Cargo.lock hash matches the exact locked dependency file" if lock_ok else
+              "inventory Cargo.lock hash is missing or does not match the supplied lockfile (stale inventory)")
+    packages = inventory.get("packages") if isinstance(inventory.get("packages"), list) else []
+    count_ok = isinstance(inventory.get("package_count"), int) and inventory.get("package_count") == len(packages) and bool(packages)
+    ok &= add(checks, "forge-inventory-package-count", count_ok,
+              f"inventory declares {inventory.get('package_count')} packages and carries {len(packages)} rows")
+    by_name = {}
+    rows_ok = isinstance(packages, list) and bool(packages)
+    for row in packages:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            rows_ok = False
+            continue
+        by_name.setdefault(row["name"], []).append(row)
+    root_rows = by_name.get("forge-vst3", [])
+    root_ok = len(root_rows) == 1 and root_rows[0].get("scopes") == ["root"] and root_rows[0].get("license") == "MIT OR Apache-2.0" and bool(root_rows[0].get("version"))
+    rows_ok &= root_ok
+    dependency_versions = {}
+    for name in NOTICE_NAMES:
+        rows = by_name.get(name, [])
+        if len(rows) != 1:
+            rows_ok = False
+            continue
+        row = rows[0]
+        dependency_versions[name] = row.get("version")
+        registry_checksum_ok = row.get("source_kind") != "registry" or HEX64.fullmatch(str(row.get("checksum", ""))) is not None
+        if ("runtime" not in (row.get("scopes") if isinstance(row.get("scopes"), list) else [])
+                or not isinstance(row.get("version"), str) or not row["version"]
+                or not isinstance(row.get("license"), str) or not row["license"]
+                or not registry_checksum_ok):
+            rows_ok = False
+    ok &= add(checks, "forge-inventory-required-dependencies", rows_ok,
+              "root and required runtime dependencies carry exact versions, licenses, scopes and registry checksums")
+    notices = context.get("notices_text", "")
+    notice_versions = {}
+    for notice_row in re.findall(r"(?m)^- `([^`]+)`", notices):
+        name, separator, version = notice_row.partition(" ")
+        if separator:
+            notice_versions[name] = version
+    notice_match_ok = bool(notices) and all(notice_versions.get(name) == dependency_versions.get(name) for name in NOTICE_NAMES)
+    ok &= add(checks, "forge-notice-inventory-version-match", notice_match_ok,
+              "bundled notice dependency versions exactly match the locked inventory" if notice_match_ok else
+              "bundled notices are absent or name/version rows do not match the locked inventory")
+    moduleinfo_version = context.get("moduleinfo_version")
+    root_version = root_rows[0].get("version") if root_rows and isinstance(root_rows[0], dict) else None
+    version_ok = bool(root_version) and moduleinfo_version == root_version
+    ok &= add(checks, "forge-moduleinfo-inventory-version-match", version_ok,
+              f"moduleinfo version {moduleinfo_version} matches locked root package version {root_version}")
+    return ok
+
+
+def validate_external_hashes(zip_path, inventory_path, expected_zip_sha256, expected_inventory_sha256, expected_module_sha256, context, checks):
+    ok = True
+    if expected_zip_sha256:
+        actual = sha256_file(zip_path) if zip_path and zip_path.is_file() else None
+        ok &= add(checks, "forge-external-zip-hash", actual == expected_zip_sha256,
+                  f"ZIP SHA-256 is {actual}")
+    if expected_inventory_sha256:
+        actual = sha256_file(inventory_path) if inventory_path and inventory_path.is_file() else None
+        ok &= add(checks, "forge-external-inventory-hash", actual == expected_inventory_sha256,
+                  f"inventory SHA-256 is {actual}")
+    modules = context.get("manifest_modules") if isinstance(context.get("manifest_modules"), dict) else {}
+    for platform, expected in sorted(expected_module_sha256.items()):
+        row = modules.get(platform) if isinstance(modules.get(platform), dict) else {}
+        actual = row.get("sha256")
+        ok &= add(checks, f"forge-external-{platform}-module-hash", actual == expected,
+                  f"{platform} manifest module SHA-256 is {actual}")
+    return ok
+
+
+def parse_module_hash(value):
+    platform, separator, digest = value.partition("=")
+    if not separator or platform not in MODULE_NAMES or not HEX64.fullmatch(digest):
+        raise ValueError("expected platform=sha256 with platform linux or windows")
+    return platform, digest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zip", type=Path, help="standalone Forge package ZIP")
@@ -315,6 +422,12 @@ def main():
     parser.add_argument("--fixture-root", type=Path, help="portable-state fixture root containing states/")
     parser.add_argument("--expected-source-revision", required=True)
     parser.add_argument("--require-moduleinfo", action="store_true", help="require canonical format-v2 moduleinfo metadata even if the manifest omits module_info")
+    parser.add_argument("--inventory", type=Path, help="locked runtime dependency/license inventory JSON for the exact plugin source")
+    parser.add_argument("--lockfile", type=Path, help="exact plugins/forge-vst3/Cargo.lock used to generate the inventory")
+    parser.add_argument("--expected-target", default="x86_64-unknown-linux-gnu", help="release target triple expected in the inventory")
+    parser.add_argument("--expected-zip-sha256", help="externally recorded SHA-256 of the package ZIP")
+    parser.add_argument("--expected-inventory-sha256", help="externally recorded SHA-256 of the inventory JSON")
+    parser.add_argument("--expected-module-sha256", action="append", default=[], metavar="PLATFORM=SHA256", help="externally recorded module hash for linux or windows; repeatable")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if not HEX40.fullmatch(args.expected_source_revision):
@@ -326,16 +439,43 @@ def main():
     if args.require_moduleinfo and not args.zip:
         print("ERROR: --require-moduleinfo requires --zip", file=sys.stderr)
         return 2
+    if args.inventory and not args.zip:
+        print("ERROR: --inventory requires --zip so notices/moduleinfo can be cross-checked", file=sys.stderr)
+        return 2
+    if args.inventory and not args.lockfile:
+        print("ERROR: --inventory requires --lockfile for stale-inventory detection", file=sys.stderr)
+        return 2
+    if args.expected_zip_sha256 and not HEX64.fullmatch(args.expected_zip_sha256):
+        print("ERROR: --expected-zip-sha256 must be lowercase SHA-256", file=sys.stderr)
+        return 2
+    if args.expected_inventory_sha256 and not HEX64.fullmatch(args.expected_inventory_sha256):
+        print("ERROR: --expected-inventory-sha256 must be lowercase SHA-256", file=sys.stderr)
+        return 2
+    if (args.expected_zip_sha256 or args.expected_module_sha256) and not args.zip:
+        print("ERROR: external artifact hash checks require --zip", file=sys.stderr)
+        return 2
+    try:
+        expected_module_hashes = dict(parse_module_hash(value) for value in args.expected_module_sha256)
+    except ValueError as error:
+        print(f"ERROR: --expected-module-sha256: {error}", file=sys.stderr)
+        return 2
+    if len(expected_module_hashes) != len(args.expected_module_sha256):
+        print("ERROR: duplicate --expected-module-sha256 platform", file=sys.stderr)
+        return 2
     if args.json:
         output = args.json.resolve()
-        inputs = [path.resolve() for path in (args.zip, args.matrix) if path]
+        inputs = [path.resolve() for path in (args.zip, args.matrix, args.inventory, args.lockfile) if path]
         if output in inputs:
-            print("ERROR: --json must not overwrite --zip or --matrix", file=sys.stderr)
+            print("ERROR: --json must not overwrite an input file", file=sys.stderr)
             return 2
     checks = []
+    context = {}
     ok = True
     if args.zip:
-        ok &= validate_zip(args.zip, args.expected_source_revision, checks, require_moduleinfo=args.require_moduleinfo)
+        ok &= validate_zip(args.zip, args.expected_source_revision, checks, require_moduleinfo=args.require_moduleinfo, context=context)
+    if args.inventory:
+        ok &= validate_inventory(args.inventory, args.lockfile, context, checks, args.expected_target)
+    ok &= validate_external_hashes(args.zip, args.inventory, args.expected_zip_sha256, args.expected_inventory_sha256, expected_module_hashes, context, checks)
     if args.matrix:
         ok &= validate_matrix(args.matrix, args.fixture_root, checks)
     report = {
@@ -343,6 +483,18 @@ def main():
         "tool": TOOL,
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "expected_source_revision": args.expected_source_revision,
+        "inputs": {
+            "zip": str(args.zip) if args.zip else None,
+            "inventory": str(args.inventory) if args.inventory else None,
+            "lockfile": str(args.lockfile) if args.lockfile else None,
+            "matrix": str(args.matrix) if args.matrix else None,
+        },
+        "external_expectations": {
+            "zip_sha256": args.expected_zip_sha256,
+            "inventory_sha256": args.expected_inventory_sha256,
+            "module_sha256": expected_module_hashes,
+            "target": args.expected_target,
+        },
         "checks": checks,
         "passed_count": sum(1 for row in checks if row["status"] == "passed"),
         "failed_count": sum(1 for row in checks if row["status"] == "failed"),
