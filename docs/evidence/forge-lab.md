@@ -425,6 +425,27 @@ Audition copies use a fixed monitor trim with −20 LUFS matched alternatives;
 the original float files under `float-measurements` are measurement inputs.
 Together: 107,630 guarded callbacks, 138 elapsed overruns, zero allocations.
 
+### Arcwire and Low Tide call and response
+
+`forge_lab_arcwire.py WORKER STUDIO/studio NEW_OUT` compares the complete
+`lab/arcwire.patch.json` with its two fast strike routes alone. ENV3 shapes
+the initial frame and cutoff. ENV2 opens the stereo glass layer over 360 ms;
+velocity steers both events without requiring pressure. On A2 at velocity
+113 the relative waveform difference from the strike control grew from
+5.21% (first 40 ms) to 71.76% (320–400 ms). Isolated tails ended after
+16,551 frames and mono loss was below 0.04 dB in both registers. The two
+arms in each register matched across Lab 127/511 and stock Studio 127.
+20,400 guarded callbacks, no allocations or elapsed overruns. Three consumer
+schemas accepted the recipe.
+
+`forge_lab_duet.py WORKER TIDE NEW_OUT` retains all surviving note timings
+and releases while changing the chord voicing. With one, two, three and four
+notes respectively, mix peak was 0.0765, 0.0896, 0.1015 and 0.1078. Alternating
+lower and upper responses peaked at 0.0945 with 0.0021 dB whole-take bass
+mono loss. Original and alternate matched at −19.98 and −20.01 LUFS. Four
+partition pairs matched; 33,980 guarded callbacks, zero allocations, 25
+elapsed overruns.
+
 ### Driven-chord negative control
 
 `forge_lab_damp.py WORKER OUT` is an intentionally excessive edited cascade.

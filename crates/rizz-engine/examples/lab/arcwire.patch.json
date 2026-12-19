@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "set": {
+    "osc1.table": "Felt Tooth",
+    "osc1.pos": 0.19,
+    "osc1.level": 0.29,
+    "osc1.unison": 1,
+    "osc2.table": "Glass Pennant",
+    "osc2.pos": 0.08,
+    "osc2.level": 0.0,
+    "osc2.unison": 3,
+    "osc2.detune": 0.071,
+    "osc2.random": 0.36,
+    "osc2.spread": 0.88,
+    "osc2.blend": 0.58,
+    "filter1.mode": "low",
+    "filter1.cutoff": 0.39,
+    "filter1.resonance": 0.24,
+    "env1.attack": 0.0022,
+    "env1.decay": 0.65,
+    "env1.sustain": 0.76,
+    "env1.release": 0.59,
+    "env2.attack": 0.036,
+    "env2.attack_curve": 0.68,
+    "env2.decay": 0.63,
+    "env2.sustain": 0.28,
+    "env2.release": 0.41,
+    "env3.attack": 0.0001,
+    "env3.decay": 0.43,
+    "env3.sustain": 0.0,
+    "env3.release": 0.34
+  },
+  "route": [
+    {"slot": 1, "source": "env3", "via": "velocity", "dest": "osc1.pos", "depth": 0.54},
+    {"slot": 2, "source": "env3", "via": "velocity", "dest": "filter1.cutoff", "depth": 0.22},
+    {"slot": 3, "source": "env2", "via": "velocity", "dest": "osc2.level", "depth": 0.34},
+    {"slot": 4, "source": "env2", "via": "velocity", "dest": "osc2.pos", "depth": 0.79},
+    {"slot": 5, "source": "env2", "via": "velocity", "dest": "filter1.cutoff", "depth": 0.37}
+  ]
+}
