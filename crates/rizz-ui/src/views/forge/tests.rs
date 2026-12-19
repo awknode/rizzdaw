@@ -2299,6 +2299,13 @@ fn playable_keybed_primary_mouse_hold_is_exact_and_secondary_input_is_inert() {
     };
     assert_eq!(owner, KeybedOwner::Pointer(0));
     assert_eq!(h.state().0.keybed.held_count(), 1);
+    h.run_steps(2);
+    assert_eq!(
+        h.query_all_by_label("White key C4 held by pointer 0")
+            .count(),
+        1,
+        "held state must be exposed in the key accessibility name"
+    );
 
     h.event(egui::Event::PointerButton {
         pos,
@@ -2336,6 +2343,8 @@ fn playable_keybed_primary_mouse_hold_is_exact_and_secondary_input_is_inert() {
         vec![KeybedIntent::NoteOff { token }]
     );
     assert_eq!(h.state().0.keybed.held_count(), 0);
+    h.run_steps(2);
+    assert_eq!(h.query_all_by_label("White key C4").count(), 1);
     assert_eq!(h.state().1.patch(), &opening_patch);
 }
 
@@ -2487,6 +2496,68 @@ fn playable_keybed_multitouch_overlap_and_cancel_use_distinct_exact_tokens() {
         }]
     );
     assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
+fn playable_keybed_unrelated_mouse_release_survives_same_frame_touch_input() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let mouse_pos = h.get_by_label("White key C4").rect().center();
+    let touch_pos = h.get_by_label("White key D4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(mouse_pos),
+        egui::Event::PointerButton {
+            pos: mouse_pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: mouse_token,
+        key: 60,
+        ..
+    } = opening[0]
+    else {
+        panic!("unexpected mouse opening: {opening:?}");
+    };
+
+    h.input_mut().events.extend([
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(9),
+            phase: egui::TouchPhase::Start,
+            pos: touch_pos,
+            force: None,
+        },
+        egui::Event::PointerButton {
+            pos: mouse_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let mixed = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        mixed.len(),
+        2,
+        "touch and unrelated mouse release both apply"
+    );
+    assert!(
+        mixed
+            .iter()
+            .any(|intent| matches!(intent, KeybedIntent::NoteOn { key: 62, .. })),
+        "missing independent touch note-on: {mixed:?}"
+    );
+    assert!(
+        mixed.contains(&KeybedIntent::NoteOff { token: mouse_token }),
+        "unrelated mouse release was incorrectly suppressed: {mixed:?}"
+    );
 }
 
 #[test]

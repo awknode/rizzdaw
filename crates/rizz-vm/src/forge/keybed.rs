@@ -777,6 +777,21 @@ fn key_view(keybed: &Keybed, frame: KeybedKeyFrame) -> KeybedKeyView {
         .map(|held| keybed_owner_summary(held.owner))
         .collect::<Vec<_>>()
         .join(", ");
+    let color = if frame.black { "Black" } else { "White" };
+    let accessibility_label = if held.is_empty() {
+        format!("{color} key {note}")
+    } else {
+        format!("{color} key {note} held by {owner_summary}")
+    };
+    let accessibility_help = if held.is_empty() {
+        format!(
+            "Hold {note} at the selected keybed velocity. Pointer input uses only the primary button; blur, close or cancellation releases the exact token."
+        )
+    } else {
+        format!(
+            "{note} is held by {owner_summary}. Blur, close, cancellation or the exact primary-owner release retires the held token."
+        )
+    };
     KeybedKeyView {
         key: frame.key,
         black: frame.black,
@@ -784,15 +799,8 @@ fn key_view(keybed: &Keybed, frame: KeybedKeyFrame) -> KeybedKeyView {
         held: !held.is_empty(),
         held_count: held.len(),
         owner_summary,
-        accessibility_label: format!(
-            "{} key {}",
-            if frame.black { "Black" } else { "White" },
-            note
-        ),
-        accessibility_help: format!(
-            "Hold {} at the selected keybed velocity. Pointer input uses only the primary button; blur, close or cancellation releases the exact token.",
-            note
-        ),
+        accessibility_label,
+        accessibility_help,
         bounds: frame.bounds,
     }
 }

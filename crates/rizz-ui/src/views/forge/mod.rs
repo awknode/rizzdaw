@@ -117,6 +117,8 @@ pub struct Editor {
     keybed_enabled: bool,
     keybed: Keybed,
     keybed_intents: Vec<KeybedIntent>,
+    keybed_touch_owners: std::collections::BTreeMap<(u64, u64), u64>,
+    keybed_next_touch_owner: u64,
     audition_touch_enabled: bool,
     audition_touch: AuditionTouch,
     audition_intents: Vec<AuditionIntent>,
@@ -168,6 +170,7 @@ impl Editor {
     /// Host focus/visibility loss must retire every open keybed hold. Unknown
     /// or already-released owners are idempotent no-ops in the canonical model.
     pub fn keybed_host_blur(&mut self) {
+        self.keybed_touch_owners.clear();
         let intents = self.keybed.blur();
         self.queue_keybed_intents(intents);
     }
@@ -175,12 +178,36 @@ impl Editor {
     /// Host editor close/teardown uses the same deterministic all-holds-off
     /// cleanup as blur.
     pub fn keybed_host_close(&mut self) {
+        self.keybed_touch_owners.clear();
         let intents = self.keybed.close();
         self.queue_keybed_intents(intents);
     }
 
     fn queue_keybed_intents(&mut self, intents: impl IntoIterator<Item = KeybedIntent>) {
         self.keybed_intents.extend(intents);
+    }
+
+    fn keybed_touch_owner(&mut self, device: egui::TouchDeviceId, id: egui::TouchId) -> u64 {
+        let key = (device.0, id.0);
+        if let Some(owner) = self.keybed_touch_owners.get(&key) {
+            return *owner;
+        }
+        // Mouse is owner zero and assistive taps are owner one. Touch contacts
+        // are allocated collision-free owners in the high-bit namespace rather
+        // than hashing device/id pairs together.
+        let sequence = if self.keybed_next_touch_owner == 0 {
+            1
+        } else {
+            self.keybed_next_touch_owner
+        };
+        self.keybed_next_touch_owner = sequence.wrapping_add(1);
+        let owner = (1_u64 << 63) | sequence;
+        self.keybed_touch_owners.insert(key, owner);
+        owner
+    }
+
+    fn release_keybed_touch_owner(&mut self, device: egui::TouchDeviceId, id: egui::TouchId) {
+        self.keybed_touch_owners.remove(&(device.0, id.0));
     }
 
     /// Opt in to rendering audition-touch controls. Hosts must only enable
@@ -1104,13 +1131,22 @@ impl Editor {
         const MOUSE_POINTER: u64 = 0;
         let events = ui.input(|input| input.events.clone());
         // egui reports primary touch additionally as ordinary pointer input.
-        // When touch events are present, the explicit touch stream owns those
-        // contacts for this frame; otherwise one finger would open both the
-        // mouse owner and its multi-pointer owner. A plain mouse frame has no
-        // touch events and still uses the mouse path below.
-        let has_touch_events = events
+        // Suppress only primary pointer positions mirrored by an explicit
+        // touch event in this frame, so one finger cannot open both the mouse
+        // owner and its multi-pointer owner while an independent mouse can
+        // still press/release elsewhere in the same frame.
+        let touch_positions: Vec<egui::Pos2> = events
             .iter()
-            .any(|event| matches!(event, egui::Event::Touch { .. }));
+            .filter_map(|event| match event {
+                egui::Event::Touch { pos, .. } => Some(*pos),
+                _ => None,
+            })
+            .collect();
+        let mirrored_touch = |pos: egui::Pos2| {
+            touch_positions
+                .iter()
+                .any(|touch| (touch.x - pos.x).abs() <= 0.01 && (touch.y - pos.y).abs() <= 0.01)
+        };
         let primary_down = ui.input(|input| input.pointer.primary_down());
         let window_focused = ui.input(|input| input.focused);
         let text_editing = ui.ctx().text_edit_focused();
@@ -1125,8 +1161,11 @@ impl Editor {
                     button,
                     pressed,
                     ..
-                } if !has_touch_events => {
+                } => {
                     let button = Self::keybed_pointer_button(button);
+                    if button == KeybedPointerButton::Primary && mirrored_touch(pos) {
+                        continue;
+                    }
                     if pressed {
                         if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
                             match self.keybed.pointer_down(MOUSE_POINTER, key, button) {
@@ -1139,7 +1178,7 @@ impl Editor {
                         self.queue_keybed_intents(intents);
                     }
                 }
-                egui::Event::PointerMoved(pos) if primary_down && !has_touch_events => {
+                egui::Event::PointerMoved(pos) if primary_down && !mirrored_touch(pos) => {
                     if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
                         match self.keybed.pointer_move(MOUSE_POINTER, key) {
                             Ok(intents) => self.queue_keybed_intents(intents),
@@ -1153,45 +1192,54 @@ impl Editor {
                     phase,
                     pos,
                     ..
-                } => {
-                    // Zero is the reference host's mouse owner. Shift mixed
-                    // device/touch ids into the high owner range so independent
-                    // touch points and the mouse cannot share ownership by accident.
-                    let mixed = id.0 ^ device_id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-                    let pointer = (mixed & !(1_u64 << 63)) | (1_u64 << 63);
-                    match phase {
-                        egui::TouchPhase::Start => {
-                            if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
-                                match self.keybed.pointer_down(
-                                    pointer,
-                                    key,
-                                    KeybedPointerButton::Primary,
-                                ) {
-                                    Ok(intents) => self.queue_keybed_intents(intents),
-                                    Err(error) => self.error = Some(error),
-                                }
+                } => match phase {
+                    egui::TouchPhase::Start => {
+                        let pointer = self.keybed_touch_owner(device_id, id);
+                        if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                            match self.keybed.pointer_down(
+                                pointer,
+                                key,
+                                KeybedPointerButton::Primary,
+                            ) {
+                                Ok(intents) => self.queue_keybed_intents(intents),
+                                Err(error) => self.error = Some(error),
                             }
                         }
-                        egui::TouchPhase::Move => {
-                            if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
-                                match self.keybed.pointer_move(pointer, key) {
-                                    Ok(intents) => self.queue_keybed_intents(intents),
-                                    Err(error) => self.error = Some(error),
-                                }
+                    }
+                    egui::TouchPhase::Move => {
+                        let Some(pointer) =
+                            self.keybed_touch_owners.get(&(device_id.0, id.0)).copied()
+                        else {
+                            continue;
+                        };
+                        if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                            match self.keybed.pointer_move(pointer, key) {
+                                Ok(intents) => self.queue_keybed_intents(intents),
+                                Err(error) => self.error = Some(error),
                             }
                         }
-                        egui::TouchPhase::End => {
+                    }
+                    egui::TouchPhase::End => {
+                        if let Some(pointer) =
+                            self.keybed_touch_owners.get(&(device_id.0, id.0)).copied()
+                        {
                             let intents = self
                                 .keybed
                                 .pointer_up(pointer, KeybedPointerButton::Primary);
                             self.queue_keybed_intents(intents);
                         }
-                        egui::TouchPhase::Cancel => {
+                        self.release_keybed_touch_owner(device_id, id);
+                    }
+                    egui::TouchPhase::Cancel => {
+                        if let Some(pointer) =
+                            self.keybed_touch_owners.get(&(device_id.0, id.0)).copied()
+                        {
                             let intents = self.keybed.pointer_cancel(pointer);
                             self.queue_keybed_intents(intents);
                         }
+                        self.release_keybed_touch_owner(device_id, id);
                     }
-                }
+                },
                 egui::Event::Key {
                     key,
                     pressed,
@@ -1422,17 +1470,20 @@ impl Editor {
                     outer.min + vec2(status.x, status.y),
                     vec2(status.width, status.height),
                 );
-                ui.painter().text(
-                    pos2(status_rect.left(), status_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    &view.status_text,
-                    theme::body(10.),
-                    if view.held_count > 0 {
-                        AQUA
-                    } else {
-                        theme::TEXT_DIM
-                    },
-                );
+                ui.put(
+                    status_rect,
+                    egui::Label::new(
+                        RichText::new(&view.status_text)
+                            .font(theme::body(10.))
+                            .color(if view.held_count > 0 {
+                                AQUA
+                            } else {
+                                theme::TEXT_DIM
+                            }),
+                    )
+                    .selectable(false),
+                )
+                .on_hover_text(&view.accessibility_status);
             };
             if host_width < crate::vm::forge::keybed::KEYBED_MINIMUM_WIDTH {
                 egui::ScrollArea::horizontal()

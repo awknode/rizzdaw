@@ -5335,6 +5335,7 @@ pub struct KeybedVectorReport {
     pub physical_note_key: u8,
     pub physical_repeat_no_duplicate: bool,
     pub physical_release_exact: bool,
+    pub held_state_accessible: bool,
     pub held_velocity_captured: bool,
     pub octave_shift_preserves_held_pitch: bool,
     pub high_physical_rejected: bool,
@@ -5459,6 +5460,21 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         single_keybed_on(&physical_on)?;
     let physical_repeat_no_duplicate =
         physical.press_physical(KeybedPhysicalKey::A)?.is_empty() && physical.held_count() == 1;
+    let held_view = keybed_view(&physical, 420., compact_required_height)?;
+    let held_state_accessible = held_view
+        .white_keys
+        .iter()
+        .chain(&held_view.black_keys)
+        .any(|key| {
+            key.key == physical_note_key
+                && key.held
+                && key.accessibility_label.contains("held by physical A")
+                && key
+                    .accessibility_help
+                    .contains("exact primary-owner release")
+        })
+        && held_view.status_text.contains("physical A")
+        && held_view.accessibility_status.contains("physical A");
     let octave_changed = physical.octave_up();
     let octave_shift_preserves_held_pitch = octave_changed
         && physical
@@ -5533,6 +5549,7 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         physical_note_key,
         physical_repeat_no_duplicate,
         physical_release_exact,
+        held_state_accessible,
         held_velocity_captured,
         octave_shift_preserves_held_pitch,
         high_physical_rejected,
@@ -5568,6 +5585,7 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         || report.physical_note_key != 60
         || !report.physical_repeat_no_duplicate
         || !report.physical_release_exact
+        || !report.held_state_accessible
         || !report.held_velocity_captured
         || !report.octave_shift_preserves_held_pitch
         || !report.high_physical_rejected
