@@ -103,27 +103,27 @@ mod windows {
     use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
-        CreateCompatibleDC, CreateFontW, CreatePen, CreateRectRgn, CreateSolidBrush, DEFAULT_CHARSET,
-        DeleteDC, DeleteObject, Ellipse, EndPaint, FW_NORMAL, FillRect, GetStockObject,
-        OUT_DEFAULT_PRECIS, InvalidateRect, LineTo, MoveToEx, NULL_PEN, PAINTSTRUCT, PS_SOLID,
-        SRCCOPY, ScreenToClient, SelectClipRgn, SelectObject, SetBkMode, SetTextAlign, SetTextColor,
-        TA_BASELINE, TRANSPARENT, TextOutW, UpdateWindow,
+        CreateCompatibleDC, CreateFontW, CreatePen, CreateRectRgn, CreateSolidBrush,
+        DEFAULT_CHARSET, DeleteDC, DeleteObject, Ellipse, EndPaint, FW_NORMAL, FillRect,
+        GetStockObject, InvalidateRect, LineTo, MoveToEx, NULL_PEN, OUT_DEFAULT_PRECIS,
+        PAINTSTRUCT, PS_SOLID, SRCCOPY, ScreenToClient, SelectClipRgn, SelectObject, SetBkMode,
+        SetTextAlign, SetTextColor, TA_BASELINE, TRANSPARENT, TextOutW, UpdateWindow,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
-        VK_BACK,
-        VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LMENU,
-        VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_UP,
+        VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LEFT,
+        VK_LMENU, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT,
+        VK_TAB, VK_UP,
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, GetClientRect, GetParent, HTCLIENT, IsWindow, KillTimer,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowPos,
         WHEEL_DELTA, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_ERASEBKGND, WM_KEYDOWN,
-        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST,
-        WM_PAINT, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-        WS_VISIBLE,
+        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+        WM_NCHITTEST, WM_PAINT, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WS_CHILD, WS_CLIPCHILDREN,
+        WS_CLIPSIBLINGS, WS_VISIBLE,
     };
     #[cfg(test)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, WS_OVERLAPPEDWINDOW};
@@ -479,6 +479,7 @@ mod windows {
     fn special_key_keysym(key: u16) -> Option<u32> {
         match key {
             VK_BACK => Some(0xff08),
+            VK_TAB => Some(0xff09),
             VK_RETURN => Some(0xff0d),
             VK_ESCAPE => Some(0xff1b),
             VK_DELETE => Some(0xffff),
@@ -940,15 +941,8 @@ mod x11 {
     type XSetForeground = unsafe extern "C" fn(Display, GC, c_ulong) -> c_int;
     type XSetLineAttributes =
         unsafe extern "C" fn(Display, GC, c_uint, c_int, c_int, c_int) -> c_int;
-    type XSetClipRectangles = unsafe extern "C" fn(
-        Display,
-        GC,
-        c_int,
-        c_int,
-        *mut XRectangle,
-        c_int,
-        c_int,
-    ) -> c_int;
+    type XSetClipRectangles =
+        unsafe extern "C" fn(Display, GC, c_int, c_int, *mut XRectangle, c_int, c_int) -> c_int;
     type XSetClipMask = unsafe extern "C" fn(Display, GC, c_ulong) -> c_int;
     #[repr(C)]
     struct XRectangle {

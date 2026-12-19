@@ -7,6 +7,7 @@ use crate::{
         LFO_LOCAL_KEYS, OSCILLATOR_LOCAL_KEYS,
     },
 };
+use rizz_dsp::forge::params::V1;
 use rizz_vm::forge::{
     Draft, FactoryModification, ForgeEditState, Preset as ForgePreset,
     browser::{
@@ -16,34 +17,31 @@ use rizz_vm::forge::{
     control::{
         LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS, RotaryControlLayout,
         RotaryControlPaint, RotaryControlText, RotaryPlayableFlowLayout, ScalarGestureVisualState,
-        ScalarSnapshot, rotary_control_hit, rotary_control_view, rotary_input_modifiers,
+        ScalarSnapshot, parse, rotary_control_hit, rotary_control_view, rotary_input_modifiers,
         rotary_playable_flow_layout,
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
     envelope::{env1_adsr_view, envelope_adsr_required_height},
     filter::{
-        FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView,
-        filter_response_required_height,
+        FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView, filter_response_required_height,
     },
     lfo::{
-        LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceOptionView,
-        LfoPreviewKind, LfoSectionView, lfo_section_required_height, lfo_section_view,
+        LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceOptionView, LfoPreviewKind,
+        LfoSectionView, lfo_section_required_height, lfo_section_view,
     },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MAX_ROWS, MATRIX_SECTION_MINIMUM_WIDTH,
-        MATRIX_SECTION_SPACING as VM_MATRIX_SECTION_SPACING,
-        MatrixChoiceOptionView,
+        MATRIX_SECTION_SPACING as VM_MATRIX_SECTION_SPACING, MatrixChoiceOptionView,
         MatrixSectionView, matrix_section_required_height, matrix_section_view,
     },
     modulation::RouteField,
     oscillator::{
-        OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
-        OscillatorScalarTaper, OscillatorSectionView, oscillator_section_required_height,
+        OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH, OscillatorScalarTaper,
+        OscillatorSectionView, oscillator_section_required_height,
     },
     peak::{
         OutputPeakMeter, PEAK_INDICATOR_COMPACT_WIDTH, PEAK_INDICATOR_MINIMUM_WIDTH,
-        PeakIndicatorStatus,
-        peak_indicator_required_height, peak_indicator_view,
+        PeakIndicatorStatus, peak_indicator_required_height, peak_indicator_view,
     },
 };
 use std::rc::Rc;
@@ -149,7 +147,10 @@ fn lfo_control_parts(control: usize) -> Option<(usize, usize)> {
         return None;
     }
     let offset = control - LFO_CONTROL_OFFSET;
-    Some((offset / LFO_FOCUS_PER_SECTION, offset % LFO_FOCUS_PER_SECTION))
+    Some((
+        offset / LFO_FOCUS_PER_SECTION,
+        offset % LFO_FOCUS_PER_SECTION,
+    ))
 }
 
 fn matrix_control_index(slot: u64, lane: usize) -> usize {
@@ -266,7 +267,10 @@ fn take_consumed_key(slot: &mut Option<ConsumedKey>, key_code: int16, modifiers:
 
 #[derive(Clone, Copy)]
 enum PointerDrag {
-    Scalar { start: LogicalPoint, control: usize },
+    Scalar {
+        start: LogicalPoint,
+        control: usize,
+    },
     Filter {
         start: LogicalPoint,
         filter: usize,
@@ -304,10 +308,20 @@ enum BrowserPress {
     Row(usize, String, PresetBrowser),
 }
 
+#[derive(Clone)]
+struct ExactEntryState {
+    control_index: usize,
+    opened: String,
+    text: String,
+    cursor: usize,
+    error: Option<String>,
+}
+
 struct EditorViewState {
     attached: bool,
     consumed_arrow_keys: [Option<ConsumedKey>; 4],
     browser_key_consumed: Option<ConsumedKey>,
+    exact_key_consumed: Option<ConsumedKey>,
     reset_key_consumed: Option<ConsumedKey>,
     escape_key_consumed: bool,
     parent: usize,
@@ -375,6 +389,7 @@ struct EditorViewState {
     matrix_button_key_consumed: Option<ConsumedKey>,
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
+    exact_entry: Option<ExactEntryState>,
     browser: PresetBrowser,
     browser_open: bool,
     browser_scroll: f32,
@@ -510,11 +525,7 @@ fn logical_offset_rect(rect: LogicalRect, origin: LogicalPoint) -> LogicalRect {
     )
 }
 
-fn push_logical_clip(
-    commands: &mut Vec<PaintCommand>,
-    rect: LogicalRect,
-    scale: f32,
-) {
+fn push_logical_clip(commands: &mut Vec<PaintCommand>, rect: LogicalRect, scale: f32) {
     let (x, y) = EditorView::scale_point(LogicalPoint::new(rect.x, rect.y), scale);
     commands.push(PaintCommand::PushClip {
         x,
@@ -706,8 +717,7 @@ fn filter_sections_geometry(
             .map(|(index, number)| FilterSectionGeometry {
                 number,
                 origin: LogicalPoint::new(
-                    FILTER_SECTION_SPACING
-                        + index as f32 * (width + FILTER_SECTION_SPACING),
+                    FILTER_SECTION_SPACING + index as f32 * (width + FILTER_SECTION_SPACING),
                     y,
                 ),
                 width,
@@ -749,7 +759,8 @@ fn oscillator_sections_geometry(
     if width < OSCILLATOR_SECTION_MINIMUM_WIDTH {
         return Vec::new();
     }
-    let required_height = oscillator_section_required_height(width < OSCILLATOR_SECTION_COMPACT_WIDTH);
+    let required_height =
+        oscillator_section_required_height(width < OSCILLATOR_SECTION_COMPACT_WIDTH);
     let standard_height = surface_height - OSC_SECTION_SPACING;
     // The factory strip has four logical points of unused padding below its
     // 22-point controls. At minimum-size hosts a compact oscillator section
@@ -841,10 +852,7 @@ fn modulation_sections_geometry(
                 height,
             }),
             matrix: Some(MatrixSectionGeometry {
-                origin: LogicalPoint::new(
-                    MATRIX_SECTION_SPACING * 2. + width,
-                    y,
-                ),
+                origin: LogicalPoint::new(MATRIX_SECTION_SPACING * 2. + width, y),
                 width,
                 height,
             }),
@@ -1004,6 +1012,7 @@ impl EditorView {
                 consumed_arrow_keys: [None; 4],
                 escape_key_consumed: false,
                 browser_key_consumed: None,
+                exact_key_consumed: None,
                 reset_key_consumed: None,
                 parent: 0,
                 #[cfg(windows)]
@@ -1037,12 +1046,18 @@ impl EditorView {
                 peak_reset_key_consumed: None,
                 filter_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 oscillator_hit_regions: std::array::from_fn(|_| None),
-                oscillator_integer_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                oscillator_integer_bounds: std::array::from_fn(|_| {
+                    LogicalRect::new(0., 0., 0., 0.)
+                }),
                 oscillator_integer_last_click: None,
                 oscillator_focus_sequence: [usize::MAX; OSCILLATOR_FOCUS_SURFACE_COUNT],
                 oscillator_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
-                oscillator_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
-                oscillator_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                oscillator_preview_bounds: std::array::from_fn(|_| {
+                    LogicalRect::new(0., 0., 0., 0.)
+                }),
+                oscillator_selector_bounds: std::array::from_fn(|_| {
+                    LogicalRect::new(0., 0., 0., 0.)
+                }),
                 lfo_selection: 1,
                 lfo_hit_regions: std::array::from_fn(|_| None),
                 lfo_integer_bounds: LogicalRect::new(0., 0., 0., 0.),
@@ -1054,7 +1069,9 @@ impl EditorView {
                 lfo_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 lfo_page_bounds: LogicalRect::new(0., 0., 0., 0.),
                 modulation_section: ModulationSection::Lfo,
-                mod_section_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                mod_section_selector_bounds: std::array::from_fn(|_| {
+                    LogicalRect::new(0., 0., 0., 0.)
+                }),
                 matrix_hit_regions: std::array::from_fn(|_| None),
                 matrix_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 matrix_choice_options: std::array::from_fn(|_| Vec::new()),
@@ -1070,6 +1087,7 @@ impl EditorView {
                 matrix_button_key_consumed: None,
                 pointer_drag: None,
                 pointer_grabbed: false,
+                exact_entry: None,
                 browser: PresetBrowser::new(),
                 browser_open: false,
                 browser_scroll: 0.,
@@ -1206,6 +1224,298 @@ impl EditorView {
         self.commit_scalar()
     }
 
+    fn exact_opening_text(snapshot: &ScalarSnapshot) -> String {
+        let plain = snapshot
+            .control()
+            .plain()
+            .unwrap_or_else(|| snapshot.control().normalized());
+        let mut text = format!("{plain:.6}");
+        if text.contains('.') {
+            while text.ends_with('0') {
+                text.pop();
+            }
+            if text.ends_with('.') {
+                text.pop();
+            }
+        }
+        if text == "-0" { "0".into() } else { text }
+    }
+
+    fn exact_entry_active(&self) -> bool {
+        self.state.lock().unwrap().exact_entry.is_some()
+    }
+
+    fn exact_entry_contains(&self, point: LogicalPoint) -> bool {
+        let state = self.state.lock().unwrap();
+        let Some(entry) = state.exact_entry.as_ref() else {
+            return false;
+        };
+        state
+            .hit_regions
+            .get(entry.control_index)
+            .and_then(Option::as_ref)
+            .is_some_and(|layout| layout.readout_rect.contains(point))
+    }
+
+    fn exact_activation_control_at(&self, point: LogicalPoint) -> Option<usize> {
+        let state = self.state.lock().unwrap();
+        state.hit_regions.iter().position(|layout| {
+            layout.as_ref().is_some_and(|layout| {
+                rotary_control_hit(layout, point) && layout.readout_rect.contains(point)
+            })
+        })
+    }
+
+    fn open_exact_entry(&self, control_index: usize) -> bool {
+        if control_index >= SCALAR_SURFACE_COUNT {
+            return false;
+        }
+        {
+            let state = self.state.lock().unwrap();
+            if state
+                .exact_entry
+                .as_ref()
+                .is_some_and(|entry| entry.control_index == control_index)
+            {
+                return true;
+            }
+        }
+        if self.exact_entry_active() {
+            self.cancel_exact_entry();
+        }
+        let opening = {
+            let scalar = self.scalar.lock().unwrap();
+            scalar
+                .scalar_snapshot(control_index)
+                .map(|(snapshot, _)| Self::exact_opening_text(&snapshot))
+        };
+        let Some(opening) = opening else {
+            return false;
+        };
+        if self.begin_scalar_index(control_index) != kResultOk {
+            return false;
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            state.focused_control = control_index;
+            state.exact_entry = Some(ExactEntryState {
+                control_index,
+                cursor: opening.len(),
+                text: opening.clone(),
+                opened: opening,
+                error: None,
+            });
+        }
+        self.refresh_visual();
+        self.sync_browser_keyboard_focus();
+        true
+    }
+
+    fn cancel_exact_entry(&self) -> bool {
+        let had_entry = {
+            let mut state = self.state.lock().unwrap();
+            state.exact_entry.take().is_some()
+        };
+        if !had_entry {
+            return false;
+        }
+        let _ = self.finish_gesture(true, false);
+        self.refresh_visual();
+        self.sync_browser_keyboard_focus();
+        true
+    }
+
+    fn exact_parse_error(control_index: usize, text: &str) -> Option<String> {
+        let key = DESCRIPTORS.get(control_index)?.key;
+        let descriptor = V1::get(key)?;
+        parse(descriptor, text).err()
+    }
+
+    fn confirm_exact_entry(&self) -> bool {
+        let Some(entry) = ({
+            let state = self.state.lock().unwrap();
+            state.exact_entry.clone()
+        }) else {
+            return false;
+        };
+        if entry.text == entry.opened {
+            self.cancel_exact_entry();
+            return true;
+        }
+        if let Some(error) = Self::exact_parse_error(entry.control_index, &entry.text) {
+            // Feed the malformed input through the open transaction as well:
+            // the shared reducer rejects it before mutation while keeping the
+            // same transaction retryable for the correction.
+            let _ = self.scalar.lock().unwrap().type_text(&entry.text);
+            {
+                let mut state = self.state.lock().unwrap();
+                if state
+                    .exact_entry
+                    .as_ref()
+                    .is_some_and(|active| active.control_index == entry.control_index)
+                {
+                    state.exact_entry.as_mut().unwrap().error = Some(error);
+                }
+            }
+            self.refresh_visual();
+            return false;
+        }
+        let typed = self.scalar.lock().unwrap().type_text(&entry.text);
+        if typed == kResultOk {
+            let _ = self.commit_scalar();
+        } else {
+            let _ = self.finish_gesture(true, false);
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            if state
+                .exact_entry
+                .as_ref()
+                .is_some_and(|active| active.control_index == entry.control_index)
+            {
+                state.exact_entry = None;
+            }
+        }
+        self.refresh_visual();
+        self.sync_browser_keyboard_focus();
+        typed == kResultOk
+    }
+
+    fn mutate_exact_entry(&self, mutate: impl FnOnce(&mut ExactEntryState)) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if let Some(entry) = state.exact_entry.as_mut() {
+                mutate(entry);
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
+    fn exact_key_input(&self, key: char16, key_code: int16, modifiers: int16) -> bool {
+        let host_reserved = KeyModifier_::kControlKey as int16
+            | KeyModifier_::kCommandKey as int16
+            | KeyModifier_::kAlternateKey as int16;
+        if modifiers & host_reserved != 0 {
+            if self.exact_entry_active() {
+                self.cancel_exact_entry();
+            }
+            return false;
+        }
+        if !self.exact_entry_active() {
+            if (key_code == VirtualKeyCodes_::KEY_ENTER as int16
+                || key_code == VirtualKeyCodes_::KEY_RETURN as int16)
+                && modifiers == 0
+            {
+                let (page, focused_control, browser_search_focused) = {
+                    let state = self.state.lock().unwrap();
+                    (
+                        state.page,
+                        state.focused_control,
+                        state.browser_search_focused,
+                    )
+                };
+                return page == EditorPage::Play
+                    && focused_control < SCALAR_SURFACE_COUNT
+                    && !browser_search_focused
+                    && self.open_exact_entry(focused_control);
+            }
+            return false;
+        }
+        if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
+            self.cancel_exact_entry();
+            return true;
+        }
+        if key_code == VirtualKeyCodes_::KEY_ENTER as int16
+            || key_code == VirtualKeyCodes_::KEY_RETURN as int16
+        {
+            self.confirm_exact_entry();
+            return true;
+        }
+        if key_code == VirtualKeyCodes_::KEY_BACK as int16 {
+            return self.mutate_exact_entry(|entry| {
+                if entry.cursor > 0 {
+                    let previous = entry.text[..entry.cursor]
+                        .char_indices()
+                        .next_back()
+                        .map(|(index, _)| index)
+                        .unwrap_or(0);
+                    entry.text.replace_range(previous..entry.cursor, "");
+                    entry.cursor = previous;
+                    entry.error = None;
+                }
+            });
+        }
+        if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
+            return self.mutate_exact_entry(|entry| {
+                if entry.cursor < entry.text.len() {
+                    let next = entry.text[entry.cursor..]
+                        .char_indices()
+                        .nth(1)
+                        .map(|(index, _)| entry.cursor + index)
+                        .unwrap_or(entry.text.len());
+                    entry.text.replace_range(entry.cursor..next, "");
+                    entry.error = None;
+                }
+            });
+        }
+        if key_code == VirtualKeyCodes_::KEY_LEFT as int16 {
+            return self.mutate_exact_entry(|entry| {
+                if entry.cursor > 0 {
+                    entry.cursor = entry.text[..entry.cursor]
+                        .char_indices()
+                        .next_back()
+                        .map(|(index, _)| index)
+                        .unwrap_or(0);
+                }
+            });
+        }
+        if key_code == VirtualKeyCodes_::KEY_RIGHT as int16 {
+            return self.mutate_exact_entry(|entry| {
+                if entry.cursor < entry.text.len() {
+                    entry.cursor = entry.text[entry.cursor..]
+                        .char_indices()
+                        .nth(1)
+                        .map(|(index, _)| entry.cursor + index)
+                        .unwrap_or(entry.text.len());
+                }
+            });
+        }
+        if key_code == VirtualKeyCodes_::KEY_HOME as int16 {
+            return self.mutate_exact_entry(|entry| entry.cursor = 0);
+        }
+        if key_code == VirtualKeyCodes_::KEY_END as int16 {
+            return self.mutate_exact_entry(|entry| entry.cursor = entry.text.len());
+        }
+        if key_code == VirtualKeyCodes_::KEY_TAB as int16 {
+            self.cancel_exact_entry();
+            return false;
+        }
+        if key_code == VirtualKeyCodes_::KEY_UP as int16
+            || key_code == VirtualKeyCodes_::KEY_DOWN as int16
+        {
+            return true;
+        }
+        let Some(character) = char::from_u32(u32::from(key)) else {
+            return false;
+        };
+        if character.is_control() {
+            return false;
+        }
+        self.mutate_exact_entry(|entry| {
+            if entry.text.len() < 96 {
+                entry.text.insert(entry.cursor, character);
+                entry.cursor += character.len_utf8();
+                entry.error = None;
+            }
+        })
+    }
+
     fn reset_focused_scalar(&self) -> tresult {
         let control = self.state.lock().unwrap().focused_control;
         if self.begin_scalar_index(control) != kResultOk {
@@ -1228,7 +1538,9 @@ impl EditorView {
         let current = state.focused_control;
         let next = if current < ROTARY_HOST_BACKED_KEYS.len() {
             if reverse {
-                current.checked_sub(1).unwrap_or(ROTARY_HOST_BACKED_KEYS.len() - 1)
+                current
+                    .checked_sub(1)
+                    .unwrap_or(ROTARY_HOST_BACKED_KEYS.len() - 1)
             } else {
                 (current + 1) % ROTARY_HOST_BACKED_KEYS.len()
             }
@@ -1257,20 +1569,18 @@ impl EditorView {
             return false;
         }
         let current = state.focused_control;
-        let next = if let Some(position) = visible
-            .iter()
-            .position(|(_, control)| *control == current)
-        {
-            if reverse {
-                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)].1
+        let next =
+            if let Some(position) = visible.iter().position(|(_, control)| *control == current) {
+                if reverse {
+                    visible[position.checked_sub(1).unwrap_or(visible.len() - 1)].1
+                } else {
+                    visible[(position + 1) % visible.len()].1
+                }
+            } else if reverse {
+                visible[visible.len() - 1].1
             } else {
-                visible[(position + 1) % visible.len()].1
-            }
-        } else if reverse {
-            visible[visible.len() - 1].1
-        } else {
-            visible[0].1
-        };
+                visible[0].1
+            };
         state.focused_control = next;
         true
     }
@@ -1295,7 +1605,9 @@ impl EditorView {
         let current = state.focused_control;
         let visible = if matrix_visible.contains(&current) {
             matrix_visible
-        } else if lfo_visible.contains(&current) || state.modulation_section == ModulationSection::Lfo {
+        } else if lfo_visible.contains(&current)
+            || state.modulation_section == ModulationSection::Lfo
+        {
             lfo_visible
         } else {
             matrix_visible
@@ -1322,7 +1634,8 @@ impl EditorView {
     fn scroll_matrix_focus_locked(state: &mut EditorViewState) -> bool {
         let next = state.focused_control;
         let opening = state.matrix_scroll;
-        let maximum_scroll = (state.matrix_content_height - state.matrix_panel_bounds.height).max(0.);
+        let maximum_scroll =
+            (state.matrix_content_height - state.matrix_panel_bounds.height).max(0.);
         if next == MATRIX_ADD_CONTROL {
             state.matrix_scroll = maximum_scroll;
         } else if let Some((slot, _)) = matrix_control_parts(next)
@@ -1340,8 +1653,8 @@ impl EditorView {
             if row_top < state.matrix_scroll {
                 state.matrix_scroll = row_top.clamp(0., maximum_scroll);
             } else if row_bottom > visible_bottom {
-                state.matrix_scroll = (row_bottom - state.matrix_viewport_bounds.height)
-                    .clamp(0., maximum_scroll);
+                state.matrix_scroll =
+                    (row_bottom - state.matrix_viewport_bounds.height).clamp(0., maximum_scroll);
             }
         }
         state.matrix_scroll.to_bits() != opening.to_bits()
@@ -1366,7 +1679,11 @@ impl EditorView {
             let Some(current) = options.iter().position(|choice| choice.selected) else {
                 return kResultFalse;
             };
-            let direction = if units.is_sign_negative() { -1isize } else { 1isize };
+            let direction = if units.is_sign_negative() {
+                -1isize
+            } else {
+                1isize
+            };
             let len = options.len() as isize;
             let mut target = None;
             for step in 1..len {
@@ -1382,7 +1699,10 @@ impl EditorView {
             };
             (LFO_LOCAL_KEYS[control - LFO_CONTROL_OFFSET], wire)
         };
-        self.scalar.lock().unwrap().set_local_choice_wire(key, &wire)
+        self.scalar
+            .lock()
+            .unwrap()
+            .set_local_choice_wire(key, &wire)
     }
 
     fn step_matrix_choice(&self, control: usize, units: f64) -> tresult {
@@ -1413,7 +1733,11 @@ impl EditorView {
             let Some(current) = options.iter().position(|choice| choice.selected) else {
                 return kResultFalse;
             };
-            let direction = if units.is_sign_negative() { -1isize } else { 1isize };
+            let direction = if units.is_sign_negative() {
+                -1isize
+            } else {
+                1isize
+            };
             let len = options.len() as isize;
             let mut target = None;
             for step in 1..len {
@@ -1670,9 +1994,7 @@ impl EditorView {
         gesture: ScalarGestureVisualState,
         scale: f32,
     ) {
-        Self::push_rotary_control_commands_dimmed(
-            commands, paint, text, gesture, false, scale,
-        );
+        Self::push_rotary_control_commands_dimmed(commands, paint, text, gesture, false, scale);
     }
 
     fn push_rotary_control_commands_dimmed(
@@ -1718,11 +2040,7 @@ impl EditorView {
         // rotary bodies, but never more than the canonical 76-point bend-control
         // pitch. Native backends receive the logical font size separately.
         let text_width = (paint.body.radius * 5.4).clamp(40., 76.);
-        let caption = clipped_text(
-            &text.caption,
-            text_width,
-            text.caption_font_size,
-        );
+        let caption = clipped_text(&text.caption, text_width, text.caption_font_size);
         let value = clipped_text(&text.value, text_width, text.value_font_size);
         Self::push_top_centered_text(
             commands,
@@ -1740,6 +2058,63 @@ impl EditorView {
             if dimmed { 0x0072_7f89 } else { 0x00f2_f6f4 },
             scale,
         );
+    }
+
+    fn push_exact_entry_commands(
+        commands: &mut Vec<PaintCommand>,
+        layout: &RotaryControlLayout,
+        entry: &ExactEntryState,
+        scale: f32,
+    ) {
+        let rect = layout.readout_rect;
+        push_logical_fill_rect(commands, rect, 0x000b_1015, scale);
+        Self::push_rect_outline(
+            commands,
+            rect,
+            if entry.error.is_some() {
+                0x00e0_6155
+            } else {
+                0x0075_c7aa
+            },
+            scale,
+        );
+        let font_size = 8.5;
+        let inset = 4.;
+        let text = clipped_text(&entry.text, rect.width - inset * 2., font_size);
+        push_left_text(
+            commands,
+            &text,
+            LogicalPoint::new(rect.x + inset, rect.y + 3.5),
+            font_size,
+            0x00f2_f6f4,
+            scale,
+        );
+        let prefix_width = entry.text[..entry.cursor.min(entry.text.len())]
+            .chars()
+            .count() as f32
+            * font_size
+            * 0.56;
+        let caret_x = (rect.x + inset + prefix_width).min(rect.right() - 2.);
+        let (x1, y1) = Self::scale_point(LogicalPoint::new(caret_x, rect.y + 3.), scale);
+        let (_, y2) = Self::scale_point(LogicalPoint::new(caret_x, rect.bottom() - 3.), scale);
+        commands.push(PaintCommand::Line {
+            x1,
+            y1,
+            x2: x1,
+            y2,
+            width: 1,
+            color: 0x00f2_f6f4,
+        });
+        if let Some(error) = entry.error.as_ref() {
+            push_left_text(
+                commands,
+                &clipped_text(error, 150., 6.8),
+                LogicalPoint::new(rect.x + 1., rect.bottom() + 1.),
+                6.8,
+                0x00e0_6155,
+                scale,
+            );
+        }
     }
 
     fn push_peak_indicator_commands(
@@ -1808,7 +2183,8 @@ impl EditorView {
                 ),
             ];
             for (top, position, color) in lanes {
-                let lane = LogicalRect::new(meter_rect.x + 3., top, meter_rect.width - 6., lane_height);
+                let lane =
+                    LogicalRect::new(meter_rect.x + 3., top, meter_rect.width - 6., lane_height);
                 push_logical_fill_rect(commands, lane, 0x0020_2931, scale);
                 let fill_width = lane.width * position.clamp(0., 1.);
                 if fill_width > 0. {
@@ -1852,7 +2228,11 @@ impl EditorView {
         push_logical_fill_rect(
             commands,
             reset,
-            if view.reset.enabled { 0x0027_313a } else { 0x001b_2229 },
+            if view.reset.enabled {
+                0x0027_313a
+            } else {
+                0x001b_2229
+            },
             scale,
         );
         Self::push_rect_outline(
@@ -2065,11 +2445,7 @@ impl EditorView {
         );
         push_left_text(
             commands,
-            &clipped_text(
-                &format!("{caption} · {value}"),
-                bounds.width - 12.,
-                8.5,
-            ),
+            &clipped_text(&format!("{caption} · {value}"), bounds.width - 12., 8.5),
             LogicalPoint::new(bounds.x + 6., bounds.y + 4.),
             8.5,
             0x00e5_f0ea,
@@ -2230,9 +2606,7 @@ impl EditorView {
             let peak_sample = view
                 .preview
                 .samples
-                .get(
-                    (peak_x * sample_count.saturating_sub(1) as f32).round() as usize,
-                )
+                .get((peak_x * sample_count.saturating_sub(1) as f32).round() as usize)
                 .copied()
                 .unwrap_or_default()
                 .clamp(-1., 1.);
@@ -2254,11 +2628,16 @@ impl EditorView {
         if view.preview.direct_manipulation_enabled {
             let center = LogicalPoint::new(
                 preview.x + preview.width * view.preview.cutoff_x,
-                preview.bottom() - 5. - view.preview.resonance.clamp(0., 1.) * (preview.height - 10.),
+                preview.bottom()
+                    - 5.
+                    - view.preview.resonance.clamp(0., 1.) * (preview.height - 10.),
             );
             Self::push_circle(
                 commands,
-                rizz_vm::forge::control::CircleGeometry { center, radius: 4.5 },
+                rizz_vm::forge::control::CircleGeometry {
+                    center,
+                    radius: 4.5,
+                },
                 0x00e5_f0ea,
                 scale,
             );
@@ -2705,16 +3084,22 @@ impl EditorView {
             status_text.push_str(" · ");
             status_text.push_str(&view.inactive_summary.join(" · "));
         }
-        let disabled_hint = [&view.shape, &view.sync, &view.origin, &view.global, &view.bipolar]
-            .into_iter()
-            .flat_map(|lane| {
-                lane.choices.iter().filter_map(|choice| {
-                    choice.disabled_reason.as_ref().map(|reason| {
-                        format!("{} {} unavailable: {reason}", lane.caption, choice.label)
-                    })
+        let disabled_hint = [
+            &view.shape,
+            &view.sync,
+            &view.origin,
+            &view.global,
+            &view.bipolar,
+        ]
+        .into_iter()
+        .flat_map(|lane| {
+            lane.choices.iter().filter_map(|choice| {
+                choice.disabled_reason.as_ref().map(|reason| {
+                    format!("{} {} unavailable: {reason}", lane.caption, choice.label)
                 })
             })
-            .next();
+        })
+        .next();
         if let Some(hint) = disabled_hint {
             status_text.push_str(" · ");
             status_text.push_str(&hint);
@@ -2736,7 +3121,11 @@ impl EditorView {
             }
         };
         let choices = [
-            &view.shape, &view.sync, &view.origin, &view.global, &view.bipolar,
+            &view.shape,
+            &view.sync,
+            &view.origin,
+            &view.global,
+            &view.bipolar,
         ];
         for (lane, choice) in choices.into_iter().enumerate() {
             let bounds = logical_offset_rect(choice.bounds, origin);
@@ -2756,7 +3145,11 @@ impl EditorView {
 
         let preview = logical_offset_rect(view.preview.bounds, origin);
         push_logical_fill_rect(commands, preview, 0x000c_1115, scale);
-        let gate_height = if view.preview.gate_samples.is_some() { 20. } else { 0. };
+        let gate_height = if view.preview.gate_samples.is_some() {
+            20.
+        } else {
+            0.
+        };
         let graph = LogicalRect::new(
             preview.x,
             preview.y,
@@ -2781,7 +3174,11 @@ impl EditorView {
                     let stride = (sample_count / 256).max(1);
                     let point_at = |index: usize| {
                         let sample = view.preview.samples[index];
-                        let sample = if sample.is_finite() { sample.clamp(-1., 1.) } else { 0. };
+                        let sample = if sample.is_finite() {
+                            sample.clamp(-1., 1.)
+                        } else {
+                            0.
+                        };
                         LogicalPoint::new(
                             graph.x + 4. + plot_width * index as f32 / (sample_count - 1) as f32,
                             graph.y + graph.height * 0.5 - sample * plot_height * 0.5,
@@ -2822,13 +3219,21 @@ impl EditorView {
                         push_logical_fill_rect(
                             commands,
                             rect,
-                            if index % 2 == 0 { 0x0015_2b25 } else { 0x0021_1c31 },
+                            if index % 2 == 0 {
+                                0x0015_2b25
+                            } else {
+                                0x0021_1c31
+                            },
                             scale,
                         );
                         Self::push_rect_outline(
                             commands,
                             rect,
-                            if index % 2 == 0 { 0x0075_c7aa } else { 0x00b7_95ff },
+                            if index % 2 == 0 {
+                                0x0075_c7aa
+                            } else {
+                                0x00b7_95ff
+                            },
                             scale,
                         );
                         if rect.width >= 30. {
@@ -2887,7 +3292,11 @@ impl EditorView {
                 let plot_height = (gate.height - 5.).max(1.);
                 let point_at = |index: usize| {
                     let sample = gate_samples[index];
-                    let sample = if sample.is_finite() { sample.clamp(0., 1.) } else { 0. };
+                    let sample = if sample.is_finite() {
+                        sample.clamp(0., 1.)
+                    } else {
+                        0.
+                    };
                     LogicalPoint::new(
                         gate.x + 3. + plot_width * index as f32 / (sample_count - 1) as f32,
                         gate.bottom() - 2. - sample * plot_height,
@@ -2919,7 +3328,11 @@ impl EditorView {
                     &scalar.caption,
                     LogicalPoint::new(bounds.x + bounds.width * 0.5, bounds.y + 9.),
                     8.5,
-                    if scalar.enabled { 0x009a_a8b2 } else { 0x005d_6973 },
+                    if scalar.enabled {
+                        0x009a_a8b2
+                    } else {
+                        0x005d_6973
+                    },
                     scale,
                 );
                 let body = LogicalRect::new(
@@ -2962,7 +3375,11 @@ impl EditorView {
                         scale,
                     );
                 }
-                let dim_color = if scalar.enabled { 0x0072_7f89 } else { 0x0049_535c };
+                let dim_color = if scalar.enabled {
+                    0x0072_7f89
+                } else {
+                    0x0049_535c
+                };
                 Self::push_centered_text(
                     commands,
                     "+",
@@ -2976,7 +3393,11 @@ impl EditorView {
                     &scalar.value_text,
                     LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 1.5),
                     9.,
-                    if scalar.enabled { 0x00f2_f6f4 } else { 0x0072_7f89 },
+                    if scalar.enabled {
+                        0x00f2_f6f4
+                    } else {
+                        0x0072_7f89
+                    },
                     scale,
                 );
                 Self::push_centered_text(
@@ -3079,11 +3500,14 @@ impl EditorView {
         push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
         push_logical_clip(commands, viewport, scale);
 
-        let mark_focus = |focus_order: usize, control: usize, focus_sequence: &mut [usize; MATRIX_FOCUS_SURFACE_COUNT]| {
-            if (1..=MATRIX_FOCUS_SURFACE_COUNT).contains(&focus_order) {
-                focus_sequence[focus_order - 1] = control;
-            }
-        };
+        let mark_focus =
+            |focus_order: usize,
+             control: usize,
+             focus_sequence: &mut [usize; MATRIX_FOCUS_SURFACE_COUNT]| {
+                if (1..=MATRIX_FOCUS_SURFACE_COUNT).contains(&focus_order) {
+                    focus_sequence[focus_order - 1] = control;
+                }
+            };
         for (row_index, row) in view.rows.iter().enumerate() {
             let row_bounds = scrolled(row.bounds);
             let slot_index = (row.slot as usize).saturating_sub(1);
@@ -3242,7 +3666,14 @@ impl EditorView {
         let logical_width = width as f32 / scale;
         let logical_height = height as f32 / scale;
         let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
-        let (page, filter_selection, oscillator_selection, lfo_selection, modulation_section, matrix_scroll) = {
+        let (
+            page,
+            filter_selection,
+            oscillator_selection,
+            lfo_selection,
+            modulation_section,
+            matrix_scroll,
+        ) = {
             let state = self.state.lock().unwrap();
             (
                 state.page,
@@ -3374,6 +3805,7 @@ impl EditorView {
             browser_scroll,
             browser_cursor_scroll_pending,
             browser_search_focused,
+            exact_entry,
         ) = {
             let state = self.state.lock().unwrap();
             (
@@ -3382,6 +3814,7 @@ impl EditorView {
                 state.browser_scroll,
                 state.browser_cursor_scroll_pending,
                 state.browser_search_focused,
+                state.exact_entry.clone(),
             )
         };
         let playable_geometry = if page == EditorPage::Play {
@@ -3410,13 +3843,10 @@ impl EditorView {
         let mut env_retrigger_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut filter_hit_regions: [Option<RotaryControlLayout>; FILTER_RESONANCE_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
-        let mut filter_choice_bounds =
-            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
-        let mut filter_preview_bounds =
-            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut filter_direct_enabled = [false; 2];
-        let mut filter_selector_bounds =
-            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut filter_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
         let mut oscillator_integer_bounds =
@@ -3431,22 +3861,18 @@ impl EditorView {
         let mut lfo_hit_regions: [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES] =
             std::array::from_fn(|_| None);
         let mut lfo_integer_bounds = LogicalRect::new(0., 0., 0., 0.);
-        let mut lfo_choice_bounds =
-            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut lfo_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut lfo_choice_options: [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES] =
             std::array::from_fn(|_| Vec::new());
         let mut lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         let mut lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
-        let mut lfo_selector_bounds =
-            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut matrix_hit_regions: [Option<RotaryControlLayout>; MATRIX_SLOT_COUNT] =
             std::array::from_fn(|_| None);
-        let mut matrix_choice_bounds =
-            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut matrix_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut matrix_choice_options: [Vec<MatrixChoiceOptionView>;
             MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES] = std::array::from_fn(|_| Vec::new());
-        let mut matrix_remove_bounds =
-            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut matrix_remove_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut matrix_add_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut matrix_add_slot = 0;
         let mut matrix_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
@@ -3775,7 +4201,12 @@ impl EditorView {
                 },
                 scale,
             );
-            Self::push_rect_outline(&mut browser_commands, browser_clear_bounds, 0x0039_434e, scale);
+            Self::push_rect_outline(
+                &mut browser_commands,
+                browser_clear_bounds,
+                0x0039_434e,
+                scale,
+            );
             Self::push_centered_text(
                 &mut browser_commands,
                 &view.clear.label,
@@ -3932,6 +4363,17 @@ impl EditorView {
                     gesture,
                     scale,
                 );
+                if exact_entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.control_index == index)
+                {
+                    Self::push_exact_entry_commands(
+                        &mut commands,
+                        &view.layout,
+                        exact_entry.as_ref().unwrap(),
+                        scale,
+                    );
+                }
                 let section = &playable.controls[index];
                 Self::push_centered_text(
                     &mut commands,
@@ -4407,7 +4849,10 @@ impl EditorView {
     fn sync_browser_keyboard_focus(&self) {
         let (focused, native) = {
             let state = self.state.lock().unwrap();
-            (state.browser_search_focused, state.native.clone())
+            (
+                state.browser_search_focused || state.exact_entry.is_some(),
+                state.native.clone(),
+            )
         };
         if let Some(native) = native {
             if focused {
@@ -4451,6 +4896,7 @@ impl EditorView {
         const XK_ALT_R: u32 = 0xffea;
         const XK_SUPER_L: u32 = 0xffeb;
         const XK_SUPER_R: u32 = 0xffec;
+        const XK_TAB: u32 = 0xff09;
         const XK_HOME: u32 = 0xff50;
         const XK_LEFT: u32 = 0xff51;
         const XK_UP: u32 = 0xff52;
@@ -4469,6 +4915,10 @@ impl EditorView {
                 | XK_SUPER_L
                 | XK_SUPER_R
         ) {
+            let exact_active = self.exact_entry_active();
+            if exact_active {
+                self.cancel_exact_entry();
+            }
             let release_focus = {
                 let mut view_state = self.state.lock().unwrap();
                 let release_focus = view_state.browser_search_focused;
@@ -4479,7 +4929,7 @@ impl EditorView {
                 self.refresh_visual();
                 self.sync_browser_keyboard_focus();
             }
-            return release_focus;
+            return release_focus || exact_active;
         }
         let key_code = match keysym {
             XK_BACKSPACE => VirtualKeyCodes_::KEY_BACK as int16,
@@ -4487,6 +4937,7 @@ impl EditorView {
             XK_KP_ENTER => VirtualKeyCodes_::KEY_ENTER as int16,
             XK_ESCAPE => VirtualKeyCodes_::KEY_ESCAPE as int16,
             XK_DELETE => VirtualKeyCodes_::KEY_DELETE as int16,
+            XK_TAB => VirtualKeyCodes_::KEY_TAB as int16,
             XK_HOME => VirtualKeyCodes_::KEY_HOME as int16,
             XK_LEFT => VirtualKeyCodes_::KEY_LEFT as int16,
             XK_UP => VirtualKeyCodes_::KEY_UP as int16,
@@ -4495,11 +4946,9 @@ impl EditorView {
             XK_END => VirtualKeyCodes_::KEY_END as int16,
             _ => 0,
         };
-        let handled = self.browser_key_input(
-            char16::from(text),
-            key_code,
-            Self::native_vst_modifiers(state),
-        );
+        let modifiers = Self::native_vst_modifiers(state);
+        let handled = self.exact_key_input(char16::from(text), key_code, modifiers)
+            || self.browser_key_input(char16::from(text), key_code, modifiers);
         self.sync_browser_keyboard_focus();
         handled
     }
@@ -4561,11 +5010,15 @@ impl EditorView {
                 return false;
             }
             if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
+                let had_query = !state.browser.query().is_empty();
                 let restored = state
                     .browser
                     .clear_query_to_selection(factory_library(), &selected_name);
                 state.browser_scroll = 0.;
                 state.browser_cursor_scroll_pending = restored.is_some();
+                if !had_query {
+                    state.browser_search_focused = false;
+                }
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_BACK as int16 {
                 let mut query = state.browser.query().to_owned();
@@ -4607,9 +5060,9 @@ impl EditorView {
                     .browser
                     .submission_index(matches.len())
                     .and_then(|index| {
-                        factory_library().get(matches[index]).map(|preset| {
-                            (index, preset.name.clone(), state.browser.clone())
-                        })
+                        factory_library()
+                            .get(matches[index])
+                            .map(|preset| (index, preset.name.clone(), state.browser.clone()))
                     });
                 (choice.is_some(), choice)
             } else if let Some(character) = char::from_u32(u32::from(key))
@@ -4655,9 +5108,7 @@ impl EditorView {
         } else {
             let next = ((slot + 1)..=MATRIX_SLOT_COUNT as u64)
                 .chain((1..slot).rev())
-                .find(|candidate| {
-                    state.matrix_remove_bounds[*candidate as usize - 1].width > 0.
-                });
+                .find(|candidate| state.matrix_remove_bounds[*candidate as usize - 1].width > 0.);
             next.map(matrix_depth_control_index)
                 .unwrap_or(MATRIX_ADD_CONTROL)
         }
@@ -4711,7 +5162,8 @@ impl EditorView {
             {
                 false
             } else {
-                let maximum = (state.matrix_content_height - state.matrix_panel_bounds.height).max(0.);
+                let maximum =
+                    (state.matrix_content_height - state.matrix_panel_bounds.height).max(0.);
                 let next = (state.matrix_scroll - delta * 24.).clamp(0., maximum);
                 if next.to_bits() == state.matrix_scroll.to_bits() {
                     true
@@ -5041,10 +5493,22 @@ impl EditorView {
                 button: LEFT_BUTTON,
                 state: modifiers,
             } => {
+                let point = self.logical_point(x, y);
                 if modifiers & HOST_RESERVED_MASK != 0 {
+                    if modifiers & ALT_MASK == 0
+                        && modifiers & (CONTROL_MASK | COMMAND_MASK) != 0
+                        && let Some(control) = self.exact_activation_control_at(point)
+                    {
+                        self.open_exact_entry(control);
+                    }
                     return;
                 }
-                let point = self.logical_point(x, y);
+                if self.exact_entry_active() {
+                    if !self.exact_entry_contains(point) {
+                        self.cancel_exact_entry();
+                    }
+                    return;
+                }
                 if self.page_pointer_press(point) {
                     return;
                 }
@@ -5202,10 +5666,8 @@ impl EditorView {
                         .iter()
                         .position(|bounds| bounds.width > 0. && bounds.contains(point))
                         .inspect(|choice_index| {
-                            state.focused_control = oscillator_choice_control_index(
-                                choice_index / 2,
-                                choice_index % 2,
-                            );
+                            state.focused_control =
+                                oscillator_choice_control_index(choice_index / 2, choice_index % 2);
                         })
                         .map(|choice_index| {
                             oscillator_choice_control_index(choice_index / 2, choice_index % 2)
@@ -5231,46 +5693,47 @@ impl EditorView {
                         .find(|(_, bounds)| bounds.width > 0. && bounds.contains(point))
                         .map(|(oscillator_index, bounds)| (oscillator_index, *bounds))
                 };
-                let oscillator_integer = oscillator_integer_hit.map(|(oscillator_index, bounds)| {
-                    let mut state = self.state.lock().unwrap();
-                    let control = oscillator_scalar_control_index(oscillator_index, 1);
-                    state.focused_control = control;
-                    let body = LogicalRect::new(
-                        bounds.x + 5.,
-                        bounds.y + 20.,
-                        bounds.width - 10.,
-                        bounds.height - 28.,
-                    );
-                    let direction = if !body.contains(point) {
-                        0.
-                    } else {
-                        let zone = body.height / 3.;
-                        if point.y < body.y + zone {
-                            1.
-                        } else if point.y >= body.bottom() - zone {
-                            -1.
-                        } else {
-                            0.
-                        }
-                    };
-                    let now = Instant::now();
-                    let double_center = direction == 0.
-                        && body.contains(point)
-                        && state.oscillator_integer_last_click.is_some_and(
-                            |(last_control, last_point, last_time)| {
-                                last_control == control
-                                    && now.duration_since(last_time).as_millis() <= 500
-                                    && (last_point.x - point.x).abs() < 8.
-                                    && (last_point.y - point.y).abs() < 8.
-                            },
+                let oscillator_integer =
+                    oscillator_integer_hit.map(|(oscillator_index, bounds)| {
+                        let mut state = self.state.lock().unwrap();
+                        let control = oscillator_scalar_control_index(oscillator_index, 1);
+                        state.focused_control = control;
+                        let body = LogicalRect::new(
+                            bounds.x + 5.,
+                            bounds.y + 20.,
+                            bounds.width - 10.,
+                            bounds.height - 28.,
                         );
-                    state.oscillator_integer_last_click = if direction == 0. {
-                        Some((control, point, now))
-                    } else {
-                        None
-                    };
-                    (control, direction, double_center)
-                });
+                        let direction = if !body.contains(point) {
+                            0.
+                        } else {
+                            let zone = body.height / 3.;
+                            if point.y < body.y + zone {
+                                1.
+                            } else if point.y >= body.bottom() - zone {
+                                -1.
+                            } else {
+                                0.
+                            }
+                        };
+                        let now = Instant::now();
+                        let double_center = direction == 0.
+                            && body.contains(point)
+                            && state.oscillator_integer_last_click.is_some_and(
+                                |(last_control, last_point, last_time)| {
+                                    last_control == control
+                                        && now.duration_since(last_time).as_millis() <= 500
+                                        && (last_point.x - point.x).abs() < 8.
+                                        && (last_point.y - point.y).abs() < 8.
+                                },
+                            );
+                        state.oscillator_integer_last_click = if direction == 0. {
+                            Some((control, point, now))
+                        } else {
+                            None
+                        };
+                        (control, direction, double_center)
+                    });
                 if let Some((control, direction, double_center)) = oscillator_integer {
                     if direction != 0. && self.begin_scalar_index(control) == kResultOk {
                         let stepped = self.scalar.lock().unwrap().step_with_fine(direction, false);
@@ -5573,11 +6036,9 @@ impl EditorView {
                         width,
                         baseline,
                         ..
-                    } => self
-                        .scalar
-                        .lock()
-                        .unwrap()
-                        .change_position((baseline + f64::from((point.x - start.x) / width)).clamp(0., 1.)),
+                    } => self.scalar.lock().unwrap().change_position(
+                        (baseline + f64::from((point.x - start.x) / width)).clamp(0., 1.),
+                    ),
                 };
                 if result == kResultOk {
                     self.refresh_visual();
@@ -5667,6 +6128,23 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_exact_entry_state(&self) -> Option<(usize, String, Option<String>)> {
+        self.state
+            .lock()
+            .unwrap()
+            .exact_entry
+            .as_ref()
+            .map(|entry| (entry.control_index, entry.text.clone(), entry.error.clone()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_playable_readout_center(&self, control: usize) -> Option<LogicalPoint> {
+        self.state.lock().unwrap().hit_regions[control]
+            .as_ref()
+            .map(|layout| layout.readout_rect.center())
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_browser_clear_center(&self) -> LogicalPoint {
         self.state.lock().unwrap().browser_clear_bounds.center()
     }
@@ -5742,14 +6220,8 @@ impl EditorView {
         };
         OscillatorTestGeometry {
             page_button: state.oscillator_page_bounds.center(),
-            position_centers: state.hit_regions[2..4]
-                .iter()
-                .filter_map(center)
-                .collect(),
-            level_centers: state.hit_regions[4..6]
-                .iter()
-                .filter_map(center)
-                .collect(),
+            position_centers: state.hit_regions[2..4].iter().filter_map(center).collect(),
+            level_centers: state.hit_regions[4..6].iter().filter_map(center).collect(),
             local_centers: state
                 .oscillator_hit_regions
                 .iter()
@@ -6082,7 +6554,12 @@ impl IPlugViewTrait for EditorView {
         if self.ui_thread_error() {
             return kResultFalse;
         }
-        self.state.lock().unwrap().pointer_drag.take();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.pointer_drag.take();
+            state.exact_entry = None;
+            state.exact_key_consumed = None;
+        }
         self.release_pointer_capture();
         self.close_gesture_without_writeback();
         self.unregister_run_loop();
@@ -6111,7 +6588,8 @@ impl IPlugViewTrait for EditorView {
         state.oscillator_focus_sequence = [usize::MAX; OSCILLATOR_FOCUS_SURFACE_COUNT];
         state.oscillator_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.oscillator_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
-        state.oscillator_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.oscillator_selector_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.lfo_hit_regions = std::array::from_fn(|_| None);
         state.lfo_integer_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.lfo_integer_last_click = None;
@@ -6157,16 +6635,22 @@ impl IPlugViewTrait for EditorView {
                 return kResultOk;
             }
         }
+        if self.exact_key_input(key, key_code, modifiers) {
+            self.state.lock().unwrap().exact_key_consumed = Some(ConsumedKey {
+                key_code,
+                modifiers,
+            });
+            return kResultOk;
+        }
         if key_code == VirtualKeyCodes_::KEY_TAB as int16 {
             let host_reserved = KeyModifier_::kControlKey as int16
                 | KeyModifier_::kCommandKey as int16
                 | KeyModifier_::kAlternateKey as int16;
             if modifiers & host_reserved == 0
-                && (self.step_playable_focus(
-                    modifiers & KeyModifier_::kShiftKey as int16 != 0,
-                ) || self.step_oscillator_focus(
-                    modifiers & KeyModifier_::kShiftKey as int16 != 0,
-                ) || self.step_lfo_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                && (self.step_playable_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                    || self
+                        .step_oscillator_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                    || self.step_lfo_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_output_peak_focus())
             {
                 self.refresh_visual();
@@ -6263,6 +6747,13 @@ impl IPlugViewTrait for EditorView {
         if peak_reset_consumed {
             return kResultOk;
         }
+        let exact_consumed = {
+            let mut state = self.state.lock().unwrap();
+            take_consumed_key(&mut state.exact_key_consumed, key_code, modifiers)
+        };
+        if exact_consumed {
+            return kResultOk;
+        }
         let browser_consumed = {
             let mut state = self.state.lock().unwrap();
             take_consumed_key(&mut state.browser_key_consumed, key_code, modifiers)
@@ -6337,20 +6828,27 @@ impl IPlugViewTrait for EditorView {
         if !self.on_ui_thread() {
             return kResultFalse;
         }
-        let end_drag = {
+        let (end_drag, cancel_exact) = {
             let mut state = self.state.lock().unwrap();
             state.focused = focused != 0;
             if focused == 0 {
                 state.consumed_arrow_keys = [None; 4];
                 state.browser_key_consumed = None;
+                state.exact_key_consumed = None;
                 state.matrix_button_key_consumed = None;
                 state.reset_key_consumed = None;
                 state.escape_key_consumed = false;
-                state.pointer_drag.take()
+                (
+                    state.pointer_drag.take(),
+                    state.exact_entry.take().is_some(),
+                )
             } else {
-                None
+                (None, false)
             }
         };
+        if cancel_exact {
+            let _ = self.finish_gesture(true, false);
+        }
         if let Some(drag) = end_drag {
             self.release_pointer_capture();
             if matches!(drag, PointerDrag::Filter { .. }) {

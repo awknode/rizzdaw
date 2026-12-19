@@ -1315,6 +1315,185 @@ fn rotary_invalid_exact_entry_is_nonmutating_and_retryable_in_the_same_gesture()
 }
 
 #[test]
+fn editor_exact_entry_invalid_retry_commit_focus_loss_and_host_chord() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let opening = plugin.value(index);
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_exact_entry_state(),
+            Some((2, "0.5".into(), None)),
+            "focused Enter must open the osc1.pos exact-entry transaction"
+        );
+        let replace_text = |text: &str| {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+                kResultOk
+            );
+            for _ in 0..16 {
+                assert_eq!(
+                    view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                    kResultOk
+                );
+            }
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+
+        replace_text("bad");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let (_, _, error) = view.test_exact_entry_state().unwrap();
+        assert!(
+            error.is_some(),
+            "invalid exact input must stay visibly retryable"
+        );
+        assert_eq!(
+            plugin.value(index),
+            opening,
+            "invalid exact input must not mutate the host-backed value"
+        );
+        assert!(
+            recorder.0.borrow().iter().all(|(kind, _, _)| *kind != 1),
+            "invalid exact input must not emit performEdit"
+        );
+
+        replace_text("0.50");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_exact_entry_state(),
+            None,
+            "unchanged valid correction must close and clear transient feedback"
+        );
+        assert_eq!(plugin.value(index), opening);
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        replace_text("0.625");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        assert!((plugin.value(index) - 0.625).abs() < 1e-12);
+
+        let mut balanced_commits = 0;
+        for events in recorder.0.borrow().split(|(kind, _, _)| *kind == 2) {
+            if events.is_empty() {
+                continue;
+            }
+            assert_eq!(events[0].0, 0, "every exact-entry gesture must begin first");
+            balanced_commits += 1;
+        }
+        assert!(balanced_commits >= 2);
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        replace_text("0.9");
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        assert_eq!(
+            view.test_exact_entry_state(),
+            None,
+            "focus loss before confirmation must cancel exact entry"
+        );
+        assert!(
+            (plugin.value(index) - 0.625).abs() < 1e-12,
+            "focus-loss cancellation must not commit the edited text"
+        );
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        replace_text("0.9");
+        assert_eq!(
+            view_ptr.onKeyDown('s' as u32 as char16, 0, KeyModifier_::kControlKey as int16,),
+            kResultFalse,
+            "host-reserved chords must remain host-owned"
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        assert!((plugin.value(index) - 0.625).abs() < 1e-12);
+
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_exact_entry_escape_and_tab_cancel_or_move_focus() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let opening = plugin.value(index);
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view_ptr.onKeyDown('7' as u32 as char16, 0, 0), kResultOk);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        assert_eq!(plugin.value(index), opening);
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk,
+            "the exact-entry Escape key-down must consume its matching key-up"
+        );
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view_ptr.onKeyDown('7' as u32 as char16, 0, 0), kResultOk);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_exact_entry_state(),
+            None,
+            "Tab focus movement must cancel the unconfirmed transaction"
+        );
+        assert_eq!(view.test_focused_control(), 3);
+        assert_eq!(plugin.value(index), opening);
+
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn rotary_home_reset_matches_delete_and_modifier_chords_remain_host_owned() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
@@ -1837,6 +2016,82 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
 }
 
 #[test]
+fn editor_native_ctrl_click_readout_opens_exact_entry_and_click_away_cancels() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let opening = plugin.value(index);
+        let scale = rizz_vm::forge::embedding::FALLBACK_SCALE_FACTOR;
+        let center = view
+            .test_playable_readout_center(2)
+            .expect("painted playable rotary readout geometry");
+        let x = (center.x * scale).round() as i32;
+        let y = (center.y * scale).round() as i32;
+
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 4,
+        });
+        assert_eq!(
+            view.test_exact_entry_state().map(|(control, _, _)| control),
+            Some(2),
+            "Ctrl+click in the canonical readout must open exact entry"
+        );
+        assert_eq!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>(),
+            [0],
+            "opening exact entry must begin one host transaction"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: 4,
+            y: 4,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            view.test_exact_entry_state(),
+            None,
+            "clicking away before confirmation must cancel exact entry"
+        );
+        assert_eq!(plugin.value(index), opening);
+        assert_eq!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>(),
+            [0, 2],
+            "click-away cancellation must close the host transaction without performEdit"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_focus_loss_cancels_fresh_drag_but_not_host_superseded_value() {
     unsafe {
         let _native_window_serial = native_window_test_guard();
@@ -2340,6 +2595,11 @@ fn editor_native_browser_search_editing_clear_escape_and_reserved_chord_release(
             Some(0),
             "Escape must restore the keyboard cursor to the selected factory identity"
         );
+        key(0xff1b, 0, 0);
+        assert!(
+            !view.test_browser_search_focused(),
+            "Escape with an already-empty query must release search focus to the host"
+        );
         assert!(
             recorder.0.borrow().is_empty(),
             "browser search keys must not create parameter gestures or automation"
@@ -2393,7 +2653,10 @@ fn windows_child_key_messages_drive_browser_search_and_release_focus() {
         assert_eq!(query, "rain", "native Backspace must edit browser search");
         SendMessageW(child as _, WM_KEYDOWN, VK_ESCAPE as usize, 0);
         let (open, query, _, _) = view.test_browser_state();
-        assert!(open, "native Escape must keep the browser open while clearing search");
+        assert!(
+            open,
+            "native Escape must keep the browser open while clearing search"
+        );
         assert_eq!(query, "");
         assert!(view.test_browser_search_focused());
 
@@ -2644,11 +2907,7 @@ fn factory_browser_stale_row_indices_fail_before_patch_mutation() {
         let before = plugin.control.lock().unwrap().patch_json.clone();
         assert!(!view.test_choose_factory_match("rain chain", 1, None));
         assert_eq!(plugin.control.lock().unwrap().patch_json, before);
-        assert!(!view.test_choose_factory_match(
-            "rain chain",
-            0,
-            Some("Wobble 1/8T")
-        ));
+        assert!(!view.test_choose_factory_match("rain chain", 0, Some("Wobble 1/8T")));
         assert_eq!(
             plugin.control.lock().unwrap().patch_json,
             before,
@@ -3404,16 +3663,24 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
         });
         let events = recorder.0.borrow();
         assert_eq!(
-            events.iter().filter(|(kind, id, _)| *kind == 0 && *id == ID_FILTER1_CUTOFF).count(),
+            events
+                .iter()
+                .filter(|(kind, id, _)| *kind == 0 && *id == ID_FILTER1_CUTOFF)
+                .count(),
             1,
             "independent cutoff rotary input must open host automation: {events:?}"
         );
         assert!(
-            events.iter().any(|(kind, id, _)| *kind == 1 && *id == ID_FILTER1_CUTOFF),
+            events
+                .iter()
+                .any(|(kind, id, _)| *kind == 1 && *id == ID_FILTER1_CUTOFF),
             "independent cutoff rotary input must perform host automation: {events:?}"
         );
         assert_eq!(
-            events.iter().filter(|(kind, id, _)| *kind == 2 && *id == ID_FILTER1_CUTOFF).count(),
+            events
+                .iter()
+                .filter(|(kind, id, _)| *kind == 2 && *id == ID_FILTER1_CUTOFF)
+                .count(),
             1,
             "independent cutoff rotary input must close host automation: {events:?}"
         );
@@ -3744,16 +4011,24 @@ fn editor_oscillator_sections_bind_canonical_controls_and_host_backed_direct_pos
         );
         let events = recorder.0.borrow();
         assert_eq!(
-            events.iter().filter(|(kind, id, _)| *kind == 0 && *id == ID_OSC1_POS).count(),
+            events
+                .iter()
+                .filter(|(kind, id, _)| *kind == 0 && *id == ID_OSC1_POS)
+                .count(),
             1,
             "direct oscillator position input must open host automation: {events:?}"
         );
         assert!(
-            events.iter().any(|(kind, id, _)| *kind == 1 && *id == ID_OSC1_POS),
+            events
+                .iter()
+                .any(|(kind, id, _)| *kind == 1 && *id == ID_OSC1_POS),
             "direct oscillator position input must perform host automation: {events:?}"
         );
         assert_eq!(
-            events.iter().filter(|(kind, id, _)| *kind == 2 && *id == ID_OSC1_POS).count(),
+            events
+                .iter()
+                .filter(|(kind, id, _)| *kind == 2 && *id == ID_OSC1_POS)
+                .count(),
             1,
             "direct oscillator position input must close host automation: {events:?}"
         );
@@ -3912,7 +4187,10 @@ fn editor_lfo_sections_bind_conditional_choices_scalars_and_independent_instance
         let patch_value = |key: &str| {
             let patch: serde_json::Value =
                 serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
-            patch["set"].get(key).cloned().unwrap_or(serde_json::Value::Null)
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
         };
         let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
             view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
@@ -4133,7 +4411,10 @@ fn editor_lfo_sections_bind_conditional_choices_scalars_and_independent_instance
         assert!(count_bounds.width > 0.);
         recorder.0.borrow_mut().clear();
         click(
-            rizz_vm::forge::control::LogicalPoint::new(count_bounds.center().x, count_bounds.y + 21.),
+            rizz_vm::forge::control::LogicalPoint::new(
+                count_bounds.center().x,
+                count_bounds.y + 21.,
+            ),
             0,
         );
         assert_eq!(
@@ -4460,19 +4741,20 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
         let patch_value = |key: &str| {
             let patch: serde_json::Value =
                 serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
-            patch["set"].get(key).cloned().unwrap_or(serde_json::Value::Null)
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
         };
         let route_row = |slot: u64| {
             let patch: serde_json::Value =
                 serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
-            patch["route"]
-                .as_array()
-                .and_then(|routes| {
-                    routes
-                        .iter()
-                        .find(|row| row["slot"].as_u64() == Some(slot))
-                        .cloned()
-                })
+            patch["route"].as_array().and_then(|routes| {
+                routes
+                    .iter()
+                    .find(|row| row["slot"].as_u64() == Some(slot))
+                    .cloned()
+            })
         };
         let route_count = || {
             let patch: serde_json::Value =
@@ -4800,14 +5082,14 @@ fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
             view.test_matrix_geometry().scroll > 0.,
             "the host-owned matrix viewport must scroll full logical content"
         );
-        let (clips, unclips) = view
-            .last_paint_commands()
-            .iter()
-            .fold((0usize, 0usize), |(clips, unclips), command| match command {
+        let (clips, unclips) = view.last_paint_commands().iter().fold(
+            (0usize, 0usize),
+            |(clips, unclips), command| match command {
                 native_view::PaintCommand::PushClip { .. } => (clips + 1, unclips),
                 native_view::PaintCommand::PopClip => (clips, unclips + 1),
                 _ => (clips, unclips),
-            });
+            },
+        );
         assert_eq!(
             (clips, unclips),
             (1, 1),
@@ -5026,7 +5308,13 @@ fn measured_plugin_output_reaches_one_per_instance_peak_meter() {
     assert!(meter.held().unwrap().left_peak >= current.left_peak);
     assert!(meter.held().unwrap().right_peak >= current.right_peak);
     assert!(
-        silent.plugin.output_peak_meter.lock().unwrap().current().is_none(),
+        silent
+            .plugin
+            .output_peak_meter
+            .lock()
+            .unwrap()
+            .current()
+            .is_none(),
         "an unprocessed independent instance must remain explicitly unavailable"
     );
     rig.shutdown();
@@ -5067,7 +5355,9 @@ fn editor_output_peak_page_paints_measurements_and_reset_is_indicator_only() {
             .output_peak_feed
             .publish_output_block(&[0.3, -0.2], &[1.2, 0.1]);
         wait_for_peak_meter(&rig.plugin, "over-range measurement", |meter| {
-            meter.current().is_some_and(|current| current.maximum() == 1.2)
+            meter
+                .current()
+                .is_some_and(|current| current.maximum() == 1.2)
                 && meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale
         });
         view.test_process_visual_timer();
@@ -5079,8 +5369,7 @@ fn editor_output_peak_page_paints_measurements_and_reset_is_indicator_only() {
             .publish_output_block(&[0.2], &[0.1]);
         wait_for_peak_meter(&rig.plugin, "quieter current measurement", |meter| {
             meter.current().is_some_and(|current| {
-                (current.left_peak - 0.2).abs() < 1e-7
-                    && (current.right_peak - 0.1).abs() < 1e-7
+                (current.left_peak - 0.2).abs() < 1e-7 && (current.right_peak - 0.1).abs() < 1e-7
             })
         });
         let geometry = view.test_output_peak_geometry();
@@ -5119,7 +5408,9 @@ fn editor_output_peak_page_paints_measurements_and_reset_is_indicator_only() {
             .output_peak_feed
             .publish_output_block(&[1.05], &[0.2]);
         wait_for_peak_meter(&rig.plugin, "lower over-range current", |meter| {
-            meter.current().is_some_and(|current| current.left_peak == 1.05)
+            meter
+                .current()
+                .is_some_and(|current| current.left_peak == 1.05)
                 && meter.held().is_some_and(|held| held.left_peak == 1.1)
         });
         view.test_process_visual_timer();
@@ -5158,10 +5449,18 @@ fn output_peak_meters_are_independent_per_plugin_instance() {
         .output_peak_feed
         .publish_output_block(&[0.75], &[0.5]);
     wait_for_peak_meter(&first.plugin, "first instance measurement", |meter| {
-        meter.current().is_some_and(|current| current.left_peak == 0.75)
+        meter
+            .current()
+            .is_some_and(|current| current.left_peak == 0.75)
     });
     assert!(
-        second.plugin.output_peak_meter.lock().unwrap().current().is_none(),
+        second
+            .plugin
+            .output_peak_meter
+            .lock()
+            .unwrap()
+            .current()
+            .is_none(),
         "the second instance must not observe the first instance's measured output"
     );
     first.shutdown();
@@ -8354,7 +8653,10 @@ fn checked_in_legacy_flood_lock_vstpreset_matches_exact_and_legacy_state_audio()
         let exact_direct = instance();
         assert_eq!(restore_state_bytes(&exact_direct, &exact_state), kResultOk);
         let legacy_direct = instance();
-        assert_eq!(restore_state_bytes(&legacy_direct, &legacy_state), kResultOk);
+        assert_eq!(
+            restore_state_bytes(&legacy_direct, &legacy_state),
+            kResultOk
+        );
 
         let flood = presets::ALL
             .iter()
@@ -8394,8 +8696,7 @@ fn checked_in_legacy_flood_lock_vstpreset_matches_exact_and_legacy_state_audio()
         assert!(parse_vstpreset_container(&preset[..preset.len() - 1]).is_err());
         let mut invalid_chunk_count = preset.clone();
         let list_offset = i64::from_le_bytes(preset[40..48].try_into().unwrap()) as usize;
-        invalid_chunk_count[list_offset + 4..list_offset + 8]
-            .copy_from_slice(&0i32.to_le_bytes());
+        invalid_chunk_count[list_offset + 4..list_offset + 8].copy_from_slice(&0i32.to_le_bytes());
         assert!(parse_vstpreset_container(&invalid_chunk_count).is_err());
         let malformed_component = write_vstpreset_container(b"not json", &legacy_state);
         let negative = instance();
@@ -8404,7 +8705,9 @@ fn checked_in_legacy_flood_lock_vstpreset_matches_exact_and_legacy_state_audio()
             negative_ctrl.setParamNormalized(ID_FILTER1_CUTOFF, 0.8),
             kResultOk
         );
-        assert!(restore_vstpreset_container(&negative, &negative_ctrl, &malformed_component).is_err());
+        assert!(
+            restore_vstpreset_container(&negative, &negative_ctrl, &malformed_component).is_err()
+        );
         assert_eq!(
             negative_ctrl.getParamNormalized(ID_FILTER1_CUTOFF),
             0.8,

@@ -104,6 +104,33 @@ wire conversion, clamping, text parsing, discrete behavior and accessibility
 step size. The plugin adapter sees only the resulting normalized scalar and the
 stable canonical key.
 
+## Transactional exact entry
+
+The seven host-backed playable rotaries expose exact typed input as an
+adapter-owned editing overlay in the canonical readout rectangle. Unmodified
+Enter while a playable rotary is keyboard-focused opens the transaction; a
+Control/Command click is an exact-entry activation only inside that canonical
+readout and otherwise remains host-reserved. Opening exact input begins one
+ordinary balanced host transaction before any mutation.
+
+Only explicit Enter commits. The typed text is passed through canonical
+`parse`/`Gesture::Type` handling in the already-open `ScalarTransaction`.
+Malformed input is nonmutating, leaves that same transaction open for retry,
+and displays transient adapter-local parse feedback; editing the text clears
+that feedback. A valid correction commits and closes, including a correction
+that resolves to the unchanged underlying value. Confirming the unedited
+opening text is a cancellation so rounded display text never quantizes the
+stored value.
+
+Escape cancels an active edit. Focus loss, clicking outside the edit or Tab
+focus movement before confirmation also cancel without committing; Tab then
+continues the canonical cyclic rotary traversal. While editing, character
+input insertion plus Backspace/Delete and Left/Right/Home/End cursor movement
+are scoped to the edit. Delete or Home reset the rotary only when no exact
+edit is active. Escape with no active edit remains unhandled so the host outer
+focus chain can leave the surface. Host-reserved Control/Alt/Command chords
+cancel any unconfirmed edit and remain host-owned.
+
 ## Preview and publication separation
 
 The editor `Draft` used for host-backed scalar interaction is an editor-local
@@ -505,11 +532,13 @@ selects exposure, button, pointer-motion and key-press input and polls it
 through the host-provided `Linux::IRunLoop` on the UI thread. On Windows the
 child subclass receives printable `WM_CHAR` input and the browser-relevant
 `WM_KEYDOWN`/`WM_SYSKEYDOWN` keys directly. Native key presses are used only
-for the factory-browser search while that search field is explicitly focused;
-the child requests keyboard focus for that field and returns focus to its
-native parent when the field or browser closes. Pressing a host-reserved
+for the factory-browser search while that search field is explicitly focused
+or for transactional exact entry while an edit is active; the child requests
+keyboard focus for those fields and returns focus to its native parent when
+the field, browser or exact edit closes. Pressing a host-reserved
 Control, Alt/Meta or Command/Super modifier—or receiving an already modified
-host-reserved chord—ends browser-search focus without editing; Windows waits
+host-reserved chord—ends browser-search focus or cancels exact entry without
+editing; Windows waits
 for the actual chord so AltGr remains a typing modifier, then forwards that
 host-reserved chord toward its parent. Unmodified Tab and Shift+Tab traverse
 the seven host-backed playable rotaries in the canonical cyclic order before

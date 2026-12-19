@@ -12,6 +12,7 @@ use rizz_engine::forge_live::{
     normalized_program, patch_parameters, program_count, program_index_for_normalized,
     program_steps, push_adapter,
 };
+use rizz_vm::forge::peak::{OutputLevelMeasurement, OutputPeakMeter};
 use std::{
     ffi::c_void,
     ptr::null_mut,
@@ -25,7 +26,6 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use rizz_vm::forge::peak::{OutputLevelMeasurement, OutputPeakMeter};
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
 mod controller;
@@ -237,11 +237,8 @@ impl HostGestureChannel {
         index: usize,
         value: f64,
     ) -> bool {
-        self.structural.replace_local_patch_with_host_scalar(
-            patch.to_string(),
-            index,
-            value,
-        )
+        self.structural
+            .replace_local_patch_with_host_scalar(patch.to_string(), index, value)
     }
 
     fn select_factory_preset(&self, name: &str) -> bool {
@@ -651,7 +648,8 @@ impl OutputPeakFeed {
         let start = self.sequence.load(Relaxed);
         self.sequence.store(start.wrapping_add(1), Relaxed);
         self.left_peak_bits.fetch_max(left_peak.to_bits(), Relaxed);
-        self.right_peak_bits.fetch_max(right_peak.to_bits(), Relaxed);
+        self.right_peak_bits
+            .fetch_max(right_peak.to_bits(), Relaxed);
         self.sequence.store(start.wrapping_add(2), Release);
     }
 

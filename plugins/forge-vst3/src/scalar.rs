@@ -389,11 +389,7 @@ impl HeadlessScalarAdapter {
         }
     }
 
-    pub(crate) fn set_local_choice_wire(
-        &mut self,
-        key: &str,
-        wire: &serde_json::Value,
-    ) -> tresult {
+    pub(crate) fn set_local_choice_wire(&mut self, key: &str, wire: &serde_json::Value) -> tresult {
         if !LFO_LOCAL_KEYS.contains(&key) {
             return kInvalidArgument;
         }
@@ -466,7 +462,8 @@ impl HeadlessScalarAdapter {
         let table = settings[0]
             .as_str()
             .ok_or("Forge oscillator table is unavailable")?;
-        let recipe = recipes::find(table).ok_or_else(|| format!("Unknown Forge oscillator table {table}"))?;
+        let recipe = recipes::find(table)
+            .ok_or_else(|| format!("Unknown Forge oscillator table {table}"))?;
         if self.oscillator_frames[index]
             .as_ref()
             .is_none_or(|frames| frames.name != recipe.name)
@@ -494,10 +491,7 @@ impl HeadlessScalarAdapter {
     }
 
     pub(crate) fn begin_filter_drag(&mut self, filter: usize) -> tresult {
-        if !(1..=2).contains(&filter)
-            || self.gesture.is_some()
-            || self.filter_gesture.is_some()
-        {
+        if !(1..=2).contains(&filter) || self.gesture.is_some() || self.filter_gesture.is_some() {
             return kResultFalse;
         }
         let host_index = filter - 1;
