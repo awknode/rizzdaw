@@ -174,6 +174,7 @@ pub(super) fn view(
             section: state.group,
             index,
             selected: index == state.anchor,
+            active: true,
         })
     };
 

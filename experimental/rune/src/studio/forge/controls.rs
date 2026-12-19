@@ -63,6 +63,11 @@ pub(super) struct Cursor {
     pub(super) section: usize,
     pub(super) index: usize,
     pub(super) selected: bool,
+    /// Whether the lane currently mutates: shared contracts keep some lanes
+    /// visible but inert — latent patch state stays inspectable and
+    /// keyboard-reachable, yet no input path may write it. Nearly every lane
+    /// is active; the cohesive voice section evaluates inactivity per lane.
+    pub(super) active: bool,
 }
 
 impl Cursor {
@@ -221,6 +226,9 @@ fn knob(
             match ev.key {
                 rune::Key::PageUp => cursor.move_by(s, tx, -1),
                 rune::Key::PageDown => cursor.move_by(s, tx, 1),
+                // Inert lanes keep navigation only: no reset, no stepping,
+                // and exact entry never opens on them.
+                _ if !cursor.active => return false,
                 rune::Key::Delete => apply_one(s, ScalarGesture::Reset),
                 // Shift+arrows are the fine-stepping chord: coarse arrows reach
                 // the knob through the focus step handler, so only the fine
@@ -253,20 +261,34 @@ fn knob(
             }
             true
         })
-        .on_step(move |s: &mut Studio, delta, _| step_one(s, delta as f64, false))
+        .on_step(move |s: &mut Studio, delta, _| {
+            if cursor.active {
+                step_one(s, delta as f64, false);
+            }
+        })
         .on_step_limit(move |s: &mut Studio, end, _| {
-            apply_one(s, ScalarGesture::SetPosition(if end { 1. } else { 0. }))
+            if cursor.active {
+                apply_one(s, ScalarGesture::SetPosition(if end { 1. } else { 0. }));
+            }
         })
         .on_set_value(move |s: &mut Studio, v, _| {
-            if v.is_finite() {
+            // Accessibility value writes are mutation like any other path:
+            // assistive technology can still inspect an inert lane, never
+            // write it.
+            if cursor.active && v.is_finite() {
                 apply_one(s, ScalarGesture::SetPosition(v));
             }
         })
         .on_double_press(move |s: &mut Studio, tx: &mut rune::Tx| {
             cursor.move_by(s, tx, 0);
-            apply_one(s, ScalarGesture::Reset);
+            if cursor.active {
+                apply_one(s, ScalarGesture::Reset);
+            }
         })
         .on_wheel(move |s: &mut Studio, wheel, tx| {
+            if !cursor.active {
+                return false;
+            }
             if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
                 return true;
             }
@@ -288,12 +310,17 @@ fn knob(
                     // A scalar drag is one canonical transaction: the baseline
                     // captured here stays the stable origin for every
                     // cumulative travel write until commit or cancellation.
-                    s.forge.controls.transaction = s
-                        .forge
-                        .editor
-                        .as_ref()
-                        .filter(|e| e.writable(s, target))
-                        .and_then(|e| ScalarTransaction::begin(&e.draft, d.key));
+                    // Inert lanes still seat inspection focus but never open
+                    // a transaction, so the move and up phases find nothing
+                    // and mutate nothing.
+                    if cursor.active {
+                        s.forge.controls.transaction = s
+                            .forge
+                            .editor
+                            .as_ref()
+                            .filter(|e| e.writable(s, target))
+                            .and_then(|e| ScalarTransaction::begin(&e.draft, d.key));
+                    }
                     cursor.move_by(s, tx, 0);
                 }
                 Phase::Move => {
@@ -352,9 +379,10 @@ fn knob(
     });
     dock.bind(face, key, move |s, gesture, tx| match gesture {
         Gesture::Press => (),
-        Gesture::Step(delta) => step_one(s, f64::from(delta), false),
-        Gesture::Reset => apply_one(s, ScalarGesture::Reset),
+        Gesture::Step(delta) if cursor.active => step_one(s, f64::from(delta), false),
+        Gesture::Reset if cursor.active => apply_one(s, ScalarGesture::Reset),
         Gesture::Page(delta) => cursor.move_by(s, tx, delta),
+        _ => (),
     })
 }
 
@@ -707,6 +735,7 @@ pub(super) fn view(
                 section,
                 index,
                 selected: index == state.anchor,
+                active: true,
             });
             let entry = state
                 .entry

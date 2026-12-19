@@ -57,6 +57,7 @@ fn item(
         section: state.group,
         index,
         selected: index == state.anchor,
+        active: true,
     });
     let entry = state
         .entry

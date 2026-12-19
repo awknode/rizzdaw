@@ -276,6 +276,7 @@ pub(super) fn view(
             section: state.group,
             index,
             selected: index == state.anchor,
+            active: true,
         });
         let entry = state
             .entry
@@ -322,6 +323,7 @@ pub(super) fn view(
                 section: state.group,
                 index: 7,
                 selected: state.anchor == 7,
+                active: true,
             }),
             dock,
         ))

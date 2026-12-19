@@ -385,6 +385,7 @@ pub(super) fn view(
                 section,
                 index,
                 selected: state.anchor == index,
+                active: true,
             })
         } else {
             None
