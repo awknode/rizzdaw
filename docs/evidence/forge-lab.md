@@ -446,6 +446,58 @@ mono loss. Original and alternate matched at −19.98 and −20.01 LUFS. Four
 partition pairs matched; 33,980 guarded callbacks, zero allocations, 25
 elapsed overruns.
 
+### Playing and placement studies
+
+Run these examples under the quick build slot, with a fresh final directory:
+
+* `forge_lab_playing.py WORKER TIDE OUT`: A1 Prism, a Breath chord change and
+  a Low Tide pickup. 11/11 WAV pairs matched at 127/511, 31,152 guarded calls,
+  no allocations, eight elapsed overruns. In mono, the 5th to 95th percentile
+  amplitude span of the isolated fundamental grew from 1.20 dB (stock or
+  unison without detune) to 11.31 dB detuned and 23.09 dB spread. Scatter
+  reversed the apparent pitch slope from +2.57 to −3.19 cents. This is
+  phase movement of a composite; keep the centered stock bass. Entering the
+  Crosswind pickup 45 ms early instead of on the bass increased its first
+  80 ms lead/bass ratio from 7.12 to 11.09 dB at 250–3000 Hz. No inference
+  of perceived masking. At equal duration, Breath release curves .25/.5/.75
+  moved half the release energy to 176/257/355 ms, changing the old chord's
+  level under the first 100 ms of the next from −7.79 to −3.81 dB relative.
+* `forge_lab_shade.py WORKER OUT`: on A5, disabling frame movement kept the
+  ±1 Hz sidebands of the first eight harmonics close (−17.80 → −17.96 dBc);
+  disabling cutoff motion reduced them to −42.73 dBc. On A2 the frame-only
+  variant was closer. The level route remains in every variant. Straight vs
+  late bass answers under Breath peaked at .106/.110 over the pickup attacks.
+  24,948 guarded calls, no allocations, ten elapsed overruns.
+* [Lantern Sound](lantern-sound.md) uses seven stock parts. With the extracted
+  project as `PROJECT`, `forge_lab_stage.py PROJECT OUT` reconstructed the
+  float mix exactly. A wider balance raised the >600 Hz side/stereo RMS ratio
+  .110 → .133 in the climax, bass mono loss .0003 → .0022 dB. Haze sounds
+  928 ms after its last off, leaving 1,738 ms of actual silence.
+* `forge_lab_kick.py SONG_WORKER PROJECT OUT` uses the original duration-extended
+  worker. All five G1 coincidences among 73 attacks lost 3.74–3.82 dB against
+  incoherent addition over the first 100 ms below 140 Hz. A 15-position sweep
+  on the first selected a body onset at tick 8 instead of 12. Moving only
+  those five bodies 2.5 ms earlier reduced worst loss to .71 dB including
+  four held-out hits. Click stays on the beat. Peak −5.12 dBTP, −18.19 LUFS.
+  Audition the trial at 2.4 and 3.6 seconds in the 9.6-second comparison.
+
+### Pedal and event overflow
+
+On `21e6bbcc`, install `lab/pressure_hold.rs` and `lab/breath.patch.json` in
+`crates/rizz-engine/tests`. `cargo test --offline --locked -p rizz-engine
+--test pressure_hold -- --nocapture --test-threads=1` passed both guarded
+cases. Pedal-up retires the sustained note; pressure persists independently.
+
+On a disposable `e9de5f80` archive append `lab/event_limit.rs` to
+`plugins/forge-vst3/src/tests.rs`. From that plugin run `cargo test --offline
+--locked --lib lab_ -- --nocapture --test-threads=1`. Both regressions failed:
+0 vs .057935413 tail peak on lists of 256 vs 257, plus a held pedal chord.
+Apply `lab/event_limit.diff` at repository root and repeat: 2/2 passed,
+0 vs 0, retrigger recovered and the additional `audio_callback_performs_no_heap`
+test passed. Overflow reserves one slot for a final-frame panic under stable
+ordering. This can silence unrelated notes on oversized lists, even if the
+suffix is irrelevant. Trial only; Plugin owns host policy and adoption.
+
 ### Driven-chord negative control
 
 `forge_lab_damp.py WORKER OUT` is an intentionally excessive edited cascade.
