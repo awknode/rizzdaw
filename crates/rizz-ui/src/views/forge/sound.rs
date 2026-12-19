@@ -2,8 +2,8 @@ use super::*;
 use crate::vm::forge::analysis::{EnvelopeShape, Frames, Response, ResponseCurve};
 use crate::vm::forge::envelope::handle_layout as envelope_handle_layout;
 use crate::vm::forge::filter::{
-    FILTER_RESPONSE_COMPACT_WIDTH, FILTER_RESPONSE_MINIMUM_WIDTH, filter_response_required_height,
-    filter_response_view, handle_layout as filter_handle_layout,
+    FILTER_RESPONSE_COMPACT_WIDTH, FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView,
+    filter_response_required_height, filter_response_view, handle_layout as filter_handle_layout,
 };
 use rizz_dsp::forge::recipes;
 use std::thread::JoinHandle;
@@ -13,6 +13,7 @@ pub(super) struct Cache {
     pub(super) frames: [Option<Frames>; 2],
     workers: [Option<JoinHandle<Frames>>; 2],
     pub(super) filters: [Option<(Response, ResponseCurve)>; 2],
+    pub(super) filter_sections: [Option<(Response, u32, u32, FilterResponseSectionView)>; 2],
     pub(super) envelopes: [Option<(EnvelopeShape, Vec<f32>)>; 3],
 }
 
@@ -311,57 +312,75 @@ impl Editor {
                     } else {
                         let compact = width < FILTER_RESPONSE_COMPACT_WIDTH;
                         let height = filter_response_required_height(compact);
-                        match filter_response_view(d, number, width, height) {
-                            Ok(view) => {
-                                describe(
-                                    ui.colored_label(theme::TEXT_DIM, &view.status_text),
-                                    &view.title,
-                                    &view.accessibility_status,
-                                );
-                                ui.horizontal_wrapped(|ui| {
-                                    self.control(ui, d, &view.mode.key, &view.mode.caption);
-                                    self.control(ui, d, &view.cascade.key, &view.cascade.caption);
-                                    self.control(ui, d, &view.negative.key, &view.negative.caption);
-                                });
-                                self.filter_plot(ui, d, number, view.preview.bounds.height, color);
-                                ui.colored_label(theme::TEXT_DIM, &view.axis_text);
-                                let gain_color = if view.preview.positive_peak_clamped {
-                                    theme::WARNING
-                                } else {
-                                    theme::TEXT_DIM
-                                };
-                                describe(
-                                    ui.colored_label(gain_color, &view.gain_text),
-                                    &view.preview.accessibility_label,
-                                    &view.preview.accessibility_help,
-                                );
-                                ui.horizontal_wrapped(|ui| {
-                                    self.control_sized(
-                                        ui,
-                                        d,
-                                        &view.cutoff.key,
-                                        &view.cutoff.caption,
-                                        view.cutoff.bounds.width,
-                                    );
-                                    self.control_sized(
-                                        ui,
-                                        d,
-                                        &view.resonance.key,
-                                        &view.resonance.caption,
-                                        view.resonance.bounds.width,
-                                    );
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    self.control(ui, d, &key("drive"), "Drive");
-                                    self.control(ui, d, &key("vowel"), "Vowel");
-                                });
+                        let settings = Response::read(d, number);
+                        let width_bits = width.to_bits();
+                        let height_bits = height.to_bits();
+                        let cache_index = number - 1;
+                        let cache_current = self.sound.filter_sections[cache_index]
+                            .as_ref()
+                            .is_some_and(|(previous, cached_width, cached_height, _)| {
+                                previous == &settings
+                                    && *cached_width == width_bits
+                                    && *cached_height == height_bits
+                            });
+                        let mut load_error = None;
+                        if !cache_current {
+                            match filter_response_view(d, number, width, height) {
+                                Ok(view) => {
+                                    self.sound.filter_sections[cache_index] =
+                                        Some((settings, width_bits, height_bits, view));
+                                }
+                                Err(error) => load_error = Some(error),
                             }
-                            Err(error) => {
-                                ui.colored_label(
-                                    theme::WARNING,
-                                    format!("Filter response: {error}"),
+                        }
+                        let cached_view = self.sound.filter_sections[cache_index]
+                            .as_ref()
+                            .map(|(_, _, _, view)| view.clone());
+                        if let Some(error) = load_error {
+                            ui.colored_label(theme::WARNING, format!("Filter response: {error}"));
+                        } else if let Some(view) = cached_view {
+                            describe(
+                                ui.colored_label(theme::TEXT_DIM, &view.status_text),
+                                &view.title,
+                                &view.accessibility_status,
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                self.control(ui, d, &view.mode.key, &view.mode.caption);
+                                self.control(ui, d, &view.cascade.key, &view.cascade.caption);
+                                self.control(ui, d, &view.negative.key, &view.negative.caption);
+                            });
+                            self.filter_plot(ui, d, number, view.preview.bounds.height, color);
+                            ui.colored_label(theme::TEXT_DIM, &view.axis_text);
+                            let gain_color = if view.preview.positive_peak_clamped {
+                                theme::WARNING
+                            } else {
+                                theme::TEXT_DIM
+                            };
+                            describe(
+                                ui.colored_label(gain_color, &view.gain_text),
+                                &view.preview.accessibility_label,
+                                &view.preview.accessibility_help,
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                self.control_sized(
+                                    ui,
+                                    d,
+                                    &view.cutoff.key,
+                                    &view.cutoff.caption,
+                                    view.cutoff.bounds.width,
                                 );
-                            }
+                                self.control_sized(
+                                    ui,
+                                    d,
+                                    &view.resonance.key,
+                                    &view.resonance.caption,
+                                    view.resonance.bounds.width,
+                                );
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                self.control(ui, d, &key("drive"), "Drive");
+                                self.control(ui, d, &key("vowel"), "Vowel");
+                            });
                         }
                     }
                     ui.horizontal_wrapped(|ui| {
