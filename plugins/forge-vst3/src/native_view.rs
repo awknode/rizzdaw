@@ -95,7 +95,8 @@ mod windows {
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
         CreateSolidBrush, DeleteDC, DeleteObject, Ellipse, EndPaint, FillRect, GetStockObject,
         InvalidateRect, LineTo, MoveToEx, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY, ScreenToClient,
-        SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW, UpdateWindow,
+        SelectObject, SetBkMode, SetTextAlign, SetTextColor, TA_BASELINE, TRANSPARENT, TextOutW,
+        UpdateWindow,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -299,6 +300,9 @@ mod windows {
         }
         unsafe {
             let old_bitmap = SelectObject(memory, bitmap);
+            // PaintCommand text coordinates are logical baselines, matching
+            // XDrawString. GDI defaults to top-left alignment unless told.
+            SetTextAlign(memory, TA_BASELINE);
             if let Some(commands) = commands.as_deref() {
                 draw_commands(memory, commands);
             }
