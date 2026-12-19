@@ -1202,6 +1202,18 @@ fn main() -> anyhow::Result<()> {
             }),
             ("devices", |s| s.switch(Page::Devices)),
             ("forge-editor", forge::open_first_editor),
+            ("forge-playable", forge::open_first_playable),
+            ("forge-playable-docked", |s| {
+                forge::open_first_playable(s);
+                // Same direct layout writes as forge-editor-docked: the
+                // bottom Devices panel is the playable surface's primary
+                // musician context.
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Devices;
+                s.layout.bottom_open = true;
+            }),
             ("forge-editor-docked", |s| {
                 forge::open_first_editor(s);
                 // Direct layout writes: bottom::select zooms when the tab is

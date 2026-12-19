@@ -13,6 +13,11 @@ mod dock;
 mod editor;
 #[path = "forge/matrix.rs"]
 mod matrix;
+#[path = "forge/playable.rs"]
+pub(crate) mod playable;
+#[cfg(test)]
+#[path = "forge/playable_journey.rs"]
+mod playable_journey;
 #[path = "forge/viz.rs"]
 mod viz;
 use editor::edit;
@@ -39,6 +44,9 @@ pub struct State {
     dock_cursor: Option<String>,
     cutoff_draft: Option<(TrackId, f32)>,
     macro_draft: Option<(TrackId, usize, f32)>,
+    /// View choice for an open editor session: the playable performance
+    /// surface when true, the deep patch editor when false.
+    playable: bool,
 }
 
 impl Default for State {
@@ -51,6 +59,7 @@ impl Default for State {
             dock_cursor: None,
             cutoff_draft: None,
             macro_draft: None,
+            playable: false,
         }
     }
 }
@@ -82,6 +91,23 @@ pub(super) fn open_first_editor(s: &mut Studio) {
     });
     if let Some(target) = found {
         editor::open(s, target, None);
+    }
+}
+
+/// Capture/verification entry: open the playable surface on the first track
+/// with an enabled native instrument, mirroring the pedal's "Play" press.
+pub(super) fn open_first_playable(s: &mut Studio) {
+    reveal(s);
+    let found = s.song.doc().tracks().iter().find_map(|track| {
+        let slot = track.native_instrument()?;
+        (slot.enabled && !rizz_engine::freeze::is_frozen(track)).then(|| rizz_vm::forge::Target {
+            track: track.id(),
+            slot: slot.id,
+            revision: s.song.ctl.document_revision(),
+        })
+    });
+    if let Some(target) = found {
+        playable::open(s, target);
     }
 }
 
@@ -327,7 +353,11 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     }
     .tokens();
     if let Some(editor) = &s.forge.editor {
-        return editor::view(s, editor, t, w, h);
+        return if s.forge.playable {
+            playable::view(s, editor, t, w, h)
+        } else {
+            editor::view(s, editor, t, w, h)
+        };
     }
     let Some(track) = s.song.doc().tracks().get(s.track) else {
         return empty_panel(t, w, h, "Select a track");
@@ -373,6 +403,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     )
     .press_on_return()
     .h(24.);
+    let play_button = fx::button(t, "forge-play", "Play", 48., false, editable, move |s| {
+        playable::open(s, target)
+    })
+    .press_on_return()
+    .help("Open the playable performance surface: seven shared controls, presets, audition.")
+    .h(24.);
     let switch = footswitch(
         t,
         colors,
@@ -410,6 +446,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .gap(8.)
             .fill(colors.enclosure)
             .radius(8.)
+            .child(play_button)
             .child(edit_patch);
         if w >= 304. && !matches!(s.page, crate::Page::Devices) {
             strip = strip.child(
@@ -455,7 +492,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .child(text(preset).font(LABEL).color(colors.accent).max_lines(1))
             .child(text(state.0).font(CAPTION).color(state.1).max_lines(1));
     }
-    let header = header.child(edit_patch).child(
+    let header = header.child(play_button).child(edit_patch).child(
         fx::button(
             t,
             "forge-open-inserts",

@@ -100,6 +100,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         s.notice = "Select an enabled, editable Forge instrument".into();
         return;
     }
+    s.forge.playable = false;
     let Some(slot) = s
         .song
         .doc()
@@ -189,7 +190,7 @@ pub(crate) fn select_for_editor(s: &mut Studio, track: TrackId, name: &str) -> b
     true
 }
 
-fn apply(s: &mut Studio, target: Target) {
+pub(super) fn apply(s: &mut Studio, target: Target) {
     let Some(e) = s.forge.editor.as_ref().filter(|e| e.writable(s, target)) else {
         return;
     };
@@ -240,7 +241,7 @@ pub(super) fn finished(s: &mut Studio, owner: Option<TrackId>) {
     }
 }
 
-fn cancel(s: &mut Studio, target: Target) {
+pub(super) fn cancel(s: &mut Studio, target: Target) {
     if let Some(e) = &mut s.forge.editor
         && !e.submitted
         && e.draft.target() == target

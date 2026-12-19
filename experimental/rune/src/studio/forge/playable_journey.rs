@@ -1,0 +1,453 @@
+//! Journey tests for the playable Forge instrument surface: the milestone
+//! musician chain end to end through real UI input on the headless runtime.
+//!
+//! Fixture arrangement builds a verified editable Forge instrument through
+//! the production controller conversion path; every step after that is the
+//! musician's own workflow — pedal Play press, knob edits, audition, Cancel,
+//! Apply, Undo/Redo, save and reopen.
+
+use super::super::{Score, Studio, poll, view};
+use rizzdaw_rune::controller::Controller;
+use rizzdaw_rune::controller::forge::{ForgeEdit, ForgeEditPoll};
+use rune::{Env, Runtime};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+struct CopyFolder(PathBuf);
+impl Drop for CopyFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn midi_file(dir: &Path) -> anyhow::Result<PathBuf> {
+    let path = dir.join("phrase.mid");
+    // Type 1, 480 PPQ, two bars including silence, one C4 quarter note.
+    let raw = b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0";
+    fs::write(&path, raw)?;
+    Ok(path)
+}
+
+fn finish_forge(ctl: &mut Controller) -> anyhow::Result<()> {
+    for _ in 0..4_000 {
+        match ctl.poll_forge_edit() {
+            ForgeEditPoll::Finished(result) => {
+                return result.map(|_| ()).map_err(anyhow::Error::msg);
+            }
+            ForgeEditPoll::Running => std::thread::sleep(Duration::from_millis(2)),
+            ForgeEditPoll::None => anyhow::bail!("Forge job disappeared"),
+        }
+    }
+    anyhow::bail!("Forge job did not finish")
+}
+
+/// Build a scratch project whose first tracks carry verified, editable Forge
+/// instruments. `presets[i]` lands on track `i` through the production
+/// conversion path, so verification, print media and undo history are exactly
+/// what a musician's browser install would produce.
+fn forge_project(label: &str, presets: &[&str]) -> anyhow::Result<(CopyFolder, PathBuf)> {
+    let temp = std::env::temp_dir().join(format!(
+        "rune-playable-{label}-{}",
+        rizz_core::ProjectId::new()
+    ));
+    fs::create_dir(&temp)?;
+    let cleanup = CopyFolder(temp.clone());
+    let seed = Controller::create(&temp.join("Seed.rizz"))?;
+    let mut ctl = Controller::open(&seed, true)?;
+    let midi = midi_file(&temp)?;
+    for _ in 1..presets.len() {
+        ctl.add_track("Forge lane")?;
+    }
+    for (lane, preset) in presets.iter().enumerate() {
+        let track_id = ctl.project().tracks()[lane].id();
+        ctl.import_midi(track_id, &midi)?;
+        ctl.start_forge_edit(
+            track_id,
+            ForgeEdit::ApplyPreset {
+                preset: (*preset).into(),
+            },
+        )?;
+        finish_forge(&mut ctl)?;
+    }
+    // Save As a sibling: in-place save is a session-target operation, and the
+    // fixture only needs a verified project on disk.
+    let source = temp.join("Song.rizz");
+    ctl.save_as(&source)?;
+    drop(ctl);
+    Ok((cleanup, source))
+}
+
+fn runtime(source: &Path) -> anyhow::Result<Runtime<Studio>> {
+    let score = Score::load(source, true)?;
+    let mut rt = Runtime::new(Studio::new(score), view, (1920., 1080.), Env::new(true, 1.));
+    rt.poll = Some(poll);
+    rt.frame(0.);
+    Ok(rt)
+}
+
+fn key(rt: &mut Runtime<Studio>, key: rune::Key) {
+    let event = rune::KeyEvent {
+        key,
+        mods: rune::Mods::default(),
+    };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+}
+
+fn await_deadline(rt: &mut Runtime<Studio>, what: &str, ready: impl Fn(&Studio) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ready(&rt.state) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(4));
+        rt.frame(0.01);
+    }
+}
+
+/// Show the instrument the way a musician does: click the Devices bottom tab
+/// in the arrangement. The docked surface presents one composite keyboard
+/// ring — Left/Right move between controls, Up/Down adjust the selected one —
+/// which is exactly how a keyboard-driven musician plays it.
+fn show_devices(rt: &mut Runtime<Studio>) {
+    rt.click("bottom-tab-devices");
+    for _ in 0..3 {
+        rt.frame(0.03);
+    }
+}
+
+fn patch_scalar(patch_json: &str, key: &str) -> Option<serde_json::Value> {
+    let patch: serde_json::Value = serde_json::from_str(patch_json).ok()?;
+    patch["set"].get(key).cloned()
+}
+
+fn open_playable(rt: &mut Runtime<Studio>) {
+    show_devices(rt);
+    assert!(
+        rt.find("forge-play").is_some(),
+        "pedal Play button missing — is a Forge track selected?"
+    );
+    rt.click("forge-play");
+    rt.frame(0.016);
+    assert!(
+        rt.state.forge.editor.is_some(),
+        "playable surface did not open a session"
+    );
+    assert!(rt.state.forge.playable, "session is not in playable mode");
+    assert!(rt.find("forge-play-filter1.cutoff").is_some());
+}
+
+/// The milestone chain: select a Forge track, open the playable surface,
+/// edit bound state, audition, Cancel without document history, Apply as one
+/// undoable operation, Undo and Redo, save and reopen with the sound intact.
+#[test]
+fn playable_instrument_milestone_chain() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("chain", &[preset])?;
+    let baseline_bytes = fs::read(&source)?;
+    let mut rt = runtime(&source)?;
+
+    // 1–2. Select the real Forge instrument track and open the interactive
+    // surface through the pedal's Play press.
+    assert_eq!(rt.state.track, 0);
+    open_playable(&mut rt);
+
+    // Fresh factory presets show no Modified marker: the oracle comparison
+    // must hold exactly for an untouched preset.
+    assert!(
+        rt.find("forge-play-modified").is_none(),
+        "untouched factory preset must not read as modified"
+    );
+
+    // 3. Edit the bound instrument state: focus the osc1.pos knob and step it.
+    let original_patch = rt.state.song.doc().tracks()[0]
+        .native_instrument()
+        .expect("forge instrument")
+        .patch_json
+        .clone();
+    let original_pos = patch_scalar(&original_patch, "filter1.cutoff");
+    key(&mut rt, rune::Key::Up);
+    key(&mut rt, rune::Key::Up);
+    let editor = rt.state.forge.editor.as_ref().expect("session open");
+    assert!(editor.draft.dirty(), "knob steps must dirty the draft");
+    let draft_pos = editor.draft.patch()["set"].get("filter1.cutoff").cloned();
+    assert_ne!(
+        draft_pos, original_pos,
+        "draft filter1.cutoff did not move: {draft_pos:?} vs {original_pos:?}"
+    );
+
+    // The document itself is untouched while the draft is being edited.
+    assert_eq!(
+        rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        original_patch,
+        "draft edits must not touch the document"
+    );
+
+    // Modified-state feedback appears once the draft diverges from the preset.
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-play-modified").is_some(),
+        "edited draft must read as modified"
+    );
+
+    // 4. Audition rides the session: shared behavior is enabled-by-default
+    // so musicians hear edits immediately, and the toggle round-trips.
+    // (Rendering is environmental; the lifecycle contract under test is the
+    // mirrored draft preview worker.)
+    assert!(
+        rt.state.forge.editor.as_ref().unwrap().audition.enabled(),
+        "shared behavior: audition is live from the moment the session opens"
+    );
+    rt.click("forge-audition");
+    rt.frame(0.016);
+    assert!(
+        !rt.state.forge.editor.as_ref().unwrap().audition.enabled(),
+        "audition toggle did not switch off"
+    );
+    rt.click("forge-audition");
+    rt.frame(0.016);
+    assert!(
+        rt.state.forge.editor.as_ref().unwrap().audition.enabled(),
+        "audition toggle did not switch back on"
+    );
+
+    // 5. Cancel: no document mutation, no history entry, session closed.
+    let undo_len_before = rt.state.song.ctl.undo_stack().undo_len();
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    assert!(
+        rt.state.forge.editor.is_none(),
+        "cancel must close the session"
+    );
+    assert!(
+        !rt.state.forge.playable,
+        "playable mode must clear with the session"
+    );
+    assert_eq!(
+        rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        original_patch,
+        "Cancel mutated the document"
+    );
+    assert_eq!(
+        rt.state.song.ctl.undo_stack().undo_len(),
+        undo_len_before,
+        "Cancel created document history"
+    );
+
+    // 6. Apply: reopen, make the same edit, commit as one undoable operation.
+    open_playable(&mut rt);
+    key(&mut rt, rune::Key::Up);
+    key(&mut rt, rune::Key::Up);
+    let applied_draft_pos = rt.state.forge.editor.as_ref().unwrap().draft.patch()["set"]
+        .get("filter1.cutoff")
+        .cloned();
+    assert!(applied_draft_pos.is_some());
+    let undo_len_before_apply = rt.state.song.ctl.undo_stack().undo_len();
+    rt.click("forge-apply");
+    rt.frame(0.016);
+    await_deadline(&mut rt, "verified print", |s| {
+        !s.song.ctl.forge_edit_active() && s.forge.editor.is_none()
+    });
+    let applied_patch = rt.state.song.doc().tracks()[0]
+        .native_instrument()
+        .unwrap()
+        .patch_json
+        .clone();
+    assert_ne!(
+        applied_patch, original_patch,
+        "Apply did not change the document patch"
+    );
+    assert_eq!(
+        patch_scalar(&applied_patch, "filter1.cutoff"),
+        applied_draft_pos,
+        "applied patch must carry the exact drafted value"
+    );
+    assert_eq!(
+        rt.state.song.ctl.undo_stack().undo_len(),
+        undo_len_before_apply + 1,
+        "Apply must be exactly one undoable operation"
+    );
+
+    // 7. Undo restores the original sound; Redo restores the applied sound.
+    assert!(rt.state.song.ctl.undo()?);
+    assert_eq!(
+        rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        original_patch,
+        "Undo did not restore the original patch"
+    );
+    assert!(rt.state.song.ctl.redo()?);
+    assert_eq!(
+        rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        applied_patch,
+        "Redo did not restore the applied patch"
+    );
+
+    // 8. Save and reopen: the intended sound survives the round trip. File →
+    // Save is the in-place session save a musician's Ctrl+S dispatches to.
+    rt.click("menu-file");
+    rt.frame(0.016);
+    rt.click("menu-save");
+    rt.frame(0.1);
+    assert!(
+        !rt.state.song.ctl.undo_stack().is_dirty(),
+        "in-place save must clear the dirty state"
+    );
+    drop(rt);
+    let reopened = Score::load(&source, true)?;
+    assert_eq!(
+        reopened.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        applied_patch,
+        "reopened project lost the applied sound"
+    );
+    // Reopening in the surface shows the preset state honestly: the applied
+    // patch still diverges from the factory preset, so Modified must return.
+    let mut rt2 = runtime(&source)?;
+    open_playable(&mut rt2);
+    rt2.frame(0.016);
+    assert!(
+        rt2.find("forge-play-modified").is_some(),
+        "reopened modified preset lost its Modified marker"
+    );
+    drop(rt2);
+
+    // The fixture bytes themselves were only ever written through the save
+    // path; the baseline comparison is against the pre-session save.
+    assert_ne!(
+        fs::read(&source)?,
+        baseline_bytes,
+        "the applied sound must be persisted, not just held in memory"
+    );
+    Ok(())
+}
+
+/// Two-track isolation: an edit applied on one lane must never leak into the
+/// other lane's patch, print or slot identity.
+#[test]
+fn playable_two_track_isolation() -> anyhow::Result<()> {
+    let first = rizz_dsp::forge::presets::ALL[0].name;
+    let second = rizz_dsp::forge::presets::ALL[1].name;
+    let (_cleanup, source) = forge_project("isolation", &[first, second])?;
+    let mut rt = runtime(&source)?;
+
+    let untouched = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .expect("second forge instrument")
+        .patch_json
+        .clone();
+    let second_slot = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .unwrap()
+        .id;
+
+    // Edit and apply on track 0 only.
+    open_playable(&mut rt);
+    key(&mut rt, rune::Key::Up);
+    rt.click("forge-play-preset-next");
+    rt.frame(0.016);
+    rt.click("forge-apply");
+    await_deadline(&mut rt, "verified print", |s| {
+        !s.song.ctl.forge_edit_active() && s.forge.editor.is_none()
+    });
+
+    let track1 = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        track1.patch_json, untouched,
+        "applying on track 0 leaked into track 1's patch"
+    );
+    assert_eq!(
+        track1.id, second_slot,
+        "applying on track 0 rebound track 1's slot identity"
+    );
+    Ok(())
+}
+
+/// Preset stepping is an ordinary draft edit: it updates the audible draft,
+/// carries the modified state honestly, and Cancel restores the document.
+#[test]
+fn playable_preset_stepping_and_cancel_restore() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("presets", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+
+    let original_patch = rt.state.song.doc().tracks()[0]
+        .native_instrument()
+        .unwrap()
+        .patch_json
+        .clone();
+
+    rt.click("forge-play-preset-next");
+    rt.frame(0.016);
+    let editor = rt.state.forge.editor.as_ref().unwrap();
+    let stepped = editor.draft.name().to_owned();
+    assert_ne!(
+        stepped, preset,
+        "preset step did not change the draft preset"
+    );
+    assert!(editor.draft.dirty());
+    // A freshly stepped preset matches its own factory expansion, so the
+    // Modified marker must clear even though the draft differs from the
+    // document.
+    assert!(
+        rt.find("forge-play-modified").is_none(),
+        "untouched stepped preset must not read as modified"
+    );
+
+    // A scalar edit on top of the stepped preset brings Modified back. End
+    // moves the ring cursor to the last control (glide.time) regardless of
+    // where the preset click left it; the step direction follows the current
+    // position so the edit can never clamp into a no-op.
+    key(&mut rt, rune::Key::End);
+    let pos = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .value("glide.time")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.5);
+    key(
+        &mut rt,
+        if pos < 0.5 {
+            rune::Key::Up
+        } else {
+            rune::Key::Down
+        },
+    );
+    rt.frame(0.016);
+    assert!(rt.find("forge-play-modified").is_some());
+
+    // Cancel restores everything: document patch and history untouched.
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        original_patch
+    );
+    Ok(())
+}

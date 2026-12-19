@@ -46,8 +46,9 @@ pub(super) struct State {
     pub(crate) entry: Option<(&'static str, rune::TextEdit)>,
     /// Live scalar drag transaction: begun at pointer down, fed cumulative
     /// logical-point travel as canonical `SetPosition` writes, committed at
-    /// release or cancelled with exact baseline restoration.
-    transaction: Option<ScalarTransaction>,
+    /// release or cancelled with exact baseline restoration. Shared with the
+    /// playable surface: one pointer drag is live at a time across views.
+    pub(super) transaction: Option<ScalarTransaction>,
 }
 
 #[derive(Clone, Copy)]
