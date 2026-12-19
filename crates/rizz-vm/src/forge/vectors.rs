@@ -4626,6 +4626,9 @@ pub struct VoiceSectionVectorReport {
     pub mono_polyphony_enabled: bool,
     pub legato_polyphony_enabled: bool,
     pub glide_controls_enabled_at_nonzero: bool,
+    pub modulated_zero_glide_controls_enabled: bool,
+    pub negative_only_glide_modulation_stays_inactive: bool,
+    pub modulated_zero_glide_status: String,
     pub typed_glide_normalized: f64,
     pub integer_keyboard_step: f64,
     pub reset_glide_normalized: f64,
@@ -4715,6 +4718,25 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
     let glide_controls_enabled_at_nonzero =
         active.glide_trigger.enabled && active.glide_type.enabled;
 
+    let modulated_patch = json!({
+        "version":1,
+        "set":{},
+        "route":[{"slot":1,"source":"constant","dest":"glide.time","depth":0.2}]
+    });
+    let modulated_draft = Draft::new(target, modulated_patch)?;
+    let modulated = voice_section_view(&modulated_draft, 640., expanded_height)?;
+    let modulated_zero_glide_controls_enabled =
+        modulated.glide_trigger.enabled && modulated.glide_type.enabled;
+    let negative_patch = json!({
+        "version":1,
+        "set":{},
+        "route":[{"slot":1,"source":"constant","dest":"glide.time","depth":-0.2}]
+    });
+    let negative_draft = Draft::new(target, negative_patch)?;
+    let negative = voice_section_view(&negative_draft, 640., expanded_height)?;
+    let negative_only_glide_modulation_stays_inactive =
+        !negative.glide_trigger.enabled && !negative.glide_type.enabled;
+
     commit_choice(&mut draft, "mode", "poly")?;
     let reset_glide_normalized = commit_scalar_reset(&mut draft, "glide.time")?;
 
@@ -4767,6 +4789,9 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
         mono_polyphony_enabled,
         legato_polyphony_enabled,
         glide_controls_enabled_at_nonzero,
+        modulated_zero_glide_controls_enabled,
+        negative_only_glide_modulation_stays_inactive,
+        modulated_zero_glide_status: modulated.status_text.clone(),
         typed_glide_normalized,
         integer_keyboard_step: compact.polyphony.keyboard_step,
         reset_glide_normalized,
@@ -4787,6 +4812,11 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
         || report.mono_polyphony_enabled
         || report.legato_polyphony_enabled
         || !report.glide_controls_enabled_at_nonzero
+        || !report.modulated_zero_glide_controls_enabled
+        || !report.negative_only_glide_modulation_stays_inactive
+        || !report
+            .modulated_zero_glide_status
+            .contains("modulated glide")
         || !report.glide_cancel_restored_opening_patch
         || !report.unrelated_routes_preserved
         || !report.unrelated_sound_state_preserved

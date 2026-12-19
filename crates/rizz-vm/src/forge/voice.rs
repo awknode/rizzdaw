@@ -310,9 +310,10 @@ fn lane_activity(key: &str, mode: &str, glide_active: bool) -> (bool, String) {
             false,
             format!("inactive because {mode} uses one shared voice"),
         ),
-        "glide.trigger" | "glide.type" if !glide_active => {
-            (false, "inactive while glide time is zero".into())
-        }
+        "glide.trigger" | "glide.type" if !glide_active => (
+            false,
+            "inactive while base glide is zero and no route can increase it".into(),
+        ),
         _ => (true, String::new()),
     }
 }
@@ -449,7 +450,14 @@ pub fn voice_section_view(
     let glide_type = voice_value(draft, "glide.type")?;
     let glide_time_control = bind(draft, "glide.time")?;
     let glide_seconds = glide_time_control.plain().unwrap_or_default();
-    let glide_active = glide_seconds > 0.;
+    // Base zero does not mean inert when a route can raise the canonical
+    // normalized glide destination above zero. Static travel is conservative
+    // feedback, but it is exactly the host-neutral bound needed to keep the
+    // behavior selectors editable for potentially audible modulated glide.
+    let modulated_glide_possible = draft
+        .modulation_travel("glide.time")
+        .is_some_and(|travel| travel.high > 0.);
+    let glide_active = glide_seconds > 0. || modulated_glide_possible;
     let polyphony_control = bind(draft, "polyphony")?;
     let polyphony = polyphony_control
         .value()
@@ -465,7 +473,11 @@ pub fn voice_section_view(
     };
     status_text.push_str(" · ");
     if glide_active {
-        status_text.push_str(&glide_time_control.readout());
+        if glide_seconds > 0. {
+            status_text.push_str(&glide_time_control.readout());
+        } else {
+            status_text.push_str("modulated");
+        }
         status_text.push_str(" glide");
         if trigger == "legato" {
             status_text.push_str(" on overlapping notes");

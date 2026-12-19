@@ -2587,6 +2587,13 @@ fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_route
     assert!(!report.mono_polyphony_enabled);
     assert!(!report.legato_polyphony_enabled);
     assert!(report.glide_controls_enabled_at_nonzero);
+    assert!(report.modulated_zero_glide_controls_enabled);
+    assert!(report.negative_only_glide_modulation_stays_inactive);
+    assert!(
+        report
+            .modulated_zero_glide_status
+            .contains("modulated glide")
+    );
     assert_eq!(report.typed_glide_normalized, 0.125);
     assert!((report.integer_keyboard_step - 1. / 31.).abs() < 1e-12);
     assert_eq!(report.reset_glide_normalized, 0.);
