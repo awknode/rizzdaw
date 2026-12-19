@@ -139,15 +139,64 @@ def capture_window(handle, output_path):
     return {"path": str(output_path), "bytes": output_path.stat().st_size, "sha256": sha256(output_path)}
 
 
-def crop_center(input_path, output_path, width=180, height=180):
+def crop_center(input_path, output_path, width=180, height=180, center=None):
     from PIL import Image
 
     with Image.open(input_path) as image:
-        left = max(0, (image.width - width) // 2)
-        top = max(0, (image.height - height) // 2)
+        center_x, center_y = center or (image.width // 2, image.height // 2)
+        left = max(0, center_x - width // 2)
+        top = max(0, center_y - height // 2)
         cropped = image.crop((left, top, left + width, top + height))
         cropped.save(output_path)
     return {"path": str(output_path), "bytes": output_path.stat().st_size, "sha256": sha256(output_path)}
+
+
+def locate_osc1_pos_control(image_path, target):
+    """Locate the visible third top-row rotary from its rasterized knob fill.
+
+    The cohesive editor layout intentionally moved the oscillator row away from
+    the window center, so the probe must not treat window center as a control
+    locator. The fixed-width A1.1 surface presents seven rotary controls in the
+    top row; osc1.pos is the third, 84 logical px left of center. Native X11
+    rasterization uses a flat knob-fill color, which lets the harness find the
+    actual visible control center in the captured pixels instead of duplicating
+    VM layout geometry.
+    """
+    from PIL import Image
+
+    knob_fill = (39, 49, 58)
+    with Image.open(image_path) as image:
+        rgb = image.convert("RGB")
+        expected_x = rgb.width // 2 - 84
+        candidates = []
+        for x in range(max(0, expected_x - 8), min(rgb.width - 1, expected_x + 8) + 1):
+            runs = []
+            start = None
+            for y in range(rgb.height):
+                if rgb.getpixel((x, y)) == knob_fill:
+                    if start is None:
+                        start = y
+                elif start is not None:
+                    if y - start >= 24:
+                        runs.append((start, y - 1))
+                    start = None
+            if start is not None and rgb.height - start >= 24:
+                runs.append((start, rgb.height - 1))
+            if runs:
+                top, bottom = runs[0]
+                candidates.append((top, x, bottom))
+
+    if not candidates:
+        raise RuntimeError("visible osc1.pos rotary fill was not found in editor capture")
+    top, local_x, bottom = min(candidates)
+    local_y = (top + bottom) // 2
+    return {
+        "x": target["x"] + local_x,
+        "y": target["y"] + local_y,
+        "image_x": local_x,
+        "image_y": local_y,
+        "fill_run": [top, bottom],
+    }
 
 
 def read_rss_kib(pid):
@@ -276,7 +325,13 @@ def main():
         time.sleep(0.4)
         initial_png = work / "initial.png"
         initial = capture_window(capture_handle, initial_png)
-        initial_crop = crop_center(initial_png, work / "initial-control-crop.png")
+        control_probe = locate_osc1_pos_control(initial_png, {"x": 0, "y": 0})
+        crop_control_center = (control_probe["image_x"], control_probe["image_y"])
+        initial_crop = crop_center(
+            initial_png,
+            work / "initial-control-crop.png",
+            center=crop_control_center,
+        )
 
         initial_value = 0.5
         text = log_path.read_text(errors="replace")
@@ -284,14 +339,18 @@ def main():
         if ready:
             initial_value = float(ready.group(1))
         drag_pixels = round((0.62 - initial_value) * 1800.0)
-        x = target["center_x"]
-        y = target["center_y"]
+        control = dict(control_probe)
+        control["x"] += target["x"]
+        control["y"] += target["y"]
+        x = control["x"]
+        y = control["y"]
         trace.append(
             {
                 "event": "fine_drag_begin",
                 "time": time.time(),
                 "x": x,
                 "y": y,
+                "control_locator": control,
                 "initial_value": initial_value,
                 "target_value": 0.62,
                 "target_pixels_up": drag_pixels,
@@ -325,21 +384,21 @@ def main():
         trace.append({"event": "host_observed_input_062", "time": time.time(), "value": values[-1]["value"]})
         input_png = work / "after-input-062.png"
         input_shot = capture_window(capture_handle, input_png)
-        input_crop = crop_center(input_png, work / "after-input-062-control-crop.png")
+        input_crop = crop_center(input_png, work / "after-input-062-control-crop.png", center=crop_control_center)
 
         wait_for_log(proc, log_path, r"^hostmove frame=\d+ value=0\.4", 25)
         time.sleep(0.25)
         trace.append({"event": "hostmove_040_observed", "time": time.time()})
         hostmove_png = work / "hostmove-040.png"
         hostmove_shot = capture_window(capture_handle, hostmove_png)
-        hostmove_crop = crop_center(hostmove_png, work / "hostmove-040-control-crop.png")
+        hostmove_crop = crop_center(hostmove_png, work / "hostmove-040-control-crop.png", center=crop_control_center)
 
         wait_for_log(proc, log_path, r"^hostreturn frame=\d+ value=0\.62", 25)
         time.sleep(0.25)
         trace.append({"event": "hostreturn_062_observed", "time": time.time()})
         return_png = work / "hostreturn-062.png"
         return_shot = capture_window(capture_handle, return_png)
-        return_crop = crop_center(return_png, work / "hostreturn-062-control-crop.png")
+        return_crop = crop_center(return_png, work / "hostreturn-062-control-crop.png", center=crop_control_center)
 
         wait_for_log(proc, log_path, r"^saved frame=\d+ param2=0\.62", 25)
         wait_for_log(proc, log_path, r"^done$", 15)
