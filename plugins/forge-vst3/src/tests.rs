@@ -2462,6 +2462,22 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(oscillator.active_frames_follow_independent_positions);
     assert!(oscillator.position_cancel_restored_opening_patch);
     assert!(oscillator.stale_frame_bank_rejected);
+    let lfo = rizz_vm::forge::vectors::validate_lfo_section_vectors(target)
+        .unwrap_or_else(|error| panic!("LFO section vectors: {error}"));
+    assert_eq!(lfo.focus_order, (1..=12).collect::<Vec<_>>());
+    assert_eq!(lfo.focus_keys[0], "lfo1.shape");
+    assert_eq!(lfo.focus_keys[11], "lfo1.count");
+    assert!(lfo.free_rate_enabled_after_free_sync);
+    assert!(lfo.division_disabled_while_origin_free);
+    assert!(lfo.width_enabled_for_pulse);
+    assert!(lfo.count_enabled_for_steps);
+    assert!(lfo.waveform_hidden_for_pattern);
+    assert!(lfo.preview_matches_canonical_analysis);
+    assert!(lfo.gate_matches_canonical_analysis);
+    assert!(lfo.phase_cancel_restored_opening_patch);
+    assert_eq!(lfo.independent_rate_labels, ["2.00 Hz", "4.00 Hz"]);
+    assert!(lfo.compact_hit_geometry_valid);
+    assert!(lfo.expanded_hit_geometry_valid);
     let peak = rizz_vm::forge::vectors::validate_peak_indicator_vectors()
         .unwrap_or_else(|error| panic!("peak indicator vectors: {error}"));
     assert!(peak.over_latch_survives_lower_current);
@@ -3483,6 +3499,406 @@ fn editor_oscillator_sections_bind_canonical_controls_and_host_backed_direct_pos
 }
 
 #[test]
+fn editor_lfo_sections_bind_conditional_choices_scalars_and_independent_instances() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("LFO 1 / RATE + PHASE"));
+        assert!(view.test_paint_has_text("transport · On"));
+        assert_eq!(view.test_focused_control(), 41);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), 42);
+        for _ in 0..4 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            view.test_focused_control(),
+            47,
+            "default Tab order must skip inactive free-rate, width and step-count lanes"
+        );
+
+        let geometry = view.test_lfo_geometry();
+        assert_eq!(geometry.choice_centers.len(), 5);
+        assert_eq!(geometry.scalar_centers.len(), 6);
+        assert!(geometry.integer_center.is_some());
+        assert_eq!(geometry.selector_centers.len(), 4);
+        let waveform_lines = view
+            .last_paint_commands()
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    crate::native_view::PaintCommand::Line {
+                        color: 0x0075_c7aa,
+                        width: 1,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(
+            waveform_lines >= 100,
+            "the canonical LFO waveform preview must paint as a dense polyline, got {waveform_lines}"
+        );
+
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["set"].get(key).cloned().unwrap_or(serde_json::Value::Null)
+        };
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(patch_value("lfo1.sync"), serde_json::json!("1/8T"));
+        click(geometry.choice_centers[1], 0);
+        assert_eq!(
+            patch_value("lfo1.sync"),
+            serde_json::json!("1/16"),
+            "division choice input must use the next exact supplied wire value"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "LFO choice input must emit only its dirty restart, never host automation: {:?}",
+            events
+        );
+        drop(events);
+        click(geometry.choice_centers[1], 1);
+        assert_eq!(patch_value("lfo1.sync"), serde_json::json!("1/8T"));
+
+        assert_eq!(view.begin_scalar("lfo1.sync"), kResultOk);
+        assert_eq!(view.type_scalar("free"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(patch_value("lfo1.sync"), serde_json::json!("free"));
+        view.test_process_visual_timer();
+        let free_geometry = view.test_lfo_geometry();
+        click(free_geometry.selector_centers[0], 0);
+        for _ in 0..5 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            view.test_focused_control(),
+            46,
+            "free sync must make the free-rate lane active in canonical focus order"
+        );
+
+        recorder.0.borrow_mut().clear();
+        click(free_geometry.choice_centers[3], 0);
+        assert_eq!(
+            patch_value("lfo1.global"),
+            serde_json::json!(false),
+            "the boolean Global lane must toggle to its exact supplied wire value"
+        );
+        click(free_geometry.choice_centers[2], 0);
+        assert_eq!(patch_value("lfo1.origin"), serde_json::json!("note"));
+        click(free_geometry.choice_centers[2], 0);
+        assert_eq!(
+            patch_value("lfo1.origin"),
+            serde_json::json!("free"),
+            "free sync must make the exact free-origin wire value available"
+        );
+        let division_before = patch_value("lfo1.sync");
+        let events_before = recorder.0.borrow().len();
+        let _ = events_before;
+        click(free_geometry.choice_centers[1], 0);
+        assert_eq!(
+            patch_value("lfo1.sync"),
+            division_before,
+            "musical divisions must remain blocked while free origin is selected"
+        );
+
+        recorder.0.borrow_mut().clear();
+        let rate_before = patch_value("lfo1.rate");
+        let rate = free_geometry.scalar_centers[0];
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: rate.x.round() as i32,
+            y: rate.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: rate.x.round() as i32,
+            y: rate.y.round() as i32 - 24,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: rate.x.round() as i32,
+            y: rate.y.round() as i32 - 24,
+            button: 1,
+            state: 0,
+        });
+        assert_ne!(
+            rate_before,
+            patch_value("lfo1.rate"),
+            "active free-rate input must edit through the canonical scalar transaction"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "LFO scalar input must emit only its dirty restart, never host automation: {:?}",
+            events
+        );
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        let opening_phase_patch = plugin.control.lock().unwrap().patch_json.clone();
+        let phase = free_geometry.scalar_centers[2];
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: phase.x.round() as i32,
+            y: phase.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: phase.x.round() as i32,
+            y: phase.y.round() as i32 - 18,
+            state: 1,
+        });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk,
+            "Escape must cancel the active LFO scalar drag"
+        );
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            opening_phase_patch,
+            "cancelled LFO scalar input must restore the exact opening patch representation"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "cancelled LFO scalar input must not publish partial structural state"
+        );
+
+        recorder.0.borrow_mut().clear();
+        let width_before = patch_value("lfo1.width");
+        let opening_patch = plugin.control.lock().unwrap().patch_json.clone();
+        let width = free_geometry.scalar_centers[5];
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: width.x.round() as i32,
+            y: width.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: width.x.round() as i32,
+            y: width.y.round() as i32 - 24,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: width.x.round() as i32,
+            y: width.y.round() as i32 - 24,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(patch_value("lfo1.width"), width_before);
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            opening_patch,
+            "inactive width input must be visibly present but disabled for the sine shape"
+        );
+        assert!(recorder.0.borrow().is_empty());
+
+        let inactive_patch_before = plugin.control.lock().unwrap().patch_json.clone();
+        let inactive_focus_before = view.test_focused_control();
+        recorder.0.borrow_mut().clear();
+        click(free_geometry.integer_center.unwrap(), 0);
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            inactive_patch_before,
+            "clicking inactive step count must not mutate the patch"
+        );
+        assert_eq!(
+            view.test_focused_control(),
+            inactive_focus_before,
+            "inactive step count must not take keyboard focus"
+        );
+        assert!(recorder.0.borrow().is_empty());
+
+        for _ in 0..5 {
+            click(free_geometry.choice_centers[0], 0);
+        }
+        assert_eq!(patch_value("lfo1.shape"), serde_json::json!("pulse"));
+        view.test_process_visual_timer();
+        let pulse_geometry = view.test_lfo_geometry();
+        recorder.0.borrow_mut().clear();
+        let width = pulse_geometry.scalar_centers[5];
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: width.x.round() as i32,
+            y: width.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: width.x.round() as i32,
+            y: width.y.round() as i32 - 20,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: width.x.round() as i32,
+            y: width.y.round() as i32 - 20,
+            button: 1,
+            state: 0,
+        });
+        assert_ne!(
+            width_before,
+            patch_value("lfo1.width"),
+            "pulse shape must activate width through the same canonical scalar lane"
+        );
+
+        for _ in 0..3 {
+            click(pulse_geometry.choice_centers[0], 0);
+        }
+        assert_eq!(patch_value("lfo1.shape"), serde_json::json!("steps"));
+        view.test_process_visual_timer();
+        let steps_geometry = view.test_lfo_geometry();
+        let count_bounds = steps_geometry.integer_bounds;
+        assert!(count_bounds.width > 0.);
+        recorder.0.borrow_mut().clear();
+        click(
+            rizz_vm::forge::control::LogicalPoint::new(count_bounds.center().x, count_bounds.y + 21.),
+            0,
+        );
+        assert_eq!(
+            patch_value("lfo1.count"),
+            serde_json::json!(3),
+            "the step-count integer lane must step by exactly one when steps shape is active"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "step-count input must emit only structural restarts: {:?}",
+            events
+        );
+        drop(events);
+        recorder.0.borrow_mut().clear();
+        let count_center = rizz_vm::forge::control::LogicalPoint::new(
+            count_bounds.center().x,
+            count_bounds.y + 53.,
+        );
+        click(count_center, 0);
+        assert_eq!(
+            patch_value("lfo1.count"),
+            serde_json::json!(3),
+            "one center click must focus rather than edit the step-count lane"
+        );
+        click(count_center, 0);
+        assert_eq!(
+            patch_value("lfo1.count"),
+            serde_json::json!(2),
+            "a rapid center double-click must reset step count canonically"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "step-count reset must emit exactly one structural restart: {:?}",
+            events
+        );
+        drop(events);
+
+        let lfo1_sync_before = patch_value("lfo1.sync");
+        click(steps_geometry.selector_centers[1], 0);
+        assert!(view.test_paint_has_text("LFO 2 / RATE + PHASE"));
+        assert_ne!(
+            patch_value("lfo2.sync"),
+            patch_value("lfo1.sync"),
+            "switching LFO sections must expose independent per-LFO patch state"
+        );
+        let lfo2_geometry = view.test_lfo_geometry();
+        click(lfo2_geometry.choice_centers[1], 0);
+        assert_eq!(patch_value("lfo2.sync"), serde_json::json!("1/4D"));
+        assert_eq!(
+            patch_value("lfo1.sync"),
+            lfo1_sync_before,
+            "editing LFO 2 must not rewrite LFO 1 state"
+        );
+
+        let mut narrow = ViewRect {
+            left: 0,
+            top: 0,
+            right: 520,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        let narrow_geometry = view.test_lfo_geometry();
+        assert_eq!(
+            narrow_geometry.selector_centers.len(),
+            4,
+            "compact modulation layout must retain the LFO1-LFO4 selector"
+        );
+        assert!(
+            view.test_paint_has_text("Modified"),
+            "the compact 520 px header must retain factory-modification status after compacting page navigation"
+        );
+        let paint = view.last_paint_commands();
+        let text_x = |needle: &str| {
+            paint.iter().find_map(|command| match command {
+                crate::native_view::PaintCommand::Text { x, text, .. } if text == needle => {
+                    Some(*x)
+                }
+                _ => None,
+            })
+        };
+        let factory_x = text_x("Modified").expect("factory-modification status text");
+        let edit_x = text_x("Local changes").expect("local edit status text");
+        let osc_x = text_x("Osc").expect("Osc page button text");
+        assert!(
+            factory_x + 48 + 4 <= edit_x,
+            "factory status must not overlap edit status at 520 px: factory_x={factory_x}, edit_x={edit_x}"
+        );
+        assert!(
+            edit_x + 78 + 8 <= osc_x - 13,
+            "edit status must not overlap compact page navigation at 520 px: edit_x={edit_x}, osc_x={osc_x}"
+        );
+        click(narrow_geometry.selector_centers[0], 0);
+        assert!(view.test_paint_has_text("LFO 1 / RATE + PHASE"));
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn oscillator_local_edits_restore_per_instance_without_host_ids_and_alter_pcm() {
     {
         let edit_unison = |view: &ComWrapper<editor::EditorView>, text: &str| {
@@ -3542,6 +3958,125 @@ fn oscillator_local_edits_restore_per_instance_without_host_ids_and_alter_pcm() 
             process_note_partitioned_bits(&processor_b, &partitions),
             expected_b,
             "reversed restore of instance B must reproduce its pre-save oscillator PCM"
+        );
+        terminate_instance(&restored_a);
+        terminate_instance(&restored_b);
+    }
+}
+
+#[test]
+fn editor_lfo_structural_rate_pattern_does_not_approximate_waveform_phase() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        assert!(plugin.select_factory_preset("Crosswalk"));
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("LFO 1 / RATE + PHASE"));
+        let waveform_lines = view
+            .last_paint_commands()
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    crate::native_view::PaintCommand::Line {
+                        color: 0x0075_c7aa,
+                        width: 1,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(
+            (1..40).contains(&waveform_lines),
+            "structural rate patterns must paint coarse truthful segments, not a dense approximated waveform: {waveform_lines}"
+        );
+        assert!(!view.test_paint_has_text("Modulation preview unavailable"));
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn lfo_local_edits_restore_per_instance_without_host_ids_and_alter_pcm() {
+    {
+        let edit_shape = |view: &ComWrapper<editor::EditorView>, text: &str| {
+            assert_eq!(view.begin_scalar("lfo1.shape"), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        let state_shape = |bytes: &[u8]| {
+            let state: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            let patch: serde_json::Value =
+                serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+            patch["set"]["lfo1.shape"].clone()
+        };
+        let rig_a = plugin_rig(1024);
+        let rig_b = plugin_rig(1024);
+        let view_a = recording_editor(&rig_a.plugin);
+        let view_b = recording_editor(&rig_b.plugin);
+        edit_shape(&view_a, "saw-up");
+        edit_shape(&view_b, "steps");
+        for (label, recorder) in [("A", &rig_a.recorder), ("B", &rig_b.recorder)] {
+            let events = recorder.0.borrow();
+            assert!(
+                events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+                "instance {label} LFO edit must emit only its dirty restart, never host automation: {:?}",
+                events
+            );
+        }
+
+        let saved_a = save_state_bytes(&rig_a.component);
+        let saved_b = save_state_bytes(&rig_b.component);
+        assert_eq!(state_shape(&saved_a), serde_json::json!("saw-up"));
+        assert_eq!(state_shape(&saved_b), serde_json::json!("steps"));
+        let partitions = [1024, 1024, 1024, 1024];
+        let expected_a = process_note_partitioned_bits(&rig_a.processor, &partitions);
+        let expected_b = process_note_partitioned_bits(&rig_b.processor, &partitions);
+        assert_ne!(
+            expected_a, expected_b,
+            "distinct LFO shape lanes must alter the shared-runtime audio"
+        );
+        rig_a.shutdown();
+        rig_b.shutdown();
+
+        let restored_b = instance();
+        let restored_a = instance();
+        assert_eq!(restore_state_bytes(&restored_b, &saved_b), kResultOk);
+        assert_eq!(restore_state_bytes(&restored_a, &saved_a), kResultOk);
+        let processor_a = restored_a.cast::<IAudioProcessor>().unwrap();
+        let processor_b = restored_b.cast::<IAudioProcessor>().unwrap();
+        prepare(&restored_a, &processor_a, 1024);
+        prepare(&restored_b, &processor_b, 1024);
+        assert_eq!(
+            process_note_partitioned_bits(&processor_a, &partitions),
+            expected_a,
+            "reversed restore of instance A must reproduce its pre-save LFO PCM"
+        );
+        assert_eq!(
+            process_note_partitioned_bits(&processor_b, &partitions),
+            expected_b,
+            "reversed restore of instance B must reproduce its pre-save LFO PCM"
         );
         terminate_instance(&restored_a);
         terminate_instance(&restored_b);

@@ -61,12 +61,64 @@ pub(crate) const OSCILLATOR_LOCAL_KEYS: [&str; 18] = [
     "osc2.blend",
     "osc2.random",
 ];
+pub(crate) const LFO_LOCAL_KEYS: [&str; 48] = [
+    "lfo1.shape",
+    "lfo1.sync",
+    "lfo1.origin",
+    "lfo1.global",
+    "lfo1.bipolar",
+    "lfo1.rate",
+    "lfo1.fine",
+    "lfo1.phase",
+    "lfo1.delay",
+    "lfo1.fade",
+    "lfo1.width",
+    "lfo1.count",
+    "lfo2.shape",
+    "lfo2.sync",
+    "lfo2.origin",
+    "lfo2.global",
+    "lfo2.bipolar",
+    "lfo2.rate",
+    "lfo2.fine",
+    "lfo2.phase",
+    "lfo2.delay",
+    "lfo2.fade",
+    "lfo2.width",
+    "lfo2.count",
+    "lfo3.shape",
+    "lfo3.sync",
+    "lfo3.origin",
+    "lfo3.global",
+    "lfo3.bipolar",
+    "lfo3.rate",
+    "lfo3.fine",
+    "lfo3.phase",
+    "lfo3.delay",
+    "lfo3.fade",
+    "lfo3.width",
+    "lfo3.count",
+    "lfo4.shape",
+    "lfo4.sync",
+    "lfo4.origin",
+    "lfo4.global",
+    "lfo4.bipolar",
+    "lfo4.rate",
+    "lfo4.fine",
+    "lfo4.phase",
+    "lfo4.delay",
+    "lfo4.fade",
+    "lfo4.width",
+    "lfo4.count",
+];
+
 const LOCAL_SCALAR_INDEX: usize = usize::MAX;
 
 fn local_scalar_key(key: &str) -> bool {
     ENV1_LOCAL_KEYS.contains(&key)
         || FILTER_LOCAL_KEYS.contains(&key)
         || OSCILLATOR_LOCAL_KEYS.contains(&key)
+        || LFO_LOCAL_KEYS.contains(&key)
 }
 
 struct SharedScalarGesture {
@@ -279,6 +331,53 @@ impl HeadlessScalarAdapter {
         }
         let _ = self.channel.notify_param_values_changed();
         true
+    }
+
+    pub(crate) fn set_local_choice_wire(
+        &mut self,
+        key: &str,
+        wire: &serde_json::Value,
+    ) -> tresult {
+        if !LFO_LOCAL_KEYS.contains(&key) {
+            return kInvalidArgument;
+        }
+        if self.gesture.is_some() || self.filter_gesture.is_some() {
+            return kResultFalse;
+        }
+        let mut mirrored = None;
+        for _ in 0..4 {
+            let structural_revision = self.channel.structural_sequence();
+            let Some((_, mut draft)) = self.mirrored_draft_with_probe(0, &mut |_| {}) else {
+                return kResultFalse;
+            };
+            if structural_revision != self.channel.structural_sequence() {
+                continue;
+            }
+            if draft.value(key).as_ref() == Some(wire) {
+                return kResultOk;
+            }
+            let opening_patch = draft.patch().clone();
+            if draft.set(key, wire.clone()).is_err() {
+                return kInvalidArgument;
+            }
+            mirrored = Some((structural_revision, draft, opening_patch));
+            break;
+        }
+        let Some((structural_revision, draft, opening_patch)) = mirrored else {
+            return kResultFalse;
+        };
+        if structural_revision != self.channel.structural_sequence() {
+            return kResultFalse;
+        }
+        if self.session_baseline.is_none() {
+            self.session_baseline = Some((structural_revision, opening_patch));
+        }
+        if self.channel.replace_local_patch(draft.patch()) {
+            let _ = self.channel.notify_param_values_changed();
+            kResultOk
+        } else {
+            kResultFalse
+        }
     }
 
     pub(crate) fn cached_filter_response_view(

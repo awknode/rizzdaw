@@ -1,10 +1,10 @@
 # Forge editor adapter contract
 
 Status: active plugin-owned headless adapter contract. The plugin consumes
-Interface commit `0dfbaf60b4ee2bfb25d86927049324cecbc7cbc4` through the exact
-`crates/rizz-vm` tree `29e30a3be40c8b895d58aade65b564c0d9e8be4d`. That tree is
-additive over the IF-OSC tree and includes the corrected measured-output peak
-semantics. This document defines the plugin-owned boundary only; it does not
+Interface commit `d8525a7f0e0a45127246ab16d3ddfb36e416bde1` through the exact
+`crates/rizz-vm` tree `dde14b64c71909b2d067dd7a43d282f3cb54f12e`. That tree is
+additive over the IF-PEAK tree and includes the cohesive LFO section contract
+with corrected measured-output peak semantics. This document defines the plugin-owned boundary only; it does not
 assign the shared visual implementation to the plugin agent.
 
 ## Ownership boundary
@@ -119,14 +119,17 @@ publishes atomically at the next render boundary and emits one
 `restartComponent(kParamValuesChanged)` rather than per-parameter edits.
 
 Most structural patch editing (for example routing fields) remains outside
-the current embedding phase. ENV1 ADSR, the cohesive filter-response sections
-and the cohesive oscillator-source sections are deliberate local structural
-exceptions. The seven continuous ENV1 ADSR/bend lanes, the DSP-backed
-retrigger choice, filter resonance, filter mode, cascade, negative-feedback
-lanes, oscillator table, warp mode, warp amount, unison, detune, curve,
-spread, blend and random lanes use ordinary `ScalarTransaction` semantics
-over the editor-local canonical draft, then commit by preparing and
-publishing one complete replacement patch. Ordinary structural publication
+the current embedding phase. ENV1 ADSR, the cohesive filter-response sections,
+cohesive oscillator-source sections and cohesive LFO sections are deliberate
+local structural exceptions. The seven continuous ENV1 ADSR/bend lanes, the
+DSP-backed retrigger choice, filter resonance, filter mode, cascade,
+negative-feedback lanes, oscillator table, warp mode, warp amount, unison,
+detune, curve, spread, blend and random lanes, plus the LFO shape, sync,
+origin, global, bipolar, free-rate, fine, phase, delay, fade, width and
+step-count lanes use canonical draft semantics and then commit by preparing
+and publishing one complete replacement patch; continuous lanes use ordinary
+`ScalarTransaction` gestures, while choices apply exact supplied wire values.
+Ordinary structural publication
 preserves the current seven host-backed parameter values, does not create
 host parameter IDs and does not emit `IComponentHandler` begin/perform/end
 automation gestures. Because those lanes have no automation IDs, a successful
@@ -161,6 +164,33 @@ Waveform/scalar preview must be derived from canonical patch JSON, canonical
 descriptors and the current host-parameter overlay. Interface owns the visual
 rendering. Neither side may copy DSP, generate a parallel wavetable renderer or
 read audio-thread mutable state directly.
+
+## Cohesive LFO sections
+
+The adapter-owned Modulation page keeps one independent cohesive section per
+LFO instance and consumes `lfo_section_view` rather than duplicating choice
+validation, conditional activity, disabled reasons, canonical readouts, focus
+order or preview semantics. The shared focus order is Shape, Division, Origin,
+Global and Bipolar followed by Free rate, Fine, Phase, Delay, Fade, Width and
+Step count (`1..=12`). Inactive lanes remain visible but dimmed and reject
+pointer input without patch mutation; the adapter does not infer enablement
+from shape/sync/origin itself.
+
+Continuous LFO scalars use canonical transactions and publish one complete
+local structural replacement with no host parameter IDs or automation
+gestures. Cancellation restores the exact opening patch representation.
+Choice lanes apply only exact wire values supplied by the shared view,
+including JSON booleans for Global and Bipolar. Step count is a discrete
+integer stepper: upper/lower zones step exactly one count, a center click only
+focuses and a rapid center double-click resets canonically. Step value/glide
+lanes remain outside this cohesive section and rate-pattern editing remains a
+separate structural workflow.
+
+Preview truthfulness is shared-contract evidence: ordinary waveform and gate
+previews use canonical analysis samples, while a structural rate pattern is
+painted as coarse rate segments and never approximated as dense waveform
+phase. Compact widths retain an LFO1-LFO4 selector; selector state is
+adapter-local navigation and does not write the patch.
 
 ## Measured output peak indicator
 
@@ -307,8 +337,9 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
 Current plugin harness status: production `createView` returns a native
 editor shell for `ViewType::kEditor`. On Windows it creates a child `HWND`
 and rasterizes the shared seven-control rotary, ENV1 ADSR, cohesive
-filter-response sections, cohesive oscillator-source sections, measured-output
-peak page and factory-browser surface through GDI; text commands
+filter-response sections, cohesive oscillator-source sections, cohesive LFO
+sections, measured-output peak page and factory-browser surface through GDI;
+text commands
 are baseline-aligned to match the logical Interface text contract. On Linux it
 creates a mapped X11 child window carrying
 `_XEMBED_INFO` version/flags `(0, 1)` after mapping, dynamically loading
@@ -328,7 +359,10 @@ filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
 input, off-mode direct-manipulation rejection, exact direct-drag cancellation,
 atomic mixed-lane publication, canonical oscillator active-frame previews,
 host-backed oscillator position/level input, structural warp/unison/tuning
-input and oscillator focus-order traversal. The adapter-owned Output page paints
+input and oscillator focus-order traversal, canonical LFO waveform/gate and
+structural-rate previews, exact LFO choice wires, conditional inactive-lane
+rejection/dimming, LFO focus-order traversal, integer step-count input and
+independent per-LFO state. The adapter-owned Output page paints
 the canonical measured stereo lanes, held-peak markers, full-scale reference,
 explicit unavailable state and indicator-only reset button. At sizes that can fit the section, the
 seven host-backed rotaries move to the top row and the canonical ENV1 ADSR
@@ -338,10 +372,14 @@ page places the two cohesive response sections side by side when their minimum
 logical width fits and uses an F1/F2 selector in narrower single-column
 geometry. Oscillator sections use the same adapter-owned page model, with an
 O1/O2 selector in narrow single-column geometry and compact minimum-height
-geometry that uses only unused factory-strip padding. The Output page keeps the
-peak indicator independently reachable instead of squeezing it into the already
-dense playable surface. This is not yet the complete professional Forge editor,
-remaining deep sections, complete global focus traversal or accessibility surface.
+geometry that uses only unused factory-strip padding. The Modulation page uses
+the same cohesive-section model with an LFO1-LFO4 selector at compact widths.
+The Output page keeps the peak indicator independently reachable instead of
+squeezing it into the already dense playable surface. At compact widths the
+header compacts page navigation and omits factory/edit-status text only when
+it still would collide. This
+is not yet the complete professional Forge editor, remaining deep sections,
+complete global focus traversal or accessibility surface.
 
 ## Threading and real-time rules
 
@@ -404,8 +442,8 @@ gesture without cancellation writeback before dropping the component handler.
 plugin harness validates the pinned eighteen scalar, nine direct and six
 structural/topology interaction vectors, the factory-browser vectors, the
 factory session workflow, the stale-Apply fixture, the ENV1 ADSR vector report
-the oscillator-section vector report, the measured-output peak vector report
-and the canonical accessibility-vector report including five editable-value
+the oscillator-section vector report, the measured-output peak vector report,
+the LFO-section vector report and the canonical accessibility-vector report including five editable-value
 vectors against a plugin conformance target.
 Production behavior still uses the underlying
 `ScalarControl`, transaction, embedding and direct-drag primitives rather than
@@ -528,7 +566,13 @@ Required cases:
     per-instance, accumulate across fast offline blocks until the control-side
     cadence consumes them, expose the explicit unavailable state when process
     input stops, and route reset only to indicator state with no patch or host
-    automation write.
+    automation write;
+24. cohesive LFO sections use exact supplied choice wires (including boolean
+    wire values), skip/reject inactive conditional lanes without mutation,
+    keep independent per-LFO state, publish continuous and integer lanes only
+    as local structural replacements, restore cancellation exactly, retain the
+    compact LFO selector and paint structural rate patterns without dense
+    waveform approximation.
 
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
@@ -538,8 +582,8 @@ named host on each supported OS.
 
 - Production `IPlugView` exposure now provides the native shell, seven
   host-backed rotary controls, the canonical ENV1 ADSR section, cohesive
-  filter-response sections, cohesive oscillator sections, measured-output peak
-  page and the factory browser described above,
+  filter-response sections, cohesive oscillator sections, cohesive LFO
+  sections, measured-output peak page and the factory browser described above,
   including VST3 content-scale negotiation against the shared logical
   embedding contract. REAPER Linux scripted XTEST pointer input, host-value
   visual invalidation, playback editor reopen and save/reopen render evidence
@@ -556,10 +600,11 @@ named host on each supported OS.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness. The
   seven-control playable surface is wired through it; ENV1 ADSR, filter
-  response and oscillator-source sections are wired through the same binding;
-  measured output uses the shared read-only peak contract rather than scalar
-  transactions. Deeper shared visual sections beyond those lane sets are not.
-- Structural patch editing UX beyond the ENV1/filter/oscillator lane sets,
+  response, oscillator-source and cohesive LFO sections are wired through the
+  same binding; measured output uses the shared read-only peak contract rather
+  than scalar transactions. Deeper shared visual sections beyond those lane
+  sets are not.
+- Structural patch editing UX beyond the ENV1/filter/oscillator/LFO lane sets,
   visual modulation telemetry, accessibility and DPI-aware visual
   content belong to the shared editor milestone. ENV1 direct graph-handle
   manipulation is not yet routed by the plugin even though the scalar lanes and

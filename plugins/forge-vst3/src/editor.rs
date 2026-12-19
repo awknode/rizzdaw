@@ -4,7 +4,7 @@ use crate::{
     native_view::{NativeInputEvent, NativeWindow, PaintCommand},
     scalar::{
         ENV1_CONTINUOUS_LOCAL_COUNT, ENV1_LOCAL_KEYS, FILTER_LOCAL_KEYS, HeadlessScalarAdapter,
-        OSCILLATOR_LOCAL_KEYS,
+        LFO_LOCAL_KEYS, OSCILLATOR_LOCAL_KEYS,
     },
 };
 use rizz_vm::forge::{
@@ -24,6 +24,10 @@ use rizz_vm::forge::{
     filter::{
         FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView,
         filter_response_required_height,
+    },
+    lfo::{
+        LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceOptionView,
+        LfoPreviewKind, LfoSectionView, lfo_section_required_height, lfo_section_view,
     },
     oscillator::{
         OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
@@ -64,7 +68,14 @@ const OSCILLATOR_FOCUS_SURFACE_COUNT: usize = OSCILLATOR_FOCUS_PER_SECTION * 2;
 const OSC_SECTION_SPACING: f32 = 8.;
 const OSC_PAGE_MINIMUM_TWO_COLUMN_WIDTH: f32 =
     OSCILLATOR_SECTION_MINIMUM_WIDTH * 2. + OSC_SECTION_SPACING * 3.;
-pub(crate) const PEAK_RESET_CONTROL: usize = OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT;
+const LFO_CONTROL_OFFSET: usize = OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT;
+const LFO_LOCAL_SURFACE_COUNT: usize = 48;
+const LFO_CHOICE_LANES: usize = 5;
+const LFO_CONTINUOUS_SCALAR_LANES: usize = 6;
+const LFO_SCALAR_LANES: usize = 7;
+const LFO_FOCUS_PER_SECTION: usize = 12;
+const LFO_SECTION_SPACING: f32 = 8.;
+pub(crate) const PEAK_RESET_CONTROL: usize = LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT;
 const PEAK_SECTION_SPACING: f32 = 8.;
 const ENV_SECTION_SPACING: f32 = 4.;
 
@@ -73,6 +84,7 @@ enum EditorPage {
     Play,
     Filters,
     Oscillators,
+    Modulation,
     Output,
 }
 
@@ -98,6 +110,26 @@ fn oscillator_choice_control_index(oscillator_index: usize, lane: usize) -> usiz
 
 fn oscillator_scalar_control_index(oscillator_index: usize, scalar_lane: usize) -> usize {
     oscillator_control_index(oscillator_index, 2 + scalar_lane)
+}
+
+fn lfo_control_index(lfo_index: usize, lane: usize) -> usize {
+    LFO_CONTROL_OFFSET + lfo_index * LFO_FOCUS_PER_SECTION + lane
+}
+
+fn lfo_choice_control_index(lfo_index: usize, lane: usize) -> usize {
+    lfo_control_index(lfo_index, lane)
+}
+
+fn lfo_scalar_control_index(lfo_index: usize, scalar_lane: usize) -> usize {
+    lfo_control_index(lfo_index, 5 + scalar_lane)
+}
+
+fn lfo_control_parts(control: usize) -> Option<(usize, usize)> {
+    if !(LFO_CONTROL_OFFSET..LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT).contains(&control) {
+        return None;
+    }
+    let offset = control - LFO_CONTROL_OFFSET;
+    Some((offset / LFO_FOCUS_PER_SECTION, offset % LFO_FOCUS_PER_SECTION))
 }
 
 fn oscillator_hit_control_index(hit_index: usize) -> usize {
@@ -265,6 +297,16 @@ struct EditorViewState {
     oscillator_choice_bounds: [LogicalRect; 4],
     oscillator_preview_bounds: [LogicalRect; 2],
     oscillator_selector_bounds: [LogicalRect; 2],
+    lfo_selection: usize,
+    lfo_hit_regions: [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES],
+    lfo_integer_bounds: LogicalRect,
+    lfo_integer_last_click: Option<(usize, LogicalPoint, Instant)>,
+    lfo_choice_bounds: [LogicalRect; LFO_CHOICE_LANES],
+    lfo_choice_options: [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES],
+    lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
+    lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
+    lfo_selector_bounds: [LogicalRect; 4],
+    lfo_page_bounds: LogicalRect,
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
     browser: PresetBrowser,
@@ -323,6 +365,14 @@ struct PaintedVisualScene {
     oscillator_choice_bounds: [LogicalRect; 4],
     oscillator_preview_bounds: [LogicalRect; 2],
     oscillator_selector_bounds: [LogicalRect; 2],
+    lfo_hit_regions: [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES],
+    lfo_integer_bounds: LogicalRect,
+    lfo_choice_bounds: [LogicalRect; LFO_CHOICE_LANES],
+    lfo_choice_options: [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES],
+    lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
+    lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
+    lfo_selector_bounds: [LogicalRect; 4],
+    lfo_page_bounds: LogicalRect,
     structural_sequence: u64,
     browser_button_bounds: LogicalRect,
     browser_search_bounds: LogicalRect,
@@ -642,6 +692,38 @@ fn oscillator_sections_geometry(
     }]
 }
 
+#[derive(Clone, Copy, Debug)]
+struct LfoSectionGeometry {
+    number: usize,
+    origin: LogicalPoint,
+    width: f32,
+    height: f32,
+}
+
+fn lfo_section_geometry(
+    logical_width: f32,
+    surface_height: f32,
+    selection: usize,
+) -> Option<LfoSectionGeometry> {
+    let width = (logical_width - LFO_SECTION_SPACING * 2.).min(760.);
+    if width < LFO_SECTION_MINIMUM_WIDTH {
+        return None;
+    }
+    let height = lfo_section_required_height(width < LFO_SECTION_COMPACT_WIDTH);
+    if surface_height < height + LFO_SECTION_SPACING {
+        return None;
+    }
+    Some(LfoSectionGeometry {
+        number: selection.clamp(1, 4),
+        origin: LogicalPoint::new(
+            ((logical_width - width) * 0.5).max(LFO_SECTION_SPACING),
+            FACTORY_CHROME_HEIGHT + LFO_SECTION_SPACING * 0.5,
+        ),
+        width,
+        height,
+    })
+}
+
 fn output_peak_geometry(
     logical_width: f32,
     surface_height: f32,
@@ -717,6 +799,16 @@ pub(crate) struct OscillatorTestGeometry {
 }
 
 #[cfg(test)]
+pub(crate) struct LfoTestGeometry {
+    pub(crate) page_button: LogicalPoint,
+    pub(crate) choice_centers: Vec<LogicalPoint>,
+    pub(crate) scalar_centers: Vec<LogicalPoint>,
+    pub(crate) integer_center: Option<LogicalPoint>,
+    pub(crate) integer_bounds: LogicalRect,
+    pub(crate) selector_centers: Vec<LogicalPoint>,
+}
+
+#[cfg(test)]
 pub(crate) struct OutputPeakTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) reset_center: LogicalPoint,
@@ -778,6 +870,16 @@ impl EditorView {
                 oscillator_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 oscillator_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 oscillator_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                lfo_selection: 1,
+                lfo_hit_regions: std::array::from_fn(|_| None),
+                lfo_integer_bounds: LogicalRect::new(0., 0., 0., 0.),
+                lfo_integer_last_click: None,
+                lfo_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                lfo_choice_options: std::array::from_fn(|_| Vec::new()),
+                lfo_scalar_enabled: [true; LFO_SCALAR_LANES],
+                lfo_focus_sequence: [usize::MAX; LFO_FOCUS_PER_SECTION],
+                lfo_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                lfo_page_bounds: LogicalRect::new(0., 0., 0., 0.),
                 pointer_drag: None,
                 pointer_grabbed: false,
                 browser: PresetBrowser::new(),
@@ -828,6 +930,8 @@ impl EditorView {
             self.begin_scalar(FILTER_LOCAL_KEYS[index - FILTER_CONTROL_OFFSET])
         } else if index < OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT {
             self.begin_scalar(OSCILLATOR_LOCAL_KEYS[index - OSC_CONTROL_OFFSET])
+        } else if index < LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT {
+            self.begin_scalar(LFO_LOCAL_KEYS[index - LFO_CONTROL_OFFSET])
         } else {
             kInvalidArgument
         }
@@ -958,8 +1062,83 @@ impl EditorView {
         true
     }
 
+    fn step_lfo_focus(&self, reverse: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Modulation {
+            return false;
+        }
+        let visible = state
+            .lfo_focus_sequence
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, control)| *control != usize::MAX)
+            .collect::<Vec<_>>();
+        if visible.is_empty() {
+            return false;
+        }
+        let current = state.focused_control;
+        let next = if let Some(position) = visible
+            .iter()
+            .position(|(_, control)| *control == current)
+        {
+            if reverse {
+                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)].1
+            } else {
+                visible[(position + 1) % visible.len()].1
+            }
+        } else if reverse {
+            visible[visible.len() - 1].1
+        } else {
+            visible[0].1
+        };
+        state.focused_control = next;
+        true
+    }
+
+    fn step_lfo_choice(&self, control: usize, units: f64) -> tresult {
+        let Some((lfo_index, lane)) = lfo_control_parts(control) else {
+            return kInvalidArgument;
+        };
+        if lane >= LFO_CHOICE_LANES || units == 0. || !units.is_finite() {
+            return kInvalidArgument;
+        }
+        let (key, wire) = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Modulation || state.lfo_selection != lfo_index + 1 {
+                return kResultFalse;
+            }
+            let options = &state.lfo_choice_options[lane];
+            if options.is_empty() {
+                return kResultFalse;
+            }
+            let Some(current) = options.iter().position(|choice| choice.selected) else {
+                return kResultFalse;
+            };
+            let direction = if units.is_sign_negative() { -1isize } else { 1isize };
+            let len = options.len() as isize;
+            let mut target = None;
+            for step in 1..len {
+                let position = (current as isize + direction * step).rem_euclid(len);
+                let choice = &options[position as usize];
+                if choice.enabled {
+                    target = Some(choice.wire.clone());
+                    break;
+                }
+            }
+            let Some(wire) = target else {
+                return kResultFalse;
+            };
+            (LFO_LOCAL_KEYS[control - LFO_CONTROL_OFFSET], wire)
+        };
+        self.scalar.lock().unwrap().set_local_choice_wire(key, &wire)
+    }
+
     fn step_focused_scalar(&self, units: f64, fine: bool) -> tresult {
         let control = self.state.lock().unwrap().focused_control;
+        if lfo_control_parts(control).is_some_and(|(_, lane)| lane < LFO_CHOICE_LANES) {
+            return self.step_lfo_choice(control, units);
+        }
         if self.begin_scalar_index(control) != kResultOk {
             return kResultFalse;
         }
@@ -1160,13 +1339,33 @@ impl EditorView {
         gesture: ScalarGestureVisualState,
         scale: f32,
     ) {
+        Self::push_rotary_control_commands_dimmed(
+            commands, paint, text, gesture, false, scale,
+        );
+    }
+
+    fn push_rotary_control_commands_dimmed(
+        commands: &mut Vec<PaintCommand>,
+        paint: &RotaryControlPaint,
+        text: &RotaryControlText,
+        gesture: ScalarGestureVisualState,
+        dimmed: bool,
+        scale: f32,
+    ) {
         Self::push_arc_commands(commands, &paint.track_arc, 0x0039_434e, scale);
         if let Some(value_arc) = paint.value_arc.as_ref() {
-            Self::push_arc_commands(commands, value_arc, 0x0075_c7aa, scale);
+            Self::push_arc_commands(
+                commands,
+                value_arc,
+                if dimmed { 0x0049_535c } else { 0x0075_c7aa },
+                scale,
+            );
         }
         Self::push_circle(commands, paint.shadow, 0x0007_090b, scale);
         let body_color = if gesture == ScalarGestureVisualState::Active {
             0x0031_3d47
+        } else if dimmed {
+            0x001d_242b
         } else {
             0x0027_313a
         };
@@ -1179,7 +1378,7 @@ impl EditorView {
             x2,
             y2,
             width: Self::scale_extent(paint.indicator.width, scale),
-            color: 0x00e5_f0ea,
+            color: if dimmed { 0x0072_7f89 } else { 0x00e5_f0ea },
         });
         if let Some(focus_rect) = paint.focus_rect {
             Self::push_rect_outline(commands, focus_rect, 0x0075_c7aa, scale);
@@ -1199,7 +1398,7 @@ impl EditorView {
             &caption,
             text.caption_position,
             text.caption_font_size,
-            0x009a_a8b2,
+            if dimmed { 0x005d_6973 } else { 0x009a_a8b2 },
             scale,
         );
         Self::push_centered_text(
@@ -1207,7 +1406,7 @@ impl EditorView {
             &value,
             text.value_position,
             text.value_font_size,
-            0x00f2_f6f4,
+            if dimmed { 0x0072_7f89 } else { 0x00f2_f6f4 },
             scale,
         );
     }
@@ -2109,6 +2308,385 @@ impl EditorView {
         Some(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn push_lfo_section_commands(
+        commands: &mut Vec<PaintCommand>,
+        draft: &Draft,
+        geometry: LfoSectionGeometry,
+        view: &LfoSectionView,
+        focused: bool,
+        focused_control: usize,
+        gesture_control: Option<usize>,
+        scale: f32,
+        hit_regions: &mut [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES],
+        integer_bounds: &mut LogicalRect,
+        choice_bounds: &mut [LogicalRect; LFO_CHOICE_LANES],
+        choice_options: &mut [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES],
+        scalar_enabled: &mut [bool; LFO_SCALAR_LANES],
+        focus_sequence: &mut [usize; LFO_FOCUS_PER_SECTION],
+        selector_bounds: &mut [LogicalRect; 4],
+    ) -> Option<()> {
+        let origin = geometry.origin;
+        let panel = LogicalRect::new(origin.x, origin.y, geometry.width, geometry.height);
+        push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
+        Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+
+        let title_bounds = logical_offset_rect(view.frame.title_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&view.title, geometry.width - 170., 10.),
+            LogicalPoint::new(title_bounds.x + 8., title_bounds.y + 3.),
+            10.,
+            0x00f2_f6f4,
+            scale,
+        );
+        let button_width = 30.;
+        let button_height = 16.;
+        for (index, selector_bounds_slot) in selector_bounds.iter_mut().enumerate() {
+            let x = title_bounds.right() - 8. - (4 - index) as f32 * (button_width + 3.);
+            let bounds = LogicalRect::new(x + 3., title_bounds.y + 1., button_width, button_height);
+            *selector_bounds_slot = bounds;
+            let active = index + 1 == view.number;
+            push_logical_fill_rect(
+                commands,
+                bounds,
+                if active { 0x0027_4a42 } else { 0x0027_313a },
+                scale,
+            );
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if active { 0x0075_c7aa } else { 0x0039_434e },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &format!("L{}", index + 1),
+                bounds.center(),
+                7.5,
+                0x00e5_f0ea,
+                scale,
+            );
+        }
+
+        let mut status_text = view.status_text.clone();
+        if !view.inactive_summary.is_empty() {
+            status_text.push_str(" · ");
+            status_text.push_str(&view.inactive_summary.join(" · "));
+        }
+        let disabled_hint = [&view.shape, &view.sync, &view.origin, &view.global, &view.bipolar]
+            .into_iter()
+            .flat_map(|lane| {
+                lane.choices.iter().filter_map(|choice| {
+                    choice.disabled_reason.as_ref().map(|reason| {
+                        format!("{} {} unavailable: {reason}", lane.caption, choice.label)
+                    })
+                })
+            })
+            .next();
+        if let Some(hint) = disabled_hint {
+            status_text.push_str(" · ");
+            status_text.push_str(&hint);
+        }
+        let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
+        push_left_text(
+            commands,
+            &clipped_text(&status_text, geometry.width - 16., 8.5),
+            LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
+            8.5,
+            0x0072_7f89,
+            scale,
+        );
+
+        let lfo_index = view.number - 1;
+        let mut mark_focus = |focus_order: usize, control: usize, enabled: bool| {
+            if enabled && (1..=LFO_FOCUS_PER_SECTION).contains(&focus_order) {
+                focus_sequence[focus_order - 1] = control;
+            }
+        };
+        let choices = [
+            &view.shape, &view.sync, &view.origin, &view.global, &view.bipolar,
+        ];
+        for (lane, choice) in choices.into_iter().enumerate() {
+            let bounds = logical_offset_rect(choice.bounds, origin);
+            let control = lfo_choice_control_index(lfo_index, lane);
+            mark_focus(choice.focus_order, control, true);
+            choice_bounds[lane] = bounds;
+            choice_options[lane] = choice.choices.clone();
+            Self::push_filter_choice_commands(
+                commands,
+                bounds,
+                &choice.caption,
+                &choice.value,
+                focused && focused_control == control,
+                scale,
+            );
+        }
+
+        let preview = logical_offset_rect(view.preview.bounds, origin);
+        push_logical_fill_rect(commands, preview, 0x000c_1115, scale);
+        let gate_height = if view.preview.gate_samples.is_some() { 20. } else { 0. };
+        let graph = LogicalRect::new(
+            preview.x,
+            preview.y,
+            preview.width,
+            (preview.height - gate_height).max(1.),
+        );
+        match view.preview.kind {
+            LfoPreviewKind::Waveform => {
+                let zero_y = graph.y + graph.height * 0.5;
+                push_logical_line(
+                    commands,
+                    LogicalPoint::new(graph.x, zero_y),
+                    LogicalPoint::new(graph.right(), zero_y),
+                    1.,
+                    0x0027_313a,
+                    scale,
+                );
+                let sample_count = view.preview.samples.len();
+                if sample_count > 1 {
+                    let plot_width = (graph.width - 8.).max(1.);
+                    let plot_height = (graph.height - 8.).max(1.);
+                    let stride = (sample_count / 256).max(1);
+                    let point_at = |index: usize| {
+                        let sample = view.preview.samples[index];
+                        let sample = if sample.is_finite() { sample.clamp(-1., 1.) } else { 0. };
+                        LogicalPoint::new(
+                            graph.x + 4. + plot_width * index as f32 / (sample_count - 1) as f32,
+                            graph.y + graph.height * 0.5 - sample * plot_height * 0.5,
+                        )
+                    };
+                    let mut index = 0;
+                    while index < sample_count - 1 {
+                        let next = (index + stride).min(sample_count - 1);
+                        push_logical_line(
+                            commands,
+                            point_at(index),
+                            point_at(next),
+                            1.,
+                            0x0075_c7aa,
+                            scale,
+                        );
+                        index = next;
+                    }
+                }
+            }
+            LfoPreviewKind::RatePattern => {
+                if let Some(pattern) = &view.preview.pattern {
+                    let total = pattern.total_ticks.max(1) as f32;
+                    let mut x = graph.x;
+                    for (index, step) in pattern.steps.iter().enumerate() {
+                        let width = graph.width * step.length_ticks as f32 / total;
+                        let end = if index + 1 == pattern.steps.len() {
+                            graph.right()
+                        } else {
+                            (x + width).min(graph.right())
+                        };
+                        let rect = LogicalRect::new(
+                            x,
+                            graph.y + 4.,
+                            (end - x).max(1.),
+                            (graph.height - 8.).max(1.),
+                        );
+                        push_logical_fill_rect(
+                            commands,
+                            rect,
+                            if index % 2 == 0 { 0x0015_2b25 } else { 0x0021_1c31 },
+                            scale,
+                        );
+                        Self::push_rect_outline(
+                            commands,
+                            rect,
+                            if index % 2 == 0 { 0x0075_c7aa } else { 0x00b7_95ff },
+                            scale,
+                        );
+                        if rect.width >= 30. {
+                            Self::push_centered_text(
+                                commands,
+                                &step.rate,
+                                rect.center(),
+                                8.,
+                                0x00e5_f0ea,
+                                scale,
+                            );
+                        }
+                        x = end;
+                    }
+                    push_left_text(
+                        commands,
+                        &clipped_text(
+                            &format!(
+                                "{} phase · {} steps · {:.2} bars",
+                                pattern.mode_label,
+                                pattern.steps.len(),
+                                pattern.total_ticks as f32 / 3840.,
+                            ),
+                            graph.width - 12.,
+                            7.5,
+                        ),
+                        LogicalPoint::new(graph.x + 6., graph.bottom() - 12.),
+                        7.5,
+                        0x0072_7f89,
+                        scale,
+                    );
+                }
+            }
+            LfoPreviewKind::Unavailable => {
+                Self::push_centered_text(
+                    commands,
+                    "Modulation preview unavailable",
+                    graph.center(),
+                    8.5,
+                    0x0072_7f89,
+                    scale,
+                );
+            }
+        }
+        if let Some(gate_samples) = &view.preview.gate_samples {
+            let gate = LogicalRect::new(
+                preview.x,
+                preview.bottom() - gate_height,
+                preview.width,
+                gate_height,
+            );
+            push_logical_fill_rect(commands, gate, 0x000a_0e12, scale);
+            let sample_count = gate_samples.len();
+            if sample_count > 1 {
+                let plot_width = (gate.width - 6.).max(1.);
+                let plot_height = (gate.height - 5.).max(1.);
+                let point_at = |index: usize| {
+                    let sample = gate_samples[index];
+                    let sample = if sample.is_finite() { sample.clamp(0., 1.) } else { 0. };
+                    LogicalPoint::new(
+                        gate.x + 3. + plot_width * index as f32 / (sample_count - 1) as f32,
+                        gate.bottom() - 2. - sample * plot_height,
+                    )
+                };
+                for index in 0..sample_count - 1 {
+                    push_logical_line(
+                        commands,
+                        point_at(index),
+                        point_at(index + 1),
+                        1.,
+                        0x00b7_95ff,
+                        scale,
+                    );
+                }
+            }
+        }
+
+        for (scalar_lane, scalar) in view.scalar_controls.iter().enumerate() {
+            let bounds = logical_offset_rect(scalar.bounds, origin);
+            let control = lfo_scalar_control_index(lfo_index, scalar_lane);
+            scalar_enabled[scalar_lane] = scalar.enabled;
+            mark_focus(scalar.focus_order, control, scalar.enabled);
+            let active = gesture_control == Some(control);
+            if matches!(scalar.taper, rizz_vm::forge::lfo::LfoScalarTaper::Integer) {
+                *integer_bounds = bounds;
+                Self::push_centered_text(
+                    commands,
+                    &scalar.caption,
+                    LogicalPoint::new(bounds.x + bounds.width * 0.5, bounds.y + 9.),
+                    8.5,
+                    if scalar.enabled { 0x009a_a8b2 } else { 0x005d_6973 },
+                    scale,
+                );
+                let body = LogicalRect::new(
+                    bounds.x + 5.,
+                    bounds.y + 20.,
+                    bounds.width - 10.,
+                    bounds.height - 28.,
+                );
+                push_logical_fill_rect(
+                    commands,
+                    body,
+                    if active {
+                        0x0031_3d47
+                    } else if scalar.enabled {
+                        0x0027_313a
+                    } else {
+                        0x001d_242b
+                    },
+                    scale,
+                );
+                Self::push_rect_outline(
+                    commands,
+                    body,
+                    if focused && focused_control == control && scalar.enabled {
+                        0x0075_c7aa
+                    } else {
+                        0x0039_434e
+                    },
+                    scale,
+                );
+                let zone_height = body.height / 3.;
+                for line in 1..3 {
+                    let y = body.y + zone_height * line as f32;
+                    push_logical_line(
+                        commands,
+                        LogicalPoint::new(body.x, y),
+                        LogicalPoint::new(body.right(), y),
+                        1.,
+                        0x0039_434e,
+                        scale,
+                    );
+                }
+                let dim_color = if scalar.enabled { 0x0072_7f89 } else { 0x0049_535c };
+                Self::push_centered_text(
+                    commands,
+                    "+",
+                    LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 0.5),
+                    8.,
+                    dim_color,
+                    scale,
+                );
+                Self::push_centered_text(
+                    commands,
+                    &scalar.value_text,
+                    LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 1.5),
+                    9.,
+                    if scalar.enabled { 0x00f2_f6f4 } else { 0x0072_7f89 },
+                    scale,
+                );
+                Self::push_centered_text(
+                    commands,
+                    "−",
+                    LogicalPoint::new(body.x + body.width * 0.5, body.y + zone_height * 2.5),
+                    8.,
+                    dim_color,
+                    scale,
+                );
+                continue;
+            }
+            if scalar_lane >= LFO_CONTINUOUS_SCALAR_LANES {
+                continue;
+            }
+            let snapshot = ScalarSnapshot::bind(draft, &scalar.key)?;
+            let gesture = if active {
+                ScalarGestureVisualState::Active
+            } else {
+                ScalarGestureVisualState::Idle
+            };
+            let rotary = rotary_control_view(
+                bounds,
+                &snapshot,
+                focused && focused_control == control && scalar.enabled,
+                gesture,
+            )
+            .ok()?;
+            Self::push_rotary_control_commands_dimmed(
+                commands,
+                &rotary.paint,
+                &rotary.text,
+                gesture,
+                !scalar.enabled,
+                scale,
+            );
+            hit_regions[scalar_lane] = Some(rotary.layout);
+        }
+        Some(())
+    }
+
     fn visual_scene(
         &self,
         width: u32,
@@ -2121,9 +2699,14 @@ impl EditorView {
         let logical_width = width as f32 / scale;
         let logical_height = height as f32 / scale;
         let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
-        let (page, filter_selection, oscillator_selection) = {
+        let (page, filter_selection, oscillator_selection, lfo_selection) = {
             let state = self.state.lock().unwrap();
-            (state.page, state.filter_selection, state.oscillator_selection)
+            (
+                state.page,
+                state.filter_selection,
+                state.oscillator_selection,
+                state.lfo_selection,
+            )
         };
         let filter_geometries = if page == EditorPage::Filters {
             filter_sections_geometry(logical_width, surface_height, filter_selection)
@@ -2135,6 +2718,11 @@ impl EditorView {
         } else {
             Vec::new()
         };
+        let lfo_geometry = if page == EditorPage::Modulation {
+            lfo_section_geometry(logical_width, surface_height, lfo_selection)
+        } else {
+            None
+        };
         let output_peak_geometry = if page == EditorPage::Output {
             output_peak_geometry(logical_width, surface_height)
         } else {
@@ -2145,7 +2733,7 @@ impl EditorView {
         // the opposite order could acknowledge a newer revision with older pixels.
         let output_peak_revision = self.output_peak_revision.load(SeqCst);
         let output_peak_meter = *self.output_peak_meter.lock().unwrap();
-        let (snapshots, session, structural_sequence, filter_views, oscillator_views) = {
+        let (snapshots, session, structural_sequence, filter_views, oscillator_views, lfo_view) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
                 .map(|index| scalar.scalar_snapshot(index))
@@ -2186,12 +2774,18 @@ impl EditorView {
                     }
                     Some(views)
                 })();
+            let lfo_view = (|| {
+                let (draft, _) = session.as_ref()?;
+                let geometry = lfo_geometry?;
+                lfo_section_view(draft, geometry.number, geometry.width, geometry.height).ok()
+            })();
             (
                 snapshots,
                 session,
                 structural_sequence,
                 filter_views,
                 oscillator_views,
+                lfo_view,
             )
         };
         let snapshots = snapshots?;
@@ -2251,6 +2845,17 @@ impl EditorView {
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut oscillator_selector_bounds =
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut lfo_hit_regions: [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES] =
+            std::array::from_fn(|_| None);
+        let mut lfo_integer_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut lfo_choice_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut lfo_choice_options: [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES] =
+            std::array::from_fn(|_| Vec::new());
+        let mut lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
+        let mut lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
+        let mut lfo_selector_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut output_peak_reset_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
@@ -2276,48 +2881,71 @@ impl EditorView {
         } else {
             0x0072_7f89
         };
-        push_left_text(
-            &mut commands,
-            factory_modification.visual_caption(),
-            LogicalPoint::new(174., 8.),
-            9.,
-            factory_color,
-            scale,
-        );
         let edit_state = if local_changes {
             ForgeEditState::LocalChanges
         } else {
             ForgeEditState::SavedPatch
         };
-        if logical_width >= 520. {
+        let compact_header = logical_width < 560.;
+        let browser_width = if compact_header { 36. } else { 70. };
+        let output_width = if compact_header { 36. } else { 60. };
+        let filter_width = if compact_header { 36. } else { 68. };
+        let page_width = if compact_header { 26. } else { 44. };
+        let header_gap = if compact_header { 6. } else { 8. };
+        let browser_button_bounds = LogicalRect::new(
+            (logical_width - browser_width - header_gap).max(8.),
+            4.,
+            browser_width,
+            22.,
+        );
+        let output_page_bounds = LogicalRect::new(
+            (browser_button_bounds.x - output_width - header_gap).max(8.),
+            4.,
+            output_width,
+            22.,
+        );
+        let filter_page_bounds = LogicalRect::new(
+            (output_page_bounds.x - filter_width - header_gap).max(8.),
+            4.,
+            filter_width,
+            22.,
+        );
+        let lfo_page_bounds = LogicalRect::new(
+            (filter_page_bounds.x - page_width - header_gap).max(8.),
+            4.,
+            page_width,
+            22.,
+        );
+        let oscillator_page_bounds = LogicalRect::new(
+            (lfo_page_bounds.x - page_width - header_gap).max(8.),
+            4.,
+            page_width,
+            22.,
+        );
+        let factory_width = factory_modification.visual_caption().len() as f32 * 6.;
+        let factory_fits = 174. + factory_width + 8. <= oscillator_page_bounds.x;
+        if factory_fits {
+            push_left_text(
+                &mut commands,
+                factory_modification.visual_caption(),
+                LogicalPoint::new(174., 8.),
+                9.,
+                factory_color,
+                scale,
+            );
+        }
+        let edit_status_x = 174. + factory_width + 12.;
+        let edit_status_width = edit_state.visual_caption().len() as f32 * 6.;
+        if factory_fits && edit_status_x + edit_status_width + 8. <= oscillator_page_bounds.x {
             push_left_text(
                 &mut commands,
                 edit_state.visual_caption(),
-                LogicalPoint::new(240., 8.),
+                LogicalPoint::new(edit_status_x, 8.),
                 9.,
                 0x0072_7f89,
                 scale,
             );
         }
-        let browser_button_bounds = LogicalRect::new((logical_width - 78.).max(8.), 4., 70., 22.);
-        let output_page_bounds = LogicalRect::new(
-            (browser_button_bounds.x - 68.).max(8.),
-            4.,
-            60.,
-            22.,
-        );
-        let filter_page_bounds = LogicalRect::new(
-            (output_page_bounds.x - 76.).max(8.),
-            4.,
-            68.,
-            22.,
-        );
-        let oscillator_page_bounds = LogicalRect::new(
-            (filter_page_bounds.x - 52.).max(8.),
-            4.,
-            44.,
-            22.,
-        );
         push_logical_fill_rect(
             &mut commands,
             filter_page_bounds,
@@ -2340,7 +2968,7 @@ impl EditorView {
         );
         Self::push_centered_text(
             &mut commands,
-            "Filters",
+            if compact_header { "Flt" } else { "Filters" },
             filter_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
@@ -2376,6 +3004,34 @@ impl EditorView {
         );
         push_logical_fill_rect(
             &mut commands,
+            lfo_page_bounds,
+            if page == EditorPage::Modulation {
+                0x0027_4a42
+            } else {
+                0x0027_313a
+            },
+            scale,
+        );
+        Self::push_rect_outline(
+            &mut commands,
+            lfo_page_bounds,
+            if page == EditorPage::Modulation {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            &mut commands,
+            "Mod",
+            lfo_page_bounds.center(),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+        push_logical_fill_rect(
+            &mut commands,
             output_page_bounds,
             if page == EditorPage::Output {
                 0x0027_4a42
@@ -2396,7 +3052,7 @@ impl EditorView {
         );
         Self::push_centered_text(
             &mut commands,
-            "Output",
+            if compact_header { "Out" } else { "Output" },
             output_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
@@ -2406,7 +3062,13 @@ impl EditorView {
         Self::push_rect_outline(&mut commands, browser_button_bounds, 0x0039_434e, scale);
         Self::push_centered_text(
             &mut commands,
-            if browser_open { "Close" } else { "Presets" },
+            if browser_open {
+                "Close"
+            } else if compact_header {
+                "Patch"
+            } else {
+                "Presets"
+            },
             browser_button_bounds.center(),
             8.5,
             0x00e5_f0ea,
@@ -2685,6 +3347,26 @@ impl EditorView {
                     &mut oscillator_selector_bounds,
                 );
             }
+        } else if page == EditorPage::Modulation {
+            if let (Some(geometry), Some(lfo_view)) = (lfo_geometry, lfo_view) {
+                let _ = Self::push_lfo_section_commands(
+                    &mut commands,
+                    &session_draft,
+                    geometry,
+                    &lfo_view,
+                    focused,
+                    focused_control,
+                    gesture_control,
+                    scale,
+                    &mut lfo_hit_regions,
+                    &mut lfo_integer_bounds,
+                    &mut lfo_choice_bounds,
+                    &mut lfo_choice_options,
+                    &mut lfo_scalar_enabled,
+                    &mut lfo_focus_sequence,
+                    &mut lfo_selector_bounds,
+                );
+            }
         } else if page == EditorPage::Output
             && let Some((origin, peak_width, peak_height)) = output_peak_geometry
         {
@@ -2723,6 +3405,14 @@ impl EditorView {
             oscillator_choice_bounds,
             oscillator_preview_bounds,
             oscillator_selector_bounds,
+            lfo_hit_regions,
+            lfo_integer_bounds,
+            lfo_choice_bounds,
+            lfo_choice_options,
+            lfo_scalar_enabled,
+            lfo_focus_sequence,
+            lfo_selector_bounds,
+            lfo_page_bounds,
             structural_sequence,
             browser_button_bounds,
             browser_search_bounds,
@@ -2794,6 +3484,14 @@ impl EditorView {
         state.oscillator_choice_bounds = scene.oscillator_choice_bounds;
         state.oscillator_preview_bounds = scene.oscillator_preview_bounds;
         state.oscillator_selector_bounds = scene.oscillator_selector_bounds;
+        state.lfo_hit_regions = scene.lfo_hit_regions;
+        state.lfo_integer_bounds = scene.lfo_integer_bounds;
+        state.lfo_choice_bounds = scene.lfo_choice_bounds;
+        state.lfo_choice_options = scene.lfo_choice_options;
+        state.lfo_scalar_enabled = scene.lfo_scalar_enabled;
+        state.lfo_focus_sequence = scene.lfo_focus_sequence;
+        state.lfo_selector_bounds = scene.lfo_selector_bounds;
+        state.lfo_page_bounds = scene.lfo_page_bounds;
         state.browser_button_bounds = scene.browser_button_bounds;
         state.browser_search_bounds = scene.browser_search_bounds;
         state.browser_list_bounds = scene.browser_list_bounds;
@@ -3213,6 +3911,15 @@ impl EditorView {
                     EditorPage::Output
                 };
                 PagePress::Change
+            } else if state.lfo_page_bounds.contains(point) {
+                state.page = if state.page == EditorPage::Modulation {
+                    state.focused_control = Self::osc1_index();
+                    EditorPage::Play
+                } else {
+                    state.focused_control = lfo_choice_control_index(state.lfo_selection - 1, 0);
+                    EditorPage::Modulation
+                };
+                PagePress::Change
             } else if state.filter_page_bounds.contains(point) {
                 state.page = if state.page == EditorPage::Filters {
                     state.focused_control = Self::osc1_index();
@@ -3231,6 +3938,19 @@ impl EditorView {
                     EditorPage::Oscillators
                 };
                 PagePress::Change
+            } else if state.page == EditorPage::Modulation {
+                match state
+                    .lfo_selector_bounds
+                    .iter()
+                    .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                {
+                    Some(index) => {
+                        state.lfo_selection = index + 1;
+                        state.focused_control = lfo_choice_control_index(index, 0);
+                        PagePress::Change
+                    }
+                    None => PagePress::None,
+                }
             } else if state.page == EditorPage::Filters {
                 match state
                     .filter_selector_bounds
@@ -3408,6 +4128,29 @@ impl EditorView {
                     }
                     return;
                 }
+                let lfo_choice = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.page != EditorPage::Modulation {
+                        None
+                    } else {
+                        state
+                            .lfo_choice_bounds
+                            .iter()
+                            .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                            .inspect(|lane| {
+                                state.focused_control =
+                                    lfo_choice_control_index(state.lfo_selection - 1, *lane);
+                            })
+                            .map(|lane| lfo_choice_control_index(state.lfo_selection - 1, lane))
+                    }
+                };
+                if let Some(control) = lfo_choice {
+                    let direction = if modifiers & SHIFT_MASK != 0 { -1. } else { 1. };
+                    if self.step_lfo_choice(control, direction) == kResultOk {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
                 let filter_choice = {
                     let mut state = self.state.lock().unwrap();
                     state
@@ -3510,6 +4253,82 @@ impl EditorView {
                     (control, direction, double_center)
                 });
                 if let Some((control, direction, double_center)) = oscillator_integer {
+                    if direction != 0. && self.begin_scalar_index(control) == kResultOk {
+                        let stepped = self.scalar.lock().unwrap().step_with_fine(direction, false);
+                        let committed = self.commit_scalar();
+                        if stepped == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    } else if double_center && self.begin_scalar_index(control) == kResultOk {
+                        let reset = self.reset_scalar();
+                        let committed = self.commit_scalar();
+                        if reset == kResultOk && committed == kResultOk {
+                            self.refresh_visual();
+                        }
+                    } else {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
+                let lfo_integer_hit = {
+                    let state = self.state.lock().unwrap();
+                    if state.page == EditorPage::Modulation
+                        && state.lfo_integer_bounds.width > 0.
+                        && state.lfo_integer_bounds.contains(point)
+                    {
+                        Some((
+                            state.lfo_selection - 1,
+                            state.lfo_integer_bounds,
+                            state.lfo_scalar_enabled[6],
+                        ))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((lfo_index, bounds, enabled)) = lfo_integer_hit {
+                    let control = lfo_scalar_control_index(lfo_index, 6);
+                    let (direction, double_center) = {
+                        let mut state = self.state.lock().unwrap();
+                        if enabled {
+                            state.focused_control = control;
+                        }
+                        let body = LogicalRect::new(
+                            bounds.x + 5.,
+                            bounds.y + 20.,
+                            bounds.width - 10.,
+                            bounds.height - 28.,
+                        );
+                        let direction = if !enabled || !body.contains(point) {
+                            0.
+                        } else {
+                            let zone = body.height / 3.;
+                            if point.y < body.y + zone {
+                                1.
+                            } else if point.y >= body.bottom() - zone {
+                                -1.
+                            } else {
+                                0.
+                            }
+                        };
+                        let now = Instant::now();
+                        let double_center = enabled
+                            && direction == 0.
+                            && body.contains(point)
+                            && state.lfo_integer_last_click.is_some_and(
+                                |(last_control, last_point, last_time)| {
+                                    last_control == control
+                                        && now.duration_since(last_time).as_millis() <= 500
+                                        && (last_point.x - point.x).abs() < 8.
+                                        && (last_point.y - point.y).abs() < 8.
+                                },
+                            );
+                        state.lfo_integer_last_click = if direction == 0. {
+                            Some((control, point, now))
+                        } else {
+                            None
+                        };
+                        (direction, double_center)
+                    };
                     if direction != 0. && self.begin_scalar_index(control) == kResultOk {
                         let stepped = self.scalar.lock().unwrap().step_with_fine(direction, false);
                         let committed = self.commit_scalar();
@@ -3642,6 +4461,24 @@ impl EditorView {
                                         .is_some_and(|layout| rotary_control_hit(layout, point))
                                 })
                                 .map(oscillator_hit_control_index)
+                        })
+                        .or_else(|| {
+                            if state.page != EditorPage::Modulation {
+                                return None;
+                            }
+                            state
+                                .lfo_hit_regions
+                                .iter()
+                                .enumerate()
+                                .find(|(lane, layout)| {
+                                    state.lfo_scalar_enabled[*lane]
+                                        && layout
+                                            .as_ref()
+                                            .is_some_and(|layout| rotary_control_hit(layout, point))
+                                })
+                                .map(|(lane, _)| {
+                                    lfo_scalar_control_index(state.lfo_selection - 1, lane)
+                                })
                         })
                 };
                 if let Some(control) = hit_control
@@ -3920,6 +4757,34 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_lfo_geometry(&self) -> LfoTestGeometry {
+        let state = self.state.lock().unwrap();
+        LfoTestGeometry {
+            page_button: state.lfo_page_bounds.center(),
+            choice_centers: state
+                .lfo_choice_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            scalar_centers: state
+                .lfo_hit_regions
+                .iter()
+                .filter_map(|layout| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            integer_center: (state.lfo_integer_bounds.width > 0.)
+                .then(|| state.lfo_integer_bounds.center()),
+            integer_bounds: state.lfo_integer_bounds,
+            selector_centers: state
+                .lfo_selector_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_output_peak_geometry(&self) -> OutputPeakTestGeometry {
         let state = self.state.lock().unwrap();
         OutputPeakTestGeometry {
@@ -4152,6 +5017,14 @@ impl IPlugViewTrait for EditorView {
         state.oscillator_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.oscillator_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.oscillator_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.lfo_hit_regions = std::array::from_fn(|_| None);
+        state.lfo_integer_bounds = LogicalRect::new(0., 0., 0., 0.);
+        state.lfo_integer_last_click = None;
+        state.lfo_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.lfo_choice_options = std::array::from_fn(|_| Vec::new());
+        state.lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
+        state.lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
+        state.lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.pointer_drag = None;
         state.pointer_grabbed = false;
         kResultOk
@@ -4196,7 +5069,8 @@ impl IPlugViewTrait for EditorView {
             if modifiers & host_reserved == 0
                 && (self.step_oscillator_focus(
                     modifiers & KeyModifier_::kShiftKey as int16 != 0,
-                ) || self.step_output_peak_focus())
+                ) || self.step_lfo_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                    || self.step_output_peak_focus())
             {
                 self.refresh_visual();
                 return kResultOk;
