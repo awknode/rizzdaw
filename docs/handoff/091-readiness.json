@@ -588,6 +588,11 @@
           "label": "Current PE timestamp reproducibility review",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-binary-reproducibility-review.json"
+        },
+        {
+          "label": "exact final producer/QA toolchain evidence",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-toolchain-evidence.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -595,7 +600,7 @@
       "owner": "Windows integrator / Release Engineering Agent",
       "status": "passed",
       "title": "Final ZIP producer command, source revision, byte digest and deterministic rebuild evidence are recorded",
-      "notes": "Producer command/source revision/artifact bytes/SHA-256 and byte-identical deterministic ZIP repack are recorded for the unhardened baseline artifact. RE additionally proved all three packaged executables carry wall-clock COFF timestamps matching producer link times, so binary-level reproducibility is not closed; owner-directed package hardening must normalize/rebuild before publication."
+      "notes": "Producer command/source revision/artifact bytes/SHA-256 and byte-identical deterministic ZIP repack are recorded for the frozen private C1 artifact. Exact producer/QA toolchain evidence is recorded: producer Rust/cargo 1.100.1, MSVC toolset 14.44.35207 with cl 19.44.35219/link 14.44.35219, cargo-about 0.9.3 and Python 3.13.7/zlib 1.3.1; QA independently reproduced the ZIP with Python 3.13.12/zlib 1.3.1. RE additionally proved all three packaged executables carry wall-clock COFF timestamps matching producer link times; executable reproducibility is a documented limitation/future tooling input, not a C1 respin gate under current owner direction."
     }
   ],
   "artifacts": [
@@ -969,7 +974,7 @@
       "sha256": "f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5",
       "status": "passed",
       "title": "Final combined RC4 ZIP from exact detached 251cba2f \u2014 accepted within assigned artifact/package/cloud-VM scope; physical hardware rows delegated",
-      "notes": "Package-only hardening successor is now required before publication; this artifact remains accepted only as the unhardened baseline in package/cloud scope."
+      "notes": "Current owner direction preserves these exact bytes as the frozen private C1 artifact. PE timestamp non-reproducibility is documented and successor tooling is deferred isolated engineering only."
     }
   ],
   "deferred_features": [
@@ -1154,14 +1159,19 @@
           "label": "Owner P2/Rune disposition direction",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859883657"
+        },
+        {
+          "label": "Owner explicit ratification of all 22 pinned Rune packages",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859965137"
         }
       ],
       "gate_type": "recommendation",
       "id": "dep-rune-git-source-review",
-      "owner": "Owner",
-      "status": "in_progress",
-      "title": "Owner ratification remains required for the 22 technically reviewed pinned Rune git-source packages",
-      "notes": "Windows integrator explicitly approved integration of the 22 pinned packages subject to owner ratification. RE retains that condition: the integrator approval does not close this gate despite prior general owner-or-integrator wording."
+      "owner": "Owner / Windows integrator",
+      "status": "passed",
+      "title": "Owner explicitly ratified the 22 technically reviewed pinned Rune git-source packages at the exact reviewed revision",
+      "notes": "Closed for exact anomalyco/rune revision be411453add75cc6c9fae62d627a54d7a4e9a8a3 only. The owner explicitly ratified the integrator approval; publication authorization remains separate and HOLD remains active."
     },
     {
       "evidence": [
@@ -1271,7 +1281,7 @@
       "owner": "Release Engineering Agent / Windows Verification Agent / Windows integrator",
       "status": "passed",
       "title": "Final exact combined artifact retains complete Windows-target root and Rune notices as release evidence",
-      "notes": "Exact final artifact notice validation passes, and exact regenerated final dependency inventories/git-source review are bound to the candidate lockfiles. Owner/integrator pinned-git approval remains a separate release blocker."
+      "notes": "Exact final artifact notice validation passes, and exact regenerated final dependency inventories/git-source review are bound to the candidate lockfiles. Owner ratification of the exact pinned Rune git-source revision is complete; publication authorization remains separate."
     },
     {
       "evidence": [
@@ -1405,7 +1415,7 @@
       "owner": "Release Engineering Agent / Windows integrator",
       "status": "passed",
       "title": "cargo-about notices cover the shipping root graph and independent Rune Studio graph in the final combined artifact",
-      "notes": "Exact final artifact notice validation passes on Linux RE static preflight and native Windows QA final verification; root and Rune graphs have regenerated exact final inventories, and shipping notices cover both graphs. Owner/integrator pinned-git-source approval remains tracked separately."
+      "notes": "Exact final artifact notice validation passes on Linux RE static preflight and native Windows QA final verification; root and Rune graphs have regenerated exact final inventories, and shipping notices cover both graphs. Owner ratification of the exact pinned Rune git-source revision is complete; publication authorization remains separate."
     },
     {
       "evidence": [
@@ -2320,9 +2330,9 @@
     "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
     "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-scope-pending-hardware-source-and-owner-gates",
     "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
-    "generated_utc": "2026-12-19T03:17:55Z",
+    "generated_utc": "2026-12-19T03:34:10Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
-    "publication_hold": "active \u2014 exact final ZIP is privately delivered and QA-accepted within artifact/package/cloud-VM scope, but no publication, tag or release until physical hardware rows, final source gate, remaining owner/dependency decisions and explicit owner authorization are complete",
+    "publication_hold": "active \u2014 exact final ZIP is privately delivered and QA-accepted within artifact/package/cloud-VM scope, but no publication, tag or release until physical hardware rows, final source gate, remaining owner decisions and explicit owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
     "status": "in_progress",
     "supported_operating_systems": [
@@ -3128,6 +3138,26 @@
           "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "QA partial native/fault/interactive \u00a77 evidence ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-qa-partial-section7.json"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-qa-section7-closeout-review.json"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860078611"
+        },
+        {
+          "label": "owner QA \u00a77 receipt direction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860109435"
         }
       ],
       "gate_type": "existing_gate",
@@ -3136,9 +3166,9 @@
       "owner": "Windows Verification Agent",
       "recommended_resolution": "After the exact RC4 pin is declared, Windows Verification reruns the authoritative gate, fault injection, focused save/transport, CLI/capture and package verification without duplicating superseded RC3 work except where the delta requires it",
       "required_verification": "Pinned RC4 report with commit/tree, host/toolchain, commands, exits and pass/fail/ignored counts; WARP software-renderer differences are owner-accepted, but hardware-GPU visual evidence is still required separately",
-      "status": "in_progress",
-      "title": "Final RC4 candidate has not passed the independent full native Windows gate and fault-injection suite",
-      "current_evidence": "QA verified the packaged artifact and runtime scope; full native Windows repository gate/fault-injection on final exact source remains a distinct open source gate."
+      "status": "passed",
+      "title": "Final RC4 exact source passed the native Windows gate within accepted cloud-VM WARP-deviation scope",
+      "current_evidence": "QA consolidated \u00a77 closeout passed the exact detached 251cba2f source gate in cloud scope: scripts/check.ps1 retained actual exit 1 solely because of five owner-accepted WARP/software-renderer rizz-ui pixel-diff snapshots; fmt/perf/journeys/clippy/test-fault/deny/cleanroom passed, test counted 1,452 passed / 5 WARP-only failed / 25 ignored, deny passed advisories/bans/licenses, locked persistence fault injection passed 88/88, and focused Rune Studio invalidation/close/quit tests passed 5/5. Physical hardware-GPU review remains separate."
     },
     {
       "evidence": [
@@ -3281,6 +3311,21 @@
           "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-qa-section7-closeout-review.json"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860078611"
+        },
+        {
+          "label": "owner QA \u00a77 receipt direction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860109435"
         }
       ],
       "gate_type": "existing_gate",
@@ -3288,10 +3333,10 @@
       "impact": "R2 and R3 remain rejected historical inputs. Exact R4 f92979da/tree f49b1438 is independently accepted in isolated scope and packaged physical recovery click-through/distinctive-content/original-intact evidence is closed. Final integration, composition validation, artifact verification and remaining owner-carried combined-gate rows remain open; the template-location successor correction additionally holds formal packaging at the source gate.",
       "owner": "Windows Verification Agent / Windows integrator",
       "recommended_resolution": "Windows integrator assembles the authorized combined input set with exact R4 f92979da and returns full composition/provenance/evidence. Windows QA carries the uncovered affected checks into one final combined gate without rerunning the isolated matrix. Release Engineering validates exact composition and binds f92979da through --expected-usability-input.",
-      "required_verification": "Final combined candidate passes composition/source validation, exact artifact verification, and the remaining combined interactive/runtime rows including exact 7190-second mtime accounting, keyboard/scaled chooser capture, worker/session invalidation and rapid close/menu Quit.",
+      "required_verification": "Final combined candidate passes composition/source validation, exact artifact verification, and the remaining combined interactive/runtime rows. \u00a77 closed exact 7190-second accounting, scaled keyboard chooser evidence, worker/session invalidation source tests and rapid-close/dirty-close source tests within cloud scope; one residual pair-order/menu-Quit probe remains because pair ordering and actual menu-Quit behavior are not yet closed.",
       "status": "in_progress",
       "title": "Usability R4 isolated acceptance passed; final folding and combined-gate coverage remain pending",
-      "current_evidence": "Final artifact QA closed keyboard/scaled runtime rows; exact 7190-second mtime accounting, worker/session invalidation and rapid close/menu Quit remain separately evidenced or open."
+      "current_evidence": "QA consolidated \u00a77 closeout now closes exact 7190-second mtime accounting (strictly below 7200s, not the >=7200s boundary), scaled keyboard chooser evidence, worker/session invalidation source tests, rapid-close/dirty-close source tests and extracted edit/save/export within cloud scope. Owner direction retains one residual pair-order/menu-Quit probe: \u00a77 measured the age of one checkpoint, while the dirty-close source test sets Close."
     },
     {
       "evidence": [
@@ -3840,7 +3885,7 @@
       "required_verification": "Final extracted artifact passes check_rune_notices.py 25/25 and retains root/Rune notice hashes; owner/integrator approval of pinned git sources remains separately tracked",
       "status": "passed",
       "title": "Rune notice content preserved and reverified in final artifact",
-      "current_evidence": "Exact final artifact passes Rune/root notice validation in Linux static preflight and native Windows QA final verification; pinned-git-source owner approval remains a separate dependency decision."
+      "current_evidence": "Exact final artifact passes Rune/root notice validation in Linux static preflight and native Windows QA final verification; owner ratification of the exact pinned Rune git-source revision is complete; publication authorization remains separate."
     },
     {
       "evidence": [
@@ -3899,56 +3944,6 @@
       "status": "passed",
       "title": "Final evidence reuse and invalidation reconciled",
       "current_evidence": "Completed composition manifest 39/39 explicitly distinguishes regenerated final inventories/git-source review from inherited evidence; QA final verifier passed composition source 38/38 and manifest 39/39 on exact bytes."
-    },
-    {
-      "id": "package-hardening-successor-pending",
-      "title": "Owner-approved package-only hardening successor artifact has not yet been produced or independently verified",
-      "status": "in_progress",
-      "owner": "Windows integrator / Windows Verification / Release Engineering Agent",
-      "gate_type": "existing_gate",
-      "evidence": [
-        {
-          "label": "Owner package-only hardening direction",
-          "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859800957"
-        },
-        {
-          "label": "Package hardening evidence template",
-          "type": "repository",
-          "path": "docs/handoff/091-package-hardening-evidence.template.json"
-        },
-        {
-          "label": "Package hardening evidence checker",
-          "type": "repository",
-          "path": "docs/handoff/check_package_hardening_evidence.py"
-        },
-        {
-          "label": "Current PE timestamp reproducibility review",
-          "type": "repository",
-          "path": "docs/evidence/091-final-rc4-binary-reproducibility-review.json"
-        },
-        {
-          "label": "Updated final verifier invocation",
-          "type": "repository",
-          "path": "docs/handoff/091-final-verifier-invocation.md"
-        },
-        {
-          "label": "Package hardening integrator CR",
-          "type": "repository",
-          "path": "docs/changes/CR-draft-091-package-hardening.md"
-        },
-        {
-          "label": "Package hardening checker positive/negative fixtures",
-          "type": "repository",
-          "path": "docs/evidence/091-package-hardening-checker-fixtures.json"
-        },
-        {
-          "label": "Consolidated verifier package-hardening integration fixture",
-          "type": "repository",
-          "path": "docs/evidence/091-package-hardening-verifier-integration-fixture.json"
-        }
-      ],
-      "notes": "No new rehearsal is required. Portable-ZIP/MSI transfer identities will be new and must not reuse f2958f1e or prior rejected hashes. Acceptance requires exact source/runtime-delta provenance, normalized COFF timestamps, deterministic rebuild evidence, MSI identity/metadata, copied changelog and preflight validation, then independent QA/RE verification."
     }
   ],
   "schema_version": 1,
@@ -5254,11 +5249,31 @@
           "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "QA partial native/fault/interactive \u00a77 evidence ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-qa-partial-section7.json"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-qa-section7-closeout-review.json"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout receipt",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860078611"
+        },
+        {
+          "label": "owner QA \u00a77 receipt direction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860109435"
         }
       ],
       "gate_type": "existing_gate",
       "id": "verify-usability-successor-interactive",
-      "notes": "Final artifact QA closed the combined-gate keyboard/scaled runtime coverage represented by row0/row1 keyboard recovery, dismiss/transport isolation, pointer Recover, guarded Ctrl+S, background inertness, and 1024x640 150% compact/z-order/long-title sanity. Exact 7190-second mtime accounting, worker/session invalidation, and rapid close/menu Quit remain unclosed owner-carried rows unless separately evidenced.",
+      "notes": "Final artifact QA closed the combined-gate keyboard/scaled runtime coverage represented by row0/row1 keyboard recovery, dismiss/transport isolation, pointer Recover, guarded Ctrl+S, background inertness, and 1024x640 150% compact/z-order/long-title sanity. QA consolidated \u00a77 additionally closes exact 7190-second accounting at observed 7194.05s (kept distinct from >=7200s), 150% scaled keyboard chooser restore, worker/session invalidation source tests, rapid-close/dirty-close source tests and exact-final-byte edit/save/export. Owner direction leaves exactly one residual pair-order/menu-Quit probe because \u00a77 measured the age of one checkpoint and the dirty-close source test sets Close rather than proving actual menu-Quit/pair-order behavior.",
       "owner": "Windows Verification Agent",
       "status": "in_progress",
       "title": "Exact usability R4 isolated artifact passed the scoped formal matrix; specified uncovered/content/keyboard/scaled/worker/quit rows carry into the combined gate"
@@ -5330,15 +5345,15 @@
     },
     {
       "id": "verify-package-hardening",
-      "title": "Package-only hardened successor artifact passes normalized PE, deterministic rebuild, MSI, changelog-copy and preflight evidence gates",
-      "status": "in_progress",
-      "owner": "Windows integrator / Windows Verification / Release Engineering Agent",
-      "gate_type": "existing_gate",
+      "title": "Proposed post-C1 distribution package-hardening tooling is prepared but explicitly not a frozen-C1 respin gate",
+      "status": "explicitly_deferred",
+      "owner": "Release Engineering Agent / future owner-directed Windows packaging verifier",
+      "gate_type": "informational",
       "evidence": [
         {
-          "label": "Owner package-only hardening direction",
+          "label": "Owner C1 scope reconciliation preserving frozen bytes",
           "type": "reported",
-          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859800957"
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859988487"
         },
         {
           "label": "Package hardening evidence template",
@@ -5376,7 +5391,7 @@
           "path": "docs/evidence/091-package-hardening-verifier-integration-fixture.json"
         }
       ],
-      "notes": "Owner greenlit package-only changes without a new rehearsal. The accepted f2958f1e artifact is now the unhardened baseline: all three executables embed wall-clock COFF timestamps exactly matching producer link times. A hardened successor must normalize COFF timestamps, prove deterministic rebuild byte equality, produce exactly identified MSI bytes/metadata, copy required changelog content, and pass preflight evidence binding in consolidated verification."
+      "notes": "PE timestamp finding and checker/template/verifier tooling are preserved as isolated engineering. The referenced hardening-direction comment is not durable; current owner instruction preserves exact 251cba2f and f2958f1e, so no respin, MSI delivery or rehearsal is authorized by this tooling. Any future use requires a new explicit owner decision."
     }
   ]
 }

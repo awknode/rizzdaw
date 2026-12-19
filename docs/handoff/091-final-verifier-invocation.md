@@ -176,48 +176,21 @@ python3 -B docs/handoff/verify_release_candidate.py \
 
 Acceptance requires `verify_release_candidate: passed` with zero failed and zero incomplete skipped steps. This covers archive integrity/layout, manifests/checksums, notices, version/assets/README provenance, dependency inventories, composition manifest/source validation, smoke, compatibility and upgrade/rollback. It does not close native Windows interactive, physical hardware, real-GPU, signing or owner authorization gates.
 
-**Scope note:** the exact `f2958f1e...` run above is now the accepted unhardened baseline. Owner direction in PR #9 comment `7859800957` greenlights package-only PE/MSI/changelog/preflight hardening and explicitly requires no new rehearsal. A hardened successor artifact is therefore required before publication, but existing source/runtime evidence may be reused when the successor preserves package-only scope.
+**Scope note:** exact `251cba2f` / `f2958f1e...` remains the frozen private C1 candidate. The PE timestamp finding is real, but the earlier comment reference `7859800957` is not a durable GitHub decision record and must not be used to trigger a respin, MSI delivery or rehearsal. Current owner direction is to preserve the original bytes and keep the successor tooling as isolated engineering only.
 
-## 7. Package-only hardening successor
+## 7. Proposed post-C1 distribution package-hardening tooling (not a C1 respin gate)
 
-Use `docs/handoff/091-package-hardening-evidence.template.json` as the producer/QA evidence schema. The hardened successor must record exact runtime source commit/tree, package-only provenance, normalized COFF timestamps for `studio.exe`, `rizzdaw.exe` and `rizzdaw-cli.exe`, at least two clean deterministic rebuild outputs that match the packaged executables byte-for-byte, exact MSI byte/hash identity and metadata evidence, the copied root changelog hash/content clauses, and producer preflight validation. No production runtime-source delta or new rehearsal matrix is claimed by this gate.
+`docs/handoff/091-package-hardening-evidence.template.json`, `check_package_hardening_evidence.py` and `inspect_pe_reproducibility.py` are preserved as optional isolated engineering for a future, explicitly owner-directed distribution-packaging successor. They are **not** part of the frozen private C1 acceptance matrix and must not be invoked as a reason to respin or replace `f2958f1e...` without a new durable owner decision.
 
-The consolidated verifier now exposes this as step `package-hardening` and final `--require-complete` mode requires it:
+If the owner later authorizes such a successor, its evidence must record exact runtime source commit/tree, package-only provenance, normalized COFF timestamps for `studio.exe`, `rizzdaw.exe` and `rizzdaw-cli.exe`, at least two clean deterministic rebuild outputs that match the packaged executables byte-for-byte, exact MSI byte/hash identity and metadata evidence, copied root changelog hash/content clauses, and producer preflight validation. No production runtime-source delta or new rehearsal matrix should be inferred from the tooling alone.
+
+The consolidated verifier exposes this as the optional step `package-hardening` only when `--require-package-hardening` and the evidence/MSI inputs are explicitly supplied. It is deliberately not required by current `--require-complete` C1 acceptance. A future invocation, only after explicit owner authorization, would add:
 
 ```bash
-python3 -B docs/handoff/verify_release_candidate.py \
-  <HARDENED_EXTRACTED_ROOT> \
-  --zip <HARDENED_PORTABLE_ZIP> \
-  --output-dir <EMPTY_VERIFIER_OUT> \
-  --release-version 0.9.1 \
-  --source-revision <EXACT_RUNTIME_SOURCE_COMMIT> \
-  --source-root <SOURCE_ROOT> \
-  --run-smoke \
-  --old-cli <OLD_CLI> \
-  --upgrade-project <UPGRADE_PROJECT> \
-  --strict-warnings \
-  --expected-zip-sha256 <HARDENED_ZIP_SHA256> \
-  --readme-variant release \
-  --root-inventory <ROOT_INVENTORY_JSON> \
-  --rune-inventory <RUNE_INVENTORY_JSON> \
-  --git-source-review <GIT_SOURCE_REVIEW_JSON> \
-  --composition-manifest <HARDENED_COMPOSITION_MANIFEST_JSON> \
-  --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
-  --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \
-  --expected-template-location-tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
-  --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
-  --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
-  --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
-  --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
-  --expected-overlay-checker-revision 69f2387435b2b0c764256d812196d655132ec087 \
-  --expected-welcome-successor-revision <EXACT_WELCOME_SUCCESSOR_COMMIT> \
-  --expected-welcome-successor-tree <EXACT_WELCOME_SUCCESSOR_TREE> \
-  --expected-welcome-successor-blob <EXACT_WELCOME_BLOB> \
   --require-package-hardening \
   --package-hardening-evidence <PACKAGE_HARDENING_EVIDENCE_JSON> \
   --msi <HARDENED_MSI> \
-  --expected-msi-sha256 <HARDENED_MSI_SHA256> \
-  --require-complete
+  --expected-msi-sha256 <HARDENED_MSI_SHA256>
 ```
 
 The standalone header diagnostic remains available as:

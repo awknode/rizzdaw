@@ -417,8 +417,6 @@ def verify(args):
             missing.append("--expected-welcome-successor-tree")
         if not args.expected_welcome_successor_blob:
             missing.append("--expected-welcome-successor-blob")
-        if not args.require_package_hardening:
-            missing.append("--require-package-hardening")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())

@@ -1,6 +1,6 @@
 # 0.9.1 package-only hardening — reproducibility, MSI, changelog and preflight
 
-**Status:** Draft acceptance contract, 2026-12-19. Owner direction is already given in PR #9 comment `7859800957`; integrator implementation remains required. Publication HOLD remains active.
+**Status:** Draft contingency contract, 2026-12-19. **No active owner authorization.** The earlier reference `7859800957` is not a durable GitHub decision record; current owner direction is to preserve exact `251cba2f` and `f2958f1e...`, advance isolated engineering only, and keep publication HOLD. Do not respin, produce/deliver an MSI, replace the frozen artifact or run another rehearsal on this CR alone.
 
 ## Reason
 
@@ -15,13 +15,12 @@ producer link/output wall-clock times:
 
 Evidence: `docs/evidence/091-final-rc4-binary-reproducibility-review.json`.
 ZIP repack reproducibility is already independently proven, but executable
-byte reproducibility is not. The owner has greenlit package-only hardening and
-explicitly requires no new rehearsal.
+byte reproducibility is not. No owner greenlight is currently recorded. This is isolated engineering for a possible later
+distribution-packaging decision only.
 
-## Required behaviour
+## Proposed behaviour if later authorized
 
-Produce a hardened successor artifact set without any production runtime-source
-delta:
+Only after a new durable owner decision, produce a hardened successor artifact set without any production runtime-source delta:
 
 1. Normalize PE/COFF timestamps in `studio.exe`, `rizzdaw.exe` and
    `rizzdaw-cli.exe` to a declared deterministic value (preferred zero), either
@@ -63,14 +62,10 @@ python3 -B docs/handoff/check_package_hardening_evidence.py \
   --json <OUT>/package-hardening.json
 ```
 
-The consolidated final verifier now requires this evidence when invoked with
-`--require-package-hardening` and `--require-complete`; see
-`docs/handoff/091-final-verifier-invocation.md` §7.
+The consolidated verifier can validate this evidence only when `--require-package-hardening` and the evidence/MSI inputs are explicitly supplied. It is deliberately not required by current C1 `--require-complete`; see `docs/handoff/091-final-verifier-invocation.md` §7.
 
 ## Compatibility and scope
 
 No file-format, persistence, plugin, audio-runtime or user-visible behavioral
 change is authorized by this CR. Physical/interactive gates already pending
-remain pending. The accepted `f2958f1e...` ZIP remains evidence for the
-unhardened baseline only and must not be represented as the final publication
-artifact after hardening.
+remain pending. The accepted `f2958f1e...` ZIP remains the frozen private C1 artifact. This CR does not supersede it or authorize any replacement.
