@@ -2387,3 +2387,57 @@ fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() 
             && report.compact.accessibility_status.contains("sustain")
     );
 }
+
+#[test]
+fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resize() {
+    let report = vectors::validate_filter_response_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert_eq!(report.compact.frame.required_height, 408.);
+    assert_eq!(report.expanded.frame.required_height, 422.);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert_eq!(report.focus_order, [1, 2, 3, 4, 5]);
+    assert_eq!(
+        report.focus_keys,
+        [
+            "filter1.cutoff",
+            "filter1.resonance",
+            "filter1.mode",
+            "filter1.cascade",
+            "filter1.negative"
+        ]
+    );
+    assert_eq!(report.typed_min_cutoff_normalized, 0.);
+    assert_eq!(report.typed_max_cutoff_normalized, 1.);
+    assert_eq!(report.min_cutoff_x, 0.);
+    assert_eq!(report.max_cutoff_x, 1.);
+    assert!((report.fine_cutoff_delta - 0.001).abs() < 1e-12);
+    assert_eq!(report.typed_max_resonance_normalized, 1.);
+    assert_eq!(report.max_resonance_handle, 1.);
+    assert!(report.resonance_cancel_restored_opening_patch);
+    assert!(report.off_preview_flat);
+    assert!(!report.off_direct_manipulation_enabled);
+    assert!(report.stock_resonance_peak_db > 2.8);
+    assert!(report.cascade_peak_db > report.stock_resonance_peak_db * 1.9);
+    assert!(report.extreme_peak_db > 36.);
+    assert!(report.extreme_positive_peak_clamped);
+    assert!(
+        report
+            .extreme_feedback
+            .contains("display clamps above +36 dB")
+    );
+    assert!(report.preview_matches_canonical_analysis);
+    assert_eq!(report.preview_sample_count, 128);
+    assert_eq!(report.reset_cutoff_text, "1.000 kHz");
+    assert_eq!(report.reset_resonance_normalized, 0.);
+    assert_eq!(report.reset_preserved_mode, "low");
+    assert!(report.reset_preserved_cascade);
+    assert_eq!(report.compact.cutoff.accessibility_label, "Cutoff Filter 1");
+    assert!(
+        report
+            .compact
+            .accessibility_status
+            .contains("Small-signal response peak")
+    );
+}

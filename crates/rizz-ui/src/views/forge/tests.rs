@@ -2921,3 +2921,62 @@ fn filter_response_drop_ignores_post_release_pointer_motion() {
     h.run_steps(3);
     assert_eq!(h.state().1.patch(), &released);
 }
+
+#[test]
+fn filter_section_surfaces_mode_peak_feedback_and_scalar_controls() {
+    let d = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 1,
+        },
+        json!({"version":1,"set":{
+            "filter1.mode":"low",
+            "filter1.cutoff":0.5663233347786729,
+            "filter1.resonance":1.0,
+            "filter1.cascade":true
+        }}),
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label_contains("low · cutoff 1.000 kHz · resonance 1.000 · cascade on")
+            .count()
+            > 0
+    );
+    assert!(
+        h.query_all_by_label_contains(
+            "Small-signal response peak +45.8 dB at 1.00 kHz · display clamps above +36 dB"
+        )
+        .count()
+            > 0
+    );
+    assert!(
+        h.query_all_by_label_contains("20 Hz – 20 kHz · ±36 dB · canonical small-signal")
+            .count()
+            > 0
+    );
+    assert_eq!(h.query_all_by_label("Cutoff · filter1.cutoff").count(), 1);
+    assert_eq!(
+        h.query_all_by_label("Resonance · filter1.resonance")
+            .count(),
+        1
+    );
+    let cutoff = h.get_by_label("Cutoff · filter1.cutoff").rect();
+    assert!((cutoff.width() - 76.).abs() < 1., "{cutoff:?}");
+}

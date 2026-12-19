@@ -1,7 +1,10 @@
 use super::*;
-use crate::vm::forge::analysis::{EnvelopeShape, Frames, Response};
+use crate::vm::forge::analysis::{EnvelopeShape, Frames, Response, ResponseCurve};
 use crate::vm::forge::envelope::handle_layout as envelope_handle_layout;
-use crate::vm::forge::filter::handle_layout as filter_handle_layout;
+use crate::vm::forge::filter::{
+    FILTER_RESPONSE_COMPACT_WIDTH, FILTER_RESPONSE_MINIMUM_WIDTH, filter_response_required_height,
+    filter_response_view, handle_layout as filter_handle_layout,
+};
 use rizz_dsp::forge::recipes;
 use std::thread::JoinHandle;
 
@@ -9,7 +12,7 @@ use std::thread::JoinHandle;
 pub(super) struct Cache {
     pub(super) frames: [Option<Frames>; 2],
     workers: [Option<JoinHandle<Frames>>; 2],
-    pub(super) filters: [Option<(Response, Vec<f32>)>; 2],
+    pub(super) filters: [Option<(Response, ResponseCurve)>; 2],
     pub(super) envelopes: [Option<(EnvelopeShape, Vec<f32>)>; 3],
 }
 
@@ -297,26 +300,70 @@ impl Editor {
                         contextual_destination_feedback(ui, d, &format!("osc{number}."));
                     });
                 } else {
-                    ui.horizontal_wrapped(|ui| {
-                        self.control(ui, d, &key("mode"), "Response");
-                        self.control(ui, d, &key("cascade"), "Cascade");
-                        self.control(ui, d, &key("negative"), "Negative feedback");
-                    });
-                    self.filter_plot(ui, d, number, 202., color);
-                    ui.colored_label(
-                        theme::TEXT_DIM,
-                        "20 Hz – 20 kHz   /   ±36 dB   /   small signal at 48 kHz",
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        for (k, label) in [
-                            ("cutoff", "Cutoff"),
-                            ("resonance", "Resonance"),
-                            ("drive", "Drive"),
-                            ("vowel", "Vowel"),
-                        ] {
-                            self.control(ui, d, &key(k), label);
+                    let width = ui.available_width();
+                    if width < FILTER_RESPONSE_MINIMUM_WIDTH {
+                        ui.colored_label(
+                            theme::WARNING,
+                            format!(
+                                "Filter response requires at least {FILTER_RESPONSE_MINIMUM_WIDTH:.0} pt width; host scrolling or expansion is required"
+                            ),
+                        );
+                    } else {
+                        let compact = width < FILTER_RESPONSE_COMPACT_WIDTH;
+                        let height = filter_response_required_height(compact);
+                        match filter_response_view(d, number, width, height) {
+                            Ok(view) => {
+                                describe(
+                                    ui.colored_label(theme::TEXT_DIM, &view.status_text),
+                                    &view.title,
+                                    &view.accessibility_status,
+                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    self.control(ui, d, &view.mode.key, &view.mode.caption);
+                                    self.control(ui, d, &view.cascade.key, &view.cascade.caption);
+                                    self.control(ui, d, &view.negative.key, &view.negative.caption);
+                                });
+                                self.filter_plot(ui, d, number, view.preview.bounds.height, color);
+                                ui.colored_label(theme::TEXT_DIM, &view.axis_text);
+                                let gain_color = if view.preview.positive_peak_clamped {
+                                    theme::WARNING
+                                } else {
+                                    theme::TEXT_DIM
+                                };
+                                describe(
+                                    ui.colored_label(gain_color, &view.gain_text),
+                                    &view.preview.accessibility_label,
+                                    &view.preview.accessibility_help,
+                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    self.control_sized(
+                                        ui,
+                                        d,
+                                        &view.cutoff.key,
+                                        &view.cutoff.caption,
+                                        view.cutoff.bounds.width,
+                                    );
+                                    self.control_sized(
+                                        ui,
+                                        d,
+                                        &view.resonance.key,
+                                        &view.resonance.caption,
+                                        view.resonance.bounds.width,
+                                    );
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    self.control(ui, d, &key("drive"), "Drive");
+                                    self.control(ui, d, &key("vowel"), "Vowel");
+                                });
+                            }
+                            Err(error) => {
+                                ui.colored_label(
+                                    theme::WARNING,
+                                    format!("Filter response: {error}"),
+                                );
+                            }
                         }
-                    });
+                    }
                     ui.horizontal_wrapped(|ui| {
                         contextual_destination_feedback(ui, d, &format!("filter{number}."));
                     });
@@ -362,7 +409,7 @@ impl Editor {
             .as_ref()
             .is_none_or(|(previous, _)| previous != &settings)
         {
-            let curve = settings.curve();
+            let curve = settings.curve_analysis();
             *cache = Some((settings, curve));
         }
         let interactive = d
@@ -371,9 +418,10 @@ impl Editor {
         let mut plotted = None;
         if let Some((settings, curve)) = cache {
             let response = if interactive {
-                plot_interactive(ui, curve, height, color).on_hover_cursor(egui::CursorIcon::Grab)
+                plot_interactive(ui, &curve.samples, height, color)
+                    .on_hover_cursor(egui::CursorIcon::Grab)
             } else {
-                plot(ui, curve, height, color)
+                plot(ui, &curve.samples, height, color)
             };
             let help = if interactive {
                 "Small-signal frequency response from the canonical Forge filter processor at 48 kHz. Drag horizontally for cutoff and vertically for resonance; Escape cancels the drag."
@@ -385,9 +433,33 @@ impl Editor {
                 &format!("Filter {number} frequency response"),
                 help,
             );
+            let rect = response.rect;
+            if let Some(peak_x) = curve.peak_x {
+                let index =
+                    (peak_x * (curve.samples.len().saturating_sub(1)) as f32).round() as usize;
+                let peak_sample = curve
+                    .samples
+                    .get(index)
+                    .copied()
+                    .unwrap_or_default()
+                    .clamp(-1., 1.);
+                let marker_color = if curve.positive_peak_clamped {
+                    theme::WARNING
+                } else {
+                    theme::TEXT_DIM
+                };
+                ui.painter_at(rect).circle(
+                    pos2(
+                        rect.left() + rect.width() * peak_x,
+                        rect.center().y - peak_sample * height * 0.46,
+                    ),
+                    3.5,
+                    theme::BG,
+                    Stroke::new(1.25, marker_color),
+                );
+            }
             if interactive {
                 let handle = filter_handle_layout(settings);
-                let rect = response.rect;
                 let center = pos2(
                     rect.left() + rect.width() * handle.x,
                     rect.bottom() - 5. - handle.resonance.clamp(0., 1.) * (rect.height() - 10.),
@@ -555,7 +627,7 @@ fn filter_panels_follow_their_own_mode_and_cutoff() {
     h.run_steps(2);
     let low = curve(&h.state().0, 0);
     let high = curve(&h.state().0, 1);
-    assert!(low[0] > low[127] && high[0] < high[127]);
+    assert!(low.samples[0] > low.samples[127] && high.samples[0] < high.samples[127]);
     h.state_mut().1.set_plain("filter1.cutoff", 4000.).unwrap();
     h.run_steps(2);
     let moved = curve(&h.state().0, 0);
