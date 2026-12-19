@@ -368,9 +368,11 @@ def main():
         a11.xdotool("mousedown", 1)
         steps = 42
         contention_triggered = False
+        contention_motion_steps = 0
         for step in range(1, steps + 1):
             travel = round(drag_pixels * step / steps)
             a11.xdotool("mousemove", x, y - travel)
+            contention_motion_steps += 1
             time.sleep(0.018)
             if step == 6 and not contention_triggered:
                 moved = wait_param_movement(proc, log_path, 1, 2, osc_initial)
@@ -389,11 +391,11 @@ def main():
                 break
         if not contention_triggered:
             raise RuntimeError("contention automation was not triggered during an observed drag")
-        a11.wait_for_log(proc, log_path, r"^automationoverwrite frame=", 4)
-        trace.append({"event": "host_contention_triggered_before_release", "time": time.time()})
+        a11.wait_for_log(proc, log_path, r"^hostoverwrite frame=", 4)
+        trace.append({"event": "contention_envelope_armed_and_host_write_requested_while_held", "time": time.time()})
         a11.xdotool("mouseup", 1)
         a11.xdotool("keyup", "Shift_L")
-        trace.append({"event": "contention_drag_release", "time": time.time(), "steps": steps})
+        trace.append({"event": "contention_drag_release", "time": time.time(), "steps": contention_motion_steps})
         # REAPER keeps the open VST3 editor gesture authoritative while the
         # button is held. The host side of the contention is therefore armed
         # before release, while the observable value takeover is validated by a
@@ -412,8 +414,12 @@ def main():
         trace.append({"event": "host_contention_postrelease_readback", "time": time.time(), "value": postrelease_contested})
         contention_png = work / "after-host-contention.png"
         visual["after_contention"] = a11.capture_window(target["handle"], contention_png)
-        visual["contention_changed_from_input"] = (
-            visual["after_contention"]["sha256"] != visual["after_input"]["sha256"]
+        visual["after_contention_same_size_crop"] = a11.crop_center(
+            contention_png, work / "after-host-contention-same-size-crop.png", 320, 240
+        )
+        visual["contention_changed_from_postresize_compact"] = (
+            visual["after_contention_same_size_crop"]["sha256"]
+            != visual["compact_resized_same_size_crop"]["sha256"]
         )
 
         final_token.write_text("ready\n")
@@ -554,7 +560,7 @@ def main():
             comparisons["final_reopened_lane2_readback_correct"],
             visual["input_changed_from_initial"],
             visual["compact_expanded_changed"],
-            visual["contention_changed_from_input"],
+            visual["contention_changed_from_postresize_compact"],
             "editor_reopened_during_playback open=true playstate=1" in final_text,
             "automationoverwrite" in final_text,
             "hostoverwrite" in final_text,
@@ -590,6 +596,19 @@ def main():
             "balanced_sequence": ["beginEdit", "performEdit", "performEdit", "endEdit"],
         },
         "comparisons": comparisons,
+        "contention_evidence": {
+            "envelope_armed_while_held": any(
+                event.get("event") == "contention_envelope_armed_and_host_write_requested_while_held"
+                for event in trace
+            ),
+            "observed_drag_steps_before_release": next(
+                (event.get("steps") for event in trace if event.get("event") == "contention_drag_release"),
+                0,
+            ),
+            "value_takeover_before_release": False,
+            "postrelease_value": postrelease_contested,
+            "boundary": "REAPER keeps the open VST3 editor gesture authoritative while the button is held; the envelope/host write is armed before release and the .40 takeover is read back freshly after release.",
+        },
         "postrelease_state": {
             f"lane{lane}_param{index}": value
             for (lane, index), value in sorted(parse_state(final_text, "postrelease_state").items())
