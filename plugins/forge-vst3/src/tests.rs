@@ -11277,6 +11277,179 @@ fn transport_flags_are_block_scoped_and_apply_only_when_valid() {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ClockStep {
+    sample: i64,
+    music: Option<f64>,
+    playing: bool,
+}
+
+fn clock_music(sample: i64, tempo: f64) -> f64 {
+    sample as f64 * tempo / (60. * 48000.)
+}
+
+fn clock_step(sample: i64, music: Option<f64>, playing: bool) -> ClockStep {
+    ClockStep {
+        sample,
+        music,
+        playing,
+    }
+}
+
+fn render_clock_steps(steps: &[ClockStep], frames: i32) -> (Vec<f32>, Vec<f32>) {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, frames);
+        let on = ComWrapper::new(Events(vec![note_on(17, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut plugin_left = Vec::new();
+        let mut plugin_right = Vec::new();
+        for (index, step) in steps.iter().enumerate() {
+            let mut context: ProcessContext = zeroed();
+            context.state = states_and_flags_to_ffi(ProcessContext_::StatesAndFlags_::kTempoValid);
+            if step.playing {
+                context.state |=
+                    states_and_flags_to_ffi(ProcessContext_::StatesAndFlags_::kPlaying);
+            }
+            if step.music.is_some() {
+                context.state |= states_and_flags_to_ffi(
+                    ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid,
+                );
+            }
+            context.sampleRate = 48000.;
+            context.projectTimeSamples = step.sample;
+            context.projectTimeMusic = step.music.unwrap_or(0.);
+            context.tempo = 120.;
+            let events = if index == 0 { on.as_ptr() } else { null_mut() };
+            let (left, right) = process_with_context(&p, events, frames, &mut context);
+            plugin_left.extend(left);
+            plugin_right.extend(right);
+        }
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        let plugin = (plugin_left, plugin_right);
+
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(&factory_patch()).unwrap();
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        let note = [LiveEvent {
+            sample: 17,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        }];
+        let mut direct_left = Vec::new();
+        let mut direct_right = Vec::new();
+        let mut render_frame = 0;
+        for (index, step) in steps.iter().enumerate() {
+            let base = if step.playing {
+                step.sample
+            } else {
+                render_frame
+            };
+            if step.playing {
+                if let Some(music) = step.music {
+                    node.set_live_transport(120., base, music);
+                } else {
+                    node.set_live_tempo(120.);
+                }
+            } else {
+                node.set_live_tempo(120.);
+            }
+            let positions: Vec<_> = (base..base + i64::from(frames)).collect();
+            let mut left = vec![0.; frames as usize];
+            let mut right = vec![0.; frames as usize];
+            let events: &[LiveEvent] = if index == 0 { &note } else { &[] };
+            node.render_live(&positions, events, &mut left, &mut right, &mut ());
+            direct_left.extend(left);
+            direct_right.extend(right);
+            render_frame = base + i64::from(frames);
+        }
+        assert_eq!(
+            stereo_bits(&plugin),
+            stereo_bits(&(direct_left, direct_right)),
+            "VST3 clock validity sequence must map exactly onto shared live transport semantics"
+        );
+        plugin
+    }
+}
+
+fn first_nonzero_stereo_sample(stereo: &(Vec<f32>, Vec<f32>)) -> Option<usize> {
+    stereo
+        .0
+        .iter()
+        .zip(&stereo.1)
+        .position(|(left, right)| *left != 0. || *right != 0.)
+}
+
+#[test]
+fn missing_and_recovered_ppq_preserve_clock_and_pin_output_history() {
+    let frames = 64;
+    let continuous_steps = [
+        clock_step(0, Some(0.), true),
+        clock_step(64, None, true),
+        clock_step(128, None, true),
+        clock_step(192, None, true),
+        clock_step(256, Some(clock_music(256, 120.)), true),
+    ];
+    let continuous = render_clock_steps(&continuous_steps, frames);
+    let all_valid_steps = continuous_steps
+        .map(|step| clock_step(step.sample, Some(clock_music(step.sample, 120.)), true));
+    let all_valid = render_clock_steps(&all_valid_steps, frames);
+    assert_eq!(
+        stereo_bits(&continuous),
+        stereo_bits(&all_valid),
+        "several missing-PPQ playing blocks must not perturb the recovered clock"
+    );
+    assert_eq!(first_nonzero_stereo_sample(&continuous), Some(17));
+    assert_eq!(
+        stereo_fingerprint(&continuous.0, &continuous.1),
+        "8cd20a8a72c6412d",
+        "historical continuous missing/recovered-PPQ output hash changed"
+    );
+}
+
+#[test]
+fn stopped_restart_and_seek_clock_sequences_pin_output_history() {
+    let frames = 64;
+    let restart_steps = [
+        clock_step(0, Some(0.), true),
+        clock_step(64, Some(clock_music(64, 120.)), true),
+        clock_step(128, None, false),
+        clock_step(192, None, false),
+        clock_step(256, Some(clock_music(128, 120.)), true),
+        clock_step(320, Some(clock_music(192, 120.)), true),
+    ];
+    let restart = render_clock_steps(&restart_steps, frames);
+    assert_eq!(first_nonzero_stereo_sample(&restart), Some(17));
+    assert_eq!(
+        stereo_fingerprint(&restart.0, &restart.1),
+        "784978efae7d3245",
+        "historical stopped/restart output hash changed"
+    );
+
+    let seek_music = 2.0;
+    let seek_steps = [
+        clock_step(0, Some(0.), true),
+        clock_step(64, Some(clock_music(64, 120.)), true),
+        clock_step(1024, Some(seek_music), true),
+        clock_step(1088, Some(seek_music + clock_music(64, 120.)), true),
+    ];
+    let seek = render_clock_steps(&seek_steps, frames);
+    assert_eq!(first_nonzero_stereo_sample(&seek), Some(17));
+    assert_eq!(
+        stereo_fingerprint(&seek.0, &seek.1),
+        "46beabdc8fec4275",
+        "historical seek output hash changed"
+    );
+}
+
 fn direct_live_blocks(blocks: &[(i64, &[LiveEvent])], frames: usize) -> (Vec<f32>, Vec<f32>) {
     let mut banks = RecipeBanks::default();
     let patch = banks.bind(&factory_patch()).unwrap();
