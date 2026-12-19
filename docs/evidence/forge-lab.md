@@ -395,6 +395,36 @@ Stage `lab/pressure_edges.rs` and `lab/breath.patch.json` under
 These exercise engine hooks. Native Studio reopen, VST3 event delivery and
 physical controllers require their own evidence.
 
+Stage `pressure_carry.rs` the same way and substitute `--test pressure_carry`.
+Four guarded live-engine tests passed. At frame 127 a lone endpoint ramps
+from the carried value at −1; anchoring frame 126 first produces a step.
+For coincident points, the first sets the approaching ramp, the last sets
+arrival and carry. A retrigger and a processing reset both preserve the
+pressure parameter. The reset retires notes and the other instance remains
+independent. This distinction matters for release-sensitive instruments.
+
+### Ripple and Rebound
+
+Under the quick slot run `forge_lab_ripple.py WORKER TIDE NEW_OUT` and
+`forge_lab_rebound.py WORKER NEW_OUT`. Ripple exactly reproduced the original
+pressed chord stem and mix before varying timing and velocity separately.
+19/19 partition pairs matched. The four-note rolls spread strikes by
+16.25–31.875 ms and releases by 26.25–40 ms, retaining each chord's velocity
+sum. Median time to half the first 120 ms of chord energy moved 71.66→79.43
+ms. With steady pressure, velocity 16→24 gained 3.53 dB with a 1.23% residual
+after RMS matching; 120→127 gained 0.50 dB with 0.73% residual. Matched trio
+−19.98/−20.01 LUFS. Timing changes also change oscillator seeds.
+
+On Rebound's moving bass, none of 12 single stages and four of 12 cascades
+exceeded unity. Resonance .97 at drive .16 peaked at 2.281 on A2, frame
+51,217; raising drive to .40 *reduced* this take's peak to 2.190. The .16
+passage exceeded unity in 36,327 channel samples, yet every note's last 5 ms
+before the following strike was silent. Simulated delivery clipping left a
+25.56% difference after RMS normalization. All 24 partition pairs matched.
+Audition copies use a fixed monitor trim with −20 LUFS matched alternatives;
+the original float files under `float-measurements` are measurement inputs.
+Together: 107,630 guarded callbacks, 138 elapsed overruns, zero allocations.
+
 ### Driven-chord negative control
 
 `forge_lab_damp.py WORKER OUT` is an intentionally excessive edited cascade.
