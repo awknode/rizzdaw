@@ -1,5 +1,5 @@
-//! Collect edits by owner. Plan validates the final score without file access;
-//! apply prints once per owner in a new, rollback-owned project subdirectory.
+//! Collect edits by owner. Keep direct MIDI editable; only compatibility
+//! scores need a print in a new, rollback-owned project subdirectory.
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -8,8 +8,8 @@ use std::{
     sync::Arc,
 };
 
-use rizz_core::{DeviceId, Document, NativeInstrumentSlot, ProjectId, Track, TrackId};
-use rizz_engine::DspProcessorFactory;
+use rizz_core::{DeviceId, Document, NativeInstrumentSlot, Passthrough, ProjectId, Track, TrackId};
+use rizz_engine::{DspProcessorFactory, forge_score::live_midi};
 use rizz_persist::ParamCodec;
 use rizzdaw_cli::{
     forge::{ProjectForge, RecipeScore},
@@ -19,6 +19,11 @@ use rizzdaw_cli::{
 use serde_json::{Value, json};
 
 use super::{BuiltinParamCodec, Failure, Result, edit};
+
+const SLOT: &str = "org.rizzdaw.forge";
+
+#[cfg(test)]
+mod tests;
 
 /// Let persistence identify supported, bounded v1 records before the action
 /// loop. A rejected raw record must not turn into an editable slot when an
@@ -45,7 +50,30 @@ struct Draft {
     index: usize,
     owner: TrackId,
     slot: NativeInstrumentSlot,
-    score: Option<RecipeScore>,
+    source: Source,
+}
+
+enum Source {
+    Convert,
+    Reprint(RecipeScore),
+    Direct,
+}
+
+// ProjectForge can also resolve compatibility WAVs. Check the marker before
+// every call, including readback, so recipe data never selects a file to open.
+fn verify_direct(
+    host: &ProjectForge<'_>,
+    doc: &Document,
+    track: &Track,
+    slot: &NativeInstrumentSlot,
+) -> std::result::Result<(), String> {
+    if !slot.enabled || !live_midi(track) {
+        return Err("Expected an enabled direct Forge MIDI track".into());
+    }
+    rizz_engine::freeze::ensure_editable(track)?;
+    host.verify(doc, track, slot)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub(super) struct Drafts<'a> {
@@ -82,13 +110,21 @@ impl<'a> Drafts<'a> {
             }
             let factory = DspProcessorFactory::new();
             let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
-            let score =
-                RecipeScore::read(&host, self.original, owner, slot).map_err(|e| e.to_string())?;
+            let track = self.original.track(owner).ok_or("Missing Forge owner")?;
+            let source = if live_midi(track) {
+                verify_direct(&host, self.original, track, slot)?;
+                Source::Direct
+            } else {
+                Source::Reprint(
+                    RecipeScore::read(&host, self.original, owner, slot)
+                        .map_err(|e| e.to_string())?,
+                )
+            };
             self.active.push(Draft {
                 index,
                 owner,
                 slot: slot.clone(),
-                score: Some(score),
+                source,
             });
         }
         Ok(self.active.iter_mut().find(|d| d.owner == owner))
@@ -109,7 +145,7 @@ impl<'a> Drafts<'a> {
         }
         let fields: Value = serde_json::from_str(t.passthrough().as_json().unwrap_or("{}"))
             .map_err(|e| e.to_string())?;
-        if fields.get("org.rizzdaw.forge").is_some() {
+        if fields.get(SLOT).is_some() {
             return Err("track: cannot edit an opaque Forge instrument".into());
         }
         Ok(false)
@@ -136,7 +172,8 @@ impl<'a> Drafts<'a> {
         index: usize,
         action: &Value,
     ) -> std::result::Result<(), String> {
-        let owner = doc.tracks()[edit::track_index(doc, text(action, "track")?)?].id();
+        let track = &doc.tracks()[edit::track_index(doc, text(action, "track")?)?];
+        let owner = track.id();
         let old = self.select(owner, index)?;
         let previous = old.as_ref().map(|d| d.slot.patch_json.as_str());
         let patch_json = forge_edit::patch(previous, action)?;
@@ -144,10 +181,13 @@ impl<'a> Drafts<'a> {
             draft.slot.patch_json = patch_json;
             draft.index = index;
         } else {
+            if live_midi(track) {
+                return Err("track: expected a supported saved Forge MIDI slot".into());
+            }
             self.active.push(Draft {
                 index,
                 owner,
-                score: None,
+                source: Source::Convert,
                 slot: NativeInstrumentSlot {
                     id: DeviceId::new(),
                     enabled: true,
@@ -220,13 +260,51 @@ impl<'a> Drafts<'a> {
                 index,
                 owner,
                 slot,
-                score: None,
+                source: Source::Convert,
             });
         }
         Ok(next)
     }
 
-    pub(super) fn preflight(&self, doc: &Document, mut remaining: u64) -> Result<()> {
+    /// Only lift the exact bounded record verified against the original.
+    /// Recheck the final clock, clips, lanes and patch on the modeled track.
+    fn stage_direct(
+        &self,
+        host: &ProjectForge<'_>,
+        doc: &mut Arc<Document>,
+        draft: &Draft,
+    ) -> std::result::Result<(), String> {
+        let old = self.saved.get(&draft.owner).ok_or("Missing Forge slot")?;
+        let patch: Value = serde_json::from_str(&old.patch_json).map_err(|e| e.to_string())?;
+        let expected = json!({"version":1,"id":old.id,"enabled":true,"patch":patch});
+        let mut tracks = doc.tracks().to_vec();
+        let track = tracks
+            .iter_mut()
+            .find(|t| t.id() == draft.owner)
+            .ok_or("Missing Forge owner")?;
+        let mut fields: serde_json::Map<String, Value> =
+            serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
+                .map_err(|e| e.to_string())?;
+        if old.id != draft.slot.id
+            || track.native_instrument().is_some()
+            || fields.remove(SLOT) != Some(expected)
+        {
+            return Err("Cannot replace the saved Forge MIDI identity".into());
+        }
+        *track = Arc::new(
+            (**track)
+                .clone()
+                .with_passthrough(Passthrough::from_json(Value::Object(fields).to_string()))
+                .with_native_instrument(Some(draft.slot.clone())),
+        );
+        let next = super::checked(Arc::new((**doc).clone().with_tracks(tracks)))?;
+        let track = next.track(draft.owner).ok_or("Missing Forge owner")?;
+        verify_direct(host, &next, track, &draft.slot)?;
+        *doc = next;
+        Ok(())
+    }
+
+    pub(super) fn preflight(&self, doc: &mut Arc<Document>, mut remaining: u64) -> Result<()> {
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
         for (index, source) in &self.sources {
@@ -241,9 +319,14 @@ impl<'a> Drafts<'a> {
             })?;
         }
         for d in &self.active {
-            let plan = match &d.score {
-                Some(score) => score.plan(&host, doc, &d.slot),
-                None => host.plan_conversion(doc, d.owner, &d.slot, rate(doc)),
+            let plan = match &d.source {
+                Source::Direct => {
+                    self.stage_direct(&host, doc, d)
+                        .map_err(|e| super::invalid_action(d.index, e))?;
+                    continue;
+                }
+                Source::Reprint(score) => score.plan(&host, doc, &d.slot),
+                Source::Convert => host.plan_conversion(doc, d.owner, &d.slot, rate(doc)),
             }
             .map_err(|e| super::invalid_action(d.index, e.to_string()))?;
             let bytes = plan.span().frames as u64 * 8 + 4096;
@@ -276,9 +359,9 @@ impl<'a> Drafts<'a> {
         !self.active.is_empty() || !self.sources.is_empty()
     }
 
-    /// Tempo belongs to every score's render key. Validate against the old
-    /// clock, then preflight and print just once at the final tempo. Even at
-    /// the minimum rate, seven 30-second tails exceed the recipe budget.
+    /// Recheck both forms of score at the final tempo. Only compatibility
+    /// prints count toward the audio budget; even at the minimum rate,
+    /// seven 30-second tails exceed it.
     pub(super) fn retime(&mut self, doc: &mut Arc<Document>, index: usize) -> Result<()> {
         // A later tempo action changes the duration of staged media too.
         // Refresh even if the final tempo equals the original one.
@@ -297,21 +380,28 @@ impl<'a> Drafts<'a> {
             .saved
             .iter()
             .filter_map(|(&owner, slot)| slot.enabled.then_some(owner))
-            .take(limit + 1)
             .collect();
-        if owners.len() > limit {
+        let prints = owners
+            .iter()
+            .filter(|&&owner| !self.original.track(owner).is_some_and(|t| live_midi(t)));
+        if prints.take(limit + 1).count() > limit {
             return Err(super::invalid_action(
                 index,
                 "bpm: Forge compatibility prints exceed 64 MiB per recipe".into(),
             ));
         }
         for owner in owners {
-            self.select(owner, index).map_err(|why| {
-                super::invalid_action(
+            if let Err(why) = self.select(owner, index) {
+                let operation = if self.original.track(owner).is_some_and(|t| live_midi(t)) {
+                    "retime"
+                } else {
+                    "reprint"
+                };
+                return Err(super::invalid_action(
                     index,
-                    format!("bpm: cannot reprint Forge track {owner}: {why}"),
-                )
-            })?;
+                    format!("bpm: cannot {operation} Forge track {owner}: {why}"),
+                ));
+            }
         }
         Ok(())
     }
@@ -334,7 +424,7 @@ impl<'a> Drafts<'a> {
         // must remain usable if a supported reader later loads the score.
         let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
             .map_err(Failure::project)?;
-        let printed = self.saved.contains_key(&id) || fields.get("org.rizzdaw.forge").is_some();
+        let printed = self.saved.contains_key(&id) || fields.get(SLOT).is_some();
         if action["op"] == "modulate" {
             if printed || self.active.iter().any(|draft| draft.owner == id) {
                 return Err(super::invalid_action(
@@ -353,6 +443,20 @@ impl<'a> Drafts<'a> {
 
     pub(super) fn render(&self, doc: &Document, dir: &Path) -> Result<(Document, Prints)> {
         let mut result = doc.clone();
+        let mut prints = Prints {
+            folder: None,
+            slots: Vec::new(),
+            direct: self
+                .active
+                .iter()
+                .filter(|d| matches!(d.source, Source::Direct))
+                .map(|d| (d.owner, d.slot.clone()))
+                .collect(),
+            published: false,
+        };
+        if self.sources.is_empty() && prints.direct.len() == self.active.len() {
+            return Ok((result, prints));
+        }
         let name = format!("Forge-{}", ProjectId::new());
         let folder = dir.join(&name);
         #[cfg_attr(not(unix), allow(unused_mut))]
@@ -360,23 +464,20 @@ impl<'a> Drafts<'a> {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(&folder).map_err(Failure::io)?;
-        let mut prints = Prints {
-            folder,
-            slots: Vec::new(),
-            published: false,
-        };
-        let project = prints.folder.join("snapshot");
+        prints.folder = Some(folder.clone());
+        let project = folder.join("snapshot");
         for (index, source) in &self.sources {
             result = source
-                .publish(&result, &prints.folder, &name)
+                .publish(&result, &folder, &name)
                 .map_err(|e| super::invalid_action(*index, e))?;
         }
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(&project, &BuiltinParamCodec, &factory);
         for d in &self.active {
-            result = match &d.score {
-                Some(score) => score.publish(&host, &result, &d.slot),
-                None => host.convert(&result, d.owner, d.slot.clone(), rate(doc)),
+            result = match &d.source {
+                Source::Direct => continue,
+                Source::Reprint(score) => score.publish(&host, &result, &d.slot),
+                Source::Convert => host.convert(&result, d.owner, d.slot.clone(), rate(doc)),
             }
             .map_err(|e| super::invalid_action(d.index, e.to_string()))?;
             let clip = result
@@ -411,15 +512,18 @@ fn rate(doc: &Document) -> u32 {
 /// Only the new project's hard-link success transfers ownership of the
 /// generated directory. No path from project data participates in cleanup.
 pub(super) struct Prints {
-    folder: PathBuf,
+    folder: Option<PathBuf>,
     slots: Vec<(TrackId, NativeInstrumentSlot, rizz_core::MediaId)>,
+    direct: Vec<(TrackId, NativeInstrumentSlot)>,
     pub(super) published: bool,
 }
 
 impl Drop for Prints {
     fn drop(&mut self) {
-        if !self.published {
-            let _ = fs::remove_dir_all(&self.folder);
+        if !self.published
+            && let Some(folder) = &self.folder
+        {
+            let _ = fs::remove_dir_all(folder);
         }
     }
 }
@@ -434,6 +538,18 @@ impl ParamCodec for Prints {
     }
 
     fn accepts_forge(&self, doc: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
+        if self
+            .direct
+            .iter()
+            .any(|(owner, expected)| *owner == track.id() && expected == slot)
+        {
+            let factory = DspProcessorFactory::new();
+            let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
+            return verify_direct(&host, doc, track, slot).is_ok();
+        }
+        let Some(folder) = &self.folder else {
+            return false;
+        };
         let Some((_, _, media)) = self
             .slots
             .iter()
@@ -443,7 +559,7 @@ impl ParamCodec for Prints {
         };
         // Verification must only open a generated path, even during readback
         // when the rest of the input still contains opaque track extensions.
-        let path = self.folder.join(format!("forge-{media}.wav"));
+        let path = folder.join(format!("forge-{media}.wav"));
         let Some(reference) = doc.media().get(media) else {
             return false;
         };

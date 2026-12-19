@@ -30,6 +30,59 @@ fn factory_slot(preset: &str) -> Result<NativeInstrumentSlot> {
     })
 }
 
+/// The rack owns the plain glide base even without a lane. Follow an explicit
+/// patch edit on the stock manual M7 only. Never reinterpret a saved knob on
+/// load, an unrelated draft edit, a custom bank or an automated sweep.
+pub(super) fn sync_glide(
+    doc: Document,
+    owner: TrackId,
+    old: &str,
+    body: &Value,
+) -> Result<Document> {
+    let Some(value) = body["set"]["glide.time"].as_f64() else {
+        return Ok(doc);
+    };
+    // Draft requests contain the whole set. Selecting a factory sound alone
+    // preserves the rack; only an override of that sound moves M7.
+    let factory = body["preset"]
+        .as_str()
+        .and_then(rizz_dsp::forge::presets::find)
+        .map(|p| p.patch_json());
+    if patch_control(factory.as_deref().unwrap_or(old), "glide.time") == Some(value) {
+        return Ok(doc);
+    }
+    let track = doc.track(owner).context("Missing live MIDI track")?;
+    let Some(mut rack) = MusicRack::read(track).map_err(anyhow::Error::msg)? else {
+        return Ok(doc);
+    };
+    if rack != default_rack(rack.macros)
+        || rizz_engine::rack::macro_lanes::Lanes::read(track)
+            .map_err(anyhow::Error::msg)?
+            .lanes
+            .iter()
+            .any(|lane| lane.target == "rack.macro.7")
+    {
+        return Ok(doc);
+    }
+    let mut data = fields(track).map_err(anyhow::Error::msg)?;
+    let mapping = data.get(RACK_KEY);
+    let mut end = if mapping == Some(&default_mappings(DEFAULT_GLIDE_END)) {
+        DEFAULT_GLIDE_END
+    } else if mapping == Some(&default_mappings(FULL_GLIDE_END)) {
+        FULL_GLIDE_END
+    } else {
+        return Ok(doc);
+    };
+    if value * FULL_GLIDE_END > end {
+        // A long slide cannot be encoded by the original 0–250 ms knob.
+        end = FULL_GLIDE_END;
+        data.insert(RACK_KEY.into(), default_mappings(end));
+    }
+    rack.macros[6] = macro_value(body, "glide.time", 0., end);
+    data.insert(MusicRack::KEY.into(), serde_json::to_value(rack)?);
+    replace_track(&doc, owner, pack(track, data))
+}
+
 /// Check the same codec used for saving. A failed binding must not silently
 /// commit a synth fallback or leave an unsaveable typed slot in history.
 fn checked_document(

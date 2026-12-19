@@ -1,13 +1,16 @@
-//! Snapshot-based stereo mixdown. Only the document and resident media are shared.
+//! Snapshot-based stereo mixdown and source stems. Never borrow live processors.
+
+mod stems;
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result, ensure};
-use rizz_core::{ConstantTempoMap, Document, ProjectId, Ticks, TimeMap};
+use rizz_core::{ConstantTempoMap, Document, ProjectId, Ticks, TimeMap, TrackId};
 use rizz_engine::{
     CompileIssueKind, DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins,
     OfflineRenderer, compile,
@@ -73,13 +76,14 @@ impl DocumentController {
 
     /// Render to a new file, keeping external plugin capture and hosting on the owner thread.
     pub fn export_wav_to(&self, path: &Path, range: WavRange, depth: WavDepth) -> Result<PathBuf> {
-        let mut mix = self.wav_snapshot(path)?;
+        let target = wav_target(path)?;
+        let mut mix = self.wav_snapshot();
         if self.plugins_active() || self.offline_inserts() > 0 {
             mix.doc = self.captured_project()?;
             let host = self.export_host(&mix.doc)?;
-            return mix.render(range, depth, Some(&host));
+            return mix.render(target, range, depth, Some(&host));
         }
-        mix.render(range, depth, None)
+        mix.render(target, range, depth, None)
     }
 
     /// Capture edits now. Poll `is_finished` before joining on the UI thread.
@@ -105,10 +109,11 @@ impl DocumentController {
             !self.plugins_active() && self.offline_inserts() == 0,
             "External effects require owner-thread export"
         );
-        let snapshot = self.wav_snapshot(path)?;
+        let target = wav_target(path)?;
+        let snapshot = self.wav_snapshot();
         thread::Builder::new()
             .name("rune-wav".into())
-            .spawn(move || snapshot.render(range, depth, None))
+            .spawn(move || snapshot.render(target, range, depth, None))
             .context("starting WAV export")
     }
 
@@ -117,13 +122,22 @@ impl DocumentController {
             .with_file_name(format!("Rune Mix {}.wav", ProjectId::new()))
     }
 
-    fn wav_snapshot(&self, path: &Path) -> Result<Snapshot> {
-        Ok(Snapshot {
-            target: wav_target(path)?,
-            doc: self.project().clone(),
-            media: MediaCacheProvider::new(self.audio.cache.clone()),
-            rate: self.render_rate(),
-        })
+    fn wav_snapshot(&self) -> Snapshot {
+        let doc = self.project().clone();
+        let rate = self.render_rate();
+        // Pin the same decoded buffers across passes, even if the live cache
+        // is later evicted or repopulated. No decoding or sample copies here.
+        let media = rizz_media::MediaCache::new();
+        for &id in doc.media().keys() {
+            if let Some(buffer) = self.audio.cache.get(id, rate) {
+                media.insert(id, buffer);
+            }
+        }
+        Snapshot {
+            doc,
+            media: media.into(),
+            rate,
+        }
     }
 }
 
@@ -159,16 +173,24 @@ struct Snapshot {
     doc: Arc<Document>,
     media: MediaCacheProvider,
     rate: u32,
-    target: PathBuf,
 }
 
 impl Snapshot {
     fn render(
         self,
+        target: PathBuf,
         range: WavRange,
         depth: WavDepth,
         host: Option<&rizz_plugin_clap::host_service::PluginHostService>,
     ) -> Result<PathBuf> {
+        let frames = self.frames(range, depth)?;
+        publish(&target, |out| {
+            self.write_pass(out, frames, depth, host, None)
+        })?;
+        Ok(target)
+    }
+
+    fn frames(&self, range: WavRange, depth: WavDepth) -> Result<Range<usize>> {
         let (from, to) = range.bounds(&self.doc)?;
         let map = ConstantTempoMap::new(self.doc.tempo(), self.rate)?;
         let start = map.ticks_to_samples(from).get();
@@ -177,9 +199,19 @@ impl Snapshot {
         // Bound work including pre-roll, and reject RIFF overflow before any I/O.
         let limit = (u32::MAX - 50) / u32::from(depth.frame_bytes());
         ensure!(end <= i64::from(limit), "WAV range exceeds RIFF limit");
-        let (start, end) = (start as usize, end as usize);
+        Ok(start as usize..end as usize)
+    }
 
-        // Never recompile against the live plan: its processors are in use.
+    fn write_pass(
+        &self,
+        out: &mut impl Write,
+        frames: Range<usize>,
+        depth: WavDepth,
+        host: Option<&rizz_plugin_clap::host_service::PluginHostService>,
+        track: Option<TrackId>,
+    ) -> Result<()> {
+        // Fresh processor state for every pass. Never solo or remove tracks:
+        // sidechains, modulation and compensation need the original graph.
         let doc = (*self.doc).clone().with_loop(None, false)?;
         let external = host.map(rizz_engine::plugin_node::ClapPluginProvider::new);
         let provider: &dyn rizz_engine::PluginProvider = match &external {
@@ -208,44 +240,67 @@ impl Snapshot {
         }
         let plan = Arc::new(plan);
         let mut renderer = OfflineRenderer::new(plan.clone(), BLOCK)?;
-        let target = self.target;
-        publish(&target, |out| {
-            depth.header(out, self.rate, (end - start) as u32)?;
-            let mut dither = Dither(0x5DEE_CE66_2B58_1D01);
-            let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
-            // Run from zero so effects and automation match a trim of the full mix.
-            for offset in (0..end).step_by(BLOCK) {
-                let n = BLOCK.min(end - offset);
+        let delay = match track {
+            Some(id) => plan.post_fader_delay(id).context("Missing track tap")?,
+            None => 0,
+        };
+        depth.header(out, self.rate, frames.len() as u32)?;
+        let mut dither = Dither(0x5DEE_CE66_2B58_1D01);
+        let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
+        let mut post = [[0.0; 2]; BLOCK];
+        // Delay the tap on the master clock *before* trimming. Only the
+        // intersection of the leading silence and requested range is written.
+        for _ in frames.start..delay.min(frames.end) {
+            depth.frame(out, &mut dither, [0.; 2])?;
+        }
+        // Run from zero so effects and automation match a trim of the full mix.
+        for offset in (0..frames.end).step_by(BLOCK) {
+            let n = BLOCK.min(frames.end - offset);
+            if let Some(id) = track {
+                renderer
+                    .render_with_track_into(id, &mut left[..n], &mut right[..n], &mut post[..n])
+                    .map_err(anyhow::Error::msg)?;
+            } else {
                 renderer.render_into(&mut left[..n], &mut right[..n]);
-                ensure!(!renderer.engine_mut().is_faulted(), "offline engine fault");
-                for i in start.saturating_sub(offset)..n {
-                    for sample in [left[i], right[i]] {
-                        ensure!(sample.is_finite(), "non-finite WAV sample");
-                        match depth {
-                            WavDepth::Float32 => out.write_all(&sample.to_le_bytes())?,
-                            WavDepth::Pcm24 => {
-                                out.write_all(&dither.pcm(sample, 24).to_le_bytes()[..3])?
-                            }
-                            WavDepth::Pcm16 => {
-                                out.write_all(&dither.pcm(sample, 16).to_le_bytes()[..2])?
-                            }
-                        }
-                    }
-                }
             }
-            for device in super::plugins::slots(&doc) {
-                ensure!(
-                    plan.device_nonfinite_count(device.id()).unwrap_or_default() == 0,
-                    "Device returned non-finite audio; WAV discarded"
-                );
+            let engine = renderer.engine_mut();
+            ensure!(
+                !engine.is_faulted() && engine.position_samples() == (offset + n) as i64,
+                "offline engine fault"
+            );
+            let at = offset + delay;
+            for i in frames.start.saturating_sub(at)..n.min(frames.end.saturating_sub(at)) {
+                let pair = if track.is_some() {
+                    post[i]
+                } else {
+                    [left[i], right[i]]
+                };
+                depth.frame(out, &mut dither, pair)?;
             }
-            Ok(())
-        })?;
-        Ok(target)
+        }
+        for device in super::plugins::slots(&doc) {
+            ensure!(
+                plan.device_nonfinite_count(device.id()).unwrap_or_default() == 0,
+                "Device returned non-finite audio; WAV discarded"
+            );
+        }
+        Ok(())
     }
 }
 
 impl WavDepth {
+    fn frame(self, out: &mut impl Write, dither: &mut Dither, pair: [f32; 2]) -> Result<()> {
+        for sample in pair {
+            ensure!(sample.is_finite(), "non-finite WAV sample");
+            match self {
+                Self::Float32 => out.write_all(&sample.to_le_bytes())?,
+                Self::Pcm24 => out.write_all(&dither.pcm(sample, 24).to_le_bytes()[..3])?,
+                Self::Pcm16 => out.write_all(&dither.pcm(sample, 16).to_le_bytes()[..2])?,
+            }
+        }
+        Ok(())
+    }
+
     fn frame_bytes(self) -> u16 {
         match self {
             Self::Float32 => 8,
@@ -451,6 +506,91 @@ mod tests {
         }
         assert!(Arc::ptr_eq(&original, ctl.project()));
         assert_eq!(ctl.source(), source);
+        Ok(())
+    }
+
+    #[test]
+    fn stems_keep_ducking_without_key_bleed_and_preserve_track_numbers() -> Result<()> {
+        let folder = Folder::new()?;
+        let mut ctl = folder.open()?;
+        let key = ctl.project().tracks()[0].id();
+        let clip = ctl.copy_clip(ctl.project().tracks()[0].clips()[0].id())?;
+        ctl.add_mix_bus(rizz_engine::mix::Role::Group)?;
+        let bed = ctl.add_track("../Carbon break:*?")?;
+        ctl.paste_clip(&clip, bed, 0)?;
+        ctl.set_volume(key, 0.)?;
+        ctl.set_pan(key, -1.)?;
+        ctl.set_pan(bed, 1.)?;
+        ctl.set_mix_duck(bed, Some(key), 24.)?;
+        let snapshot = ctl.project().clone();
+        let job =
+            ctl.export_stems_async_to(&folder.0, WavRange::Ticks(0, 960), WavDepth::Float32)?;
+        ctl.set_mute(key, true)?;
+        let set = job.join().expect("stem worker panicked")?;
+        assert_eq!(fs::read_dir(&set)?.count(), 2);
+        let left = decode_file(&set.join("01 - Carbon break.wav"))?.buffer;
+        let right = decode_file(&set.join("03 - Carbon break.wav"))?.buffer;
+        assert_eq!((left.frames(), right.frames()), (24_000, 24_000));
+        assert!(left.channel(1).iter().all(|&x| x.abs() < 1e-6));
+        assert!(right.channel(0).iter().all(|&x| x.abs() < 1e-6));
+        // Same mono clip, unity faders. Ducking should reduce only the bed.
+        let energy = |samples: &[f32]| samples.iter().map(|x| x * x).sum::<f32>();
+        let ducked = energy(right.channel(1));
+        assert!(ducked > 0. && ducked < 0.9 * energy(left.channel(0)));
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&snapshot, ctl.project()));
+        let mix = decode_file(&ctl.export_wav()?)?.buffer;
+        assert_eq!(left.channel(0), &mix.channel(0)[..24_000]);
+        for (&stem, &master) in right.channel(1).iter().zip(&mix.channel(1)[..24_000]) {
+            assert!((stem - master).abs() < 1e-6);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stems_align_before_trimming_and_exclude_master_processing() -> Result<()> {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        let folder = Folder::new()?;
+        let mut ctl = folder.open()?;
+        let dry = decode_file(&ctl.export_wav()?)?.buffer;
+        ctl.insert_builtin(DeviceTarget::Master, 0, BuiltinKind::Shaper)?;
+        ctl.set_master_volume(-24.)?;
+        let bounce = |range| {
+            ctl.export_stems_async_to(&folder.0, range, WavDepth::Float32)?
+                .join()
+                .expect("stem worker panicked")
+        };
+        let first = bounce(WavRange::Song)?;
+        let second = bounce(WavRange::Ticks(240, 480))?;
+        assert_ne!(first, second);
+        let full = decode_file(&first.join("01 - Carbon break.wav"))?.buffer;
+        let trim = decode_file(&second.join("01 - Carbon break.wav"))?.buffer;
+        assert_eq!(full.frames(), 72_000);
+        // Shaper has 120 samples of fixed latency, but its coloration and
+        // the master fader must not appear in a source tap.
+        for ch in 0..2 {
+            assert!(full.channel(ch)[..120].iter().all(|&x| x == 0.));
+            assert_eq!(&full.channel(ch)[120..], &dry.channel(ch)[..71_880]);
+            assert_eq!(trim.channel(ch), &full.channel(ch)[6_000..12_000]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stem_limits_include_pre_roll_and_failures_leave_no_set() -> Result<()> {
+        let folder = Folder::new()?;
+        let ctl = folder.open()?;
+        let before = fs::read_dir(&folder.0)?.count();
+        let late = WavRange::Ticks(20_480_000, 20_480_001);
+        assert!(
+            ctl.export_stems_async_to(&folder.0, late, WavDepth::Pcm16)
+                .is_err()
+        );
+        let id = ctl.project().tracks()[0].clips()[0].media();
+        ctl.audio.cache.evict(id);
+        let job = ctl.export_stems_async_to(&folder.0, WavRange::Loop, WavDepth::Float32)?;
+        assert!(job.join().expect("stem worker panicked").is_err());
+        assert_eq!(fs::read_dir(&folder.0)?.count(), before);
         Ok(())
     }
 

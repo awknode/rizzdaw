@@ -6,6 +6,8 @@ use rizzdaw_cli::Staging;
 use std::cell::{RefCell, RefMut};
 use std::collections::VecDeque;
 
+mod live_midi;
+
 // One block per pass: activation, block, retirement (no block on an
 // activation retry). Exercise real compilation, rendering and staged files.
 struct Script {

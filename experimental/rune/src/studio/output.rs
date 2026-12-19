@@ -12,6 +12,7 @@ use std::{
 pub struct State {
     job: Option<JoinHandle<anyhow::Result<PathBuf>>>,
     choosing: bool,
+    stems: bool,
     depth: WavDepth,
     region: usize,
     last: Option<PathBuf>,
@@ -49,7 +50,7 @@ fn ready(s: &mut Studio) -> bool {
     true
 }
 
-fn choose(s: &mut Studio, tx: &mut Tx) {
+fn choose(s: &mut Studio, tx: &mut Tx, stems: bool) {
     if !ready(s) {
         return;
     }
@@ -61,6 +62,10 @@ fn choose(s: &mut Studio, tx: &mut Tx) {
         s.notice = format!("Export: {e}");
         return;
     }
+    if stems && (s.song.ctl.offline_inserts() > 0 || s.song.ctl.plugins_active()) {
+        s.notice = "Bounce stems requires native devices only · remove external slots first".into();
+        return;
+    }
     let depth = s.output.depth;
     super::link::before_chooser(s);
     let session = s.session_id;
@@ -68,15 +73,13 @@ fn choose(s: &mut Studio, tx: &mut Tx) {
     let rate = s.song.ctl.render_rate();
     let selection = (s.track, s.clip);
     let options = FileDialogOptions {
-        title: "Render WAV to a new file".into(),
         directory: s.song.ctl.source().parent().map(PathBuf::from),
-        file_name: Some("Rune Mix.wav".into()),
         ..Default::default()
-    }
-    .filter("WAV audio", &["wav"]);
+    };
     s.output.choosing = true;
-    tx.save_file(options, move |s: &mut Studio, answer, _| {
-        if session != s.session_id || !s.output.choosing {
+    s.output.stems = stems;
+    let reply = move |s: &mut Studio, answer: rune::FileDialogResult, _: &mut Tx| {
+        if session != s.session_id || !s.output.choosing || stems != s.output.stems {
             return;
         }
         s.output.choosing = false;
@@ -106,11 +109,30 @@ fn choose(s: &mut Studio, tx: &mut Tx) {
             return;
         }
         start(s, &path, requested, depth);
-    });
+    };
+    if stems {
+        tx.open_folder(
+            FileDialogOptions {
+                title: "Bounce stems into a new subfolder here".into(),
+                ..options
+            },
+            reply,
+        );
+    } else {
+        tx.save_file(
+            FileDialogOptions {
+                title: "Render WAV to a new file".into(),
+                file_name: Some("Rune Mix.wav".into()),
+                ..options
+            }
+            .filter("WAV audio", &["wav"]),
+            reply,
+        );
+    }
 }
 
 fn start(s: &mut Studio, path: &Path, range: WavRange, depth: WavDepth) {
-    if s.song.ctl.offline_inserts() > 0 || s.song.ctl.plugins_active() {
+    if !s.output.stems && (s.song.ctl.offline_inserts() > 0 || s.song.ctl.plugins_active()) {
         s.notice = match s.song.ctl.export_wav_to(path, range, depth) {
             Ok(path) => {
                 s.output.last = Some(path);
@@ -120,7 +142,12 @@ fn start(s: &mut Studio, path: &Path, range: WavRange, depth: WavDepth) {
         };
         return;
     }
-    match s.song.ctl.export_wav_async_to(path, range, depth) {
+    let job = if s.output.stems {
+        s.song.ctl.export_stems_async_to(path, range, depth)
+    } else {
+        s.song.ctl.export_wav_async_to(path, range, depth)
+    };
+    match job {
         Ok(job) => {
             s.output.job = Some(job);
             s.notice.clear();
@@ -162,12 +189,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .size(w, h)
         .fill(p.panel)
         .child(
-            p.label("Stereo mixdown", 23., 700., p.accent)
+            p.label("Stereo mix & stems", 23., 700., p.accent)
                 .absolute(32. * u, 26. * u),
         )
         .child(
             p.label(
-                "Render the master with current edits. Choose a new WAV filename and folder.",
+                "Render the master to one WAV, or bounce each source track with clips into a new folder.",
                 14.,
                 500.,
                 p.dim,
@@ -228,7 +255,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 WavDepth::Pcm16 => 4.,
             };
             Some(format!(
-                "{:.3} s      /      {:.2} MiB PCM",
+                "{:.3} s      /      {:.2} MiB per WAV",
                 frames as f64 / f64::from(rate),
                 frames as f64 * bytes / 1048576.
             ))
@@ -249,7 +276,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.label(
                 s.output.last.as_ref().map_or_else(
                     || "Existing files are never overwritten.".into(),
-                    |path| format!("Last WAV    /    {}", path.display()),
+                    |path| format!("Last export    /    {}", path.display()),
                 ),
                 13.,
                 500.,
@@ -260,9 +287,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .child(
             p.control(
                 "render",
-                if s.output.busy() {
+                if !s.output.stems && s.output.busy() {
                     "Rendering…"
-                } else if s.output.choosing {
+                } else if !s.output.stems && s.output.choosing {
                     "Choose file…"
                 } else {
                     "Render WAV"
@@ -271,19 +298,54 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 true,
                 |_| {},
             )
-            .on_press(choose)
+            .on_press(|s: &mut Studio, tx: &mut Tx| choose(s, tx, false))
             .absolute(32. * u, 264. * u),
+        )
+        .child(
+            p.control(
+                "bounce-stems",
+                if s.output.stems && s.output.busy() {
+                    "Bouncing…"
+                } else if s.output.stems && s.output.choosing {
+                    "Choose folder…"
+                } else {
+                    "Bounce stems"
+                },
+                142.,
+                true,
+                |_| {},
+            )
+            .on_press(|s: &mut Studio, tx: &mut Tx| choose(s, tx, true))
+            .absolute(182. * u, 264. * u),
+        )
+        .child(
+            p.label(
+                "Stems · Native devices only. Post-fader with pan, ducking and mute/solo routing.",
+                13.,
+                500.,
+                p.dim,
+            )
+            .absolute(32. * u, 320. * u),
+        )
+        .child(
+            p.label(
+                "Aligned to the master clock, before groups, returns and master effects.",
+                13.,
+                500.,
+                p.dim,
+            )
+            .absolute(32. * u, 342. * u),
         );
     if let Some(last) = &s.output.last {
         let path = last.clone();
         panel = panel.child(
-            p.control("reveal-export", "Show last WAV", 142., false, |_| {})
+            p.control("reveal-export", "Show last export", 142., false, |_| {})
                 .on_press(move |s: &mut Studio, tx: &mut Tx| {
                     if let Err(e) = tx.reveal_path(path.clone()) {
-                        s.notice = format!("Show WAV: {e}");
+                        s.notice = format!("Show export: {e}");
                     }
                 })
-                .absolute(182. * u, 264. * u),
+                .absolute(332. * u, 264. * u),
         );
     }
     panel
@@ -375,6 +437,52 @@ mod tests {
         assert!(Arc::ptr_eq(rt.state.song.doc(), &doc));
         assert_eq!(rt.state.song.ctl.source(), source);
         assert!(rt.state.song.ctl.undo_stack().is_dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn stem_folder_chooser_guards_stale_replies_and_uses_the_preview() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        rt.state.song.ctl.set_loop(Some((240, 480)), true)?;
+        let doc = rt.state.song.doc().clone();
+        let parent =
+            std::env::temp_dir().join(format!("stem-test-{}", rizz_core::ProjectId::new()));
+        std::fs::create_dir(&parent)?;
+        rt.click("range-loop");
+        rt.click("bounce-stems");
+        let (kind, options) = rt.file_dialog().expect("stem folder chooser");
+        assert_eq!(kind, rune::FileDialogKind::Folder);
+        assert_eq!(
+            options.directory.as_deref(),
+            rt.state.song.ctl.source().parent()
+        );
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.016);
+        assert!(!rt.state.output.busy() && !rt.state.output.choosing);
+
+        rt.click("bounce-stems");
+        rt.state.output.depth = WavDepth::Pcm16;
+        rt.resolve_file_dialog(Some(parent.clone())).unwrap();
+        rt.frame(0.016);
+        assert!(!rt.state.output.busy());
+        assert_eq!(std::fs::read_dir(&parent)?.count(), 0);
+
+        rt.click("bounce-stems");
+        rt.resolve_file_dialog(Some(parent.clone())).unwrap();
+        rt.frame(0.016);
+        let job = rt.state.output.job.take().expect("stem worker");
+        let set = job.join().expect("worker panicked")?;
+        assert_eq!(set.parent(), Some(parent.as_path()));
+        assert_eq!(std::fs::read_dir(&parent)?.count(), 1);
+        assert_eq!(std::fs::read_dir(&set)?.count(), 4);
+        for entry in std::fs::read_dir(&set)? {
+            let wav = hound::WavReader::open(entry?.path())?;
+            assert_eq!(wav.duration(), 6_000);
+            assert_eq!(wav.spec().bits_per_sample, 16);
+            assert_eq!(wav.spec().channels, 2);
+        }
+        std::fs::remove_dir_all(&parent)?;
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &doc));
         Ok(())
     }
 }

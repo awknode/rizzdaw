@@ -125,7 +125,7 @@ fn definitions() -> Vec<Value> {
             json!({"op":"wobble","track":"Bass","pattern":["1/4","1/8","1/8T","1/16"],"step":"1/4","depth":0.7,"vowel":false,"bars":[33,48]}),
         ),
         action(
-            "Convert an editable synth track to Forge or edit a supported saved score. Edits in this recipe share one final print per track. Plan validates the score without saving; apply writes up to 64 MiB of compatibility audio beside the new project.",
+            "Convert an editable synth track to Forge or edit a supported saved score. Direct Forge MIDI tracks keep their editable clips without a print. Plan validates the score without saving; apply writes one print per compatibility track, up to 64 MiB beside the new project.",
             &["track"],
             json!({"track":track,"preset":{"type":"string","description":"Exact name from forge_presets; replaces the patch before set and route"},
                 "macros":{"type":"object","minProperties":1,"additionalProperties":false,

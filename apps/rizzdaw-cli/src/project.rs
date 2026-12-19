@@ -3,14 +3,17 @@
 
 mod fallback;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rizz_core::document::DeviceSlot;
 use rizz_core::time::{ConstantTempoMap, TICKS_PER_BAR, TimeMap};
 use rizz_core::validate::{Severity, validate};
-use rizz_core::{BuiltinKind, DeviceKind, Document, MediaId, MediaRef};
+use rizz_core::{
+    BuiltinKind, DeviceKind, Document, MediaId, MediaRef, NativeInstrumentSlot, Track,
+};
+use rizz_engine::forge_score::live_midi;
 use rizz_engine::{EngineConfig, MediaBuffer, MediaCacheProvider, MediaProvider};
 use rizz_media::stream::{Fallback, Selection, Source, scan};
 use rizz_media::{ImportOptions, MediaCache, import_blocking};
@@ -272,7 +275,15 @@ fn import_export_media(
     let mut short = 0;
     let mut resampled = 0;
     let mut failures = Vec::new();
-    let required = rizzdaw_cli::export_media_ids(doc);
+    // Direct Forge clips use only the media's timing metadata. Collect from
+    // the other tracks so a shared reference still requires a verified WAV.
+    let required: BTreeSet<_> = doc
+        .tracks()
+        .iter()
+        .filter(|track| track.native_instrument().is_none() || !live_midi(track))
+        .flat_map(|track| track.clips())
+        .map(|clip| clip.media())
+        .collect();
     for media in doc.media().values() {
         if !required.contains(&media.id()) {
             continue;
@@ -394,6 +405,24 @@ fn import_export_media(
     }
 }
 
+/// Use Studio's slot and score verifier for self-contained MIDI without
+/// authorizing the local compatibility-print resolver for other tracks.
+struct LiveMidiCodec<'a>(&'a dyn ParamCodec);
+
+impl ParamCodec for LiveMidiCodec<'_> {
+    fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
+        self.0.choices(ty, key)
+    }
+
+    fn models_number(&self, ty: &str, key: &str) -> bool {
+        self.0.models_number(ty, key)
+    }
+
+    fn accepts_forge(&self, doc: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
+        live_midi(track) && self.0.accepts_forge(doc, track, slot)
+    }
+}
+
 /// Implements `render <project> <out.wav>` through the same engine
 /// `process_block` path as live playback (R-ENG-06).
 pub fn render_command(args: &RenderArgs) -> u8 {
@@ -402,11 +431,12 @@ pub fn render_command(args: &RenderArgs) -> u8 {
     // for lifting and each compilation (including plugin restart retries).
     let dsp = rizz_engine::DspProcessorFactory::new();
     let forge = rizzdaw_cli::forge::ProjectForge::new(&args.project, &BuiltinParamCodec, &dsp);
+    let midi = LiveMidiCodec(&forge);
     let (codec, processors): (&dyn ParamCodec, &dyn rizz_engine::ProcessorFactory) =
         if std::env::var_os("RIZZ_FORGE_EXPORT").as_deref() == Some(std::ffi::OsStr::new("1")) {
             (&forge, &forge)
         } else {
-            (&BuiltinParamCodec, &dsp)
+            (&midi, &dsp)
         };
     let loaded = match load_with_codec(&args.project, codec) {
         Ok(loaded) => loaded,
@@ -417,6 +447,19 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         print_load_warnings(&loaded);
     }
     let doc = loaded.document.clone();
+    // Persistence keeps rejected or ambiguous slots opaque. An explicit v1
+    // instrument has no compatibility print: never substitute the clip synth.
+    if let Some(track) = doc
+        .tracks()
+        .iter()
+        .find(|track| track.native_instrument().is_none() && live_midi(track))
+    {
+        eprintln!(
+            "render error: cannot verify live MIDI instrument on {}",
+            track.name()
+        );
+        return EXIT_INVALID_PROJECT;
+    }
     let rate = args
         .rate
         .or_else(|| (doc.sample_rate_hint() > 0).then_some(doc.sample_rate_hint()))

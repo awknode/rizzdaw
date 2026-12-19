@@ -290,7 +290,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         forge.retime(&mut doc, index)?;
     }
     if forge.changed() {
-        forge.preflight(&doc, audio.remaining())?;
+        forge.preflight(&mut doc, audio.remaining())?;
         if let Some(path) = output {
             let target = destination(source, path)?;
             if target.try_exists().map_err(Failure::io)? {

@@ -248,6 +248,9 @@ fn macro_value(patch: &Value, target: &str, start: f64, end: f64) -> f32 {
     (((target_n - start_n) / width).clamp(0., 1.)) as f32
 }
 
+const DEFAULT_GLIDE_END: f64 = 0.25;
+const FULL_GLIDE_END: f64 = 2.;
+
 fn initial_macro_values(patch: &Value) -> [f32; 8] {
     [
         macro_value(patch, "filter1.cutoff", 80., 8000.),
@@ -256,7 +259,7 @@ fn initial_macro_values(patch: &Value) -> [f32; 8] {
         macro_value(patch, "osc2.pos", 0., 1.),
         macro_value(patch, "osc1.level", 0., 1.),
         macro_value(patch, "osc2.level", 0., 1.),
-        macro_value(patch, "glide.time", 0., 0.25),
+        macro_value(patch, "glide.time", 0., DEFAULT_GLIDE_END),
         0.5,
     ]
 }
@@ -291,6 +294,18 @@ fn default_rack(macros: [f32; 8]) -> MusicRack {
     }
 }
 
+fn default_mappings(glide_end: f64) -> Value {
+    json!({"version":1,"mappings":[
+        {"macro":1,"target":"forge.filter1.cutoff","start":80.0,"end":8000.0},
+        {"macro":2,"target":"forge.filter2.cutoff","start":200.0,"end":12000.0},
+        {"macro":3,"target":"forge.osc1.pos","start":0.0,"end":1.0},
+        {"macro":4,"target":"forge.osc2.pos","start":0.0,"end":1.0},
+        {"macro":5,"target":"forge.osc1.level","start":0.0,"end":1.0},
+        {"macro":6,"target":"forge.osc2.level","start":0.0,"end":1.0},
+        {"macro":7,"target":"forge.glide.time","start":0.0,"end":glide_end}
+    ]})
+}
+
 fn install_default_rack(doc: &Document, owner: TrackId, macros: [f32; 8]) -> Result<Document> {
     let track = doc.track(owner).context("Missing Forge track")?;
     let mut data: Map<String, Value> =
@@ -300,18 +315,7 @@ fn install_default_rack(doc: &Document, owner: TrackId, macros: [f32; 8]) -> Res
             MusicRack::KEY.into(),
             serde_json::to_value(default_rack(macros))?,
         );
-        data.insert(
-            RACK_KEY.into(),
-            json!({"version":1,"mappings":[
-                {"macro":1,"target":"forge.filter1.cutoff","start":80.0,"end":8000.0},
-                {"macro":2,"target":"forge.filter2.cutoff","start":200.0,"end":12000.0},
-                {"macro":3,"target":"forge.osc1.pos","start":0.0,"end":1.0},
-                {"macro":4,"target":"forge.osc2.pos","start":0.0,"end":1.0},
-                {"macro":5,"target":"forge.osc1.level","start":0.0,"end":1.0},
-                {"macro":6,"target":"forge.osc2.level","start":0.0,"end":1.0},
-                {"macro":7,"target":"forge.glide.time","start":0.0,"end":0.25}
-            ]}),
-        );
+        data.insert(RACK_KEY.into(), default_mappings(DEFAULT_GLIDE_END));
     }
     let replacement = pack(track, data);
     RackInputs::read(&replacement).map_err(anyhow::Error::msg)?;
@@ -553,8 +557,7 @@ impl DocumentController {
                 let previous = (!request.replace).then_some(slot.patch_json.as_str());
                 let patch_json = rizzdaw_cli::forge_edit::patch(previous, &request.body)
                     .map_err(anyhow::Error::msg)?;
-                // Stage only the local insert change. Even a factory selection
-                // in the deep editor preserves the current rack and mappings.
+                // Stage the local insert before any live glide adjustment.
                 if let Some(grit) = request.grit
                     && let Some(updated) = rizzdaw_cli::forge_edit::shaper_grit(source_track, grit)
                         .map_err(anyhow::Error::msg)?
@@ -584,7 +587,16 @@ impl DocumentController {
                     .map_err(anyhow::Error::msg)?;
                     let patch: Value =
                         serde_json::from_str(&patch_json).context("Invalid Forge factory patch")?;
-                    edited = set_macro_values(&edited, track, initial_macro_values(&patch))?;
+                    let mut macros = initial_macro_values(&patch);
+                    if live
+                        && fields(source_track)
+                            .map_err(anyhow::Error::msg)?
+                            .get(RACK_KEY)
+                            == Some(&default_mappings(FULL_GLIDE_END))
+                    {
+                        macros[6] = macro_value(&patch, "glide.time", 0., FULL_GLIDE_END);
+                    }
+                    edited = set_macro_values(&edited, track, macros)?;
                     let mut new_slot = slot.slot();
                     new_slot.patch_json = patch_json;
                     (
@@ -644,6 +656,9 @@ impl DocumentController {
         };
 
         if live {
+            if let (Some((body, _)), Some(old)) = (&patch, &old_slot) {
+                edited = live::sync_glide(edited, track, &old.patch_json, body)?;
+            }
             return self.commit_live_edit(edited, track, new_slot, label);
         }
         let input = match old_slot {
@@ -1223,6 +1238,160 @@ mod tests {
                 .flatten()
                 .any(|entry| entry.file_name().to_string_lossy().starts_with("forge-"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn live_mono_glide_wav_follows_time_and_overlap_trigger() -> Result<()> {
+        use crate::controller::export::{WavDepth, WavRange};
+        use rizz_vm::forge::{Draft, Target};
+
+        // A3 -> A4 on a single sine. Count positive crossings 300–400 ms
+        // after note two: even a slide clipped to the old 250 ms rack range
+        // would already be at 440 Hz, not partway through a 1.42 s glide.
+        for (trigger, overlap, slides) in [
+            ("always", false, true),
+            ("legato", true, true),
+            ("legato", false, false),
+        ] {
+            let dir = folder("mono-glide")?;
+            let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+            let mut ctl = DocumentController::open(path, true)?;
+            let track = ctl.add_forge_track("Floor Pillow")?;
+            ctl.record_midi(
+                track,
+                0,
+                vec![
+                    MidiNote {
+                        start: 0,
+                        duration: if overlap { 600 } else { 360 },
+                        key: 57,
+                        velocity: 110,
+                    },
+                    MidiNote {
+                        start: 480,
+                        duration: 960,
+                        key: 69,
+                        velocity: 110,
+                    },
+                ],
+            )?;
+            let onset = ctl.audio.map.ticks_to_samples(Ticks(480)).get() as usize;
+            let tenth = ctl.render_rate() as usize / 10;
+            let cycles = |samples: &[f32]| {
+                samples[onset + 3 * tenth..onset + 4 * tenth]
+                    .windows(2)
+                    .filter(|p| p[0] <= 0. && p[1] > 0.)
+                    .count()
+            };
+            let mut take = |seconds| -> Result<Vec<f32>> {
+                let slot = ctl
+                    .project()
+                    .track(track)
+                    .unwrap()
+                    .native_instrument()
+                    .unwrap();
+                let target = Target {
+                    track,
+                    slot: slot.id,
+                    revision: ctl.document_revision(),
+                };
+                let mut draft = Draft::new(target, serde_json::from_str(&slot.patch_json)?)
+                    .map_err(anyhow::Error::msg)?;
+                draft
+                    .set("mode", json!("mono"))
+                    .map_err(anyhow::Error::msg)?;
+                draft
+                    .set("filter1.mode", json!("off"))
+                    .map_err(anyhow::Error::msg)?;
+                draft
+                    .set("glide.trigger", json!(trigger))
+                    .map_err(anyhow::Error::msg)?;
+                draft
+                    .set_plain("glide.time", seconds)
+                    .map_err(anyhow::Error::msg)?;
+                ctl.start_forge_edit(track, ForgeEdit::ApplyDraft(draft.request().unwrap()))?;
+                let path = ctl.export_wav_with(WavRange::Ticks(0, 1440), WavDepth::Float32)?;
+                Ok(rizz_media::decode_file(&path)?.buffer.channel(0).to_vec())
+            };
+            let instant = take(0.)?;
+            let slow = take(1.42)?;
+            assert!(instant[..onset] == slow[..onset], "first note changed");
+            assert!((43..=45).contains(&cycles(&instant)));
+            if slides {
+                let n = cycles(&slow);
+                assert!(
+                    (24..=28).contains(&n),
+                    "{trigger}, overlap={overlap}: {n} cycles"
+                );
+            } else {
+                assert!(instant == slow, "legato-only glide after a release");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn live_glide_edit_preserves_automated_m7_and_unrelated_manual_edits() -> Result<()> {
+        use rizz_engine::automation::{Point, Shape};
+        let dir = folder("glide-lane")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.add_forge_track("Ballast")?;
+        let glide = |value| ForgeEdit::SetPatchValue {
+            key: "glide.time".into(),
+            value,
+        };
+        ctl.start_forge_edit(track, glide(0.0625))?;
+        assert_eq!(ctl.music_rack(track)?.unwrap().macros[6], 0.5);
+        ctl.start_forge_edit(
+            track,
+            ForgeEdit::SetMacro {
+                index: 6,
+                value: 0.375,
+            },
+        )?;
+        let manual = ctl.project().clone();
+        ctl.start_forge_edit(
+            track,
+            ForgeEdit::SetPatchValue {
+                key: "filter1.drive".into(),
+                value: 0.5,
+            },
+        )?;
+        assert_eq!(
+            ctl.project().track(track).unwrap().passthrough(),
+            manual.track(track).unwrap().passthrough()
+        );
+        ctl.edit_rack_macro_lane(
+            track,
+            7,
+            None,
+            Some(Point {
+                tick: 0,
+                value: 0.75,
+                shape: Shape::Step,
+            }),
+        )?;
+        let automated = ctl.project().clone();
+        ctl.start_forge_edit(track, glide(0.71))?;
+        assert_eq!(
+            ctl.project().track(track).unwrap().passthrough(),
+            automated.track(track).unwrap().passthrough()
+        );
+        assert!(ctl.undo()?);
+        assert!(ctl.undo()?);
+        let before = ctl.project().clone();
+        ctl.start_forge_edit(track, glide(0.71))?;
+        assert_eq!(ctl.music_rack(track)?.unwrap().macros[6], 0.71);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()?);
+        let mut reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        reopened.start_forge_edit(track, glide(0.0625))?;
+        assert_eq!(reopened.music_rack(track)?.unwrap().macros[6], 0.0625);
+        reopened.assign_live_preset(track, "Lip Slide")?;
+        assert_eq!(reopened.music_rack(track)?.unwrap().macros[6], 0.055);
         Ok(())
     }
 
