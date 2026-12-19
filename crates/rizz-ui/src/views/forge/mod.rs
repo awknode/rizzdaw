@@ -1149,6 +1149,8 @@ impl Editor {
         };
         let window_focused = ui.input(|input| input.focused);
         let text_editing = ui.ctx().text_edit_focused();
+        let visible_clip = ui.clip_rect();
+        let visible_position = |pos: egui::Pos2| visible_clip.contains(pos);
         if !window_focused {
             self.keybed_host_blur();
             return;
@@ -1166,7 +1168,9 @@ impl Editor {
                         continue;
                     }
                     if pressed {
-                        if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                        if visible_position(pos)
+                            && let Some(key) = Self::keybed_key_at(frame, outer, pos)
+                        {
                             match self.keybed.pointer_down(MOUSE_POINTER, key, button) {
                                 Ok(intents) => self.queue_keybed_intents(intents),
                                 Err(error) => self.error = Some(error),
@@ -1181,7 +1185,9 @@ impl Editor {
                     // Moves are inert without an open owner. Processing them in
                     // event order preserves a slide when the move and release
                     // are batched into one frame.
-                    if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                    if visible_position(pos)
+                        && let Some(key) = Self::keybed_key_at(frame, outer, pos)
+                    {
                         match self.keybed.pointer_move(MOUSE_POINTER, key) {
                             Ok(intents) => self.queue_keybed_intents(intents),
                             Err(error) => self.error = Some(error),
@@ -1197,7 +1203,9 @@ impl Editor {
                 } => match phase {
                     egui::TouchPhase::Start => {
                         let pointer = self.keybed_touch_owner(device_id, id);
-                        if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                        if visible_position(pos)
+                            && let Some(key) = Self::keybed_key_at(frame, outer, pos)
+                        {
                             match self.keybed.pointer_down(
                                 pointer,
                                 key,
@@ -1214,7 +1222,9 @@ impl Editor {
                         else {
                             continue;
                         };
-                        if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
+                        if visible_position(pos)
+                            && let Some(key) = Self::keybed_key_at(frame, outer, pos)
+                        {
                             match self.keybed.pointer_move(pointer, key) {
                                 Ok(intents) => self.queue_keybed_intents(intents),
                                 Err(error) => self.error = Some(error),

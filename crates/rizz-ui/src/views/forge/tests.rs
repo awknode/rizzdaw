@@ -5690,3 +5690,77 @@ fn filter_section_surfaces_mode_peak_feedback_and_scalar_controls() {
     let cutoff = h.get_by_label("Cutoff · filter1.cutoff").rect();
     assert!((cutoff.width() - 76.).abs() < 1., "{cutoff:?}");
 }
+
+#[test]
+fn playable_keybed_ignores_pointer_input_clipped_by_scrolling() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 260.));
+    h.run_steps(4);
+    let hover = pos2(300., 230.);
+    h.input_mut().events.push(egui::Event::PointerMoved(hover));
+    h.run_steps(1);
+    for delta in [40., 80., 40.] {
+        h.input_mut().events.extend([
+            egui::Event::PointerMoved(hover),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0., -delta),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        h.run_steps(8);
+    }
+    let c4 = h.get_by_label("White key C4").rect();
+    assert!(
+        c4.min.y < 90.,
+        "test setup should scroll the key top behind the header: {c4:?}"
+    );
+    let clipped_press = pos2(c4.center().x, 90.);
+    assert!(c4.contains(clipped_press));
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(clipped_press),
+        egui::Event::PointerButton {
+            pos: clipped_press,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "clipped input must not trigger a hidden key"
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+
+    let visible_press = pos2(c4.center().x, c4.max.y - 8.);
+    assert!(c4.contains(visible_press));
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(visible_press),
+        egui::Event::PointerButton {
+            pos: visible_press,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let [KeybedIntent::NoteOn { token, key: 60, .. }] = opening.as_slice() else {
+        panic!("visible lower part of the key should still open C4: {opening:?}");
+    };
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: visible_press,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token: *token }]
+    );
+}
