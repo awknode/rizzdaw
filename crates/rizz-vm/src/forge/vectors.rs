@@ -5332,6 +5332,9 @@ pub struct KeybedVectorReport {
     pub first_release_exact: bool,
     pub second_overlap_hold_retained: bool,
     pub pointer_slide_order_exact: bool,
+    pub mixed_same_pitch_tokens_distinct: bool,
+    pub mixed_key_edge_transfer_order_exact: bool,
+    pub mixed_cancel_once_peer_retained: bool,
     pub physical_note_key: u8,
     pub physical_repeat_no_duplicate: bool,
     pub physical_release_exact: bool,
@@ -5369,8 +5372,9 @@ fn single_keybed_off(intents: &[KeybedIntent]) -> Result<KeybedHoldToken, String
 }
 
 /// Validate compact/expanded black/white key geometry, octave/velocity state,
-/// primary-only pointer ownership, overlapping multi-pointer holds, physical
-/// key ownership and exact release-on-loss semantics.
+/// primary-only pointer ownership, overlapping multi-pointer and mixed
+/// physical/pointer holds, physical key ownership and exact release-on-loss
+/// semantics.
 pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
     let compact_required_height = keybed_required_height(420., 4)?;
     let expanded_required_height = keybed_required_height(640., 4)?;
@@ -5452,6 +5456,43 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
             },
         ] if *off == slide_token && *on != slide_token
     );
+
+    let mut mixed = Keybed::default();
+    let mixed_pointer_on = mixed.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (mixed_pointer_token, mixed_pointer_owner, _, _) = single_keybed_on(&mixed_pointer_on)?;
+    let mixed_physical_on = mixed.press_physical(KeybedPhysicalKey::A)?;
+    let (mixed_physical_token, mixed_physical_owner, mixed_physical_key, _) =
+        single_keybed_on(&mixed_physical_on)?;
+    let mixed_same_pitch_tokens_distinct = mixed_pointer_owner == KeybedOwner::Pointer(11)
+        && mixed_physical_owner == KeybedOwner::Physical(KeybedPhysicalKey::A)
+        && mixed_pointer_token != mixed_physical_token
+        && mixed_physical_key == 60
+        && mixed.held_count() == 2;
+    let mixed_edge = mixed.pointer_move(11, 62)?;
+    let mut mixed_pointer_edge_token = None;
+    let mixed_key_edge_transfer_order_exact = match mixed_edge.as_slice() {
+        [
+            KeybedIntent::NoteOff { token: off },
+            KeybedIntent::NoteOn {
+                token: on,
+                owner: KeybedOwner::Pointer(11),
+                key: 62,
+                ..
+            },
+        ] if *off == mixed_pointer_token => {
+            mixed_pointer_edge_token = Some(*on);
+            *on != mixed_pointer_token && mixed.is_held(mixed_physical_token)
+        }
+        _ => false,
+    };
+    let mixed_cancel = mixed.pointer_cancel(11);
+    let mixed_cancel_once_peer_retained = mixed_pointer_edge_token.is_some_and(|edge_token| {
+        single_keybed_off(&mixed_cancel).is_ok_and(|off| off == edge_token)
+            && mixed.pointer_cancel(11).is_empty()
+            && !mixed.is_held(edge_token)
+            && mixed.is_held(mixed_physical_token)
+            && mixed.held_count() == 1
+    });
 
     let mut physical = Keybed::default();
     physical.select_velocity(48)?;
@@ -5546,6 +5587,9 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         first_release_exact,
         second_overlap_hold_retained,
         pointer_slide_order_exact,
+        mixed_same_pitch_tokens_distinct,
+        mixed_key_edge_transfer_order_exact,
+        mixed_cancel_once_peer_retained,
         physical_note_key,
         physical_repeat_no_duplicate,
         physical_release_exact,
@@ -5582,6 +5626,9 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         || !report.first_release_exact
         || !report.second_overlap_hold_retained
         || !report.pointer_slide_order_exact
+        || !report.mixed_same_pitch_tokens_distinct
+        || !report.mixed_key_edge_transfer_order_exact
+        || !report.mixed_cancel_once_peer_retained
         || report.physical_note_key != 60
         || !report.physical_repeat_no_duplicate
         || !report.physical_release_exact
