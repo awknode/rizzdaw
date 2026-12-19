@@ -2529,6 +2529,43 @@ fn env1_local_scalar_edits_publish_patch_without_host_automation_events() {
 }
 
 #[test]
+fn env1_local_patch_swap_carries_racing_host_automation_writeback() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let audio = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        prepare(&component, &audio, 128);
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.2), kResultOk);
+        let view = recording_editor(&plugin);
+
+        assert_eq!(view.begin_scalar("env1.attack"), kResultOk);
+        assert_eq!(view.type_scalar("0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+
+        let outgoing = &mut *plugin.exchange.generation_ptr();
+        outgoing.render.automation.count[2] = 1;
+        outgoing.render.automation.points[2][0] = (0, 0.91);
+        outgoing.params.values[2].store(0.91f64.to_bits(), Relaxed);
+        plugin.apply_published();
+
+        let carried =
+            f64::from_bits(plugin.control.lock().unwrap().current_params.values[2].load(Relaxed));
+        assert_eq!(
+            carried, 0.91,
+            "automation written to the outgoing generation before adoption must survive the local ENV swap"
+        );
+        let session = decode_session_state(&save_state_bytes(&component)).unwrap();
+        assert_eq!(
+            session.params[2], 0.91,
+            "the carried host value must also be the value serialized in session state"
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_env1_section_renders_canonical_curve_and_binds_native_lane_input() {
     unsafe {
         let _native_window_serial = native_window_test_guard();

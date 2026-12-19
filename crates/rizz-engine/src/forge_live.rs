@@ -493,6 +493,13 @@ impl ParameterBank {
 pub struct Generation {
     pub render: RenderState,
     pub params: Arc<ParameterBank>,
+    /// Opt-in handoff for structural replacements whose patch intentionally
+    /// preserves the current dynamic control overlay. At adoption, final
+    /// values from lanes with explicit writeback in the outgoing generation's
+    /// last control block are carried into this bank before its first render.
+    /// Preset/program replacements leave this false so their authored values
+    /// remain authoritative.
+    pub carry_writeback_values: bool,
 }
 
 impl Generation {
@@ -500,6 +507,7 @@ impl Generation {
         Self {
             render: RenderState::new(),
             params,
+            carry_writeback_values: false,
         }
     }
 
@@ -511,6 +519,7 @@ impl Generation {
         Self {
             render: RenderState::prepared(node, maxblock),
             params: Arc::new(ParameterBank::new(values)),
+            carry_writeback_values: false,
         }
     }
 }
@@ -1180,6 +1189,17 @@ impl GenerationExchange {
         }
         let mut prepared = unsafe { Box::from_raw(prepared) };
         unsafe { std::ptr::swap(self.generation.get(), &mut *prepared) };
+        unsafe {
+            let incoming = &mut *self.generation.get();
+            if incoming.carry_writeback_values {
+                for index in 0..PARAM_COUNT {
+                    if prepared.render.automation.count[index] > 0 {
+                        incoming.params.values[index]
+                            .store(prepared.params.values[index].load(Relaxed), Relaxed);
+                    }
+                }
+            }
+        }
         let old = Box::into_raw(prepared);
         for slot in &self.retired {
             if slot

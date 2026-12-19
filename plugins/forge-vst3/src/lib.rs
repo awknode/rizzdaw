@@ -486,9 +486,10 @@ impl StructuralContext {
         let normalized_values = std::array::from_fn(|index| normalized(index, values[index]));
         let was_dirty = control.dirty;
         self.exchange.reclaim_retired();
-        let Ok(prepared) = control.prepare_generation(&patch, normalized_values) else {
+        let Ok(mut prepared) = control.prepare_generation(&patch, normalized_values) else {
             return false;
         };
+        prepared.carry_writeback_values = true;
         if sequence <= self.structural_published.load(SeqCst) {
             control.dirty = was_dirty;
             return false;
