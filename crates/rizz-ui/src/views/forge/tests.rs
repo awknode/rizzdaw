@@ -3373,6 +3373,46 @@ fn shared_scalar_slider_endpoint_steps_report_clamped_canonical_result() {
 }
 
 #[test]
+fn covered_rotary_pointer_press_does_not_steal_focus() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(240., 180.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (d, rect): &mut (Draft, Option<egui::Rect>)| {
+                let mut active = None;
+                if let Some(outcome) =
+                    super::scalar::rotary_control(ui, d, "macro1", 64., &mut active)
+                {
+                    *rect = Some(outcome.response.rect);
+                    ui.allocate_rect(outcome.response.rect, egui::Sense::click());
+                }
+            },
+            (d, None),
+        );
+    h.run_steps(3);
+    let rect = h.state().1.expect("rotary rect");
+    let pos = rect.center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    assert!(!h.get_by_label("Macro 1 · macro1").is_focused());
+}
+
+#[test]
 fn shared_scalar_slider_pointer_interaction_focuses_rail_for_keys() {
     let d = fixture();
     let mut h = Harness::builder()
