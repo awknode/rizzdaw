@@ -3176,7 +3176,7 @@ fn portable_bank_vectors_cover_identity_duplicates_provenance_and_favourites() {
             "Rain Chain · preset 3 of 3"
         ]
     );
-    assert_eq!(report.provenance_case_count, 7);
+    assert_eq!(report.provenance_case_count, 8);
     assert!(report.favorite_search_matches);
     assert_eq!(
         report.missing_favorite_keys,

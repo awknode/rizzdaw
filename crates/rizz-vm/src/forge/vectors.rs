@@ -6466,6 +6466,13 @@ fn strip_one_default_key(patch: &PortablePatch) -> Result<PortablePatch, String>
     Err("portable bank vector could not strip an implicit default key".into())
 }
 
+fn explicit_default_integer(patch: &PortablePatch) -> Result<PortablePatch, String> {
+    let mut value = patch.patch().clone();
+    value["set"]["osc2.level"] = json!(0);
+    PortablePatch::from_patch(value)
+        .map_err(|error| format!("portable bank vector default integer patch: {error}"))
+}
+
 fn provenance_case(
     id: &'static str,
     provenance: &PortablePatchProvenance,
@@ -6589,6 +6596,8 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
     let implicit_exact = set.classify_embedded_patch(&implicit_exact_patch);
     let factory_exact_patch = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.)?;
     let factory_exact = set.classify_embedded_patch(&factory_exact_patch);
+    let numeric_factory_patch = explicit_default_integer(&factory_exact_patch)?;
+    let numeric_factory_exact = set.classify_embedded_patch(&numeric_factory_patch);
     let ambiguous_patch = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.04)?;
     let ambiguous = set.classify_embedded_patch(&ambiguous_patch);
     let missing_patch = portable_vector_patch("Crosswalk", Some("Ghost Lead"), 0.)?;
@@ -6600,6 +6609,7 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         ("bank-entry-exact", &bank_exact),
         ("bank-entry-implicit-default-exact", &implicit_exact),
         ("factory-exact-duplicate-names", &factory_exact),
+        ("factory-exact-numeric-spelling", &numeric_factory_exact),
         ("ambiguous-duplicate-reference", &ambiguous),
         ("missing-reference-embedded-sound", &missing),
         ("modified-factory-reference", &modified_factory),
@@ -6680,6 +6690,7 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
     let bank_exact = case("bank-entry-exact")?;
     let implicit_exact = case("bank-entry-implicit-default-exact")?;
     let factory_exact = case("factory-exact-duplicate-names")?;
+    let numeric_factory_exact = case("factory-exact-numeric-spelling")?;
     let ambiguous = case("ambiguous-duplicate-reference")?;
     let missing = case("missing-reference-embedded-sound")?;
     let modified = case("modified-factory-reference")?;
@@ -6725,7 +6736,7 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
             })
         || report.custom_kind != PortableEntryKind::Custom
         || !report.metadata_summary_present
-        || report.provenance_case_count != 7
+        || report.provenance_case_count != 8
         || embedded.kind != "embedded_custom"
         || embedded.visual_caption != "Embedded custom"
         || !embedded
@@ -6745,6 +6756,8 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
             .target
             .as_deref()
             .is_some_and(|target| target.starts_with("factory:") && target.contains("Rain Chain"))
+        || numeric_factory_exact.kind != "referenced"
+        || numeric_factory_exact.exact != Some(true)
         || ambiguous.kind != "ambiguous_reference"
         || ambiguous.candidates != Some(3)
         || !ambiguous

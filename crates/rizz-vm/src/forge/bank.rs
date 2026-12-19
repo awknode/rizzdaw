@@ -252,6 +252,24 @@ fn json_sound_values_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
+fn json_sound_slices_equal(left: &[Value], right: &[Value]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| json_sound_values_equal(left, right))
+}
+
+fn drafts_sound_equal(left: &Draft, right: &Draft) -> bool {
+    DESCRIPTORS.iter().all(|descriptor| {
+        match (left.value(descriptor.key), right.value(descriptor.key)) {
+            (Some(left), Some(right)) => json_sound_values_equal(&left, &right),
+            (None, None) => true,
+            _ => false,
+        }
+    }) && json_sound_slices_equal(left.routes(), right.routes())
+}
+
 /// Compare the self-contained sound portion of two validated patches using
 /// the canonical descriptor defaults and route representation, while ignoring
 /// top-level preset provenance. Numeric JSON spellings that denote the same
@@ -265,13 +283,7 @@ pub fn portable_sound_semantically_equal(left: &PortablePatch, right: &PortableP
     let Ok(right) = Draft::new(target, right.patch.clone()) else {
         return false;
     };
-    DESCRIPTORS.iter().all(|descriptor| {
-        match (left.value(descriptor.key), right.value(descriptor.key)) {
-            (Some(left), Some(right)) => json_sound_values_equal(&left, &right),
-            (None, None) => true,
-            _ => false,
-        }
-    }) && left.routes() == right.routes()
+    drafts_sound_equal(&left, &right)
 }
 
 /// Canonical decoded portable patch plus representation-independent digests.
@@ -437,7 +449,10 @@ fn semantically_equals_factory(patch: &Value, index: usize) -> bool {
     let Ok(draft) = Draft::new(target, patch.clone()) else {
         return false;
     };
-    draft.semantically_equals_factory(&factory_patch)
+    let Ok(factory_draft) = Draft::new(target, factory_patch) else {
+        return false;
+    };
+    drafts_sound_equal(&draft, &factory_draft)
 }
 
 fn entry_kind(patch: &PortablePatch) -> PortableEntryKind {
