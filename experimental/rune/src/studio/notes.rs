@@ -1,5 +1,9 @@
-//! One source bar at a time. The view never owns a mutable copy of the roll.
+//! A scrolling, zooming viewport over the whole clip: four bars and three
+//! octaves by default, navigating through bar 16. The view never owns a
+//! mutable copy of the roll.
 use super::{Controller, Page, Palette, Studio};
+#[cfg(test)]
+use rizz_core::PPQ;
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
 use rune::{El, FileDialogOptions, Tx, el};
 use std::cell::Cell;
@@ -18,11 +22,107 @@ struct NotesTiers {
     narrow: bool,
     /// w < 850: the grid-step buttons hide; w < 950 hides edit-row velocity.
     slim: bool,
+    /// Visible rows: three octaves at full height, two when compact, one
+    /// when cramped — the viewport contract yields rows to the panel before
+    /// it ever lets them overlap or escape.
+    rows: u8,
+}
+
+/// Visible slice of the roll: `zoom` bars starting at `bar`, three octaves
+/// starting at `low`. Zoom steps through 1, 2, 4 and 8 bars; scrolling moves
+/// one bar or one key at a time so positions never snap out from under the
+/// musician. Bar stays whole-bar aligned — beat math and hit testing derive
+/// from it — while keys scroll freely because pitch labels are per-row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Viewport {
+    clip: ClipId,
+    bar: i64,
+    low: u8,
+    zoom: i64,
+}
+
+/// Three octaves of rows in the canonical viewport.
+const ROWS: u8 = 36;
+
+/// Visible row count for the current layout tier: three octaves at full
+/// height, degrading to two then one as the panel compresses. Zero-height
+/// tier state (before the first layout) means the canonical viewport.
+fn visible_rows(s: &Studio) -> u8 {
+    let rows = s.notes.tiers.get().rows;
+    if rows == 0 { ROWS } else { rows }
+}
+/// Lowest allowed bottom key: the top row never exceeds 127.
+const LOW_MAX: u8 = 127 - (ROWS - 1);
+const ZOOMS: [i64; 4] = [1, 2, 4, 8];
+
+impl Viewport {
+    fn start(self) -> i64 {
+        self.bar * BAR
+    }
+
+    fn span(self) -> i64 {
+        self.zoom * BAR
+    }
+
+    fn clamped(mut self, bars: i64, rows: u8) -> Self {
+        self.zoom = self.zoom.clamp(1, 8);
+        self.bar = self.bar.clamp(0, (bars - self.zoom).max(0));
+        self.low = self.low.min(127u8.saturating_sub(rows - 1).min(LOW_MAX));
+        self
+    }
+
+    /// Minimal scroll bringing tick `start` and `key` inside the viewport;
+    /// already-visible notes never move the view.
+    fn reveal(&mut self, bars: i64, rows: u8, start: i64, key: u8) {
+        if start < self.start() {
+            self.bar = start / BAR;
+        } else if start >= self.start() + self.span() {
+            self.bar = start / BAR - (self.zoom - 1);
+        }
+        if key < self.low {
+            self.low = key;
+        } else if key >= self.low + rows {
+            self.low = key - (rows - 1);
+        }
+        *self = self.clamped(bars, rows);
+    }
+}
+
+/// Resolve the visible viewport for the current clip: the stored window when
+/// it belongs to this clip, else a canonical default centred on the first
+/// note. Always clamped against the clip's real length so shrunken clips
+/// never strand the view outside the music.
+fn viewport(s: &Studio, clip: &Arc<Clip>, grid: &rizzdaw_rune::controller::Grid) -> Viewport {
+    let id = clip.id();
+    s.notes
+        .window
+        .filter(|vp| vp.clip == id)
+        .unwrap_or_else(|| {
+            let first = grid.notes.iter().min_by_key(|n| n.start);
+            Viewport {
+                clip: id,
+                bar: first.map_or(0, |n| n.start / BAR),
+                low: first.map_or(60, |n| (n.key / 12 * 12).min(LOW_MAX)),
+                zoom: 4,
+            }
+        })
+        .clamped(grid.bars, visible_rows(s))
+}
+
+/// Scroll the viewport just enough that the note at `start`/`key` is
+/// visible, then store it. Already-visible notes never move the view.
+fn reveal_note(s: &mut Studio, clip: &Arc<Clip>, start: i64, key: u8) {
+    if let Ok(grid) = Controller::midi_grid(clip) {
+        let rows = visible_rows(s);
+        let mut vp = viewport(s, clip, &grid);
+        vp.reveal(grid.bars, rows, start, key);
+        s.notes.window = Some(vp);
+    }
 }
 
 #[derive(Default)]
 pub struct State {
-    window: Option<(ClipId, i64, u8)>,
+    window: Option<Viewport>,
     selected: Option<(Weak<Clip>, usize)>,
     new_velocity: Option<u8>,
     fine: bool,
@@ -33,6 +133,11 @@ pub struct State {
     /// last moved to. `None` resolves to the first enabled control.
     toolbar_cursor: Option<String>,
     tiers: Cell<NotesTiers>,
+    /// Sub-notch wheel remainders (keys, bars, zoom lines) so high-resolution
+    /// trackpads scroll smoothly while notches keep their chunk.
+    wheel_keys: f32,
+    wheel_bars: f32,
+    wheel_zoom: f32,
 }
 
 struct Drag {
@@ -49,31 +154,30 @@ struct Drag {
 /// is left to the press handler, which adds the same one-step note.
 struct Create {
     source: Weak<Clip>,
-    bar: i64,
+    /// (first bar, zoom) the gesture's viewport-relative columns belong to.
+    view: (i64, i64),
     key: u8,
     column: usize,
     span: (usize, usize),
 }
 
 impl Create {
-    fn matches(&self, clip: &Arc<Clip>, bar: i64) -> bool {
-        self.bar == bar && self.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip))
+    fn matches(&self, clip: &Arc<Clip>, view: (i64, i64)) -> bool {
+        self.view == view && self.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip))
     }
 }
 
 struct Stroke {
     source: Weak<Clip>,
-    bar: i64,
-    low: u8,
+    /// (first bar, lowest key, zoom) the painted columns belong to.
+    view: (i64, u8, i64),
     last: (usize, u8),
     values: Vec<Option<u8>>,
 }
 
 impl Stroke {
-    fn matches(&self, clip: &Arc<Clip>, bar: i64, low: u8) -> bool {
-        self.bar == bar
-            && self.low == low
-            && self.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip))
+    fn matches(&self, clip: &Arc<Clip>, view: (i64, u8, i64)) -> bool {
+        self.view == view && self.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip))
     }
 }
 
@@ -213,13 +317,18 @@ fn edit(
         return;
     }
     s.run(command);
-    if s.notice.is_empty()
-        && let Some(i) = index
-        && let Some(clip) = current(s).filter(|c| c.id() == source.id())
-        && let Ok(grid) = Controller::midi_grid(clip)
-        && let Some(note) = grid.notes.get(i)
-    {
-        s.notes.window = Some((source.id(), note.start / BAR, note.key / 12 * 12));
+    let resolved = if s.notice.is_empty() {
+        index.and_then(|i| {
+            let clip = current(s).filter(|c| c.id() == source.id())?.clone();
+            let grid = Controller::midi_grid(&clip).ok()?;
+            let note = grid.notes.get(i)?;
+            Some((clip, i, note.start, note.key))
+        })
+    } else {
+        None
+    };
+    if let Some((clip, i, start, key)) = resolved {
+        reveal_note(s, &clip, start, key);
         select(s, i);
     }
 }
@@ -248,15 +357,15 @@ fn selected_note_index(s: &Studio, clip: &Arc<Clip>) -> Option<usize> {
 }
 
 fn choose_note(s: &mut Studio, tx: &mut rune::Tx, index: usize) -> bool {
-    let Some((id, start, key)) = current(s).and_then(|clip| {
+    let Some((clip, start, key)) = current(s).and_then(|clip| {
         Controller::midi_grid(clip)
             .ok()
             .and_then(|grid| grid.notes.get(index).copied())
-            .map(|note| (clip.id(), note.start, note.key))
+            .map(|note| (clip.clone(), note.start, note.key))
     }) else {
         return false;
     };
-    s.notes.window = Some((id, start / BAR, key / 12 * 12));
+    reveal_note(s, &clip, start, key);
     select(s, index);
     tx.instant();
     true
@@ -421,26 +530,15 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         items.push(("notes-export".to_owned(), !grid.notes.is_empty()));
     }
     items.push(("notes-new".to_owned(), true));
-    let id = clip.id();
-    let (_, bar, low) = s
-        .notes
-        .window
-        .filter(|&(cid, b, _)| cid == id && b < grid.bars)
-        .unwrap_or_else(|| {
-            let first = grid.notes.iter().min_by_key(|n| n.start);
-            (
-                id,
-                first.map_or(0, |n| n.start / BAR),
-                first.map_or(60, |n| n.key / 12 * 12),
-            )
-        });
-    for (key, b, k) in [
-        ("notes-prev-bar", bar - 1, Some(low)),
-        ("notes-next-bar", bar + 1, Some(low)),
-        ("notes-down", bar, low.checked_sub(12)),
-        ("notes-up", bar, low.checked_add(12)),
+    let vp = viewport(s, &clip, &grid);
+    for (key, enabled) in [
+        ("notes-prev-bar", vp.bar > 0),
+        ("notes-next-bar", vp.bar < (grid.bars - vp.zoom).max(0)),
+        ("notes-down", vp.low > 0),
+        ("notes-up", vp.low < LOW_MAX),
+        ("notes-zoom-out", vp.zoom < 8 && vp.zoom < grid.bars),
+        ("notes-zoom-in", vp.zoom > 1),
     ] {
-        let enabled = (0..grid.bars).contains(&b) && k.is_some_and(|key| key < 128);
         items.push((key.to_owned(), enabled));
     }
     if !tiers.slim {
@@ -636,19 +734,6 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
     let Ok(grid) = Controller::midi_grid(&clip) else {
         return true;
     };
-    let id = clip.id();
-    let (_, bar, low) = s
-        .notes
-        .window
-        .filter(|&(cid, b, _)| cid == id && b < grid.bars)
-        .unwrap_or_else(|| {
-            let first = grid.notes.iter().min_by_key(|n| n.start);
-            (
-                id,
-                first.map_or(0, |n| n.start / BAR),
-                first.map_or(60, |n| n.key / 12 * 12),
-            )
-        });
     let selected = selected_note_index(s, &clip);
     if let Some(rest) = key.strip_prefix("notes-grid-") {
         let Ok(step) = rest.parse::<i64>() else {
@@ -685,7 +770,7 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
             selected,
         );
         if let Some(Some((start, key, i))) = nav.get(j) {
-            s.notes.window = Some((id, start / BAR, key / 12 * 12));
+            reveal_note(s, &clip, *start, *key);
             select(s, *i);
             tx.instant();
         }
@@ -756,21 +841,67 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
         });
         return true;
     }
-    // Bar/octave navigation: notes-prev-bar, notes-next-bar, notes-down, notes-up.
-    let target = match key {
-        "notes-prev-bar" => Some((bar - 1, Some(low))),
-        "notes-next-bar" => Some((bar + 1, Some(low))),
-        "notes-down" => Some((bar, low.checked_sub(12))),
-        "notes-up" => Some((bar, low.checked_add(12))),
-        _ => None,
-    };
-    if let Some((b, k)) = target
-        && (0..grid.bars).contains(&b)
-        && let Some(key) = k.filter(|&key| key < 128)
-    {
-        s.notes.window = Some((id, b, key));
-        s.notes.selected = None;
+    if scroll_viewport(s, key) {
         tx.instant();
+    }
+    true
+}
+
+/// Viewport navigation shared by pointer presses and the keyboard composite:
+/// one bar or octave per step, zoom through the canonical powers of two.
+/// Every move clamps against the real clip so a shrunken clip never strands
+/// the view outside the music. Returns whether the viewport actually moved.
+fn scroll_viewport(s: &mut Studio, key: &str) -> bool {
+    let Some(clip) = current(s).cloned() else {
+        return false;
+    };
+    let Ok(grid) = Controller::midi_grid(&clip) else {
+        return false;
+    };
+    let vp = viewport(s, &clip, &grid);
+    let mut next = vp;
+    match key {
+        "notes-prev-bar" => next.bar -= 1,
+        "notes-next-bar" => next.bar += 1,
+        "notes-down" => next.low = next.low.saturating_sub(12),
+        "notes-up" => next.low = next.low.saturating_add(12),
+        "notes-zoom-in" => {
+            let i = ZOOMS.iter().position(|&z| z == vp.zoom).unwrap_or(2);
+            next.zoom = ZOOMS[i.saturating_sub(1)];
+        }
+        "notes-zoom-out" => {
+            let i = ZOOMS.iter().position(|&z| z == vp.zoom).unwrap_or(2);
+            next.zoom = ZOOMS[(i + 1).min(3)];
+        }
+        _ => return false,
+    }
+    apply_viewport(s, &clip, &grid, next)
+}
+
+/// Store a scrolled/zoomed viewport when it actually moves, dropping the
+/// selection only when its note scrolled out of view — the selection
+/// survives scrolling while its note stays visible.
+fn apply_viewport(
+    s: &mut Studio,
+    clip: &Arc<Clip>,
+    grid: &rizzdaw_rune::controller::Grid,
+    next: Viewport,
+) -> bool {
+    let rows = visible_rows(s);
+    let vp = viewport(s, clip, grid);
+    let next = next.clamped(grid.bars, rows);
+    if next == vp {
+        return false;
+    }
+    s.notes.window = Some(next);
+    if let Some(i) = selected_note_index(s, clip)
+        && let Some(n) = grid.notes.get(i)
+    {
+        let visible = (next.low..next.low + rows).contains(&n.key)
+            && (next.start()..next.start() + next.span()).contains(&n.start);
+        if !visible {
+            s.notes.selected = None;
+        }
     }
     true
 }
@@ -837,6 +968,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         cramped,
         narrow: w < 1050. * u,
         slim: w < 850. * u,
+        rows: if cramped {
+            12
+        } else if compact {
+            24
+        } else {
+            ROWS
+        },
     };
     s.notes.tiers.set(tiers);
     // All toolbar controls are roving items of one composite keyboard stop.
@@ -922,18 +1060,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
     };
     let id = clip.id();
-    let (_, bar, low) = s
-        .notes
-        .window
-        .filter(|&(cid, b, _)| cid == id && b < grid.bars)
-        .unwrap_or_else(|| {
-            let first = grid.notes.iter().min_by_key(|n| n.start);
-            (
-                id,
-                first.map_or(0, |n| n.start / BAR),
-                first.map_or(60, |n| n.key / 12 * 12),
-            )
-        });
+    let vp = viewport(s, clip, &grid);
+    let (bar, low, zoom) = (vp.bar, vp.low, vp.zoom);
     let selected = s
         .notes
         .selected
@@ -968,20 +1096,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(w - 610. * u, 17. * u),
         );
     }
-    for (key, name, x, b, k) in [
-        ("notes-prev-bar", "‹ Bar", 16., bar - 1, Some(low)),
-        ("notes-next-bar", "Bar ›", 180., bar + 1, Some(low)),
-        ("notes-down", "− Oct", 262., bar, low.checked_sub(12)),
-        ("notes-up", "+ Oct", 418., bar, low.checked_add(12)),
+    // Viewport navigation: scrolling moves one bar or octave per press and
+    // zoom steps the visible bar count through the canonical powers of two.
+    // Pointer presses run the same scroll_viewport path as the keyboard
+    // composite, so both inputs always agree on what is enabled.
+    for (key, name, width, x, enabled) in [
+        ("notes-prev-bar", "‹ Bar", 58., 16., vp.bar > 0),
+        (
+            "notes-next-bar",
+            "Bar ›",
+            58.,
+            142.,
+            vp.bar < (grid.bars - vp.zoom).max(0),
+        ),
+        ("notes-down", "− Oct", 58., 206., vp.low > 0),
+        ("notes-up", "+ Oct", 58., 336., vp.low < LOW_MAX),
+        (
+            "notes-zoom-out",
+            "−",
+            32.,
+            400.,
+            vp.zoom < 8 && vp.zoom < grid.bars,
+        ),
+        ("notes-zoom-in", "+", 32., 436., vp.zoom > 1),
     ] {
-        let enabled = (0..grid.bars).contains(&b) && k.is_some_and(|key| key < 128);
         toolbar = toolbar.child(
             toolbar_wire(
-                p.control(key, name, 62., false, move |s| {
-                    if enabled && let Some(key) = k {
-                        s.notes.window = Some((id, b, key));
-                        s.notes.selected = None;
+                p.control(key, name, width, false, move |s| {
+                    if enabled {
+                        scroll_viewport(s, key);
                     }
+                })
+                .label(match key {
+                    "notes-zoom-out" => "Zoom out: show more bars".to_owned(),
+                    "notes-zoom-in" => "Zoom in: show fewer bars".to_owned(),
+                    _ => name.to_owned(),
                 })
                 .disabled(!enabled),
                 key,
@@ -994,21 +1143,30 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     panel = panel
         .child(
             p.label(
-                format!("{}   /   {}", bar + 1, grid.bars),
-                13.,
+                format!(
+                    "{}–{}   /   {}",
+                    bar + 1,
+                    (bar + zoom).min(grid.bars),
+                    grid.bars
+                ),
+                12.,
                 650.,
                 p.accent,
             )
-            .absolute(104. * u, 54. * u),
+            .absolute(80. * u, 55. * u),
         )
         .child(
             p.label(
-                format!("{}–{}", pitch(low), pitch((low + 11).min(127))),
+                format!(
+                    "{}–{}",
+                    pitch(low),
+                    pitch((low + visible_rows(s) - 1).min(127))
+                ),
                 12.,
                 600.,
                 p.dim,
             )
-            .absolute(334. * u, 55. * u),
+            .absolute(270. * u, 55. * u),
         );
 
     if !tiers.slim {
@@ -1076,7 +1234,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
     }
 
+    // The viewport shows `zoom` bars of `cols` columns each and three
+    // octaves of rows; every position below derives from that visible slice
+    // while note identity stays in absolute ticks and keys, so scrolling and
+    // zooming never rewrite the music.
     let cols = BAR / grid.step;
+    let vis_cols = cols * zoom;
     let (top, lane_h, slack) = if cramped {
         (78. * u, 0., 8. * u)
     } else if compact {
@@ -1084,36 +1247,42 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else {
         (106. * u, 46. * u, 96. * u)
     };
-    let row_h = ((h - top - slack - lane_h) / 12.).max(2. * u);
-    let cell_w = (w - 84. * u) / cols as f32;
+    let rows = visible_rows(s);
+    let row_h = ((h - top - slack - lane_h) / f32::from(rows)).max(2. * u);
+    let cell_w = (w - 84. * u) / vis_cols as f32;
     let left = 68. * u;
-    let mut hits = vec![None; 12 * cols as usize];
+    let mut hits = vec![None; rows as usize * vis_cols as usize];
     let mut tails = vec![false; hits.len()];
     let mut attacks = Vec::new();
     let base = bar * BAR;
+    let span = zoom * BAR;
     let velocity = s.notes.new_velocity.unwrap_or(96);
     let ghost = s
         .notes
         .drag
         .as_ref()
         .filter(|drag| drag.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip)));
-    let create = s.notes.create.as_ref().filter(|c| c.matches(clip, bar));
+    let create = s
+        .notes
+        .create
+        .as_ref()
+        .filter(|c| c.matches(clip, (bar, zoom)));
     // Bin attacks only for hit testing. Never snap an imported onset, change
     // note order, or split a note that sustains across a bar line.
     for (index, n) in grid.notes.iter().enumerate() {
-        if !(low..low + 12).contains(&n.key) {
+        if !(low..low + rows).contains(&n.key) {
             continue;
         }
-        let offset = (n.key - low) as i64 * cols;
+        let offset = (n.key - low) as i64 * vis_cols;
         let relative = n.start - base;
-        if (0..BAR).contains(&relative) {
+        if (0..span).contains(&relative) {
             attacks.push((index, (relative / grid.step) as usize, n.velocity));
             let hit = &mut hits[(offset + relative / grid.step) as usize];
             if *hit != selected || hit.is_none() {
                 *hit = Some(index);
             }
         }
-        for col in 0..cols {
+        for col in 0..vis_cols {
             if relative < col * grid.step && relative + n.duration > col * grid.step {
                 tails[(offset + col) as usize] = true;
             }
@@ -1121,8 +1290,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
     let active_cell = selected
         .and_then(|i| grid.notes.get(i))
-        .filter(|note| (low..low + 12).contains(&note.key))
-        .filter(|note| (base..base + BAR).contains(&note.start))
+        .filter(|note| (low..low + rows).contains(&note.key))
+        .filter(|note| (base..base + span).contains(&note.start))
         .map(|note| note_cell_key(id, note.key, note.start, base, grid.step));
     let mut note_grid = el()
         .key("notes-grid")
@@ -1131,23 +1300,82 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it.",
             clip.name()
         ))
-        .row_count(12)
-        .column_count(cols as usize)
+        .row_count(rows as usize)
+        .column_count(vis_cols as usize)
         .focusable(true)
         .focus_ring(2., -2., p.accent)
         .on_key(grid_key)
-        .size(cell_w * cols as f32, row_h * 12.)
+        // Wheel contract mirrors the arrangement: Ctrl wheel zooms, plain
+        // wheel scrolls keys, Shift or horizontal wheel scrolls bars.
+        // Horizontal scrolling stays bar-granular — the grid's bar lines
+        // never drift out of column alignment — while keys pan smoothly.
+        .on_wheel(move |s: &mut Studio, ev, tx| {
+            if ev.cancelled {
+                return false;
+            }
+            let Some(clip) = current(s).cloned() else {
+                return false;
+            };
+            let Ok(grid) = Controller::midi_grid(&clip) else {
+                return false;
+            };
+            let vp = viewport(s, &clip, &grid);
+            let mut next = vp;
+            let precise = ev.ticks.is_none();
+            if (ev.mods.ctrl || ev.mods.cmd) && ev.dy != 0. {
+                s.notes.wheel_zoom += ev.ticks.unwrap_or(ev.dy / 40.);
+                let steps = (s.notes.wheel_zoom / 3.).trunc() as i32;
+                if steps == 0 {
+                    return true;
+                }
+                s.notes.wheel_zoom -= steps as f32 * 3.;
+                let i = ZOOMS.iter().position(|&z| z == vp.zoom).unwrap_or(2) as i32;
+                next.zoom = ZOOMS[(i - steps).clamp(0, 3) as usize];
+            } else if ev.mods.shift || ev.dx.abs() > ev.dy.abs() {
+                let delta = if ev.dx != 0. { ev.dx } else { ev.dy };
+                s.notes.wheel_bars += if precise {
+                    delta / (cell_w * cols as f32)
+                } else {
+                    delta / 3.
+                };
+                let bars = s.notes.wheel_bars.trunc() as i64;
+                if bars == 0 {
+                    return true;
+                }
+                s.notes.wheel_bars -= bars as f32;
+                next.bar -= bars;
+            } else {
+                s.notes.wheel_keys += ev.ticks.unwrap_or(ev.dy / row_h);
+                let keys = s.notes.wheel_keys.trunc() as i64;
+                if keys == 0 {
+                    return true;
+                }
+                s.notes.wheel_keys -= keys as f32;
+                next.low = (i64::from(next.low) + keys).clamp(0, i64::from(LOW_MAX)) as u8;
+            }
+            if apply_viewport(s, &clip, &grid, next) {
+                tx.instant();
+            }
+            true
+        })
+        .size(cell_w * vis_cols as f32, row_h * f32::from(rows))
         .absolute(left, top);
     if let Some(key) = active_cell {
         note_grid = note_grid.active_descendant(key);
     }
-    for col in 0..cols {
+    // Beat rulers read absolute bar.beat across the whole viewport. Zoomed
+    // out past the width a beat label needs, only bar starts are labelled —
+    // the bar lines below keep the subdivision readable without overlap.
+    let beat_w = cell_w * (cols / 4) as f32;
+    for col in 0..vis_cols {
         let x = left + cell_w * col as f32;
+        let in_bar = col % cols;
+        let bar_start = in_bar == 0;
         let beat = col % (cols / 4) == 0;
-        if beat {
+        if beat && (beat_w >= 40. * u || bar_start) {
             panel = panel.child(
                 p.label(
-                    format!("{}.{}", bar + 1, 1 + col / (cols / 4)),
+                    format!("{}.{}", bar + col / cols + 1, 1 + in_bar / (cols / 4)),
                     12.,
                     650.,
                     p.accent,
@@ -1155,12 +1383,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(x + 3., top - 22. * u),
             );
         }
-        for row in 0..12u8 {
+        for row in 0..rows {
             let key = low + row;
             if key > 127 {
                 continue;
             }
-            let y = top + row_h * f32::from(11 - row);
+            let y = top + row_h * f32::from(rows - 1 - row);
             let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
             if col == 0 {
                 panel = panel.child(
@@ -1177,7 +1405,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(19. * u, y + (row_h - 15. * u) / 2.),
                 );
             }
-            let slot = (i64::from(row) * cols + col) as usize;
+            let slot = (i64::from(row) * vis_cols + col) as usize;
             let hit = hits[slot];
             let tick = base + col * grid.step;
             let active = hit.is_some() && hit == selected;
@@ -1199,7 +1427,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             } else {
                 p.panel.mix(
                     p.dim,
-                    if beat {
+                    if bar_start {
+                        0.22
+                    } else if beat {
                         0.15
                     } else if black {
                         0.
@@ -1234,7 +1464,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     if current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
                         return;
                     }
-                    s.notes.window = Some((id, bar, low));
+                    s.notes.window = Some(vp);
                     if let Some(i) = hit {
                         select(s, i);
                     } else {
@@ -1257,7 +1487,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     if d.phase == rune::Phase::Down {
                         s.notes.create = Some(Create {
                             source: Arc::downgrade(&source),
-                            bar,
+                            view: (bar, zoom),
                             key,
                             column: col as usize,
                             span: (col as usize, col as usize),
@@ -1267,11 +1497,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         .notes
                         .create
                         .take()
-                        .filter(|c| c.matches(&source, bar) && c.key == key)
+                        .filter(|c| c.matches(&source, (bar, zoom)) && c.key == key)
                     else {
                         return;
                     };
-                    let end = (col + (d.dx / cell_w).round() as i64).clamp(0, cols - 1) as usize;
+                    let end =
+                        (col + (d.dx / cell_w).round() as i64).clamp(0, vis_cols - 1) as usize;
                     sketch.span = (sketch.column.min(end), sketch.column.max(end));
                     if d.phase == rune::Phase::Up {
                         // A press that never left the click slop belongs to
@@ -1326,58 +1557,60 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 let n = grid.notes[i];
                 let step = grid.step;
                 let length = grid.bars * BAR;
-                cell = cell
-                    .center()
-                    .child(p.label(n.velocity.to_string(), 11., 750., p.bg))
-                    .on_drag(move |s: &mut Studio, d, tx| {
-                        tx.instant();
-                        if d.cancelled() || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
-                            s.notes.drag = None;
-                            return;
-                        }
-                        if d.phase == rune::Phase::Down {
-                            s.notes.drag = Some(Drag {
-                                source: Arc::downgrade(&source),
-                                index: i,
-                                start: n.start,
-                                duration: n.duration,
-                                key,
+                if row_h >= 13. * u {
+                    cell = cell
+                        .center()
+                        .child(p.label(n.velocity.to_string(), 11., 750., p.bg));
+                }
+                cell = cell.on_drag(move |s: &mut Studio, d, tx| {
+                    tx.instant();
+                    if d.cancelled() || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
+                        s.notes.drag = None;
+                        return;
+                    }
+                    if d.phase == rune::Phase::Down {
+                        s.notes.drag = Some(Drag {
+                            source: Arc::downgrade(&source),
+                            index: i,
+                            start: n.start,
+                            duration: n.duration,
+                            key,
+                        });
+                    }
+                    let Some(mut drag) = s.notes.drag.take().filter(|drag| {
+                        drag.index == i
+                            && drag
+                                .source
+                                .upgrade()
+                                .is_some_and(|c| Arc::ptr_eq(&c, &source))
+                    }) else {
+                        return;
+                    };
+                    // Move relative to the original attack, preserving any
+                    // off-grid offset. Only commit once the pointer lifts.
+                    let delta = (d.dx / cell_w).round().clamp(-32., 32.) as i64 * step;
+                    if d.press_mods().shift {
+                        drag.duration = (n.duration + delta).clamp(1, length - n.start);
+                    } else {
+                        drag.start = (n.start + delta).clamp(0, length - n.duration);
+                        drag.key = key
+                            .saturating_add_signed((-d.dy / row_h).round() as i8)
+                            .min(127);
+                    }
+                    if d.phase == rune::Phase::Up {
+                        if drag.duration != n.duration {
+                            edit(s, &source, Some(i), |ctl| {
+                                ctl.resize_note(&source, i, drag.duration)
+                            });
+                        } else if (drag.start, drag.key) != (n.start, key) {
+                            edit(s, &source, Some(i), |ctl| {
+                                ctl.move_note(&source, i, drag.start, drag.key)
                             });
                         }
-                        let Some(mut drag) = s.notes.drag.take().filter(|drag| {
-                            drag.index == i
-                                && drag
-                                    .source
-                                    .upgrade()
-                                    .is_some_and(|c| Arc::ptr_eq(&c, &source))
-                        }) else {
-                            return;
-                        };
-                        // Move relative to the original attack, preserving any
-                        // off-grid offset. Only commit once the pointer lifts.
-                        let delta = (d.dx / cell_w).round().clamp(-32., 32.) as i64 * step;
-                        if d.press_mods().shift {
-                            drag.duration = (n.duration + delta).clamp(1, length - n.start);
-                        } else {
-                            drag.start = (n.start + delta).clamp(0, length - n.duration);
-                            drag.key = key
-                                .saturating_add_signed((-d.dy / row_h).round() as i8)
-                                .min(127);
-                        }
-                        if d.phase == rune::Phase::Up {
-                            if drag.duration != n.duration {
-                                edit(s, &source, Some(i), |ctl| {
-                                    ctl.resize_note(&source, i, drag.duration)
-                                });
-                            } else if (drag.start, drag.key) != (n.start, key) {
-                                edit(s, &source, Some(i), |ctl| {
-                                    ctl.move_note(&source, i, drag.start, drag.key)
-                                });
-                            }
-                        } else {
-                            s.notes.drag = Some(drag);
-                        }
-                    });
+                    } else {
+                        s.notes.drag = Some(drag);
+                    }
+                });
             }
             if active {
                 cell = cell.focus_ring_for("notes-grid", 2., 1., p.ink);
@@ -1399,9 +1632,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .notes
         .stroke
         .as_ref()
-        .filter(|v| v.matches(clip, bar, low));
+        .filter(|v| v.matches(clip, (bar, low, zoom)));
     let mut shape = rune::Shape::new();
-    for col in 0..cols as usize {
+    for col in 0..vis_cols as usize {
         let x = col as f32 * cell_w;
         let preview = stroke.and_then(|v| v.values[col]);
         shape = shape.rect(
@@ -1427,7 +1660,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 if selected == Some(i) { p.accent } else { p.dim },
             );
     }
-    let lane_w = cell_w * cols as f32;
+    let lane_w = cell_w * vis_cols as f32;
     if !cramped {
         panel = panel
             .child(
@@ -1449,23 +1682,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             s.notes.stroke = None;
                             return;
                         }
-                        let col = ((d.x / cell_w) as usize).min(cols as usize - 1);
+                        let col = ((d.x / cell_w) as usize).min(vis_cols as usize - 1);
                         let v = ((1. - d.y / lane_h) * 127.).round().clamp(1., 127.) as u8;
                         let point = (col, v);
                         if d.phase == rune::Phase::Down {
                             s.notes.stroke = Some(Stroke {
                                 source: Arc::downgrade(&source),
-                                bar,
-                                low,
+                                view: (bar, low, zoom),
                                 last: point,
-                                values: vec![None; cols as usize],
+                                values: vec![None; vis_cols as usize],
                             });
                         }
                         let Some(mut stroke) = s
                             .notes
                             .stroke
                             .take()
-                            .filter(|v| v.matches(&source, bar, low))
+                            .filter(|v| v.matches(&source, (bar, low, zoom)))
                         else {
                             return;
                         };
@@ -1514,7 +1746,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         if let Some((start, key, i)) = target
                             && current(s).is_some_and(|c| Arc::ptr_eq(c, &source))
                         {
-                            s.notes.window = Some((id, start / BAR, key / 12 * 12));
+                            reveal_note(s, &source, start, key);
                             select(s, i);
                         }
                     },
@@ -1685,11 +1917,23 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(w - 106. * u, y),
         );
     }
-    // The composite wraps the panel rather than nesting inside it: as the
-    // first-painted sibling its empty regions sit below every interactive
-    // element of the editor in hit-testing's reverse paint order, while its
-    // children (the toolbar controls) remain true tree descendants.
-    el().size(w, h).child(toolbar).child(panel)
+    // The composite wraps the panel rather than nesting inside it, keeping
+    // the toolbar controls true tree descendants without re-flowing the
+    // editor layout. Ordering is load-bearing in both directions: the
+    // composite is the first-painted sibling so hit registration, which
+    // follows paint order and prefers the last registration at a point,
+    // walks every interactive element of the editor before the composite's
+    // focusable (and therefore hit-opaque) empty regions; and because the
+    // first-painted toolbar would render invisibly beneath the panel's
+    // opaque fill, the background moves to the composite itself - its fill
+    // paints beneath all children - while the panel's own fill is
+    // overridden transparent in this flow. The early-return flows above
+    // keep the panel fill: they nest the toolbar inside the panel, where
+    // the fill already paints beneath it.
+    el().size(w, h)
+        .fill(p.bg)
+        .child(toolbar)
+        .child(panel.fill(rune::Color::TRANSPARENT))
 }
 
 #[cfg(test)]
@@ -2029,6 +2273,10 @@ mod tests {
         // Enter must reach the intended control exactly once.
         let mut rt = studio_runtime()?;
         rt.frame(0.0);
+        // The fixture clip fits the default four-bar viewport exactly, so
+        // bar scrolling only exists once the view is zoomed in.
+        rt.click("notes-zoom-in");
+        rt.frame(0.016);
         let before = rt.state.notes.window;
         rt.click("notes-next-bar");
         rt.frame(0.016);
@@ -2053,12 +2301,12 @@ mod tests {
         let window = rt.state.notes.window.expect("window set");
         let clicked = after_click.expect("window set by click");
         assert_eq!(
-            window.1, clicked.1,
+            window.bar, clicked.bar,
             "same bar: Enter did not re-fire the click"
         );
         assert_eq!(
-            window.2 + 12,
-            clicked.2,
+            window.low + 12,
+            clicked.low,
             "one Enter activation moves the octave down exactly once"
         );
         Ok(())
@@ -2107,6 +2355,322 @@ mod tests {
             (w, h),
             Env::new(true, 1.),
         ))
+    }
+
+    #[test]
+    fn viewport_scrolls_zooms_through_sixteen_bars_preserving_gestures() -> anyhow::Result<()> {
+        use midly::{
+            Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind,
+        };
+        // A sixteen-bar clip through the real import path, with anchor notes
+        // placed so every viewport position has a distinct oracle. SMF ticks
+        // map 1:1 at the project PPQ.
+        let folder =
+            std::env::temp_dir().join(format!("rune-notes-roll-{}", rizz_core::ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        let path = folder.join("Song.rizz");
+        crate::Controller::create(&path)?;
+        let mut s = Studio::new(crate::score::Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let mut events: Vec<(i64, u8, u8, bool)> = Vec::new();
+        for (key, start, duration) in [
+            (60u8, 0i64, 240i64),      // bar 1 first column: anchor + stroke target
+            (62, BAR, 240),            // bar 2 first column: stroke target
+            (96, 240, 240),            // bar 1, three octaves up: vertical scroll target
+            (64, 12 * BAR, 240),       // bar 13 boundary: cross-bar drag target
+            (60, 15 * BAR + 240, 240), // bar 16: end-of-clip verification
+        ] {
+            events.push((start, key, 100, true));
+            events.push((start + duration, key, 0, false));
+        }
+        events.sort_by_key(|e| e.0);
+        let mut smf = Smf::new(Header::new(
+            Format::SingleTrack,
+            Timing::Metrical((PPQ as u16).into()),
+        ));
+        let mut prev = 0;
+        let mut track_events: Vec<TrackEvent> = events
+            .iter()
+            .map(|&(tick, key, vel, on)| {
+                let delta = ((tick - prev) as u32).into();
+                prev = tick;
+                TrackEvent {
+                    delta,
+                    kind: TrackEventKind::Midi {
+                        channel: 0.into(),
+                        message: if on {
+                            MidiMessage::NoteOn {
+                                key: key.into(),
+                                vel: vel.into(),
+                            }
+                        } else {
+                            MidiMessage::NoteOff {
+                                key: key.into(),
+                                vel: 0.into(),
+                            }
+                        },
+                    },
+                }
+            })
+            .collect();
+        track_events.push(TrackEvent {
+            delta: 0u32.into(),
+            kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+        });
+        smf.tracks.push(track_events);
+        let midi = folder.join("sixteen.mid");
+        let mut bytes = vec![];
+        smf.write_std(&mut bytes)?;
+        std::fs::write(&midi, &bytes)?;
+        let imported = s.song.ctl.import_midi(track, &midi)?;
+        let index = s.song.doc().tracks()[0]
+            .clips()
+            .iter()
+            .position(|c| c.id() == imported)
+            .expect("imported clip");
+        s.select_clip(0, index);
+        let mut rt = Runtime::new(s, crate::view, (1100., 620.), Env::new(true, 1.));
+        rt.frame(0.0);
+        rt.frame(0.016);
+        let cell = |key: u8, tick: i64| format!("notes-cell-{imported}-{key}-{tick}");
+        let window = |rt: &Runtime<Studio>| {
+            let clip = rt.state.song.doc().tracks()[0].clips()[index].clone();
+            let g = Controller::midi_grid(&clip).expect("midi clip");
+            viewport(&rt.state, &clip, &g)
+        };
+        let grid = |rt: &Runtime<Studio>| {
+            Controller::midi_grid(&rt.state.song.doc().tracks()[0].clips()[index])
+                .expect("midi clip")
+        };
+        assert_eq!(grid(&rt).bars, 16, "the import builds a sixteen-bar clip");
+
+        // Canonical opening viewport: four bars and three octaves anchored
+        // on the first note. Everything outside the slice is absent.
+        let vp = window(&rt);
+        assert_eq!((vp.bar, vp.zoom, vp.low), (0, 4, 60), "opening viewport");
+        assert!(rt.find(&cell(60, 0)).is_some(), "bar-1 note visible");
+        assert!(
+            rt.find(&cell(96, 240)).is_none(),
+            "three octaves up is outside"
+        );
+        assert!(rt.find(&cell(64, 12 * BAR)).is_none(), "bar 13 is outside");
+        assert_eq!(grid(&rt).notes.len(), 5);
+
+        // Vertical scrolling moves one octave per press without snapping:
+        // the high note enters exactly after one octave scroll while the
+        // lowest rows leave the slice.
+        let rows = visible_rows(&rt.state);
+        let mut presses = 0;
+        let mut last = window(&rt).low;
+        while rt.find(&cell(96, 240)).is_none() && presses < 4 {
+            rt.click("notes-up");
+            rt.frame(0.016);
+            presses += 1;
+            let low = window(&rt).low;
+            assert_eq!(low, last + 12, "one octave per press");
+            last = low;
+        }
+        assert!(
+            rt.find(&cell(96, 240)).is_some() && last + rows > 96,
+            "high note scrolled in after {presses} octave presses"
+        );
+        assert!(rt.find(&cell(60, 0)).is_none(), "lowest row scrolled out");
+        for _ in 0..presses {
+            rt.click("notes-down");
+            rt.frame(0.016);
+        }
+        assert_eq!(window(&rt).low, 60);
+        assert!(rt.find(&cell(60, 0)).is_some(), "scrolling back restores");
+
+        // Zoom steps the visible bars through the canonical powers of two
+        // and the grid's column count follows exactly.
+        let cells = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| {
+                    !e.exiting
+                        && e.key
+                            .as_deref()
+                            .is_some_and(|k| k.starts_with("notes-cell-"))
+                })
+                .count()
+        };
+        let rows = visible_rows(&rt.state) as usize;
+        let wide = cells(&rt);
+        assert_eq!(wide, rows * 64, "four bars at sixteen columns each");
+        rt.click("notes-zoom-in");
+        rt.frame(0.016);
+        assert_eq!(window(&rt).zoom, 2);
+        assert_eq!(cells(&rt), rows * 32, "zoom-in halves the columns");
+        assert!(rt.find(&cell(64, 12 * BAR)).is_none());
+        rt.click("notes-zoom-in");
+        rt.click("notes-zoom-out");
+        rt.click("notes-zoom-out");
+        rt.frame(0.016);
+        assert_eq!(window(&rt).zoom, 4, "zoom round-trips through the steps");
+
+        // The wheel contract mirrors the arrangement: Ctrl wheel zooms in
+        // place, plain wheel scrolls keys.
+        let grid_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-grid"))
+            .expect("grid")
+            .rect;
+        let (gx, gy) = (
+            grid_rect[0] + grid_rect[2] / 2.,
+            grid_rect[1] + grid_rect[3] / 2.,
+        );
+        rt.wheel_event(rune::WheelEvent::new(0., 120.).at(gx, gy).mods(rune::Mods {
+            ctrl: true,
+            ..Default::default()
+        }));
+        rt.frame(0.016);
+        assert_eq!(window(&rt).zoom, 2, "Ctrl wheel zooms in one step");
+        rt.wheel_event(
+            rune::WheelEvent::new(0., -120.)
+                .at(gx, gy)
+                .mods(rune::Mods {
+                    ctrl: true,
+                    ..Default::default()
+                }),
+        );
+        rt.frame(0.016);
+        assert_eq!(window(&rt).zoom, 4, "Ctrl wheel back zooms out");
+        rt.wheel_event(rune::WheelEvent::new(0., -120.).at(gx, gy));
+        rt.frame(0.016);
+        assert!(
+            window(&rt).low < 60,
+            "plain wheel scrolls keys smoothly: low {}",
+            window(&rt).low
+        );
+        rt.wheel_event(rune::WheelEvent::new(0., 120.).at(gx, gy));
+        rt.frame(0.016);
+        assert_eq!(window(&rt).low, 60, "wheel scrolling reverses exactly");
+
+        // Bar scrolling moves exactly one bar per press and clamps at the
+        // end of the clip: bar 12 is the last position showing bar 16.
+        for _ in 0..12 {
+            rt.click("notes-next-bar");
+            rt.frame(0.016);
+        }
+        assert_eq!(window(&rt).bar, 12, "twelve presses scroll twelve bars");
+        assert!(
+            rt.find(&cell(60, 15 * BAR + 240)).is_some(),
+            "bar 16 visible at the clamped end position"
+        );
+        let end_cells = cells(&rt);
+        rt.click("notes-next-bar");
+        rt.frame(0.016);
+        assert_eq!(
+            (window(&rt).bar, cells(&rt)),
+            (12, end_cells),
+            "the end of the clip clamps scrolling"
+        );
+
+        // Cross-bar move: drag the bar-13 note twenty columns right, across
+        // the bar 14 line. The move stays snapped to the grid step.
+        let from = rt.find(&cell(64, 12 * BAR)).expect("drag source cell");
+        let to = rt
+            .find(&cell(64, 12 * BAR + 20 * 240))
+            .expect("drag target cell");
+        rt.pointer_down(from.0, from.1);
+        rt.frame(0.016);
+        rt.pointer_move((from.0 + to.0) / 2., from.1);
+        rt.frame(0.016);
+        rt.pointer_move(to.0, to.1);
+        rt.frame(0.016);
+        rt.pointer_up(to.0, to.1);
+        rt.frame(0.016);
+        let moved = grid(&rt)
+            .notes
+            .iter()
+            .find(|n| n.key == 64)
+            .copied()
+            .expect("the dragged note");
+        assert_eq!(
+            (moved.start, moved.duration),
+            (12 * BAR + 20 * 240, 240),
+            "the move crosses the bar line exactly on the grid"
+        );
+        assert!(rt.state.song.ctl.undo()?, "the move is one undoable edit");
+        assert_eq!(
+            grid(&rt)
+                .notes
+                .iter()
+                .find(|n| n.key == 64)
+                .map(|n| n.start),
+            Some(12 * BAR),
+            "undo restores the pre-drag position"
+        );
+
+        // Keyboard navigation reveals offscreen notes: Home selects the
+        // first note and the viewport scrolls back to bar 1 on its own.
+        rt.click(&cell(64, 12 * BAR));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Home);
+        rt.frame(0.016);
+        assert_eq!(
+            window(&rt).bar,
+            0,
+            "Home reveals the first note at bar 1 without a manual scroll"
+        );
+        // End reveals the last note, jumping the viewport to the final bars.
+        key(&mut rt, rune::Key::End);
+        rt.frame(0.016);
+        let end_vp = window(&rt);
+        assert!(
+            end_vp.bar + end_vp.zoom >= 16 && end_vp.bar > 0,
+            "End reveals bar 16: {end_vp:?}"
+        );
+        assert!(rt.find(&cell(60, 15 * BAR + 240)).is_some());
+
+        // Velocity strokes paint across bar lines: one sweep over the bar
+        // 1/2 boundary retargets the attacks of both bars in one edit.
+        key(&mut rt, rune::Key::Home);
+        rt.frame(0.016);
+        let lane = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-velocity-lane"))
+            .expect("velocity lane")
+            .rect;
+        let vis_cols = 64f32;
+        let cw = lane[2] / vis_cols;
+        let mid_y = lane[1] + lane[3] * 0.5;
+        rt.pointer_down(lane[0] + cw * 0.5, mid_y);
+        rt.frame(0.016);
+        rt.pointer_move(lane[0] + cw * 8.5, mid_y);
+        rt.frame(0.016);
+        rt.pointer_move(lane[0] + cw * 17.5, mid_y);
+        rt.frame(0.016);
+        rt.pointer_up(lane[0] + cw * 17.5, mid_y);
+        rt.frame(0.016);
+        let velocities: Vec<Option<u8>> = [60u8, 62]
+            .iter()
+            .map(|k| {
+                grid(&rt)
+                    .notes
+                    .iter()
+                    .find(|n| n.key == *k)
+                    .map(|n| n.velocity)
+            })
+            .collect();
+        assert!(
+            velocities[0] == velocities[1] && velocities[0] != Some(100),
+            "one stroke paints both sides of the bar line: {velocities:?}"
+        );
+        assert!(rt.state.song.ctl.undo()?, "the stroke is one undoable edit");
+        assert_eq!(
+            grid(&rt)
+                .notes
+                .iter()
+                .find(|n| n.key == 60)
+                .map(|n| n.velocity),
+            Some(100),
+            "undo restores the imported velocity"
+        );
+        Ok(())
     }
 
     #[test]
