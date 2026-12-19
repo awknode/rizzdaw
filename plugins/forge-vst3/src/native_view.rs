@@ -241,6 +241,8 @@ mod windows {
 #[allow(unsafe_code)]
 mod x11 {
     use libloading::Library;
+    #[cfg(test)]
+    use std::cell::RefCell;
     use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
     use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -503,6 +505,8 @@ mod x11 {
         display: Display,
         window: Xid,
         gc: GC,
+        #[cfg(test)]
+        last_paint: RefCell<Vec<super::PaintCommand>>,
     }
 
     impl NativeWindow {
@@ -581,6 +585,8 @@ mod x11 {
                     display,
                     window,
                     gc,
+                    #[cfg(test)]
+                    last_paint: RefCell::new(Vec::new()),
                 })
             }
         }
@@ -629,6 +635,8 @@ mod x11 {
                     display,
                     window: parent,
                     gc: std::ptr::null_mut(),
+                    #[cfg(test)]
+                    last_paint: RefCell::new(Vec::new()),
                 })
             }
         }
@@ -781,6 +789,8 @@ mod x11 {
                 return;
             }
             let Some(x) = xlib() else { return };
+            #[cfg(test)]
+            self.last_paint.replace(commands.to_vec());
             let _serial = x11_serial();
             unsafe {
                 for command in commands {
@@ -871,6 +881,11 @@ mod x11 {
                 // ahead of already-emitted draw requests on this connection.
                 (x.sync)(self.display, 0);
             }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn last_paint_commands(&self) -> Vec<super::PaintCommand> {
+            self.last_paint.borrow().clone()
         }
 
         pub(crate) fn poll_events(&self) -> Vec<super::NativeInputEvent> {

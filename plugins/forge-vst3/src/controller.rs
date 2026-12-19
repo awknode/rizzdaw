@@ -375,6 +375,9 @@ impl IEditControllerTrait for Plugin {
         if control.current_params.values[index].load(Relaxed) == value.to_bits() {
             return kResultOk;
         }
+        if self.consume_editor_lifecycle_baseline_echo(index, value) {
+            return kResultOk;
+        }
         self.begin_host_value_write(index, value);
         control.current_params.values[index].store(value.to_bits(), Relaxed);
         drop(control);

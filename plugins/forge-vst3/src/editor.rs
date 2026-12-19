@@ -6,9 +6,9 @@ use crate::{
 };
 use rizz_vm::forge::{
     control::{
-        LogicalPoint, LogicalRect, OSC1_POSITION_PREFERRED_SIZE, RotaryControlLayout,
-        RotaryControlPaint, RotaryControlText, ScalarGestureVisualState, osc1_position_hit,
-        osc1_position_view,
+        LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS, RotaryControlFlowLayout,
+        RotaryControlLayout, RotaryControlPaint, RotaryControlText, ScalarGestureVisualState,
+        rotary_control_flow_layout, rotary_control_hit, rotary_control_view,
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
 };
@@ -97,6 +97,8 @@ struct EditorViewState {
     consumed_arrow_keys: [Option<ConsumedArrowKey>; 4],
     parent: usize,
     native: Option<Rc<NativeWindow>>,
+    #[cfg(test)]
+    paint_probe: Option<Rc<dyn Fn()>>,
     frame: Option<ComPtr<IPlugFrame>>,
     run_loop: Option<ComPtr<Linux::IRunLoop>>,
     event_handler: usize,
@@ -124,34 +126,68 @@ pub(crate) struct EditorView {
     state: Mutex<EditorViewState>,
 }
 
+const ROTARY_OWNER_LABEL_HEIGHT: f32 = 12.;
+
+fn rotary_owner_label(key: &str) -> &'static str {
+    match key {
+        "filter1.cutoff" => "FILTER 1",
+        "filter2.cutoff" => "FILTER 2",
+        "osc1.pos" => "OSC 1",
+        "osc2.pos" => "OSC 2",
+        "osc1.level" => "OSC 1",
+        "osc2.level" => "OSC 2",
+        "glide.time" => "VOICE",
+        _ => "",
+    }
+}
+
+struct PaintedVisualScene {
+    commands: Vec<PaintCommand>,
+    hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
+    revisions: [u64; SCALAR_SURFACE_COUNT],
+    values: [f64; SCALAR_SURFACE_COUNT],
+}
+
+fn scalar_flow_geometry(
+    visible_count: usize,
+    logical_width: f32,
+    logical_height: f32,
+) -> Option<(RotaryControlFlowLayout, f32, f32)> {
+    let expanded = rotary_control_flow_layout(logical_width, visible_count, false).ok()?;
+    let expanded_height =
+        expanded.required_height + expanded.rows as f32 * ROTARY_OWNER_LABEL_HEIGHT;
+    // Expanded rotaries are a wide-surface luxury. If they cannot remain in
+    // one row, prefer the compact control rather than wrapping large controls
+    // when the smaller shared flow makes better use of narrow host space.
+    let use_expanded = expanded.rows == 1
+        && expanded.required_width <= logical_width
+        && expanded_height <= logical_height;
+    let flow = rotary_control_flow_layout(logical_width, visible_count, !use_expanded).ok()?;
+    let flow_height = flow.required_height + flow.rows as f32 * ROTARY_OWNER_LABEL_HEIGHT;
+    let x_offset = ((logical_width - flow.required_width) * 0.5).max(0.);
+    let y_offset = ((logical_height - flow_height) * 0.5).max(0.);
+    Some((flow, x_offset, y_offset))
+}
+
 pub(crate) fn scalar_control_bounds(
     index: usize,
     visible_count: usize,
     logical_width: f32,
     logical_height: f32,
 ) -> LogicalRect {
-    const COLUMNS: usize = 4;
-    const GAP_X: f32 = 8.;
-    const GAP_Y: f32 = 12.;
-    let preferred = OSC1_POSITION_PREFERRED_SIZE;
-    let row = index / COLUMNS;
-    let column = index % COLUMNS;
-    let row_start = row * COLUMNS;
-    if visible_count == 1 {
-        return LogicalRect::new(
-            ((logical_width - preferred.width) * 0.5).max(0.),
-            ((logical_height - preferred.height) * 0.5).max(0.),
-            preferred.width,
-            preferred.height,
-        );
-    }
-    let row_count = (visible_count - row_start).min(COLUMNS);
-    let row_width = row_count as f32 * preferred.width + (row_count - 1) as f32 * GAP_X;
-    let grid_height = 2. * preferred.height + GAP_Y;
-    let x = ((logical_width - row_width) * 0.5).max(0.) + column as f32 * (preferred.width + GAP_X);
-    let y =
-        ((logical_height - grid_height) * 0.5).max(0.) + row as f32 * (preferred.height + GAP_Y);
-    LogicalRect::new(x, y, preferred.width, preferred.height)
+    let Some((flow, x_offset, y_offset)) =
+        scalar_flow_geometry(visible_count, logical_width, logical_height)
+    else {
+        return LogicalRect::new(0., 0., 0., 0.);
+    };
+    let local = flow.bounds[index];
+    let row = index / flow.columns;
+    LogicalRect::new(
+        x_offset + local.x,
+        y_offset + local.y + row as f32 * ROTARY_OWNER_LABEL_HEIGHT,
+        local.width,
+        local.height,
+    )
 }
 
 impl EditorView {
@@ -164,6 +200,8 @@ impl EditorView {
                 consumed_arrow_keys: [None; 4],
                 parent: 0,
                 native: None,
+                #[cfg(test)]
+                paint_probe: None,
                 frame: None,
                 run_loop: None,
                 event_handler: 0,
@@ -316,6 +354,21 @@ impl EditorView {
             state.last_visual_revisions[osc1],
             state.last_visual_values[osc1],
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_paint_probe(&self, probe: Rc<dyn Fn()>) {
+        self.state.lock().unwrap().paint_probe = Some(probe);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_paint_commands(&self) -> Vec<PaintCommand> {
+        self.state
+            .lock()
+            .unwrap()
+            .native
+            .as_ref()
+            .map_or_else(Vec::new, |native| native.last_paint_commands())
     }
 
     #[cfg(test)]
@@ -510,13 +563,18 @@ impl EditorView {
         height: u32,
         scale: f32,
         focused: bool,
-        gesture: ScalarGestureVisualState,
-    ) -> Option<(Vec<PaintCommand>, RotaryControlLayout)> {
-        let (snapshot, _) = self.scalar.lock().unwrap().osc1_position_snapshot()?;
+        focused_control: usize,
+        gesture_control: Option<usize>,
+    ) -> Option<PaintedVisualScene> {
+        let snapshots = {
+            let scalar = self.scalar.lock().unwrap();
+            (0..SCALAR_SURFACE_COUNT)
+                .map(|index| scalar.scalar_snapshot(index))
+                .collect::<Option<Vec<_>>>()?
+        };
         let logical_width = width as f32 / scale;
         let logical_height = height as f32 / scale;
-        let bounds = scalar_control_bounds(0, 1, logical_width, logical_height);
-        let view = osc1_position_view(bounds, &snapshot, focused, gesture).ok()?;
+        scalar_flow_geometry(SCALAR_SURFACE_COUNT, logical_width, logical_height)?;
         let mut commands = vec![PaintCommand::FillRect {
             x: 0,
             y: 0,
@@ -524,15 +582,70 @@ impl EditorView {
             height,
             color: 0x0010_1418,
         }];
-        Self::push_rotary_control_commands(&mut commands, &view.paint, &view.text, gesture, scale);
-        Some((commands, view.layout))
+        let mut hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT] =
+            std::array::from_fn(|_| None);
+        let mut revisions = [0; SCALAR_SURFACE_COUNT];
+        let mut values = [0.; SCALAR_SURFACE_COUNT];
+        for (index, ((snapshot, revision), key)) in snapshots
+            .iter()
+            .zip(ROTARY_HOST_BACKED_KEYS.iter().copied())
+            .enumerate()
+        {
+            if DESCRIPTORS[index].key != key {
+                return None;
+            }
+            let bounds =
+                scalar_control_bounds(index, SCALAR_SURFACE_COUNT, logical_width, logical_height);
+            let gesture = if gesture_control == Some(index) {
+                ScalarGestureVisualState::Active
+            } else {
+                ScalarGestureVisualState::Idle
+            };
+            let view = rotary_control_view(
+                bounds,
+                snapshot,
+                focused && focused_control == index,
+                gesture,
+            )
+            .ok()?;
+            Self::push_rotary_control_commands(
+                &mut commands,
+                &view.paint,
+                &view.text,
+                gesture,
+                scale,
+            );
+            let owner = rotary_owner_label(key);
+            if !owner.is_empty() {
+                Self::push_centered_text(
+                    &mut commands,
+                    owner,
+                    LogicalPoint::new(
+                        bounds.center().x,
+                        bounds.bottom() + ROTARY_OWNER_LABEL_HEIGHT * 0.5,
+                    ),
+                    7.5,
+                    0x0072_7f89,
+                    scale,
+                );
+            }
+            hit_regions[index] = Some(view.layout);
+            revisions[index] = *revision;
+            values[index] = snapshot.control().normalized();
+        }
+        Some(PaintedVisualScene {
+            commands,
+            hit_regions,
+            revisions,
+            values,
+        })
     }
 
     fn refresh_visual(&self) {
         if self.ui_thread_error() {
             return;
         }
-        let (native, width, height, scale, focused, gesture) = {
+        let (native, width, height, scale, focused, focused_control, gesture_control) = {
             let state = self.state.lock().unwrap();
             let Some(native) = state.native.clone() else {
                 return;
@@ -543,35 +656,38 @@ impl EditorView {
                 u32::try_from(state.size.bottom.saturating_sub(state.size.top)).unwrap_or(0),
                 state.scale_factor,
                 state.focused,
-                if state.pointer_drag.is_some() {
-                    ScalarGestureVisualState::Active
-                } else {
-                    ScalarGestureVisualState::Idle
-                },
+                state.focused_control,
+                state.pointer_drag.map(|drag| drag.control),
             )
         };
         if width == 0 || height == 0 || !scale.is_finite() || scale <= 0. {
             return;
         }
-        let Some((commands, hit_region)) =
-            self.visual_scene(width, height, scale, focused, gesture)
-        else {
+        let Some(scene) = self.visual_scene(
+            width,
+            height,
+            scale,
+            focused,
+            focused_control,
+            gesture_control,
+        ) else {
             return;
         };
-        native.paint(&commands);
-        let mut visual_states = [(0u64, 0f64, false); SCALAR_SURFACE_COUNT];
-        {
-            let scalar = self.scalar.lock().unwrap();
-            for (index, visual_state) in visual_states.iter_mut().enumerate() {
-                *visual_state = scalar.host_visual_state(index);
-            }
+        #[cfg(test)]
+        let paint_probe = self.state.lock().unwrap().paint_probe.clone();
+        #[cfg(test)]
+        if let Some(probe) = paint_probe {
+            probe();
         }
+        native.paint(&scene.commands);
         let mut state = self.state.lock().unwrap();
-        state.hit_regions[Self::osc1_index()] = Some(hit_region);
-        for (index, (revision, value, _)) in visual_states.iter().copied().enumerate() {
-            state.last_visual_revisions[index] = revision;
-            state.last_visual_values[index] = value;
-        }
+        state.hit_regions = scene.hit_regions;
+        // Cache only host revisions/values represented by the commands just
+        // emitted. A host write overlapping snapshot or paint leaves the scene
+        // dirty, so the next quiet timer repaints it instead of retaining stale
+        // pixels behind a fresh acknowledgement.
+        state.last_visual_revisions = scene.revisions;
+        state.last_visual_values = scene.values;
     }
 
     fn register_run_loop(&self) {
@@ -701,7 +817,7 @@ impl EditorView {
                     state.hit_regions.iter().position(|layout| {
                         layout
                             .as_ref()
-                            .is_some_and(|layout| osc1_position_hit(layout, point))
+                            .is_some_and(|layout| rotary_control_hit(layout, point))
                     })
                 };
                 if let Some(control) = hit_control
@@ -728,15 +844,11 @@ impl EditorView {
                     return;
                 };
                 let point = self.logical_point(x, y);
-                let result = if drag.control == Self::osc1_index() {
-                    self.scalar.lock().unwrap().drag_osc1_position(
-                        point.x - drag.start.x,
-                        point.y - drag.start.y,
-                        state & SHIFT_MASK != 0,
-                    )
-                } else {
-                    kResultFalse
-                };
+                let result = self.scalar.lock().unwrap().drag_rotary(
+                    point.x - drag.start.x,
+                    point.y - drag.start.y,
+                    state & SHIFT_MASK != 0,
+                );
                 if result == kResultOk {
                     self.refresh_visual();
                 }
@@ -829,7 +941,7 @@ impl Linux::ITimerHandlerTrait for EditorView {
                 .iter()
                 .enumerate()
                 .any(|(index, (revision, value, writing))| {
-                    (index == Self::osc1_index() && state.hit_regions[index].is_none())
+                    state.hit_regions[index].is_none()
                         || state.last_visual_revisions[index] != *revision
                         || state.last_visual_values[index].to_bits() != value.to_bits()
                         || *writing

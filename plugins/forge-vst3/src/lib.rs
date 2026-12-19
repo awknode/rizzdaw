@@ -135,6 +135,9 @@ struct Plugin {
     editor_echo_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gesture_generations: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gestures_active: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_baselines: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_end_generations: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_host_invalidations: Arc<[AtomicU64; PARAM_COUNT]>,
     // Bitset of host automation lanes that were accepted as authoritative
     // writes for the process call currently being annotated. Exact echoes of
     // editor-published values do not enter the bitset or invalidate gestures.
@@ -176,6 +179,9 @@ struct HostGestureChannel {
     editor_echo_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gesture_generations: Arc<[AtomicU64; PARAM_COUNT]>,
     editor_gestures_active: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_baselines: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_end_generations: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gesture_host_invalidations: Arc<[AtomicU64; PARAM_COUNT]>,
 }
 
 impl HostGestureChannel {
@@ -192,6 +198,12 @@ impl HostGestureChannel {
             self.editor_gestures_active[index].fetch_add(1, SeqCst);
         }
         result
+    }
+
+    fn note_editor_gesture_baseline(&self, index: usize, value: f64) {
+        if index < PARAM_COUNT {
+            self.editor_gesture_baselines[index].store(value.to_bits(), SeqCst);
+        }
     }
 
     fn perform_edit(&self, index: usize, value: f64) -> tresult {
@@ -229,6 +241,10 @@ impl HostGestureChannel {
         }
         let _ = self.editor_gestures_active[index]
             .try_update(SeqCst, SeqCst, |active| Some(active.saturating_sub(1)));
+        let generation = self.editor_gesture_generations[index].load(SeqCst);
+        if self.editor_gesture_host_invalidations[index].load(SeqCst) != generation {
+            self.editor_gesture_end_generations[index].store(generation, SeqCst);
+        }
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
             handler.endEdit(PARAM_IDS[index])
@@ -493,6 +509,10 @@ impl Plugin {
         let editor_echo_write_sequences = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let editor_gesture_generations = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         let editor_gestures_active = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let editor_gesture_baselines = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let editor_gesture_end_generations = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let editor_gesture_host_invalidations =
+            Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         Self {
             control,
             component_handler,
@@ -506,6 +526,9 @@ impl Plugin {
             editor_echo_write_sequences,
             editor_gesture_generations,
             editor_gestures_active,
+            editor_gesture_baselines,
+            editor_gesture_end_generations,
+            editor_gesture_host_invalidations,
             automation_revision_mask: AtomicU32::new(0),
             scalar_adapters: Mutex::new(Vec::new()),
             exchange,
@@ -567,31 +590,90 @@ impl Plugin {
             editor_echo_write_sequences: self.editor_echo_write_sequences.clone(),
             editor_gesture_generations: self.editor_gesture_generations.clone(),
             editor_gestures_active: self.editor_gestures_active.clone(),
+            editor_gesture_baselines: self.editor_gesture_baselines.clone(),
+            editor_gesture_end_generations: self.editor_gesture_end_generations.clone(),
+            editor_gesture_host_invalidations: self.editor_gesture_host_invalidations.clone(),
         }
     }
 
-    fn is_tracked_editor_echo(&self, index: usize, value: f64) -> bool {
-        if index >= PARAM_COUNT || self.editor_gestures_active[index].load(SeqCst) == 0 {
-            return false;
+    fn tracked_editor_echo_sequence(&self, index: usize, value: f64) -> Option<u64> {
+        if index >= PARAM_COUNT {
+            return None;
+        }
+        let active = self.editor_gestures_active[index].load(SeqCst) != 0;
+        let generation = self.editor_gesture_generations[index].load(SeqCst);
+        let just_ended = generation != 0
+            && self.editor_gesture_end_generations[index].load(SeqCst) == generation;
+        if !active && !just_ended {
+            return None;
         }
         let newest_before = self.editor_echo_write_sequences[index].load(SeqCst);
         if newest_before == 0 {
-            return false;
+            return None;
         }
         let bits = value.to_bits();
         let gesture_generation = self.editor_gesture_generations[index].load(SeqCst);
-        let matched = (0..TRACKED_EDITOR_ECHOES).any(|slot| {
+        let matched = (0..TRACKED_EDITOR_ECHOES).find_map(|slot| {
             let sequence = self.editor_echo_sequences[index][slot].load(SeqCst);
-            sequence != 0
+            (sequence != 0
                 && sequence <= newest_before
                 && newest_before - sequence < TRACKED_EDITOR_ECHOES as u64
                 && self.editor_echo_generations[index][slot].load(SeqCst) == gesture_generation
-                && self.editor_echo_values[index][slot].load(SeqCst) == bits
+                && self.editor_echo_values[index][slot].load(SeqCst) == bits)
+                .then_some(sequence)
         });
-        matched && self.editor_echo_write_sequences[index].load(SeqCst) == newest_before
+        // Once the gesture closes, only its latest perform notification can be
+        // attributed to host lifecycle latency. Repeating an earlier ring value
+        // is indistinguishable from deliberate host automation and remains
+        // authoritative, while the final in-flight perform echo cannot reopen
+        // the just-ended gesture or close the baseline-restoration window.
+        if matched.is_some_and(|sequence| active || sequence == newest_before)
+            && self.editor_echo_write_sequences[index].load(SeqCst) == newest_before
+        {
+            matched
+        } else {
+            None
+        }
+    }
+
+    #[cfg(test)]
+    fn is_tracked_editor_echo(&self, index: usize, value: f64) -> bool {
+        self.tracked_editor_echo_sequence(index, value).is_some()
+    }
+
+    fn consume_editor_lifecycle_baseline_echo(&self, index: usize, value: f64) -> bool {
+        if index >= 7 || self.editor_gesture_baselines[index].load(SeqCst) != value.to_bits() {
+            return false;
+        }
+        let generation = self.editor_gesture_generations[index].load(SeqCst);
+        if generation == 0 {
+            return false;
+        }
+        // REAPER can synchronize the pre-gesture baseline back to the
+        // controller either just before or just after endEdit. Both orderings
+        // are the same lifecycle echo; an authoritative in-gesture return to
+        // the baseline still arrives as a process queue and remains unfiltered
+        // there. Accepted non-baseline host writes clear the post-gesture
+        // window, so this is not a permanent rule that the baseline is not
+        // host-writable.
+        let active = self.editor_gestures_active[index].load(SeqCst) != 0;
+        let ended = self.editor_gesture_end_generations[index].load(SeqCst) == generation;
+        active || ended
     }
 
     fn begin_host_value_write(&self, index: usize, value: f64) {
+        if index < 7 {
+            // A remaining accepted host write ends the narrow window in which a
+            // host's end-of-gesture baseline restoration can be treated as a
+            // lifecycle echo. Remember the invalidation across endEdit so a
+            // later authoritative return to the original baseline cannot be
+            // misclassified as that restoration.
+            let generation = self.editor_gesture_generations[index].load(SeqCst);
+            if generation != 0 {
+                self.editor_gesture_host_invalidations[index].store(generation, SeqCst);
+            }
+            self.editor_gesture_end_generations[index].store(0, SeqCst);
+        }
         self.host_write_active[index].fetch_add(1, SeqCst);
         self.host_write_sequences[index].fetch_add(1, SeqCst);
         self.host_values[index].store(value.to_bits(), SeqCst);
@@ -617,22 +699,72 @@ impl Plugin {
             if count == 0 {
                 continue;
             }
-            // Time-varying queues are authoritative automation even when every
-            // endpoint happens to appear in the active echo ring: membership
-            // alone cannot distinguish a host ramp from delayed drag echoes.
+            // Filter only a queue consisting entirely of same-order editor
+            // echoes. Membership alone cannot identify a host ramp as an echo:
+            // a reverse/contending ramp is authoritative even when every value
+            // happens to appear in the active gesture's ring. Sequence order is
+            // the additional evidence available for real host echo queues,
+            // which preserve the order of the editor's perform notifications.
             let points = &automation.points[index][..count];
-            let time_varying = count > 1 && points.iter().any(|point| point.0 != points[0].0);
-            if time_varying {
+            let baseline_bits = self.editor_gesture_baselines[index].load(SeqCst);
+            let generation = self.editor_gesture_generations[index].load(SeqCst);
+            // REAPER can restore the gesture baseline around endEdit as either a
+            // zero-frame point or a constant block ramp. A queue consisting
+            // entirely of that exact baseline is lifecycle synchronization rather
+            // than a new automation intention. Any differing point makes the
+            // queue time-varying and authoritative even when individual values
+            // overlap the editor echo ring.
+            let lifecycle_baseline_queue = generation != 0
+                && (self.editor_gestures_active[index].load(SeqCst) != 0
+                    || self.editor_gesture_end_generations[index].load(SeqCst) == generation)
+                && points
+                    .iter()
+                    .all(|(_, value)| value.to_bits() == baseline_bits);
+            if lifecycle_baseline_queue {
+                automation.count[index] = 0;
                 continue;
             }
-            // Filter only a queue consisting entirely of editor echoes. A
-            // mixed queue is genuine host automation with an incidental echo
-            // point; removing part of it would corrupt sample-accurate ramps.
-            let has_non_echo = points.iter().any(|point| {
-                params[index].load(Relaxed) != point.1.to_bits()
-                    && !self.is_tracked_editor_echo(index, point.1)
+            let mut last_echo_sequence = 0u64;
+            let mut echo_sequences_ordered = true;
+            let mut saw_tracked_echo = false;
+            let mut saw_lifecycle_baseline = false;
+            let has_non_echo = points.iter().enumerate().any(|(point_index, point)| {
+                if let Some(sequence) = self.tracked_editor_echo_sequence(index, point.1) {
+                    saw_tracked_echo = true;
+                    echo_sequences_ordered &= sequence >= last_echo_sequence;
+                    last_echo_sequence = sequence;
+                    return false;
+                }
+                let generation = self.editor_gesture_generations[index].load(SeqCst);
+                let inactive_lifecycle_baseline = count == 1
+                    && point_index == 0
+                    && point.0 == 0
+                    && point.1.to_bits() == baseline_bits
+                    && generation != 0
+                    && (self.editor_gestures_active[index].load(SeqCst) != 0
+                        || self.editor_gesture_end_generations[index].load(SeqCst) == generation);
+                if inactive_lifecycle_baseline {
+                    // Some hosts emit one zero-frame restoration of the gesture
+                    // baseline immediately before or after endEdit. That
+                    // single-point lifecycle echo is not a new automation
+                    // intention. Multi-point/time-varying queues bypass this
+                    // exact-case filter and remain authoritative even when
+                    // their first point is the same baseline.
+                    saw_lifecycle_baseline = true;
+                    return false;
+                }
+                if params[index].load(Relaxed) == point.1.to_bits() {
+                    return false;
+                }
+                // Hosts commonly start an echo ramp at the value current when
+                // the gesture began. That initial contextual point is not an
+                // editor perform notification, but it also carries no new value.
+                point_index != 0 || point.1.to_bits() != baseline_bits
             });
-            if !has_non_echo {
+            if !has_non_echo
+                && (saw_tracked_echo || saw_lifecycle_baseline)
+                && echo_sequences_ordered
+            {
                 automation.count[index] = 0;
             }
         }

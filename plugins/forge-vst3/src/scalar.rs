@@ -9,7 +9,7 @@ use rizz_vm::forge::{
     Draft, Target,
     control::{
         Gesture, ScalarControl, ScalarGestureEnd, ScalarSnapshot, ScalarTransaction,
-        osc1_position_drag,
+        rotary_control_drag,
     },
 };
 
@@ -150,8 +150,10 @@ impl HeadlessScalarAdapter {
         let Some(gesture) = self.begin_transaction_with_probe(key, index, probe) else {
             return kResultFalse;
         };
+        let baseline = gesture.transaction.baseline_normalized();
         let result = self.channel.begin_edit(index);
         if result == kResultOk {
+            self.channel.note_editor_gesture_baseline(index, baseline);
             self.gesture = Some(gesture);
         }
         result
@@ -300,15 +302,14 @@ impl HeadlessScalarAdapter {
         self.change(Gesture::SetPosition(value))
     }
 
-    pub(crate) fn drag_osc1_position(&mut self, dx: f32, dy: f32, fine: bool) -> tresult {
+    pub(crate) fn drag_rotary(&mut self, dx: f32, dy: f32, fine: bool) -> tresult {
         let Some(gesture) = self.gesture.as_mut() else {
             return kResultFalse;
         };
-        if gesture.transaction.control().key() != "osc1.pos" || !Self::fresh(gesture, &self.channel)
-        {
+        if !Self::fresh(gesture, &self.channel) {
             return kResultFalse;
         }
-        match osc1_position_drag(&mut gesture.transaction, &mut gesture.draft, dx, dy, fine) {
+        match rotary_control_drag(&mut gesture.transaction, &mut gesture.draft, dx, dy, fine) {
             Ok(true) => {
                 let normalized = gesture.transaction.control().normalized();
                 if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
@@ -325,6 +326,11 @@ impl HeadlessScalarAdapter {
             Ok(false) => kResultOk,
             Err(_) => kResultFalse,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drag_osc1_position(&mut self, dx: f32, dy: f32, fine: bool) -> tresult {
+        self.drag_rotary(dx, dy, fine)
     }
 
     pub(crate) fn step_with_fine(&mut self, units: f64, fine: bool) -> tresult {
@@ -408,6 +414,14 @@ impl HeadlessScalarAdapter {
                 | Ok(ScalarGestureEnd::Commit { .. }) => {}
                 Err(_) => result = kResultFalse,
             }
+        }
+        if !fresh {
+            // A superseding host write owns the bank even if a perform race
+            // already wrote a later local draft into it. Repairing to the last
+            // validated authoritative host value is not user writeback: it
+            // prevents the stale draft from being serialized after the host
+            // wins and then stops emitting parameter-change queues.
+            let _ = Self::reconcile_host_value(&self.channel, gesture.index);
         }
         // Closing the editor never writes a baseline or current value back.
         // It only closes the host gesture so automation recording is not left open.
