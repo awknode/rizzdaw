@@ -564,6 +564,14 @@ impl Dependencies {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RenderClock {
+    Score,
+    Live,
+    // Free-running performance clock, stationary project automation.
+    Stopped(i64),
+}
+
 pub struct ForgeNode {
     dependencies: Dependencies,
     patch: Patch,
@@ -1114,7 +1122,7 @@ impl ForgeNode {
     }
 
     #[inline]
-    fn controls(&self, sample: i64, hooks: &mut impl Hooks) -> ControlFrame {
+    fn controls_at(&self, sample: i64, automation_at: i64, hooks: &mut impl Hooks) -> ControlFrame {
         let rate = self.map.sample_rate();
         let bpm = self.map.tempo().get();
         let clock = Clock {
@@ -1151,7 +1159,7 @@ impl ForgeNode {
         // Absolute sample lookup also covers loop wraps and chase. Leave
         // offsets, taper and smoothing to the existing M2 / voice path.
         for curve in &self.automation {
-            curve.apply(sample, &mut bases);
+            curve.apply(automation_at, &mut bases);
         }
         let mut inputs = bases.map(|base_plain| TrackInput {
             sample,
@@ -1178,14 +1186,30 @@ impl ForgeNode {
         }
     }
 
-    fn sample(&mut self, at: i64, hooks: &mut impl Hooks, mut refresh: u32) -> Stereo {
+    #[cfg(test)]
+    fn controls(&self, at: i64, hooks: &mut impl Hooks) -> ControlFrame {
+        self.controls_at(at, at, hooks)
+    }
+
+    #[cfg(test)]
+    fn sample(&mut self, at: i64, hooks: &mut impl Hooks, refresh: u32) -> Stereo {
+        self.sample_at(at, at, hooks, refresh)
+    }
+
+    fn sample_at(
+        &mut self,
+        at: i64,
+        automation_at: i64,
+        hooks: &mut impl Hooks,
+        mut refresh: u32,
+    ) -> Stereo {
         while let Some(&edge) = self.edges.get(self.state.cursor)
             && edge.at == at
         {
             self.edge(edge, hooks);
             self.state.cursor += 1;
         }
-        let frame = self.controls(at, hooks);
+        let frame = self.controls_at(at, automation_at, hooks);
         // ±2 semitones is the adapter-independent live pitch-bend range. A
         // zero default preserves every compiled-score bit exactly.
         self.state.voices.pitch_bend(frame.performance[1] * 2.);
@@ -1398,7 +1422,14 @@ impl ForgeNode {
         } else {
             ALL_TARGETS
         };
-        self.render_block(positions, (left, right), &mut (), refresh, &[], true);
+        self.render_block(
+            positions,
+            (left, right),
+            &mut (),
+            refresh,
+            &[],
+            RenderClock::Score,
+        );
     }
 
     pub fn render_with(
@@ -1409,7 +1440,14 @@ impl ForgeNode {
         hooks: &mut impl Hooks,
     ) {
         // Host automation can change any input on any frame.
-        self.render_block(positions, (left, right), hooks, ALL_TARGETS, &[], true);
+        self.render_block(
+            positions,
+            (left, right),
+            hooks,
+            ALL_TARGETS,
+            &[],
+            RenderClock::Score,
+        );
     }
 
     /// Render a streaming instrument block. `positions` are the host/project
@@ -1424,7 +1462,35 @@ impl ForgeNode {
         right: &mut [f32],
         hooks: &mut impl Hooks,
     ) {
-        self.render_block(positions, (left, right), hooks, ALL_TARGETS, events, false);
+        self.render_block(
+            positions,
+            (left, right),
+            hooks,
+            ALL_TARGETS,
+            events,
+            RenderClock::Live,
+        );
+    }
+
+    /// Let held notes, their envelopes and LFOs advance while the musician
+    /// auditions a sound at a stationary cursor. Only the lane lookup is held.
+    pub(crate) fn render_live_held(
+        &mut self,
+        positions: &[i64],
+        events: &[LiveEvent],
+        left: &mut [f32],
+        right: &mut [f32],
+        hooks: &mut impl Hooks,
+        stopped_at: i64,
+    ) {
+        self.render_block(
+            positions,
+            (left, right),
+            hooks,
+            ALL_TARGETS,
+            events,
+            RenderClock::Stopped(stopped_at),
+        );
     }
 
     fn render_block(
@@ -1434,8 +1500,9 @@ impl ForgeNode {
         hooks: &mut impl Hooks,
         subsequent: u32,
         live_events: &[LiveEvent],
-        chase_jumps: bool,
+        clock: RenderClock,
     ) {
+        let chase_jumps = matches!(clock, RenderClock::Score);
         let (left, right) = output;
         left.fill(0.);
         right.fill(0.);
@@ -1459,7 +1526,11 @@ impl ForgeNode {
                 self.chase(at, hooks);
             }
             self.state.next = at.checked_add(1);
-            [*l, *r] = self.sample(at, hooks, refresh);
+            let automation_at = match clock {
+                RenderClock::Stopped(cursor) => cursor,
+                RenderClock::Live | RenderClock::Score => at,
+            };
+            [*l, *r] = self.sample_at(at, automation_at, hooks, refresh);
             refresh = subsequent;
         }
     }

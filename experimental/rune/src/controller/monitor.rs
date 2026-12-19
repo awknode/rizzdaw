@@ -117,7 +117,18 @@ impl Output {
         }
     }
 
-    pub(super) fn mix(&mut self, out: &mut [&mut [f32]], frames: usize) {
+    #[cfg(test)]
+    fn mix(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        self.mix_following(out, &vec![-1; frames], 0);
+    }
+
+    pub(super) fn mix_following(
+        &mut self,
+        out: &mut [&mut [f32]],
+        positions: &[i64],
+        stopped_at: i64,
+    ) {
+        let frames = positions.len();
         if frames == 0 {
             return;
         }
@@ -154,12 +165,16 @@ impl Output {
         let Some(voice) = &mut self.voice else {
             return;
         };
-        for start in (0..frames).step_by(BLOCK) {
-            let n = (frames - start).min(BLOCK);
+        for (i, run) in positions.chunks(BLOCK).enumerate() {
+            let start = i * BLOCK;
+            let n = run.len();
             let (left, right) = (&mut self.left[..n], &mut self.right[..n]);
             left.fill(0.);
             right.fill(0.);
-            if voice.process(&self.inputs, left, right).is_err() {
+            if voice
+                .process_following(&self.inputs, run, stopped_at, left, right)
+                .is_err()
+            {
                 voice.panic();
             }
             self.inputs.clear();
@@ -214,6 +229,9 @@ impl super::DocumentController {
         self.audio.monitor.silence();
     }
 }
+
+#[cfg(test)]
+mod follow_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,5 @@
-//! The real-time engine: [`Engine::process_block`] is the one real-time
-//! entry point (SPEC §3.5, R-RT-01..04, R-ENG-01..05).
+//! The real-time engine: [`Engine::process_block`] and its position-reporting
+//! variant share one callback path (SPEC §3.5, R-RT-01..04, R-ENG-01..05).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -280,6 +280,7 @@ impl Transport {
         rt: &mut crate::plan::RtState,
         n: usize,
         tgain: &mut [f32],
+        positions: &mut [i64],
     ) {
         let mut off = 0;
         while off < n {
@@ -293,7 +294,15 @@ impl Transport {
             // Past it the cleared sources stay silent, but output, fades and
             // device tails still advance. len is bounded by cfg.max_block.
             let end = self.position.saturating_add(len as i64);
-            render_clips(plan, rt, off, self.position..end);
+            // Capture the actual source range even for plans that don't
+            // need an internal rt.positions buffer. MAX stays exclusive.
+            let segment = self.position..end;
+            if let Some(dst) = positions.get_mut(off..) {
+                for (slot, sample) in dst.iter_mut().zip(segment.clone()) {
+                    *slot = sample;
+                }
+            }
+            render_clips(plan, rt, off, segment);
             for g in &mut tgain[off..off + len] {
                 if self.stopping {
                     self.fade_pos = self.fade_pos.saturating_sub(1);
@@ -562,7 +571,7 @@ impl Engine {
         self.status.add_xrun();
     }
 
-    /// The one real-time entry point (§3.5, R-RT-01): renders `frames`
+    /// The real-time callback (§3.5, R-RT-01): renders `frames`
     /// frames into the planar channels `out` (channel 0 = left, 1 = right,
     /// others silent; a single channel receives the mono sum). Capped to the
     /// shortest channel, or zero frames when no output channel is supplied.
@@ -572,7 +581,21 @@ impl Engine {
     /// (R-RT-03). A host panic switches to silence-and-reset (§8); that last
     /// resort cannot make the panic machinery or its hook RT-safe.
     pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
-        self.process_with_tap(out, frames, None);
+        self.process_callback(out, frames, None, &mut []);
+    }
+
+    /// Like [`Self::process_block`], also reporting each frame's source
+    /// timeline sample before device latency, including start and stop fades.
+    /// The entire scratch slice is overwritten: stopped, faulted and otherwise
+    /// unrendered slots receive `-1`. Short scratch captures just the prefix
+    /// without limiting audio processing.
+    pub fn process_block_with_positions(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        positions: &mut [i64],
+    ) {
+        self.process_callback(out, frames, None, positions);
     }
 
     /// The optional offline tap borrows its destination for this call only.
@@ -582,14 +605,28 @@ impl Engine {
         frames: usize,
         tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
     ) {
+        self.process_callback(out, frames, tap, &mut []);
+    }
+
+    fn process_callback(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+        positions: &mut [i64],
+    ) {
         let t0 = self.clock.now();
+        positions.fill(-1);
         let frames = frames.min(out.iter().map(|c| c.len()).min().unwrap_or(0));
-        let result = catch_unwind(AssertUnwindSafe(|| self.process_inner(out, frames, tap)));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            self.process_inner(out, frames, tap, positions)
+        }));
         if let Err(payload) = result {
             // Do not deallocate the payload on the audio thread.
             std::mem::forget(payload);
             self.enter_fault();
             silence(out, frames);
+            positions.fill(-1);
         }
         self.status.set_playing(self.transport.playing);
         self.status.set_position_samples(self.transport.position);
@@ -794,6 +831,7 @@ impl Engine {
         out: &mut [&mut [f32]],
         frames: usize,
         mut tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+        positions: &mut [i64],
     ) {
         // 1. Bound both drains even under concurrent refills. Snapshot
         // commands first so plans submitted before them are visible too.
@@ -887,7 +925,8 @@ impl Engine {
                 }
             }
             clear_sources(rt, n);
-            transport.run(plan, rt, n, &mut tgain[..n]);
+            let chunk_positions = positions.get_mut(off..).unwrap_or_default();
+            transport.run(plan, rt, n, &mut tgain[..n], chunk_positions);
             let capture = tap
                 .as_mut()
                 .and_then(|(id, dst)| Some((plan.find_track(*id)?, dst.get_mut(off..off + n)?)));
@@ -946,3 +985,6 @@ fn silence(out: &mut [&mut [f32]], frames: usize) {
         ch[..n].fill(0.0);
     }
 }
+
+#[cfg(test)]
+mod position_tests;

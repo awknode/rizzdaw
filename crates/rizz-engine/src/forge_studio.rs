@@ -6,9 +6,10 @@
 //! unsafe generation access is needed. This is independent of score playback.
 //!
 //! Bridge UI/MIDI via a bounded queue of copyable [`Event`]s. Pass a sorted
-//! slice to [`StudioInstrument::process`] every callback, including empty
-//! slices through releases. Split large callbacks into prepared-size chunks,
-//! rebasing event offsets; mix the returned planar scratch into the monitor.
+//! slice to [`StudioInstrument::process`] or [`StudioInstrument::process_following`]
+//! every callback, including empty slices through releases. Split large callbacks
+//! into prepared-size chunks, rebasing event offsets; mix the returned planar
+//! scratch into the monitor.
 //! If the producer loses an event, signal overflow out of band (e.g. atomic
 //! flag), discard stale queued events and call [`StudioInstrument::panic`]
 //! on the audio lane. Never rely on enqueueing a final key-up in a full queue.
@@ -18,7 +19,10 @@ use crate::{
         AdapterEvent, BEND, ControlHook, ForgeLiveError, PRESSURE, RenderState, SUSTAIN, WHEEL,
         patch_parameters, push_adapter,
     },
-    forge_node::{ForgeNode, Hooks, lanes::RackInputs},
+    forge_node::{
+        ForgeNode, Hooks,
+        lanes::{Lanes, RackInputs},
+    },
     forge_patch::RecipeBanks,
     music_rack::MusicRack,
     rack::macro_lanes,
@@ -126,7 +130,13 @@ pub enum ProcessError {
 /// Move this small handle, never clone or share its render state.
 pub struct StudioInstrument {
     render: Box<RenderState>,
-    rack_bases: bool,
+    node_bases: bool,
+}
+
+enum Clock<'a> {
+    Free,
+    Rolling(&'a [i64]),
+    Stopped(i64),
 }
 
 // The score node owns the exact plain bases (including logarithmic ranges).
@@ -139,7 +149,7 @@ impl Hooks for PerformanceOnly {
     }
 }
 
-fn manual_rack(track: &Track) -> Result<Option<RackInputs>, String> {
+fn track_rack(track: &Track, follow: bool) -> Result<Option<RackInputs>, String> {
     // Keep the same neutral instrument-chain constraint as BoundSource::live_midi.
     // RackInputs also validates the mappings, stages and direct lane conflicts.
     let Some(rack) = MusicRack::read(track)? else {
@@ -163,11 +173,21 @@ fn manual_rack(track: &Track) -> Result<Option<RackInputs>, String> {
     }
     // With no macro lanes the canonical rack compiler uses each manual value
     // as a constant. Project onto a worker-local copy only when necessary.
-    if macro_lanes::Lanes::read(track)?.lanes.is_empty() {
+    if follow || macro_lanes::Lanes::read(track)?.lanes.is_empty() {
         return RackInputs::read(track);
     }
     let fields = macro_lanes::Lanes::default().apply(track)?;
     RackInputs::read(&track.clone().with_passthrough(fields))
+}
+
+fn enabled_patch(track: &Track) -> Result<&str, ForgeLiveError> {
+    track
+        .native_instrument()
+        .filter(|slot| {
+            slot.enabled && slot.patch_json.len() <= NativeInstrumentSlot::MAX_PATCH_BYTES
+        })
+        .map(|slot| slot.patch_json.as_str())
+        .ok_or(ForgeLiveError::InvalidPatch)
 }
 
 impl StudioInstrument {
@@ -178,7 +198,14 @@ impl StudioInstrument {
         sample_rate: u32,
         max_frames: usize,
     ) -> Result<Self, ForgeLiveError> {
-        Self::prepare_with_rack(patch_json, None, sample_rate, max_frames)
+        Self::prepare_with_bases(
+            patch_json,
+            None,
+            Lanes::default(),
+            sample_rate,
+            max_frames,
+            TempoBpm::DEFAULT,
+        )
     }
 
     /// Worker only. Snapshot the enabled native instrument and the manual
@@ -188,36 +215,59 @@ impl StudioInstrument {
         sample_rate: u32,
         max_frames: usize,
     ) -> Result<Self, ForgeLiveError> {
-        let slot = track
-            .native_instrument()
-            .filter(|slot| {
-                slot.enabled && slot.patch_json.len() <= NativeInstrumentSlot::MAX_PATCH_BYTES
-            })
-            .ok_or(ForgeLiveError::InvalidPatch)?;
-        let rack = manual_rack(track).map_err(|_| ForgeLiveError::InvalidPatch)?;
-        Self::prepare_with_rack(&slot.patch_json, rack, sample_rate, max_frames)
+        let patch = enabled_patch(track)?;
+        let rack = track_rack(track, false).map_err(|_| ForgeLiveError::InvalidPatch)?;
+        Self::prepare_with_bases(
+            patch,
+            rack,
+            Lanes::default(),
+            sample_rate,
+            max_frames,
+            TempoBpm::DEFAULT,
+        )
     }
 
-    fn prepare_with_rack(
-        patch_json: &str,
-        rack: Option<RackInputs>,
+    /// Worker only. Compile a direct instrument's rack and plain automation at
+    /// the project tempo, without scheduling its clips. Reprepare on tempo edits.
+    pub fn prepare_following(
+        track: &Track,
         sample_rate: u32,
         max_frames: usize,
+        bpm: f64,
+    ) -> Result<Self, ForgeLiveError> {
+        let patch = enabled_patch(track)?;
+        if !crate::forge_score::live_midi(track) {
+            return Err(ForgeLiveError::InvalidPatch);
+        }
+        let tempo = TempoBpm::new(bpm).map_err(|_| ForgeLiveError::InvalidPatch)?;
+        let rack = track_rack(track, true).map_err(|_| ForgeLiveError::InvalidPatch)?;
+        let lanes = Lanes::read(track).map_err(|_| ForgeLiveError::InvalidPatch)?;
+        Self::prepare_with_bases(patch, rack, lanes, sample_rate, max_frames, tempo)
+    }
+
+    fn prepare_with_bases(
+        patch_json: &str,
+        rack: Option<RackInputs>,
+        lanes: Lanes,
+        sample_rate: u32,
+        max_frames: usize,
+        tempo: TempoBpm,
     ) -> Result<Self, ForgeLiveError> {
         if !(1..=MAX_FRAMES).contains(&max_frames) {
             return Err(ForgeLiveError::InvalidPatch);
         }
-        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, sample_rate)
-            .map_err(|_| ForgeLiveError::InvalidPatch)?;
+        let map =
+            ConstantTempoMap::new(tempo, sample_rate).map_err(|_| ForgeLiveError::InvalidPatch)?;
         let mut patch = RecipeBanks::default()
             .bind(patch_json)
             .map_err(|_| ForgeLiveError::InvalidPatch)?;
-        let rack_bases = rack.is_some();
+        let node_bases = rack.is_some() || !lanes.lanes.is_empty();
         patch.rack = rack;
+        patch.automation = lanes;
         let node = ForgeNode::prepare(map, patch, &[]).map_err(|_| ForgeLiveError::InvalidPatch)?;
         let mut render = Box::new(RenderState::prepared(node, max_frames));
         render.automation.initial = patch_parameters(patch_json);
-        Ok(Self { render, rack_bases })
+        Ok(Self { render, node_bases })
     }
 
     /// Optional project clock anchor for the next sample. Live voices survive
@@ -278,10 +328,37 @@ impl StudioInstrument {
         left: &mut [f32],
         right: &mut [f32],
     ) -> Result<(), ProcessError> {
+        self.process_block(events, None, left, right)
+    }
+
+    /// As [`Self::process`], with one arrangement sample per output frame.
+    /// Nonnegative positions may jump without retriggering held notes. Negative
+    /// positions let the live clock run on while lanes stay at `stopped_at`.
+    pub fn process_following(
+        &mut self,
+        events: &[Event],
+        positions: &[i64],
+        stopped_at: i64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> Result<(), ProcessError> {
+        self.process_block(events, Some((positions, stopped_at)), left, right)
+    }
+
+    fn process_block(
+        &mut self,
+        events: &[Event],
+        following: Option<(&[i64], i64)>,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> Result<(), ProcessError> {
         let frames = left.len();
         if frames != right.len()
             || frames > self.render.positions.len()
-            || self.render.frame.checked_add(frames as i64).is_none()
+            || match following {
+                Some((positions, _)) => positions.len() != frames,
+                None => self.render.frame.checked_add(frames as i64).is_none(),
+            }
         {
             self.panic();
             left.fill(0.);
@@ -299,28 +376,42 @@ impl StudioInstrument {
         } else {
             None
         };
-        if let Some(error) = error {
+        let mut events = if error.is_some() {
             self.panic();
-            self.segment(left, right);
-            return Err(error);
+            [].iter()
+        } else {
+            events.iter()
         }
+        .peekable();
 
         // Split on event boundaries so MIDI control steps never interpolate
         // backward from the next callback. Gates within a group all have offset
         // zero, but are seeded at the actual sample by the canonical renderer.
         let mut start = 0;
-        for group in events.chunk_by(|a, b| a.sample() == b.sample()) {
-            let at = group[0].sample() as usize;
-            if start < at {
-                self.segment(&mut left[start..at], &mut right[start..at]);
-            }
-            for &event in group {
+        while start < frames {
+            while let Some(&event) = events.next_if(|e| e.sample() as usize == start) {
                 self.queue(event);
             }
-            start = at;
+            let end = events.peek().map_or(frames, |e| e.sample() as usize);
+            if let Some((positions, stopped_at)) = following {
+                // A loop or seek is just a different position inside a rolling run.
+                for run in positions[start..end].chunk_by(|a, b| a.is_negative() == b.is_negative())
+                {
+                    let clock = if run.first().is_some_and(|&at| at < 0) {
+                        Clock::Stopped(stopped_at)
+                    } else {
+                        Clock::Rolling(run)
+                    };
+                    let next = start + run.len();
+                    self.segment(clock, &mut left[start..next], &mut right[start..next]);
+                    start = next;
+                }
+            } else {
+                self.segment(Clock::Free, &mut left[start..end], &mut right[start..end]);
+                start = end;
+            }
         }
-        self.segment(&mut left[start..], &mut right[start..]);
-        Ok(())
+        error.map_or(Ok(()), Err)
     }
 
     fn queue(&mut self, event: Event) {
@@ -374,29 +465,46 @@ impl StudioInstrument {
         push_adapter(&mut self.render, gate);
     }
 
-    fn segment(&mut self, left: &mut [f32], right: &mut [f32]) {
+    fn segment(&mut self, clock: Clock<'_>, left: &mut [f32], right: &mut [f32]) {
         let render = &mut *self.render;
         render.merge_and_convert(left.len() as i32);
         render.adapter_events.clear();
         // The shared runtime seeds every block from its parameter bank. Here
         // sustain is a MIDI edge, so carry its resulting level across segments.
         render.automation.initial[SUSTAIN] = f64::from(render.lanes.sustain);
-        if !self.rack_bases {
+        if matches!(clock, Clock::Free) && !self.node_bases {
             render.render_live_block(render.frame, left, right);
         } else if let Some(node) = &mut render.node {
-            // process checked scratch capacity and clock bounds. MIDI levels
-            // are constant until the next event boundary, including bend.
-            let positions = &mut render.positions[..left.len()];
-            for position in positions.iter_mut() {
-                *position = render.frame;
-                render.frame += 1;
-            }
+            // Continue free-running from the last rolling frame, never from a
+            // negative transport marker or the stationary automation cursor.
+            let positions: &[i64] = match clock {
+                Clock::Rolling(run) => {
+                    if let Some(last) = run.last() {
+                        render.frame = last.saturating_add(1);
+                    }
+                    run
+                }
+                Clock::Free | Clock::Stopped(_) => {
+                    let scratch = &mut render.positions[..left.len()];
+                    for position in scratch.iter_mut() {
+                        *position = render.frame;
+                        render.frame = render.frame.saturating_add(1);
+                    }
+                    scratch
+                }
+            };
             let mut hook = PerformanceOnly(ControlHook::new(&render.automation).performance());
-            node.render_live(positions, &render.live_events, left, right, &mut hook);
+            if let Clock::Stopped(at) = clock {
+                node.render_live_held(positions, &render.live_events, left, right, &mut hook, at);
+            } else {
+                node.render_live(positions, &render.live_events, left, right, &mut hook);
+            }
         }
     }
 }
 
+#[cfg(test)]
+mod follow_tests;
 #[cfg(test)]
 mod tests;
 

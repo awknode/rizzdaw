@@ -35,6 +35,7 @@ type Prepared = (EngineConfig, EngineHandle, RetireQueue);
 
 struct Renderer {
     engine: Option<Engine>,
+    positions: Vec<i64>,
     monitor: super::monitor::Output,
     prepared: mpsc::Sender<Result<Prepared>>,
     position_ticks: Arc<AtomicI64>,
@@ -42,7 +43,9 @@ struct Renderer {
 
 impl AudioRenderer for Renderer {
     // Called synchronously off RT for initial null and negotiated device formats.
-    fn prepare(&mut self, rate: u32, _: usize) {
+    fn prepare(&mut self, rate: u32, max_block: usize) {
+        // The bridge may renegotiate block size without a rate change.
+        self.positions.resize(max_block, -1);
         if self
             .engine
             .as_ref()
@@ -68,8 +71,18 @@ impl AudioRenderer for Renderer {
 
     fn process(&mut self, out: &mut [&mut [f32]], frames: usize) {
         if let Some(engine) = &mut self.engine {
-            engine.process_block(out, frames);
-            self.monitor.mix(out, frames);
+            // The engine owns seeks, loop wraps and stop fades. A callback
+            // can span multiple source ranges even at a constant tempo.
+            if let Some(positions) = self.positions.get_mut(..frames) {
+                engine.process_block_with_positions(out, frames, positions);
+                if !engine.is_faulted() {
+                    self.monitor
+                        .mix_following(out, positions, engine.position_samples());
+                }
+            } else {
+                // Defensive only: the bridge chunks to the prepared maximum.
+                engine.process_block(out, frames);
+            }
             // A submitted tempo may still be queued or skipped. Publish the
             // head using the installed map, borrowing the plan only in place.
             if let Some(plan) = engine.active_plan() {
@@ -151,6 +164,7 @@ impl Audio {
         let (monitor, monitor_output) = super::monitor::channel();
         let renderer = Box::new(Renderer {
             monitor: monitor_output,
+            positions: Vec::new(),
             engine: None,
             prepared: tx,
             position_ticks: position_ticks.clone(),

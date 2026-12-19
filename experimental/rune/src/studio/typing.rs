@@ -103,11 +103,7 @@ fn prepare(s: &mut Studio, tx: &mut Tx) {
         .name("forge-monitor".into())
         .spawn(move || {
             let result =
-                Voice::prepare_for_track(&track, rate, rizz_engine::forge_studio::MAX_FRAMES)
-                    .map(|mut voice| {
-                        voice.set_transport(bpm, 0, 0.);
-                        voice
-                    })
+                Voice::prepare_following(&track, rate, rizz_engine::forge_studio::MAX_FRAMES, bpm)
                     .map_err(|_| "Unable to prepare Forge monitor".to_owned());
             let _ = send.send(result);
         });
