@@ -2364,6 +2364,53 @@ fn peak_indicator_vectors_cover_measurement_hold_reset_overrange_and_unavailable
 }
 
 #[test]
+fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
+    let report = vectors::validate_lfo_section_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert_eq!(report.compact.frame.required_height, 434.);
+    assert_eq!(report.expanded.frame.required_height, 328.);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert_eq!(report.focus_order, (1..=12).collect::<Vec<_>>());
+    assert_eq!(report.focus_keys[0], "lfo1.shape");
+    assert_eq!(report.focus_keys[1], "lfo1.sync");
+    assert_eq!(report.focus_keys[2], "lfo1.origin");
+    assert_eq!(report.focus_keys[11], "lfo1.count");
+    assert_eq!(report.default_rate_label, "1/4");
+    assert_eq!(report.default_division_label.as_deref(), Some("1/4"));
+    assert!(!report.default_origin_free_enabled);
+    assert!(report.default_origin_note_enabled);
+    assert!(report.free_rate_enabled_after_free_sync);
+    assert!(report.free_origin_enabled_after_free_sync);
+    assert!(report.division_disabled_while_origin_free);
+    assert_eq!(report.free_rate_text, "2.00 Hz");
+    assert_eq!(report.triplet_division_label.as_deref(), Some("1/8T"));
+    assert_eq!(report.typed_min_phase_normalized, 0.);
+    assert_eq!(report.typed_max_phase_normalized, 1.);
+    assert!((report.fine_phase_delta - 0.001).abs() < 1e-12);
+    assert!(report.width_enabled_for_pulse);
+    assert!(report.width_disabled_for_square);
+    assert!(report.count_enabled_for_steps);
+    assert!(report.count_disabled_for_sine);
+    assert!(report.global_on_disabled_for_note_origin);
+    assert_eq!(
+        report.pattern_preview_kind,
+        super::lfo::LfoPreviewKind::RatePattern
+    );
+    assert_eq!(report.pattern_step_count, 3);
+    assert_eq!(report.pattern_total_ticks, 3200);
+    assert!(report.waveform_hidden_for_pattern);
+    assert!(report.sync_free_disabled_with_pattern);
+    assert!(report.preview_matches_canonical_analysis);
+    assert!(report.gate_matches_canonical_analysis);
+    assert!(report.phase_cancel_restored_opening_patch);
+    assert_eq!(report.independent_rate_labels, ["2.00 Hz", "4.00 Hz"]);
+    assert!(report.compact_hit_geometry_valid);
+    assert!(report.expanded_hit_geometry_valid);
+}
+
+#[test]
 fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() {
     let report = vectors::validate_envelope_adsr_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
