@@ -2,6 +2,14 @@
 
 Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Round 2 was on `7e906e2c`. Round 3 was on `4f9ccfa92ca69f6f0e7c0910af5c95319457a985`. No independent merge for musicians.
 
+### Daily driver · Round 4 intake
+
+Baba's independent report on `ee161cdfba9433e7f185dc741d82415e18f11759` closes **CLI live parity** (four patches + control, zero sample difference) and **Voice Glide** (2 s → M7 100%, 14+ intermediate pitch frames). Retain as regression evidence. The 1920×1080 run reached first note in 1.49 s and completed the repeat in 24.55 s (8 pass, 1 partial, 1 blocked); extra tasks 9 pass, 1 partial, 2 failed/blocked. Pinned GUI production stopped at a missing export portal. Separate full-length production is not proof of that path. No subjective listening result.
+
+- [Matched before/after failures](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875684157): stationary Toggle across frames, exact Glide entry and notched wheel through `5a128ddf`.
+- [Delivery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875769044) `94df449f`: Output → Enter path below Render WAV, Bounce stems or Mix + stems. Confirm a new file or existing parent directory. Master and numbered sources publish together in a fresh folder. Afterglow: stereo 96,000 frames, peak 0.597, four aligned non-silent stems. [Variations and mono recall](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875783547). Native non-portal desktop and real production files remain separate gates.
+- [Private fixture request](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7875677631): copies only, preserve originals, no public attachments. On receipt check both projects, 24-preset bank, minimal reproductions, 64 bars at 112 BPM, 2,386 notes, eight patch identities, eleven stems, 6,582,857 frames at 48 kHz. Record validation, save/reopen changes, first/last onsets, channel/level, callback deadlines, CPU, memory and disk. Preserve artist choices; spectral differences alone are not a synthesis fault.
+
 ### Live track mix · LX-WET-113
 
 [Shared Windows QA and Baba checkpoint](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7875156891) `3210bc9fa2d7a5397094f4ace04557317a161b7d`, tree `ed768585f3e5d93202d39388d56fac4b8694f5cc`. [RE-WET-187](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875150834) on this exact tree: 77/77 focused tests passed, including mixer 5, positions 4, Studio instrument 18, Forge node 29, audio 3, monitor 10, typing 1 and MIDI 7.
