@@ -105,6 +105,17 @@ pub(super) fn ordered_items(section: usize) -> Vec<&'static Descriptor> {
         .filter(|d| group(d.key) == Some(section))
         .collect();
     let suffixes: &[&str] = match section {
+        // Voice cohesive order: mode, polyphony, routing, glide time, glide
+        // trigger, then glide type. Catalog order leads with glide time,
+        // which is focus stop 4 in the shared contract.
+        0 => &[
+            "mode",
+            "polyphony",
+            "routing",
+            "glide.time",
+            "glide.trigger",
+            "glide.type",
+        ],
         3 | 4 => &[
             ".cutoff",
             ".resonance",
@@ -542,6 +553,17 @@ pub(super) fn view(
 ) -> El {
     let state = &s.forge.controls;
     let section = state.group;
+    // The voice group renders as the cohesive shared section: canonical
+    // mode/routing/glide lanes with modulated zero-base eligibility. The
+    // generic paged grid below remains for every other section.
+    if super::vsection::voice_section(section) {
+        let nav_height = 28. + 6.;
+        let mut body = col()
+            .size(w, nav_height + super::vsection::required_height(w))
+            .gap(6.);
+        body = body.child(group_nav(s, t, w, enabled, dock));
+        return body.child(super::vsection::view(s, draft, t, w, enabled, dock));
+    }
     // Envelope groups render as the cohesive shared ADSR section: canonical
     // layout, DSP preview with direct manipulation, and the retrigger lane.
     // The generic paged grid below remains for every other section.

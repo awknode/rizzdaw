@@ -1241,6 +1241,12 @@ fn main() -> anyhow::Result<()> {
                     s.switch(Page::Devices);
                 }
             }),
+            ("forge-voice", |s| {
+                forge::open_first_editor_voice(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
             ("forge-macros", |s| {
                 forge::open_first_editor_macros(s);
                 if s.page != Page::Devices {

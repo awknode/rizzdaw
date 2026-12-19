@@ -34,6 +34,8 @@ pub(crate) mod playable;
 mod playable_journey;
 #[path = "forge/viz.rs"]
 mod viz;
+#[path = "forge/vsection.rs"]
+mod vsection;
 use editor::edit;
 pub(super) use editor::select_for_editor;
 
@@ -122,6 +124,24 @@ fn open_first_editor_group(s: &mut Studio, group: usize) {
 /// Capture/verification entry: cohesive ENV1 ADSR section.
 pub(super) fn open_first_editor_env1(s: &mut Studio) {
     open_first_editor_group(s, 5);
+}
+
+/// Capture/verification entry: cohesive voice section with corrected
+/// zero-base modulated glide eligibility.
+pub(super) fn open_first_editor_voice(s: &mut Studio) {
+    open_first_editor_group(s, 0);
+    if let Some(e) = s.forge.editor.as_mut() {
+        // Canonical corrected state for capture: base glide at zero with a
+        // constant route able to raise it, so the trigger/type lanes read
+        // active through modulation eligibility and the status says so.
+        let _ = e.draft.set_plain("glide.time", 0.);
+        let _ = e.draft.route(
+            2,
+            Some(
+                serde_json::json!({"slot":2,"source":"constant","dest":"glide.time","depth":0.35}),
+            ),
+        );
+    }
 }
 
 /// Capture/verification entry: cohesive performance macro strip with seeded

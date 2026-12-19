@@ -422,14 +422,17 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     // scrolls the full section instead of clipping it.
     let group = s.forge.controls.group;
     let sound_cohesive = e.page == Page::Sound
-        && (super::adsr::envelope_number(group).is_some()
+        && (super::vsection::voice_section(group)
+            || super::adsr::envelope_number(group).is_some()
             || super::fresponse::filter_number(group).is_some()
             || super::osection::oscillator_number(group).is_some()
             || super::macstrip::macro_section(group)
             || super::lfosection::lfo_number(group).is_some());
     let cohesive_section = sound_cohesive || e.page == Page::Matrix;
     if sound_cohesive {
-        let needed = if let Some(env_n) = super::adsr::envelope_number(group) {
+        let needed = if super::vsection::voice_section(group) {
+            super::vsection::required_height(width - 16.)
+        } else if let Some(env_n) = super::adsr::envelope_number(group) {
             super::adsr::required_height(&e.draft, env_n, width - 16.)
         } else if super::fresponse::filter_number(group).is_some() {
             super::fresponse::required_height(width - 16.)
@@ -3581,6 +3584,288 @@ mod tests {
         rt.frame(0.016);
         rt.frame(0.016);
         assert!(rt.find("forge-lfo1-preview").is_some());
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        let _ = std::fs::remove_dir_all(&folder.0);
+        Ok(())
+    }
+
+    #[test]
+    fn voice_section_modes_glide_eligibility_cancel_reopen() -> anyhow::Result<()> {
+        let folder = Folder(
+            std::env::temp_dir().join(format!("rune-editor-voice-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 900.),
+            (1100., 900.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 0);
+        rt.frame(0.016);
+        rt.frame(0.016);
+
+        // Canonical structure: title, choices, scalars, status, all six lanes.
+        for key in [
+            "forge-voice",
+            "forge-voice-title",
+            "forge-voice-status",
+            "forge-voice-choices",
+            "forge-voice-scalars",
+            "forge-deep-mode",
+            "forge-deep-routing",
+            "forge-deep-glide.trigger",
+            "forge-deep-glide.type",
+        ] {
+            assert!(rt.find(key).is_some(), "missing cohesive element {key}");
+        }
+        for control in ["polyphony", "glide.time"] {
+            assert!(
+                rt.find(&format!("forge-tile-{control}")).is_some(),
+                "missing scalar lane {control}"
+            );
+        }
+
+        let choice_text = |rt: &Runtime<Studio>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .and_then(|e| e.text)
+                .unwrap_or_default()
+        };
+        let help_of = |rt: &Runtime<Studio>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .and_then(|e| e.help)
+                .unwrap_or_default()
+        };
+
+        // Voice mode is canonical focus stop 1: the roving anchor starts there.
+        for _ in 0..60 {
+            if focused(&rt).as_deref() == Some("forge-deep-mode") {
+                break;
+            }
+            send(&mut rt, rune::Key::Tab);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-mode"),
+            "voice mode is not the first keyboard stop"
+        );
+
+        // Canonical focus order: polyphony 2, routing 3, glide time 4,
+        // glide trigger 5, glide type 6.
+        let order = [
+            "forge-deep-polyphony",
+            "forge-deep-routing",
+            "forge-deep-glide.time",
+            "forge-deep-glide.trigger",
+            "forge-deep-glide.type",
+        ];
+        for key in order {
+            send(&mut rt, rune::Key::PageDown);
+            assert_eq!(
+                focused(&rt).as_deref(),
+                Some(key),
+                "focus order broken at {key}"
+            );
+        }
+
+        // Mode stepping previews into the audible draft as an ordinary edit.
+        for _ in 0..40 {
+            if focused(&rt).as_deref() == Some("forge-deep-mode") {
+                break;
+            }
+            send(&mut rt, rune::Key::PageUp);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-mode"));
+        let mode0 = choice_text(&rt, "forge-deep-mode-value");
+        assert_eq!(mode0, "Poly", "fixture does not open in Poly: {mode0:?}");
+        send(&mut rt, rune::Key::Right);
+        let mode1 = choice_text(&rt, "forge-deep-mode-value");
+        assert_ne!(mode0, mode1, "mode lane did not step");
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().draft.dirty(),
+            "mode stepping did not preview into the draft"
+        );
+
+        // Mono uses one shared voice: the polyphony lane explains inactivity
+        // while staying reachable as latent patch state.
+        let poly_help = help_of(&rt, "forge-tile-polyphony");
+        assert!(
+            poly_help.contains("inactive") && poly_help.contains("shared voice"),
+            "polyphony lane does not explain mono inactivity: {poly_help:?}"
+        );
+        let status = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-voice-status"))
+            .and_then(|e| e.text)
+            .unwrap_or_default();
+        assert!(
+            status.contains("1 shared voice"),
+            "status does not read the shared-voice sentence: {status:?}"
+        );
+
+        // Zero-base glide with no raising route: trigger/type lanes report
+        // inactivity. Force the base to zero through the canonical draft
+        // path, so the fixture state is exact regardless of preset contents.
+        let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+        rt.update(|s, _| {
+            super::edit(s, target, |draft| {
+                draft.set_plain("glide.time", 0.)?;
+                Ok(())
+            });
+        });
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let trigger_help = help_of(&rt, "forge-deep-glide.trigger");
+        assert!(
+            trigger_help.contains("inactive while base glide is zero"),
+            "trigger lane does not explain zero-base inactivity: {trigger_help:?}"
+        );
+
+        // The corrected eligibility: a route that can raise glide time keeps
+        // the behavior selectors editable even while the base stays zero.
+        rt.update(|s, _| {
+            super::edit(s, target, |draft| {
+                let slot = draft
+                    .first_free_route_slot()
+                    .ok_or_else(|| "no free matrix slot".to_owned())?;
+                draft.set_route_present(slot, true)?;
+                draft.set_route_field(
+                    slot,
+                    rizz_vm::forge::modulation::RouteField::Source,
+                    Some("constant"),
+                )?;
+                draft.set_route_field(
+                    slot,
+                    rizz_vm::forge::modulation::RouteField::Destination,
+                    Some("glide.time"),
+                )?;
+                let depth_key = format!("matrix.{slot}.depth");
+                let control = rizz_vm::forge::control::ScalarControl::bind(draft, &depth_key)
+                    .ok_or_else(|| "missing depth control".to_owned())?;
+                control.apply(draft, rizz_vm::forge::control::Gesture::SetPosition(0.75))?;
+                Ok(())
+            });
+        });
+        for _ in 0..10 {
+            rt.frame(0.016);
+        }
+        // The seeded route must actually raise the canonical travel bound,
+        // or the eligibility assertions below are meaningless.
+        let travel_high = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.modulation_travel("glide.time"))
+            .map(|t| t.high)
+            .unwrap_or_default();
+        assert!(
+            travel_high > 0.,
+            "seeded route does not raise glide travel: high {travel_high}"
+        );
+        let trigger_help = help_of(&rt, "forge-deep-glide.trigger");
+        assert!(
+            !trigger_help.contains("inactive while base glide is zero"),
+            "modulated zero-base glide still disables trigger: {trigger_help:?}"
+        );
+        // Reachable means keyboard-reachable: the lanes still step in
+        // canonical order while the base reads zero.
+        let plain_glide = rt
+            .state
+            .forge
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.plain("glide.time"))
+            .unwrap_or_default();
+        assert_eq!(plain_glide, 0., "base glide drifted off zero");
+        // Reachable means ring-reachable: rove to mode, then page down the
+        // canonical sequence to the trigger lane.
+        for _ in 0..60 {
+            if focused(&rt).as_deref() == Some("forge-deep-mode") {
+                break;
+            }
+            send(&mut rt, rune::Key::Tab);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-mode"));
+        for _ in 0..4 {
+            send(&mut rt, rune::Key::PageDown);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-glide.trigger"),
+            "trigger lane is not keyboard-reachable under modulated zero-base glide"
+        );
+        let trig0 = choice_text(&rt, "forge-deep-glide.trigger-value");
+        send(&mut rt, rune::Key::Right);
+        let trig1 = choice_text(&rt, "forge-deep-glide.trigger-value");
+        assert_ne!(
+            trig0, trig1,
+            "trigger lane does not step under modulated zero-base glide"
+        );
+        let status = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-voice-status"))
+            .and_then(|e| e.text)
+            .unwrap_or_default();
+        assert!(
+            status.contains("modulated"),
+            "status does not report modulated glide at zero base: {status:?}"
+        );
+
+        // Draft-only until Apply; cancel discards; reopen recalls the original.
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "preview edits leaked into the document before Apply"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "cancel mutated the document"
+        );
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 0);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(rt.find("forge-voice").is_some(), "reopen lost the section");
+        let mode_recalled = choice_text(&rt, "forge-deep-mode-value");
+        assert_eq!(
+            mode_recalled, "Poly",
+            "reopen did not recall the original mode: {mode_recalled:?}"
+        );
         rt.click("forge-cancel");
         rt.frame(0.016);
         let _ = std::fs::remove_dir_all(&folder.0);
