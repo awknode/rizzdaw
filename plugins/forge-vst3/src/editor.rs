@@ -15,6 +15,7 @@ use rizz_vm::forge::{
         FACTORY_BROWSER_SPACING, FactoryBrowserFrame, FactoryBrowserItem, PresetBrowser,
         factory_browser_frame, factory_browser_view,
     },
+    compare::{DRAFT_COMPARE_LABEL, DraftCompare, DraftComparePhase},
     control::{
         LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS, RotaryControlLayout,
         RotaryControlPaint, RotaryControlText, RotaryPlayableFlowLayout, ScalarGestureVisualState,
@@ -116,6 +117,8 @@ const ENV_TARGET_SURFACE_COUNT: usize = 3;
 const ENV_RESET_CONTROL: usize = ENV_TARGET_CONTROL_OFFSET + ENV_TARGET_SURFACE_COUNT;
 const AUDITION_CONTROL_OFFSET: usize = ENV_RESET_CONTROL + 1;
 const AUDITION_SURFACE_COUNT: usize = 6;
+pub(crate) const COMPARE_ENTRY_CONTROL: usize = AUDITION_CONTROL_OFFSET + AUDITION_SURFACE_COUNT;
+pub(crate) const COMPARE_RESTORE_CONTROL: usize = COMPARE_ENTRY_CONTROL + 1;
 const AUDITION_SECTION_SPACING: f32 = 8.;
 const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
 const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
@@ -603,6 +606,12 @@ struct EditorViewState {
     browser_cursor_scroll_pending: bool,
     browser_search_focused: bool,
     browser_button_bounds: LogicalRect,
+    draft_compare: DraftCompare,
+    compare_entry_bounds: LogicalRect,
+    compare_panel_bounds: LogicalRect,
+    compare_restore_bounds: LogicalRect,
+    compare_content_height: f32,
+    compare_scroll: f32,
     browser_search_bounds: LogicalRect,
     browser_clear_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
@@ -708,6 +717,11 @@ struct PaintedVisualScene {
     perform_focus_sequence: [usize; PERFORM_FOCUS_SURFACE_COUNT],
     structural_sequence: u64,
     browser_button_bounds: LogicalRect,
+    compare_entry_bounds: LogicalRect,
+    compare_panel_bounds: LogicalRect,
+    compare_restore_bounds: LogicalRect,
+    compare_content_height: f32,
+    compare_scroll: f32,
     browser_search_bounds: LogicalRect,
     browser_clear_bounds: LogicalRect,
     browser_list_bounds: LogicalRect,
@@ -1554,6 +1568,12 @@ impl EditorView {
                 browser_cursor_scroll_pending: false,
                 browser_search_focused: false,
                 browser_button_bounds: LogicalRect::new(0., 0., 0., 0.),
+                draft_compare: DraftCompare::new(),
+                compare_entry_bounds: LogicalRect::new(0., 0., 0., 0.),
+                compare_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
+                compare_restore_bounds: LogicalRect::new(0., 0., 0., 0.),
+                compare_content_height: 0.,
+                compare_scroll: 0.,
                 browser_search_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_clear_bounds: LogicalRect::new(0., 0., 0., 0.),
                 browser_list_bounds: LogicalRect::new(0., 0., 0., 0.),
@@ -5707,6 +5727,8 @@ impl EditorView {
             stored_voice_scroll,
             stored_perform_scroll,
             stored_audition_scroll,
+            mut draft_compare,
+            compare_scroll,
         ) = {
             let state = self.state.lock().unwrap();
             (
@@ -5720,6 +5742,8 @@ impl EditorView {
                 state.voice_scroll,
                 state.perform_scroll,
                 state.audition_scroll,
+                state.draft_compare.clone(),
+                state.compare_scroll,
             )
         };
         let filter_geometries = if page == EditorPage::Filters {
@@ -5781,6 +5805,7 @@ impl EditorView {
             perform_geometry,
             macro_view,
             performance_views,
+            compare_view,
         ) = {
             let mut scalar = self.scalar.lock().unwrap();
             let snapshots = (0..SCALAR_SURFACE_COUNT)
@@ -5858,6 +5883,7 @@ impl EditorView {
                 let geometry = perform_geometry?;
                 macro_strip_view(draft, geometry.content_width, geometry.macro_height).ok()
             })();
+            let compare_view = scalar.compare_view(&mut draft_compare);
             (
                 snapshots,
                 session,
@@ -5870,10 +5896,13 @@ impl EditorView {
                 perform_geometry,
                 macro_view,
                 performance_views,
+                compare_view,
             )
         };
         let snapshots = snapshots?;
         let (session_draft, local_changes) = session?;
+        self.state.lock().unwrap().draft_compare = draft_compare.clone();
+        let compare_view = compare_view.clone();
         let filter_views = filter_views?;
         let oscillator_views = oscillator_views?;
         if page == EditorPage::Voice && voice_view.is_none() {
@@ -6000,6 +6029,11 @@ impl EditorView {
         let mut audition_status_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
+        let mut compare_entry_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut compare_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut compare_restore_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut compare_content_height = 0.;
+        let scene_compare_scroll: f32;
 
         push_logical_fill_rect(
             &mut commands,
@@ -6007,8 +6041,18 @@ impl EditorView {
             0x0017_2027,
             scale,
         );
+        let compare_entry_enabled = compare_view
+            .as_ref()
+            .is_some_and(|view| view.compare_enabled);
+        let compact_compare_chrome = compare_entry_enabled && logical_width < 760.;
         let compact_header = logical_width < 560.;
-        let name_width = if compact_header { 54. } else { 150. };
+        let name_width = if compact_compare_chrome {
+            40.
+        } else if compact_header {
+            54.
+        } else {
+            150.
+        };
         let name = clipped_text(session_draft.name(), name_width, 10.);
         push_left_text(
             &mut commands,
@@ -6029,12 +6073,49 @@ impl EditorView {
         } else {
             ForgeEditState::SavedPatch
         };
-        let browser_width = if compact_header { 36. } else { 70. };
-        let output_width = if compact_header { 26. } else { 60. };
-        let audition_width = if compact_header { 26. } else { 68. };
-        let filter_width = if compact_header { 26. } else { 68. };
-        let page_width = if compact_header { 26. } else { 44. };
-        let header_gap = if compact_header { 6. } else { 8. };
+        let compact_navigation = compact_header || compact_compare_chrome;
+        let browser_width = if compact_compare_chrome {
+            32.
+        } else if compact_navigation {
+            36.
+        } else {
+            70.
+        };
+        let output_width = if compact_compare_chrome {
+            24.
+        } else if compact_navigation {
+            26.
+        } else {
+            60.
+        };
+        let audition_width = if compact_compare_chrome {
+            24.
+        } else if compact_navigation {
+            26.
+        } else {
+            68.
+        };
+        let filter_width = if compact_compare_chrome {
+            24.
+        } else if compact_navigation {
+            26.
+        } else {
+            68.
+        };
+        let page_width = if compact_compare_chrome {
+            22.
+        } else if compact_navigation {
+            26.
+        } else {
+            44.
+        };
+        let header_gap = if compact_compare_chrome {
+            1.
+        } else if compact_header {
+            6.
+        } else {
+            8.
+        };
         let browser_button_bounds = LogicalRect::new(
             (logical_width - browser_width - header_gap).max(8.),
             4.,
@@ -6083,13 +6164,20 @@ impl EditorView {
             page_width,
             22.,
         );
+        let compare_width = 104.;
+        let compare_x = oscillator_page_bounds.x - compare_width - header_gap;
+        let header_status_right = if compare_entry_enabled {
+            compare_x - 4.
+        } else {
+            oscillator_page_bounds.x
+        };
         let factory_width = factory_modification.visual_caption().len() as f32 * 6.;
         let factory_x = if compact_header {
             10. + name_width + 10.
         } else {
             174.
         };
-        let factory_fits = factory_x + factory_width + 8. <= oscillator_page_bounds.x;
+        let factory_fits = factory_x + factory_width + 8. <= header_status_right;
         if factory_fits {
             push_left_text(
                 &mut commands,
@@ -6102,7 +6190,7 @@ impl EditorView {
         }
         let edit_status_x = factory_x + factory_width + 12.;
         let edit_status_width = edit_state.visual_caption().len() as f32 * 6.;
-        if factory_fits && edit_status_x + edit_status_width + 8. <= oscillator_page_bounds.x {
+        if factory_fits && edit_status_x + edit_status_width + 8. <= header_status_right {
             push_left_text(
                 &mut commands,
                 edit_state.visual_caption(),
@@ -6134,7 +6222,7 @@ impl EditorView {
         );
         Self::push_centered_text(
             &mut commands,
-            if compact_header { "Flt" } else { "Filters" },
+            if compact_navigation { "Flt" } else { "Filters" },
             filter_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
@@ -6218,7 +6306,7 @@ impl EditorView {
         );
         Self::push_centered_text(
             &mut commands,
-            if compact_header { "Vce" } else { "Voice" },
+            if compact_navigation { "Vce" } else { "Voice" },
             voice_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
@@ -6246,7 +6334,7 @@ impl EditorView {
         );
         Self::push_centered_text(
             &mut commands,
-            if compact_header { "Prf" } else { "Perform" },
+            if compact_navigation { "Prf" } else { "Perform" },
             perform_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
@@ -6274,7 +6362,11 @@ impl EditorView {
         );
         Self::push_centered_text(
             &mut commands,
-            if compact_header { "Aud" } else { "Audition" },
+            if compact_navigation {
+                "Aud"
+            } else {
+                "Audition"
+            },
             audition_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
@@ -6302,7 +6394,7 @@ impl EditorView {
         );
         Self::push_centered_text(
             &mut commands,
-            if compact_header { "Out" } else { "Output" },
+            if compact_navigation { "Out" } else { "Output" },
             output_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
@@ -6314,7 +6406,7 @@ impl EditorView {
             &mut commands,
             if browser_open {
                 "Close"
-            } else if compact_header {
+            } else if compact_navigation {
                 "Patch"
             } else {
                 "Presets"
@@ -6860,6 +6952,178 @@ impl EditorView {
                 &mut output_peak_reset_bounds,
             );
         }
+        if compare_entry_enabled && compare_x >= 4. {
+            compare_entry_bounds = LogicalRect::new(compare_x, 4., compare_width, 22.);
+            push_logical_fill_rect(&mut commands, compare_entry_bounds, 0x0027_313a, scale);
+            Self::push_rect_outline(
+                &mut commands,
+                compare_entry_bounds,
+                if focused && focused_control == COMPARE_ENTRY_CONTROL {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                &mut commands,
+                &clipped_text(DRAFT_COMPARE_LABEL, compare_width - 8., 8.5),
+                compare_entry_bounds.center(),
+                8.5,
+                0x008f_e0d0,
+                scale,
+            );
+        }
+        if let Some(view) = compare_view.as_ref()
+            && view.phase == DraftComparePhase::LoadedPatch
+        {
+            let scalar_rows = view.changes.len() as f32 * 15.;
+            let omitted_rows = if view.omitted_change_count > 0 {
+                15.
+            } else {
+                0.
+            };
+            let topology_rows = if view.route_change_count > 0
+                || view.rate_pattern_change_count > 0
+                || view.preset_identity_changed
+            {
+                17.
+            } else {
+                0.
+            };
+            compare_content_height = 48. + scalar_rows + omitted_rows + topology_rows + 8.;
+            let panel_height = compare_content_height.min((logical_height - 42.).max(48.));
+            compare_panel_bounds = LogicalRect::new(
+                8.,
+                FACTORY_CHROME_HEIGHT + 4.,
+                (logical_width - 16.).max(0.),
+                panel_height,
+            );
+            push_logical_fill_rect(&mut commands, compare_panel_bounds, 0x001b_222a, scale);
+            Self::push_rect_outline(&mut commands, compare_panel_bounds, 0x0039_434e, scale);
+            push_left_text(
+                &mut commands,
+                "COMPARE / LOADED PATCH",
+                LogicalPoint::new(compare_panel_bounds.x + 8., compare_panel_bounds.y + 6.),
+                8.5,
+                0x0072_7f89,
+                scale,
+            );
+            compare_restore_bounds = LogicalRect::new(
+                compare_panel_bounds.x + 8.,
+                compare_panel_bounds.y + 22.,
+                92.,
+                20.,
+            );
+            push_logical_fill_rect(&mut commands, compare_restore_bounds, 0x0027_313a, scale);
+            Self::push_rect_outline(
+                &mut commands,
+                compare_restore_bounds,
+                if focused && focused_control == COMPARE_RESTORE_CONTROL {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                &mut commands,
+                &view.restore_label,
+                compare_restore_bounds.center(),
+                8.5,
+                0x00e5_f0ea,
+                scale,
+            );
+            push_left_text(
+                &mut commands,
+                &clipped_text(
+                    &view.status_text,
+                    compare_panel_bounds.width - compare_restore_bounds.width - 28.,
+                    8.5,
+                ),
+                LogicalPoint::new(
+                    compare_restore_bounds.x + compare_restore_bounds.width + 8.,
+                    compare_restore_bounds.y + 5.,
+                ),
+                8.5,
+                0x0072_7f89,
+                scale,
+            );
+            let detail_viewport = LogicalRect::new(
+                compare_panel_bounds.x + 8.,
+                compare_panel_bounds.y + 46.,
+                compare_panel_bounds.width - 16.,
+                (compare_panel_bounds.height - 50.).max(0.),
+            );
+            let maximum_scroll = (compare_content_height - compare_panel_bounds.height).max(0.);
+            scene_compare_scroll = compare_scroll.clamp(0., maximum_scroll);
+            push_logical_clip(&mut commands, detail_viewport, scale);
+            let mut row_y = detail_viewport.y + 2. - scene_compare_scroll;
+            if view.changes.is_empty() {
+                push_left_text(
+                    &mut commands,
+                    "No canonical scalar differences; topology or representation changed",
+                    LogicalPoint::new(detail_viewport.x, row_y),
+                    8.5,
+                    0x0072_7f89,
+                    scale,
+                );
+                row_y += 15.;
+            } else {
+                for change in &view.changes {
+                    let line = format!(
+                        "{}  loaded {}  draft {}",
+                        change.key, change.loaded, change.draft
+                    );
+                    push_left_text(
+                        &mut commands,
+                        &clipped_text(&line, detail_viewport.width, 8.5),
+                        LogicalPoint::new(detail_viewport.x, row_y),
+                        8.5,
+                        0x00e5_f0ea,
+                        scale,
+                    );
+                    row_y += 15.;
+                }
+                if view.omitted_change_count > 0 {
+                    push_left_text(
+                        &mut commands,
+                        &format!("+ {} more scalar changes", view.omitted_change_count),
+                        LogicalPoint::new(detail_viewport.x, row_y),
+                        8.5,
+                        0x0072_7f89,
+                        scale,
+                    );
+                    row_y += 15.;
+                }
+            }
+            let mut topology = Vec::new();
+            if view.route_change_count > 0 {
+                topology.push(format!("{} route changes", view.route_change_count));
+            }
+            if view.rate_pattern_change_count > 0 {
+                topology.push(format!(
+                    "{} rate pattern changes",
+                    view.rate_pattern_change_count
+                ));
+            }
+            if view.preset_identity_changed {
+                topology.push("preset identity changed".into());
+            }
+            if !topology.is_empty() {
+                push_left_text(
+                    &mut commands,
+                    &clipped_text(&topology.join(" · "), detail_viewport.width, 8.5),
+                    LogicalPoint::new(detail_viewport.x, row_y + 2.),
+                    8.5,
+                    0x00b7_95ff,
+                    scale,
+                );
+            }
+            commands.push(PaintCommand::PopClip);
+        } else {
+            scene_compare_scroll = 0.;
+        }
         commands.extend(browser_commands);
         Some(PaintedVisualScene {
             commands,
@@ -6946,6 +7210,11 @@ impl EditorView {
             browser_scroll: scene_browser_scroll,
             browser_cursor_scroll_pending: scene_browser_cursor_scroll_pending,
             browser_row_hits,
+            compare_entry_bounds,
+            compare_panel_bounds,
+            compare_restore_bounds,
+            compare_content_height,
+            compare_scroll: scene_compare_scroll,
             revisions,
             values,
         })
@@ -7069,6 +7338,11 @@ impl EditorView {
         state.browser_scroll = scene.browser_scroll;
         state.browser_cursor_scroll_pending = scene.browser_cursor_scroll_pending;
         state.browser_row_hits = scene.browser_row_hits;
+        state.compare_entry_bounds = scene.compare_entry_bounds;
+        state.compare_panel_bounds = scene.compare_panel_bounds;
+        state.compare_restore_bounds = scene.compare_restore_bounds;
+        state.compare_content_height = scene.compare_content_height;
+        state.compare_scroll = scene.compare_scroll;
         // Cache only host revisions/values represented by the commands just
         // emitted. A host write overlapping snapshot or paint leaves the scene
         // dirty, so the next quiet timer repaints it instead of retaining stale
@@ -7717,6 +7991,123 @@ impl EditorView {
         true
     }
 
+    fn compare_pointer_press(&self, point: LogicalPoint) -> bool {
+        let hit = {
+            let mut state = self.state.lock().unwrap();
+            if state.browser_open {
+                return false;
+            }
+            if state.compare_entry_bounds.width > 0. && state.compare_entry_bounds.contains(point) {
+                state.focused_control = COMPARE_ENTRY_CONTROL;
+                Some(true)
+            } else if state.compare_restore_bounds.width > 0.
+                && state.compare_restore_bounds.contains(point)
+            {
+                state.focused_control = COMPARE_RESTORE_CONTROL;
+                Some(false)
+            } else if state.compare_panel_bounds.width > 0.
+                && state.compare_panel_bounds.contains(point)
+            {
+                return true;
+            } else {
+                None
+            }
+        };
+        let Some(begin) = hit else {
+            return false;
+        };
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            let mut compare = state.draft_compare.clone();
+            let mut scalar = self.scalar.lock().unwrap();
+            let changed = if begin {
+                scalar.begin_compare(&mut compare)
+            } else {
+                scalar.restore_compare(&mut compare)
+            };
+            if changed {
+                state.draft_compare = compare;
+                if begin {
+                    state.focused_control = COMPARE_RESTORE_CONTROL;
+                    state.compare_scroll = 0.;
+                } else {
+                    state.focused_control = COMPARE_ENTRY_CONTROL;
+                }
+            }
+            changed
+        };
+        self.refresh_visual();
+        changed || hit.is_some()
+    }
+
+    fn compare_key_input(&self, key_code: int16, modifiers: int16) -> bool {
+        if modifiers != 0
+            || !(key_code == VirtualKeyCodes_::KEY_ENTER as int16
+                || key_code == VirtualKeyCodes_::KEY_RETURN as int16
+                || key_code == VirtualKeyCodes_::KEY_SPACE as int16)
+        {
+            return false;
+        }
+        let control = self.state.lock().unwrap().focused_control;
+        let begin = if control == COMPARE_ENTRY_CONTROL {
+            true
+        } else if control == COMPARE_RESTORE_CONTROL {
+            false
+        } else {
+            return false;
+        };
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            let mut compare = state.draft_compare.clone();
+            let mut scalar = self.scalar.lock().unwrap();
+            let changed = if begin {
+                scalar.begin_compare(&mut compare)
+            } else {
+                scalar.restore_compare(&mut compare)
+            };
+            if changed {
+                state.draft_compare = compare;
+                state.focused_control = if begin {
+                    state.compare_scroll = 0.;
+                    COMPARE_RESTORE_CONTROL
+                } else {
+                    COMPARE_ENTRY_CONTROL
+                };
+            }
+            changed
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
+    fn scroll_compare_at(&self, point: LogicalPoint, delta: f32) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if state.browser_open
+                || state.compare_panel_bounds.width <= 0.
+                || !state.compare_panel_bounds.contains(point)
+            {
+                false
+            } else {
+                let maximum =
+                    (state.compare_content_height - state.compare_panel_bounds.height).max(0.);
+                let next = (state.compare_scroll - delta * 24.).clamp(0., maximum);
+                if next.to_bits() == state.compare_scroll.to_bits() {
+                    true
+                } else {
+                    state.compare_scroll = next;
+                    true
+                }
+            }
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
     fn page_pointer_press(&self, point: LogicalPoint) -> bool {
         enum PagePress {
             None,
@@ -8087,7 +8478,8 @@ impl EditorView {
                     return;
                 }
                 let units = if button == WHEEL_UP { 1. } else { -1. };
-                if self.scroll_browser_at(self.logical_point(x, y), units)
+                if self.scroll_compare_at(self.logical_point(x, y), units)
+                    || self.scroll_browser_at(self.logical_point(x, y), units)
                     || self.scroll_perform_at(self.logical_point(x, y), units)
                     || self.scroll_voice_at(self.logical_point(x, y), units)
                     || self.scroll_audition_at(self.logical_point(x, y), units)
@@ -8110,7 +8502,8 @@ impl EditorView {
                 if modifiers & HOST_RESERVED_MASK != 0 {
                     return;
                 }
-                if self.scroll_browser_at(self.logical_point(x, y), delta)
+                if self.scroll_compare_at(self.logical_point(x, y), delta)
+                    || self.scroll_browser_at(self.logical_point(x, y), delta)
                     || self.scroll_perform_at(self.logical_point(x, y), delta)
                     || self.scroll_voice_at(self.logical_point(x, y), delta)
                     || self.scroll_audition_at(self.logical_point(x, y), delta)
@@ -8144,6 +8537,9 @@ impl EditorView {
                     if !self.exact_entry_contains(point) {
                         self.cancel_exact_entry();
                     }
+                    return;
+                }
+                if self.compare_pointer_press(point) {
                     return;
                 }
                 if self.page_pointer_press(point) {
@@ -9031,6 +9427,56 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_compare_view_snapshot(
+        &self,
+    ) -> Option<(bool, bool, usize, usize, usize, bool, String)> {
+        let mut compare = self.state.lock().unwrap().draft_compare.clone();
+        let view = self.scalar.lock().unwrap().compare_view(&mut compare)?;
+        Some((
+            view.compare_enabled,
+            view.phase == DraftComparePhase::LoadedPatch,
+            view.scalar_change_count,
+            view.route_change_count,
+            view.rate_pattern_change_count,
+            view.preset_identity_changed,
+            view.status_text,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_compare_geometry(
+        &self,
+    ) -> (Option<LogicalPoint>, Option<LogicalPoint>, bool, usize, f32) {
+        let state = self.state.lock().unwrap();
+        (
+            (state.compare_entry_bounds.width > 0.).then(|| state.compare_entry_bounds.center()),
+            (state.compare_restore_bounds.width > 0.)
+                .then(|| state.compare_restore_bounds.center()),
+            state.compare_panel_bounds.width > 0.,
+            state.focused_control,
+            state.compare_scroll,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_compare_paint_order(&self) -> Option<(usize, usize)> {
+        let paint = self.last_paint_commands();
+        let rotary = paint.iter().position(|command| {
+            matches!(command, crate::native_view::PaintCommand::FillArc { .. })
+        })?;
+        let panel = paint.iter().rposition(|command| {
+            matches!(
+                command,
+                crate::native_view::PaintCommand::FillRect {
+                    color: 0x001b_222a,
+                    ..
+                }
+            )
+        })?;
+        Some((rotary, panel))
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_browser_state(&self) -> (bool, String, usize, usize) {
         let state = self.state.lock().unwrap();
         (
@@ -9766,6 +10212,9 @@ impl IPlugViewTrait for EditorView {
                 return kResultOk;
             }
             return kResultFalse;
+        }
+        if self.compare_key_input(key_code, modifiers) {
+            return kResultOk;
         }
         if self.browser_key_input(key, key_code, modifiers) {
             self.state.lock().unwrap().browser_key_consumed = Some(ConsumedKey {

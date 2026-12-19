@@ -11,6 +11,7 @@ use super::browser::{
     factory_browser_frame, factory_browser_view, factory_session_status,
     scoped_factory_metadata_query,
 };
+use super::compare::{DraftCompare, DraftComparePhase};
 use super::control::{
     ControlSection, DiscreteStepAccumulator, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
     ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE, ROTARY_HOST_BACKED_KEYS, Role,
@@ -60,7 +61,7 @@ use super::voice::{
     VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
 };
 use super::{Draft, Preset, Target, json};
-use rizz_core::{NativeInstrumentSlot, Rgb, Track};
+use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -5064,6 +5065,241 @@ pub fn validate_audition_touch_vectors(
         ));
     }
     Ok(report)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DraftCompareVectorReport {
+    pub clean_compare_rejected: bool,
+    pub compare_entered: bool,
+    pub repeated_compare_idempotent: bool,
+    pub phase_after_begin: DraftComparePhase,
+    pub scalar_change_count: usize,
+    pub route_change_count: usize,
+    pub first_changed_key: Option<&'static str>,
+    pub loaded_readout: Option<String>,
+    pub draft_readout: Option<String>,
+    pub restore_focus_order: u32,
+    pub status_mentions_loaded_patch: bool,
+    pub accessibility_denies_mutation_and_apply: bool,
+    pub preview_is_loaded_patch: bool,
+    pub bounded_preview_len: usize,
+    pub patch_unchanged_by_compare: bool,
+    pub revision_unchanged_by_compare: bool,
+    pub restore_exits_without_patch_mutation: bool,
+    pub dirty_after_restore: bool,
+    pub edit_during_compare_exits: bool,
+    pub newer_edit_preserved: bool,
+    pub revision_rebind_exits_compare: bool,
+    pub compare_after_revision_rebind: bool,
+    pub cross_target_rejected: bool,
+    pub topology_route_change_count: usize,
+    pub topology_preset_identity_changed: bool,
+    pub topology_scalar_change_count: usize,
+    pub topology_rate_pattern_change_count: usize,
+    pub rate_pattern_status_visible: bool,
+    pub equivalent_reset_not_counted: bool,
+    pub compare_revision_after_round_trip: u64,
+}
+
+/// Validate host-neutral draft-vs-loaded-patch compare/restore semantics.
+/// Compare is inspection-only evidence: the exact draft patch and local edit
+/// revision must survive entry, bounded loaded-patch preview and restore, and
+/// a newer edit must end inspection without being overwritten.
+pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVectorReport, String> {
+    let opening = json!({
+        "version":1,
+        "preset":"Orbit",
+        "set":{"filter1.cutoff":0.25},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4}]
+    });
+    let opening_bytes = serde_json::to_vec(&opening).map_err(|e| e.to_string())?;
+    let mut draft = Draft::new(target, opening.clone())?;
+    let mut compare = DraftCompare::new();
+    let clean_compare_rejected = !compare.begin(&draft)?;
+
+    draft.set_plain("filter1.cutoff", 8800.)?;
+    let before_patch = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let compare_entered = compare.begin(&draft)?;
+    let revision_at_entry = compare.compare_revision();
+    let repeated_compare_idempotent =
+        compare.begin(&draft)? && compare.compare_revision() == revision_at_entry;
+    let phase_after_begin = compare.phase();
+    let view = compare.view(&draft)?;
+    let first = view.changes.first();
+    let (preview_is_loaded_patch, bounded_preview_len) = {
+        let preview = compare.preview(&draft)?;
+        let bounded = preview.to_bounded_json()?;
+        let len = bounded.len();
+        let valid = preview.patch() == &opening && bounded == opening_bytes;
+        if len == 0 || len > super::DRAFT_PREVIEW_SERIALIZED_LIMIT {
+            return Err("draft compare preview serialization bound mismatch".into());
+        }
+        (valid, len)
+    };
+    let patch_unchanged_by_compare = draft.patch() == &before_patch;
+    let revision_unchanged_by_compare = draft.edit_revision() == before_revision;
+    let restore_exits_without_patch_mutation = compare.restore(&draft)?
+        && draft.patch() == &before_patch
+        && draft.edit_revision() == before_revision
+        && compare.phase() == DraftComparePhase::Draft;
+    let dirty_after_restore = draft.dirty();
+
+    assert_compare(compare.begin(&draft)?, "re-enter draft compare")?;
+    draft.set_plain("filter1.resonance", 0.65)?;
+    let edit_during_compare_exits =
+        compare.sync(&draft)? && compare.phase() == DraftComparePhase::Draft;
+    let newer_edit_preserved = draft
+        .plain("filter1.resonance")
+        .is_some_and(|value| (value - 0.65).abs() < 1e-3)
+        && draft
+            .plain("filter1.cutoff")
+            .is_some_and(|value| (value - 8800.).abs() < 1.)
+        && draft.edit_revision() > before_revision;
+
+    assert_compare(compare.begin(&draft)?, "re-enter compare before reopen")?;
+    let mut reopened_target = target;
+    reopened_target.revision = reopened_target.revision.wrapping_add(1);
+    let mut reopened = Draft::new(reopened_target, draft.patch().clone())?;
+    let revision_rebind_exits_compare =
+        compare.sync(&reopened)? && compare.phase() == DraftComparePhase::Draft;
+    reopened.set_plain("osc1.level", 0.2)?;
+    let compare_after_revision_rebind = compare.begin(&reopened)?;
+
+    let mut other_target = reopened_target;
+    other_target.slot = DeviceId::new();
+    let other = Draft::new(other_target, opening.clone())?;
+    let cross_target_rejected = compare.sync(&other).is_err();
+
+    let mut topology_draft = Draft::new(target, opening.clone())?;
+    topology_draft.select(&Preset {
+        name: "Custom".into(),
+        patch: json!({
+            "version":1,
+            "preset":"Other",
+            "set":{"osc1.pos":0.75},
+            "route":[{"slot":2,"source":"env2","dest":"osc1.level","depth":-0.2}]
+        }),
+        mappings: Vec::new(),
+    })?;
+    let mut topology_compare = DraftCompare::new();
+    assert_compare(
+        topology_compare.begin(&topology_draft)?,
+        "enter topology compare",
+    )?;
+    let topology_view = topology_compare.view(&topology_draft)?;
+
+    let mut pattern_draft = Draft::new(target, opening)?;
+    pattern_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({
+            "mode":"continuous",
+            "steps":[{"length":"1/2","rate":"1/4"}]
+        })),
+    )?;
+    let mut pattern_compare = DraftCompare::new();
+    assert_compare(
+        pattern_compare.begin(&pattern_draft)?,
+        "enter rate-pattern compare",
+    )?;
+    let pattern_view = pattern_compare.view(&pattern_draft)?;
+
+    let explicit_reset = json!({
+        "mode":"reset",
+        "steps":[{"length":"1/2","rate":"1/4"}]
+    });
+    let mut reset_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"lfo1.pattern":explicit_reset},"route":[]}),
+    )?;
+    reset_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"steps":[{"length":"1/2","rate":"1/4"}]})),
+    )?;
+    let mut reset_compare = DraftCompare::new();
+    assert_compare(
+        reset_compare.begin(&reset_draft)?,
+        "enter equivalent-reset compare",
+    )?;
+    let reset_view = reset_compare.view(&reset_draft)?;
+
+    let report = DraftCompareVectorReport {
+        clean_compare_rejected,
+        compare_entered,
+        repeated_compare_idempotent,
+        phase_after_begin,
+        scalar_change_count: view.scalar_change_count,
+        route_change_count: view.route_change_count,
+        first_changed_key: first.map(|change| change.key),
+        loaded_readout: first.map(|change| change.loaded.clone()),
+        draft_readout: first.map(|change| change.draft.clone()),
+        restore_focus_order: view.restore_focus_order,
+        status_mentions_loaded_patch: view.status_text.contains("Inspecting loaded patch"),
+        accessibility_denies_mutation_and_apply: view
+            .accessibility_text
+            .contains("without changing")
+            && view.accessibility_text.contains("applying"),
+        preview_is_loaded_patch,
+        bounded_preview_len,
+        patch_unchanged_by_compare,
+        revision_unchanged_by_compare,
+        restore_exits_without_patch_mutation,
+        dirty_after_restore,
+        edit_during_compare_exits,
+        newer_edit_preserved,
+        revision_rebind_exits_compare,
+        compare_after_revision_rebind,
+        cross_target_rejected,
+        topology_route_change_count: topology_view.route_change_count,
+        topology_preset_identity_changed: topology_view.preset_identity_changed,
+        topology_scalar_change_count: topology_view.scalar_change_count,
+        topology_rate_pattern_change_count: pattern_view.rate_pattern_change_count,
+        rate_pattern_status_visible: pattern_view.status_text.contains("rate pattern")
+            && !pattern_view.status_text.contains("representation-only"),
+        equivalent_reset_not_counted: reset_view.rate_pattern_change_count == 0
+            && reset_view.status_text.contains("representation-only"),
+        compare_revision_after_round_trip: compare.compare_revision(),
+    };
+    if !report.clean_compare_rejected
+        || !report.compare_entered
+        || !report.repeated_compare_idempotent
+        || report.phase_after_begin != DraftComparePhase::LoadedPatch
+        || report.scalar_change_count != 1
+        || report.route_change_count != 0
+        || report.first_changed_key != Some("filter1.cutoff")
+        || report.loaded_readout.as_deref() == report.draft_readout.as_deref()
+        || report.restore_focus_order != 1
+        || !report.status_mentions_loaded_patch
+        || !report.accessibility_denies_mutation_and_apply
+        || !report.preview_is_loaded_patch
+        || report.bounded_preview_len == 0
+        || report.bounded_preview_len > super::DRAFT_PREVIEW_SERIALIZED_LIMIT
+        || !report.patch_unchanged_by_compare
+        || !report.revision_unchanged_by_compare
+        || !report.restore_exits_without_patch_mutation
+        || !report.dirty_after_restore
+        || !report.edit_during_compare_exits
+        || !report.newer_edit_preserved
+        || !report.revision_rebind_exits_compare
+        || !report.compare_after_revision_rebind
+        || !report.cross_target_rejected
+        || report.topology_route_change_count != 2
+        || !report.topology_preset_identity_changed
+        || report.topology_scalar_change_count == 0
+        || report.topology_rate_pattern_change_count != 1
+        || !report.rate_pattern_status_visible
+        || !report.equivalent_reset_not_counted
+    {
+        return Err(format!(
+            "draft compare vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+fn assert_compare(value: bool, label: &str) -> Result<(), String> {
+    value.then_some(()).ok_or_else(|| label.to_owned())
 }
 
 /// Validate compact/expanded voice geometry, canonical focus order, mode and

@@ -126,6 +126,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let draft_compare = match vectors::validate_draft_compare_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let voice_section = match vectors::validate_voice_section_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -171,6 +178,7 @@ fn main() {
             "lfo_section_focus_count": lfo_section.focus_order.len(),
             "matrix_section_row_count": matrix_section.compact.row_count,
             "audition_touch_control_count": audition_touch.control_count,
+            "draft_compare_restore_focus_order": draft_compare.restore_focus_order,
             "voice_section_focus_count": voice_section.focus_order.len(),
             "macro_strip_lane_count": macro_strip.compact.items.len(),
             "performance_mapping_lane_count": performance_mappings.lane_count,
@@ -190,6 +198,7 @@ fn main() {
             "lfo_section": lfo_section,
             "matrix_section": matrix_section,
             "audition_touch": audition_touch,
+            "draft_compare": draft_compare,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,

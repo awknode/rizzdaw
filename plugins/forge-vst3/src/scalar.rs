@@ -9,6 +9,7 @@ use rizz_dsp::forge::recipes;
 use rizz_vm::forge::{
     Draft, FactoryModification, ForgeEditState, Preset as ForgePreset, Target,
     analysis::{Frames, Response},
+    compare::{DraftCompare, DraftCompareView},
     control::{
         Gesture, RotaryControlDrag, RotaryInputModifiers, ScalarControl, ScalarGestureEnd,
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
@@ -239,6 +240,7 @@ pub(crate) struct HeadlessScalarAdapter {
     oscillator_frames: [Option<Frames>; 2],
     oscillator_section_cache: [Option<OscillatorSectionCacheEntry>; 2],
     session_baseline: Option<(u64, serde_json::Value)>,
+    compare_mirror: Option<(serde_json::Value, u64)>,
 }
 
 #[allow(dead_code)] // View binding is next; teardown already uses close_without_writeback.
@@ -253,6 +255,7 @@ impl HeadlessScalarAdapter {
             oscillator_frames: std::array::from_fn(|_| None),
             oscillator_section_cache: std::array::from_fn(|_| None),
             session_baseline: None,
+            compare_mirror: None,
         }
     }
 
@@ -369,6 +372,58 @@ impl HeadlessScalarAdapter {
             .as_ref()
             .is_some_and(|(_, baseline)| *baseline != current);
         Some((draft, local_changes))
+    }
+
+    fn compare_bound_draft(&mut self) -> Option<Draft> {
+        let (current_draft, _) = self.mirrored_session_draft()?;
+        let current = current_draft.patch().clone();
+        let loaded = self
+            .session_baseline
+            .as_ref()
+            .map(|(_, patch)| patch.clone())
+            .unwrap_or_else(|| current.clone());
+        let revision = match self.compare_mirror.as_ref() {
+            Some((mirror, revision)) if mirror == &current => *revision,
+            Some((_, revision)) => revision.wrapping_add(1),
+            None => 0,
+        };
+        self.compare_mirror = Some((current.clone(), revision));
+        let mut target = Self::mirror_target();
+        target.revision = revision;
+        let mut draft = Draft::new(target, loaded).ok()?;
+        if draft.patch() != &current {
+            let name = current["preset"]
+                .as_str()
+                .unwrap_or("Custom patch")
+                .to_owned();
+            draft
+                .select(&ForgePreset {
+                    name,
+                    patch: current,
+                    mappings: Vec::new(),
+                })
+                .ok()?;
+        }
+        Some(draft)
+    }
+
+    pub(crate) fn compare_view(&mut self, compare: &mut DraftCompare) -> Option<DraftCompareView> {
+        let draft = self.compare_bound_draft()?;
+        compare.view(&draft).ok()
+    }
+
+    pub(crate) fn begin_compare(&mut self, compare: &mut DraftCompare) -> bool {
+        let Some(draft) = self.compare_bound_draft() else {
+            return false;
+        };
+        compare.begin(&draft).unwrap_or(false)
+    }
+
+    pub(crate) fn restore_compare(&mut self, compare: &mut DraftCompare) -> bool {
+        let Some(draft) = self.compare_bound_draft() else {
+            return false;
+        };
+        compare.restore(&draft).unwrap_or(false)
     }
 
     pub(crate) fn factory_session_status(

@@ -19048,3 +19048,246 @@ fn irregular_block_automation_matches_shared_runtime_bit_exactly() {
         "irregular-block automation diverged from the shared control hook"
     );
 }
+
+#[test]
+fn draft_compare_inspection_restores_without_publication_or_cancelling_edits() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_factory_status(),
+            Some(("Wobble 1/8T".into(), "Factory".into(), "Saved patch".into()))
+        );
+        let (entry, restore, panel, _, _) = view.test_compare_geometry();
+        assert!(entry.is_none());
+        assert!(restore.is_none());
+        assert!(!panel);
+
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.73), kResultOk);
+        view.test_process_visual_timer();
+        let (entry, _, panel, _, _) = view.test_compare_geometry();
+        let entry = entry.expect("compare entry appears for local changes");
+        assert!(!panel);
+        recorder.0.borrow_mut().clear();
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        click(entry);
+        let (_, restore, panel, focus, scroll) = view.test_compare_geometry();
+        assert!(panel);
+        assert!(restore.is_some());
+        assert_eq!(focus, editor::COMPARE_RESTORE_CONTROL);
+        assert_eq!(scroll, 0.);
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "compare inspection must not emit host gestures or publication: {:?}",
+            recorder.0.borrow()
+        );
+        let (rotary, compare_panel) = view
+            .test_compare_paint_order()
+            .expect("compare panel paint");
+        assert!(compare_panel > rotary);
+
+        let current_before: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        click(restore.expect("restore control"));
+        let (_, _, panel, focus, _) = view.test_compare_geometry();
+        assert!(!panel);
+        assert_eq!(focus, editor::COMPARE_ENTRY_CONTROL);
+        let current_after: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            current_after, current_before,
+            "restore preserves edits exactly"
+        );
+        assert_eq!(plugin.value(index), 0.73);
+        assert!(recorder.0.borrow().is_empty());
+
+        click(entry);
+        assert!(view.test_compare_geometry().2);
+        assert_eq!(plugin.host_perform_edit(index, 0.41), kResultOk);
+        view.test_process_visual_timer();
+        assert!(
+            !view.test_compare_geometry().2,
+            "a newer edit automatically exits loaded-patch inspection"
+        );
+        assert_eq!(plugin.value(index), 0.41);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn draft_compare_reports_scalar_and_route_changes_and_supports_keyboard_handoff() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        assert!(view.test_factory_status().is_some());
+        let index = param_index(ID_OSC1_POS).unwrap();
+        assert_eq!(plugin.host_perform_edit(index, 0.73), kResultOk);
+        assert_eq!(
+            plugin
+                .editor_scalar_adapter()
+                .lock()
+                .unwrap()
+                .set_matrix_route_present(5, true),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let snapshot = view.test_compare_view_snapshot().expect("compare view");
+        assert!(snapshot.0, "compare entry enabled");
+        assert!(!snapshot.1);
+        assert!(snapshot.2 >= 1, "scalar change counted: {snapshot:?}");
+        assert_eq!(snapshot.3, 1, "route change counted");
+        assert!(snapshot.6.contains("scalar"));
+        assert!(snapshot.6.contains("route"));
+
+        let (entry, _, _, _, _) = view.test_compare_geometry();
+        let entry = entry.expect("compare entry");
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: entry.x.round() as i32,
+            y: entry.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            view.test_compare_geometry().3,
+            editor::COMPARE_RESTORE_CONTROL
+        );
+        recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_compare_geometry().3,
+            editor::COMPARE_ENTRY_CONTROL
+        );
+        assert!(!view.test_compare_geometry().2);
+        assert!(recorder.0.borrow().is_empty());
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_compare_geometry().3,
+            editor::COMPARE_RESTORE_CONTROL
+        );
+        assert!(view.test_compare_geometry().2);
+        assert!(recorder.0.borrow().is_empty());
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn draft_compare_long_details_scroll_at_short_height_and_compact_entry_survives() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent =
+            native_view::NativeWindow::create_test_parent(480, 200).expect("short native parent");
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut short_size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 480,
+            bottom: 200,
+        };
+        assert_eq!(view_ptr.onSize(&mut short_size), kResultOk);
+        assert!(view.test_factory_status().is_some());
+        for (index, id) in [
+            ID_FILTER1_CUTOFF,
+            ID_FILTER2_CUTOFF,
+            ID_OSC1_POS,
+            ID_OSC2_POS,
+            ID_OSC1_LEVEL,
+            ID_OSC2_LEVEL,
+            ID_GLIDE_TIME,
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(
+                plugin.host_perform_edit(param_index(*id).unwrap(), 0.2 + index as f64 * 0.07),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            plugin
+                .editor_scalar_adapter()
+                .lock()
+                .unwrap()
+                .set_matrix_route_present(5, true),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let (entry, _, _, _, _) = view.test_compare_geometry();
+        let entry = entry.expect("compare entry remains available at compact width");
+        assert!(view.test_paint_has_text("Compare loaded patch"));
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: entry.x.round() as i32,
+            y: entry.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let (_, restore, panel, _, opening_scroll) = view.test_compare_geometry();
+        assert!(panel);
+        let restore = restore.expect("restore");
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: restore.x.round() as i32,
+            y: (restore.y + 70.).round() as i32,
+            button: 5,
+            state: 0,
+        });
+        let (_, _, _, _, scrolled) = view.test_compare_geometry();
+        assert!(
+            scrolled > opening_scroll,
+            "compare details must scroll at short height: opening={opening_scroll} scrolled={scrolled}"
+        );
+        assert!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .all(|(kind, _, _)| *kind != 0 && *kind != 1 && *kind != 2)
+        );
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}

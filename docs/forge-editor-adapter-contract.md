@@ -810,6 +810,29 @@ Required cases:
     compact wrapping, clipped host-owned scrolling/focus reveal, no new host
     IDs and complete session recall.
 
+
+### Draft compare inspection
+
+The plugin mounts the shared `DraftCompare` session contract as editor-local
+inspection state. Its loaded-patch baseline is the mirrored patch captured when
+the host editor session was clean; local scalar, performance and structural
+edits make the canonical compare entry available. Entering compare never emits
+`beginEdit`/`performEdit`/`endEdit`, restart, undo, preset or patch publication.
+The panel borrows the immutable loaded patch only for canonical difference
+formatting: scalar rows, route and rate-pattern topology counts, and preset
+identity. `Back to draft` exits inspection only; it never cancels edits,
+applies the draft or changes the host parameter bank. A newer mirrored edit or
+same-instrument revision rebind automatically exits compare. Pointer and
+keyboard activation move focus to restore on entry and back to the compare
+entry on restore. The detail rows are clipped inside their own scrollable
+panel so long comparisons remain reachable in short hosts.
+
+The VST3 adapter has no document Apply model. It therefore constructs the
+compare mirror from the session-local baseline plus current canonical mirror
+and uses `DraftCompare` only for inspection state and difference semantics.
+This adapter bridge does not create host parameter IDs, voice tokens, undo
+actions or a second DSP/patch implementation.
+
 Visual embedding acceptance remains separate: pointer/keyboard access, reverse
 and forward traversal, Enter activation, resize, clipping, focus and DPI in a
 named host on each supported OS.
