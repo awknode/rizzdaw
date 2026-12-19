@@ -166,10 +166,6 @@ pub struct Studio {
     tour: Option<tour::State>,
     /// Last window title pushed to the OS — avoids redundant title churn.
     last_title: String,
-    /// Missing recent-project entry the musician is relocating right now;
-    /// the successful open replaces this stale entry rather than adding
-    /// alongside it.
-    relocating: Option<PathBuf>,
 }
 
 /// Where blank startups live: a real folder the musician can find, with a
@@ -363,7 +359,6 @@ impl Studio {
             pending_template: None,
             tour: None,
             last_title: String::new(),
-            relocating: None,
         };
         // Adopt the opened file as the save target at every entry point —
         // startup, CLI and session opens alike — so open, edit, Ctrl+S saves

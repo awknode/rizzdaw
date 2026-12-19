@@ -242,10 +242,7 @@ fn recent_rows(
             if path.is_file() {
                 s.request(Transition::Open(path.clone()), tx);
             } else {
-                // Locate moved project: remember the stale entry so the
-                // successful open replaces it rather than duplicating.
-                s.relocating = Some(path.clone());
-                crate::session::open(s, tx);
+                crate::session::locate(s, tx, path.clone());
             }
         });
         rows.push(row.absolute(x, y));

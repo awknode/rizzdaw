@@ -29,6 +29,7 @@ pub enum Page {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Transition {
     Open(PathBuf),
+    Relocate { missing: PathBuf, chosen: PathBuf },
     New(PathBuf),
     Close,
     Quit,
@@ -189,10 +190,11 @@ impl Studio {
         if self.take_pending() {
             return;
         }
-        let path = match action {
-            Transition::Open(path) => path,
+        let (path, relocating) = match action {
+            Transition::Open(path) => (path, None),
+            Transition::Relocate { missing, chosen } => (chosen, Some(missing)),
             Transition::New(path) => match Controller::create(&path) {
-                Ok(path) => path,
+                Ok(path) => (path, None),
                 Err(e) => {
                     self.notice = format!("New: {e:#}");
                     return;
@@ -225,7 +227,6 @@ impl Studio {
                     self.layout.default_template.clone(),
                 );
                 let pending_template = self.pending_template.take();
-                let relocating = self.relocating.take();
                 *self = Studio::new(song);
                 self.layout.recents = recents;
                 self.layout.tour_done = tour_done;
@@ -244,14 +245,10 @@ impl Studio {
                 // Chosen projects enter recent-project memory; the demo boot
                 // never passes through here, and recovery artifacts are
                 // filtered by the store itself.
-                self.layout.recents.record(&path);
-                // A relocation open resolves the stale entry it started from:
-                // the moved project must not haunt the list as permanently
-                // missing alongside its new location.
-                if let Some(stale) = relocating
-                    && stale != path
-                {
-                    self.layout.recents.remove(&stale);
+                if let Some(stale) = relocating {
+                    self.layout.recents.relocate(&stale, &path);
+                } else {
+                    self.layout.recents.record(&path);
                 }
                 self.layout.mark();
                 crate::apply_pending_template(self);
@@ -296,6 +293,14 @@ pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
     }
 }
 pub fn open(s: &mut Studio, tx: &mut Tx) {
+    choose_open(s, tx, None);
+}
+
+pub fn locate(s: &mut Studio, tx: &mut Tx, missing: PathBuf) {
+    choose_open(s, tx, Some(missing));
+}
+
+fn choose_open(s: &mut Studio, tx: &mut Tx, missing: Option<PathBuf>) {
     super::link::before_chooser(s);
     let session_id = s.session_id;
     let opts = FileDialogOptions {
@@ -305,7 +310,16 @@ pub fn open(s: &mut Studio, tx: &mut Tx) {
     .filter("RizzDAW project", &["rizz", "json"]);
     tx.open_file(opts, move |s: &mut Studio, answer, tx| match answer {
         _ if session_id != s.session_id || s.prompt.is_some() => {}
-        Ok(Some(path)) => s.request(Transition::Open(path), tx),
+        Ok(Some(chosen)) => {
+            let action = match &missing {
+                Some(path) => Transition::Relocate {
+                    missing: path.clone(),
+                    chosen,
+                },
+                None => Transition::Open(chosen),
+            };
+            s.request(action, tx);
+        }
         Ok(None) => {}
         Err(e) => s.notice = format!("Open: {e}"),
     });
@@ -893,20 +907,6 @@ mod tests {
         Ok(())
     }
 
-    /// Relocating a missing recent-project entry replaces the stale row rather
-    /// than duplicating alongside it (7825142334 item 5). The harness button
-    /// plays the musician's file-dialog choice; what is verified is the
-    /// replacement logic inside the open transition itself.
-    fn relocation_view(_: &Studio, _: &mut Cx<Studio>) -> El {
-        let target = recents_scratch("relocation").join("relocated-copy.rizz");
-        el().size(200., 40.)
-            .child(el().key("test-relocate").size(80., 30.).on_press(
-                move |s: &mut Studio, tx: &mut Tx| {
-                    s.proceed(Transition::Open(target.clone()), tx);
-                },
-            ))
-    }
-
     #[test]
     fn relocation_replaces_stale_recent_entry() -> anyhow::Result<()> {
         let root = recents_scratch("relocation");
@@ -916,30 +916,46 @@ mod tests {
         {
             let _ctl = Controller::create(&relocated)?;
         }
-        let missing = root.join("missing-original.rizz");
+        // A checkout under the OS temporary directory is itself transient.
+        // Seed a normal missing recent independently of the checkout location.
+        let missing = Path::new(if cfg!(windows) { "C:/Songs" } else { "/Songs" })
+            .join("missing-original.rizz");
 
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
         let mut studio = Studio::new(Score::load(&source, true)?);
+        studio.layout.recents.entries.clear();
         studio.layout.recents.record(&missing);
-        // The musician clicked the missing row on the welcome screen, which set
-        // the relocation marker before the open dialog appeared.
-        studio.relocating = Some(missing.clone());
-        let mut rt = Runtime::new(studio, relocation_view, (200., 40.), Env::new(true, 1.));
+        studio.layout.recents.set_pinned(&missing, true);
+        assert!(studio.layout.recents.entries[0].pinned);
+        let mut rt = Runtime::new(studio, dirty_close_view, (200., 40.), Env::new(true, 1.));
         rt.frame(0.);
-        rt.click("test-relocate");
+        rt.update(|s, tx| locate(s, tx, missing.clone()));
+        rt.frame(0.016);
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.016);
+        rt.update(open);
+        rt.frame(0.016);
+        rt.resolve_file_dialog(Some(source)).unwrap();
+        rt.frame(0.016);
+        assert_eq!(rt.state.layout.recents.entries[0].path, missing);
+
+        rt.update(|s, tx| locate(s, tx, missing.clone()));
+        rt.frame(0.016);
+        rt.resolve_file_dialog(Some(relocated.clone())).unwrap();
         rt.frame(0.016);
         rt.frame(0.1);
 
+        assert_eq!(rt.state.song.ctl.source(), relocated);
         let entries = &rt.state.layout.recents.entries;
-        assert!(
-            entries.iter().any(|e| e.path == relocated),
-            "the relocated project is recorded: {entries:?}"
-        );
-        assert!(
-            !entries.iter().any(|e| e.path == missing),
-            "the stale missing entry is gone, not duplicated: {entries:?}"
-        );
+        assert!(entries[0].pinned);
+        if relocated.starts_with(std::env::temp_dir()) {
+            assert_eq!(entries[0].path, missing);
+            assert!(!entries.iter().any(|e| e.path == relocated));
+        } else {
+            assert_eq!(entries[0].path, relocated);
+            assert!(!entries.iter().any(|e| e.path == missing));
+        }
         let _ = std::fs::remove_dir_all(root);
         Ok(())
     }
