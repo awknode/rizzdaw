@@ -1458,7 +1458,49 @@ fn editor_arrows_use_canonical_keyboard_step_input() {
             );
         }
         assert!((plugin.value(index) - 0.25).abs() < 1e-12);
-        assert_eq!(recorder.0.borrow().len(), 12);
+
+        let default = DESCRIPTORS[index]
+            .normalize(f64::from(DESCRIPTORS[index].default))
+            .unwrap();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+            kResultOk
+        );
+        assert_eq!(plugin.value(index), default);
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+            kResultOk,
+            "an accepted unmodified Delete reset must own its matching key release"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultOk
+        );
+        assert_ne!(plugin.value(index), default);
+        let before_reserved_delete = plugin.value(index);
+        for modifier in [
+            KeyModifier_::kControlKey as int16,
+            KeyModifier_::kCommandKey as int16,
+            KeyModifier_::kAlternateKey as int16,
+            KeyModifier_::kShiftKey as int16 | KeyModifier_::kControlKey as int16,
+        ] {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, modifier),
+                kResultFalse,
+                "host-reserved Delete chords must not reset the scalar"
+            );
+            assert_eq!(
+                view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_DELETE as int16, modifier),
+                kResultFalse
+            );
+        }
+        assert_eq!(plugin.value(index), before_reserved_delete);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+            kResultOk
+        );
+        assert_eq!(plugin.value(index), default);
+        assert_eq!(recorder.0.borrow().len(), 21);
         assert!(
             recorder
                 .0
@@ -1721,6 +1763,103 @@ fn editor_focus_loss_cancels_fresh_drag_but_not_host_superseded_value() {
         let events = recorder.0.borrow();
         let kinds = events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>();
         assert_eq!(kinds, [0, 1, 2]);
+        drop(events);
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_capture_loss_cancels_fresh_drag_but_not_host_superseded_value() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let mut size: ViewRect = zeroed();
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        let scale = rizz_vm::forge::embedding::FALLBACK_SCALE_FACTOR;
+        let logical_width = (size.right - size.left) as f32 / scale;
+        let logical_height = (size.bottom - size.top) as f32 / scale;
+        let bounds = editor::scalar_control_bounds(2, 7, logical_width, logical_height);
+        let center = bounds.center();
+        let x = (center.x * scale).round() as i32;
+        let y = (center.y * scale).round() as i32;
+        let moved_y = y + (36.0 * scale).round() as i32;
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: moved_y,
+            state: 0,
+        });
+        assert_ne!(plugin.value(index), 0.50);
+        view.handle_native_event(native_view::NativeInputEvent::CaptureLost);
+        assert_eq!(
+            plugin.value(index),
+            0.50,
+            "fresh capture-loss cancellation must restore the pre-drag baseline"
+        );
+        let events = recorder.0.borrow();
+        let kinds = events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>();
+        assert_eq!(kinds, [0, 1, 1, 2]);
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: moved_y + 20,
+            state: 0,
+        });
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "motion after capture loss must not continue the cancelled drag"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: moved_y,
+            state: 0,
+        });
+        assert_ne!(plugin.value(index), 0.50);
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.40), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::CaptureLost);
+        assert_eq!(
+            plugin.value(index),
+            0.40,
+            "host-superseded capture-loss cancellation must not overwrite the host value"
+        );
+        let events = recorder.0.borrow();
+        let kinds = events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>();
+        assert_eq!(kinds, [0, 1, 2]);
+        assert_eq!(
+            events.iter().filter(|(kind, _, _)| *kind == 2).count(),
+            1,
+            "capture loss must close exactly one host gesture"
+        );
         drop(events);
 
         assert_eq!(view_ptr.removed(), kResultOk);
@@ -2014,6 +2153,25 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
             .unwrap_or_else(|error| panic!("{}: {error}", vector.id));
         assert_eq!(report.vector_id, vector.id);
     }
+    let rotary = rizz_vm::forge::vectors::validate_rotary_control_vectors(target)
+        .unwrap_or_else(|error| panic!("rotary control vectors: {error}"));
+    assert_eq!(rotary.host_backed_keys.len(), 7);
+    assert!(rotary.modifiers.shift.fine);
+    assert!(!rotary.modifiers.shift.host_reserved);
+    assert!(rotary.modifiers.control.host_reserved);
+    assert!(rotary.modifiers.alternate.host_reserved);
+    assert!(rotary.modifiers.command.host_reserved);
+    assert!((rotary.drag_continuity.coarse_after_first_move - 0.1).abs() < 1e-12);
+    assert_eq!(
+        rotary.drag_continuity.shift_press_position, rotary.drag_continuity.coarse_after_first_move,
+        "shared vectors forbid retroactive Shift rescaling"
+    );
+    assert_eq!(
+        rotary.drag_continuity.unreserved_resume_position,
+        rotary.drag_continuity.reserved_noise_position,
+        "shared vectors require re-anchoring after host-reserved drag noise"
+    );
+    assert!(rotary.drag_continuity.cancel_restored);
     let browser = rizz_vm::forge::vectors::validate_factory_browser_vectors(target)
         .unwrap_or_else(|error| panic!("factory browser vectors: {error}"));
     assert!(browser.cancel_restored_opening_patch);
@@ -2417,6 +2575,70 @@ fn scalar_exact_host_echo_does_not_invalidate_cumulative_drag() {
                 (2, ID_OSC1_POS, 0.),
             ]
         );
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_adapter_rotary_modifier_continuity_matches_shared_vector_and_balanced_cancel() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        recorder.0.borrow_mut().clear();
+        let plain = rizz_vm::forge::control::rotary_input_modifiers(false, false, false, false);
+        let fine = rizz_vm::forge::control::rotary_input_modifiers(true, false, false, false);
+        let reserved = rizz_vm::forge::control::rotary_input_modifiers(false, true, false, false);
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.drag_rotary(18., 0., plain), kResultOk);
+        assert!((plugin.value(index) - 0.60).abs() < 1e-12);
+        assert_eq!(scalar.drag_rotary(18., 0., fine), kResultOk);
+        assert_eq!(
+            plugin.value(index),
+            0.60,
+            "pressing Shift must re-anchor without retroactively rescaling accepted travel"
+        );
+        assert_eq!(scalar.drag_rotary(36., 0., fine), kResultOk);
+        assert!((plugin.value(index) - 0.61).abs() < 1e-12);
+        assert_eq!(scalar.drag_rotary(72., 0., reserved), kResultOk);
+        assert_eq!(
+            plugin.value(index),
+            0.61,
+            "host-reserved drag noise must be ignored"
+        );
+        assert_eq!(scalar.drag_rotary(72., 0., plain), kResultOk);
+        assert_eq!(
+            plugin.value(index),
+            0.61,
+            "the first unreserved position must re-anchor skipped travel"
+        );
+        assert_eq!(scalar.drag_rotary(90., 0., plain), kResultOk);
+        assert!((plugin.value(index) - 0.71).abs() < 1e-12);
+        assert_eq!(scalar.cancel(), kResultOk);
+        assert_eq!(plugin.value(index), 0.50);
+
+        let events = recorder.0.borrow();
+        let kinds = events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>();
+        assert_eq!(kinds, [0, 1, 1, 1, 1, 2]);
+        assert!(events.iter().all(|(_, id, _)| *id == ID_OSC1_POS));
+        assert_eq!(
+            events.iter().filter(|(kind, _, _)| *kind == 0).count(),
+            1,
+            "modifier continuity must not duplicate beginEdit"
+        );
+        assert_eq!(
+            events.iter().filter(|(kind, _, _)| *kind == 2).count(),
+            1,
+            "cancellation must close exactly one host gesture"
+        );
+        drop(events);
         drop(scalar);
         assert_eq!(plugin.terminate(), kResultOk);
     }

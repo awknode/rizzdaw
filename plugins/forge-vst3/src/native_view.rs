@@ -73,7 +73,6 @@ pub(crate) enum NativeInputEvent {
         delta: f32,
         state: u32,
     },
-    #[cfg(windows)]
     CaptureLost,
     #[cfg(windows)]
     Timer,

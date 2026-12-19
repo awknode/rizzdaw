@@ -117,6 +117,7 @@ struct EditorViewState {
     attached: bool,
     consumed_arrow_keys: [Option<ConsumedKey>; 4],
     browser_key_consumed: Option<ConsumedKey>,
+    reset_key_consumed: Option<ConsumedKey>,
     escape_key_consumed: bool,
     parent: usize,
     #[cfg(windows)]
@@ -316,6 +317,7 @@ impl EditorView {
                 consumed_arrow_keys: [None; 4],
                 escape_key_consumed: false,
                 browser_key_consumed: None,
+                reset_key_consumed: None,
                 parent: 0,
                 #[cfg(windows)]
                 native_event_liveness: Rc::new(()),
@@ -421,7 +423,6 @@ impl EditorView {
         self.scalar.lock().unwrap().type_text(text)
     }
 
-    #[cfg(test)]
     pub(crate) fn reset_scalar(&self) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
@@ -446,6 +447,20 @@ impl EditorView {
     #[cfg(test)]
     pub(crate) fn commit_osc1_pos(&self) -> tresult {
         self.commit_scalar()
+    }
+
+    fn reset_focused_scalar(&self) -> tresult {
+        let control = self.state.lock().unwrap().focused_control;
+        if self.begin_scalar_index(control) != kResultOk {
+            return kResultFalse;
+        }
+        let performed = self.reset_scalar();
+        let committed = self.commit_scalar();
+        if performed == kResultOk {
+            committed
+        } else {
+            performed
+        }
     }
 
     fn step_focused_scalar(&self, units: f64, fine: bool) -> tresult {
@@ -1590,7 +1605,6 @@ impl EditorView {
                 let _ = self.commit_scalar();
                 self.refresh_visual();
             }
-            #[cfg(windows)]
             NativeInputEvent::CaptureLost if self.state.lock().unwrap().pointer_drag.is_some() => {
                 self.state.lock().unwrap().pointer_drag.take();
                 self.release_pointer_capture();
@@ -1855,6 +1869,23 @@ impl IPlugViewTrait for EditorView {
             });
             return kResultOk;
         }
+        if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
+            let host_reserved = KeyModifier_::kControlKey as int16
+                | KeyModifier_::kCommandKey as int16
+                | KeyModifier_::kAlternateKey as int16;
+            if modifiers & host_reserved != 0 {
+                return kResultFalse;
+            }
+            let result = self.reset_focused_scalar();
+            if result == kResultOk {
+                self.state.lock().unwrap().reset_key_consumed = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+                self.refresh_visual();
+            }
+            return result;
+        }
         let Some(units) = keyboard_step_units(key_code, modifiers) else {
             return kResultFalse;
         };
@@ -1885,6 +1916,15 @@ impl IPlugViewTrait for EditorView {
             })
         };
         if browser_consumed {
+            return kResultOk;
+        }
+        let reset_consumed = {
+            let mut state = self.state.lock().unwrap();
+            state.reset_key_consumed.take().is_some_and(|consumed| {
+                consumed.key_code == key_code && consumed.modifiers == modifiers
+            })
+        };
+        if reset_consumed {
             return kResultOk;
         }
         if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
@@ -1946,6 +1986,7 @@ impl IPlugViewTrait for EditorView {
             if focused == 0 {
                 state.consumed_arrow_keys = [None; 4];
                 state.browser_key_consumed = None;
+                state.reset_key_consumed = None;
                 state.escape_key_consumed = false;
                 state.pointer_drag.take().is_some()
             } else {
