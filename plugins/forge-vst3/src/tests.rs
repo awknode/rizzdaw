@@ -353,6 +353,28 @@ impl PluginRig {
     }
 }
 
+fn process_note_partitioned_bits(
+    processor: &ComPtr<IAudioProcessor>,
+    partitions: &[i32],
+) -> (Vec<u32>, Vec<u32>) {
+    let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for (block, frames) in partitions.iter().enumerate() {
+        let input = if block == 0 {
+            events.as_ptr()
+        } else {
+            null_mut()
+        };
+        let (block_left, block_right) = process(processor, input, *frames);
+        left.extend(block_left);
+        right.extend(block_right);
+    }
+    stereo_bits(&(left, right))
+}
+
 fn scalar_gesture_events(
     recorder: &ComWrapper<RecordingComponentHandler>,
 ) -> Vec<(u8, ParamID, f64)> {
@@ -4979,6 +5001,115 @@ fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_s
         );
         rig.shutdown();
         reference.shutdown();
+    }
+}
+
+#[test]
+fn two_instance_session_reopen_reverse_order_partitions_match_same_history_pcm() {
+    unsafe {
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let flood = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Flood Lock")
+            .unwrap();
+        let rain_params = patch_parameters(&presets::ALL[rain].patch_json());
+        let flood_params = patch_parameters(&presets::ALL[flood].patch_json());
+        let rig_a = plugin_rig(128);
+        let rig_b = plugin_rig(128);
+        assert_eq!(
+            rig_a.plugin.host_select_factory_preset("Rain Chain"),
+            kResultOk
+        );
+        assert_eq!(
+            rig_b.plugin.host_select_factory_preset("Flood Lock"),
+            kResultOk
+        );
+        let edit_b = rig_b.plugin.to_com_ptr::<IEditController>().unwrap();
+        assert_eq!(
+            edit_b.setParamNormalized(ID_FILTER1_CUTOFF, 0.35),
+            kResultOk
+        );
+        assert_eq!(edit_b.setParamNormalized(ID_OSC2_LEVEL, 0.73), kResultOk);
+
+        let saved_a = save_state_bytes(&rig_a.component);
+        let saved_b = save_state_bytes(&rig_b.component);
+        let partition_a = [17, 31, 64, 16];
+        let partition_b = [128];
+        assert_eq!(partition_a.iter().sum::<i32>(), 128);
+        let expected_a = process_note_partitioned_bits(&rig_a.processor, &partition_a);
+        let expected_b = process_note_partitioned_bits(&rig_b.processor, &partition_b);
+        rig_a.shutdown();
+        rig_b.shutdown();
+
+        let restored_b = instance();
+        let restored_a = instance();
+        assert_eq!(restore_state_bytes(&restored_b, &saved_b), kResultOk);
+        assert_eq!(restore_state_bytes(&restored_a, &saved_a), kResultOk);
+        let restored_edit_a = restored_a.cast::<IEditController>().unwrap();
+        let restored_edit_b = restored_b.cast::<IEditController>().unwrap();
+        assert_eq!(
+            restored_edit_a
+                .getParamNormalized(ID_PROGRAM_CHANGE)
+                .to_bits(),
+            normalized_program(rain).to_bits()
+        );
+        assert_eq!(
+            restored_edit_b
+                .getParamNormalized(ID_PROGRAM_CHANGE)
+                .to_bits(),
+            normalized_program(flood).to_bits()
+        );
+        assert_eq!(
+            restored_edit_a
+                .getParamNormalized(ID_FILTER1_CUTOFF)
+                .to_bits(),
+            rain_params[0].to_bits(),
+            "the clean instance must reopen without the other instance's edit"
+        );
+        assert_eq!(
+            restored_edit_b
+                .getParamNormalized(ID_FILTER1_CUTOFF)
+                .to_bits(),
+            0.35f64.to_bits()
+        );
+        assert_eq!(
+            restored_edit_b.getParamNormalized(ID_OSC2_LEVEL).to_bits(),
+            0.73f64.to_bits()
+        );
+        assert_ne!(
+            restored_edit_a.getParamNormalized(ID_OSC1_POS),
+            restored_edit_b.getParamNormalized(ID_OSC1_POS),
+            "clean Rain Chain and edited Flood Lock must remain independent"
+        );
+        assert_eq!(
+            restored_edit_a.getParamNormalized(ID_OSC1_POS),
+            rain_params[2]
+        );
+        assert_eq!(
+            restored_edit_b.getParamNormalized(ID_OSC1_POS),
+            flood_params[2]
+        );
+
+        let restored_processor_a = restored_a.cast::<IAudioProcessor>().unwrap();
+        let restored_processor_b = restored_b.cast::<IAudioProcessor>().unwrap();
+        prepare(&restored_a, &restored_processor_a, 64);
+        prepare(&restored_b, &restored_processor_b, 128);
+        assert_eq!(
+            process_note_partitioned_bits(&restored_processor_a, &partition_a),
+            expected_a,
+            "reversed-order clean-instance restore must reproduce its same-history PCM"
+        );
+        assert_eq!(
+            process_note_partitioned_bits(&restored_processor_b, &partition_b),
+            expected_b,
+            "reversed-order edited-instance restore must reproduce its same-history PCM"
+        );
+
+        terminate_instance(&restored_a);
+        terminate_instance(&restored_b);
     }
 }
 
