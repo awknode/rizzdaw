@@ -42,6 +42,10 @@ use super::lfo::{
     LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
     lfo_section_required_height, lfo_section_view, lfo1_section_view,
 };
+use super::macro_base::{
+    MacroAutomationCursor, MacroBaseDescription, MacroBaseDisplaySource, MacroBaseDriveState,
+    MacroBaseObservation, forge_macro_target_mapping, macro_base_description,
+};
 use super::macro_strip::{
     MACRO_KEYS, MacroStripView, macro_strip_focus_order_valid, macro_strip_hit_geometry_valid,
     macro_strip_layout, macro_strip_required_height, macro_strip_view,
@@ -6335,6 +6339,225 @@ pub fn validate_macro_strip_vectors(target: Target) -> Result<MacroStripVectorRe
         || report.reset_macro_normalized != 0.
     {
         return Err("macro strip vector semantic mismatch".into());
+    }
+    Ok(report)
+}
+
+/// One serialized macro-base description case. The strings are intentionally
+/// part of the vector because consumers must not paraphrase manual versus
+/// automated state differently across hosts.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroBaseVectorCaseReport {
+    pub id: &'static str,
+    pub value_text: String,
+    pub display_source: MacroBaseDisplaySource,
+    pub drive_state: MacroBaseDriveState,
+    pub active: bool,
+    pub manual_text: String,
+    pub automated_text: Option<String>,
+    pub summary: String,
+    pub state_text: String,
+    pub target_summary: String,
+    pub accessibility_description: String,
+}
+
+/// Machine evidence for host-supplied manual macro bases, automation cursor
+/// values, bypassed mappings and stopped transport cursors.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroBaseVectorReport {
+    pub contract: &'static str,
+    pub case_count: usize,
+    pub cases: Vec<MacroBaseVectorCaseReport>,
+    pub invalid_manual_rejected: bool,
+    pub invalid_automation_rejected: bool,
+    pub invalid_endpoint_rejected: bool,
+}
+
+fn macro_base_case(
+    id: &'static str,
+    observation: &MacroBaseObservation,
+) -> Result<MacroBaseVectorCaseReport, String> {
+    let view: MacroBaseDescription = macro_base_description(observation)
+        .map_err(|error| format!("macro base vector {id}: {error}"))?;
+    Ok(MacroBaseVectorCaseReport {
+        id,
+        value_text: view.value_text,
+        display_source: view.display_source,
+        drive_state: view.drive_state,
+        active: view.active,
+        manual_text: view.manual_text,
+        automated_text: view.automated_text,
+        summary: view.summary,
+        state_text: view.state_text,
+        target_summary: view.target_summary,
+        accessibility_description: view.accessibility_description,
+    })
+}
+
+/// Validate canonical read-only macro descriptions without requiring hosts to
+/// expose their document, transport or lane-evaluation internals to the shared
+/// interface. Invalid observations are rejection vectors rather than clamped
+/// values.
+pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
+    let cutoff = forge_macro_target_mapping("forge.filter1.cutoff", 200., 8000.)
+        .map_err(|error| format!("macro base vector cutoff mapping: {error}"))?;
+    let drive = forge_macro_target_mapping("forge.filter1.drive", 0., 18.)
+        .map_err(|error| format!("macro base vector drive mapping: {error}"))?;
+    let observe = |automation, bypassed, mappings: Vec<_>| MacroBaseObservation {
+        manual: 0.45,
+        automation,
+        bypassed,
+        mappings,
+    };
+    let cases = vec![
+        macro_base_case(
+            "manual-no-lane-with-units",
+            &observe(
+                MacroAutomationCursor::NoLane,
+                false,
+                vec![cutoff.clone(), drive.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "automated-playing-manual-base",
+            &observe(
+                MacroAutomationCursor::Playing(0.625),
+                false,
+                vec![cutoff.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "automated-stopped-cursor",
+            &observe(
+                MacroAutomationCursor::Stopped(0.625),
+                false,
+                vec![cutoff.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "lane-no-value-at-cursor",
+            &observe(
+                MacroAutomationCursor::NoValueAtCursor,
+                false,
+                vec![cutoff.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "bypassed-automated-mapping",
+            &observe(
+                MacroAutomationCursor::Playing(0.625),
+                true,
+                vec![cutoff.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "bypassed-manual-mapping",
+            &observe(MacroAutomationCursor::NoLane, true, vec![cutoff.clone()]),
+        )?,
+        macro_base_case(
+            "inverted-target-units",
+            &observe(
+                MacroAutomationCursor::NoLane,
+                false,
+                vec![
+                    forge_macro_target_mapping("forge.filter1.cutoff", 8000., 200.)
+                        .map_err(|error| format!("macro base vector inverted mapping: {error}"))?,
+                ],
+            ),
+        )?,
+        macro_base_case(
+            "unmapped-manual",
+            &observe(MacroAutomationCursor::NoLane, false, vec![]),
+        )?,
+    ];
+    let invalid_manual_rejected = macro_base_description(&MacroBaseObservation {
+        manual: f64::NAN,
+        automation: MacroAutomationCursor::NoLane,
+        bypassed: false,
+        mappings: vec![cutoff.clone()],
+    })
+    .is_err();
+    let invalid_automation_rejected = macro_base_description(&MacroBaseObservation {
+        manual: 0.45,
+        automation: MacroAutomationCursor::Playing(1.1),
+        bypassed: false,
+        mappings: vec![cutoff.clone()],
+    })
+    .is_err();
+    let invalid_endpoint_rejected =
+        forge_macro_target_mapping("forge.filter1.cutoff", 200., 200.).is_err();
+    let report = MacroBaseVectorReport {
+        contract: "hosts supply stored manual base, automation cursor state, bypass state and physical target mappings; descriptions distinguish manual versus automated percentages, preserve target units and direction, mark stopped-cursor values as non-advancing, and never treat bypassed or unmapped macros as sound-active",
+        case_count: cases.len(),
+        cases,
+        invalid_manual_rejected,
+        invalid_automation_rejected,
+        invalid_endpoint_rejected,
+    };
+    let case = |id: &str| {
+        report
+            .cases
+            .iter()
+            .find(|case| case.id == id)
+            .ok_or_else(|| format!("macro base vector missing {id}"))
+    };
+    let manual = case("manual-no-lane-with-units")?;
+    let playing = case("automated-playing-manual-base")?;
+    let stopped = case("automated-stopped-cursor")?;
+    let no_value = case("lane-no-value-at-cursor")?;
+    let bypassed_auto = case("bypassed-automated-mapping")?;
+    let bypassed_manual = case("bypassed-manual-mapping")?;
+    let inverted = case("inverted-target-units")?;
+    let unmapped = case("unmapped-manual")?;
+    if report.case_count != 8
+        || manual.value_text != "45.0%"
+        || !manual.summary.contains("Manual 45.0%")
+        || !manual.summary.contains("no automation lane")
+        || !manual
+            .target_summary
+            .contains("Cutoff 200.00 Hz → 8.000 kHz")
+        || !manual.target_summary.contains("Drive 0.00 dB → 18.00 dB")
+        || !manual
+            .accessibility_description
+            .contains("Macro values are percentages")
+        || playing.value_text != "62.5%"
+        || playing.display_source != MacroBaseDisplaySource::AutomationCursor
+        || !playing
+            .summary
+            .contains("Automated 62.5% at the playing cursor")
+        || !playing.summary.contains("manual base 45.0%")
+        || stopped.value_text != "62.5%"
+        || !stopped.summary.contains("held at the stopped cursor")
+        || !stopped.state_text.contains("not advancing")
+        || no_value.display_source != MacroBaseDisplaySource::ManualBase
+        || !no_value
+            .summary
+            .contains("automation lane has no value at the cursor")
+        || bypassed_auto.drive_state != MacroBaseDriveState::Bypassed
+        || bypassed_auto.active
+        || !bypassed_auto.summary.contains("Bypassed")
+        || !bypassed_auto.summary.contains("dormant")
+        || !bypassed_auto
+            .state_text
+            .contains("neither the manual base nor automation")
+        || bypassed_manual.drive_state != MacroBaseDriveState::Bypassed
+        || !inverted
+            .target_summary
+            .contains("Cutoff 8.000 kHz → 200.00 Hz")
+        || inverted
+            .target_summary
+            .contains("Cutoff 200.00 Hz → 8.000 kHz")
+        || unmapped.drive_state != MacroBaseDriveState::Unmapped
+        || unmapped.active
+        || !unmapped.state_text.contains("does not affect sound")
+        || !report.invalid_manual_rejected
+        || !report.invalid_automation_rejected
+        || !report.invalid_endpoint_rejected
+    {
+        return Err(format!(
+            "macro base vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
     }
     Ok(report)
 }

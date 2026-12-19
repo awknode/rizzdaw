@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! Replay and print the canonical paired Forge interaction vectors.
 //! The JSON report is host-independent scalar, rotary, direct-visual,
 //! structural and accessibility evidence; consumers still test native event
@@ -161,6 +163,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let macro_base = match vectors::validate_macro_base_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let peak_indicator = match vectors::validate_peak_indicator_vectors() {
         Ok(report) => report,
         Err(error) => {
@@ -190,6 +199,7 @@ fn main() {
             "voice_section_focus_count": voice_section.focus_order.len(),
             "macro_strip_lane_count": macro_strip.compact.items.len(),
             "performance_mapping_lane_count": performance_mappings.lane_count,
+            "macro_base_case_count": macro_base.case_count,
             "peak_indicator_reset_focus_order": peak_indicator.reset_focus_order,
             "reports": reports,
             "direct_reports": direct_reports,
@@ -211,6 +221,7 @@ fn main() {
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
+            "macro_base": macro_base,
             "peak_indicator": peak_indicator,
         }))
         .expect("serialize vector reports")

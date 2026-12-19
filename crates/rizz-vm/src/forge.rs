@@ -15,6 +15,7 @@ pub mod envelope;
 pub mod filter;
 pub mod keybed;
 pub mod lfo;
+pub mod macro_base;
 pub mod macro_strip;
 pub mod matrix;
 pub mod modulation;
