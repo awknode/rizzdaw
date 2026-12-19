@@ -11396,6 +11396,93 @@ fn all_notes_off_releases_but_all_sound_off_panics() {
 }
 
 #[test]
+fn oversize_events_are_instance_local_and_suspend_resume_restores_normal_operation() {
+    unsafe {
+        let stressed = instance();
+        let peer = instance();
+        let stressed_processor = stressed.cast::<IAudioProcessor>().unwrap();
+        let peer_processor = peer.cast::<IAudioProcessor>().unwrap();
+        prepare(&stressed, &stressed_processor, 256);
+        prepare(&peer, &peer_processor, 256);
+
+        let note = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let stressed_start = process(&stressed_processor, note.as_ptr(), 256);
+        let peer_start = process(&peer_processor, note.as_ptr(), 256);
+        assert!(stressed_start.0.iter().any(|sample| sample.abs() > 0.001));
+
+        let oversize = ComWrapper::new(Events(
+            (0..300)
+                .map(|index| note_off_id(1 + index % 128, 64, 1_000 + index))
+                .collect(),
+        ))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        let _stressed_overflow = process(&stressed_processor, oversize.as_ptr(), 256);
+        let peer_during_overflow = process(&peer_processor, null_mut(), 256);
+
+        let mut peer_left = peer_start.0.clone();
+        peer_left.extend_from_slice(&peer_during_overflow.0);
+        let mut peer_right = peer_start.1.clone();
+        peer_right.extend_from_slice(&peer_during_overflow.1);
+        let reference = direct_forge(512);
+        assert_eq!(
+            stereo_bits(&(peer_left, peer_right)),
+            stereo_bits(&reference),
+            "an oversize event list on one instance must not alter or reset its peer"
+        );
+        assert!(
+            peer_during_overflow
+                .0
+                .iter()
+                .chain(&peer_during_overflow.1)
+                .any(|sample| sample.abs() > 0.001),
+            "peer voice must remain live while the other instance handles overflow"
+        );
+
+        for (component, processor) in [(&stressed, &stressed_processor), (&peer, &peer_processor)] {
+            assert_eq!(processor.setProcessing(0), kResultOk);
+            assert_eq!(component.setActive(0), kResultOk);
+        }
+        prepare(&stressed, &stressed_processor, 256);
+        prepare(&peer, &peer_processor, 256);
+
+        let stressed_resumed = process(&stressed_processor, note.as_ptr(), 256);
+        let peer_resumed = process(&peer_processor, note.as_ptr(), 256);
+        for (name, audio) in [("stressed", &stressed_resumed), ("peer", &peer_resumed)] {
+            assert!(
+                audio.0.iter().chain(&audio.1).all(|sample| sample.is_finite())
+                    && audio.0.iter().chain(&audio.1).any(|sample| sample.abs() > 0.001),
+                "{name} instance must render normal finite audio after suspend/resume"
+            );
+        }
+        let mut banks = RecipeBanks::default();
+        let resumed_reference = direct_forge_live_with_banks(
+            &factory_patch(),
+            256,
+            0,
+            48000,
+            60,
+            1.,
+            &mut banks,
+            true,
+        );
+        assert_eq!(
+            stereo_bits(&peer_resumed),
+            stereo_bits(&resumed_reference),
+            "peer must remain bit-identical after suspend/resume"
+        );
+
+        for (component, processor) in [(&stressed, &stressed_processor), (&peer, &peer_processor)] {
+            assert_eq!(processor.setProcessing(0), kResultOk);
+            assert_eq!(component.setActive(0), kResultOk);
+            assert_eq!(component.terminate(), kResultOk);
+        }
+    }
+}
+
+#[test]
 fn distinct_note_ids_overlap_and_instances_are_independent() {
     unsafe {
         let c = instance();

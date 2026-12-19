@@ -193,7 +193,10 @@ Current implementation rules:
   or newly accepted notes even when the unread suffix was irrelevant, but it is
   pedal-independent, bounded, allocation-free and never leaves a stuck voice;
   the following block can allocate new notes normally. Hosts requiring musical
-  continuity must chunk input so no block exceeds the fixed event capacity;
+  continuity must chunk input so no block exceeds the fixed event capacity.
+  The two-instance fixture keeps oversize input on one instance, proves the
+  peer remains bit-identical to the shared-runtime reference without reset,
+  and verifies ordinary finite audio after suspend/resume;
 - event-to-lane conversion uses fixed arrays and bounded scans;
 - `ForgeNode` resources are constructed in `setupProcessing`, state restore,
   controller preset selection or the bounded queue-only program worker, never
