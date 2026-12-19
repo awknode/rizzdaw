@@ -807,7 +807,12 @@ impl EditorView {
             let view = factory_browser_view(&browser, factory_library(), &session_draft, frame);
             browser_search_bounds = logical_offset_rect(frame.search_bounds, origin);
             browser_list_bounds = logical_offset_rect(frame.list_bounds, origin);
-            push_logical_fill_rect(&mut browser_commands, browser_search_bounds, 0x0010_1418, scale);
+            push_logical_fill_rect(
+                &mut browser_commands,
+                browser_search_bounds,
+                0x0010_1418,
+                scale,
+            );
             Self::push_rect_outline(
                 &mut browser_commands,
                 browser_search_bounds,
@@ -856,7 +861,12 @@ impl EditorView {
                 });
             }
             browser_content_height = view.list_content_height;
-            push_logical_fill_rect(&mut browser_commands, browser_list_bounds, 0x0012_171d, scale);
+            push_logical_fill_rect(
+                &mut browser_commands,
+                browser_list_bounds,
+                0x0012_171d,
+                scale,
+            );
             for item in &view.items {
                 let (item_bounds, group, row) = match item {
                     FactoryBrowserItem::Group(group) => (group.bounds, Some(group), None),
@@ -890,9 +900,19 @@ impl EditorView {
                 }
                 if let Some(row) = row {
                     if row.selected {
-                        push_logical_fill_rect(&mut browser_commands, translated, 0x0027_313a, scale);
+                        push_logical_fill_rect(
+                            &mut browser_commands,
+                            translated,
+                            0x0027_313a,
+                            scale,
+                        );
                     } else if row.cursor {
-                        push_logical_fill_rect(&mut browser_commands, translated, 0x0020_2931, scale);
+                        push_logical_fill_rect(
+                            &mut browser_commands,
+                            translated,
+                            0x0020_2931,
+                            scale,
+                        );
                     }
                     let row_text = row.metadata_summary.as_ref().map_or_else(
                         || row.name.clone(),

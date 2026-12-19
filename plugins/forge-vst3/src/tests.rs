@@ -1711,15 +1711,16 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
             .position(|command| {
                 matches!(
                     command,
-                    crate::native_view::PaintCommand::FillRect { color: 0x001b_222a, .. }
+                    crate::native_view::PaintCommand::FillRect {
+                        color: 0x001b_222a,
+                        ..
+                    }
                 )
             })
             .expect("browser panel paint");
         let rotary_index = paint
             .iter()
-            .position(|command| {
-                matches!(command, crate::native_view::PaintCommand::FillArc { .. })
-            })
+            .position(|command| matches!(command, crate::native_view::PaintCommand::FillArc { .. }))
             .expect("rotary paint");
         assert!(
             panel_index > rotary_index,
