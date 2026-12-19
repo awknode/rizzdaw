@@ -178,6 +178,18 @@ explicit delta review and corresponding witness update before use.
   reconstruction; 511/511 source-derived byte counts and CRC32 values matched
   `091-final-rc4-zip-inventory.json`. Linux used the inventory; RE and QA
   independently measured the actual archive.
+- [x] **Linux — [static preflight](https://github.com/mojomast/rizzdaw/blob/8fcc13d04ffc9467128009ee7b72ac904e129bf1/docs/evidence/091-final-rc4-re-static-preflight.json)**:
+  verified the report digest and recomputed the payload digest from both RE
+  manifests. All 517 paths, sizes and SHA-256 values agree (178,841,715 bytes;
+  payload `7231149de92634c3f58ef92b5486b06f096fec35c6348298a05542ff6f12ff01`).
+  All 511 source-derived files match the archive manifest by size and SHA-256.
+  Replayed `check_release_inventories.py` with RE's three JSON inputs and the
+  frozen lockfiles (22/22). Matched all 259 root and 252 Rune inventory rows
+  by name, version, source and checksum against their respective lockfiles.
+- [ ] **Owner or Windows Integrator**: record explicit [git-source disposition](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859505378)
+  for the [22 reviewed Windows packages](https://github.com/mojomast/rizzdaw/blob/8fcc13d04ffc9467128009ee7b72ac904e129bf1/docs/evidence/091-final-rc4-rune-git-source-review.md)
+  pinned to `anomalyco/rune@be411453add75cc6c9fae62d627a54d7a4e9a8a3`.
+  Retain cargo-deny evidence with the native gate.
 - [x] **Windows QA — control copy and preflight**: [QA control receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859338216)
   reports matching bytes and SHA-256 before and after transfer to QA control
   storage. All 517 names unique, raw POSIX paths in producer traversal order,
@@ -210,9 +222,10 @@ explicit delta review and corresponding witness update before use.
 - [ ] **RE**: exact raw archive before extraction, payload hashes/layout, executable
   identity, README provenance, inventories, lock/git dependencies, licenses,
   notices, versions/assets, manifest/source checks, byte-identical repack,
-  CLI smoke, compatibility, upgrade and rollback. Use agreed #9 final verifier
-  with `--require-complete`, zero failed/incomplete. **Linux** binds the exact
-  final source to the reviewed overlay and applicable compile evidence.
+  CLI smoke, compatibility, upgrade and rollback. RE Linux preflight: 12 passed;
+  Windows CLI version could not execute and the three runtime steps were skipped.
+  Run the [final verifier on Windows](https://github.com/mojomast/rizzdaw/blob/8fcc13d04ffc9467128009ee7b72ac904e129bf1/docs/handoff/091-final-verifier-invocation.md#6-consolidated-final-artifact-verification)
+  with `--require-complete`, zero failed/incomplete.
 - [ ] **Windows Verification**: independent exact native source gate, fault
   injection, focused save/transport, CLI/capture, extracted launch/open/edit/save/
   export and affected combined regressions. Cover keyboard/scaling, worker/session
