@@ -2002,7 +2002,7 @@ fn forge_playable_touch_capture_compact() {
             (
                 Editor {
                     page: Page::Playable,
-                    ..Editor::default()
+                    ..Editor::default().with_audition_touch(true)
                 },
                 fixture(),
             ),
