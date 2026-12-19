@@ -43,6 +43,7 @@ pin. Never import another lane's full tree. Use detached copies for verification
 | A | `01f23916aa565aaf9b3a638cf04c7ca3c6aa2051` Linux lab examples only; use exact stock parents for controls |
 | H | `90ef89386a87b0a97e6e721167d9a602522b248b` isolated two-file pedal delta only |
 | J | `b2d7f21d4bb81731b7752a34169112737673a508` [Plugin sustain adoption](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7861597872), exact engine + lifetime test diff matched H |
+| K | `ddf803fa6724d669e1c4bb686829b49752ced847` isolated active rack conversion guard and CLI regression on N |
 
 ### Windows Integrator · #8
 
@@ -81,8 +82,9 @@ case at the next boundary. One result batch per new question; mark absent hardwa
 | QA-KEY-12 | COMPLETED | N | [Compensated rebind on Windows](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861395779) passed. | Linux |
 | QA-VST-08 | COMPLETED | B | [Native input, automation, independent recall, teardown and pluginval 5/10 passed](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861494668). Replaces QA-VST-13. GDI and native text entry follow-ups remain. | Plugin |
 | QA-STUDIO-07 | COMPLETED | T | [Windows functional journey and three captures](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861638264): 222 passed, 2 ignored. Strict Clippy exit 101 → WI-LINT-11; physical audio not run. | Integrator |
-| QA-PEDAL-15 | ACTIVE | J | Native focused VST3 lifetime tests: compare reused ID under pedal and held retrigger, overlap on a second channel and panic. Confirm release samples and pre-fix failure evidence. | Plugin + Linux |
-| QA-NOTES-14 | READY | N | Edit notes across repeated loop passes and tempo changes; switch track while holding a preview, undo/redo, reload and verify no wrong-track event or orphan note. Use the real app path and distinguish simulated input. | Linux + Integrator |
+| QA-PEDAL-15 | COMPLETED | J | [Native regression reproduced on parent; 123 plugin and six lifetime tests passed on J](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861686007). | Plugin + Linux |
+| QA-NOTES-14 | ACTIVE | N | Edit notes across repeated loop passes and tempo changes; switch track while holding a preview, undo/redo, reload and verify no wrong-track event or orphan note. Use the real app path and distinguish simulated input. | Linux + Integrator |
+| QA-RACK-16 | READY | K | Verify Forge conversion guard via CLI forge_host regression on K; confirm pre-fix failure with just the test on N, active/malformed refusal before print and bypassed preservation. | Linux + RE |
 | QA-REF-11 | READY | W+S | [Portable score and live engine references](https://github.com/mojomast/rizzdaw/blob/84a4d662947d0e2b6dc6fddcbfd26cb9c09f41a2/docs/evidence/forge-lab.md#shared-host-input): compare programs 0 and 32 at 48 kHz on Windows. Report local first differing frame if present; separate cross-platform fingerprints from local parity. | Linux + Plugin |
 | QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
 | QA-G7-06 | READY | L | Capture G7 creation and drop evidence and D1 guided bass journey on matching preview. Label physical listening NOT RUN if unavailable. | Linux |
@@ -137,8 +139,9 @@ existing checklist; preserve gates and final-note refusal until dispositions. No
 | RE-XPLAT-02 | COMPLETED | R+W | [Windows/Linux checker fixtures](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860881863): swapped platform, missing module, identity and case collision. Linux verified both evidence hashes, synthetic Windows scope. | Plugin |
 | RE-PORT-03 | COMPLETED | P+S | [352 canonical patch matches](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7861077982); via scaling and depth override coverage still open. | Plugin + Integrator |
 | RE-ROLLBACK-04 | COMPLETED | L+N | [CLI rollback and rejection fixtures](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7861402898); old and current format controls. | QA |
-| RE-ROUTE-10 | READY | P+S | Extend offline compatibility checker with synthetic via-scaled route and depth override round trips. Detect stripped via and stale depth independently. No adapter edits. | Plugin + Integrator |
-| RE-NL-05 | ACTIVE | N+L | Review sequencer and dynamics telemetry compatibility with NL1 routing and print. Return specific uncovered signal paths or approval with pinned test references. | Linux |
+| RE-ROUTE-10 | ACTIVE | P+S | Extend offline compatibility checker with synthetic via-scaled route and depth override round trips. Detect stripped via and stale depth independently. No adapter edits. | Plugin + Integrator |
+| RE-NL-05 | COMPLETED | N+L | [Review complete; approval withheld](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7861653648). Rack print and telemetry tracked separately. | Linux |
+| RE-RACK-12 | READY | N+K | Review conversion admission boundaries, historical reopen, reprint and malformed rack handling; flag any alternate entry bypassing the shared check. Static scope independent of Windows. | Linux |
 | RE-AUDIO-11 | READY | B+T | Check musical reference portability: swapped channel order, sample format, changed schedule, wrong preset or missing frame rejected. Synthetic comparisons only, no host reruns. | Linux + QA |
 | RE-AUTO-06 | READY | R | Reusable evidence check: bind toolchain, lock, commit, tree and module identity; reject stale/mixed input and suppress unchanged work without accepting missing rows. | Linux + QA |
 | RE-SCOPE-09 | READY | R+W | Derive notice scope deltas from locked Windows inventory. Distinguish missing runtime licenses from build-only differences; test one missing runtime and one build-only row. | Plugin + Linux |
@@ -161,7 +164,9 @@ renders private. Voice-tail change remains deferred. No shared branch integratio
 | LX-PW-05 | COMPLETED | A | [Rich-frame reference + held-instrument cost](https://github.com/mojomast/rizzdaw/blob/fa6f54e8bffc919b0dc67191e790da7339083ff1/docs/evidence/forge-lab.md#whole-instrument-stress-and-pulse-width). Reject adaptive rule for live use; no oscillator adoption. | Plugin |
 | LX-NOTE-06 | READY | P+H | Stress dense pedal release, re-ID, steal and panic at block boundaries with allocation guard. Compare lane retirement and render identity at 1/8/32 voices. | Plugin |
 | LX-MOD-07 | READY | W | Check interrupted 200→2000 Hz ramps with a fresh voice halfway, envelope timing and state transfer; verify plain units and frame accuracy. | Interface |
-| LX-LISTEN-08 | ACTIVE | A | Extend legato A/B to real factory articulation and rapid retargets, including velocity routes; measure level, transient and CPU changes, retain private examples. | Plugin + owner |
+| LX-LISTEN-08 | COMPLETED | A | [Six factory voices and interrupted velocity route](https://github.com/mojomast/rizzdaw/blob/ffc99d7f5d6ab2440b776a45a7d39172ae24b553/docs/evidence/forge-lab.md#factory-legato), matched private review delivered. CPU triage only. | Plugin + owner |
+| LX-RACK-15 | ACTIVE | N | Address the silent layer-loss finding in the shared conversion gate. K implemented, strict test pending admission or Windows QA. Preserve existing projects and bypassed metadata. | QA + RE |
+| LX-METER-16 | READY | N | Trace virtual layer IDs to track owners, test peak reduction on a compressor inside an instrument rack, isolation on two owners, bypass/removal reset and unchanged rendered audio. | RE + QA |
 | LX-PRISM-14 | READY | W | Prototype a private expressive patch using velocity-scaled motion via the existing matrix: sustained center with an accent-dependent harmonic answer. Compare repeated soft/hard notes, mono fold-down, peak, recall and an unmodulated control. | Interface + owner |
 | LX-ARR-10 | READY | N | Test duplicate arrangement region with automation and note endings at loop boundaries. Verify command undo and reopened event positions, and reject hanging voices. | QA |
 | LX-GRID-13 | READY | W+A | Follow the corrected 44.1 kHz tie with adversarial equivalent host conversions, PPQ loss/reacquisition and paired callback timing on the same song. Check validity behavior and legacy recall before migration. | Plugin |
