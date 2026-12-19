@@ -63,6 +63,12 @@ comparisons on equivalent builds; timing measurements vary by system.
 
 ## Rehearsal and interchange checks
 
+To keep the closing release, use `lab --bars 31:33 Stems Shore.rizz`.
+Stopping after bar 32 cuts 31,780 more frames of audio (0.662 s, remaining
+peak 0.05812). Both ranges started at frame 3,456,000 and matched the
+corresponding full-project PCM exactly at 48 kHz; `31:33` ends with 83,420
+silent frames. The range projects reference the same seven original stems.
+
 Adjacent `--bars 23:24` and `25:26` exports rendered with 127 and 511
 frames per block joined exactly to `23:26` at 48 and 44.1 kHz. The latter
 used a 256-frame reference: 423,360 stereo frames, seam at 211,680, peak

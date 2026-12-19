@@ -191,6 +191,26 @@ five independent substitution controls. Report digest:
   Mud Skipper before generalizing: the window includes intended harmonics.
   No experimental processing is enabled in either consumer.
 
+### Prism Lift — a softer pickup
+
+`lab/prism-lift.patch.json` keeps Prism's three moving routes. Its Felt
+Tooth layer adds `0.125 × (1 − velocity/127)²` at the oscillator level,
+using velocity as both source and via. Play the quiet low D and the high G
+in the four-bar answer at 120 BPM. The final bar is for the release.
+
+`python3 -B ../nl1/docs/next-level/build_slot.py --quick python3 -B crates/rizz-engine/examples/forge_lab_shape.py /dev/shm/forge-lab-6196/phrase04 /dev/shm/forge-lab-6196/shape02`
+used the phrase worker from `6196e56e`. Supply a fresh output directory.
+Compare raw and fixed-gain versions with `Listen.html`; the original and
+Lift measured −19.99 and −20.01 LUFS matched. The linear control adds
+`0.125 × (1 − velocity/127)` instead. Across D2–D5, held RMS at velocity
+24 rose 1.42–1.46 dB for Lift. At 115, the linear control raised RMS by
+0.217–0.224 dB versus 0.021–0.022 dB for Lift. All four maximum accents
+were sample-identical. Energy rose at every sampled velocity (12 levels).
+
+168 renders, 190,368 guarded callbacks, zero allocations and 66 elapsed
+overruns on this Linux run. All 12 phrase pairs matched at 127/511 frames
+across 44.1/48/88.2/96 kHz. This is an optional stock-engine recipe.
+
 ### Prism — a second answer on accents
 
 Run `phrase-build "$D/phrase01"` via the quick slot, then `prism "$D/phrase01" "$D/prism01"`
