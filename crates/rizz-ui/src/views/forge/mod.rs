@@ -88,6 +88,7 @@ pub struct Editor {
     pub page: Page,
     error: Option<String>,
     browser: PresetBrowser,
+    browser_scrolled_cursor: Option<usize>,
     save_name: String,
     save_preset_request: Option<crate::vm::forge::Preset>,
     custom_preset_capture: bool,
@@ -425,6 +426,10 @@ impl Editor {
                     picker_query.clone(),
                 )));
                 let picker_open = egui::ComboBox::is_open(ui.ctx(), picker_id);
+                if !picker_open {
+                    self.browser_scrolled_cursor = None;
+                }
+                let mut scrolled_cursor = self.browser_scrolled_cursor;
                 let escape_pressed = ui.input(|input| input.key_pressed(egui::Key::Escape));
                 let browser_view = browser_frame
                     .map(|frame| factory_browser_view(&self.browser, inputs.presets, draft, frame));
@@ -532,7 +537,10 @@ impl Editor {
                                                 &row.accessibility_help,
                                             );
                                             if row.cursor {
-                                                choice.scroll_to_me(Some(egui::Align::Center));
+                                                if scrolled_cursor != Some(row.match_index) {
+                                                    choice.scroll_to_me(Some(egui::Align::Center));
+                                                    scrolled_cursor = Some(row.match_index);
+                                                }
                                                 ui.painter().rect_stroke(
                                                     choice.rect.expand2(vec2(2., 1.)),
                                                     3.,
@@ -557,6 +565,7 @@ impl Editor {
                             }
                         })
                         .response;
+                    self.browser_scrolled_cursor = if picker_open { scrolled_cursor } else { None };
                     describe(
                         picker,
                         "Choose preset",
