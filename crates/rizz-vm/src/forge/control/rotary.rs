@@ -493,9 +493,9 @@ pub fn rotary_control_section_caption(key: &str) -> Option<&'static str> {
 
 /// Resolve the canonical seven-control playable rotary surface, including the
 /// section-label strip inserted below each row. The result is relative to
-/// `(0, 0)`; hosts may offset, center or scroll it as a group. Compact versus
-/// expanded remains an explicit host sizing choice because the surrounding
-/// surface owns its available logical width and height.
+/// `(0, 0)`; hosts may offset, center or scroll it as a group. Embedded
+/// consumers should normally use [`rotary_playable_flow_layout_auto`] so compact
+/// versus expanded remains a shared sizing policy.
 pub fn rotary_playable_flow_layout(
     available_width: f32,
     compact: bool,
