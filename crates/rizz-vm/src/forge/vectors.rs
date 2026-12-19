@@ -23,6 +23,9 @@ use super::control::{
 };
 use super::editor::SlotEditor;
 use super::embedding::physical_to_logical_points;
+use super::envelope::{
+    EnvelopeAdsrSectionView, EnvelopeAdsrTaper, env1_adsr_view, envelope_adsr_required_height,
+};
 use super::{Draft, Preset, Target, json};
 use rizz_core::{NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
@@ -1575,6 +1578,203 @@ pub fn validate_factory_browser_vectors(
         hierarchy,
         preview_contract: "keyboard preview_move/preview_key preview locally; explicit choose/choose_match commits the editor selection",
         row_activation_contract: "row activation is immediate explicit choose_match selection, not hover preview",
+    })
+}
+
+/// Deterministic cohesive ENV1 ADSR section evidence. The compact and
+/// expanded views pin geometry, canonical tapers, editable readouts, preview
+/// landmarks, retrigger/sustain feedback and stable keyboard focus order.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeAdsrVectorReport {
+    pub compact: EnvelopeAdsrSectionView,
+    pub expanded: EnvelopeAdsrSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub typed_attack_wire: Value,
+    pub typed_attack_normalized: f64,
+    pub fine_attack_wire: Value,
+    pub fine_attack_delta: f64,
+    pub sustain_cancel_restored_opening_patch: bool,
+    pub retrigger_wire: Value,
+    pub retrigger_mode: String,
+    pub retrigger_feedback: String,
+    pub sustain_feedback: String,
+    pub preview_sample_count: usize,
+    pub preview_peak: f32,
+    pub preview_contract: &'static str,
+    pub entry_contract: &'static str,
+}
+
+/// Validate the host-neutral ENV1 ADSR vectors. Exact entry and fine keyboard
+/// movement replay through the same `ScalarTransaction` semantics used by all
+/// scalar controls; no ADSR-specific parser or host parameter ID is involved.
+pub fn validate_envelope_adsr_vectors(target: Target) -> Result<EnvelopeAdsrVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty.clone())?;
+    let compact_height = envelope_adsr_required_height(true);
+    let expanded_height = envelope_adsr_required_height(false);
+    let compact = env1_adsr_view(&draft, 300., compact_height)?;
+    let expanded = env1_adsr_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || compact.adsr_controls.len() != 4
+        || compact.curve_controls.len() != 3
+        || compact.preview.samples.len() != super::envelope::ENVELOPE_ADSR_PREVIEW_POINTS
+    {
+        return Err("compact ENV1 ADSR section shape mismatch".into());
+    }
+    if expanded.frame.compact
+        || expanded.frame.preview_bounds.height <= compact.frame.preview_bounds.height
+        || expanded.adsr_controls[0].bounds.width <= compact.adsr_controls[0].bounds.width
+    {
+        return Err("expanded ENV1 ADSR resize geometry mismatch".into());
+    }
+    if compact.adsr_controls[0].taper != EnvelopeAdsrTaper::Linear
+        || compact.adsr_controls[1].taper != EnvelopeAdsrTaper::Log
+        || compact.adsr_controls[3].taper != EnvelopeAdsrTaper::Log
+        || compact
+            .curve_controls
+            .iter()
+            .any(|control| control.taper != EnvelopeAdsrTaper::Linear)
+    {
+        return Err("ENV1 ADSR canonical taper mismatch".into());
+    }
+
+    let focus_keys = compact
+        .adsr_controls
+        .iter()
+        .chain(compact.curve_controls.iter())
+        .map(|control| control.key.clone())
+        .chain(std::iter::once(compact.retrigger.key.clone()))
+        .collect::<Vec<_>>();
+    let focus_order = compact
+        .adsr_controls
+        .iter()
+        .chain(compact.curve_controls.iter())
+        .map(|control| control.focus_order)
+        .chain(std::iter::once(compact.retrigger.focus_order))
+        .collect::<Vec<_>>();
+    let expected_keys = [
+        "env1.attack",
+        "env1.decay",
+        "env1.sustain",
+        "env1.release",
+        "env1.attack_curve",
+        "env1.decay_curve",
+        "env1.release_curve",
+        "env1.retrigger",
+    ];
+    if focus_order != [1, 2, 3, 4, 5, 6, 7, 8]
+        || focus_keys.iter().map(String::as_str).ne(expected_keys)
+    {
+        return Err("ENV1 ADSR compact focus vector mismatch".into());
+    }
+    if compact
+        .adsr_controls
+        .iter()
+        .any(|control| (control.keyboard_step - 0.01).abs() > VECTOR_EPSILON)
+        || compact
+            .adsr_controls
+            .iter()
+            .any(|control| (control.keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON)
+    {
+        return Err("ENV1 ADSR keyboard precision vector mismatch".into());
+    }
+
+    let mut typed = rotary_control_begin(&draft, "env1.attack")
+        .ok_or("ENV1 ADSR vector missing attack control")?;
+    rotary_control_type(&mut typed, &mut draft, "0.25")?;
+    typed.commit(&mut draft)?;
+    let typed_attack_wire = draft.patch()["set"]
+        .get("env1.attack")
+        .cloned()
+        .ok_or("ENV1 ADSR typed attack did not write canonical wire state")?;
+    let typed_attack_normalized = ScalarControl::bind(&draft, "env1.attack")
+        .ok_or("ENV1 ADSR typed attack control missing")?
+        .normalized();
+    if (typed_attack_normalized - 0.025).abs() > VECTOR_EPSILON {
+        return Err(format!(
+            "ENV1 ADSR typed attack mismatch: {typed_attack_normalized}"
+        ));
+    }
+
+    let mut fine = rotary_control_begin(&draft, "env1.attack")
+        .ok_or("ENV1 ADSR vector missing fine attack control")?;
+    let gesture = fine.control().step_gesture(1., true);
+    fine.change(&mut draft, gesture)?;
+    fine.commit(&mut draft)?;
+    let fine_attack_wire = draft.patch()["set"]
+        .get("env1.attack")
+        .cloned()
+        .ok_or("ENV1 ADSR fine attack did not write canonical wire state")?;
+    let fine_attack_normalized = ScalarControl::bind(&draft, "env1.attack")
+        .ok_or("ENV1 ADSR fine attack control missing")?
+        .normalized();
+    let fine_attack_delta = fine_attack_normalized - typed_attack_normalized;
+    if (fine_attack_delta - 0.001).abs() > VECTOR_EPSILON {
+        return Err(format!(
+            "ENV1 ADSR fine keyboard delta mismatch: {fine_attack_delta}"
+        ));
+    }
+
+    let opening_after_attack = draft.patch().clone();
+    let mut sustain_cancel = rotary_control_begin(&draft, "env1.sustain")
+        .ok_or("ENV1 ADSR vector missing sustain control")?;
+    let gesture = sustain_cancel.control().step_gesture(2., false);
+    sustain_cancel.change(&mut draft, gesture)?;
+    let end = sustain_cancel.cancel(&mut draft)?;
+    let sustain_cancel_restored_opening_patch = draft.patch() == &opening_after_attack;
+    if end != (ScalarGestureEnd::Cancel { restored: true })
+        || !sustain_cancel_restored_opening_patch
+    {
+        return Err("ENV1 ADSR sustain cancellation did not restore exact state".into());
+    }
+
+    let mut retrigger = ScalarTransaction::begin(&draft, "env1.retrigger")
+        .ok_or("ENV1 ADSR vector missing retrigger control")?;
+    retrigger.change(&mut draft, Gesture::Type("legato".into()))?;
+    retrigger.commit(&mut draft)?;
+    let retrigger_wire = draft.patch()["set"]
+        .get("env1.retrigger")
+        .cloned()
+        .ok_or("ENV1 ADSR retrigger did not write canonical wire state")?;
+    let updated = env1_adsr_view(&draft, 300., compact_height)?;
+    if updated.retrigger.value != "legato"
+        || updated.preview.retrigger_mode != "legato"
+        || !updated.retrigger_text.contains("continue attack progress")
+    {
+        return Err("ENV1 ADSR retrigger feedback mismatch".into());
+    }
+    let preview_peak = updated.preview.samples.iter().copied().fold(0., f32::max);
+    if preview_peak < 0.95
+        || updated.preview.sustain_start_x >= updated.preview.sustain_end_x
+        || updated.preview.sustain_end_x > updated.preview.gate_off_x + 1e-6
+    {
+        return Err("ENV1 ADSR preview landmarks mismatch".into());
+    }
+
+    Ok(EnvelopeAdsrVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: super::envelope::envelope_adsr_frame(279., compact_height).is_err(),
+        short_height_rejected: super::envelope::envelope_adsr_frame(300., compact_height - 1.)
+            .is_err(),
+        focus_order,
+        focus_keys,
+        typed_attack_wire,
+        typed_attack_normalized,
+        fine_attack_wire,
+        fine_attack_delta,
+        sustain_cancel_restored_opening_patch,
+        retrigger_wire,
+        retrigger_mode: updated.retrigger.value,
+        retrigger_feedback: updated.retrigger_text,
+        sustain_feedback: updated.sustain_text,
+        preview_sample_count: updated.preview.samples.len(),
+        preview_peak,
+        preview_contract: "samples come from the canonical Forge envelope processor over gate-on/hold/gate-off; sustain markers and handles share normalized preview time",
+        entry_contract: "exact entry is physical-unit canonical scalar input; coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
     })
 }
 

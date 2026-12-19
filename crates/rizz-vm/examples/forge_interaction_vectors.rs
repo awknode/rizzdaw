@@ -77,6 +77,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let envelope_adsr = match vectors::validate_envelope_adsr_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -87,6 +94,7 @@ fn main() {
             "accessibility_control_count": accessibility.controls.len(),
             "factory_browser_row_count": factory_browser.compact.row_count,
             "session_workflow_reopen_revision": session_workflow.reopened_revision,
+            "envelope_adsr_focus_count": envelope_adsr.focus_order.len(),
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
@@ -95,6 +103,7 @@ fn main() {
             "accessibility": accessibility,
             "factory_browser": factory_browser,
             "session_workflow": session_workflow,
+            "envelope_adsr": envelope_adsr,
         }))
         .expect("serialize vector reports")
     );

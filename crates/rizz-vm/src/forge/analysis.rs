@@ -46,6 +46,7 @@ pub struct EnvelopeShape {
     pub sustain: f32,
     pub release_s: f32,
     pub curves: [f32; 3],
+    pub retrigger: Retrigger,
 }
 
 impl EnvelopeShape {
@@ -63,6 +64,15 @@ impl EnvelopeShape {
 
     pub fn read(d: &Draft, n: usize) -> Self {
         let plain = |key: &str| d.plain(&format!("env{n}.{key}")).unwrap_or_default() as f32;
+        let retrigger = match d
+            .value(&format!("env{n}.retrigger"))
+            .as_ref()
+            .and_then(|value| value.as_str())
+        {
+            Some("legato") => Retrigger::Legato,
+            Some("reset-to-zero") => Retrigger::ResetToZero,
+            _ => Retrigger::Restart,
+        };
         Self {
             attack_s: plain("attack"),
             decay_s: plain("decay"),
@@ -73,6 +83,7 @@ impl EnvelopeShape {
                 plain("decay_curve"),
                 plain("release_curve"),
             ],
+            retrigger,
         }
     }
 

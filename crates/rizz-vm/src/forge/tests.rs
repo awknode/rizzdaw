@@ -2357,3 +2357,33 @@ fn failed_preset_choice_preserves_browser_query_and_cursor() {
     assert_eq!(browser.query(), "broken");
     assert_eq!(draft.patch(), &json!({"version":1,"set":{}}));
 }
+
+#[test]
+fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() {
+    let report = vectors::validate_envelope_adsr_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert_eq!(report.compact.frame.required_height, 390.);
+    assert_eq!(report.expanded.frame.required_height, 454.);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert_eq!(report.focus_order, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(report.focus_keys[0], "env1.attack");
+    assert_eq!(report.focus_keys[7], "env1.retrigger");
+    assert_eq!(report.typed_attack_normalized, 0.025);
+    assert!((report.fine_attack_delta - 0.001).abs() < 1e-12);
+    assert!(report.sustain_cancel_restored_opening_patch);
+    assert_eq!(report.retrigger_mode, "legato");
+    assert!(report.retrigger_feedback.contains("continue attack"));
+    assert!(report.sustain_feedback.contains("held while gated"));
+    assert_eq!(report.preview_sample_count, 192);
+    assert!(report.preview_peak >= 0.95);
+    assert_eq!(
+        report.compact.adsr_controls[0].accessibility_label,
+        "Attack Envelope 1"
+    );
+    assert!(
+        report.compact.accessibility_status.contains("attack")
+            && report.compact.accessibility_status.contains("sustain")
+    );
+}
