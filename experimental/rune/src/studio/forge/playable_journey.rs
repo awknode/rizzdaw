@@ -140,6 +140,33 @@ fn open_playable(rt: &mut Runtime<Studio>) {
 }
 
 #[test]
+fn perform_empty_offers_a_reversible_factory_draft() -> anyhow::Result<()> {
+    let name = rizz_dsp::forge::presets::ALL
+        .iter()
+        .find(|p| !p.has_macros())
+        .unwrap()
+        .name;
+    let (_cleanup, source) = forge_project("try-wobble", &[name])?;
+    let mut rt = runtime(&source)?;
+    show_devices(&mut rt);
+    let original = rt.state.song.doc().clone();
+    rt.click("forge-edit");
+    rt.frame(0.016);
+    rt.click("forge-tab-Perform");
+    rt.frame(0.016);
+    rt.click("forge-try-wobble");
+    rt.frame(0.016);
+    assert!(rt.find("forge-rate-1/8T").is_some());
+    assert!(rt.state.forge.editor.as_ref().unwrap().dirty());
+    assert!(std::sync::Arc::ptr_eq(&original, rt.state.song.doc()));
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    assert!(rt.state.forge.editor.is_none());
+    assert!(std::sync::Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn add_track_closes_clean_forge_but_preserves_a_dirty_draft() -> anyhow::Result<()> {
     let (_cleanup, source) = forge_project("add-track", &[rizz_dsp::forge::presets::ALL[0].name])?;
     let mut rt = runtime(&source)?;

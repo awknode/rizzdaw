@@ -527,10 +527,56 @@ fn performance(e: &Editor, t: Tokens, ready: bool, dock: &Dock) -> El {
     let maps = e.draft.mappings(&e.mappings);
     let mut rates = row().center_y().gap(4.);
     if maps.is_empty() {
-        return text("Choose a Wobble preset in the browser to use performance controls.")
+        let can_try = ready && !e.dirty();
+        let face = fx::button(
+            t,
+            "forge-try-wobble",
+            "Try Wobble 1/8T",
+            144.,
+            false,
+            can_try,
+            |_| {},
+        )
+        .press_on_return()
+        .help("Load a Wobble preset into the draft. Apply keeps it; Cancel restores the track.");
+        let button =
+            if can_try {
+                dock.button(face, "forge-try-wobble", move |s, tx| {
+                    if !s.forge.editor.as_ref().is_some_and(|e| {
+                        e.writable(s, target) && !e.dirty() && e.page == Page::Perform
+                    }) || s.forge.controls.entry.is_some()
+                    {
+                        s.notice = "Finish your Forge edit first".into();
+                        return;
+                    }
+                    edit(s, target, |draft| draft.select(&preset("Wobble 1/8T")?));
+                    if s.notice.is_empty() {
+                        s.forge.controls = Default::default();
+                        dock::focus(s, tx, "forge-tab-Perform");
+                        tx.instant();
+                    }
+                })
+            } else {
+                face
+            };
+        return col()
             .key("forge-perform-empty")
-            .font(LABEL)
-            .color(t.secondary);
+            .gap(8.)
+            .child(
+                text("Wobble and Bass presets have performance controls.")
+                    .font(LABEL)
+                    .color(t.secondary),
+            )
+            .child(button)
+            .child(
+                text(if can_try {
+                    "Try it here, then Apply or Cancel."
+                } else {
+                    "Finish your edit before trying another preset."
+                })
+                .font(CAPTION)
+                .color(t.secondary),
+            );
     }
     for mapping in maps {
         if mapping.key == "lfo1.sync" {
