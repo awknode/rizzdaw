@@ -20,11 +20,13 @@
   },
   "schema_v3_replay": {
     "evidence_file": "docs/evidence/091-rehearsal-251cba-producer-v3-evidence.json",
-    "evidence_sha256": "e51a70a1898953d6aadb835a374b2ecb7378c1eed20a28e76abcad8498435aae",
     "checker_file": "docs/evidence/091-rehearsal-251cba-producer-v3-check.json",
     "checker_sha256": "2b87c48159255d4b2ade55e3897756ce585aca8ddbf97c3c0e7b90c1cf07094b",
     "result": "8 passed, 0 failed",
-    "invocation": "python3 -B docs/handoff/check_welcome_recovery_successor.py docs/evidence/091-rehearsal-251cba-producer-v3-evidence.json --expected-candidate-revision 251cba2fcef174b59c52d2cba01e2ea59245409e --expected-candidate-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44"
+    "invocation": "python3 -B docs/handoff/check_welcome_recovery_successor.py docs/evidence/091-rehearsal-251cba-producer-v3-evidence.json --expected-candidate-revision 251cba2fcef174b59c52d2cba01e2ea59245409e --expected-candidate-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
+    "producer_file_sha256_crlf": "e51a70a1898953d6aadb835a374b2ecb7378c1eed20a28e76abcad8498435aae",
+    "repository_lf_sha256": "5797f6f1d80666dd27646a5ba4922fb9882eb1d3effc17bec4c8dc978a192dc3",
+    "line_endings_note": "The producer copy observed on Windows used CRLF line endings; Git stores the repository copy normalized to LF. Canonical parsed JSON is identical."
   },
   "evidence_errata": [
     "Per PR #2 comment 7858879280 section 1 and Kyle's PR #9 comment 7858893949, preserve the original evidence JSON and treat section 1 as erratum: the actual geometry command was `cargo test --bin studio recovery_modal`, selecting the six-test modal suite; the narrower embedded `recovery_modal_fits_every_viewport_at_any_zoom` filter selects one test. RE independently inspected proof251c/geometry-test.log and observed exactly six modal tests passed with 232 filtered out.",
@@ -51,11 +53,13 @@
   },
   "preartifact_composition_manifest": {
     "manifest_file": "docs/evidence/091-rehearsal-251cba-preartifact-composition-manifest.json",
-    "manifest_sha256": "6b3a47f4ac26b544bb306148da8f20b233b7ecd350467c4e4bb5c139a253cfae",
     "check_file": "docs/evidence/091-rehearsal-251cba-preartifact-composition-check.json",
     "check_sha256": "c64c23cf6b530ea63edaadc94531fc90474e2508b16cea03b250284c9e585d1f",
     "result": "35 passed, 2 failed exactly artifact-identity and deterministic-repack because no ZIP exists yet",
-    "artifact_failure_scope": "pre-artifact structural pendings only; all composition, input, overlay, integration-event, conflict, reuse and rollback accounting rows passed"
+    "artifact_failure_scope": "pre-artifact structural pendings only; all composition, input, overlay, integration-event, conflict, reuse and rollback accounting rows passed",
+    "producer_file_sha256_crlf": "6b3a47f4ac26b544bb306148da8f20b233b7ecd350467c4e4bb5c139a253cfae",
+    "repository_lf_sha256": "94cef1a9bf899955155e03aabcb593439420b7a9d5f000e90dec03220ca35fd1",
+    "line_endings_note": "The producer copy observed on Windows used CRLF line endings; Git stores the repository copy normalized to LF. Canonical parsed JSON is identical."
   },
   "packaging_source_pins": {
     "package_ps1_blob": "0ca39d9fb1b9e7227d382e1083237992769ce400",
