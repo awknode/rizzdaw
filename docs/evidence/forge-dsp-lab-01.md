@@ -181,6 +181,28 @@ step reached RMS 0.189, versus ≤1.02e−9 for both low-pass modes. Check gain
 staging and intended self-oscillation before considering changes. These raw
 filter levels are not host output, and the public API can sanitize internals.
 
+### LX-FILTER-02 · whole-instrument headroom
+
+`python3 -B ../nl1/docs/next-level/build_slot.py --quick python3 -B crates/rizz-engine/examples/forge_filter_stage.py /home/mojo/forge-audio-afa7dc32/filter-stage-01`
+ran the example on unchanged Plugin `6196e56e`. One A4 or staggered A4/A3/E4
+at velocity .85, fixed cutoff 440 Hz, no modulation; four sample rates and
+three resonance values. All 72 cells finite, 127 and 512 frame partitions
+bit-identical. Maximum absolute sample across both channels, rates and voicings:
+
+| Resonance | Low-pass | Cascade | Ladder | Cells above ±1 |
+|---|---:|---:|---:|---:|
+| .35 | .21274 | .23145 | .09602 | 0/24 |
+| .85 | .46396 | 1.31255 | .10527 | 4/24 |
+| 1 | 1.19773 | 4.22646 | .10974 | 12/24 |
+
+Worst: 48 kHz cascade, three voices, resonance 1, **+12.52 dBFS sample peak**,
+33,314 channel samples outside ±1. Last 100 ms silent throughout after envelope
+release. This tests an intentionally resonant derivative, not factory prevalence
+or clipping at a device. Preserve raw floats for analysis only; listen to the
+nine fixed-gain copies (−23.03 to −22.97 LUFS, max −13.63 dBTP). Before any
+gain law change, measure existing presets and expose overload in the editor.
+CSV SHA-256 `8369fa88c8a79466ca3cc0008dc37783cce38f283ad74c886415b3266cf64455`.
+
 ### Reused host note ID while the sustain pedal is down
 
 On `3ecc5e56` an isolated event probe got note-off at frame **4** instead of
