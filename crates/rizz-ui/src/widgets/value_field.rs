@@ -9,7 +9,9 @@ use egui::{
 };
 
 use super::InteractState;
-use crate::theme::{self, ACCENT_A, BG, RADIUS_CONTROL, STROKE, TEXT, TEXT_DIM, lerp_color};
+use crate::theme::{
+    self, ACCENT_A, BG, DANGER, RADIUS_CONTROL, STROKE, TEXT, TEXT_DIM, lerp_color,
+};
 
 /// State of an in-progress exact entry.
 #[derive(Debug, Clone, Default)]
@@ -17,6 +19,7 @@ struct EditState {
     text: String,
     opened: String,
     focus_requested: bool,
+    invalid: bool,
 }
 
 /// Opens exact entry for widget `id` with the current value.
@@ -37,6 +40,7 @@ pub fn begin_exact_entry(ui: &Ui, id: Id, value: f64, decimals: usize) {
                 opened: text.clone(),
                 text,
                 focus_requested: false,
+                invalid: false,
             },
         );
     });
@@ -46,6 +50,19 @@ pub fn begin_exact_entry(ui: &Ui, id: Id, value: f64, decimals: usize) {
 #[must_use]
 pub fn exact_entry_active(ui: &Ui, id: Id) -> bool {
     ui.data(|d| d.get_temp::<EditState>(id.with("exact")).is_some())
+}
+
+/// Terminal state for one exact-entry frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ExactEntryOutcome {
+    /// Entry remains open without a terminal input.
+    Open,
+    /// Valid input was confirmed and clamped to the widget range.
+    Commit(f64),
+    /// Escape, unchanged confirmation, or focus loss ended input without mutation.
+    Cancelled,
+    /// Entered text was malformed. Retry-aware callers keep the text open for correction.
+    Invalid,
 }
 
 /// Shows the exact-entry text field over `rect` if active. Returns
@@ -62,9 +79,39 @@ pub fn entry_with(
     range: &RangeInclusive<f64>,
     parse: impl FnOnce(&str) -> Option<f64>,
 ) -> Option<f64> {
+    match entry_with_mode(ui, id, rect, range, parse, false) {
+        ExactEntryOutcome::Commit(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// Exact-entry variant that keeps malformed Enter input open for correction.
+/// Valid input commits through the same parser; Escape and focus loss remain
+/// non-mutating cancellation. The malformed frame is marked invalid in paint
+/// and AccessKit state until the text changes.
+pub fn entry_with_retry(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    range: &RangeInclusive<f64>,
+    parse: impl FnOnce(&str) -> Option<f64>,
+) -> ExactEntryOutcome {
+    entry_with_mode(ui, id, rect, range, parse, true)
+}
+
+fn entry_with_mode(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    range: &RangeInclusive<f64>,
+    parse: impl FnOnce(&str) -> Option<f64>,
+    retry_invalid: bool,
+) -> ExactEntryOutcome {
     let key = id.with("exact");
-    let mut st = ui.data(|d| d.get_temp::<EditState>(key))?;
-    let mut out = None;
+    let Some(mut st) = ui.data(|d| d.get_temp::<EditState>(key)) else {
+        return ExactEntryOutcome::Cancelled;
+    };
+    let mut outcome = ExactEntryOutcome::Open;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let edit = TextEdit::singleline(&mut st.text)
         .id(key.with("te"))
@@ -74,6 +121,9 @@ pub fn entry_with(
         .min_size(rect.size())
         .margin(egui::Margin::symmetric(4, 2));
     let r = child.add(edit);
+    if r.changed() {
+        st.invalid = false;
+    }
     if !st.focus_requested {
         r.request_focus();
         st.focus_requested = true;
@@ -82,15 +132,35 @@ pub fn entry_with(
     let mut done = false;
     if esc {
         done = true;
+        outcome = ExactEntryOutcome::Cancelled;
     } else if enter || r.lost_focus() {
         // The opened text is rounded for display. Confirming it unchanged is
         // a cancellation, not a request to quantize the underlying value.
-        if st.text != st.opened
-            && let Some(v) = parse(&st.text).filter(|v| v.is_finite())
-        {
-            out = Some(v.clamp(*range.start(), *range.end()));
+        if st.text == st.opened {
+            done = true;
+            outcome = ExactEntryOutcome::Cancelled;
+        } else if let Some(v) = parse(&st.text).filter(|v| v.is_finite()) {
+            outcome = ExactEntryOutcome::Commit(v.clamp(*range.start(), *range.end()));
+            done = true;
+        } else if enter && retry_invalid {
+            st.invalid = true;
+            r.request_focus();
+            outcome = ExactEntryOutcome::Invalid;
+        } else {
+            done = true;
+            outcome = ExactEntryOutcome::Cancelled;
         }
-        done = true;
+    }
+    if st.invalid {
+        ui.ctx().accesskit_node_builder(r.id, |node| {
+            node.set_invalid(egui::accesskit::Invalid::True);
+        });
+        ui.painter().rect_stroke(
+            rect.expand(1.),
+            RADIUS_CONTROL,
+            Stroke::new(1.5, DANGER),
+            StrokeKind::Inside,
+        );
     }
     ui.data_mut(|d| {
         if done {
@@ -102,7 +172,7 @@ pub fn entry_with(
     if done {
         ui.memory_mut(|m| m.request_focus(id));
     }
-    out
+    outcome
 }
 
 /// A compact numeric field.

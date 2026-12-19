@@ -14,7 +14,9 @@ use crate::vm::forge::{
     modulation::ModulationTravel,
 };
 use crate::widgets::knob::{fixed_travel_position, paint_range, wheel};
-use crate::widgets::value_field::{begin_exact_entry, entry_with, exact_entry_active};
+use crate::widgets::value_field::{
+    ExactEntryOutcome, begin_exact_entry, entry_with, entry_with_retry, exact_entry_active,
+};
 use crate::widgets::{InteractState, lock_arrows};
 use egui::{
     Align2, Color32, DragValue, Event, EventFilter, Key, PointerButton, Pos2, Response, Slider, Ui,
@@ -687,6 +689,12 @@ pub fn rotary_control(
     let diameter = diameter.max(ROTARY_CONTROL_MINIMUM_SIZE.width);
     let size = vec2(diameter, diameter + 34.);
     let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    ui.data_mut(|data| {
+        data.insert_persisted(
+            egui::Id::unique(("forge-playable-rotary-id", key)),
+            response.id,
+        )
+    });
     let bounds = logical_rect(rect);
     let layout = rotary_control_layout(bounds).ok()?;
     let id = response.id;
@@ -708,20 +716,28 @@ pub fn rotary_control(
             vec2(readout.width().max(96.), readout.height()),
         );
         let mut typed_text = String::new();
-        if entry_with(ui, id, entry_rect, &(0.0..=1.0), |text| {
+        match entry_with_retry(ui, id, entry_rect, &(0.0..=1.0), |text| {
             typed_text = text.to_owned();
             control::parse(descriptor, text)
                 .ok()
                 .and_then(|wire| control::position(descriptor, &wire))
-        })
-        .is_some()
-        {
-            match rotary_one_shot(draft, key, |transaction, draft| {
-                rotary_control_type(transaction, draft, &typed_text)
-            }) {
-                Ok(next) => change = next,
-                Err(message) => error = Some(message),
+        }) {
+            ExactEntryOutcome::Commit(_) => {
+                match rotary_one_shot(draft, key, |transaction, draft| {
+                    rotary_control_type(transaction, draft, &typed_text)
+                }) {
+                    Ok(next) => change = next,
+                    Err(message) => error = Some(message),
+                }
             }
+            ExactEntryOutcome::Invalid => {
+                error = Some(
+                    control::parse(descriptor, &typed_text)
+                        .err()
+                        .unwrap_or_else(|| format!("Enter a valid value for {key}")),
+                );
+            }
+            ExactEntryOutcome::Open | ExactEntryOutcome::Cancelled => {}
         }
     } else {
         let cancel_key = id.with("cancelled_drag");

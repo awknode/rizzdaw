@@ -709,6 +709,30 @@ impl Editor {
 
     fn playable_page(&mut self, ui: &mut Ui, draft: &mut Draft) {
         card(ui, "PLAYABLE CONTROLS", |ui| {
+            let first_key = forge_control::ROTARY_HOST_BACKED_KEYS[0];
+            let last_key = forge_control::ROTARY_HOST_BACKED_KEYS
+                [forge_control::ROTARY_HOST_BACKED_KEYS.len() - 1];
+            let first_id = ui.data_mut(|data| {
+                data.get_persisted::<egui::Id>(egui::Id::unique((
+                    "forge-playable-rotary-id",
+                    first_key,
+                )))
+            });
+            let last_id = ui.data_mut(|data| {
+                data.get_persisted::<egui::Id>(egui::Id::unique((
+                    "forge-playable-rotary-id",
+                    last_key,
+                )))
+            });
+            let focus_at_start = ui.ctx().memory(|memory| memory.focused());
+            let tab_direction = playable_tab_direction(ui);
+            let wraps_forward = tab_direction > 0 && last_id.is_some() && focus_at_start == last_id;
+            let wraps_reverse =
+                tab_direction < 0 && first_id.is_some() && focus_at_start == first_id;
+            if wraps_forward || wraps_reverse {
+                ui.ctx()
+                    .memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+            }
             let surface = forge_control::rotary_playable_flow_layout_auto(
                 ui.available_width(),
                 ui.clip_rect().height(),
@@ -752,6 +776,13 @@ impl Editor {
                     theme::medium(9.),
                     theme::TEXT_DIM,
                 );
+            }
+            if let (Some(first_id), Some(last_id)) = (first_id, last_id) {
+                if wraps_forward {
+                    ui.ctx().memory_mut(|memory| memory.request_focus(first_id));
+                } else if wraps_reverse {
+                    ui.ctx().memory_mut(|memory| memory.request_focus(last_id));
+                }
             }
             ui.horizontal_wrapped(|ui| {
                 for key in forge_control::ROTARY_HOST_BACKED_KEYS {
@@ -860,10 +891,12 @@ impl Editor {
                         if let Some(transaction) = active {
                             self.rotary_transactions.insert(key.to_owned(), transaction);
                         }
-                        if let Some(outcome) = outcome
-                            && outcome.error.is_some()
-                        {
-                            self.error = outcome.error;
+                        if let Some(outcome) = outcome {
+                            if outcome.error.is_some() {
+                                self.error = outcome.error;
+                            } else if outcome.canonical_change == ScalarChange::Changed {
+                                self.error = None;
+                            }
                         }
                         return;
                     }
@@ -1059,6 +1092,31 @@ fn preset_row_text(name: &str, summary: Option<&str>) -> egui::text::LayoutJob {
         );
     }
     job
+}
+
+fn playable_tab_direction(ui: &Ui) -> isize {
+    ui.input(|input| {
+        input
+            .raw
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => Some(1),
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.shift_only() => Some(-1),
+                _ => None,
+            })
+            .sum()
+    })
 }
 
 fn preset_browse_key(ui: &Ui) -> isize {

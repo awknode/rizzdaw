@@ -1489,6 +1489,30 @@ fn playable_surface_exposes_seven_controls_focus_exact_entry_and_feedback() {
     cutoff.click();
     h.run_steps(2);
     assert!(h.get_by_label("Cutoff · filter1.cutoff").is_focused());
+    for label in [
+        "Cutoff · filter2.cutoff",
+        "Position · osc1.pos",
+        "Position · osc2.pos",
+        "Level · osc1.level",
+        "Level · osc2.level",
+        "Glide time · glide.time",
+    ] {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert!(h.get_by_label(label).is_focused(), "forward Tab to {label}");
+    }
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(
+        h.get_by_label("Cutoff · filter1.cutoff").is_focused(),
+        "forward Tab wraps to the first playable control"
+    );
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run_steps(2);
+    assert!(
+        h.get_by_label("Glide time · glide.time").is_focused(),
+        "reverse Tab wraps to the last playable control"
+    );
     h.get_by_label("Cutoff · filter2.cutoff")
         .click_modifiers(egui::Modifiers::COMMAND);
     h.run_steps(4);
@@ -1504,6 +1528,62 @@ fn playable_surface_exposes_seven_controls_focus_exact_entry_and_feedback() {
             .count()
             > 0
     );
+}
+
+#[test]
+fn playable_rotary_invalid_exact_entry_stays_retryable_and_escape_cancels() {
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let opening = h.state().1.patch().clone();
+    let label = "Cutoff · filter1.cutoff";
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("not a number".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(
+        h.query_all_by_label("Enter a number for filter1.cutoff")
+            .count(),
+        1
+    );
+    assert_eq!(
+        h.get_by_role(egui::accesskit::Role::TextInput)
+            .accesskit_node()
+            .data()
+            .invalid(),
+        Some(egui::accesskit::Invalid::True),
+        "malformed exact entry exposes AccessKit invalid state"
+    );
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("1.25 kHz".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!((h.state().1.plain("filter1.cutoff").unwrap() - 1250.).abs() < 1e-6);
+    assert_eq!(
+        h.query_all_by_label("Enter a number for filter1.cutoff")
+            .count(),
+        0,
+        "successful retry clears the invalid-entry error"
+    );
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("2 kHz".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!((h.state().1.plain("filter1.cutoff").unwrap() - 1250.).abs() < 1e-6);
 }
 
 #[test]
@@ -1586,6 +1666,17 @@ fn detailed_filter_knob_uses_canonical_normalized_contract() {
     assert!(
         (wire - expected).abs() < 1e-6,
         "typed wire: {wire}, expected {expected}"
+    );
+
+    h.key_press(egui::Key::Home);
+    h.run_steps(3);
+    let default_wire = descriptor.normalize(f64::from(descriptor.default)).unwrap();
+    let wire = h.state().1.patch()["set"]["filter1.cutoff"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        (wire - default_wire).abs() < 1e-6,
+        "reset wire: {wire}, expected {default_wire}"
     );
 }
 
