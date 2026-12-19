@@ -1084,6 +1084,9 @@ pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mu
         return false;
     }
     match &event.key {
+        rune::Key::Command('q') if !event.mods.alt && !event.mods.shift => {
+            s.request(Transition::Quit, tx);
+        }
         rune::Key::Text(k) if k == " " && !event.mods.cmd && event.mods.shift => s.toggle(),
         rune::Key::Text(k) if k == " " && !event.mods.cmd => s.play_stop(),
         _ => return false,

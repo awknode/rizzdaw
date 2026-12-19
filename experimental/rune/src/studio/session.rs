@@ -443,7 +443,35 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
         }
         let path = match answer {
             Ok(Some(path)) => path,
-            Ok(None) => return,
+            Ok(None) => {
+                if intent == SaveIntent::New {
+                    s.pending_template = None;
+                }
+                return;
+            }
+            // Linux without an XDG portal: only New can use the normal blank
+            // startup directory. Save As must never guess a destination.
+            #[cfg(target_os = "linux")]
+            Err(_) if intent == SaveIntent::New => {
+                let path = crate::blank_project_path();
+                let Some(parent) = path.parent() else {
+                    return;
+                };
+                if let Err(err) = std::fs::create_dir_all(parent) {
+                    s.notice = format!("Cannot create {}: {err}", parent.display());
+                    return;
+                }
+                let unique = path.with_file_name(format!(
+                    "{}-{}.rizz",
+                    path.file_stem().unwrap_or_default().to_string_lossy(),
+                    rizz_core::ProjectId::new()
+                ));
+                s.request(Transition::New(unique.clone()), tx);
+                if s.session_id != session_id && s.notice.is_empty() {
+                    s.notice = format!("File chooser unavailable · created {}", unique.display());
+                }
+                return;
+            }
             Err(e) => {
                 s.notice = format!("Save: {e}");
                 return;

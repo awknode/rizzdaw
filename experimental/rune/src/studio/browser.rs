@@ -1454,6 +1454,181 @@ fn draw_waveform(p: &Palette, data: &PreviewData, width: f32, height: f32, posit
     shape.rect([cursor, 0., 1.5, height], p.ink)
 }
 
+/// Dock controls must fit the real allocated height; a hidden full page
+/// leaves invisible hit targets over the editor below the browser.
+fn dock_preview(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
+    let u = p.scale;
+    let units = height / u;
+    let mut panel = el()
+        .key("browser-preview-panel")
+        .size(width, height)
+        .fill(p.bg);
+    let forge = s.browser.selected_forge;
+    let playing = s.browser.preview.is_playing();
+    let inner = width - 16. * u;
+    let y = height - 36. * u;
+    if let Some(preset) = forge {
+        let lane = s.track;
+        let owner = s.song.doc().tracks().get(lane);
+        let id = owner.map(|t| t.id());
+        let target = owner.map_or("No track", |t| t.name());
+        let empty = super::browser_forge::needs_notes(s, lane);
+        panel = panel
+            .child(
+                p.control(
+                    "browser-apply-preset",
+                    if empty {
+                        "Open Notes"
+                    } else {
+                        "Apply to track"
+                    },
+                    118.,
+                    false,
+                    move |s| {
+                        if s.track != lane
+                            || s.song.doc().tracks().get(lane).map(|t| t.id()) != id
+                            || s.browser.selected_forge != Some(preset)
+                            || super::browser_forge::needs_notes(s, lane) != empty
+                        {
+                            s.notice = "Forge target changed · choose again".into();
+                            return;
+                        }
+                        super::browser_forge::apply(s, preset, lane);
+                    },
+                )
+                .label(format!("{preset} → {target}"))
+                .absolute(8. * u, y),
+            )
+            .child(
+                p.label(
+                    short(target, ((width / u - 138.) / 7.).max(4.) as usize),
+                    11.,
+                    610.,
+                    p.dim,
+                )
+                .absolute(134. * u, y + 7. * u),
+            );
+    } else {
+        for (i, (name, key, target)) in [
+            (
+                "Arrange",
+                "browser-target-arrange",
+                ImportDestination::Arrange,
+            ),
+            (
+                "Track",
+                "browser-target-track",
+                ImportDestination::SelectedTrack,
+            ),
+            (
+                "Sampler",
+                "browser-target-sampler",
+                ImportDestination::Sampler,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let step = inner / 3.;
+            panel = panel.child(
+                p.control(
+                    key,
+                    name,
+                    step / u - 4.,
+                    s.browser.import_destination == target,
+                    move |s| s.browser.import_destination = target,
+                )
+                .absolute(8. * u + i as f32 * step, y),
+            );
+        }
+    }
+    if units >= 76. {
+        let top = y - 36. * u;
+        panel = panel
+            .child(
+                p.control(
+                    "browser-play",
+                    if playing { "Stop" } else { "Play" },
+                    62.,
+                    playing,
+                    |s| s.browser.preview.toggle_playback(!s.null),
+                )
+                .absolute(8. * u, top),
+            )
+            .child(
+                p.control(
+                    "browser-loop",
+                    "Loop",
+                    56.,
+                    s.browser.preview.looping(),
+                    |s| {
+                        let enable = !s.browser.preview.looping();
+                        s.browser.preview.set_looping(enable);
+                    },
+                )
+                .absolute(76. * u, top),
+            )
+            .child(
+                p.control("browser-clear", "Clear", 56., false, |s| {
+                    s.browser.preview.clear();
+                    s.browser.selected_path = None;
+                    s.browser.selected_media = None;
+                    s.browser.selected_forge = None;
+                })
+                .absolute(138. * u, top),
+            );
+    }
+    if units >= 103. {
+        let title = forge
+            .map(str::to_owned)
+            .or_else(|| s.browser.preview.selected_path().map(path_name))
+            .unwrap_or_else(|| "Preview".into());
+        panel = panel.child(
+            p.label(short(&title, (inner / u / 8.) as usize), 12., 700., p.ink)
+                .absolute(8. * u, 5. * u),
+        );
+    }
+    if units >= 135. {
+        let volume = s.browser.preview.volume().clamp(0., 1.);
+        panel = panel.child(
+            el().key("browser-preview-volume")
+                .role("slider")
+                .label("Preview volume")
+                .size(inner, 14. * u)
+                .absolute(8. * u, y - 60. * u)
+                .fill(p.grid)
+                .on_drag(|s: &mut Studio, d: &mut rune::Drag, tx: &mut Tx| {
+                    s.browser
+                        .preview
+                        .set_volume((d.x / d.w.max(1.)).clamp(0., 1.));
+                    persist_query(s);
+                    tx.instant();
+                })
+                .child(el().size(inner * volume, 14. * u).fill(p.accent)),
+        );
+    }
+    if units >= 156.
+        && let Some(data) = s.browser.preview.current()
+    {
+        let h = height - 130. * u;
+        let wave = draw_waveform(p, data, inner, h, s.browser.preview.position_fraction());
+        panel = panel.child(
+            canvas(wave.view_box(inner, h))
+                .size(inner, h)
+                .absolute(8. * u, 26. * u)
+                .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                    if let Some(point) = tx.press_point() {
+                        s.browser
+                            .preview
+                            .seek_fraction(f64::from((point.x / inner).clamp(0., 1.)));
+                        tx.instant();
+                    }
+                }),
+        );
+    }
+    panel
+}
+
 fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El {
     let u = p.scale;
     let inner = width - 24. * u;
@@ -2082,12 +2257,17 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let row_h = 34. * u;
     s.browser.row_height.set(row_h);
-    let preview_h = if s.browser.selected_path.is_some() || s.browser.preview.current().is_some() {
-        (232. * u).min(h * 0.38)
+    let rows_y = 168. * u;
+    let available = h - rows_y - row_h - 18. * u;
+    let preview_h = if available >= 40. * u
+        && (s.browser.selected_forge.is_some()
+            || s.browser.selected_path.is_some()
+            || s.browser.preview.current().is_some())
+    {
+        (232. * u).min(h * 0.38).min(available)
     } else {
         0.0
     };
-    let rows_y = 158. * u;
     let rows_h = (h - rows_y - preview_h - 18. * u).max(row_h);
     let visible_rows = (rows_h / row_h).ceil().max(1.) as usize + 2;
     let first_row = (s.browser.row_scroll.get() / row_h).floor().max(0.) as usize;
@@ -2134,29 +2314,21 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .label("Toggle favourite for the selected file or current folder")
         .absolute(80. * u, 6. * u),
     );
-    // Mode cycle: Files → Library → Project. Compact replacement for the sidebar.
-    let mode_name = match s.browser.mode {
-        Mode::Files => "Files",
-        Mode::Library => "Library",
-        Mode::Project => "Project",
-        Mode::Forge => "Forge",
-    };
-    tree = tree.child(
-        p.control("browser-mode-cycle", mode_name, 66., false, |s| {
-            s.browser.mode = match s.browser.mode {
-                Mode::Files => Mode::Library,
-                Mode::Library => Mode::Project,
-                Mode::Project => Mode::Forge,
-                Mode::Forge => Mode::Files,
-            };
-            if s.browser.mode != Mode::Forge {
-                s.browser.selected_forge = None;
-            }
-            reset_row_position(s);
-        })
-        .label("Switch browser mode: files, indexed library, project media, Forge presets")
-        .absolute(124. * u, 6. * u),
-    );
+    let step = (w / u - 12.) / 4.;
+    for (i, (mode, name)) in [
+        (Mode::Files, "Files"),
+        (Mode::Library, "Library"),
+        (Mode::Project, "Project"),
+        (Mode::Forge, "Forge"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        tree = tree.child(
+            mode_button(p, mode, s.browser.mode, name, step - 3.)
+                .absolute((8. + step * i as f32) * u, 38. * u),
+        );
+    }
     tree = tree
         .child(
             p.control("browser-dock-float", "❏", 30., false, |_| {})
@@ -2181,17 +2353,19 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .label("Close the browser panel  ·  Ctrl+7 reopens it")
             .absolute(w - 40. * u, 6. * u),
         );
-    // Current location, truncated to fit — the compact breadcrumb.
-    let folder = s.browser.core.current_folder().to_path_buf();
-    tree = tree.child(
-        p.label(
-            short(&display_path(&folder), ((w / u) as usize / 8).max(18)),
-            10.5,
-            560.,
-            p.dim,
-        )
-        .absolute(10. * u, 40. * u),
-    );
+    if w / u >= 290. {
+        let folder = display_path(s.browser.core.current_folder());
+        tree = tree.child(
+            p.label(
+                short(&folder, ((w / u - 240.) / 7.) as usize),
+                10.,
+                560.,
+                p.dim,
+            )
+            .absolute(124. * u, 14. * u)
+            .help(folder),
+        );
+    }
     tree = tree.child(
         text_input(&s.browser.search, TextStyle::new(12.5 * u, 500.))
             .key("browser-search")
@@ -2206,11 +2380,11 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .focus_ring(1., 1., p.accent)
             .on_edit(|s: &mut Studio| &mut s.browser.search)
             .on_input_change(|s: &mut Studio, _| reset_row_position(s))
-            .absolute(8. * u, 60. * u),
+            .absolute(8. * u, 70. * u),
     );
     // Two compact filter rows.
-    let fy1 = 96. * u;
-    let fy2 = 126. * u;
+    let fy1 = 106. * u;
+    let fy2 = 136. * u;
     tree = tree
         .child(
             p.control(
@@ -2466,7 +2640,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         tree = tree.child(
             el().size(w, preview_h)
                 .absolute(0., h - preview_h)
-                .child(preview_panel(s, p, 0., w, preview_h)),
+                .child(dock_preview(s, p, w, preview_h)),
         );
     }
     tree = tree.child(ctxmenu::overlay(
@@ -2695,6 +2869,35 @@ mod tests {
             }
         }
         assert!(rt.find("browser-row-0").is_some(), "filesystem rows render");
+    }
+
+    #[test]
+    fn dock_forge_actions_are_above_the_editor_and_hit_the_selected_track() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        rt.state.layout.browser_open = true;
+        rt.state.layout.float_browser = false;
+        rt.state.layout.bottom_open = true;
+        rt.state.switch(crate::Page::Arrange);
+        rt.frame(0.);
+        rt.click("browser-mode-Forge");
+        assert!(rt.state.browser.mode == Mode::Forge);
+        rt.state.browser.selected_forge = Some("Ballast");
+        rt.invalidate();
+        rt.frame(0.02);
+        let (_, y) = rt.find("browser-preview-panel").expect("compact preview");
+        let (_, play) = rt.find("browser-play").expect("transport");
+        let (x, apply) = rt.find("browser-apply-preset").expect("apply");
+        assert!(play < apply && y < apply && apply < 720.);
+        let before = rt.state.song.doc().clone();
+        rt.pointer_down(x, apply);
+        rt.pointer_up(x, apply);
+        rt.frame(0.016);
+        assert!(
+            !rt.state.notice.is_empty(),
+            "action on an audio lane must explain the refusal"
+        );
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
     }
 
     #[test]
