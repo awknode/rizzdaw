@@ -15,7 +15,7 @@ Publication remains on HOLD. This file is the Release Engineering invocation con
 - successor-aware overlay checker: exact revision `69f2387435b2b0c764256d812196d655132ec087` / tree `32480559592ff84c92ef9e467b5648cffcf70f4d`
 - independently Linux-reviewed Welcome successor pins: `251cba2fcef174b59c52d2cba01e2ea59245409e` / `1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44` / Welcome blob `a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef`; never derive these from the proposed final candidate
 - currently accepted template-location input/tree: `8cd1af7040e671a802582be50a733aaf2be85d4e` / `8cd9f861c55ae9e2667fac20f4e3eba49dfaa607` unless owner accepts a later successor; retained base `dbef78e2648715077db70e86d5e25525b2e9f67b` remains part of input accounting
-- revision-scoped inventories: `<ROOT_INVENTORY>`, `<RUNE_INVENTORY>`, `<GIT_SOURCE_REVIEW>`
+- exact regenerated revision-scoped inventories: `docs/evidence/091-final-rc4-dependency-inventory.json`, `docs/evidence/091-final-rc4-rune-dependency-inventory.json`, `docs/evidence/091-final-rc4-rune-git-source-review.json` (the Rune inventory intentionally reports 22 git-source findings; the companion git-source review passes 22/22 with zero errors, while owner/integrator approval remains separate)
 - released 0.9.0 CLI: `<OLD_CLI>` and upgrade fixture `<UPGRADE_PROJECT>`
 - packaging variant, expected `release` unless integrator/owner declares otherwise
 
@@ -156,9 +156,9 @@ python3 -B docs/handoff/verify_release_candidate.py \
   --strict-warnings \
   --expected-zip-sha256 f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5 \
   --readme-variant release \
-  --root-inventory <ROOT_INVENTORY> \
-  --rune-inventory <RUNE_INVENTORY> \
-  --git-source-review <GIT_SOURCE_REVIEW> \
+  --root-inventory docs/evidence/091-final-rc4-dependency-inventory.json \
+  --rune-inventory docs/evidence/091-final-rc4-rune-dependency-inventory.json \
+  --git-source-review docs/evidence/091-final-rc4-rune-git-source-review.json \
   --composition-manifest docs/evidence/091-final-rc4-composition-manifest.json \
   --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
   --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \

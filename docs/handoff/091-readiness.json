@@ -85,13 +85,18 @@
           "label": "Replacement 14/14 verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact static preflight 12 passed plus Windows-execution host limitation",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-static-preflight.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "artifact-licenses-notices",
-      "notes": "Exact rc3 artifact verification confirms this failure: legacy THIRD_PARTY_LICENSES.md is present, but required BSL-1.0 and 17 Anomaly MIT Rune crate rows are absent.",
+      "notes": "Exact final extracted artifact passes RE static preflight rune-notices: root licenses present, complete BSL-1.0 text and BSL crate attributions present, and Rune MIT/Anomaly attributions present. QA final verification still independently reruns this as part of artifact acceptance.",
       "owner": "Windows integrator",
-      "status": "in_progress",
+      "status": "passed",
       "title": "LICENSE-MIT, LICENSE-APACHE, complete root notices and complete Rune notices are shipped in the final combined artifact"
     },
     {
@@ -154,13 +159,18 @@
           "label": "Replacement 14/14 verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact static preflight 12 passed plus Windows-execution host limitation",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-static-preflight.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "artifact-factory-presets",
-      "notes": "Exact rc3 artifact assets check passed all 0.9.1 assets; final RC4 artifact still requires fresh verification.",
+      "notes": "Exact final extracted artifact passes asset validation: 19 guides, 6 schemas, Prism Relay, 2 styles and 303 factory paths.",
       "owner": "Release Engineering Agent",
-      "status": "in_progress",
+      "status": "passed",
       "title": "Factory catalogue, media, presets, templates and example projects are complete"
     },
     {
@@ -184,13 +194,18 @@
           "label": "Replacement 14/14 verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact static preflight 12 passed plus Windows-execution host limitation",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-static-preflight.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "artifact-forge-styles-schemas",
-      "notes": "Exact rc3 artifact assets check passed all 0.9.1 assets including Forge/styles/schemas; final RC4 artifact still requires fresh verification.",
+      "notes": "Exact final extracted artifact passes asset validation covering Prism Relay, minimal/dubstep style definitions, six schemas and linked guides.",
       "owner": "Windows integrator",
-      "status": "in_progress",
+      "status": "passed",
       "title": "Forge resources, Prism Relay, minimal/dubstep style definitions, six schemas and linked guides are packaged"
     },
     {
@@ -278,11 +293,16 @@
           "label": "Replacement 14/14 verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact static preflight 12 passed plus Windows-execution host limitation",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-static-preflight.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "artifact-version-consistency",
-      "notes": "Exact rc3 artifact version check passed 0.9.1 across workspace, desktop, CLI, rizzdaw-rune, and rizzdaw-cli --version; final RC4 artifact still requires fresh verification.",
+      "notes": "Exact rc3 artifact version check passed 0.9.1 across workspace, desktop, CLI, rizzdaw-rune, and rizzdaw-cli --version; final RC4 artifact still requires fresh verification. Exact final source/workspace/package versions pass static validation, but packaged Windows CLI --version remains unexecuted on the Linux RE host and must close in native QA.",
       "owner": "Windows integrator",
       "status": "in_progress",
       "title": "Workspace, CLI, legacy desktop, Rune Studio package, release notes, manifest and archive names all report 0.9.1"
@@ -463,13 +483,19 @@
           "label": "Replacement 14/14 verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact static preflight 12 passed plus Windows-execution host limitation",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-static-preflight.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "artifact-config-defaults",
       "owner": "Release Engineering Agent",
       "status": "in_progress",
-      "title": "No developer-specific configuration or user data is included; first-run defaults are created outside the package"
+      "title": "No developer-specific configuration or user data is included; first-run defaults are created outside the package",
+      "notes": "Exact final strict archive/tree audits report 0 errors and 0 warnings across 517 files; runtime first-run default creation remains final QA evidence."
     },
     {
       "evidence": [
@@ -1033,6 +1059,11 @@
           "label": "owner BSL-1.0 approval",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
+        },
+        {
+          "label": "exact final regenerated dependency inventories and pinned git-source review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-rune-git-source-review.json"
         }
       ],
       "gate_type": "recommendation",
@@ -1166,13 +1197,24 @@
           "label": "Replacement notices verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact static preflight 12 passed plus Windows-execution host limitation",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-static-preflight.json"
+        },
+        {
+          "label": "exact final regenerated dependency inventories and pinned git-source review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-rune-git-source-review.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "dep-rune-final-windows-notices",
       "owner": "Release Engineering Agent / Windows Verification Agent / Windows integrator",
-      "status": "in_progress",
-      "title": "Final exact combined artifact retains complete Windows-target root and Rune notices as release evidence"
+      "status": "passed",
+      "title": "Final exact combined artifact retains complete Windows-target root and Rune notices as release evidence",
+      "notes": "Exact final artifact notice validation passes, and exact regenerated final dependency inventories/git-source review are bound to the candidate lockfiles. Owner/integrator pinned-git approval remains a separate release blocker."
     },
     {
       "evidence": [
@@ -4399,13 +4441,24 @@
           "label": "Replacement 14/14 notices-input verification",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+        },
+        {
+          "label": "RE final artifact static preflight 12 passed plus Windows-execution host limitation",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-static-preflight.json"
+        },
+        {
+          "label": "exact final regenerated dependency inventories and pinned git-source review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-rune-git-source-review.json"
         }
       ],
       "gate_type": "recommendation",
       "id": "verify-assets-extracted",
       "owner": "Windows Verification Agent",
-      "status": "in_progress",
-      "title": "check_091_assets.py passes against the exact extracted candidate ZIP"
+      "status": "passed",
+      "title": "check_091_assets.py passes against the exact extracted candidate ZIP",
+      "notes": "Exact final extracted artifact passes check_091_assets.py within the consolidated Linux static preflight: 19 guides, 6 schemas, Prism Relay, 2 styles, 303 factory paths."
     },
     {
       "evidence": [
