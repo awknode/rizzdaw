@@ -395,6 +395,16 @@ Implemented and covered by the embedded host harness:
   lift in lane order, wrong-channel note-offs are no-ops while the matching
   cross-channel notes are active, repeated late note-offs remain no-ops, and
   the native render is bit-identical to direct shared Forge lane rendering;
+- pressure/bend under manual glide in a two-note legato slur: a pressure-routed
+  patch uses host automation to move `glide.time` from literal zero through
+  1.42 seconds and back to zero while overlapping notes 60/64 remain legato.
+  Embedded and actual native-host renders are bit-identical to direct shared
+  Forge lane rendering, pressure/bend and the manual glide change/reset each
+  have independent audible effects. A manual glide pulse reset early enough
+  before the second slur note is bit-identical to a clean zero-glide instance
+  while remaining distinct from holding glide open, and a post-reset restart
+  after an audible pre-reset glide history is bit-identical to a clean
+  instance after matched silent timeline advancement;
 - block-size-independent rendering across uniform 32-1024 sample blocks and
   irregular changing block sizes;
 - pitch bend through the shared voice path;

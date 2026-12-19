@@ -13562,6 +13562,457 @@ fn rizzdaw_native_host_preserves_channels_for_low_bit_note_ids_pedal_and_late_of
     );
 }
 
+fn pressure_slur_patch() -> String {
+    let mut patch: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+    let set = patch["set"].as_object_mut().unwrap();
+    set.insert("mode".into(), serde_json::json!("legato"));
+    set.insert("glide.trigger".into(), serde_json::json!("legato"));
+    set.insert("glide.time".into(), serde_json::json!(0.));
+    set.insert("osc1.level".into(), serde_json::json!(0.3));
+    patch["route"] = serde_json::json!([{
+        "slot": 1,
+        "source": "pressure",
+        "dest": "osc1.level",
+        "depth": -0.5,
+    }]);
+    let patch = patch.to_string();
+    let bound = RecipeBanks::default().bind(&patch).unwrap();
+    let route = bound.routes[0].expect("pressure slur route");
+    assert!(matches!(route.source, Source::Pressure));
+    assert_eq!(route.dest, control_id("osc1.level").unwrap());
+    assert_eq!(route.depth, -0.5);
+    patch
+}
+
+fn midi_unit_velocity(value: u8) -> f32 {
+    (f64::from(value) / 127.) as f32
+}
+
+fn pressure_slur_live_events() -> Vec<LiveEvent> {
+    vec![
+        LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: midi_unit_velocity(96),
+            },
+        },
+        LiveEvent {
+            sample: 96,
+            gate: LiveGate::NoteOn {
+                lane: 1,
+                key: 64,
+                velocity: midi_unit_velocity(115),
+            },
+        },
+        LiveEvent {
+            sample: 256,
+            gate: LiveGate::NoteOff { lane: 1 },
+        },
+        LiveEvent {
+            sample: 288,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+    ]
+}
+
+fn pressure_slur_host_events() -> Vec<Event> {
+    vec![
+        note_on_id_channel(1, 60, 31, midi_unit_velocity(96), 0),
+        note_on_id_channel(96, 64, 32, midi_unit_velocity(115), 0),
+        note_off_id_channel(256, 64, 32, 0),
+        note_off_id_channel(288, 60, 31, 0),
+    ]
+}
+
+static PRESSURE_SLUR_GLIDE_POINTS: &[(i32, f64)] = &[(0, 0.), (64, 0.71), (192, 0.)];
+static PRESSURE_SLUR_PRESSURE_POINTS: &[(i32, f64)] = &[(0, 0.), (80, 0.25), (128, 0.9), (240, 0.)];
+static PRESSURE_SLUR_BEND_POINTS: &[(i32, f64)] = &[(0, 0.5), (88, 0.75), (144, 0.25), (224, 0.5)];
+
+fn pressure_slur_automation_queues() -> [(u32, &'static [(i32, f64)]); 3] {
+    [
+        (ID_GLIDE_TIME, PRESSURE_SLUR_GLIDE_POINTS),
+        (ID_PRESSURE, PRESSURE_SLUR_PRESSURE_POINTS),
+        (ID_BEND, PRESSURE_SLUR_BEND_POINTS),
+    ]
+}
+
+fn pressure_slur_direct_queues() -> Vec<(usize, &'static [(i32, f64)])> {
+    vec![
+        (
+            param_index(ID_GLIDE_TIME).unwrap(),
+            PRESSURE_SLUR_GLIDE_POINTS,
+        ),
+        (PRESSURE, PRESSURE_SLUR_PRESSURE_POINTS),
+        (BEND, PRESSURE_SLUR_BEND_POINTS),
+    ]
+}
+
+fn direct_pressure_slur_render(
+    patch: &str,
+    live: &[LiveEvent],
+    frames: usize,
+    queues: &[(usize, &[(i32, f64)])],
+) -> Stereo {
+    let mut banks = RecipeBanks::default();
+    let bound = banks.bind(patch).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, bound, &[]).unwrap();
+    let positions: Vec<_> = (0..frames as i64).collect();
+    let mut automation = AutomationBlock::new();
+    automation.initial = patch_parameters(patch);
+    for &(control, points) in queues {
+        for &(offset, value) in points {
+            automation.push(control, offset, value, frames as i32);
+        }
+        automation.points[control][..automation.count[control]].sort_by_key(|point| point.0);
+    }
+    let mut hook = ControlHook::new(&automation);
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    node.render_live(&positions, live, &mut left, &mut right, &mut hook);
+    (left, right)
+}
+
+#[test]
+fn pressure_bend_manual_glide_slur_matches_shared_runtime_bit_exactly() {
+    const FRAMES: usize = 512;
+    let patch = pressure_slur_patch();
+    let state = interchange_state_bytes(&patch);
+    let plugin = ComWrapper::new(Plugin::new());
+    let component = plugin.to_com_ptr::<IComponent>().unwrap();
+    assert_eq!(unsafe { component.initialize(null_mut()) }, kResultOk);
+    assert_eq!(restore_state_bytes(&component, &state), kResultOk);
+    let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+    prepare(&component, &processor, FRAMES as i32);
+
+    let input = ComWrapper::new(Events(pressure_slur_host_events()))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let automation = changes_many(&pressure_slur_automation_queues());
+    let output = process_with(
+        &processor,
+        input.as_ptr(),
+        automation.as_ptr(),
+        FRAMES as i32,
+    );
+    let expected_live = pressure_slur_live_events();
+    let live = unsafe { &(*plugin.exchange.generation_ptr()).render.live_events }.clone();
+    assert_eq!(live, expected_live, "two-note slur lane conversion drifted");
+
+    let queues = pressure_slur_direct_queues();
+    let direct = direct_pressure_slur_render(&patch, &expected_live, FRAMES, &queues);
+    assert_eq!(
+        stereo_bits(&output),
+        stereo_bits(&direct),
+        "pressure/bend under the manual glide change diverged from shared Forge"
+    );
+
+    let glide_only = direct_pressure_slur_render(
+        &patch,
+        &expected_live,
+        FRAMES,
+        &[(6, PRESSURE_SLUR_GLIDE_POINTS)],
+    );
+    assert_ne!(
+        stereo_bits(&output),
+        stereo_bits(&glide_only),
+        "pressure/bend automation had no audible effect in the slur"
+    );
+    let performance_only = direct_pressure_slur_render(
+        &patch,
+        &expected_live,
+        FRAMES,
+        &[
+            (PRESSURE, PRESSURE_SLUR_PRESSURE_POINTS),
+            (BEND, PRESSURE_SLUR_BEND_POINTS),
+        ],
+    );
+    assert_ne!(
+        stereo_bits(&output),
+        stereo_bits(&performance_only),
+        "manual glide automation had no audible effect in the slur"
+    );
+    let without_glide_reset = direct_pressure_slur_render(
+        &patch,
+        &expected_live,
+        FRAMES,
+        &[
+            (6, &[(0, 0.), (64, 0.71)][..]),
+            (PRESSURE, PRESSURE_SLUR_PRESSURE_POINTS),
+            (BEND, PRESSURE_SLUR_BEND_POINTS),
+        ],
+    );
+    assert_ne!(
+        stereo_bits(&output),
+        stereo_bits(&without_glide_reset),
+        "manual glide reset had no audible effect in the slur"
+    );
+
+    unsafe {
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn native_vst3_state_envelope(component: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + component.len());
+    out.extend_from_slice(b"RZV3ST\0\x01");
+    out.extend_from_slice(&(component.len() as u32).to_le_bytes());
+    out.extend_from_slice(&u32::MAX.to_le_bytes());
+    out.extend_from_slice(component);
+    out
+}
+
+fn restored_pressure_slur_plugin(
+    state: &[u8],
+    frames: i32,
+) -> (
+    ComWrapper<Plugin>,
+    ComPtr<IComponent>,
+    ComPtr<IAudioProcessor>,
+) {
+    let plugin = ComWrapper::new(Plugin::new());
+    let component = plugin.to_com_ptr::<IComponent>().unwrap();
+    assert_eq!(unsafe { component.initialize(null_mut()) }, kResultOk);
+    assert_eq!(restore_state_bytes(&component, state), kResultOk);
+    let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+    prepare(&component, &processor, frames);
+    (plugin, component, processor)
+}
+
+#[test]
+fn pressure_bend_manual_glide_processing_reset_matches_clean_instance() {
+    const PRE_FRAMES: i32 = 128;
+    const FLUSH_FRAMES: i32 = 64;
+    const FRAMES: i32 = 512;
+    let patch = pressure_slur_patch();
+    let state = interchange_state_bytes(&patch);
+    let (subject_plugin, subject_component, subject_processor) =
+        restored_pressure_slur_plugin(&state, FRAMES);
+    let (_clean_plugin, clean_component, clean_processor) =
+        restored_pressure_slur_plugin(&state, FRAMES);
+
+    let pre_events = ComWrapper::new(Events(vec![note_on_id_channel(
+        1,
+        60,
+        31,
+        midi_unit_velocity(96),
+        0,
+    )]))
+    .to_com_ptr::<IEventList>()
+    .unwrap();
+    let pre_automation = changes_many(&[
+        (ID_GLIDE_TIME, &[(0, 0.), (64, 0.71)][..]),
+        (ID_PRESSURE, &[(0, 0.), (80, 0.25)][..]),
+        (ID_BEND, &[(0, 0.5), (88, 0.75)][..]),
+    ]);
+    let pre = process_with(
+        &subject_processor,
+        pre_events.as_ptr(),
+        pre_automation.as_ptr(),
+        PRE_FRAMES,
+    );
+    assert!(
+        pre.0
+            .iter()
+            .chain(&pre.1)
+            .any(|sample| sample.abs() > 0.001),
+        "pre-reset slur must be audible before testing reset"
+    );
+
+    let empty_events = ComWrapper::new(Events(Vec::new()))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let _ = process(&clean_processor, empty_events.as_ptr(), PRE_FRAMES);
+    unsafe {
+        assert_eq!(subject_processor.setProcessing(0), kResultOk);
+        assert_eq!(subject_processor.setProcessing(1), kResultOk);
+    }
+    let _ = process(&subject_processor, empty_events.as_ptr(), FLUSH_FRAMES);
+    let _ = process(&clean_processor, empty_events.as_ptr(), FLUSH_FRAMES);
+
+    let events = ComWrapper::new(Events(pressure_slur_host_events()))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let automation = changes_many(&pressure_slur_automation_queues());
+    let subject = process_with(
+        &subject_processor,
+        events.as_ptr(),
+        automation.as_ptr(),
+        FRAMES,
+    );
+    let events = ComWrapper::new(Events(pressure_slur_host_events()))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let automation = changes_many(&pressure_slur_automation_queues());
+    let clean = process_with(
+        &clean_processor,
+        events.as_ptr(),
+        automation.as_ptr(),
+        FRAMES,
+    );
+    assert_eq!(
+        stereo_bits(&subject),
+        stereo_bits(&clean),
+        "manual-glide pressure/bend restart after processing reset diverged from a clean instance"
+    );
+    assert!(
+        subject
+            .0
+            .iter()
+            .chain(&subject.1)
+            .any(|sample| sample.abs() > 0.001),
+        "post-reset clean slur comparison must be audible"
+    );
+    let live = unsafe {
+        &(*subject_plugin.exchange.generation_ptr())
+            .render
+            .live_events
+    }
+    .clone();
+    assert_eq!(
+        live,
+        pressure_slur_live_events(),
+        "processing reset must clear pre-reset lanes before the clean slur"
+    );
+
+    unsafe {
+        assert_eq!(subject_processor.setProcessing(0), kResultOk);
+        assert_eq!(subject_component.setActive(0), kResultOk);
+        assert_eq!(subject_plugin.terminate(), kResultOk);
+        assert_eq!(clean_processor.setProcessing(0), kResultOk);
+        assert_eq!(clean_component.setActive(0), kResultOk);
+        assert_eq!(_clean_plugin.terminate(), kResultOk);
+    }
+}
+
+static PRESSURE_SLUR_RESET_PULSE_POINTS: &[(i32, f64)] = &[(0, 0.), (32, 0.71), (128, 0.)];
+static PRESSURE_SLUR_ZERO_GLIDE_POINTS: &[(i32, f64)] = &[(0, 0.)];
+static PRESSURE_SLUR_HELD_GLIDE_POINTS: &[(i32, f64)] = &[(0, 0.), (32, 0.71)];
+
+#[test]
+fn manual_glide_reset_before_slur_matches_clean_instance() {
+    const FRAMES: i32 = 1024;
+    let patch = pressure_slur_patch();
+    let state = interchange_state_bytes(&patch);
+    let render = |glide_points: &'static [(i32, f64)]| {
+        let (plugin, component, processor) = restored_pressure_slur_plugin(&state, FRAMES);
+        let events = ComWrapper::new(Events(vec![
+            note_on_id_channel(1, 60, 31, midi_unit_velocity(96), 0),
+            note_on_id_channel(512, 64, 32, midi_unit_velocity(115), 0),
+            note_off_id_channel(768, 64, 32, 0),
+            note_off_id_channel(800, 60, 31, 0),
+        ]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        let automation = changes_many(&[
+            (ID_GLIDE_TIME, glide_points),
+            (ID_PRESSURE, PRESSURE_SLUR_PRESSURE_POINTS),
+            (ID_BEND, PRESSURE_SLUR_BEND_POINTS),
+        ]);
+        let output = process_with(&processor, events.as_ptr(), automation.as_ptr(), FRAMES);
+        unsafe {
+            assert_eq!(processor.setProcessing(0), kResultOk);
+            assert_eq!(component.setActive(0), kResultOk);
+            assert_eq!(plugin.terminate(), kResultOk);
+        }
+        output
+    };
+
+    let reset = render(PRESSURE_SLUR_RESET_PULSE_POINTS);
+    let clean = render(PRESSURE_SLUR_ZERO_GLIDE_POINTS);
+    let held = render(PRESSURE_SLUR_HELD_GLIDE_POINTS);
+    assert!(
+        reset
+            .0
+            .iter()
+            .chain(&reset.1)
+            .any(|sample| sample.abs() > 0.001),
+        "manual-glide reset slur comparison must be audible"
+    );
+    assert_eq!(
+        stereo_bits(&reset),
+        stereo_bits(&clean),
+        "manual glide reset before the second slur note diverged from a clean zero-glide instance"
+    );
+    assert_ne!(
+        stereo_bits(&reset),
+        stereo_bits(&held),
+        "the manual glide pulse/reset was not distinguished from holding glide open"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_pressure_bend_manual_glide_slur_matches_shared_runtime() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    const FRAMES: usize = 512;
+    let patch = pressure_slur_patch();
+    let state = native_vst3_state_envelope(&interchange_state_bytes(&patch));
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+    let instance = rizz_core::PluginInstanceId::new();
+    host.authorize_instrument(instance, FORGE_ID).unwrap();
+    assert_eq!(
+        host.restore_instance(FORGE_ID, "Forge", instance, Some(&state)),
+        rizz_plugin_clap::host_service::RestoreOutcome::Restored
+    );
+    let (mut processor, _) = host.checkout_processor(instance, 48_000, FRAMES).unwrap();
+
+    let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(16);
+    events.parameter(0, ID_GLIDE_TIME, 0.);
+    events.parameter(0, ID_PRESSURE, 0.);
+    events.parameter(0, ID_BEND, 0.5);
+    events.note_channel(1, 31, 0, 60, 96);
+    events.parameter(64, ID_GLIDE_TIME, 0.71);
+    events.parameter(80, ID_PRESSURE, 0.25);
+    events.parameter(88, ID_BEND, 0.75);
+    events.note_channel(96, 32, 0, 64, 115);
+    events.parameter(128, ID_PRESSURE, 0.9);
+    events.parameter(144, ID_BEND, 0.25);
+    events.parameter(192, ID_GLIDE_TIME, 0.);
+    events.parameter(224, ID_BEND, 0.5);
+    events.parameter(240, ID_PRESSURE, 0.);
+    events.note_channel(256, 32, 0, 64, 0);
+    events.note_channel(288, 31, 0, 60, 0);
+    let mut left = [0.; FRAMES];
+    let mut right = [0.; FRAMES];
+    processor.play(&mut left, &mut right, &events);
+    drop(processor);
+    host.poll();
+    assert!(!host.is_active(instance));
+    host.remove_instance(instance);
+
+    let plugin = (left.to_vec(), right.to_vec());
+    let live = pressure_slur_live_events();
+    let queues = pressure_slur_direct_queues();
+    let direct = direct_pressure_slur_render(&patch, &live, FRAMES, &queues);
+    assert_eq!(
+        stereo_bits(&plugin),
+        stereo_bits(&direct),
+        "native host pressure/bend manual-glide slur diverged from shared Forge"
+    );
+    assert!(
+        plugin
+            .0
+            .iter()
+            .chain(&plugin.1)
+            .any(|sample| sample.abs() > 0.001),
+        "native host pressure/bend slur must render audible output"
+    );
+}
+
 #[cfg(target_os = "linux")]
 fn byte_fingerprint(bytes: &[u8]) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
