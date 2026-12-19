@@ -5,15 +5,21 @@ use crate::{
     scalar::HeadlessScalarAdapter,
 };
 use rizz_vm::forge::{
+    FactoryModification, ForgeEditState, Preset as ForgePreset,
+    browser::{
+        FACTORY_BROWSER_SPACING, FactoryBrowserFrame, FactoryBrowserItem, PresetBrowser,
+        factory_browser_frame, factory_browser_view,
+    },
     control::{
-        FINE_STEP_RATIO, LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS,
-        RotaryControlFlowLayout, RotaryControlLayout, RotaryControlPaint, RotaryControlText,
-        ScalarGestureVisualState, rotary_control_flow_layout, rotary_control_hit,
-        rotary_control_view,
+        LogicalPoint, LogicalRect, ROTARY_HOST_BACKED_KEYS, RotaryControlLayout,
+        RotaryControlPaint, RotaryControlText, RotaryPlayableFlowLayout, ScalarGestureVisualState,
+        rotary_control_hit, rotary_control_view, rotary_input_modifiers,
+        rotary_playable_flow_layout_auto,
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
 };
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::thread::ThreadId;
 use vst3::Steinberg::Linux;
 use vst3::Steinberg::Linux::IRunLoopTrait;
@@ -84,7 +90,7 @@ fn default_rect() -> ViewRect {
 }
 
 #[derive(Clone, Copy)]
-struct ConsumedArrowKey {
+struct ConsumedKey {
     key_code: int16,
     modifiers: int16,
 }
@@ -92,15 +98,25 @@ struct ConsumedArrowKey {
 #[derive(Clone, Copy)]
 struct PointerDrag {
     start: LogicalPoint,
-    last_accepted: LogicalPoint,
     control: usize,
-    accepted_fine: bool,
-    modifier_suspended: bool,
+}
+
+#[derive(Clone, Copy)]
+struct BrowserRowHit {
+    match_index: usize,
+    bounds: LogicalRect,
+}
+
+enum BrowserPress {
+    None,
+    Swallow,
+    Row(usize, PresetBrowser),
 }
 
 struct EditorViewState {
     attached: bool,
-    consumed_arrow_keys: [Option<ConsumedArrowKey>; 4],
+    consumed_arrow_keys: [Option<ConsumedKey>; 4],
+    browser_key_consumed: Option<ConsumedKey>,
     escape_key_consumed: bool,
     parent: usize,
     #[cfg(windows)]
@@ -119,6 +135,16 @@ struct EditorViewState {
     hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
     pointer_drag: Option<PointerDrag>,
     pointer_grabbed: bool,
+    browser: PresetBrowser,
+    browser_open: bool,
+    browser_scroll: f32,
+    browser_search_focused: bool,
+    browser_button_bounds: LogicalRect,
+    browser_search_bounds: LogicalRect,
+    browser_list_bounds: LogicalRect,
+    browser_panel_bounds: LogicalRect,
+    browser_content_height: f32,
+    browser_row_hits: Vec<BrowserRowHit>,
     last_visual_revisions: [u64; SCALAR_SURFACE_COUNT],
     last_visual_values: [f64; SCALAR_SURFACE_COUNT],
     size: ViewRect,
@@ -135,65 +161,146 @@ pub(crate) struct EditorView {
     state: Mutex<EditorViewState>,
 }
 
-const ROTARY_OWNER_LABEL_HEIGHT: f32 = 12.;
-
-fn rotary_owner_label(key: &str) -> &'static str {
-    match key {
-        "filter1.cutoff" => "FILTER 1",
-        "filter2.cutoff" => "FILTER 2",
-        "osc1.pos" => "OSC 1",
-        "osc2.pos" => "OSC 2",
-        "osc1.level" => "OSC 1",
-        "osc2.level" => "OSC 2",
-        "glide.time" => "VOICE",
-        _ => "",
-    }
-}
+const SHIFT_MASK: u32 = 1;
+const CONTROL_MASK: u32 = 4;
+const ALT_MASK: u32 = 8;
+const COMMAND_MASK: u32 = 64;
+const HOST_RESERVED_MASK: u32 = CONTROL_MASK | ALT_MASK | COMMAND_MASK;
 
 struct PaintedVisualScene {
     commands: Vec<PaintCommand>,
     hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
+    browser_button_bounds: LogicalRect,
+    browser_search_bounds: LogicalRect,
+    browser_list_bounds: LogicalRect,
+    browser_panel_bounds: LogicalRect,
+    browser_content_height: f32,
+    browser_row_hits: Vec<BrowserRowHit>,
     revisions: [u64; SCALAR_SURFACE_COUNT],
     values: [f64; SCALAR_SURFACE_COUNT],
+}
+
+const FACTORY_CHROME_HEIGHT: f32 = 30.;
+const FACTORY_BROWSER_HEIGHT: f32 = 240.;
+const FACTORY_BROWSER_MARGIN: f32 = 8.;
+
+fn factory_library() -> &'static [ForgePreset] {
+    static LIBRARY: OnceLock<Vec<ForgePreset>> = OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        presets::ALL
+            .iter()
+            .filter_map(|preset| ForgePreset::from_factory(preset).ok())
+            .collect()
+    })
+}
+
+fn factory_browser_panel(width: f32, height: f32) -> Option<(LogicalPoint, FactoryBrowserFrame)> {
+    let picker_width = if width < 540. {
+        240.
+    } else if width >= 900. {
+        360.
+    } else {
+        300.
+    };
+    let available_height = height - FACTORY_CHROME_HEIGHT - FACTORY_BROWSER_MARGIN;
+    let frame =
+        factory_browser_frame(picker_width, FACTORY_BROWSER_HEIGHT.min(available_height)).ok()?;
+    Some((
+        LogicalPoint::new(
+            FACTORY_BROWSER_MARGIN,
+            FACTORY_CHROME_HEIGHT + FACTORY_BROWSER_SPACING,
+        ),
+        frame,
+    ))
+}
+
+fn logical_offset_rect(rect: LogicalRect, origin: LogicalPoint) -> LogicalRect {
+    LogicalRect::new(
+        origin.x + rect.x,
+        origin.y + rect.y,
+        rect.width,
+        rect.height,
+    )
+}
+
+fn push_logical_fill_rect(
+    commands: &mut Vec<PaintCommand>,
+    rect: LogicalRect,
+    color: u32,
+    scale: f32,
+) {
+    let (x, y) = EditorView::scale_point(LogicalPoint::new(rect.x, rect.y), scale);
+    commands.push(PaintCommand::FillRect {
+        x,
+        y,
+        width: EditorView::scale_extent(rect.width, scale),
+        height: EditorView::scale_extent(rect.height, scale),
+        color,
+    });
+}
+
+fn push_left_text(
+    commands: &mut Vec<PaintCommand>,
+    text: &str,
+    origin: LogicalPoint,
+    font_size: f32,
+    color: u32,
+    scale: f32,
+) {
+    let (x, y) = EditorView::scale_point(LogicalPoint::new(origin.x, origin.y + font_size), scale);
+    commands.push(PaintCommand::Text {
+        x,
+        y,
+        text: text.to_owned(),
+        color,
+    });
+}
+
+fn clipped_text(text: &str, width: f32, font_size: f32) -> String {
+    let capacity = ((width / (font_size * 0.56)).floor().max(1.)) as usize;
+    if text.chars().count() <= capacity {
+        return text.to_owned();
+    }
+    let mut clipped = text
+        .chars()
+        .take(capacity.saturating_sub(1))
+        .collect::<String>();
+    clipped.push('…');
+    clipped
 }
 
 fn scalar_flow_geometry(
     visible_count: usize,
     logical_width: f32,
     logical_height: f32,
-) -> Option<(RotaryControlFlowLayout, f32, f32)> {
-    let expanded = rotary_control_flow_layout(logical_width, visible_count, false).ok()?;
-    let expanded_height =
-        expanded.required_height + expanded.rows as f32 * ROTARY_OWNER_LABEL_HEIGHT;
-    // Expanded rotaries are a wide-surface luxury. If they cannot remain in
-    // one row, prefer the compact control rather than wrapping large controls
-    // when the smaller shared flow makes better use of narrow host space.
-    let use_expanded = expanded.rows == 1
-        && expanded.required_width <= logical_width
-        && expanded_height <= logical_height;
-    let flow = rotary_control_flow_layout(logical_width, visible_count, !use_expanded).ok()?;
-    let flow_height = flow.required_height + flow.rows as f32 * ROTARY_OWNER_LABEL_HEIGHT;
-    let x_offset = ((logical_width - flow.required_width) * 0.5).max(0.);
-    let y_offset = ((logical_height - flow_height) * 0.5).max(0.);
-    Some((flow, x_offset, y_offset))
+) -> Option<(RotaryPlayableFlowLayout, f32, f32)> {
+    if visible_count != ROTARY_HOST_BACKED_KEYS.len() {
+        return None;
+    }
+    let playable = rotary_playable_flow_layout_auto(logical_width, logical_height).ok()?;
+    let x_offset = ((logical_width - playable.required_width) * 0.5).max(0.);
+    let y_offset = ((logical_height - playable.required_height) * 0.5).max(0.);
+    Some((playable, x_offset, y_offset))
 }
 
+#[allow(dead_code)] // Regression tests address geometry directly.
 pub(crate) fn scalar_control_bounds(
     index: usize,
     visible_count: usize,
     logical_width: f32,
     logical_height: f32,
 ) -> LogicalRect {
-    let Some((flow, x_offset, y_offset)) =
-        scalar_flow_geometry(visible_count, logical_width, logical_height)
+    let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
+    let Some((playable, x_offset, surface_y_offset)) =
+        scalar_flow_geometry(visible_count, logical_width, surface_height)
     else {
         return LogicalRect::new(0., 0., 0., 0.);
     };
-    let local = flow.bounds[index];
-    let row = index / flow.columns;
+    let y_offset = surface_y_offset + FACTORY_CHROME_HEIGHT;
+    let local = playable.controls[index].bounds;
     LogicalRect::new(
         x_offset + local.x,
-        y_offset + local.y + row as f32 * ROTARY_OWNER_LABEL_HEIGHT,
+        y_offset + local.y,
         local.width,
         local.height,
     )
@@ -208,6 +315,7 @@ impl EditorView {
                 attached: false,
                 consumed_arrow_keys: [None; 4],
                 escape_key_consumed: false,
+                browser_key_consumed: None,
                 parent: 0,
                 #[cfg(windows)]
                 native_event_liveness: Rc::new(()),
@@ -225,6 +333,16 @@ impl EditorView {
                 hit_regions: std::array::from_fn(|_| None),
                 pointer_drag: None,
                 pointer_grabbed: false,
+                browser: PresetBrowser::new(),
+                browser_open: false,
+                browser_scroll: 0.,
+                browser_search_focused: false,
+                browser_button_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_search_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_list_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
+                browser_content_height: 0.,
+                browser_row_hits: Vec::new(),
                 last_visual_revisions: [0; SCALAR_SURFACE_COUNT],
                 last_visual_values: [f64::NAN; SCALAR_SURFACE_COUNT],
                 size: default_rect(),
@@ -582,15 +700,31 @@ impl EditorView {
         focused_control: usize,
         gesture_control: Option<usize>,
     ) -> Option<PaintedVisualScene> {
-        let snapshots = {
-            let scalar = self.scalar.lock().unwrap();
-            (0..SCALAR_SURFACE_COUNT)
+        let (snapshots, session) = {
+            let mut scalar = self.scalar.lock().unwrap();
+            let snapshots = (0..SCALAR_SURFACE_COUNT)
                 .map(|index| scalar.scalar_snapshot(index))
-                .collect::<Option<Vec<_>>>()?
+                .collect::<Option<Vec<_>>>();
+            let session = scalar.mirrored_session_draft();
+            (snapshots, session)
+        };
+        let snapshots = snapshots?;
+        let (session_draft, local_changes) = session?;
+        let (browser, browser_open, browser_scroll, browser_search_focused) = {
+            let state = self.state.lock().unwrap();
+            (
+                state.browser.clone(),
+                state.browser_open,
+                state.browser_scroll,
+                state.browser_search_focused,
+            )
         };
         let logical_width = width as f32 / scale;
         let logical_height = height as f32 / scale;
-        scalar_flow_geometry(SCALAR_SURFACE_COUNT, logical_width, logical_height)?;
+        let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
+        let (playable, x_offset, surface_y_offset) =
+            scalar_flow_geometry(SCALAR_SURFACE_COUNT, logical_width, surface_height)?;
+        let y_offset = surface_y_offset + FACTORY_CHROME_HEIGHT;
         let mut commands = vec![PaintCommand::FillRect {
             x: 0,
             y: 0,
@@ -602,6 +736,197 @@ impl EditorView {
             std::array::from_fn(|_| None);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
+
+        push_logical_fill_rect(
+            &mut commands,
+            LogicalRect::new(0., 0., logical_width, FACTORY_CHROME_HEIGHT),
+            0x0017_2027,
+            scale,
+        );
+        let name = clipped_text(session_draft.name(), 150., 10.);
+        push_left_text(
+            &mut commands,
+            &name,
+            LogicalPoint::new(10., 8.),
+            10.,
+            0x00f2_f6f4,
+            scale,
+        );
+        let factory_modification = session_draft.factory_modification();
+        let factory_color = if factory_modification == FactoryModification::Modified {
+            0x00b7_95ff
+        } else {
+            0x0072_7f89
+        };
+        push_left_text(
+            &mut commands,
+            factory_modification.visual_caption(),
+            LogicalPoint::new(174., 8.),
+            9.,
+            factory_color,
+            scale,
+        );
+        let edit_state = if local_changes {
+            ForgeEditState::LocalChanges
+        } else {
+            ForgeEditState::SavedPatch
+        };
+        push_left_text(
+            &mut commands,
+            edit_state.visual_caption(),
+            LogicalPoint::new(240., 8.),
+            9.,
+            0x0072_7f89,
+            scale,
+        );
+        let browser_button_bounds = LogicalRect::new((logical_width - 78.).max(8.), 4., 70., 22.);
+        push_logical_fill_rect(&mut commands, browser_button_bounds, 0x0027_313a, scale);
+        Self::push_rect_outline(&mut commands, browser_button_bounds, 0x0039_434e, scale);
+        Self::push_centered_text(
+            &mut commands,
+            if browser_open { "Close" } else { "Presets" },
+            browser_button_bounds.center(),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+
+        let mut browser_search_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut browser_list_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut browser_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut browser_content_height = 0.;
+        let mut browser_row_hits = Vec::new();
+        if browser_open
+            && let Some((origin, frame)) = factory_browser_panel(logical_width, logical_height)
+        {
+            let panel = LogicalRect::new(origin.x, origin.y, frame.width, frame.height);
+            browser_panel_bounds = panel;
+            push_logical_fill_rect(&mut commands, panel, 0x001b_222a, scale);
+            Self::push_rect_outline(&mut commands, panel, 0x0039_434e, scale);
+            let view = factory_browser_view(&browser, factory_library(), &session_draft, frame);
+            browser_search_bounds = logical_offset_rect(frame.search_bounds, origin);
+            browser_list_bounds = logical_offset_rect(frame.list_bounds, origin);
+            push_logical_fill_rect(&mut commands, browser_search_bounds, 0x0010_1418, scale);
+            Self::push_rect_outline(
+                &mut commands,
+                browser_search_bounds,
+                if browser_search_focused {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            let query_text = if view.query.is_empty() {
+                "Find preset"
+            } else {
+                view.query.as_str()
+            };
+            push_left_text(
+                &mut commands,
+                &clipped_text(query_text, frame.width - 18., 10.),
+                LogicalPoint::new(browser_search_bounds.x + 8., browser_search_bounds.y + 7.),
+                10.,
+                if view.query.is_empty() {
+                    0x0072_7f89
+                } else {
+                    0x00f2_f6f4
+                },
+                scale,
+            );
+            if browser_search_focused {
+                let cursor_x =
+                    browser_search_bounds.x + 8. + view.query.chars().count() as f32 * 10. * 0.56;
+                let (x1, y1) = Self::scale_point(
+                    LogicalPoint::new(cursor_x, browser_search_bounds.y + 5.),
+                    scale,
+                );
+                let (x2, y2) = Self::scale_point(
+                    LogicalPoint::new(cursor_x, browser_search_bounds.bottom() - 5.),
+                    scale,
+                );
+                commands.push(PaintCommand::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    width: 1,
+                    color: 0x0075_c7aa,
+                });
+            }
+            browser_content_height = view.list_content_height;
+            push_logical_fill_rect(&mut commands, browser_list_bounds, 0x0012_171d, scale);
+            for item in &view.items {
+                let (item_bounds, group, row) = match item {
+                    FactoryBrowserItem::Group(group) => (group.bounds, Some(group), None),
+                    FactoryBrowserItem::Row(row) => (row.bounds, None, Some(row)),
+                };
+                let content_origin = LogicalPoint::new(
+                    origin.x + frame.list_bounds.x,
+                    origin.y + frame.list_bounds.y,
+                );
+                let translated = logical_offset_rect(item_bounds, content_origin);
+                let translated = LogicalRect::new(
+                    translated.x,
+                    translated.y - browser_scroll,
+                    translated.width,
+                    translated.height,
+                );
+                if translated.y < browser_list_bounds.y
+                    || translated.bottom() > browser_list_bounds.bottom()
+                {
+                    continue;
+                }
+                if let Some(group) = group {
+                    push_left_text(
+                        &mut commands,
+                        &group.title,
+                        LogicalPoint::new(translated.x + 8., translated.y + 5.),
+                        8.,
+                        0x0072_7f89,
+                        scale,
+                    );
+                }
+                if let Some(row) = row {
+                    if row.selected {
+                        push_logical_fill_rect(&mut commands, translated, 0x0027_313a, scale);
+                    } else if row.cursor {
+                        push_logical_fill_rect(&mut commands, translated, 0x0020_2931, scale);
+                    }
+                    let row_text = row.metadata_summary.as_ref().map_or_else(
+                        || row.name.clone(),
+                        |summary| format!("{}  {}", row.name, summary),
+                    );
+                    push_left_text(
+                        &mut commands,
+                        &clipped_text(&row_text, translated.width - 16., 9.5),
+                        LogicalPoint::new(translated.x + 8., translated.y + 6.),
+                        9.5,
+                        if row.selected {
+                            0x00e5_f0ea
+                        } else {
+                            0x00c4_d0d6
+                        },
+                        scale,
+                    );
+                    browser_row_hits.push(BrowserRowHit {
+                        match_index: row.match_index,
+                        bounds: translated,
+                    });
+                }
+            }
+            let status_bounds = logical_offset_rect(frame.status_bounds, origin);
+            push_logical_fill_rect(&mut commands, status_bounds, 0x0017_2027, scale);
+            push_left_text(
+                &mut commands,
+                &clipped_text(&view.status_text, frame.width - 16., 8.5),
+                LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 5.),
+                8.5,
+                0x0072_7f89,
+                scale,
+            );
+        }
+
         for (index, ((snapshot, revision), key)) in snapshots
             .iter()
             .zip(ROTARY_HOST_BACKED_KEYS.iter().copied())
@@ -610,8 +935,13 @@ impl EditorView {
             if DESCRIPTORS[index].key != key {
                 return None;
             }
-            let bounds =
-                scalar_control_bounds(index, SCALAR_SURFACE_COUNT, logical_width, logical_height);
+            let local_bounds = playable.controls[index].bounds;
+            let bounds = LogicalRect::new(
+                x_offset + local_bounds.x,
+                y_offset + local_bounds.y,
+                local_bounds.width,
+                local_bounds.height,
+            );
             let gesture = if gesture_control == Some(index) {
                 ScalarGestureVisualState::Active
             } else {
@@ -631,20 +961,18 @@ impl EditorView {
                 gesture,
                 scale,
             );
-            let owner = rotary_owner_label(key);
-            if !owner.is_empty() {
-                Self::push_centered_text(
-                    &mut commands,
-                    owner,
-                    LogicalPoint::new(
-                        bounds.center().x,
-                        bounds.bottom() + ROTARY_OWNER_LABEL_HEIGHT * 0.5,
-                    ),
-                    7.5,
-                    0x0072_7f89,
-                    scale,
-                );
-            }
+            let section = &playable.controls[index];
+            Self::push_centered_text(
+                &mut commands,
+                section.section_caption,
+                LogicalPoint::new(
+                    x_offset + section.section_position.x,
+                    y_offset + section.section_position.y,
+                ),
+                7.5,
+                0x0072_7f89,
+                scale,
+            );
             hit_regions[index] = Some(view.layout);
             revisions[index] = *revision;
             values[index] = snapshot.control().normalized();
@@ -652,6 +980,12 @@ impl EditorView {
         Some(PaintedVisualScene {
             commands,
             hit_regions,
+            browser_button_bounds,
+            browser_search_bounds,
+            browser_list_bounds,
+            browser_panel_bounds,
+            browser_content_height,
+            browser_row_hits,
             revisions,
             values,
         })
@@ -698,6 +1032,12 @@ impl EditorView {
         native.paint(&scene.commands);
         let mut state = self.state.lock().unwrap();
         state.hit_regions = scene.hit_regions;
+        state.browser_button_bounds = scene.browser_button_bounds;
+        state.browser_search_bounds = scene.browser_search_bounds;
+        state.browser_list_bounds = scene.browser_list_bounds;
+        state.browser_panel_bounds = scene.browser_panel_bounds;
+        state.browser_content_height = scene.browser_content_height;
+        state.browser_row_hits = scene.browser_row_hits;
         // Cache only host revisions/values represented by the commands just
         // emitted. A host write overlapping snapshot or paint leaves the scene
         // dirty, so the next quiet timer repaints it instead of retaining stale
@@ -843,37 +1183,264 @@ impl EditorView {
         LogicalPoint::new(x as f32 / scale, y as f32 / scale)
     }
 
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn sync_browser_keyboard_focus(&self) {
+        let (focused, native) = {
+            let state = self.state.lock().unwrap();
+            (state.browser_search_focused, state.native.clone())
+        };
+        if let Some(native) = native {
+            if focused {
+                native.focus_keyboard();
+            } else {
+                native.unfocus_keyboard();
+            }
+        }
+    }
+
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    fn sync_browser_keyboard_focus(&self) {}
+
+    fn native_vst_modifiers(state: u32) -> int16 {
+        let mut modifiers = 0;
+        if state & SHIFT_MASK != 0 {
+            modifiers |= KeyModifier_::kShiftKey as int16;
+        }
+        if state & ALT_MASK != 0 {
+            modifiers |= KeyModifier_::kAlternateKey as int16;
+        }
+        if state & COMMAND_MASK != 0 {
+            modifiers |= KeyModifier_::kCommandKey as int16;
+        }
+        if state & CONTROL_MASK != 0 {
+            modifiers |= KeyModifier_::kControlKey as int16;
+        }
+        modifiers
+    }
+
+    fn native_browser_key_input(&self, keysym: u32, text: u8, state: u32) -> bool {
+        const XK_BACKSPACE: u32 = 0xff08;
+        const XK_RETURN: u32 = 0xff0d;
+        const XK_ESCAPE: u32 = 0xff1b;
+        const XK_DELETE: u32 = 0xffff;
+        const XK_UP: u32 = 0xff52;
+        const XK_DOWN: u32 = 0xff54;
+        const XK_KP_ENTER: u32 = 0xff8d;
+        let key_code = match keysym {
+            XK_BACKSPACE => VirtualKeyCodes_::KEY_BACK as int16,
+            XK_RETURN => VirtualKeyCodes_::KEY_RETURN as int16,
+            XK_KP_ENTER => VirtualKeyCodes_::KEY_ENTER as int16,
+            XK_ESCAPE => VirtualKeyCodes_::KEY_ESCAPE as int16,
+            XK_DELETE => VirtualKeyCodes_::KEY_DELETE as int16,
+            XK_UP => VirtualKeyCodes_::KEY_UP as int16,
+            XK_DOWN => VirtualKeyCodes_::KEY_DOWN as int16,
+            _ => 0,
+        };
+        let handled = self.browser_key_input(
+            char16::from(text),
+            key_code,
+            Self::native_vst_modifiers(state),
+        );
+        self.sync_browser_keyboard_focus();
+        handled
+    }
+
+    fn choose_browser_match(&self, match_index: usize, mut browser: PresetBrowser) -> bool {
+        let selected = self.scalar.lock().unwrap().choose_factory_match(
+            &mut browser,
+            factory_library(),
+            match_index,
+        );
+        {
+            let mut state = self.state.lock().unwrap();
+            state.browser = browser;
+            if selected {
+                state.browser_open = false;
+                state.browser_scroll = 0.;
+                state.browser_search_focused = false;
+            }
+        }
+        self.refresh_visual();
+        self.sync_browser_keyboard_focus();
+        selected
+    }
+
+    fn browser_key_input(&self, key: char16, key_code: int16, modifiers: int16) -> bool {
+        let host_reserved = KeyModifier_::kControlKey as int16
+            | KeyModifier_::kCommandKey as int16
+            | KeyModifier_::kAlternateKey as int16;
+        if modifiers & host_reserved != 0 {
+            return false;
+        }
+        let (swallowed, choice) = {
+            let mut state = self.state.lock().unwrap();
+            if !state.browser_open || !state.browser_search_focused {
+                return false;
+            }
+            if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
+                state.browser_open = false;
+                state.browser_scroll = 0.;
+                state.browser_search_focused = false;
+                (true, None)
+            } else if key_code == VirtualKeyCodes_::KEY_BACK as int16 {
+                let mut query = state.browser.query().to_owned();
+                query.pop();
+                state.browser.set_query(query);
+                state.browser_scroll = 0.;
+                (true, None)
+            } else if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
+                state.browser.clear();
+                state.browser_scroll = 0.;
+                (true, None)
+            } else if key_code == VirtualKeyCodes_::KEY_UP as int16
+                || key_code == VirtualKeyCodes_::KEY_DOWN as int16
+            {
+                let delta = if key_code == VirtualKeyCodes_::KEY_UP as int16 {
+                    -1
+                } else {
+                    1
+                };
+                let matches = state.browser.matching_indices(factory_library()).len();
+                state.browser.move_cursor(matches, delta);
+                (true, None)
+            } else if key_code == VirtualKeyCodes_::KEY_ENTER as int16
+                || key_code == VirtualKeyCodes_::KEY_RETURN as int16
+            {
+                let matches = state.browser.matching_indices(factory_library()).len();
+                let choice = state
+                    .browser
+                    .submission_index(matches)
+                    .map(|index| (index, state.browser.clone()));
+                (choice.is_some(), choice)
+            } else if let Some(character) = char::from_u32(u32::from(key))
+                && !character.is_control()
+            {
+                let mut query = state.browser.query().to_owned();
+                if query.chars().count() < 128 {
+                    query.push(character);
+                    state.browser.set_query(query);
+                    state.browser_scroll = 0.;
+                }
+                (true, None)
+            } else {
+                (false, None)
+            }
+        };
+        if let Some((match_index, browser)) = choice {
+            self.choose_browser_match(match_index, browser);
+            return true;
+        }
+        if swallowed {
+            self.refresh_visual();
+        }
+        if swallowed {
+            self.sync_browser_keyboard_focus();
+        }
+        swallowed
+    }
+
+    fn scroll_browser_at(&self, point: LogicalPoint, delta: f32) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if !state.browser_open || !state.browser_panel_bounds.contains(point) {
+                false
+            } else {
+                let maximum =
+                    (state.browser_content_height - state.browser_list_bounds.height).max(0.);
+                let next = (state.browser_scroll - delta * 24.).clamp(0., maximum);
+                if next.to_bits() == state.browser_scroll.to_bits() {
+                    true
+                } else {
+                    state.browser_scroll = next;
+                    true
+                }
+            }
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
+    fn browser_pointer_press(&self, point: LogicalPoint) -> bool {
+        let action = {
+            let mut state = self.state.lock().unwrap();
+            if state.browser_button_bounds.contains(point) {
+                state.browser_open = !state.browser_open;
+                state.browser_scroll = 0.;
+                state.browser_search_focused = false;
+                BrowserPress::Swallow
+            } else if !state.browser_open {
+                BrowserPress::None
+            } else if state.browser_search_bounds.contains(point) {
+                state.browser_search_focused = true;
+                BrowserPress::Swallow
+            } else if let Some(row) = state
+                .browser_row_hits
+                .iter()
+                .find(|row| row.bounds.contains(point))
+                .copied()
+            {
+                state.browser_search_focused = false;
+                BrowserPress::Row(row.match_index, state.browser.clone())
+            } else {
+                state.browser_search_focused = false;
+                if !state.browser_panel_bounds.contains(point) {
+                    state.browser_open = false;
+                    state.browser_scroll = 0.;
+                }
+                BrowserPress::Swallow
+            }
+        };
+        match action {
+            BrowserPress::None => false,
+            BrowserPress::Swallow => {
+                self.refresh_visual();
+                self.sync_browser_keyboard_focus();
+                true
+            }
+            BrowserPress::Row(match_index, browser) => {
+                self.choose_browser_match(match_index, browser);
+                true
+            }
+        }
+    }
+
     pub(crate) fn handle_native_event(&self, event: NativeInputEvent) {
-        const SHIFT_MASK: u32 = 1;
-        const X11_CONTROL_MASK: u32 = 4;
-        const X11_ALT_MASK: u32 = 8;
-        const X11_COMMAND_MASK: u32 = 64;
-        const HOST_RESERVED_MASK: u32 = X11_CONTROL_MASK | X11_ALT_MASK | X11_COMMAND_MASK;
         const LEFT_BUTTON: u32 = 1;
         const WHEEL_UP: u32 = 4;
         const WHEEL_DOWN: u32 = 5;
         match event {
             NativeInputEvent::Expose => self.refresh_visual(),
             NativeInputEvent::ButtonPress {
+                x,
+                y,
                 button,
                 state: modifiers,
-                ..
             } if button == WHEEL_UP || button == WHEEL_DOWN => {
                 if modifiers & HOST_RESERVED_MASK != 0 {
                     return;
                 }
                 let units = if button == WHEEL_UP { 1. } else { -1. };
-                let result = self.step_focused_scalar(units, modifiers & SHIFT_MASK != 0);
+                if self.scroll_browser_at(self.logical_point(x, y), units) {
+                    return;
+                }
+                let result =
+                    self.step_focused_scalar(f64::from(units), modifiers & SHIFT_MASK != 0);
                 if result == kResultOk {
                     self.refresh_visual();
                 }
             }
             NativeInputEvent::Wheel {
+                x,
+                y,
                 delta,
                 state: modifiers,
-                ..
             } => {
                 if modifiers & HOST_RESERVED_MASK != 0 {
+                    return;
+                }
+                if self.scroll_browser_at(self.logical_point(x, y), delta) {
                     return;
                 }
                 let result =
@@ -892,6 +1459,9 @@ impl EditorView {
                     return;
                 }
                 let point = self.logical_point(x, y);
+                if self.browser_pointer_press(point) {
+                    return;
+                }
                 let hit_control = {
                     let state = self.state.lock().unwrap();
                     state.hit_regions.iter().position(|layout| {
@@ -909,10 +1479,7 @@ impl EditorView {
                         state.focused_control = control;
                         state.pointer_drag = Some(PointerDrag {
                             start: point,
-                            last_accepted: point,
                             control,
-                            accepted_fine: modifiers & SHIFT_MASK != 0,
-                            modifier_suspended: false,
                         });
                         state.pointer_grabbed = true;
                         drop(state);
@@ -925,45 +1492,33 @@ impl EditorView {
             NativeInputEvent::Motion { x, y, state } => {
                 let point = self.logical_point(x, y);
                 let motion = {
-                    let mut view_state = self.state.lock().unwrap();
-                    let Some(drag) = view_state.pointer_drag.as_mut() else {
+                    let view_state = self.state.lock().unwrap();
+                    let Some(drag) = view_state.pointer_drag.as_ref() else {
                         return;
                     };
-                    if state & HOST_RESERVED_MASK != 0 {
-                        drag.modifier_suspended = true;
-                        None
-                    } else {
-                        let fine = state & SHIFT_MASK != 0;
-                        if drag.modifier_suspended || drag.accepted_fine != fine {
-                            let sensitivity_scale = match (drag.accepted_fine, fine) {
-                                (false, true) => (1. / FINE_STEP_RATIO) as f32,
-                                (true, false) => FINE_STEP_RATIO as f32,
-                                _ => 1.,
-                            };
-                            let accepted_dx =
-                                (drag.last_accepted.x - drag.start.x) * sensitivity_scale;
-                            let accepted_dy =
-                                (drag.last_accepted.y - drag.start.y) * sensitivity_scale;
-                            drag.start.x = point.x - accepted_dx;
-                            drag.start.y = point.y - accepted_dy;
-                            drag.modifier_suspended = false;
-                        }
-                        drag.last_accepted = point;
-                        drag.accepted_fine = fine;
-                        Some((
-                            point.x - drag.start.x,
-                            point.y - drag.start.y,
-                            drag.accepted_fine,
-                        ))
-                    }
+                    (
+                        point.x - drag.start.x,
+                        point.y - drag.start.y,
+                        rotary_input_modifiers(
+                            state & SHIFT_MASK != 0,
+                            state & CONTROL_MASK != 0,
+                            state & ALT_MASK != 0,
+                            state & COMMAND_MASK != 0,
+                        ),
+                    )
                 };
-                let Some((dx, dy, fine)) = motion else {
-                    return;
-                };
-                let result = self.scalar.lock().unwrap().drag_rotary(dx, dy, fine);
+                let (dx, dy, modifiers) = motion;
+                let result = self.scalar.lock().unwrap().drag_rotary(dx, dy, modifiers);
                 if result == kResultOk {
                     self.refresh_visual();
                 }
+            }
+            NativeInputEvent::KeyPress {
+                keysym,
+                text,
+                state,
+            } => {
+                let _ = self.native_browser_key_input(keysym, text, state);
             }
             NativeInputEvent::ButtonRelease {
                 button: LEFT_BUTTON,
@@ -985,6 +1540,53 @@ impl EditorView {
             NativeInputEvent::Timer => self.process_visual_timer(),
             _ => {}
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_browser_state(&self) -> (bool, String, usize, usize) {
+        let state = self.state.lock().unwrap();
+        (
+            state.browser_open,
+            state.browser.query().to_owned(),
+            state.browser.matching_indices(factory_library()).len(),
+            state.browser_row_hits.len(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_browser_geometry(
+        &self,
+    ) -> (LogicalPoint, LogicalPoint, Option<(usize, LogicalPoint)>) {
+        let state = self.state.lock().unwrap();
+        (
+            state.browser_button_bounds.center(),
+            state.browser_search_bounds.center(),
+            state
+                .browser_row_hits
+                .first()
+                .map(|row| (row.match_index, row.bounds.center())),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_choose_factory_match(&self, query: &str, match_index: usize) -> bool {
+        let mut browser = PresetBrowser::new();
+        browser.set_query(query);
+        self.scalar.lock().unwrap().choose_factory_match(
+            &mut browser,
+            factory_library(),
+            match_index,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_factory_status(&self) -> Option<(String, String, String)> {
+        let (name, factory, edit) = self.scalar.lock().unwrap().factory_session_status()?;
+        Some((
+            name,
+            factory.visual_caption().to_owned(),
+            edit.visual_caption().to_owned(),
+        ))
     }
 
     unsafe fn platform_supported(&self, platform: FIDString) -> bool {
@@ -1163,7 +1765,7 @@ impl IPlugViewTrait for EditorView {
         result
     }
 
-    unsafe fn onKeyDown(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
+    unsafe fn onKeyDown(&self, key: char16, key_code: int16, modifiers: int16) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
         }
@@ -1172,13 +1774,19 @@ impl IPlugViewTrait for EditorView {
                 let mut state = self.state.lock().unwrap();
                 state.pointer_drag.take().is_some()
             };
-            if !cancelling_drag {
-                return kResultFalse;
+            if cancelling_drag {
+                self.release_pointer_capture();
+                let _ = self.finish_gesture(true, false);
+                self.state.lock().unwrap().escape_key_consumed = true;
+                self.refresh_visual();
+                return kResultOk;
             }
-            self.release_pointer_capture();
-            let _ = self.finish_gesture(true, false);
-            self.state.lock().unwrap().escape_key_consumed = true;
-            self.refresh_visual();
+        }
+        if self.browser_key_input(key, key_code, modifiers) {
+            self.state.lock().unwrap().browser_key_consumed = Some(ConsumedKey {
+                key_code,
+                modifiers,
+            });
             return kResultOk;
         }
         let Some(units) = keyboard_step_units(key_code, modifiers) else {
@@ -1189,7 +1797,7 @@ impl IPlugViewTrait for EditorView {
         if result == kResultOk
             && let Some(index) = arrow_key_index(key_code)
         {
-            self.state.lock().unwrap().consumed_arrow_keys[index] = Some(ConsumedArrowKey {
+            self.state.lock().unwrap().consumed_arrow_keys[index] = Some(ConsumedKey {
                 key_code,
                 modifiers,
             });
@@ -1203,6 +1811,15 @@ impl IPlugViewTrait for EditorView {
     unsafe fn onKeyUp(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
         if !self.on_ui_thread() {
             return kResultFalse;
+        }
+        let browser_consumed = {
+            let mut state = self.state.lock().unwrap();
+            state.browser_key_consumed.take().is_some_and(|consumed| {
+                consumed.key_code == key_code && consumed.modifiers == modifiers
+            })
+        };
+        if browser_consumed {
+            return kResultOk;
         }
         if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
             let consumed = {
@@ -1262,6 +1879,7 @@ impl IPlugViewTrait for EditorView {
             state.focused = focused != 0;
             if focused == 0 {
                 state.consumed_arrow_keys = [None; 4];
+                state.browser_key_consumed = None;
                 state.escape_key_consumed = false;
                 state.pointer_drag.take().is_some()
             } else {

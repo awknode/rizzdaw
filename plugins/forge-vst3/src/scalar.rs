@@ -6,10 +6,10 @@
 use super::*;
 use rizz_core::{DeviceId, TrackId};
 use rizz_vm::forge::{
-    Draft, Target,
+    Draft, FactoryModification, ForgeEditState, Preset as ForgePreset, Target,
     control::{
-        Gesture, ScalarControl, ScalarGestureEnd, ScalarSnapshot, ScalarTransaction,
-        rotary_control_drag,
+        Gesture, RotaryControlDrag, RotaryInputModifiers, ScalarControl, ScalarGestureEnd,
+        ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
     },
 };
 
@@ -18,6 +18,7 @@ struct SharedScalarGesture {
     revision: u64,
     draft: Draft,
     transaction: ScalarTransaction,
+    drag: Option<RotaryControlDrag>,
 }
 
 /// Headless scalar session binding for one host editor instance.
@@ -30,6 +31,7 @@ struct SharedScalarGesture {
 pub(crate) struct HeadlessScalarAdapter {
     channel: HostGestureChannel,
     gesture: Option<SharedScalarGesture>,
+    session_baseline: Option<(u64, serde_json::Value)>,
 }
 
 #[allow(dead_code)] // View binding is next; teardown already uses close_without_writeback.
@@ -38,6 +40,7 @@ impl HeadlessScalarAdapter {
         Self {
             channel,
             gesture: None,
+            session_baseline: None,
         }
     }
 
@@ -117,6 +120,59 @@ impl HeadlessScalarAdapter {
         )
     }
 
+    pub(crate) fn mirrored_session_draft(&mut self) -> Option<(Draft, bool)> {
+        let (_, draft) = self.mirrored_draft_with_probe(0, &mut |_| {})?;
+        let sequence = self.channel.structural_sequence();
+        let current = draft.patch().clone();
+        let baseline_matches = self
+            .session_baseline
+            .as_ref()
+            .is_some_and(|(baseline_sequence, _)| *baseline_sequence == sequence);
+        if !baseline_matches {
+            self.session_baseline = Some((sequence, current.clone()));
+        }
+        let local_changes = self
+            .session_baseline
+            .as_ref()
+            .is_some_and(|(_, baseline)| *baseline != current);
+        Some((draft, local_changes))
+    }
+
+    pub(crate) fn factory_session_status(
+        &mut self,
+    ) -> Option<(String, FactoryModification, ForgeEditState)> {
+        let (draft, local_changes) = self.mirrored_session_draft()?;
+        Some((
+            draft.name().to_owned(),
+            draft.factory_modification(),
+            if local_changes {
+                ForgeEditState::LocalChanges
+            } else {
+                ForgeEditState::SavedPatch
+            },
+        ))
+    }
+
+    pub(crate) fn choose_factory_match(
+        &mut self,
+        browser: &mut rizz_vm::forge::browser::PresetBrowser,
+        presets: &[ForgePreset],
+        match_index: usize,
+    ) -> bool {
+        let Some((mut draft, _)) = self.mirrored_session_draft() else {
+            return false;
+        };
+        let Ok(preset) = browser.choose_match(&mut draft, presets, match_index) else {
+            return false;
+        };
+        let name = preset.name.clone();
+        if !self.channel.select_factory_preset(&name) {
+            return false;
+        }
+        let _ = self.channel.notify_param_values_changed();
+        true
+    }
+
     fn begin_transaction_with_probe(
         &self,
         key: &str,
@@ -130,6 +186,7 @@ impl HeadlessScalarAdapter {
             revision,
             draft,
             transaction,
+            drag: None,
         })
     }
 
@@ -302,14 +359,29 @@ impl HeadlessScalarAdapter {
         self.change(Gesture::SetPosition(value))
     }
 
-    pub(crate) fn drag_rotary(&mut self, dx: f32, dy: f32, fine: bool) -> tresult {
+    pub(crate) fn drag_rotary(
+        &mut self,
+        dx: f32,
+        dy: f32,
+        modifiers: RotaryInputModifiers,
+    ) -> tresult {
         let Some(gesture) = self.gesture.as_mut() else {
             return kResultFalse;
         };
         if !Self::fresh(gesture, &self.channel) {
             return kResultFalse;
         }
-        match rotary_control_drag(&mut gesture.transaction, &mut gesture.draft, dx, dy, fine) {
+        let drag = gesture
+            .drag
+            .get_or_insert_with(|| rotary_control_drag_begin(&gesture.transaction, modifiers));
+        match rotary_control_drag_input(
+            drag,
+            &mut gesture.transaction,
+            &mut gesture.draft,
+            dx,
+            dy,
+            modifiers,
+        ) {
             Ok(true) => {
                 let normalized = gesture.transaction.control().normalized();
                 if Self::host_superseded(gesture.index, gesture.revision, &self.channel) {
@@ -330,7 +402,11 @@ impl HeadlessScalarAdapter {
 
     #[cfg(test)]
     pub(crate) fn drag_osc1_position(&mut self, dx: f32, dy: f32, fine: bool) -> tresult {
-        self.drag_rotary(dx, dy, fine)
+        self.drag_rotary(
+            dx,
+            dy,
+            rizz_vm::forge::control::rotary_input_modifiers(fine, false, false, false),
+        )
     }
 
     pub(crate) fn step_with_fine(&mut self, units: f64, fine: bool) -> tresult {

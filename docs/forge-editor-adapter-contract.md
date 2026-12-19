@@ -321,9 +321,10 @@ gesture without cancellation writeback before dropping the component handler.
 
 `rizz_vm::forge::vectors` is the shared host-neutral conformance catalog. The
 plugin harness validates the pinned eighteen scalar, nine direct and six
-structural/topology interaction vectors, plus the stale-Apply fixture and
-canonical accessibility-vector report including five editable-value vectors,
-against a plugin conformance target.
+structural/topology interaction vectors, the factory-browser vectors, the
+factory session workflow, the stale-Apply fixture and the canonical
+accessibility-vector report including five editable-value vectors against a
+plugin conformance target.
 Production behavior still uses the underlying
 `ScalarControl`, transaction, embedding and direct-drag primitives rather than
 embedding vector replay or the example binary; structural vectors are shared
@@ -339,15 +340,18 @@ step, Ctrl/Command arrows remain host-reserved, and arrow key-up is consumed
 only when it matches the key code and modifier chord of a consumed key-down.
 Consumed ownership is tracked independently per arrow so overlapping presses
 do not steal each other's releases, and focus loss clears stale ownership;
-key-up remains a no-op complement rather than another edit. VST3 keyboard
-handling is explicitly host-mediated through `IPlugView` so unhandled host
+key-up remains a no-op complement rather than another edit. Host-mediated VST3
+keyboard handling through `IPlugView` remains available so unhandled host
 shortcuts remain host-owned. On Linux the native X11 child additionally
-selects exposure, button and pointer-motion input and polls it through the
-host-provided `Linux::IRunLoop` on the UI thread. Pointer capture is limited to
-an active left-button drag and is released on commit, cancel, focus loss or
-teardown; the shell does not select keyboard input or assign itself keyboard
-focus. Pointer deltas are converted from physical pixels back to logical points
-before calling Interface reducers.
+selects exposure, button, pointer-motion and key-press input and polls it
+through the host-provided `Linux::IRunLoop` on the UI thread. Native key
+presses are used only for the factory-browser search while that search field
+is explicitly focused; the child requests keyboard focus for that field and
+returns focus to its native parent when the field or browser closes. Rotary
+keyboard traversal and other plugin keys remain host-mediated. Pointer capture
+is limited to an active left-button drag and is released on commit, cancel,
+focus loss or teardown. Pointer deltas are converted from physical pixels back
+to logical points before calling Interface reducers.
 
 ## Harness plan
 

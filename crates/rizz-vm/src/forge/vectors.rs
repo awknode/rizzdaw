@@ -7,16 +7,24 @@
 //! editor drafts: focus routing, native event delivery, document ownership,
 //! undo and publication remain host responsibilities.
 
+use super::browser::{
+    factory_browser_frame, factory_browser_view, factory_session_status,
+    scoped_factory_metadata_query,
+};
 use super::control::{
     ControlSection, DiscreteStepAccumulator, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
     ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE, ROTARY_HOST_BACKED_KEYS, Role,
-    RotaryControlFlowLayout, RotaryControlLayout, ScalarControl, ScalarGestureEnd, ScalarSnapshot,
-    ScalarTransaction, control_section, knob_position_delta, rotary_control_begin,
-    rotary_control_caption, rotary_control_drag, rotary_control_flow_layout, rotary_control_step,
-    rotary_control_type, rotary_control_view,
+    RotaryControlFlowLayout, RotaryControlLayout, RotaryPlayableFlowLayout, ScalarControl,
+    ScalarGestureEnd, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
+    rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_drag_begin,
+    rotary_control_drag_input, rotary_control_flow_layout, rotary_control_step,
+    rotary_control_type, rotary_control_view, rotary_input_modifiers, rotary_playable_flow_layout,
+    rotary_playable_flow_layout_auto,
 };
+use super::editor::SlotEditor;
 use super::embedding::physical_to_logical_points;
-use super::{Draft, Target, json};
+use super::{Draft, Preset, Target, json};
+use rizz_core::{NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -741,6 +749,12 @@ fn rotary_typed_entry(key: &str) -> Option<&'static str> {
         "osc1.level" => Some("0.75"),
         "osc2.level" => Some("0.5"),
         "glide.time" => Some("250 ms"),
+        "macro1" => Some("0.75"),
+        "env1.decay" => Some("0.5"),
+        "env1.attack_curve" => Some("25"),
+        "lfo1.rate" => Some("2.5"),
+        "lfo1.phase" => Some("90"),
+        "lfo1.step.1.value" => Some("0.25"),
         _ => None,
     }
 }
@@ -782,6 +796,24 @@ pub struct RotaryControlVector {
     pub superseded_readout: String,
 }
 
+/// Matrix-depth rotary evidence for the virtual implicit route representation.
+/// This is the one continuous control whose opening canonical value can exist
+/// without an explicit `set` entry, so cancellation representation matters to
+/// every consumer rather than only to the reference harness.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryMatrixDepthVector {
+    pub key: &'static str,
+    pub caption: &'static str,
+    pub opening_route_depth: f64,
+    pub typed_input: &'static str,
+    pub typed_changed: bool,
+    pub explicit_representation_while_typed: bool,
+    pub cancel_restored: bool,
+    pub implicit_representation_restored: bool,
+    pub restored_depth: f64,
+    pub restored_readout: String,
+}
+
 /// Seven independent overlapping transactions over the same canonical draft.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RotarySimultaneousGestureVector {
@@ -808,6 +840,38 @@ pub struct RotaryFlowVector {
     pub compact_narrow: RotaryControlFlowLayout,
     pub compact_too_narrow: RotaryControlFlowLayout,
     pub expanded_wide: RotaryControlFlowLayout,
+    pub playable_compact_narrow: RotaryPlayableFlowLayout,
+    pub playable_expanded_wide: RotaryPlayableFlowLayout,
+    pub playable_auto_compact_short: RotaryPlayableFlowLayout,
+    pub playable_auto_expanded_wide: RotaryPlayableFlowLayout,
+}
+
+/// Dynamic fine/host-reserved drag continuity evidence. Positions are exact
+/// normalized terminal states after each input boundary; the validation fails
+/// if toggling Shift or resuming after reserved modifier noise applies skipped
+/// travel retroactively.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryDragContinuityVector {
+    pub key: &'static str,
+    pub coarse_after_first_move: f64,
+    pub shift_press_position: f64,
+    pub fine_after_continued_move: f64,
+    pub reserved_noise_position: f64,
+    pub unreserved_resume_position: f64,
+    pub coarse_after_final_move: f64,
+    pub cancel_restored: bool,
+    pub restored_position: f64,
+}
+
+/// Canonical rotary modifier classification evidence. Hosts map their native
+/// bits onto the booleans and must preserve this split.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryModifierVector {
+    pub unmodified: super::control::RotaryInputModifiers,
+    pub shift: super::control::RotaryInputModifiers,
+    pub control: super::control::RotaryInputModifiers,
+    pub alternate: super::control::RotaryInputModifiers,
+    pub command: super::control::RotaryInputModifiers,
 }
 
 /// Machine-readable production rotary-control evidence shared by consumers.
@@ -815,10 +879,26 @@ pub struct RotaryFlowVector {
 pub struct RotaryVectorReport {
     pub host_backed_keys: Vec<&'static str>,
     pub controls: Vec<RotaryControlVector>,
+    /// Additional representative continuous coverage beyond the seven host-
+    /// backed playable keys. This is evidence for the generalized production
+    /// rotary family; it is not a list of host automation parameters.
+    pub extended_reference_controls: Vec<RotaryControlVector>,
+    pub matrix_depth_cancellation: RotaryMatrixDepthVector,
+    pub modifiers: RotaryModifierVector,
+    pub drag_continuity: RotaryDragContinuityVector,
     pub simultaneous: RotarySimultaneousGestureVector,
     pub independent_instances: RotaryIndependentGestureVector,
     pub flow: RotaryFlowVector,
 }
+
+const ROTARY_EXTENDED_REFERENCE_KEYS: &[&str] = &[
+    "macro1",
+    "env1.decay",
+    "env1.attack_curve",
+    "lfo1.rate",
+    "lfo1.phase",
+    "lfo1.step.1.value",
+];
 
 fn fresh_vector_draft(target: Target) -> Result<Draft, String> {
     Draft::new(target, json!({"version":1,"set":{}}))
@@ -997,6 +1077,55 @@ fn validate_one_rotary_control(
     })
 }
 
+fn validate_matrix_depth_rotary_cancellation(
+    target: Target,
+) -> Result<RotaryMatrixDepthVector, String> {
+    let key = "matrix.1.depth";
+    let opening_route_depth = 0.32;
+    let mut draft = Draft::new(
+        target,
+        json!({
+            "version":1,
+            "set":{},
+            "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":opening_route_depth}],
+        }),
+    )?;
+    if draft.patch()["set"].get(key).is_some() {
+        return Err("matrix depth vector unexpectedly starts explicit".into());
+    }
+    let mut transaction =
+        rotary_control_begin(&draft, key).ok_or("missing matrix depth rotary transaction")?;
+    let typed_input = "-0.25";
+    let typed_changed = rotary_control_type(&mut transaction, &mut draft, typed_input)?;
+    let explicit_representation_while_typed = draft.patch()["set"].get(key).is_some();
+    let end = transaction.cancel(&mut draft)?;
+    let cancel_restored = matches!(end, ScalarGestureEnd::Cancel { restored: true });
+    let implicit_representation_restored = draft.patch()["set"].get(key).is_none();
+    let restored_depth = draft
+        .plain(key)
+        .ok_or("missing restored matrix depth value")?;
+    if !typed_changed
+        || !explicit_representation_while_typed
+        || !cancel_restored
+        || !implicit_representation_restored
+        || (restored_depth - opening_route_depth).abs() > VECTOR_EPSILON
+    {
+        return Err("matrix depth cancellation representation mismatch".into());
+    }
+    Ok(RotaryMatrixDepthVector {
+        key,
+        caption: rotary_control_caption(key).ok_or("missing matrix depth caption")?,
+        opening_route_depth,
+        typed_input,
+        typed_changed,
+        explicit_representation_while_typed,
+        cancel_restored,
+        implicit_representation_restored,
+        restored_depth,
+        restored_readout: rotary_readout(&draft, key)?,
+    })
+}
+
 fn validate_simultaneous_rotary_gestures(
     target: Target,
 ) -> Result<RotarySimultaneousGestureVector, String> {
@@ -1091,6 +1220,10 @@ fn validate_rotary_flow() -> Result<RotaryFlowVector, String> {
         compact_narrow: rotary_control_flow_layout(300., 7, true)?,
         compact_too_narrow: rotary_control_flow_layout(50., 7, true)?,
         expanded_wide: rotary_control_flow_layout(1280., 7, false)?,
+        playable_compact_narrow: rotary_playable_flow_layout(300., true)?,
+        playable_expanded_wide: rotary_playable_flow_layout(1280., false)?,
+        playable_auto_compact_short: rotary_playable_flow_layout_auto(600., 110.)?,
+        playable_auto_expanded_wide: rotary_playable_flow_layout_auto(600., 448.)?,
     };
     if flow.compact_wide.columns != 7
         || flow.compact_wide.rows != 1
@@ -1101,10 +1234,101 @@ fn validate_rotary_flow() -> Result<RotaryFlowVector, String> {
         || flow.compact_too_narrow.required_width <= 50.
         || flow.expanded_wide.columns != 7
         || flow.expanded_wide.required_width != 580.
+        || flow.playable_compact_narrow.required_height != 220.
+        || flow.playable_compact_narrow.controls[4].bounds.y != 114.
+        || flow.playable_compact_narrow.controls[0].section_caption != "Filter 1"
+        || flow.playable_expanded_wide.required_height != 122.
+        || flow.playable_expanded_wide.controls[6].section_caption != "Voice"
+        || !flow.playable_auto_compact_short.flow.compact
+        || flow.playable_auto_expanded_wide.flow.compact
+        || flow.playable_auto_expanded_wide.flow.rows != 1
     {
         return Err("rotary flow layout mismatch".into());
     }
     Ok(flow)
+}
+
+fn validate_rotary_drag_continuity(target: Target) -> Result<RotaryDragContinuityVector, String> {
+    let key = "osc1.pos";
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transaction =
+        rotary_control_begin(&draft, key).ok_or("missing rotary drag continuity transaction")?;
+    let plain = rotary_input_modifiers(false, false, false, false);
+    let fine = rotary_input_modifiers(true, false, false, false);
+    let reserved = rotary_input_modifiers(false, true, false, false);
+    let mut drag = rotary_control_drag_begin(&transaction, plain);
+    let position = |draft: &Draft| {
+        ScalarControl::bind(draft, key)
+            .map(|control| control.normalized())
+            .ok_or_else(|| format!("missing rotary drag continuity control {key}"))
+    };
+
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 18., 0., plain)?;
+    let coarse_first = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 18., 0., fine)?;
+    let shift_press = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 36., 0., fine)?;
+    let fine_move = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 72., 0., reserved)?;
+    let reserved_noise = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 72., 0., plain)?;
+    let resume = position(&draft)?;
+    rotary_control_drag_input(&mut drag, &mut transaction, &mut draft, 90., 0., plain)?;
+    let final_move = position(&draft)?;
+    let cancel = transaction.cancel(&mut draft)?;
+    let restored = position(&draft)?;
+    let expected = [0.1, 0.1, 0.11, 0.11, 0.11, 0.21000000000000002, 0.];
+    let actual = [
+        coarse_first,
+        shift_press,
+        fine_move,
+        reserved_noise,
+        resume,
+        final_move,
+        restored,
+    ];
+    if actual
+        .iter()
+        .zip(expected)
+        .any(|(actual, expected)| (*actual - expected).abs() > VECTOR_EPSILON)
+        || cancel != (ScalarGestureEnd::Cancel { restored: true })
+    {
+        return Err(format!(
+            "rotary drag continuity mismatch: {actual:?}, cancel {cancel:?}"
+        ));
+    }
+    Ok(RotaryDragContinuityVector {
+        key,
+        coarse_after_first_move: coarse_first,
+        shift_press_position: shift_press,
+        fine_after_continued_move: fine_move,
+        reserved_noise_position: reserved_noise,
+        unreserved_resume_position: resume,
+        coarse_after_final_move: final_move,
+        cancel_restored: true,
+        restored_position: restored,
+    })
+}
+
+fn validate_rotary_modifiers() -> Result<RotaryModifierVector, String> {
+    let vector = RotaryModifierVector {
+        unmodified: rotary_input_modifiers(false, false, false, false),
+        shift: rotary_input_modifiers(true, false, false, false),
+        control: rotary_input_modifiers(false, true, false, false),
+        alternate: rotary_input_modifiers(false, false, true, false),
+        command: rotary_input_modifiers(false, false, false, true),
+    };
+    if vector.unmodified.fine
+        || vector.unmodified.host_reserved
+        || !vector.shift.fine
+        || vector.shift.host_reserved
+        || !vector.control.host_reserved
+        || !vector.alternate.host_reserved
+        || !vector.command.host_reserved
+    {
+        return Err("rotary modifier classification mismatch".into());
+    }
+    Ok(vector)
 }
 
 /// Validate production rotary-control geometry, metadata, keyboard/pointer/
@@ -1117,12 +1341,420 @@ pub fn validate_rotary_control_vectors(target: Target) -> Result<RotaryVectorRep
         .iter()
         .map(|key| validate_one_rotary_control(target, key))
         .collect::<Result<Vec<_>, _>>()?;
+    let extended_reference_controls = ROTARY_EXTENDED_REFERENCE_KEYS
+        .iter()
+        .map(|key| validate_one_rotary_control(target, key))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(RotaryVectorReport {
         host_backed_keys: ROTARY_HOST_BACKED_KEYS.to_vec(),
+        matrix_depth_cancellation: validate_matrix_depth_rotary_cancellation(target)?,
+        modifiers: validate_rotary_modifiers()?,
+        drag_continuity: validate_rotary_drag_continuity(target)?,
         simultaneous: validate_simultaneous_rotary_gestures(target)?,
         independent_instances: validate_independent_rotary_instances(target)?,
         flow: validate_rotary_flow()?,
         controls,
+        extended_reference_controls,
+    })
+}
+
+// ---------- Factory preset/session workflow witness ----------
+
+/// Deterministic compact or expanded browser geometry summary. Full row
+/// content remains available through `factory_browser_view`; this vector keeps
+/// only the dimensions and edge rows needed for byte-stable host comparison.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserResizeVector {
+    pub width: f32,
+    pub height: f32,
+    pub compact: bool,
+    pub row_height: f32,
+    pub search_bounds: LogicalRect,
+    pub list_bounds: LogicalRect,
+    pub status_bounds: LogicalRect,
+    pub list_content_height: f32,
+    pub row_count: usize,
+    pub group_count: usize,
+    pub first_row_bounds: LogicalRect,
+    pub last_row_bounds: LogicalRect,
+    pub first_row_focus_order: usize,
+    pub status_text: String,
+}
+
+fn browser_resize_vector(
+    width: f32,
+    height: f32,
+    browser: &super::browser::PresetBrowser,
+    presets: &[Preset],
+    draft: &Draft,
+) -> Result<FactoryBrowserResizeVector, String> {
+    let frame = factory_browser_frame(width, height)?;
+    let view = factory_browser_view(browser, presets, draft, frame);
+    let first = view
+        .rows
+        .first()
+        .ok_or("factory browser vector expected a first row")?;
+    let last = view
+        .rows
+        .last()
+        .ok_or("factory browser vector expected a last row")?;
+    if view.rows.windows(2).any(|pair| {
+        pair[0].focus_order >= pair[1].focus_order || pair[0].bounds.y > pair[1].bounds.y
+    }) {
+        return Err("factory browser rows are not in deterministic focus/paint order".into());
+    }
+    if view.groups.iter().any(|group| group.row_count == 0) {
+        return Err("factory browser emitted an empty hierarchy group".into());
+    }
+    Ok(FactoryBrowserResizeVector {
+        width,
+        height,
+        compact: frame.compact,
+        row_height: frame.row_height,
+        search_bounds: frame.search_bounds,
+        list_bounds: frame.list_bounds,
+        status_bounds: frame.status_bounds,
+        list_content_height: view.list_content_height,
+        row_count: view.rows.len(),
+        group_count: view.groups.len(),
+        first_row_bounds: first.bounds,
+        last_row_bounds: last.bounds,
+        first_row_focus_order: first.focus_order,
+        status_text: view.status_text,
+    })
+}
+
+/// Deterministic factory-browser selection, edited-state, cancellation and
+/// resize evidence. It intentionally uses a three-preset library slice so
+/// consumers can replay the same vectors without needing host program IDs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserVectorReport {
+    pub compact: FactoryBrowserResizeVector,
+    pub expanded: FactoryBrowserResizeVector,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub scoped_query: String,
+    pub scoped_match_names: Vec<String>,
+    pub previewed_name: String,
+    pub previewed_status: String,
+    pub explicit_choice_cleared_query: bool,
+    pub explicit_choice_cleared_cursor: bool,
+    pub edited_status: String,
+    pub cancel_restored_opening_patch: bool,
+    pub canceled_status: String,
+    pub focus_order: Vec<usize>,
+    pub hierarchy: Vec<String>,
+    pub preview_contract: &'static str,
+    pub row_activation_contract: &'static str,
+}
+
+pub fn validate_factory_browser_vectors(
+    target: Target,
+) -> Result<FactoryBrowserVectorReport, String> {
+    let names = ["Wobble 1/8T", "Deep Diction", "Cloud Map"];
+    let presets = names
+        .into_iter()
+        .map(|name| {
+            rizz_dsp::forge::presets::find(name)
+                .ok_or_else(|| format!("factory browser fixture missing {name}"))
+                .and_then(Preset::from_factory)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let opening_patch: Value = serde_json::from_str(
+        &rizz_dsp::forge::presets::find("Wobble 1/8T")
+            .ok_or("factory browser fixture missing Wobble 1/8T")?
+            .patch_json(),
+    )
+    .map_err(|error| format!("factory browser opening patch JSON: {error}"))?;
+    let mut draft = Draft::new(target, opening_patch.clone())?;
+    let mut browser = super::browser::PresetBrowser::new();
+    if browser.move_cursor(3, 1) != Some(0) {
+        return Err("factory browser opening cursor mismatch".into());
+    }
+
+    let compact = browser_resize_vector(300., 180., &browser, &presets, &draft)?;
+    let expanded = browser_resize_vector(640., 360., &browser, &presets, &draft)?;
+    if !compact.compact
+        || compact.row_height != super::browser::FACTORY_BROWSER_COMPACT_ROW_HEIGHT
+        || compact.status_bounds.bottom() != 180.
+        || compact.list_content_height <= compact.list_bounds.height
+    {
+        return Err("compact factory browser geometry mismatch".into());
+    }
+    if expanded.compact
+        || expanded.row_height != super::browser::FACTORY_BROWSER_ROW_HEIGHT
+        || expanded.status_bounds.bottom() != 360.
+        || expanded.list_content_height >= expanded.list_bounds.height
+    {
+        return Err("expanded factory browser geometry mismatch".into());
+    }
+
+    let frame = factory_browser_frame(300., 180.)?;
+    let view = factory_browser_view(&browser, &presets, &draft, frame);
+    let focus_order = view
+        .rows
+        .iter()
+        .map(|row| row.focus_order)
+        .collect::<Vec<_>>();
+    let hierarchy = view
+        .rows
+        .iter()
+        .map(|row| row.hierarchy.clone())
+        .collect::<Vec<_>>();
+    if focus_order != [1, 2, 3] || hierarchy.iter().any(|path| !path.contains('/')) {
+        return Err("factory browser hierarchy/focus vector mismatch".into());
+    }
+
+    let factory = rizz_dsp::forge::presets::find("Wobble 1/8T")
+        .ok_or("factory browser fixture missing Wobble 1/8T")?;
+    let scoped_query = scoped_factory_metadata_query("bank", factory.bank);
+    browser.set_query(scoped_query.clone());
+    let scoped_matches = browser.matching_indices(&presets);
+    if scoped_matches.is_empty() {
+        return Err("scoped factory metadata query matched no preset".into());
+    }
+    let scoped_match_names = scoped_matches
+        .iter()
+        .map(|index| presets[*index].name.clone())
+        .collect::<Vec<_>>();
+    if !scoped_match_names.iter().any(|name| name == "Wobble 1/8T") {
+        return Err("scoped factory metadata query missed its source preset".into());
+    }
+    let previewed = browser
+        .preview_key(
+            &mut draft,
+            &presets,
+            super::browser::PresetBrowseKey::Submit,
+        )?
+        .ok_or("factory browser scoped preview missing")?;
+    let previewed_name = previewed.name.clone();
+    if previewed_name != scoped_match_names[0] {
+        return Err("factory browser scoped preview order mismatch".into());
+    }
+    let previewed_status = factory_session_status(&draft).accessibility_text;
+    if !previewed_status.contains("local changes") {
+        return Err("factory browser preview did not remain local-edit state".into());
+    }
+    let chosen = browser.choose_match(&mut draft, &presets, 0)?;
+    if chosen.name != scoped_match_names[0] {
+        return Err("factory browser explicit row choice mismatch".into());
+    }
+    let explicit_choice_cleared_query = browser.query().is_empty();
+    let explicit_choice_cleared_cursor = browser.cursor().is_none();
+    if !explicit_choice_cleared_query || !explicit_choice_cleared_cursor {
+        return Err("factory browser explicit choice did not clear query/cursor".into());
+    }
+
+    draft.set_plain("osc1.pos", 0.625)?;
+    let edited_status = factory_session_status(&draft).accessibility_text;
+    if !edited_status.contains("modified from factory") {
+        return Err("factory browser edit did not mark factory modification".into());
+    }
+    draft.cancel();
+    let cancel_restored_opening_patch = draft.patch() == &opening_patch;
+    let canceled_status = factory_session_status(&draft).accessibility_text;
+    if !cancel_restored_opening_patch || !canceled_status.contains("factory unmodified") {
+        return Err("factory browser cancellation did not restore opening state".into());
+    }
+
+    Ok(FactoryBrowserVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: factory_browser_frame(239., 180.).is_err(),
+        short_height_rejected: factory_browser_frame(300., 95.).is_err(),
+        scoped_query,
+        scoped_match_names,
+        previewed_name,
+        previewed_status,
+        explicit_choice_cleared_query,
+        explicit_choice_cleared_cursor,
+        edited_status,
+        cancel_restored_opening_patch,
+        canceled_status,
+        focus_order,
+        hierarchy,
+        preview_contract: "keyboard preview_move/preview_key preview locally; explicit choose/choose_match commits the editor selection",
+        row_activation_contract: "row activation is immediate explicit choose_match selection, not hover preview",
+    })
+}
+
+/// Canonical machine-readable result of the factory preset/session journey.
+/// This witness uses the same editor binding hosts use, but document mutation,
+/// undo publication, focus routing, persistence and native presentation remain
+/// consumer-owned. The exact strings are semantic evidence, not localized UI
+/// copy requirements.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SessionWorkflowReport {
+    pub opening_name: String,
+    pub opening_status: String,
+    pub opening_factory_status: String,
+    pub edited_status: String,
+    pub edited_factory_status: String,
+    pub edited_scalar_normalized: f64,
+    pub switched_name: String,
+    pub switched_status: String,
+    pub switched_factory_status: String,
+    pub cancel_restored_opening_patch: bool,
+    pub canceled_status: String,
+    pub canceled_factory_status: String,
+    pub apply_replaced_patch: bool,
+    pub apply_preset_token: String,
+    pub apply_scalar_normalized: f64,
+    pub reopened_name: String,
+    pub reopened_status: String,
+    pub reopened_factory_status: String,
+    pub reopened_scalar_normalized: f64,
+    pub reopened_revision: u64,
+    pub stale_editor_apply_rejected: bool,
+}
+
+fn workflow_factory_preset(name: &str) -> Result<Preset, String> {
+    let factory = rizz_dsp::forge::presets::find(name)
+        .ok_or_else(|| format!("missing workflow factory preset {name}"))?;
+    Ok(Preset {
+        name: factory.name.into(),
+        patch: serde_json::from_str(&factory.patch_json())
+            .map_err(|error| format!("invalid workflow factory patch {name}: {error}"))?,
+        mappings: Vec::new(),
+    })
+}
+
+fn workflow_track(target: Target, patch_json: String) -> Track {
+    Track::new(target.track, "Forge bass", Rgb::new(30, 180, 200)).with_native_instrument(Some(
+        NativeInstrumentSlot {
+            id: target.slot,
+            enabled: true,
+            patch_json,
+        },
+    ))
+}
+
+fn type_scalar_position(draft: &mut Draft, key: &str, text: &str) -> Result<f64, String> {
+    let mut transaction = rotary_control_begin(draft, key)
+        .ok_or_else(|| format!("missing workflow rotary control {key}"))?;
+    rotary_control_type(&mut transaction, draft, text)?;
+    transaction.commit(draft)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("missing workflow scalar after commit {key}"))
+}
+
+/// Validate the compact factory preset/session journey: open a factory sound,
+/// expose its clean name/state, adjust one scalar, switch sounds, prove cancel
+/// is local and lossless, then apply and reopen the committed session state.
+/// `opening`/`edited`/`reopened` statuses are the canonical accessible state
+/// pairs hosts should expose; actual focus order and platform focus delivery
+/// remain consumer-owned and are covered by the accessibility focus contract.
+pub fn validate_session_workflow(target: Target) -> Result<SessionWorkflowReport, String> {
+    let opening = workflow_factory_preset("Wobble 1/8T")?;
+    let switched = workflow_factory_preset("Deep Diction")?;
+    let mut track = workflow_track(target, opening.patch.to_string());
+    let mut editor = SlotEditor::open(&track, target.revision)?;
+
+    let opening_name = editor.draft().name().to_owned();
+    let opening_status = editor.draft().accessibility_status();
+    let opening_factory_status = editor.draft().factory_accessibility_status();
+    if opening_name != "Wobble 1/8T"
+        || opening_status != "Wobble 1/8T · saved patch"
+        || opening_factory_status != "Wobble 1/8T · factory unmodified"
+    {
+        return Err("session workflow opening state mismatch".into());
+    }
+
+    let edited_scalar = type_scalar_position(editor.draft_mut(), "osc1.pos", "0.75")?;
+    let edited_status = editor.draft().accessibility_status();
+    let edited_factory_status = editor.draft().factory_accessibility_status();
+    if (edited_scalar - 0.75).abs() > VECTOR_EPSILON
+        || edited_status != "Wobble 1/8T · local changes"
+        || edited_factory_status != "Wobble 1/8T · modified from factory"
+    {
+        return Err("session workflow scalar edit state mismatch".into());
+    }
+
+    editor.draft_mut().select(&switched)?;
+    let switched_name = editor.draft().name().to_owned();
+    let switched_status = editor.draft().accessibility_status();
+    let switched_factory_status = editor.draft().factory_accessibility_status();
+    if switched_name != "Deep Diction"
+        || switched_status != "Deep Diction · local changes"
+        || switched_factory_status != "Deep Diction · factory unmodified"
+    {
+        return Err("session workflow switched preset state mismatch".into());
+    }
+
+    editor.cancel()?;
+    let canceled_status = editor.draft().accessibility_status();
+    let canceled_factory_status = editor.draft().factory_accessibility_status();
+    let cancel_restored = editor.draft().patch() == &opening.patch;
+    if !cancel_restored
+        || canceled_status != opening_status
+        || canceled_factory_status != opening_factory_status
+    {
+        return Err("session workflow cancellation did not restore opening sound".into());
+    }
+
+    editor.draft_mut().select(&switched)?;
+    let apply_scalar = type_scalar_position(editor.draft_mut(), "osc1.pos", "0.625")?;
+    let request = editor
+        .apply_request(&track, target.revision)?
+        .ok_or("session workflow edit produced no apply request")?;
+    if !request.replace
+        || request.body["preset"] != json!("Deep Diction")
+        || (apply_scalar - 0.625).abs() > VECTOR_EPSILON
+    {
+        return Err("session workflow apply request mismatch".into());
+    }
+
+    let reopen_revision = target.revision + 1;
+    let mut slot = track.native_instrument().unwrap().clone();
+    slot.patch_json = request.body.to_string();
+    track = track.with_native_instrument(Some(slot));
+    let reopened_editor = SlotEditor::open(&track, reopen_revision)?;
+    let reopened_name = reopened_editor.draft().name().to_owned();
+    let reopened_status = reopened_editor.draft().accessibility_status();
+    let reopened_factory_status = reopened_editor.draft().factory_accessibility_status();
+    let reopened_scalar = ScalarControl::bind(reopened_editor.draft(), "osc1.pos")
+        .map(|control| control.normalized())
+        .ok_or("missing reopened workflow scalar")?;
+    if reopened_name != "Deep Diction"
+        || reopened_status != "Deep Diction · saved patch"
+        || reopened_factory_status != "Deep Diction · modified from factory"
+        || (reopened_scalar - 0.625).abs() > VECTOR_EPSILON
+    {
+        return Err("session workflow reopened state mismatch".into());
+    }
+    let stale_rejected = editor
+        .apply_request(&track, reopen_revision)
+        .is_err_and(|error| error.contains("revision"));
+    if !stale_rejected {
+        return Err("session workflow stale editor was not rejected".into());
+    }
+
+    Ok(SessionWorkflowReport {
+        opening_name,
+        opening_status,
+        opening_factory_status,
+        edited_status,
+        edited_factory_status,
+        edited_scalar_normalized: edited_scalar,
+        switched_name,
+        switched_status,
+        switched_factory_status,
+        cancel_restored_opening_patch: cancel_restored,
+        canceled_status,
+        canceled_factory_status,
+        apply_replaced_patch: request.replace,
+        apply_preset_token: request.body["preset"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        apply_scalar_normalized: apply_scalar,
+        reopened_name,
+        reopened_status,
+        reopened_factory_status,
+        reopened_scalar_normalized: reopened_scalar,
+        reopened_revision: reopen_revision,
+        stale_editor_apply_rejected: stale_rejected,
     })
 }
 

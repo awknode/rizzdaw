@@ -785,10 +785,10 @@ fn editor_scalar_grid_arranges_seven_controls_deterministically() {
         .map(|index| crate::editor::scalar_control_bounds(index, 7, 288., 224.))
         .collect();
     assert_eq!(compact[0].x, 12.);
-    assert_eq!(compact[0].y, 2.);
+    assert_eq!(compact[0].y, 30.);
     assert_eq!(compact[3].right(), 276.);
     assert_eq!(compact[4].x, 12.);
-    assert_eq!(compact[4].y, 116.);
+    assert_eq!(compact[4].y, 144.);
     assert_eq!(compact[6].right(), 208.);
     for rect in &compact {
         assert_eq!(rect.width, 60.);
@@ -815,9 +815,9 @@ fn editor_scalar_grid_arranges_seven_controls_deterministically() {
         assert_eq!(rect.height, 110.);
     }
     assert_eq!(expanded[0].x, 10.);
-    assert_eq!(expanded[0].y, 163.);
+    assert_eq!(expanded[0].y, 178.);
     assert_eq!(expanded[6].x, 514.);
-    assert_eq!(expanded[6].y, 163.);
+    assert_eq!(expanded[6].y, 178.);
     assert!(expanded[6].bottom() + 12. <= 448.);
 }
 
@@ -1670,6 +1670,166 @@ fn editor_arrow_keyup_requires_consumed_matching_keydown() {
 }
 
 #[test]
+fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_factory_status(),
+            Some(("Wobble 1/8T".into(), "Factory".into(), "Saved patch".into()))
+        );
+
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let (button, _, _) = view.test_browser_geometry();
+        click(button);
+        let (open, query, matches, rows) = view.test_browser_state();
+        assert!(open);
+        assert_eq!(query, "");
+        assert_eq!(matches, 128);
+        assert!(rows > 0);
+
+        let (_, _, first_row) = view.test_browser_geometry();
+        let (first_match, first_center) = first_row.expect("initial factory row");
+        assert_eq!(first_match, 0);
+        recorder.0.borrow_mut().clear();
+        for _ in 0..2 {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: first_center.x.round() as i32,
+                y: first_center.y.round() as i32,
+                button: 5,
+                state: 0,
+            });
+        }
+        let (_, _, scrolled_row) = view.test_browser_geometry();
+        assert_ne!(
+            scrolled_row.expect("scrolled factory row").0,
+            first_match,
+            "mouse-wheel scrolling must move through the 128-program list"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "browser scrolling must not become scalar automation"
+        );
+        for _ in 0..2 {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: first_center.x.round() as i32,
+                y: first_center.y.round() as i32,
+                button: 4,
+                state: 0,
+            });
+        }
+        let (_, _, restored_row) = view.test_browser_geometry();
+        assert_eq!(restored_row.expect("restored factory row").0, first_match);
+
+        let (_, search, _) = view.test_browser_geometry();
+        click(search);
+        for character in "rain chain".chars() {
+            assert!(character.is_ascii());
+            view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+                keysym: character as u32,
+                text: character as u8,
+                state: 0,
+            });
+        }
+        let (_, query, matches, rows) = view.test_browser_state();
+        assert_eq!(query, "rain chain");
+        assert_eq!(matches, 1);
+        assert_eq!(rows, 1);
+        let (_, _, row) = view.test_browser_geometry();
+        let (_, row_center) = row.expect("visible Rain Chain row");
+        recorder.0.borrow_mut().clear();
+        click(row_center);
+        let (open, query, _, _) = view.test_browser_state();
+        assert!(!open);
+        assert_eq!(query, "");
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(patch["preset"], "Rain Chain");
+        assert_eq!(
+            view.test_factory_status(),
+            Some(("Rain Chain".into(), "Factory".into(), "Saved patch".into()))
+        );
+        assert!(recorder.0.borrow().iter().any(|(kind, _, flags)| *kind == 3
+            && *flags == f64::from(RestartFlags_::kParamValuesChanged)));
+
+        assert_eq!(edit.setParamNormalized(ID_OSC2_LEVEL, 0.73), kResultOk);
+        assert_eq!(
+            view.test_factory_status(),
+            Some((
+                "Rain Chain".into(),
+                "Modified".into(),
+                "Local changes".into()
+            ))
+        );
+
+        let (button, _, _) = view.test_browser_geometry();
+        click(button);
+        let (_, search, _) = view.test_browser_geometry();
+        click(search);
+        for character in "wobble".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let patch: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(patch["preset"], "Wobble 1/8T");
+        assert_eq!(
+            view.test_factory_status(),
+            Some(("Wobble 1/8T".into(), "Factory".into(), "Saved patch".into()))
+        );
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn factory_browser_stale_row_indices_fail_before_patch_mutation() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        assert!(view.test_choose_factory_match("rain chain", 0));
+        let before = plugin.control.lock().unwrap().patch_json.clone();
+        assert!(!view.test_choose_factory_match("rain chain", 1));
+        assert_eq!(plugin.control.lock().unwrap().patch_json, before);
+        assert!(!view.test_choose_factory_match("no such factory preset", 0));
+        assert_eq!(plugin.control.lock().unwrap().patch_json, before);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     let target = rizz_vm::forge::Target {
         track: TrackId::new(),
@@ -1698,6 +1858,16 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
             .unwrap_or_else(|error| panic!("{}: {error}", vector.id));
         assert_eq!(report.vector_id, vector.id);
     }
+    let browser = rizz_vm::forge::vectors::validate_factory_browser_vectors(target)
+        .unwrap_or_else(|error| panic!("factory browser vectors: {error}"));
+    assert!(browser.cancel_restored_opening_patch);
+    assert!(browser.explicit_choice_cleared_query);
+    assert!(browser.explicit_choice_cleared_cursor);
+    let session = rizz_vm::forge::vectors::validate_session_workflow(target)
+        .unwrap_or_else(|error| panic!("factory session workflow: {error}"));
+    assert!(session.cancel_restored_opening_patch);
+    assert!(session.apply_replaced_patch);
+    assert!(session.stale_editor_apply_rejected);
     let stale = rizz_vm::forge::vectors::validate_stale_apply_fixture(target)
         .unwrap_or_else(|error| panic!("stale Apply fixture: {error}"));
     assert!(stale.dirty_preserved);
@@ -4750,6 +4920,87 @@ fn two_instance_factory_modified_sessions_recall_independent_patches_and_audio()
         terminate_instance(&restored_b);
         terminate_instance(&component_a);
         terminate_instance(&component_b);
+    }
+}
+
+#[test]
+fn factory_browser_status_survives_two_instance_session_reopen() {
+    unsafe {
+        let clean_source = ComWrapper::new(Plugin::new());
+        let modified_source = ComWrapper::new(Plugin::new());
+        let clean_component = clean_source.to_com_ptr::<IComponent>().unwrap();
+        let modified_component = modified_source.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(clean_component.initialize(null_mut()), kResultOk);
+        assert_eq!(modified_component.initialize(null_mut()), kResultOk);
+        let clean_edit = clean_source.to_com_ptr::<IEditController>().unwrap();
+        let modified_edit = modified_source.to_com_ptr::<IEditController>().unwrap();
+        let handler_recorders = [clean_edit.clone(), modified_edit.clone()]
+            .into_iter()
+            .map(|edit| {
+                let recorder = ComWrapper::new(RecordingComponentHandler::default());
+                assert_eq!(
+                    edit.setComponentHandler(
+                        recorder.to_com_ptr::<IComponentHandler>().unwrap().as_ptr()
+                    ),
+                    kResultOk
+                );
+                recorder
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            clean_source.host_select_factory_preset("Rain Chain"),
+            kResultOk
+        );
+        assert_eq!(
+            modified_source.host_select_factory_preset("Flood Lock"),
+            kResultOk
+        );
+        assert_eq!(
+            modified_edit.setParamNormalized(ID_FILTER1_CUTOFF, 0.35),
+            kResultOk
+        );
+        assert_eq!(
+            modified_edit.setParamNormalized(ID_OSC2_LEVEL, 0.73),
+            kResultOk
+        );
+
+        let clean_state = save_state_bytes(&clean_component);
+        let modified_state = save_state_bytes(&modified_component);
+        terminate_instance(&clean_component);
+        terminate_instance(&modified_component);
+
+        let clean = ComWrapper::new(Plugin::new());
+        let modified = ComWrapper::new(Plugin::new());
+        let clean_component = clean.to_com_ptr::<IComponent>().unwrap();
+        let modified_component = modified.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(clean_component.initialize(null_mut()), kResultOk);
+        assert_eq!(modified_component.initialize(null_mut()), kResultOk);
+        assert_eq!(
+            restore_state_bytes(&clean_component, &clean_state),
+            kResultOk
+        );
+        assert_eq!(
+            restore_state_bytes(&modified_component, &modified_state),
+            kResultOk
+        );
+        let clean_view = recording_editor(&clean);
+        let modified_view = recording_editor(&modified);
+        assert_eq!(
+            clean_view
+                .test_factory_status()
+                .map(|(_, factory, edit)| (factory, edit)),
+            Some(("Factory".to_string(), "Saved patch".to_string()))
+        );
+        assert_eq!(
+            modified_view
+                .test_factory_status()
+                .map(|(_, factory, edit)| (factory, edit)),
+            Some(("Modified".to_string(), "Saved patch".to_string()))
+        );
+        terminate_instance(&clean_component);
+        terminate_instance(&modified_component);
+        drop(handler_recorders);
     }
 }
 

@@ -5,7 +5,9 @@
 //! and hit-test geometry only; hosts own colors, rasterization, platform input
 //! routing, focus chrome, undo and edit publication.
 
-use super::{Gesture, Role, ScalarSnapshot, ScalarTransaction, knob_position_delta};
+use super::{
+    Gesture, Role, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
+};
 use crate::forge::Draft;
 use crate::forge::embedding::LogicalSize;
 use rizz_dsp::forge::params::{Taper, V1};
@@ -42,15 +44,168 @@ pub const OSC1_POSITION_PREFERRED_SIZE: LogicalSize = ROTARY_CONTROL_COMPACT_SIZ
 pub const OSC1_POSITION_MINIMUM_SIZE: LogicalSize = ROTARY_CONTROL_MINIMUM_SIZE;
 /// Logical spacing between independent rotary controls in the reusable flow.
 pub const ROTARY_CONTROL_FLOW_SPACING: f32 = 8.;
+/// Logical height reserved below each playable rotary row for its canonical
+/// section label. Hosts own the typeface and capitalization style.
+pub const ROTARY_SECTION_LABEL_HEIGHT: f32 = 12.;
 
 const _: () = assert!(ROTARY_CONTROL_MINIMUM_SIZE.width < ROTARY_CONTROL_COMPACT_SIZE.width);
 
+const STEP_VALUE_CAPTIONS: [&str; 32] = [
+    "Step 1", "Step 2", "Step 3", "Step 4", "Step 5", "Step 6", "Step 7", "Step 8", "Step 9",
+    "Step 10", "Step 11", "Step 12", "Step 13", "Step 14", "Step 15", "Step 16", "Step 17",
+    "Step 18", "Step 19", "Step 20", "Step 21", "Step 22", "Step 23", "Step 24", "Step 25",
+    "Step 26", "Step 27", "Step 28", "Step 29", "Step 30", "Step 31", "Step 32",
+];
+const STEP_GLIDE_CAPTIONS: [&str; 32] = [
+    "Glide 1", "Glide 2", "Glide 3", "Glide 4", "Glide 5", "Glide 6", "Glide 7", "Glide 8",
+    "Glide 9", "Glide 10", "Glide 11", "Glide 12", "Glide 13", "Glide 14", "Glide 15", "Glide 16",
+    "Glide 17", "Glide 18", "Glide 19", "Glide 20", "Glide 21", "Glide 22", "Glide 23", "Glide 24",
+    "Glide 25", "Glide 26", "Glide 27", "Glide 28", "Glide 29", "Glide 30", "Glide 31", "Glide 32",
+];
+
+fn step_lane_caption(key: &str) -> Option<&'static str> {
+    for prefix in ["lfo1.step.", "lfo2.step.", "lfo3.step.", "lfo4.step."] {
+        let Some(rest) = key.strip_prefix(prefix) else {
+            continue;
+        };
+        let (number, kind) = rest.split_once('.')?;
+        let index = number.parse::<usize>().ok()?.checked_sub(1)?;
+        return match kind {
+            "value" => STEP_VALUE_CAPTIONS.get(index).copied(),
+            "glide" => STEP_GLIDE_CAPTIONS.get(index).copied(),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Host-owned mutable continuity state for one pointer drag. It re-anchors
+/// cumulative host travel when fine mode changes or after host-reserved
+/// modifier noise so skipped/retroactive travel cannot jump the scalar.
+/// Cancellation and external-state validation still belong to
+/// `ScalarTransaction`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotaryControlDrag {
+    anchor_position: f64,
+    anchor_dx: f32,
+    anchor_dy: f32,
+    fine: bool,
+    suspended: bool,
+}
+
+impl RotaryControlDrag {
+    fn reanchor(
+        &mut self,
+        transaction: &ScalarTransaction,
+        cumulative_dx: f32,
+        cumulative_dy: f32,
+        fine: bool,
+    ) {
+        self.anchor_position = transaction.control().normalized();
+        self.anchor_dx = cumulative_dx;
+        self.anchor_dy = cumulative_dy;
+        self.fine = fine;
+    }
+}
+
+/// Begin host-neutral drag continuity state at the transaction baseline.
+/// Hosts keep the state beside the active transaction for the duration of one
+/// pointer capture and discard both when the gesture ends.
+pub fn rotary_control_drag_begin(
+    transaction: &ScalarTransaction,
+    modifiers: RotaryInputModifiers,
+) -> RotaryControlDrag {
+    RotaryControlDrag {
+        anchor_position: transaction.baseline_normalized(),
+        anchor_dx: 0.,
+        anchor_dy: 0.,
+        fine: modifiers.fine,
+        suspended: modifiers.host_reserved,
+    }
+}
+
+/// Apply cumulative pointer travel with canonical dynamic-fine and host-
+/// reserved-modifier continuity. While a host-reserved chord is held, input is
+/// ignored. The first unreserved update re-anchors cumulative travel at the
+/// last accepted scalar position, then subsequent movement applies normally.
+/// Toggling Shift re-anchors without mutating so fine mode never applies
+/// retroactively to travel already accumulated in coarse mode.
+pub fn rotary_control_drag_input(
+    state: &mut RotaryControlDrag,
+    transaction: &mut ScalarTransaction,
+    draft: &mut Draft,
+    cumulative_dx: f32,
+    cumulative_dy: f32,
+    modifiers: RotaryInputModifiers,
+) -> Result<bool, String> {
+    require_continuous(transaction, "rotary_control_drag_input")?;
+    if modifiers.host_reserved {
+        state.suspended = true;
+        return Ok(false);
+    }
+    if state.suspended || state.fine != modifiers.fine {
+        state.reanchor(transaction, cumulative_dx, cumulative_dy, modifiers.fine);
+        state.suspended = false;
+    }
+    let delta = knob_position_delta(
+        cumulative_dx - state.anchor_dx,
+        cumulative_dy - state.anchor_dy,
+        modifiers.fine,
+    )
+    .ok_or("Unsupported Forge gesture")?;
+    transaction.change(draft, Gesture::SetPosition(state.anchor_position + delta))
+}
+
+/// Host-independent modifier classification for rotary keyboard and pointer
+/// input. Shift is the shared fine-adjust modifier; Control, Alt/Option and
+/// Command/Super remain host-reserved. Hosts may use a reserved primary click
+/// for a deliberately implemented exact-entry gesture, but must never turn
+/// reserved modified pointer noise into a scalar drag.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct RotaryInputModifiers {
+    pub fine: bool,
+    pub host_reserved: bool,
+}
+
+/// Classify platform modifier bits without coupling the shared contract to a
+/// windowing or plug-in API.
+pub fn rotary_input_modifiers(
+    shift: bool,
+    control: bool,
+    alternate: bool,
+    command: bool,
+) -> RotaryInputModifiers {
+    RotaryInputModifiers {
+        fine: shift,
+        host_reserved: control || alternate || command,
+    }
+}
+
 /// Canonical concise caption for production rotary scalar controls. Keys are
 /// deliberately enumerated so hosts cannot invent inconsistent captions for
-/// the shared oscillator/filter/voice surface.
+/// the shared instrument surface.
 pub fn rotary_control_caption(key: &str) -> Option<&'static str> {
     if key == "glide.time" {
         return Some("Glide time");
+    }
+    if let Some(slot) = super::super::modulation::depth_slot(key)
+        && (1..=16).contains(&slot)
+    {
+        return Some("Depth");
+    }
+    if let Some(caption) = step_lane_caption(key) {
+        return Some(caption);
+    }
+    match key {
+        "macro1" => return Some("Macro 1"),
+        "macro2" => return Some("Macro 2"),
+        "macro3" => return Some("Macro 3"),
+        "macro4" => return Some("Macro 4"),
+        "macro5" => return Some("Macro 5"),
+        "macro6" => return Some("Macro 6"),
+        "macro7" => return Some("Macro 7"),
+        "macro8" => return Some("Macro 8"),
+        _ => {}
     }
     if let Some(suffix) = key
         .strip_prefix("osc1.")
@@ -77,6 +232,38 @@ pub fn rotary_control_caption(key: &str) -> Option<&'static str> {
             "resonance" => Some("Resonance"),
             "drive" => Some("Drive"),
             "vowel" => Some("Vowel"),
+            _ => None,
+        };
+    }
+    if let Some(suffix) = key
+        .strip_prefix("env1.")
+        .or_else(|| key.strip_prefix("env2."))
+        .or_else(|| key.strip_prefix("env3."))
+    {
+        return match suffix {
+            "attack" => Some("Attack"),
+            "decay" => Some("Decay"),
+            "sustain" => Some("Sustain"),
+            "release" => Some("Release"),
+            "attack_curve" => Some("Attack bend"),
+            "decay_curve" => Some("Decay bend"),
+            "release_curve" => Some("Release bend"),
+            _ => None,
+        };
+    }
+    if let Some(suffix) = key
+        .strip_prefix("lfo1.")
+        .or_else(|| key.strip_prefix("lfo2."))
+        .or_else(|| key.strip_prefix("lfo3."))
+        .or_else(|| key.strip_prefix("lfo4."))
+    {
+        return match suffix {
+            "rate" => Some("Free rate"),
+            "fine" => Some("Fine"),
+            "phase" => Some("Phase"),
+            "width" => Some("Width"),
+            "delay" => Some("Delay"),
+            "fade" => Some("Fade"),
             _ => None,
         };
     }
@@ -249,6 +436,31 @@ pub struct RotaryControlFlowLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryPlayableControlLayout {
+    pub key: &'static str,
+    pub bounds: LogicalRect,
+    /// Canonical mixed-case section caption. Hosts decide whether to paint it
+    /// uppercase, but must not invent a different grouping.
+    pub section_caption: &'static str,
+    /// Center-center logical anchor for the section caption.
+    pub section_position: LogicalPoint,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryPlayableFlowLayout {
+    /// Underlying control-only flow before section-label strips are inserted.
+    pub flow: RotaryControlFlowLayout,
+    pub required_width: f32,
+    /// Flow height plus one section-label strip below every row.
+    pub required_height: f32,
+    pub section_label_height: f32,
+    /// Bounds and canonical section metadata in `ROTARY_HOST_BACKED_KEYS`
+    /// order. Coordinates are relative to `(0, 0)`; hosts own centering,
+    /// scrolling and physical scale.
+    pub controls: Vec<RotaryPlayableControlLayout>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RotaryControlView {
     pub key: String,
     pub normalized: f64,
@@ -374,6 +586,77 @@ pub fn rotary_control_flow_layout(
         required_height,
         bounds,
     })
+}
+
+/// Canonical section caption for one production rotary scalar key.
+pub fn rotary_control_section_caption(key: &str) -> Option<&'static str> {
+    control_section(key).map(|section| section.title())
+}
+
+/// Resolve the canonical seven-control playable rotary surface, including the
+/// section-label strip inserted below each row. The result is relative to
+/// `(0, 0)`; hosts may offset, center or scroll it as a group. Embedded
+/// consumers should normally use [`rotary_playable_flow_layout_auto`] so compact
+/// versus expanded remains a shared sizing policy.
+pub fn rotary_playable_flow_layout(
+    available_width: f32,
+    compact: bool,
+) -> Result<RotaryPlayableFlowLayout, String> {
+    let flow = rotary_control_flow_layout(available_width, ROTARY_HOST_BACKED_KEYS.len(), compact)?;
+    let mut controls = Vec::with_capacity(flow.bounds.len());
+    for (index, (key, bounds)) in ROTARY_HOST_BACKED_KEYS
+        .iter()
+        .copied()
+        .zip(flow.bounds.iter().copied())
+        .enumerate()
+    {
+        let row = index / flow.columns;
+        let bounds = LogicalRect::new(
+            bounds.x,
+            bounds.y + row as f32 * ROTARY_SECTION_LABEL_HEIGHT,
+            bounds.width,
+            bounds.height,
+        );
+        controls.push(RotaryPlayableControlLayout {
+            key,
+            bounds,
+            section_caption: rotary_control_section_caption(key)
+                .ok_or_else(|| format!("missing canonical rotary section for {key}"))?,
+            section_position: LogicalPoint::new(
+                bounds.center().x,
+                bounds.bottom() + ROTARY_SECTION_LABEL_HEIGHT * 0.5,
+            ),
+        });
+    }
+    Ok(RotaryPlayableFlowLayout {
+        required_width: flow.required_width,
+        required_height: flow.required_height + flow.rows as f32 * ROTARY_SECTION_LABEL_HEIGHT,
+        section_label_height: ROTARY_SECTION_LABEL_HEIGHT,
+        flow,
+        controls,
+    })
+}
+
+/// Resolve the canonical playable surface with the shared compact/expanded
+/// sizing policy. Expanded controls are selected only when they remain in one
+/// row and fit the host's logical width and height; otherwise the compact
+/// surface is used. Centering and scrolling remain host-owned.
+pub fn rotary_playable_flow_layout_auto(
+    available_width: f32,
+    available_height: f32,
+) -> Result<RotaryPlayableFlowLayout, String> {
+    if !available_height.is_finite() || available_height <= 0. {
+        return Err("Forge playable rotary flow requires finite positive height".into());
+    }
+    let expanded = rotary_playable_flow_layout(available_width, false)?;
+    let use_expanded = expanded.flow.rows == 1
+        && expanded.required_width <= available_width
+        && expanded.required_height <= available_height;
+    if use_expanded {
+        Ok(expanded)
+    } else {
+        rotary_playable_flow_layout(available_width, true)
+    }
 }
 
 /// Construct the complete logical view for one continuous production rotary
@@ -689,24 +972,57 @@ mod tests {
     }
 
     #[test]
-    fn production_rotary_captions_cover_oscillator_filter_and_voice_continuous_keys() {
+    fn rotary_input_modifiers_separate_fine_from_host_reserved_chords() {
+        assert_eq!(
+            rotary_input_modifiers(true, false, false, false),
+            RotaryInputModifiers {
+                fine: true,
+                host_reserved: false,
+            }
+        );
+        for (control, alternate, command) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            assert_eq!(
+                rotary_input_modifiers(false, control, alternate, command),
+                RotaryInputModifiers {
+                    fine: false,
+                    host_reserved: true,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn production_rotary_captions_cover_all_continuous_keys() {
         for descriptor in rizz_dsp::forge::params::DESCRIPTORS.iter() {
-            let production_prefix = descriptor.key.starts_with("osc1.")
-                || descriptor.key.starts_with("osc2.")
-                || descriptor.key.starts_with("filter1.")
-                || descriptor.key.starts_with("filter2.")
-                || descriptor.key == "glide.time";
-            if production_prefix && matches!(descriptor.taper, Taper::Linear | Taper::Log) {
+            let key = descriptor.key;
+            if matches!(descriptor.taper, Taper::Linear | Taper::Log) {
                 assert!(
-                    rotary_control_caption(descriptor.key).is_some(),
-                    "missing caption for {}",
-                    descriptor.key
+                    rotary_control_caption(key).is_some(),
+                    "missing caption for {key}"
                 );
             }
         }
         for key in ROTARY_HOST_BACKED_KEYS {
             assert!(rotary_control_caption(key).is_some(), "missing {key}");
         }
+        assert_eq!(rotary_control_caption("macro8"), Some("Macro 8"));
+        assert_eq!(
+            rotary_control_caption("env2.release_curve"),
+            Some("Release bend")
+        );
+        assert_eq!(rotary_control_caption("lfo4.rate"), Some("Free rate"));
+        assert_eq!(rotary_control_caption("lfo1.step.1.value"), Some("Step 1"));
+        assert_eq!(
+            rotary_control_caption("lfo4.step.32.glide"),
+            Some("Glide 32")
+        );
+        assert_eq!(rotary_control_caption("matrix.1.depth"), Some("Depth"));
+        assert_eq!(rotary_control_caption("matrix.17.depth"), None);
     }
 
     #[test]
@@ -732,15 +1048,138 @@ mod tests {
         assert!((d.plain("filter1.cutoff").unwrap() - 4000.).abs() < 1e-6);
         assert!(rotary_control_begin(&d, "filter1.mode").is_none());
         let envelope_snapshot = ScalarSnapshot::bind(&d, "env1.attack").unwrap();
-        assert!(
-            rotary_control_view(
-                bounds,
-                &envelope_snapshot,
-                false,
-                ScalarGestureVisualState::Idle,
-            )
-            .is_err()
+        let envelope = rotary_control_view(
+            bounds,
+            &envelope_snapshot,
+            false,
+            ScalarGestureVisualState::Idle,
+        )
+        .unwrap();
+        assert_eq!(envelope.text.caption, "Attack");
+        assert_eq!(envelope.accessibility.label, "Attack · env1.attack");
+
+        let mut macro_transaction = rotary_control_begin(&d, "macro1").unwrap();
+        assert!(rotary_control_type(&mut macro_transaction, &mut d, "0.75").unwrap());
+        assert_eq!(
+            macro_transaction.commit(&mut d).unwrap(),
+            super::super::ScalarGestureEnd::Commit { changed: true }
         );
+        assert_eq!(d.value("macro1"), Some(json!(0.75)));
+    }
+
+    #[test]
+    fn playable_flow_layout_adds_canonical_section_strips() {
+        let compact = rotary_playable_flow_layout(300., true).unwrap();
+        assert_eq!(compact.flow.columns, 4);
+        assert_eq!(compact.flow.rows, 2);
+        assert_eq!(compact.required_width, 264.);
+        assert_eq!(compact.required_height, 220.);
+        assert_eq!(compact.controls.len(), ROTARY_HOST_BACKED_KEYS.len());
+        assert_eq!(compact.controls[0].key, "filter1.cutoff");
+        assert_eq!(compact.controls[0].section_caption, "Filter 1");
+        assert_eq!(
+            compact.controls[0].bounds,
+            LogicalRect::new(0., 0., 60., 94.)
+        );
+        assert_eq!(
+            compact.controls[0].section_position,
+            LogicalPoint::new(30., 100.)
+        );
+        assert_eq!(compact.controls[2].section_caption, "Osc 1");
+        assert_eq!(
+            compact.controls[4].bounds,
+            LogicalRect::new(0., 114., 60., 94.)
+        );
+        assert_eq!(
+            compact.controls[4].section_position,
+            LogicalPoint::new(30., 214.)
+        );
+        assert_eq!(compact.controls[6].section_caption, "Voice");
+
+        let expanded = rotary_playable_flow_layout(1280., false).unwrap();
+        assert_eq!(expanded.flow.rows, 1);
+        assert_eq!(expanded.required_width, 580.);
+        assert_eq!(expanded.required_height, 122.);
+
+        let automatic_wide = rotary_playable_flow_layout_auto(600., 448.).unwrap();
+        assert!(!automatic_wide.flow.compact);
+        assert_eq!(automatic_wide.flow.rows, 1);
+        let automatic_short = rotary_playable_flow_layout_auto(600., 110.).unwrap();
+        assert!(automatic_short.flow.compact);
+        let automatic_narrow = rotary_playable_flow_layout_auto(300., 448.).unwrap();
+        assert!(automatic_narrow.flow.compact);
+        assert!(rotary_playable_flow_layout_auto(300., 0.).is_err());
+        assert!(rotary_playable_flow_layout(0., true).is_err());
+    }
+
+    #[test]
+    fn matrix_depth_cancellation_restores_implicit_route_representation() {
+        let mut d = draft();
+        d.route(
+            1,
+            Some(json!({"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32})),
+        )
+        .unwrap();
+        assert!(d.patch()["set"].get("matrix.1.depth").is_none());
+        assert!((d.plain("matrix.1.depth").unwrap() - 0.32).abs() < 1e-9);
+
+        let mut transaction = rotary_control_begin(&d, "matrix.1.depth").unwrap();
+        assert!(rotary_control_type(&mut transaction, &mut d, "0.6").unwrap());
+        assert!((d.plain("matrix.1.depth").unwrap() - 0.6).abs() < 1e-9);
+        assert!(d.patch()["set"].get("matrix.1.depth").is_some());
+        let end = transaction.cancel(&mut d).unwrap();
+        assert!(matches!(
+            end,
+            super::super::ScalarGestureEnd::Cancel { restored: true }
+        ));
+        assert!(d.patch()["set"].get("matrix.1.depth").is_none());
+        assert!((d.plain("matrix.1.depth").unwrap() - 0.32).abs() < 1e-9);
+    }
+
+    #[test]
+    fn drag_input_reanchors_fine_and_host_reserved_travel_without_jumps() {
+        let mut d = draft();
+        let mut transaction = osc1_position_begin(&d).unwrap();
+        let plain = rotary_input_modifiers(false, false, false, false);
+        let fine = rotary_input_modifiers(true, false, false, false);
+        let reserved = rotary_input_modifiers(false, true, false, false);
+        let mut drag = rotary_control_drag_begin(&transaction, plain);
+        let position = |d: &Draft| d.value(OSC1_POSITION_KEY).unwrap().as_f64().unwrap();
+
+        assert!(
+            rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 18., 0., plain).unwrap()
+        );
+        assert!((position(&d) - 0.6).abs() < 1e-9);
+
+        assert!(
+            !rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 18., 0., fine).unwrap()
+        );
+        assert!((position(&d) - 0.6).abs() < 1e-9);
+        assert!(
+            rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 36., 0., fine).unwrap()
+        );
+        assert!((position(&d) - 0.61).abs() < 1e-9);
+
+        assert!(
+            !rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 72., 0., reserved)
+                .unwrap()
+        );
+        assert!((position(&d) - 0.61).abs() < 1e-9);
+        assert!(
+            !rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 72., 0., plain)
+                .unwrap()
+        );
+        assert!((position(&d) - 0.61).abs() < 1e-9);
+        assert!(
+            rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 90., 0., plain).unwrap()
+        );
+        assert!((position(&d) - 0.71).abs() < 1e-9);
+
+        assert!(matches!(
+            transaction.cancel(&mut d).unwrap(),
+            super::super::ScalarGestureEnd::Cancel { restored: true }
+        ));
+        assert!((position(&d) - 0.5).abs() < 1e-9);
     }
 
     #[test]

@@ -62,6 +62,11 @@ pub(crate) enum NativeInputEvent {
         y: i32,
         state: u32,
     },
+    KeyPress {
+        keysym: u32,
+        text: u8,
+        state: u32,
+    },
     Wheel {
         x: i32,
         y: i32,
@@ -669,6 +674,14 @@ mod x11 {
     type XInternAtom = unsafe extern "C" fn(Display, *const c_char, c_int) -> Xid;
     type XConnectionNumber = unsafe extern "C" fn(Display) -> c_int;
     type XSelectInput = unsafe extern "C" fn(Display, Xid, isize) -> c_int;
+    type XSetInputFocus = unsafe extern "C" fn(Display, Xid, c_int, c_ulong) -> c_int;
+    type XLookupString = unsafe extern "C" fn(
+        *mut XKeyEvent,
+        *mut c_char,
+        c_int,
+        *mut c_ulong,
+        *mut c_void,
+    ) -> c_int;
     type XPending = unsafe extern "C" fn(Display) -> c_int;
     type XNextEvent = unsafe extern "C" fn(Display, *mut XEvent) -> c_int;
     type XGrabPointer =
@@ -767,18 +780,41 @@ mod x11 {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct XKeyEvent {
+        type_: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: Display,
+        window: Xid,
+        root: Xid,
+        subwindow: Xid,
+        time: c_ulong,
+        x: c_int,
+        y: c_int,
+        x_root: c_int,
+        y_root: c_int,
+        state: c_uint,
+        keycode: c_uint,
+        same_screen: c_int,
+    }
+
+    #[repr(C)]
     union XEvent {
         type_: c_int,
         button: XButtonEvent,
         motion: XMotionEvent,
+        key: XKeyEvent,
         pad: [c_ulong; 24],
     }
 
+    const KEY_PRESS: c_int = 2;
     const BUTTON_PRESS: c_int = 4;
     const BUTTON_RELEASE: c_int = 5;
     const MOTION_NOTIFY: c_int = 6;
     const EXPOSE: c_int = 12;
     const EXPOSURE_MASK: isize = 1 << 15;
+    const KEY_PRESS_MASK: isize = 1;
     const BUTTON_PRESS_MASK: isize = 1 << 2;
     const BUTTON_RELEASE_MASK: isize = 1 << 3;
     const POINTER_MOTION_MASK: isize = 1 << 6;
@@ -815,6 +851,8 @@ mod x11 {
         intern_atom: XInternAtom,
         connection_number: XConnectionNumber,
         select_input: XSelectInput,
+        set_input_focus: XSetInputFocus,
+        lookup_string: XLookupString,
         pending: XPending,
         next_event: XNextEvent,
         grab_pointer: XGrabPointer,
@@ -855,6 +893,8 @@ mod x11 {
                     .get::<XConnectionNumber>(b"XConnectionNumber\0")
                     .ok()?,
                 select_input: *library.get::<XSelectInput>(b"XSelectInput\0").ok()?,
+                set_input_focus: *library.get::<XSetInputFocus>(b"XSetInputFocus\0").ok()?,
+                lookup_string: *library.get::<XLookupString>(b"XLookupString\0").ok()?,
                 pending: *library.get::<XPending>(b"XPending\0").ok()?,
                 next_event: *library.get::<XNextEvent>(b"XNextEvent\0").ok()?,
                 grab_pointer: *library.get::<XGrabPointer>(b"XGrabPointer\0").ok()?,
@@ -913,6 +953,7 @@ mod x11 {
     pub(crate) struct NativeWindow {
         display: Display,
         window: Xid,
+        parent: Xid,
         gc: GC,
         #[cfg(test)]
         last_paint: RefCell<Vec<super::PaintCommand>>,
@@ -950,13 +991,14 @@ mod x11 {
                     (x.close_display)(display);
                     return None;
                 }
-                // Pointer motion/buttons are native editor input. They are
-                // consumed only through the host-provided VST3 run loop;
-                // keyboard input and focus remain host-mediated.
+                // Pointer motion/buttons are native editor input. Key presses
+                // are selected too, but only reach this child while the
+                // browser search explicitly holds native keyboard focus.
                 let _ = (x.select_input)(
                     display,
                     window,
                     EXPOSURE_MASK
+                        | KEY_PRESS_MASK
                         | BUTTON_PRESS_MASK
                         | BUTTON_RELEASE_MASK
                         | POINTER_MOTION_MASK
@@ -993,6 +1035,7 @@ mod x11 {
                 Some(Self {
                     display,
                     window,
+                    parent,
                     gc,
                     #[cfg(test)]
                     last_paint: RefCell::new(Vec::new()),
@@ -1043,6 +1086,7 @@ mod x11 {
                 Some(Self {
                     display,
                     window: parent,
+                    parent,
                     gc: std::ptr::null_mut(),
                     #[cfg(test)]
                     last_paint: RefCell::new(Vec::new()),
@@ -1162,6 +1206,32 @@ mod x11 {
                 .then(|| (values[0] as u32, values[1] as u32));
                 (x.free)(property.cast());
                 result
+            }
+        }
+
+        pub(crate) fn focus_keyboard(&self) {
+            const REVERT_TO_PARENT: c_int = 2;
+            let Some(x) = xlib() else { return };
+            let _serial = x11_serial();
+            unsafe {
+                let _ =
+                    (x.set_input_focus)(self.display, self.window, REVERT_TO_PARENT, CURRENT_TIME);
+                let _ = (x.flush)(self.display);
+            }
+        }
+
+        pub(crate) fn unfocus_keyboard(&self) {
+            const REVERT_TO_PARENT: c_int = 2;
+            let Some(x) = xlib() else { return };
+            let _serial = x11_serial();
+            unsafe {
+                let target = if self.parent != 0 {
+                    self.parent
+                } else {
+                    self.window
+                };
+                let _ = (x.set_input_focus)(self.display, target, REVERT_TO_PARENT, CURRENT_TIME);
+                let _ = (x.flush)(self.display);
             }
         }
 
@@ -1307,6 +1377,23 @@ mod x11 {
                     let _ = (x.next_event)(self.display, &mut event);
                     match event.type_ {
                         EXPOSE => events.push(super::NativeInputEvent::Expose),
+                        KEY_PRESS => {
+                            let mut key = event.key;
+                            let mut text = [0 as c_char; 16];
+                            let mut keysym = 0 as c_ulong;
+                            let len = (x.lookup_string)(
+                                &mut key,
+                                text.as_mut_ptr(),
+                                text.len() as c_int,
+                                &mut keysym,
+                                std::ptr::null_mut(),
+                            );
+                            events.push(super::NativeInputEvent::KeyPress {
+                                keysym: keysym.min(c_ulong::from(u32::MAX)) as u32,
+                                text: if len > 0 { text[0] as u8 } else { 0 },
+                                state: key.state,
+                            });
+                        }
                         BUTTON_PRESS => {
                             let button = event.button;
                             events.push(super::NativeInputEvent::ButtonPress {

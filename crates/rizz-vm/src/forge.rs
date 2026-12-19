@@ -1,7 +1,8 @@
 //! UI-thread editor for a host-validated Forge v1 patch. Only an explicit
 //! Apply leaves the draft; the host rebinds the request before publication.
 use rizz_core::{DeviceId, TrackId};
-use rizz_dsp::forge::params::{Descriptor, RATE_PATTERNS, Taper, V1};
+use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, RATE_PATTERNS, Taper, V1};
+use serde::Serialize;
 use serde_json::{Value, json};
 pub mod analysis;
 pub mod browser;
@@ -21,13 +22,13 @@ pub struct Target {
     pub revision: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mapping {
     pub label: String,
     pub key: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub name: String,
     pub patch: Value,
@@ -156,6 +157,74 @@ pub struct Inputs<'a> {
     pub presets: &'a [Preset],
     pub waveform: &'a [f32],
     pub mappings: &'a [Mapping],
+}
+
+/// Canonical edit state for the patch currently open in one editor session.
+/// `SavedPatch` means the local draft exactly matches the host state that
+/// opened the session; it does not imply that the sound exists in a custom
+/// preset library. `LocalChanges` means previewed preset, scalar, structural
+/// or performance edits remain local until the host publishes Apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum ForgeEditState {
+    SavedPatch,
+    LocalChanges,
+}
+
+impl ForgeEditState {
+    /// Canonical concise visual text. Hosts own capitalization and styling,
+    /// but must preserve this distinction rather than calling an unapplied
+    /// draft saved.
+    pub fn visual_caption(self) -> &'static str {
+        match self {
+            Self::SavedPatch => "Saved patch",
+            Self::LocalChanges => "Local changes",
+        }
+    }
+
+    /// Canonical lowercase spoken state used in accessible session status.
+    pub fn accessibility_caption(self) -> &'static str {
+        match self {
+            Self::SavedPatch => "saved patch",
+            Self::LocalChanges => "local changes",
+        }
+    }
+}
+
+/// Canonical relationship between the current sound and the immutable factory
+/// library. This is independent from [`ForgeEditState`]: a newly selected
+/// factory sound can be factory-unmodified while still having unapplied local
+/// editor changes until the host publishes Apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum FactoryModification {
+    /// The patch token does not identify a factory preset.
+    Custom,
+    /// Every canonical scalar, rate pattern and modulation route is equivalent
+    /// to the selected factory preset.
+    Unmodified,
+    /// At least one canonical sound-affecting value or route differs from the
+    /// selected factory preset. The `preset` token itself is metadata and does
+    /// not create a modification.
+    Modified,
+}
+
+impl FactoryModification {
+    /// Canonical concise visual text. Hosts own capitalization and styling.
+    pub fn visual_caption(self) -> &'static str {
+        match self {
+            Self::Custom => "Custom",
+            Self::Unmodified => "Factory",
+            Self::Modified => "Modified",
+        }
+    }
+
+    /// Canonical lowercase spoken state used in accessible session status.
+    pub fn accessibility_caption(self) -> &'static str {
+        match self {
+            Self::Custom => "custom patch",
+            Self::Unmodified => "factory unmodified",
+            Self::Modified => "modified from factory",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -362,6 +431,71 @@ impl Draft {
     }
     pub fn dirty(&self) -> bool {
         self.grit.is_some() || self.preset.is_some() || self.current != self.original
+    }
+    /// Canonical host-neutral edit state for compact visual and accessible
+    /// session status. Hosts still own persistence, undo and Apply publication.
+    pub fn edit_state(&self) -> ForgeEditState {
+        if self.dirty() {
+            ForgeEditState::LocalChanges
+        } else {
+            ForgeEditState::SavedPatch
+        }
+    }
+    /// Canonical spoken session status combining the displayed sound name and
+    /// edit state, for example `Wobble 1/8T · local changes`.
+    pub fn accessibility_status(&self) -> String {
+        format!(
+            "{} · {}",
+            self.name(),
+            self.edit_state().accessibility_caption()
+        )
+    }
+
+    fn semantically_equals_factory(&self, factory_patch: &Value) -> bool {
+        let Ok(factory_draft) = Draft::new(self.target, factory_patch.clone()) else {
+            return false;
+        };
+        let scalar_equal = DESCRIPTORS
+            .iter()
+            .all(|descriptor| self.value(descriptor.key) == factory_draft.value(descriptor.key));
+        scalar_equal && self.routes() == factory_draft.routes()
+    }
+    /// Canonical Option A factory-modified state. This is a whole-patch
+    /// semantic comparison, not a host-parameter-only comparison: matrix
+    /// routes, rate patterns and implicit descriptor defaults participate,
+    /// while representation-only presence or absence of an unchanged scalar
+    /// does not. Selection of an exact factory preset is `Unmodified` as soon
+    /// as the editor draft/host session is rebound to that patch; hosts must
+    /// not wait for audio-tail completion to clear the visual state.
+    pub fn factory_modification(&self) -> FactoryModification {
+        let name = self.name();
+        let Some(factory) = rizz_dsp::forge::presets::find(name) else {
+            return FactoryModification::Custom;
+        };
+        let selected_patch = self
+            .preset
+            .as_ref()
+            .filter(|preset| preset.name == name)
+            .map(|preset| preset.patch.clone());
+        let Ok(factory_patch) =
+            selected_patch.map_or_else(|| serde_json::from_str::<Value>(&factory.patch_json()), Ok)
+        else {
+            return FactoryModification::Modified;
+        };
+        if self.semantically_equals_factory(&factory_patch) {
+            FactoryModification::Unmodified
+        } else {
+            FactoryModification::Modified
+        }
+    }
+    /// Canonical spoken factory status combining the displayed sound name and
+    /// modification relation, for example `Deep Diction · modified from factory`.
+    pub fn factory_accessibility_status(&self) -> String {
+        format!(
+            "{} · {}",
+            self.name(),
+            self.factory_modification().accessibility_caption()
+        )
     }
     pub fn shaper_requested(&self) -> bool {
         self.grit.is_some()

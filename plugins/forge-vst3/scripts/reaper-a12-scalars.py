@@ -70,19 +70,21 @@ def rotary_flow(logical_width, control_count, compact):
 
 def control_center(target, index):
     label_height = 12.0
+    chrome_height = 30.0
     logical_width = float(target["width"])
     logical_height = float(target["height"])
+    surface_height = max(1.0, logical_height - chrome_height)
     expanded = rotary_flow(logical_width, 7, False)
     expanded_height = expanded["required_height"] + expanded["rows"] * label_height
     use_expanded = (
         expanded["rows"] == 1
         and expanded["required_width"] <= logical_width
-        and expanded_height <= logical_height
+        and expanded_height <= surface_height
     )
     flow = rotary_flow(logical_width, 7, not use_expanded)
     flow_height = flow["required_height"] + flow["rows"] * label_height
     x_offset = max(0.0, (logical_width - flow["required_width"]) * 0.5)
-    y_offset = max(0.0, (logical_height - flow_height) * 0.5)
+    y_offset = chrome_height + max(0.0, (surface_height - flow_height) * 0.5)
     column = index % flow["columns"]
     row = index // flow["columns"]
     local_x = column * (flow["width"] + flow["spacing"])

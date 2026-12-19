@@ -181,6 +181,7 @@ struct Plugin {
 struct HostGestureChannel {
     control: Arc<Mutex<ControlState>>,
     component_handler: Arc<Mutex<Option<ComPtr<IComponentHandler>>>>,
+    structural: StructuralContext,
     param_revisions: Arc<[AtomicU64; PARAM_COUNT]>,
     host_values: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
@@ -211,6 +212,21 @@ fn monotonic_milliseconds() -> u64 {
 }
 
 impl HostGestureChannel {
+    fn structural_sequence(&self) -> u64 {
+        self.structural.structural_published.load(SeqCst)
+    }
+
+    fn select_factory_preset(&self, name: &str) -> bool {
+        self.structural.select_factory_preset(name)
+    }
+
+    fn notify_param_values_changed(&self) -> tresult {
+        let handler = self.component_handler.lock().unwrap().clone();
+        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+            handler.restartComponent(RestartFlags_::kParamValuesChanged)
+        })
+    }
+
     fn begin_edit(&self, index: usize) -> tresult {
         if index >= PARAM_COUNT {
             return kInvalidArgument;
@@ -644,6 +660,7 @@ impl Plugin {
         HostGestureChannel {
             control: self.control.clone(),
             component_handler: self.component_handler.clone(),
+            structural: self.structural.clone(),
             param_revisions: self.param_revisions.clone(),
             host_values: self.host_values.clone(),
             host_write_sequences: self.host_write_sequences.clone(),
