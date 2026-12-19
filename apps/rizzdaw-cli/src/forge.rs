@@ -112,6 +112,17 @@ impl<'a> ProjectForge<'a> {
         if track.native_instrument().is_some() || fields.get("org.rizzdaw.forge").is_some() {
             return Err(invalid("Cannot replace an existing instrument"));
         }
+        // A Forge score replaces the synth sources used to expand rack layers.
+        // Check only new conversions: historical prints still need to open.
+        if fields.get(rizz_engine::mix::MusicRack::KEY).is_some()
+            && rizz_engine::mix::MusicRack::read(track)
+                .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?
+                .is_some_and(|rack| !rack.bypass)
+        {
+            return Err(invalid(
+                "Bypass Rizz Rack before converting to Forge. Use WAV export to include the rack.",
+            ));
+        }
         Ok(track)
     }
 

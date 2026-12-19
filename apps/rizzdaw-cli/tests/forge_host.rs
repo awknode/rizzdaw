@@ -9,6 +9,109 @@ use serde_json::json;
 use std::{fs, process::Command, sync::Arc};
 
 #[test]
+fn conversion_preserves_rack_or_refuses_before_printing() {
+    use rizz_engine::mix::{MusicRack, RackChain, RackControl, RackStage};
+    let temp = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .current_dir(root)
+            .args(["new-song", "Rack", "--bars", "1"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let source = root.join("Rack/Song.rizz");
+    let original = fs::read(&source).unwrap();
+    let song = open_project(&source, &NoCodec).unwrap();
+    let bass = song
+        .document
+        .tracks()
+        .iter()
+        .find(|t| t.name() == "Bass")
+        .unwrap();
+    let id = bass.id();
+    let factory = DspProcessorFactory::new();
+    let host = ProjectForge::new(&source, &NoCodec, &factory);
+    let slot = NativeInstrumentSlot {
+        id: DeviceId::new(),
+        enabled: true,
+        patch_json: json!({"version":1,"set":{"osc1.table":"Coil Jaw"}}).to_string(),
+    };
+    let mut rack = MusicRack {
+        version: 1,
+        name: "Split bass".into(),
+        bypass: false,
+        instrument: true,
+        labels: Default::default(),
+        macros: [0.5; 8],
+        chains: vec![RackChain {
+            name: "Low".into(),
+            mute: false,
+            gain_db: 0.,
+            pan: 0.,
+            tone: serde_json::from_value(json!("Silk")).unwrap(),
+            keys: [24, 60],
+            velocities: [20, 127],
+            transpose: 12,
+            swing: 0.,
+            beats: 1,
+            stages: vec![RackStage {
+                kind: rizz_core::BuiltinKind::GainPan,
+                enabled: true,
+                params: [(
+                    "gain_db".into(),
+                    RackControl {
+                        value: -12.,
+                        mapping: None,
+                    },
+                )]
+                .into(),
+            }],
+        }],
+    };
+    let project = |value: serde_json::Value| {
+        let fields = json!({(MusicRack::KEY):value,"vendor.keep":42});
+        let track = (**bass)
+            .clone()
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        (*song.document).clone().with_tracks(vec![Arc::new(track)])
+    };
+    rack.validate().unwrap();
+    let active = project(json!(rack));
+    let malformed = project(json!({"version":1,"bypass":true}));
+    for doc in [&active, &malformed] {
+        let plan = host.plan_conversion(doc, id, &slot, 48000).err().unwrap();
+        let publish = host.convert(doc, id, slot.clone(), 48000).err().unwrap();
+        assert_eq!(plan.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(plan.to_string(), publish.to_string());
+        assert!(plan.to_string().contains("rack") || plan.to_string().contains("Rack"));
+        assert!(doc.track(id).unwrap().native_instrument().is_none());
+    }
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(
+        !fs::read_dir(source.parent().unwrap())
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("forge-"))
+    );
+    rack.bypass = true;
+    let bypass = project(json!(rack));
+    host.plan_conversion(&bypass, id, &slot, 48000).unwrap();
+    let live = host.convert(&bypass, id, slot, 48000).unwrap();
+    let owner = live.track(id).unwrap();
+    assert!(owner.native_instrument().is_some());
+    let fields: serde_json::Value =
+        serde_json::from_str(owner.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(fields[MusicRack::KEY], json!(rack));
+    assert_eq!(fields["vendor.keep"], 42);
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
 fn moved_print_plays_live_and_modified_backing_cannot_replace_the_project() {
     let temp = Staging::new(&std::env::temp_dir()).unwrap();
     let root = temp.path();
