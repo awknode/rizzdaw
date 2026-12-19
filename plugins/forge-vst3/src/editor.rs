@@ -727,6 +727,20 @@ impl Linux::ITimerHandlerTrait for EditorView {
         if self.ui_thread_error() {
             return;
         }
+        // Xlib may already have read input into its client-side queue while
+        // completing a paint (`XSync`) or another protocol round trip. In that
+        // state the watched socket need not become readable again, so the
+        // periodic timer must also drain queued events; otherwise a buffered
+        // button release can strand pointer capture and the host gesture.
+        let native = {
+            let state = self.state.lock().unwrap();
+            state.native.clone()
+        };
+        if let Some(native) = native {
+            for event in native.poll_events() {
+                self.handle_native_event(event);
+            }
+        }
         let (revision, value, writing) = self
             .scalar
             .lock()
