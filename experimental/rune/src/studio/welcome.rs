@@ -460,6 +460,19 @@ fn columns_region_bottom(h: f32, top: f32, u: f32) -> f32 {
 /// (elided). Long notices — OneDrive-redirected project homes, the audio
 /// fallback warning — keep their reason on line one and their retry guidance
 /// visible on line two instead of losing the tail to a single-line elision.
+/// Whether a key event on a focused recovery control is a deliberate
+/// activation: plain Enter or a single unmodified space, never a repeat of
+/// either. Rune reserves Return for rows/links/default buttons and lets an
+/// overflowing scroll viewport own Space, so recovery buttons wire their own
+/// activation instead of relying on global defaults — a keyboard user must
+/// be able to perform the essential recovery action, not just focus it.
+fn recovery_activation_key(event: &rune::KeyEvent, tx: &Tx) -> bool {
+    if event.mods != rune::Mods::NONE || tx.key_repeat() {
+        return false;
+    }
+    event.key == rune::Key::Enter || event.key == rune::Key::Text(" ".into())
+}
+
 fn wrap_notice(notice: &str, budget: usize) -> (String, Option<String>) {
     if notice.chars().count() <= budget {
         return (notice.to_owned(), None);
@@ -872,6 +885,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 .radius(4. * u)
                 .hover_fill(p.bg)
                 .on_press(dismiss_recovery)
+                .on_key(|s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+                    if !recovery_activation_key(event, tx) {
+                        return false;
+                    }
+                    dismiss_recovery(s, tx);
+                    true
+                })
                 .child(p.label("×", 14., 600., p.dim))
                 .absolute(modal_w - pad - 22. * u, 14. * u),
         );
@@ -918,6 +938,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 .absolute(0., body_y),
             );
             let checkpoint = row.checkpoint.clone();
+            let key_checkpoint = checkpoint.clone();
             body = body.child(
                 el().key("welcome-recover-open")
                     .role("button")
@@ -933,6 +954,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                     .on_press(move |s: &mut Studio, tx: &mut Tx| {
                         s.request(Transition::Open(checkpoint.clone()), tx);
                     })
+                    .on_key(move |s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+                        if !recovery_activation_key(event, tx) {
+                            return false;
+                        }
+                        s.request(Transition::Open(key_checkpoint.clone()), tx);
+                        true
+                    })
                     .child(p.label("Recover", 13., 650., p.bg))
                     .absolute(0., body_y + 24. * u),
             );
@@ -944,6 +972,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                 .size(body_w, count as f32 * row_pitch);
             for (i, row) in rows_data.iter().enumerate() {
                 let checkpoint = row.checkpoint.clone();
+                let key_checkpoint = checkpoint.clone();
                 let mut recover = el()
                     .key(format!("welcome-recover-open-{i}"))
                     .role("button")
@@ -956,6 +985,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                     .fill(p.accent)
                     .on_press(move |s: &mut Studio, tx: &mut Tx| {
                         s.request(Transition::Open(checkpoint.clone()), tx);
+                    })
+                    .on_key(move |s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx| {
+                        if !recovery_activation_key(event, tx) {
+                            return false;
+                        }
+                        s.request(Transition::Open(key_checkpoint.clone()), tx);
+                        true
                     })
                     .child(p.label("Recover", 12., 650., p.bg));
                 if i == 0 {
@@ -1658,17 +1694,21 @@ mod tests {
         // under 100% zoom, h=512 under 125% and h=426.7 under 150% — plus
         // 1280x800 logical at 100/125% (h=800/640) and the scale sweep u in
         // {1.0,1.25,1.5}.
-        for (h, u) in [
-            (640., 1.0_f32),
-            (512., 1.0),
-            (426.6667, 1.0),
-            (800., 1.0),
-            (640., 1.25),
-            (512., 1.5),
+        // Application zoom divides BOTH dimensions of the logical viewport —
+        // the probe-verified truth behind the 682.67x426.67 hardest cell —
+        // so the sweep pairs each zoom-divided width with its true height.
+        for (w, h, u) in [
+            (1024., 640., 1.0_f32),
+            (819.2, 512., 1.0),
+            (682.6667, 426.6667, 1.0),
+            (1280., 800., 1.0),
+            (1024., 640., 1.0),
+            (1024., 640., 1.25),
+            (1024., 640., 1.5),
         ] {
             for count in [0usize, 1, 2, 4, 8] {
                 for notice in [false, true] {
-                    let (modal_w, modal_h) = recovery_layout(count, notice, 1024., h, u);
+                    let (modal_w, modal_h) = recovery_layout(count, notice, w, h, u);
                     if count == 0 {
                         assert_eq!(
                             modal_h, 0.,
@@ -1684,8 +1724,8 @@ mod tests {
                         "modal taller than the viewport allows: h={h} u={u} count={count} notice={notice} modal_h={modal_h}"
                     );
                     assert!(
-                        modal_w <= 1024. - 48. * u + 0.01,
-                        "modal wider than the viewport allows: h={h} u={u} count={count} notice={notice}"
+                        modal_w <= w - 48. * u + 0.01,
+                        "modal wider than the viewport allows: w={w} h={h} u={u} count={count} notice={notice}"
                     );
                     // The operability floor from QA's rubric: at every matrix
                     // geometry the fixed chrome plus the first action must be
@@ -1897,6 +1937,127 @@ mod tests {
             "dismiss clickable without scrolling at the hardest cell"
         );
         let _ = std::fs::remove_dir_all(root2);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_controls_activate_from_the_keyboard() -> anyhow::Result<()> {
+        // QA defect #3: focus traversal alone is insufficient — the focused
+        // Recover and dismiss controls must activate on plain Enter and
+        // Space. Covers keyboard selection of a NON-FIRST checkpoint and
+        // keyboard session-only dismissal, per the rehearsal correction list.
+        let key = |rt: &mut Runtime<Studio>, k: rune::Key| {
+            let event = rune::KeyEvent {
+                key: k,
+                mods: rune::Mods::default(),
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+        // Enter on a non-first row recovers exactly that project's autosave:
+        // the fixture gives each project a distinct checkpoint tempo so the
+        // recovered content itself proves which offer was chosen.
+        let root = iso_root("modal-keyboard");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let mut projects = Vec::new();
+        for (name, tempo) in [("Alpha", 150.), ("Beta", 160.), ("Gamma", 170.)] {
+            let project = root.join(format!("{name}.rizz"));
+            Controller::create(&project)?;
+            let _ = genuine_checkpoint(&project, tempo)?;
+            projects.push(project);
+        }
+        let mut studio = demo_studio();
+        studio.welcome = Some(crate::welcome::State::default());
+        for project in &projects {
+            studio.layout.recents.record(project);
+        }
+        let mut rt = Runtime::new(studio, view, (682.6667, 426.6667), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        frames(&mut rt, 8);
+        // Autofocus lands on row 0; Tab once to row 1's Recover.
+        key(&mut rt, rune::Key::Tab);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("welcome-recover-open-1"),
+            "tab reaches the second row's Recover"
+        );
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            160.,
+            "Enter on the second row recovers THAT project's autosave, not the first row's"
+        );
+        let _ = std::fs::remove_dir_all(root);
+
+        // Space activates as well, in a fresh session.
+        let (root2, _p2, mut rt) = offers_runtime(
+            "modal-keyboard-space",
+            &["Alpha", "Beta"],
+            (682.6667, 426.6667),
+        )?;
+        key(&mut rt, rune::Key::Text(" ".into()));
+        rt.frame(0.2);
+        assert_eq!(
+            rt.state.song.doc().tempo().get(),
+            150.,
+            "Space on the autofocused first row activates Recover"
+        );
+        let _ = std::fs::remove_dir_all(root2);
+
+        // Keyboard dismissal: focus the dismiss control and press Enter —
+        // session-only, checkpoints preserved.
+        let (root3, _p3, mut rt) = offers_runtime(
+            "modal-keyboard-dismiss",
+            &["Alpha", "Beta"],
+            (682.6667, 426.6667),
+        )?;
+        let checkpoint_bytes: Vec<Vec<u8>> = std::fs::read_dir(&root3)
+            .unwrap()
+            .filter_map(|e| {
+                let p = e.unwrap().path();
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| n.contains(".rune_"))
+                    .and_then(|_| std::fs::read(&p).ok())
+            })
+            .collect();
+        assert!(!checkpoint_bytes.is_empty(), "fixture checkpoint exists");
+        // Walk the ring until the dismiss control holds focus.
+        for _ in 0..10 {
+            key(&mut rt, rune::Key::Tab);
+            if rt.presented_focus_key() == Some("welcome-recovery-dismiss") {
+                break;
+            }
+        }
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("welcome-recovery-dismiss"),
+            "the dismiss control is keyboard-reachable"
+        );
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.2);
+        assert!(
+            rt.find("welcome-recovery").is_none(),
+            "Enter on the dismiss control dismisses the modal"
+        );
+        let still_there: Vec<Vec<u8>> = std::fs::read_dir(&root3)
+            .unwrap()
+            .filter_map(|e| {
+                let p = e.unwrap().path();
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| n.contains(".rune_"))
+                    .and_then(|_| std::fs::read(&p).ok())
+            })
+            .collect();
+        assert_eq!(
+            checkpoint_bytes, still_there,
+            "keyboard dismissal is session-only: checkpoints byte-identical"
+        );
+        let _ = std::fs::remove_dir_all(root3);
         Ok(())
     }
 
