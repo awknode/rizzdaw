@@ -94,14 +94,19 @@ impl HeadlessScalarAdapter {
         None
     }
 
+    pub(crate) fn scalar_snapshot(&self, index: usize) -> Option<(ScalarSnapshot, u64)> {
+        let key = DESCRIPTORS[..7].get(index)?.key;
+        let (revision, draft) = self.mirrored_draft_with_probe(index, &mut |_| {})?;
+        let snapshot = ScalarSnapshot::bind(&draft, key)?;
+        snapshot.validate(&draft).ok()?;
+        Some((snapshot, revision))
+    }
+
     pub(crate) fn osc1_position_snapshot(&self) -> Option<(ScalarSnapshot, u64)> {
         let index = DESCRIPTORS[..7]
             .iter()
             .position(|descriptor| descriptor.key == "osc1.pos")?;
-        let (revision, draft) = self.mirrored_draft_with_probe(index, &mut |_| {})?;
-        let snapshot = ScalarSnapshot::bind(&draft, "osc1.pos")?;
-        snapshot.validate(&draft).ok()?;
-        Some((snapshot, revision))
+        self.scalar_snapshot(index)
     }
 
     pub(crate) fn host_visual_state(&self, index: usize) -> (u64, f64, bool) {

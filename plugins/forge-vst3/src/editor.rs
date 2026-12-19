@@ -7,7 +7,8 @@ use crate::{
 use rizz_vm::forge::{
     control::{
         LogicalPoint, LogicalRect, OSC1_POSITION_PREFERRED_SIZE, RotaryControlLayout,
-        ScalarGestureVisualState, osc1_position_hit, osc1_position_view,
+        RotaryControlPaint, RotaryControlText, ScalarGestureVisualState, osc1_position_hit,
+        osc1_position_view,
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
 };
@@ -454,6 +455,55 @@ impl EditorView {
         });
     }
 
+    fn push_rotary_control_commands(
+        commands: &mut Vec<PaintCommand>,
+        paint: &RotaryControlPaint,
+        text: &RotaryControlText,
+        gesture: ScalarGestureVisualState,
+        scale: f32,
+    ) {
+        Self::push_arc_commands(commands, &paint.track_arc, 0x0039_434e, scale);
+        if let Some(value_arc) = paint.value_arc.as_ref() {
+            Self::push_arc_commands(commands, value_arc, 0x0075_c7aa, scale);
+        }
+        Self::push_circle(commands, paint.shadow, 0x0007_090b, scale);
+        let body_color = if gesture == ScalarGestureVisualState::Active {
+            0x0031_3d47
+        } else {
+            0x0027_313a
+        };
+        Self::push_circle(commands, paint.body, body_color, scale);
+        let (x1, y1) = Self::scale_point(paint.indicator.start, scale);
+        let (x2, y2) = Self::scale_point(paint.indicator.end, scale);
+        commands.push(PaintCommand::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width: Self::scale_extent(paint.indicator.width, scale),
+            color: 0x00e5_f0ea,
+        });
+        if let Some(focus_rect) = paint.focus_rect {
+            Self::push_rect_outline(commands, focus_rect, 0x0075_c7aa, scale);
+        }
+        Self::push_centered_text(
+            commands,
+            &text.caption,
+            text.caption_position,
+            text.caption_font_size,
+            0x009a_a8b2,
+            scale,
+        );
+        Self::push_centered_text(
+            commands,
+            &text.value,
+            text.value_position,
+            text.value_font_size,
+            0x00f2_f6f4,
+            scale,
+        );
+    }
+
     fn visual_scene(
         &self,
         width: u32,
@@ -474,46 +524,7 @@ impl EditorView {
             height,
             color: 0x0010_1418,
         }];
-        Self::push_arc_commands(&mut commands, &view.paint.track_arc, 0x0039_434e, scale);
-        if let Some(value_arc) = view.paint.value_arc.as_ref() {
-            Self::push_arc_commands(&mut commands, value_arc, 0x0075_c7aa, scale);
-        }
-        Self::push_circle(&mut commands, view.paint.shadow, 0x0007_090b, scale);
-        let body_color = if gesture == ScalarGestureVisualState::Active {
-            0x0031_3d47
-        } else {
-            0x0027_313a
-        };
-        Self::push_circle(&mut commands, view.paint.body, body_color, scale);
-        let (x1, y1) = Self::scale_point(view.paint.indicator.start, scale);
-        let (x2, y2) = Self::scale_point(view.paint.indicator.end, scale);
-        commands.push(PaintCommand::Line {
-            x1,
-            y1,
-            x2,
-            y2,
-            width: Self::scale_extent(view.paint.indicator.width, scale),
-            color: 0x00e5_f0ea,
-        });
-        if let Some(focus_rect) = view.paint.focus_rect {
-            Self::push_rect_outline(&mut commands, focus_rect, 0x0075_c7aa, scale);
-        }
-        Self::push_centered_text(
-            &mut commands,
-            &view.text.caption,
-            view.text.caption_position,
-            view.text.caption_font_size,
-            0x009a_a8b2,
-            scale,
-        );
-        Self::push_centered_text(
-            &mut commands,
-            &view.text.value,
-            view.text.value_position,
-            view.text.value_font_size,
-            0x00f2_f6f4,
-            scale,
-        );
+        Self::push_rotary_control_commands(&mut commands, &view.paint, &view.text, gesture, scale);
         Some((commands, view.layout))
     }
 
