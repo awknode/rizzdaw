@@ -1,9 +1,8 @@
 # 0.9.1 private RC — one acceptance contract (C1)
 
 **Publication HOLD. C1 composition frozen.** [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
-records agreement and current assignments. QA control reports a matching hash.
-The Windows verifier's receipt must address the overlapping transfer routes
-described in B.
+records agreement and current assignments. Windows QA accepted the canonical
+ZIP in its assigned package and cloud-VM scope. See B for remaining gates.
 
 **0.9.1 release notes — display requirements:** Recommended minimum display
 resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled
@@ -197,7 +196,8 @@ explicit delta review and corresponding witness update before use.
   QA matched 508 copied docs/examples/scripts and both licenses against the
   detached source. Linux compared these totals (88 docs, 419 examples, one
   script), the three executable sizes, revision, tree and date with source and
-  producer records. The Linux control repack differed. QA's native report is pending.
+  producer records. The Linux control repack differed; the independent Windows
+  repack below reproduced the producer bytes.
 - [x] **RE — private delivery and package checks**: [RE receipt](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859392786)
   records matching hashes at origin and staging, 10/10 archive integrity,
   516/516 payload checksums, 517/517 inventory and independent byte-identical
@@ -207,11 +207,23 @@ explicit delta review and corresponding witness update before use.
   SHA-256 `c04eb73d50ed016a914a1e6a1b218e3d1c69d6fd9601db0641e1256a44272306`
   and all three events. The pinned checker rejects that prefix alone under
   `--require-complete`.
-- [ ] **RE and Windows Verification — receipt reconciliation**: [QA addendum](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859419769)
-  reports an overlapping QA-control attachment with the same declared bytes and
-  digest. RE's delivery and frozen log govern acceptance. Record which copy was
-  downloaded, audited, extracted or executed, with actual hash and event order.
-  Retain prior same-byte evidence under its original route. No further copies.
+- [x] **Windows Verification — [package and cloud-VM acceptance](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859506371)**:
+  QA reports exclusive use of RE's canonical ZIP for extraction, repack and
+  verification. The [overlapping QA-control copy](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859419769)
+  was separately rehashed and matched. Raw audit: 517 matching central/local
+  names, 516/516 payload hashes. Python 3.13.12 / zlib 1.3.1 reproduced the exact
+  ZIP. Windows `verify_release_candidate.py --require-complete --strict-warnings
+  --run-smoke` passed 16/16, including version, CLI smoke, 0.9.0 compatibility
+  and `sample-v1.rizz` upgrade/rollback. Linux verified identical handoff Python
+  scripts from `74476c2c` to `8fcc13d0` and matched reported CLI and Studio hash
+  prefixes against the final archive manifest.
+- [x] **Windows Verification — extracted Studio smoke**: QA reports `--null-audio`
+  restores at 181 and 95 BPM on first and non-first Space, originals intact;
+  dismissal preserves four checkpoints, transport stays stopped until Studio
+  Space. Pointer recovery, guarded Ctrl+S, modified keys and compact 150% app
+  zoom passed on the packaged executable.
+- [ ] **RE — receipt reconciliation**: QA reports eight events through `ACCEPTED`
+  and `local_match=true`. Ingest the completed logs and verify the handoff.
   Use the [pinned §5 checks](https://github.com/mojomast/rizzdaw/blob/634de469273b40a2942c706f3cff3d8f92a8c9ab/docs/handoff/091-final-verifier-invocation.md#5-exact-artifact-transfer-evidence)
   against the Windows verifier's local ZIP, frozen sender log and independent
   receiver log: BUILD_COMPLETE → ARTIFACT_HASHED → TRANSFER_INITIATED →
@@ -219,17 +231,12 @@ explicit delta review and corresponding witness update before use.
   VERIFICATION_COMPLETE → ACCEPTED/REJECTED. Receiver hashes actual local bytes.
   Bind receiver, revision, tree, bytes, SHA-256, declared matrix and private route;
   require complete cross-log check. No claim from a relay alone.
-- [ ] **RE**: exact raw archive before extraction, payload hashes/layout, executable
-  identity, README provenance, inventories, lock/git dependencies, licenses,
-  notices, versions/assets, manifest/source checks, byte-identical repack,
-  CLI smoke, compatibility, upgrade and rollback. RE Linux preflight: 12 passed;
-  Windows CLI version could not execute and the three runtime steps were skipped.
-  Run the [final verifier on Windows](https://github.com/mojomast/rizzdaw/blob/8fcc13d04ffc9467128009ee7b72ac904e129bf1/docs/handoff/091-final-verifier-invocation.md#6-consolidated-final-artifact-verification)
-  with `--require-complete`, zero failed/incomplete.
-- [ ] **Windows Verification**: independent exact native source gate, fault
-  injection, focused save/transport, CLI/capture, extracted launch/open/edit/save/
-  export and affected combined regressions. Cover keyboard/scaling, worker/session
-  invalidation and rapid close/menu Quit where outstanding. Record 7190s as such;
+- [ ] **RE**: reconcile QA's [complete Windows verifier](https://github.com/mojomast/rizzdaw/blob/8fcc13d04ffc9467128009ee7b72ac904e129bf1/docs/handoff/091-final-verifier-invocation.md#6-consolidated-final-artifact-verification)
+  output against the exact source, ZIP and inventories. The Windows result covers
+  the four CLI-dependent steps that could not pass on Linux.
+- [ ] **Windows Verification**: bind the exact native source gate and fault
+  injection, extracted open/edit/save/export traversal, worker/session invalidation
+  and rapid close/menu Quit evidence where outstanding. Record 7190s as such;
   do not claim that proves the ≥7200s age boundary. Reuse exact applicable rehearsal
   evidence; perform required final-artifact checks on final bytes.
 - [x] **Windows Integrator — physical 125%**: [producer evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859349346)
