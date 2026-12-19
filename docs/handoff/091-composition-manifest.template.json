@@ -259,7 +259,7 @@
       "welcome_successor_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
       "welcome_successor_blob": "a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef",
       "profile": "r4-inputs",
-      "command": "python3 -B <CHECK_091_OVERLAY_PY_AT_69f2387435b2b0c764256d812196d655132ec087> <exact-40-hex-final-candidate-revision> <exact-40-hex-final-candidate-tree> --r4-inputs --location-successor <exact-40-hex-template-location-successor-revision> <exact-40-hex-template-location-successor-tree> --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 --menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9 --welcome-successor 251cba2fcef174b59c52d2cba01e2ea59245409e 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef",
+      "command": "python3 -B <CHECK_091_OVERLAY_PY_AT_69f2387435b2b0c764256d812196d655132ec087> <exact-40-hex-final-candidate-revision> <exact-40-hex-final-candidate-tree> --r4-inputs --location-successor 8cd1af7040e671a802582be50a733aaf2be85d4e 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 --menu-hints 4c64746d148d4c53938509aa19226f5394ba756c e442fe27362400b12a24d6fe49dea1a48f9453a9 --welcome-successor 251cba2fcef174b59c52d2cba01e2ea59245409e 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef",
       "passed": true,
       "evidence": "<exact overlay witness output/log reference>"
     }
