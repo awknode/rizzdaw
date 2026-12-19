@@ -32,13 +32,15 @@ struct NotesTiers {
     narrow: bool,
     /// w < 850: file, grid-step and edit-row controls yield to Snap and append.
     slim: bool,
-    /// Visible rows: three octaves at full height, two when compact, one
+    /// Default rows: three octaves at full height, two when compact, one
     /// when cramped — the viewport contract yields rows to the panel before
     /// it ever lets them overlap or escape.
     rows: u8,
+    /// Left edge of the optional pair of pitch zoom buttons.
+    pitch_controls: Option<f32>,
 }
 
-/// Visible slice of the roll: `zoom` bars starting at `bar`, three octaves
+/// Visible slice of the roll: `zoom` bars starting at `bar`, pitches
 /// starting at `low`. Zoom steps through 1, 2, 4 and 8 bars; scrolling moves
 /// one bar or one key at a time so positions never snap out from under the
 /// musician. Bar stays whole-bar aligned — beat math and hit testing derive
@@ -54,12 +56,19 @@ struct Viewport {
 /// Three octaves of rows in the canonical viewport.
 const ROWS: u8 = 36;
 
-/// Visible row count for the current layout tier: three octaves at full
-/// height, degrading to two then one as the panel compresses. Zero-height
-/// tier state (before the first layout) means the canonical viewport.
+/// A full-height grid can fit one extra octave while retaining at least
+/// two points per row. Compact tiers already use all the available space.
+fn row_limit(tiers: NotesTiers) -> u8 {
+    match tiers.rows {
+        0 | ROWS => 48,
+        rows => rows,
+    }
+}
+
 fn visible_rows(s: &Studio) -> u8 {
-    let rows = s.notes.tiers.get().rows;
-    if rows == 0 { ROWS } else { rows }
+    let tiers = s.notes.tiers.get();
+    let default = if tiers.rows == 0 { ROWS } else { tiers.rows };
+    s.notes.pitch_rows.unwrap_or(default).min(row_limit(tiers))
 }
 /// Compact tiers must still be able to reveal MIDI key 127.
 fn max_low(rows: u8) -> u8 {
@@ -135,6 +144,7 @@ fn reveal_note(s: &mut Studio, clip: &Arc<Clip>, start: i64, key: u8) {
 #[derive(Default)]
 pub struct State {
     window: Option<Viewport>,
+    pitch_rows: Option<u8>,
     new_bars: Option<i64>,
     selected: Option<(Weak<Clip>, usize)>,
     batch: batch::Batch,
@@ -152,6 +162,7 @@ pub struct State {
     wheel_keys: f32,
     wheel_bars: f32,
     wheel_zoom: f32,
+    wheel_pitch_zoom: f32,
 }
 
 struct Drag {
@@ -451,8 +462,53 @@ fn note_cell_key(id: ClipId, key: u8, start: i64, base: i64, step: i64) -> Strin
     format!("notes-cell-{id}-{key}-{}", base + column)
 }
 
+// Local to the two editor focus stops, including when docked. Use the same
+// edit as the semitone buttons even when the compact tier hides them.
+fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    let mods = event.mods;
+    if !mods.shift {
+        return batch::shortcut(s, event, tx);
+    }
+    if tx.text_focused() || mods.cmd || mods.ctrl || mods.alt || mods.logo {
+        return false;
+    }
+    let semitones = match event.key {
+        rune::Key::Up => 1,
+        rune::Key::Down => -1,
+        _ => return false,
+    };
+    let Some(clip) = current(s).cloned() else {
+        return false;
+    };
+    let Some(index) = selected_note_index(s, &clip) else {
+        return false;
+    };
+    tx.instant();
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return true;
+    }
+    if let Ok(grid) = Controller::midi_grid(&clip)
+        && let Some(&note) = grid.notes.get(index)
+    {
+        let delta = MidiTransform {
+            semitones,
+            ..Default::default()
+        };
+        if batch::enabled(
+            &grid.notes,
+            &batch::indices(s, &clip),
+            grid.bars * BAR,
+            delta,
+        ) {
+            apply_delta(s, &clip, index, note, grid.bars * BAR, delta);
+        }
+    }
+    true
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
-    if batch::shortcut(s, event, tx) {
+    if note_shortcut(s, event, tx) {
         return true;
     }
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
@@ -601,6 +657,11 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             items.push((format!("notes-pattern-{delta}"), !grid.notes.is_empty()));
         }
     }
+    if tiers.pitch_controls.is_some() {
+        let rows = visible_rows(s);
+        items.push(("notes-pitch-out".to_owned(), rows < row_limit(tiers)));
+        items.push(("notes-pitch-in".to_owned(), rows > 12));
+    }
     let selected = selected_note_index(s, clip);
     if selected.is_some() {
         items.extend(SNAP_ACTIONS.map(|(key, _)| (key.to_owned(), true)));
@@ -678,7 +739,7 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
 /// first/last, Enter or Space activates the cursor control. Modifier chords
 /// fall through to shortcuts and focus traversal.
 fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
-    if batch::shortcut(s, event, tx) {
+    if note_shortcut(s, event, tx) {
         return true;
     }
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
@@ -895,6 +956,31 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
     true
 }
 
+/// Zoom in octave steps, keeping the pitch under the pointer (fraction
+/// measured up from the bottom of the grid) in the same place.
+fn zoom_pitch(s: &mut Studio, mut vp: Viewport, steps: i32, anchor: f32) -> bool {
+    let rows = visible_rows(s);
+    let limit = row_limit(s.notes.tiers.get());
+    let next = (i32::from(rows) - 12 * steps.clamp(-3, 3)).clamp(12, i32::from(limit)) as u8;
+    if next == rows
+        || s.notes.drag.is_some()
+        || s.notes.create.is_some()
+        || s.notes.stroke.is_some()
+    {
+        return false;
+    }
+    let offset = |count: u8| {
+        (anchor * f32::from(count))
+            .floor()
+            .clamp(0., f32::from(count - 1)) as i16
+    };
+    vp.low =
+        (i16::from(vp.low) + offset(rows) - offset(next)).clamp(0, i16::from(max_low(next))) as u8;
+    s.notes.pitch_rows = Some(next);
+    s.notes.window = Some(vp);
+    true
+}
+
 /// Viewport navigation shared by pointer presses and the keyboard composite:
 /// one bar or octave per step, zoom through the canonical powers of two.
 /// Every move clamps against the real clip so a shrunken clip never strands
@@ -913,6 +999,22 @@ fn scroll_viewport(s: &mut Studio, key: &str) -> bool {
         "notes-next-bar" => next.bar += 1,
         "notes-down" => next.low = next.low.saturating_sub(12),
         "notes-up" => next.low = next.low.saturating_add(12),
+        "notes-pitch-in" | "notes-pitch-out" => {
+            // With no pointer over the grid, keep the selected attack or
+            // the first visible attack in view rather than zooming it away.
+            let rows = visible_rows(s);
+            let visible = |n: &MidiNote| {
+                (vp.low..vp.low + rows).contains(&n.key)
+                    && (vp.start()..vp.start() + vp.span()).contains(&n.start)
+            };
+            let anchor = selected_note_index(s, &clip)
+                .and_then(|i| grid.notes.get(i))
+                .filter(|n| visible(n))
+                .or_else(|| grid.notes.iter().find(|n| visible(n)))
+                .map_or(0.5, |n| (f32::from(n.key - vp.low) + 0.5) / f32::from(rows));
+            let steps = if key == "notes-pitch-in" { 1 } else { -1 };
+            return zoom_pitch(s, vp, steps, anchor);
+        }
         "notes-zoom-in" => {
             let i = ZOOMS.iter().position(|&z| z == vp.zoom).unwrap_or(2);
             next.zoom = ZOOMS[i.saturating_sub(1)];
@@ -1010,10 +1112,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // positive, usable height at any size.
     let compact = h < 340. * u;
     let cramped = h < 230. * u;
+    let narrow = w < 1050. * u;
+    let pitch_x = if slim {
+        480.
+    } else if narrow {
+        860.
+    } else {
+        1060.
+    } * u;
     let tiers = NotesTiers {
         cramped,
-        narrow: w < 1050. * u,
+        narrow,
         slim,
+        pitch_controls: (!cramped && w >= pitch_x + 124. * u).then_some(pitch_x),
         rows: if cramped {
             12
         } else if compact {
@@ -1356,8 +1467,45 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
     }
 
-    // The viewport shows `zoom` bars of `cols` columns each and three
-    // octaves of rows; every position below derives from that visible slice
+    if let Some(x) = tiers.pitch_controls {
+        for (key, name, dx, enabled, hint) in [
+            (
+                "notes-pitch-out",
+                "Keys −",
+                0.,
+                rows < row_limit(tiers),
+                "Show more pitches",
+            ),
+            (
+                "notes-pitch-in",
+                "Keys +",
+                56.,
+                rows > 12,
+                "Make pitch rows taller",
+            ),
+        ] {
+            let button = p
+                .control(key, name, 52., false, move |s| {
+                    if enabled {
+                        scroll_viewport(s, key);
+                    }
+                })
+                .label(format!("{hint} · Alt+wheel"))
+                .disabled(!enabled);
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    rizzdaw_rune::design::tooltip_keys(button, hint, ["Alt", "Wheel"]),
+                    key,
+                    cursor_key.as_deref() == Some(key),
+                    p.accent,
+                )
+                .absolute(x + dx * u, 48. * u),
+            );
+        }
+    }
+
+    // The viewport shows `zoom` bars of `cols` columns each and the visible
+    // pitch rows; every position below derives from that visible slice
     // while note identity stays in absolute ticks and keys, so scrolling and
     // zooming never rewrite the music.
     let cols = BAR / grid.step;
@@ -1451,7 +1599,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrows select, Enter seeks. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+D duplicates. Delete removes selection.",
+            "Piano roll for {}. Arrows select, Enter seeks. Shift+Up/Down transposes the selection one semitone. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(rows as usize)
@@ -1459,8 +1607,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .focusable(true)
         .focus_ring(2., -2., p.accent)
         .on_key(grid_key)
-        // Wheel contract mirrors the arrangement: Ctrl wheel zooms, plain
-        // wheel scrolls keys, Shift or horizontal wheel scrolls bars.
+        // Ctrl wheel zooms time, Alt wheel zooms pitch, plain wheel scrolls
+        // keys, Shift or horizontal wheel scrolls bars.
         // Horizontal scrolling stays bar-granular — the grid's bar lines
         // never drift out of column alignment — while keys pan smoothly.
         .on_wheel(move |s: &mut Studio, ev, tx| {
@@ -1484,6 +1632,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 s.notes.wheel_zoom -= steps as f32 * 3.;
                 let i = ZOOMS.iter().position(|&z| z == vp.zoom).unwrap_or(2) as i32;
                 next.zoom = ZOOMS[(i - steps).clamp(0, 3) as usize];
+            } else if ev.mods.alt && !ev.mods.shift && ev.dy != 0. {
+                s.notes.wheel_pitch_zoom += ev.ticks.unwrap_or(ev.dy / 120.);
+                let steps = s.notes.wheel_pitch_zoom.trunc() as i32;
+                s.notes.wheel_pitch_zoom -= steps as f32;
+                let anchor = 1. - ev.y / (row_h * f32::from(rows));
+                if zoom_pitch(s, vp, steps, anchor) {
+                    tx.instant();
+                }
+                return true;
             } else if ev.mods.shift || ev.dx.abs() > ev.dy.abs() {
                 let delta = if ev.dx != 0. { ev.dx } else { ev.dy };
                 // Rune reports OS-scaled content points on both axes. Its
@@ -1514,6 +1671,23 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         })
         .size(cell_w * vis_cols as f32, row_h * f32::from(rows))
         .absolute(left, top);
+    // Opening the page is an explicit handoff. The contextual dock can
+    // mount merely because the arrangement selection changed. Never claim
+    // that focus, or refocus after a resize, note edit or toolbar action.
+    if s.page == Page::Notes {
+        note_grid = note_grid.on_mount(|s: &mut Studio, tx| {
+            if !tx.text_focused()
+                && !s.commands.is_open()
+                && s.prompt.is_none()
+                && !s.link.open
+                && !s.dock.modal()
+                && !s.menus.is_open()
+                && s.tour.is_none()
+            {
+                tx.focus("notes-grid", false);
+            }
+        });
+    }
     if let Some(key) = active_cell {
         note_grid = note_grid.active_descendant(key);
     }
@@ -1521,6 +1695,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // out past the width a beat label needs, only bar starts are labelled —
     // the bar lines below keep the subdivision readable without overlap.
     let beat_w = cell_w * (cols / 4) as f32;
+    // Reserve a full line box plus breathing room, including when the
+    // first/last C is nudged inside the grid. Rows run bottom to top.
+    let label_h = 18. * u;
+    let mut label_bottom = top + row_h * f32::from(rows);
     for col in 0..vis_cols {
         let x = left + cell_w * col as f32;
         let in_bar = col % cols;
@@ -1544,24 +1722,27 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             }
             let y = top + row_h * f32::from(rows - 1 - row);
             let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
-            if col == 0 && (row_h >= 15. * u || key.is_multiple_of(12)) {
-                panel = panel.child(
-                    p.label(
-                        pitch(key),
-                        12.,
-                        650.,
-                        if key.is_multiple_of(12) {
-                            p.accent
-                        } else {
-                            p.dim
-                        },
-                    )
-                    .absolute(
-                        19. * u,
-                        (y + (row_h - 15. * u) / 2.)
-                            .clamp(top, top + row_h * f32::from(rows) - 15. * u),
-                    ),
-                );
+            if col == 0 && (row_h >= label_h || key.is_multiple_of(12)) {
+                let label_y = (y + (row_h - label_h) / 2.)
+                    .clamp(top, top + row_h * f32::from(rows) - label_h);
+                if label_y + label_h <= label_bottom + 0.01 {
+                    label_bottom = label_y;
+                    panel = panel.child(
+                        p.label(
+                            pitch(key),
+                            12.,
+                            650.,
+                            if key.is_multiple_of(12) {
+                                p.accent
+                            } else {
+                                p.dim
+                            },
+                        )
+                        .size(44. * u, label_h)
+                        .truncate()
+                        .absolute(19. * u, label_y),
+                    );
+                }
             }
             let slot = (i64::from(row) * vis_cols + col) as usize;
             let hit = hits[slot];

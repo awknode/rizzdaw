@@ -1,6 +1,6 @@
 //! QA-ROLL-56: exercise the mounted roll and its input handlers at small sizes.
 use super::tests::{cell_key, key, studio_runtime_sized};
-use super::{Studio, toolbar_model};
+use super::{Studio, pitch, toolbar_model, visible_rows};
 use rune::{Mods, Runtime, WheelEvent};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -124,6 +124,84 @@ fn compact_viewport_reaches_all_128_pitches() -> anyhow::Result<()> {
             );
             rt.frame(0.016);
             assert_eq!(rt.state.notes.window.unwrap().low, expected);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pitch_zoom_keeps_the_anchor_and_time_window_and_reaches_127() -> anyhow::Result<()> {
+    let mut rt = studio_runtime_sized(1300., 620.)?;
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    rt.click(&cell_key(&rt.state, 64, 240));
+    rt.frame(0.016);
+    for rows in [24, 12] {
+        rt.click("notes-pitch-in");
+        rt.frame(0.016);
+        assert_eq!(visible_rows(&rt.state), rows);
+        assert!(rt.find(&cell_key(&rt.state, 64, 240)).is_some());
+    }
+    assert!(toolbar_model(&rt.state).contains(&("notes-pitch-in".into(), false)));
+    let (x, y) = rt.find(&cell_key(&rt.state, 64, 240)).unwrap();
+    let alt = Mods {
+        alt: true,
+        ..Default::default()
+    };
+    rt.wheel_event(WheelEvent::new(0., -120.).at(x, y).mods(alt));
+    rt.frame(0.016);
+    assert_eq!(visible_rows(&rt.state), 24);
+    let vp = rt.state.notes.window.unwrap();
+    assert_eq!((vp.bar, vp.zoom), (0, 4));
+    let (_, after_y) = rt.find(&cell_key(&rt.state, 64, 240)).unwrap();
+    let height = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("notes-grid"))
+        .unwrap()
+        .rect[3];
+    assert!((after_y - y).abs() <= height / 48. + 1.);
+    for _ in 0..5 {
+        rt.click("notes-up");
+        rt.frame(0.016);
+    }
+    for rows in [36, 48] {
+        rt.click("notes-pitch-out");
+        rt.frame(0.016);
+        assert_eq!(visible_rows(&rt.state), rows);
+        assert!(rt.find(&cell_key(&rt.state, 127, 0)).is_some());
+    }
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn pitch_labels_use_octaves_until_rows_fit_a_full_line() -> anyhow::Result<()> {
+    for (w, h, expected) in [
+        (640., 133., 1),
+        (740., 230., 2),
+        (1300., 800., 3),
+        (1300., 920., 36),
+    ] {
+        let mut rt = studio_runtime_sized(w, h)?;
+        rt.frame(0.);
+        let pitches: BTreeSet<_> = (60..96).map(pitch).collect();
+        let mut labels: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.text.as_ref().is_some_and(|t| pitches.contains(t)))
+            .collect();
+        assert_eq!(labels.len(), expected, "{w}x{h}");
+        if expected < 36 {
+            assert!(
+                labels
+                    .iter()
+                    .all(|e| matches!(e.text.as_deref(), Some("C4" | "C5" | "C6")))
+            );
+        }
+        labels.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+        for pair in labels.windows(2) {
+            assert!(pair[0].rect[1] + pair[0].rect[3] <= pair[1].rect[1] + 0.01);
         }
     }
     Ok(())

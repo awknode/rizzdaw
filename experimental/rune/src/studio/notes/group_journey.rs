@@ -40,6 +40,76 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn open_roll_select_all_and_transpose_without_a_grid_click() -> anyhow::Result<()> {
+    use rune::{AppSpec, Env, Key, KeyEvent};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/night-market/Night Market.rizz.json");
+    let mut studio = Studio::new(crate::Score::load(&path, true)?);
+    studio.layout.bottom_open = true;
+    studio.layout.bottom_tab = crate::layout::BottomTab::Editor;
+    let size = (1920., 1080.);
+    let mut rt = AppSpec {
+        on_key: Some(crate::studio_key),
+        ..AppSpec::without_init("Studio", size, crate::view)
+    }
+    .with_state(studio)
+    .on_key_capture(crate::studio_key_capture)
+    .headless_runtime(size, Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(|_, tx| assert!(tx.focus_within("arrangement")));
+    let send = |rt: &mut Runtime<Studio>, key: Key, mods| {
+        let event = KeyEvent { key, mods };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    let ctrl = Mods {
+        ctrl: true,
+        cmd: true,
+        ..Default::default()
+    };
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    send(&mut rt, Key::Command('5'), ctrl);
+    rt.update(|_, tx| assert!(tx.focus_within("notes-grid")));
+    let original = rt.state.song.doc().clone();
+    let mut transposed = published(&rt.state);
+    assert!(transposed.len() > 1);
+    for note in &mut transposed {
+        note.0 += 1;
+    }
+    send(&mut rt, Key::Command('a'), ctrl);
+    assert_eq!(
+        batch::indices(&rt.state, current(&rt.state).unwrap()).len(),
+        transposed.len()
+    );
+    send(&mut rt, Key::Up, shift);
+    assert_eq!(published(&rt.state), transposed);
+    assert_eq!(
+        batch::indices(&rt.state, current(&rt.state).unwrap()).len(),
+        transposed.len()
+    );
+
+    // A rebuild must respect focus explicitly moved to another control.
+    rt.update(|_, tx| tx.focus("notes-toolbar", true));
+    rt.frame(0.016);
+    key(&mut rt, Key::Right);
+    rt.update(|_, tx| assert!(tx.focus_within("notes-toolbar")));
+    let edited = rt.state.song.doc().clone();
+    send(&mut rt, Key::Command('k'), ctrl);
+    key(&mut rt, Key::Text("a".into()));
+    send(&mut rt, Key::Command('a'), ctrl);
+    send(&mut rt, Key::Down, shift);
+    rt.update(|_, tx| assert!(tx.text_focused()));
+    assert!(Arc::ptr_eq(&edited, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn change_grid_then_soft_and_full_snap_keep_only_selected_attacks() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let original = published(&rt.state);

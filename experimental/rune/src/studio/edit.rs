@@ -12,6 +12,7 @@ pub(super) mod ctxmenu;
 
 #[derive(Default)]
 pub struct State {
+    pub(super) tempo_entry: Option<rune::TextEdit>,
     pub group: BTreeSet<rizz_core::ClipId>,
     clipboard: ClipboardContents,
     grid: usize,
@@ -661,6 +662,36 @@ pub fn dock(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         )
 }
 
+pub(super) fn begin_tempo(s: &mut Studio, tx: &mut rune::Tx) {
+    let value = s.song.doc().tempo().get().to_string();
+    let mut entry = rune::TextEdit::new(&value);
+    entry.set_selection(0, value.len());
+    s.edit.tempo_entry = Some(entry);
+    tx.instant();
+}
+
+fn submit_tempo(s: &mut Studio, tx: &mut rune::Tx) {
+    let Some(entry) = &s.edit.tempo_entry else {
+        return;
+    };
+    let parsed = entry.text.trim().parse::<f64>();
+    if let Ok(value) = parsed
+        && (20.0..=999.0).contains(&value)
+    {
+        s.run(|c| c.set_tempo(value));
+        if s.notice.is_empty() {
+            s.edit.tempo_entry = None;
+            tx.focus("tempo", true);
+            tx.instant();
+            return;
+        }
+    } else {
+        s.notice = "Enter 20–999 BPM, for example 112.5".into();
+    }
+    tx.focus("tempo-entry", false);
+    tx.instant();
+}
+
 pub fn transport(s: &Studio, p: &Palette) -> El {
     let u = p.scale;
     let bpm = s.song.doc().tempo().get();
@@ -668,6 +699,14 @@ pub fn transport(s: &Studio, p: &Palette) -> El {
         .key("tempo")
         .role("slider")
         .label("Tempo in BPM")
+        .help("Enter to type a tempo; arrows adjust by one BPM")
+        .on_key_preview(|s: &mut Studio, ev, tx| {
+            if ev.key != Key::Enter {
+                return false;
+            }
+            begin_tempo(s, tx);
+            true
+        })
         .focusable(true)
         .focus_ring(2., 1., p.accent)
         .size(73. * u, 28. * u)
@@ -689,6 +728,25 @@ pub fn transport(s: &Studio, p: &Palette) -> El {
                 .absolute(i as f32 * 39. * u, 0.),
         );
     }
+    if let Some(entry) = &s.edit.tempo_entry {
+        tempo = rune::text_input(entry, rune::TextStyle::new(14. * u, 600.))
+            .key("tempo-entry")
+            .label("Tempo · 20 to 999 BPM")
+            .single_line()
+            .size(73. * u, 28. * u)
+            .padding(4. * u)
+            .fill(p.bg)
+            .color(p.accent)
+            .border(1., p.accent)
+            .on_mount(|_: &mut Studio, tx| tx.focus("tempo-entry", false))
+            .on_edit_opt(|s: &mut Studio| s.edit.tempo_entry.as_mut())
+            .on_focus_change(|s: &mut Studio, focused, _| {
+                if !focused {
+                    s.edit.tempo_entry = None;
+                }
+            })
+            .on_submit(submit_tempo);
+    }
     el().size(146. * u, 28. * u)
         .child(tempo.absolute(0., 0.))
         .child(
@@ -698,6 +756,46 @@ pub fn transport(s: &Studio, p: &Palette) -> El {
             .label("Toggle loop")
             .absolute(78. * u, 0.),
         )
+}
+
+#[test]
+fn numeric_tempo_retries_commits_once_and_cancels() -> anyhow::Result<()> {
+    use rune::{Env, Runtime};
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    let mut rt = Runtime::new(
+        Studio::new(crate::Score::load(&path, true)?),
+        crate::view,
+        (1920., 1080.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.016);
+    let before = rt.state.song.ctl.undo_stack().undo_len();
+    let key = |rt: &mut Runtime<Studio>, k: Key| {
+        let event = KeyEvent::from(k);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    rt.click("tempo-readout");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some("tempo-entry"));
+    key(&mut rt, Key::Text("11".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before);
+    key(&mut rt, Key::Text("2.5".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.song.doc().tempo().get(), 112.5);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before + 1);
+    rt.click("tempo-readout");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    key(&mut rt, Key::Text("128".into()));
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.edit.tempo_entry.is_none());
+    assert_eq!(rt.state.song.doc().tempo().get(), 112.5);
+    Ok(())
 }
 
 #[test]

@@ -549,26 +549,28 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
             .border(1., p.accent);
         if single {
             let row = &rows_data[0];
+            // Keep the checkpoint identity intact for Recover and assistive
+            // technology. Only abbreviate its painted name; reserve the
+            // action column even for wide glyphs and UUID project names.
+            let text_w = (card_w - 168. * u).max(0.);
+            let name = elide_middle(&row.name, ((text_w / u - 130.) / 9.).max(4.) as usize);
             card = card
                 .child(
-                    p.label(
-                        format!("Unsaved work found in {} — your changes are safe", row.name),
-                        13.5,
-                        650.,
-                        p.accent,
-                    )
-                    .absolute(16. * u, 8. * u),
+                    p.label(format!("Unsaved work in {name}"), 13.5, 650., p.accent)
+                        .key("welcome-recovery-title")
+                        .size(text_w, 20. * u)
+                        .max_lines(1)
+                        .absolute(16. * u, 8. * u),
                 )
                 .child(
                     p.label(
-                        format!(
-                            "Autosaved {} · {} — the original stays untouched.",
-                            row.age, row.dir
-                        ),
+                        format!("Autosaved {} · Original untouched · {}", row.age, row.dir),
                         11.5,
                         500.,
                         p.dim,
                     )
+                    .size(text_w, 18. * u)
+                    .max_lines(1)
                     .absolute(16. * u, 30. * u),
                 );
         } else {
@@ -607,7 +609,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                         .hover_fill(p.bg)
                         .child(
                             p.label(row.name.clone(), 13., 600., p.ink)
-                                .size(name_width, row_h - 4. * u)
+                                .size(name_width, 15. * u)
+                                .max_lines(1)
                                 .absolute(0., 0.),
                         )
                         .child(
@@ -617,6 +620,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                                 500.,
                                 p.dim,
                             )
+                            .size(name_width, 14. * u)
+                            .max_lines(1)
                             .absolute(0., 15. * u),
                         )
                         .child(
@@ -656,7 +661,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32, _cx: &mut Cx<Studio>) -> El
                         s.request(Transition::Open(checkpoint.clone()), tx);
                     })
                     .child(p.label("Recover", 12.5, 650., p.bg))
-                    .absolute(card_w - 128. * u, 15. * u),
+                    .absolute(card_w - 144. * u, 15. * u),
             );
         }
         // Dismiss: session-scoped — checkpoints stay exactly where they are.
@@ -970,7 +975,11 @@ mod tests {
         let root = iso_root("recovery");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)?;
-        let crashed = root.join("RecoveryTest.rizz");
+        let crashed = root.join(format!(
+            "RecoveryTest-{}-{}.rizz",
+            rizz_core::ProjectId::new(),
+            rizz_core::ProjectId::new()
+        ));
         Controller::create(&crashed)?;
         let checkpoint = genuine_checkpoint(&crashed, 177.)?;
         let mut studio = demo_studio();
@@ -990,6 +999,18 @@ mod tests {
             rt.find("welcome-recover-open").is_some(),
             "the single-offer recover action must be present"
         );
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let title = rect("welcome-recovery-title");
+        let action = rect("welcome-recover-open");
+        assert!(title[0] + title[2] < action[0]);
+        assert!(action[0] + action[2] < rect("welcome-recovery-dismiss")[0]);
         rt.click("welcome-recover-open");
         rt.frame(0.2);
         assert_eq!(

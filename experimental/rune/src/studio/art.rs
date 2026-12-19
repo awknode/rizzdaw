@@ -390,6 +390,8 @@ impl Palette {
                         650.,
                         self.accent,
                     )
+                    .key("tempo-readout")
+                    .on_press(super::edit::begin_tempo)
                     .absolute(390. * u, 50. * u),
                 );
         }
