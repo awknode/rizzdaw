@@ -528,6 +528,42 @@ impl Draft {
         self.route(slot, Some(row))
     }
 
+    /// Set one matrix route choice to an exact canonical value. `Via` accepts
+    /// `None` to omit the optional field; source and destination require a
+    /// canonical value. The whole row is validated through [`Self::route`], so
+    /// consumers do not manipulate or validate raw route JSON locally.
+    pub fn set_route_field(
+        &mut self,
+        slot: u64,
+        field: RouteField,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        let mut row = self
+            .routes()
+            .iter()
+            .find(|row| row["slot"] == slot)
+            .cloned()
+            .ok_or("Matrix route removed")?;
+        let valid = match field {
+            RouteField::Source | RouteField::Via => value.is_none_or(|v| SOURCES.contains(&v)),
+            RouteField::Destination => {
+                value.is_some_and(|v| destinations().iter().any(|d| d.key == v))
+            }
+        };
+        if !valid || (field != RouteField::Via && value.is_none()) {
+            return Err("Unknown matrix value".into());
+        }
+        let key = field.key();
+        if let Some(value) = value {
+            row[key] = json!(value);
+        } else {
+            row.as_object_mut()
+                .ok_or("Expected a matrix row")?
+                .remove(key);
+        }
+        self.route(slot, Some(row))
+    }
+
     /// Topology edits preserve the existing override; deletion clears only its own override.
     pub fn route(&mut self, slot: u64, row: Option<Value>) -> Result<(), String> {
         if !(1..=16).contains(&slot) {

@@ -5,7 +5,11 @@ use crate::vm::forge::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceView, LfoPreviewKind,
         LfoRatePatternView, LfoScalarView, lfo_section_required_height, lfo_section_view,
     },
-    modulation::{RatePatternEdit, SOURCES, destinations, divisions},
+    matrix::{
+        MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonView,
+        MatrixChoiceView, matrix_section_required_height, matrix_section_view,
+    },
+    modulation::{RatePatternEdit, divisions},
 };
 use serde_json::Value;
 
@@ -23,53 +27,6 @@ fn choice(ui: &mut Ui, owner: &str, label: &str, value: &mut Value, options: &[&
         })
         .response;
     describe(r, &format!("{owner} · {label}"), help);
-}
-
-fn source_choice(ui: &mut Ui, owner: &str, route: &mut Value, depth: &str) {
-    choice(
-        ui,
-        owner,
-        "Source",
-        &mut route["source"],
-        &SOURCES,
-        &registry_help(depth, "Source selects the modulation signal."),
-    );
-}
-
-fn via_choice(ui: &mut Ui, owner: &str, route: &mut Value, depth: &str) {
-    let mut via = SOURCES.to_vec();
-    via.push("None");
-    choice(
-        ui,
-        owner,
-        "Via",
-        &mut route["via"],
-        &via,
-        &registry_help(
-            depth,
-            "Via optionally scales modulation by a second signal.",
-        ),
-    );
-    if (route["via"].is_null() || route["via"] == "None")
-        && let Some(m) = route.as_object_mut()
-    {
-        m.remove("via");
-    }
-}
-
-fn destination_choice(ui: &mut Ui, owner: &str, route: &mut Value) {
-    let help = registry_help(
-        route["dest"].as_str().unwrap_or_default(),
-        "Destination selects the control to modulate.",
-    );
-    let dest: Vec<_> = destinations().iter().map(|d| d.key).collect();
-    choice(ui, owner, "Destination", &mut route["dest"], &dest, &help);
-}
-
-fn route_choices(ui: &mut Ui, owner: &str, route: &mut Value, depth: &str) {
-    source_choice(ui, owner, route, depth);
-    via_choice(ui, owner, route, depth);
-    destination_choice(ui, owner, route);
 }
 
 fn pattern_strip(ui: &mut Ui, pattern: &LfoRatePatternView, height: f32) -> egui::Response {
@@ -559,68 +516,128 @@ impl Editor {
         });
     }
 
-    fn matrix_depth_and_remove(
+    fn matrix_choice_control(
         &mut self,
         ui: &mut Ui,
         d: &mut Draft,
         slot: u64,
-        depth: &str,
-    ) -> bool {
-        self.control(ui, d, depth, "Depth");
+        lane: &MatrixChoiceView,
+    ) {
+        let selected_text = lane
+            .choices
+            .iter()
+            .find(|choice| choice.selected)
+            .map_or(lane.value.clone(), |choice| choice.label.clone());
+        let mut picked = None;
+        let response = egui::ComboBox::from_id_salt(("matrix", slot, &lane.caption))
+            .width(lane.bounds.width.max(72.))
+            .selected_text(selected_text)
+            .show_ui(ui, |ui| {
+                for choice in &lane.choices {
+                    if ui
+                        .selectable_label(choice.selected, &choice.label)
+                        .clicked()
+                    {
+                        picked = Some(choice.wire.clone());
+                    }
+                }
+            })
+            .response;
         describe(
-            ui.button("Remove route"),
-            &format!("Matrix slot {slot} · Remove route"),
-            &registry_help(depth, "Clear this route and its depth override."),
+            response,
+            &lane.accessibility_label,
+            &lane.accessibility_help,
+        );
+        if let Some(wire) = picked {
+            self.error = d.set_route_field(slot, lane.field, wire.as_str()).err();
+        }
+    }
+
+    fn matrix_button(&mut self, ui: &mut Ui, button: &MatrixButtonView) -> bool {
+        describe(
+            ui.add_enabled(button.enabled, egui::Button::new(&button.label)),
+            &button.accessibility_label,
+            &button.accessibility_help,
         )
         .clicked()
     }
 
     fn matrix(&mut self, ui: &mut Ui, d: &mut Draft) {
-        for original in d.routes().to_vec() {
-            let Some(slot) = original["slot"].as_u64() else {
-                continue;
-            };
-            let mut route = original.clone();
-            let mut delete = false;
-            let owner = format!("Matrix slot {slot}");
-            let depth = format!("matrix.{slot}.depth");
-            ui.push_id(slot, |ui| {
-                if ui.available_width() < 620. {
+        let width = ui.available_width();
+        if width < MATRIX_SECTION_MINIMUM_WIDTH {
+            ui.colored_label(
+                theme::WARNING,
+                format!(
+                    "Modulation matrix requires at least {MATRIX_SECTION_MINIMUM_WIDTH} logical points"
+                ),
+            );
+            return;
+        }
+        let compact = width < MATRIX_SECTION_COMPACT_WIDTH;
+        let row_count = d.routes().len();
+        let can_add = d.first_free_route_slot().is_some();
+        let height = matrix_section_required_height(compact, row_count, can_add);
+        let view = match matrix_section_view(d, width, height) {
+            Ok(view) => view,
+            Err(error) => {
+                ui.colored_label(theme::WARNING, error);
+                return;
+            }
+        };
+        describe(
+            ui.colored_label(theme::TEXT_DIM, &view.status_text),
+            "Modulation matrix status",
+            &view.accessibility_status,
+        );
+        for row in &view.rows {
+            ui.push_id(row.slot, |ui| {
+                ui.add_space(4.);
+                if view.frame.compact {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(LILAC, format!("{slot:02}"));
-                        source_choice(ui, &owner, &mut route, &depth);
+                        ui.colored_label(LILAC, format!("{:02}", row.slot));
+                        self.matrix_choice_control(ui, d, row.slot, &row.source);
                     });
                     ui.horizontal_wrapped(|ui| {
-                        via_choice(ui, &owner, &mut route, &depth);
-                        destination_choice(ui, &owner, &mut route);
+                        self.matrix_choice_control(ui, d, row.slot, &row.via);
+                        self.matrix_choice_control(ui, d, row.slot, &row.destination);
                     });
                     ui.horizontal_wrapped(|ui| {
-                        delete = self.matrix_depth_and_remove(ui, d, slot, &depth);
+                        self.control_sized(
+                            ui,
+                            d,
+                            &row.depth.key,
+                            &row.depth.caption,
+                            row.depth.bounds.width,
+                        );
+                        if self.matrix_button(ui, &row.remove) {
+                            self.error = d.set_route_present(row.slot, false).err();
+                        }
                     });
                 } else {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(LILAC, format!("{slot:02}"));
-                        route_choices(ui, &owner, &mut route, &depth);
-                        delete = self.matrix_depth_and_remove(ui, d, slot, &depth);
+                        ui.colored_label(LILAC, format!("{:02}", row.slot));
+                        self.matrix_choice_control(ui, d, row.slot, &row.source);
+                        self.matrix_choice_control(ui, d, row.slot, &row.via);
+                        self.matrix_choice_control(ui, d, row.slot, &row.destination);
+                        self.control_sized(
+                            ui,
+                            d,
+                            &row.depth.key,
+                            &row.depth.caption,
+                            row.depth.bounds.width,
+                        );
+                        if self.matrix_button(ui, &row.remove) {
+                            self.error = d.set_route_present(row.slot, false).err();
+                        }
                     });
                 }
+                ui.add_space(4.);
             });
-            if delete || route != original {
-                self.error = d.route(slot, (!delete).then_some(route)).err();
-            }
         }
-        if let Some(slot) = d.first_free_route_slot()
-            && describe(
-                ui.button("Add route"),
-                &format!("Matrix slot {slot} · Add route"),
-                &registry_help(
-                    &format!("matrix.{slot}.depth"),
-                    "Start a modulation route at zero depth.",
-                ),
-            )
-            .clicked()
+        if let Some(add) = &view.add_route
+            && self.matrix_button(ui, add)
         {
-            self.error = d.set_route_present(slot, true).err();
+            self.error = d.set_route_present(add.slot, true).err();
         }
     }
 }

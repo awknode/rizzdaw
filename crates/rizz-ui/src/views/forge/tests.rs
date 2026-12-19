@@ -422,6 +422,62 @@ fn keyboard_distinguishes_pattern_steps_and_matrix_slots() {
 }
 
 #[test]
+fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+
+    h.get_by_label("Matrix slot 1 · Source").click();
+    h.run_steps(3);
+    h.get_by_label("lfo2").click();
+    h.run_steps(3);
+    assert_eq!(h.state().1.routes()[0]["source"], json!("lfo2"));
+
+    h.get_by_label("Matrix slot 1 · Via").click();
+    h.run_steps(3);
+    h.get_by_label("env1").click();
+    h.run_steps(3);
+    assert_eq!(h.state().1.routes()[0]["via"], json!("env1"));
+
+    h.get_by_label("Matrix slot 1 · Destination").click();
+    h.run_steps(3);
+    h.get_by_label("osc1.pos").click();
+    h.run_steps(3);
+    assert_eq!(h.state().1.routes()[0]["dest"], json!("osc1.pos"));
+
+    let depth_before = h.state().1.plain("matrix.1.depth").unwrap();
+    h.get_by_label("Depth · matrix.1.depth").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.state().1.plain("matrix.1.depth").unwrap() > depth_before);
+    assert!(h.state().1.patch()["set"].get("matrix.1.depth").is_some());
+
+    h.get_by_label("Matrix slot 1 · Remove route").click();
+    h.run_steps(3);
+    assert!(h.state().1.routes().is_empty());
+    assert!(h.state().1.patch()["set"].get("matrix.1.depth").is_none());
+    h.get_by_label("Matrix slot 1 · Add route").click();
+    h.run_steps(3);
+    assert_eq!(h.state().1.routes().len(), 1);
+    assert_eq!(h.state().1.routes()[0]["slot"], json!(1));
+    assert_eq!(h.state().1.routes()[0]["depth"], json!(0.));
+}
+
+#[test]
 fn unlink_grit_keeps_patch_edits_on_apply() {
     let mut d = fixture();
     d.performance(&mappings()[2], 9.).unwrap();

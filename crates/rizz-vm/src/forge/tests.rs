@@ -2542,3 +2542,46 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
             .contains("Small-signal response peak")
     );
 }
+
+#[test]
+fn matrix_section_vectors_cover_routes_depth_removal_full_invalid_and_cancel() {
+    let report = vectors::validate_matrix_section_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert_eq!(report.compact.frame.required_height, 244.);
+    assert_eq!(report.expanded.frame.required_height, 188.);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert_eq!(report.default_add_slot, 1);
+    assert_eq!(report.source_choice_count, 22);
+    assert_eq!(report.via_choice_count, 23);
+    assert_eq!(report.destination_choice_count, 7);
+    assert_eq!(
+        report.exact_edit_values,
+        ["lfo2", "macro1", "osc1.pos", "-0.250"]
+    );
+    assert!((report.negative_depth_normalized - 0.375).abs() < 1e-12);
+    assert!(report.removal_cleared_route_and_override);
+    assert!(report.cancel_restored_opening_patch);
+    assert!(report.depth_cancel_restored_implicit_representation);
+    assert_eq!(report.depth_cancel_restored_readout, "0.320");
+    assert_eq!(report.full_matrix_rows, 16);
+    assert!(report.full_matrix_full);
+    assert!(report.full_matrix_add_hidden);
+    assert_eq!(
+        report.full_matrix_status,
+        "16 of 16 modulation routes · matrix full"
+    );
+    assert_eq!(report.full_matrix_last_remove_focus_order, 80);
+    assert_eq!(report.full_matrix_add_after_removal_slot, Some(16));
+    assert!(report.invalid_source_rejected);
+    assert!(report.invalid_via_rejected);
+    assert!(report.invalid_destination_rejected);
+    assert!(report.invalid_depth_rejected);
+    assert!(report.invalid_slot_rejected);
+    assert!(report.duplicate_slots_rejected);
+    assert!(report.invalid_input_preserved_patch);
+    assert!(report.compact_hit_geometry_valid);
+    assert!(report.expanded_hit_geometry_valid);
+    assert_eq!(report.compact_focus_orders, [1, 2, 3, 4, 5]);
+}
