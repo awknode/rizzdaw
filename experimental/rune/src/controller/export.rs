@@ -28,6 +28,28 @@ pub enum WavRange {
     Ticks(i64, i64),
 }
 
+impl WavRange {
+    /// The same musical bounds for the output preview and the offline renderer.
+    pub fn bounds(self, doc: &Document) -> Result<(Ticks, Ticks)> {
+        let (from, to) = match self {
+            Self::Song => {
+                let end = doc
+                    .tracks()
+                    .iter()
+                    .flat_map(|t| t.clips())
+                    .map(|c| c.end())
+                    .max()
+                    .context("no clips to export")?;
+                (Ticks(0), end)
+            }
+            Self::Loop => doc.loop_range().context("no loop range to export")?,
+            Self::Ticks(a, b) => (Ticks(a), Ticks(b)),
+        };
+        ensure!(from >= Ticks(0) && from < to, "invalid WAV range");
+        Ok((from, to))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WavDepth {
     #[default]
@@ -46,13 +68,18 @@ impl DocumentController {
     }
 
     pub fn export_wav_with(&self, range: WavRange, depth: WavDepth) -> Result<PathBuf> {
+        self.export_wav_to(&self.new_wav_path(), range, depth)
+    }
+
+    /// Render to a new file, keeping external plugin capture and hosting on the owner thread.
+    pub fn export_wav_to(&self, path: &Path, range: WavRange, depth: WavDepth) -> Result<PathBuf> {
+        let mut mix = self.wav_snapshot(path)?;
         if self.plugins_active() || self.offline_inserts() > 0 {
-            let mut mix = self.wav_snapshot();
             mix.doc = self.captured_project()?;
             let host = self.export_host(&mix.doc)?;
             return mix.render(range, depth, Some(&host));
         }
-        self.wav_snapshot().render(range, depth, None)
+        mix.render(range, depth, None)
     }
 
     /// Capture edits now. Poll `is_finished` before joining on the UI thread.
@@ -65,24 +92,66 @@ impl DocumentController {
         range: WavRange,
         depth: WavDepth,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
+        self.export_wav_async_to(&self.new_wav_path(), range, depth)
+    }
+
+    pub fn export_wav_async_to(
+        &self,
+        path: &Path,
+        range: WavRange,
+        depth: WavDepth,
+    ) -> Result<JoinHandle<Result<PathBuf>>> {
         ensure!(
             !self.plugins_active() && self.offline_inserts() == 0,
             "External effects require owner-thread export"
         );
-        let snapshot = self.wav_snapshot();
+        let snapshot = self.wav_snapshot(path)?;
         thread::Builder::new()
             .name("rune-wav".into())
             .spawn(move || snapshot.render(range, depth, None))
             .context("starting WAV export")
     }
 
-    fn wav_snapshot(&self) -> Snapshot {
-        Snapshot {
+    fn new_wav_path(&self) -> PathBuf {
+        self.source()
+            .with_file_name(format!("Rune Mix {}.wav", ProjectId::new()))
+    }
+
+    fn wav_snapshot(&self, path: &Path) -> Result<Snapshot> {
+        Ok(Snapshot {
+            target: wav_target(path)?,
             doc: self.project().clone(),
             media: MediaCacheProvider::new(self.audio.cache.clone()),
             rate: self.render_rate(),
-            source: self.source().to_owned(),
-        }
+        })
+    }
+}
+
+fn wav_target(path: &Path) -> Result<PathBuf> {
+    let name = path.file_name().context("Enter a WAV filename")?;
+    // file_name skips trailing separators and `/.`. Never redirect a directory
+    // selection to a sibling, or rebuild the native path from display text.
+    ensure!(
+        path.as_os_str()
+            .as_encoded_bytes()
+            .ends_with(name.as_encoded_bytes())
+            && !name
+                .to_str()
+                .is_some_and(|n| n.trim().is_empty() || n.trim().eq_ignore_ascii_case(".wav")),
+        "Enter a filename before .wav"
+    );
+    let target = match path.extension() {
+        None if path.is_dir() => anyhow::bail!("Choose a filename inside the folder"),
+        None => path.with_extension("wav"),
+        Some(ext) if ext.eq_ignore_ascii_case("wav") => path.to_owned(),
+        _ => anyhow::bail!("Choose a .wav filename"),
+    };
+    // Fail early even for a dangling symlink. publish still enforces create-new
+    // atomically if the name is claimed while the renderer is working.
+    match fs::symlink_metadata(&target) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(target),
+        Err(e) => Err(e).context("checking WAV destination"),
+        Ok(_) => anyhow::bail!("WAV destination already exists · choose a new filename"),
     }
 }
 
@@ -90,7 +159,7 @@ struct Snapshot {
     doc: Arc<Document>,
     media: MediaCacheProvider,
     rate: u32,
-    source: PathBuf,
+    target: PathBuf,
 }
 
 impl Snapshot {
@@ -100,22 +169,7 @@ impl Snapshot {
         depth: WavDepth,
         host: Option<&rizz_plugin_clap::host_service::PluginHostService>,
     ) -> Result<PathBuf> {
-        let (from, to) = match range {
-            WavRange::Song => {
-                let end = self
-                    .doc
-                    .tracks()
-                    .iter()
-                    .flat_map(|t| t.clips())
-                    .map(|c| c.end())
-                    .max()
-                    .context("no clips to export")?;
-                (Ticks(0), end)
-            }
-            WavRange::Loop => self.doc.loop_range().context("no loop range to export")?,
-            WavRange::Ticks(a, b) => (Ticks(a), Ticks(b)),
-        };
-        ensure!(from >= Ticks(0) && from < to, "invalid WAV range");
+        let (from, to) = range.bounds(&self.doc)?;
         let map = ConstantTempoMap::new(self.doc.tempo(), self.rate)?;
         let start = map.ticks_to_samples(from).get();
         let end = map.ticks_to_samples(to).get();
@@ -154,9 +208,7 @@ impl Snapshot {
         }
         let plan = Arc::new(plan);
         let mut renderer = OfflineRenderer::new(plan.clone(), BLOCK)?;
-        let target = self
-            .source
-            .with_file_name(format!("Rune Mix {}.wav", ProjectId::new()));
+        let target = self.target;
         publish(&target, |out| {
             depth.header(out, self.rate, (end - start) as u32)?;
             let mut dither = Dither(0x5DEE_CE66_2B58_1D01);
@@ -368,6 +420,81 @@ mod tests {
                 assert!((a - b).abs() <= tolerance);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn named_exports_use_chosen_directory_range_and_depth() -> Result<()> {
+        let folder = Folder::new()?;
+        let ctl = folder.open()?;
+        let output = folder.0.join("Other folder");
+        fs::create_dir(&output)?;
+        let source = ctl.source().to_owned();
+        let original = ctl.project().clone();
+        let path = output.join("Loop mix.WAV");
+        assert_eq!(
+            ctl.export_wav_to(&path, WavRange::Loop, WavDepth::Pcm24)?,
+            path
+        );
+        let clip = ctl.project().tracks()[0].clips()[1].as_ref();
+        let job = ctl.export_wav_async_to(
+            &output.join("Second clip"),
+            WavRange::Ticks(clip.start().get(), clip.end().get()),
+            WavDepth::Pcm16,
+        )?;
+        let rendered = job.join().expect("worker panicked")?;
+        assert_eq!(rendered, output.join("Second clip.wav"));
+        for (file, frames, bits) in [(path, 6_000, 24), (rendered, 24_000, 16)] {
+            let wav = hound::WavReader::open(file)?;
+            assert_eq!(wav.duration(), frames);
+            assert_eq!(wav.spec().bits_per_sample, bits);
+        }
+        assert!(Arc::ptr_eq(&original, ctl.project()));
+        assert_eq!(ctl.source(), source);
+        Ok(())
+    }
+
+    #[test]
+    fn named_exports_reject_invalid_names_and_competing_writers() -> Result<()> {
+        let folder = Folder::new()?;
+        let ctl = folder.open()?;
+        let media = folder.0.join("break.wav");
+        let original = fs::read(&media)?;
+        fs::create_dir(folder.0.join("dir"))?;
+        let before = fs::read_dir(&folder.0)?.count();
+        for name in [
+            "break",
+            "break.wav",
+            "song.rizz.json",
+            "mix.mp3",
+            ".wav",
+            "  ",
+            "dir",
+            "dir/",
+            "dir/.",
+        ] {
+            let path = folder.0.join(name);
+            assert!(
+                ctl.export_wav_to(&path, WavRange::Loop, WavDepth::Float32)
+                    .is_err()
+            );
+            assert!(
+                ctl.export_wav_async_to(&path, WavRange::Loop, WavDepth::Float32)
+                    .is_err()
+            );
+        }
+        assert_eq!(fs::read(media)?, original);
+        let target = wav_target(&folder.0.join("race.wav"))?;
+        assert!(
+            publish(&target, |out| {
+                out.write_all(b"staged")?;
+                fs::write(&target, b"competing writer")?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read(target)?, b"competing writer");
+        assert_eq!(fs::read_dir(&folder.0)?.count(), before + 1);
         Ok(())
     }
 

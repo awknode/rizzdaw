@@ -481,17 +481,10 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     rt.click("depth-1");
     rt.click("range-loop");
     rt.click("render");
+    let output = folder.join("Loop take.wav");
+    rt.resolve_file_dialog(Some(output.clone())).unwrap();
+    rt.frame(0.016);
     await_audio(&mut rt, |s| !s.output.busy());
-    let output = fs::read_dir(&folder)?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("Rune Mix ")
-        })
-        .unwrap_or_else(|| panic!("{}", rt.state.notice));
     let bytes = fs::read(output)?;
     assert_eq!(&bytes[..4], b"RIFF");
     assert_eq!(&bytes[34..36], &24u16.to_le_bytes());
