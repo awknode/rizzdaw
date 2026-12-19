@@ -10010,6 +10010,100 @@ fn write_or_verify_portable_state_corpus(corpus: &PortableStateCorpus) {
     );
 }
 
+fn existing_studio_patch_with_routes_and_pattern() -> serde_json::Value {
+    let style: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/styles/dubstep/style.json")).unwrap();
+    let patch = style["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|track| track["role"] == "bass")
+        .unwrap()["source"]["forge"]
+        .clone();
+    assert_eq!(patch["version"], 1);
+    assert!(patch["set"]["lfo1.pattern"].is_object());
+    assert_eq!(patch["route"].as_array().unwrap().len(), 3);
+    patch
+}
+
+#[test]
+fn studio_patch_json_round_trips_with_routes_patterns_and_stable_program() {
+    let patch_value = existing_studio_patch_with_routes_and_pattern();
+    let patch = patch_value.to_string();
+    let program = presets::ALL
+        .iter()
+        .position(|preset| preset.name == "Rain Chain")
+        .unwrap();
+    let mut params = patch_parameters(&patch);
+    params[PROGRAM] = normalized_program(program);
+    let exact_state = encode_session_state(&patch, params, RecipeStateClass::Exact)
+        .unwrap()
+        .into_bytes();
+
+    let c = instance();
+    let edit = c.cast::<IEditController>().unwrap();
+    assert_eq!(restore_state_bytes(&c, &exact_state), kResultOk);
+    assert_eq!(
+        unsafe { edit.getParamNormalized(ID_PROGRAM_CHANGE) },
+        normalized_program(program),
+        "custom Studio patch restore changed the stable program parameter"
+    );
+    assert_eq!(save_state_bytes(&c), exact_state);
+
+    let decoded = decode_session_state(&save_state_bytes(&c)).unwrap();
+    let decoded_patch: serde_json::Value = serde_json::from_str(&decoded.patch_json).unwrap();
+    assert_eq!(decoded_patch, patch_value);
+    assert_eq!(decoded.params[PROGRAM], normalized_program(program));
+    let bound = RecipeBanks::default().bind(&decoded.patch_json).unwrap();
+    assert!(
+        bound.patterns[0].is_some(),
+        "Studio rate pattern did not survive semantic binding"
+    );
+    assert!(
+        bound.routes[..3].iter().all(Option::is_some),
+        "Studio modulation routes did not survive semantic binding"
+    );
+
+    let before = save_state_bytes(&c);
+    for (label, mutate) in [
+        (
+            "invalid rate pattern",
+            Box::new(|patch: &mut serde_json::Value| {
+                patch["set"]["lfo1.pattern"] = serde_json::json!(false);
+            }) as Box<dyn Fn(&mut serde_json::Value)>,
+        ),
+        (
+            "invalid modulation route",
+            Box::new(|patch: &mut serde_json::Value| {
+                patch["route"][1]["depth"] = serde_json::json!(-1.1);
+            }),
+        ),
+    ] {
+        let mut invalid_patch = patch_value.clone();
+        mutate(&mut invalid_patch);
+        let invalid_patch = invalid_patch.to_string();
+        let invalid_state = serde_json::json!({
+            "version":1,
+            "patch":invalid_patch,
+            "params":params
+        })
+        .to_string()
+        .into_bytes();
+        assert_eq!(
+            restore_state_bytes(&c, &invalid_state),
+            kResultFalse,
+            "{label} was accepted"
+        );
+        assert_eq!(save_state_bytes(&c), before, "{label} mutated state");
+        assert_eq!(
+            unsafe { edit.getParamNormalized(ID_PROGRAM_CHANGE) },
+            normalized_program(program),
+            "{label} changed the stable program parameter"
+        );
+    }
+    terminate_instance(&c);
+}
+
 #[test]
 fn portable_state_fixture_matrix_matches_live_behavior() {
     let corpus = portable_state_corpus();
