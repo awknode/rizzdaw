@@ -534,17 +534,38 @@ pub fn reset_envelope(draft: &mut Draft, n: usize) -> Result<bool, String> {
     for descriptor in section.controls() {
         let control = ScalarControl::bind(draft, descriptor.key)
             .ok_or_else(|| format!("Missing Forge envelope control {}", descriptor.key))?;
-        writes.push((descriptor.key, control.change(Gesture::Reset)?));
+        writes.push((
+            descriptor.key,
+            control.change(Gesture::Reset)?,
+            super::initial(descriptor),
+        ));
     }
     let changed = writes
         .iter()
-        .any(|(key, value)| draft.value(key).as_ref() != Some(value));
+        .any(|(key, value, _)| draft.value(key).as_ref() != Some(value));
     if !changed {
         return Ok(false);
     }
+    let original_set = draft.original()["set"].as_object();
     let mut next = draft.patch().clone();
-    for (key, value) in writes {
-        next["set"][key] = value;
+    for (key, reset_value, default_value) in writes {
+        let original_entry = original_set.and_then(|set| set.get(key)).cloned();
+        let original_value = original_entry
+            .clone()
+            .unwrap_or_else(|| default_value.clone());
+        let target = if original_value == reset_value {
+            original_entry
+        } else {
+            Some(reset_value)
+        };
+        match target {
+            Some(value) => next["set"][key] = value,
+            None => {
+                if let Some(set) = next["set"].as_object_mut() {
+                    set.remove(key);
+                }
+            }
+        }
     }
     super::modulation::check(&next)?;
     draft.current = next;
