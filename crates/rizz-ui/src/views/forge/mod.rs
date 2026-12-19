@@ -990,6 +990,7 @@ impl Editor {
                         );
                         let id = control_ui.scope_id();
                         let down = response.is_pointer_button_down_on();
+                        let primary_down = response.ctx.input(|input| input.pointer.primary_down());
                         let mut pointer_released = false;
                         if down
                             && self.audition_latched_hold.is_none()
@@ -999,7 +1000,12 @@ impl Editor {
                             self.audition_pointer_holds.insert(id, token);
                             self.queue_audition_intents(intents);
                         }
-                        if !down && let Some(token) = self.audition_pointer_holds.remove(&id) {
+                        // A click-only egui button stops being a potential click
+                        // after movement or a long press, but the audition hold
+                        // remains open until the physical primary button is up.
+                        if !primary_down
+                            && let Some(token) = self.audition_pointer_holds.remove(&id)
+                        {
                             pointer_released = true;
                             let intents = self.audition_touch.release(token);
                             self.queue_audition_intents(intents);
