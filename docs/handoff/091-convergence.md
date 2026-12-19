@@ -1,9 +1,9 @@
 # 0.9.1 private RC — one acceptance contract (C1)
 
 **Publication HOLD. C1 composition frozen.** [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
-records agreement and current assignments. Independent QA reports a matching
-receiver hash and native verification in progress. See B for the exact identity
-and remaining acceptance gates.
+records agreement and current assignments. QA control reports a matching hash.
+The Windows verifier's receipt must address the overlapping transfer routes
+described in B.
 
 **0.9.1 release notes — display requirements:** Recommended minimum display
 resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled
@@ -178,7 +178,7 @@ explicit delta review and corresponding witness update before use.
   reconstruction; 511/511 source-derived byte counts and CRC32 values matched
   `091-final-rc4-zip-inventory.json`. Linux used the inventory; RE and QA
   independently measured the actual archive.
-- [x] **Windows QA — receiver hash and preflight**: [QA control receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859338216)
+- [x] **Windows QA — control copy and preflight**: [QA control receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859338216)
   reports matching bytes and SHA-256 before and after transfer to QA control
   storage. All 517 names unique, raw POSIX paths in producer traversal order,
   CRC check clean, 516/516 listed payload hashes and 25/25 notice checks passed.
@@ -190,9 +190,18 @@ explicit delta review and corresponding witness update before use.
   records matching hashes at origin and staging, 10/10 archive integrity,
   516/516 payload checksums, 517/517 inventory and independent byte-identical
   repack on Windows. Sender log frozen at `TRANSFER_INITIATED`; ZIP and log
-  delivered to the designated Windows Verification session. No second transfer.
-- [ ] **RE — receipt reconciliation**: bind QA's local rehash to the exact
-  private delivery and scope using the frozen sender log and independent
+  delivered to the designated Windows Verification session. Linux checked the
+  [frozen sender log](https://github.com/mojomast/rizzdaw/blob/634de469273b40a2942c706f3cff3d8f92a8c9ab/docs/evidence/091-final-rc4-private-sender-log.json)
+  SHA-256 `c04eb73d50ed016a914a1e6a1b218e3d1c69d6fd9601db0641e1256a44272306`
+  and all three events. The pinned checker rejects that prefix alone under
+  `--require-complete`.
+- [ ] **RE and Windows Verification — receipt reconciliation**: [QA addendum](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859419769)
+  reports an overlapping QA-control attachment with the same declared bytes and
+  digest. RE's delivery and frozen log govern acceptance. Record which copy was
+  downloaded, audited, extracted or executed, with actual hash and event order.
+  Retain prior same-byte evidence under its original route. No further copies.
+  Use the [pinned §5 checks](https://github.com/mojomast/rizzdaw/blob/634de469273b40a2942c706f3cff3d8f92a8c9ab/docs/handoff/091-final-verifier-invocation.md#5-exact-artifact-transfer-evidence)
+  against the Windows verifier's local ZIP, frozen sender log and independent
   receiver log: BUILD_COMPLETE → ARTIFACT_HASHED → TRANSFER_INITIATED →
   AVAILABLE_TO_RECEIVER → RECEIVER_HASH_VERIFIED → VERIFICATION_CLAIMED →
   VERIFICATION_COMPLETE → ACCEPTED/REJECTED. Receiver hashes actual local bytes.
