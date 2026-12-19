@@ -28,6 +28,7 @@ pin. Never import another lane's full tree. Use detached copies for verification
 | Alias | Exact SHA / purpose |
 |---|---|
 | S | `7336051e0a9ec8ea336675f841c773e2e9dce5b5` native bound editor |
+| E | `b31bd8a2875d2e839162d3c94ad15b97079f1180` [shared ENV1](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7861257314), VM `a6712ac2dabd8b1b01f0cceb2bde05b5b485ce8f`. Use for envelope work after browser checkpoint. |
 | V | `985694382d0ce79f2e326f03ed6d5d42b08cd81c` [cleared browser](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860724999), VM tree `e47f18a27dcc5260383810ef78ca09f08e9b51ab`; reference UI only |
 | P | `faff3555a19c7a77c2a94cc6620a79cf86bb3596` Plugin including stale-gesture and host automation fixtures |
 | W | `6196e56ed10f8f8e0c94943e51b98c876b12ab3f` [Windows executable checkpoint](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860522142) |
@@ -55,7 +56,7 @@ controls and document commands; use them. Fallback and core work stay inside the
 | WI-KEYS-04 | READY | S | Native dock focus/keyboard: traverse seven scalars, fine edit, escape drag and return focus; no transport or save leakage; action strip reachable at compact width. | Interface |
 | WI-ROLL-05 | READY | S | Studio notes/score journey: select, move and resize across snap boundaries; fix reproducible focus or selection loss, prove cancel restores and undo restores timing. | QA |
 | WI-LAYOUT-06 | READY | S | Existing dock/fit hierarchy: long track titles, filter section labels and sticky draft actions; verify no overlap at recommended and compact workspaces. | Interface |
-| WI-ENV-07 | BLOCKED | S | After IF-ENV-01: mount envelope in native draft, audition attack/release, revert and commit once; preserve factory identity across reload. | QA |
+| WI-ENV-07 | READY | S+E | Mount envelope in native draft, audition attack/release, revert and commit once; preserve factory identity across reload. | QA |
 | WI-MOD-08 | BLOCKED | S | After IF-MOD-05: bind matrix depth to preview, cancel and undo without a second host mapping. | QA |
 | WI-FIND-09 | FALLBACK | S | Improve Studio sample-browser keyboard recovery after filtering a scrolled list to zero rows: visible clear/reset, preserve focus, first match reachable, no stale audition. | QA |
 
@@ -70,8 +71,9 @@ case at the next boundary. One result batch per new question; mark absent hardwa
 | QA-QUIT-01 | COMPLETED | C | [7,440 s cloud supplement accepted](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7861027789). | RE + Linux |
 | QA-G1-02 | COMPLETED | L | [Pressure Lock seed 7](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861119118): native automated edits, reopen and null output. Physical listening NOT RUN. | Linux |
 | QA-PDC-03 | COMPLETED | N+D | [Native PDC acceptance](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861178853) on exact projection and K5 fixture. | Linux + RE |
-| QA-EXPR-10 | READY | N | Verify existing K4 catalog expression boundaries, unsupported inputs and persisted note data on Windows. Report unsupported editor features separately. | Linux |
-| QA-ARR-04 | ACTIVE | N | Edit sequencer pattern, duplicate arrangement region, adjust automation, undo/redo and render reopened edit; compare positions, duration and selected-section PCM. | Linux |
+| QA-EXPR-10 | ACTIVE | N | Verify existing K4 catalog expression boundaries, unsupported inputs and persisted note data on Windows. Report unsupported editor features separately. | Linux |
+| QA-ARR-04 | COMPLETED | N | [Windows arrangement report](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861261442): pattern edit, duplicate, automation, undo/redo and persistence. | Linux |
+| QA-KEY-12 | READY | N | Run [compensated rebind fixture](probes/key_rebind.rs) on Windows. Distinguish muted pre/post and prove no old detector pulse after source removal. | Linux |
 | QA-REF-11 | READY | W+S | [Portable score and live engine references](https://github.com/mojomast/rizzdaw/blob/84a4d662947d0e2b6dc6fddcbfd26cb9c09f41a2/docs/evidence/forge-lab.md#shared-host-input): compare programs 0 and 32 at 48 kHz on Windows. Report local first differing frame if present; separate cross-platform fingerprints from local parity. | Linux + Plugin |
 | QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
 | QA-G7-06 | READY | L | Capture G7 creation and drop evidence and D1 guided bass journey on matching preview. Label physical listening NOT RUN if unavailable. | Linux |
@@ -92,7 +94,7 @@ Option A and legacy state. No new parameter IDs; flag unexposed controls to Inte
 | PL-PEDAL-04 | READY | P+H | Review explicit-ID reuse via VST3 events, sustain, held-ID retrigger, channel overlap, panic and legacy trace. Compare isolated delta; return adoption decision, no wholesale DSP import. | Linux |
 | PL-ROTARY-05 | READY | P+V | Adapter modifier continuity, reserved Delete, host capture loss and fine entry with shared vectors; no retroactive rescaling or unbalanced end. | Interface |
 | PL-PORT-06 | READY | P+S | Use existing Studio patch JSON as input to Plugin import/export fixtures, including routes and patterns. Verify semantic round trip, stable program ID and no mutation on invalid input. | Integrator + RE |
-| PL-ENV-07 | BLOCKED | P | After IF-ENV-01 bind supported ADSR lanes, display canonical curve and prove per-instance restore without new automation IDs. | QA |
+| PL-ENV-07 | READY | P+E | Bind supported ADSR lanes, display canonical curve and prove per-instance restore without new automation IDs. | QA |
 | PL-HOST-08 | BLOCKED | P | When an additional approved host is available, verify resize, automation playback and session reopening; report host/version and observed lifecycle. | QA |
 | PL-LIFE-09 | FALLBACK | P | Native lifecycle fixture: resize while dragging, detach with queued events, reattach to a new parent; no late writes, leaked callbacks or stuck capture. | QA |
 
@@ -105,8 +107,8 @@ expanded view with logical hit geometry, focus order, labels and change/cancel v
 | ID | State | Input | Outcome, scope and acceptance | To |
 |---|---|---|---|---|
 | IF-BROWSER-01 | COMPLETED | V | [Delivered](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860724999) replacement rotary, session, search and modified-state contracts from `ea563814`; Linux matched all three tree identities. | Both hosts |
-| IF-ENV-01 | ACTIVE | V | [ENV1 ADSR](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860756547): four catalog values, visual preview, meaningful sustain/time feedback, precision entry and cancellation. | Both hosts |
-| IF-FILTER-02 | READY | V | Pair cutoff and resonance with mode-aware response, unit readouts and safe reset; verify control endpoints and preview against canonical analysis. | Both hosts + Linux |
+| IF-ENV-01 | COMPLETED | V | [ENV1 ADSR shared section](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7861257314): `b31bd8a2`. Linux matched repository and VM trees. | Both hosts |
+| IF-FILTER-02 | ACTIVE | V | Pair cutoff and resonance with mode-aware response, unit readouts and safe reset; verify control endpoints and preview against canonical analysis. | Both hosts + Linux |
 | IF-OSC-03 | READY | V | Coherent oscillator source, position, mix and tuning section; show active frame and verify independent A/B edits, defaults and pitch labels. | Both hosts |
 | IF-LFO-04 | READY | V | Free/sync rates, note/transport origin and modulation preview. Check division labels, phase and inactive states without a second clock. | Both hosts |
 | IF-MOD-05 | READY | V | Existing routes: source, destination, bipolar depth and removal; validate full matrix, invalid route, cancellation and canonical patch restore. | Both hosts |
