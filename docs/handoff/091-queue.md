@@ -17,7 +17,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | P | `e9de5f80ccf21a6c4beb7ad55b7fd4114c5f0728` Plugin voice successor of H, VM E |
 | H | `21e6bbcc2468f09e5c55914d6c53e2a0c56e676f` [accepted unit matrix and seven typed edits](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867842235), I VM |
 | D | `22050bfbfb8ad2a1f000582f21da6be69e88c13b` [PL-KEY-21](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7867237699) native OS keyboard state and explicit host flags |
-| V | `f49435cf138d9658cee2a1ddb4f365d26c106d48` macro successor of E, VM `64b2648a685d7b5a399e64d9a305eb22cbb7ad71` |
+| V | `f49435cf138d9658cee2a1ddb4f365d26c106d48` IF-ENV receipt; macro reference correction `4eb25b59c26982518d16247269ec4757517a7eaf` has identical consumer VM `64b2648a685d7b5a399e64d9a305eb22cbb7ad71` |
 | E | `0bd33652eb9f4c9449b6d8c09b479675eab87898` [corrected IF-VOICE-08](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867279821), VM `adff5fab8bbd34a0586ed6e8996c138c78afed0c` |
 | G | `fa963a085edcd804928088be4083a8a0b1bd5a86` Reedlight and sample-accurate pressure worker |
 | Q | `a5048ffe32d82e83d9149a7f08ed623b6dac8d06` Low Tide, gate-counting score worker and two pressure recipes |
@@ -45,10 +45,9 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-LFO-16 | ACTIVE | U+I | Continue from `76280597`: free/sync, division and origin within the draft; preserve exact choices and booleans through reload. | QA |
+| WI-MATRIX-17 | ACTIVE | U+I | Continue from LFO `4c259f8ad58a23fef871fd3a4729ba4dac648bf2`. Route velocity via wheel to frame, adjust depth, remove/revert; protect full matrix and retain unrelated routes. | QA |
 | WI-CHOICE-22 | READY | L+I | Prioritize [pointer regression](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7868441654) on `f5bc22bad3b0bf5c3655058c7fe3b29ecf5d507a`. Step ENV retrigger and filter mode via actual hit zones, preserve dock focus, preview and cancel. | QA |
 | WI-MACRO-23 | READY | L+V | Mount shared macro lanes and performance mappings independently; check source/via/unmapped, compact scroll, preview cancellation and single Apply. | QA |
-| WI-MATRIX-17 | READY | U+I | Supersedes WI-MOD-08. Route velocity via wheel to frame, adjust depth, remove/revert; protect full matrix and retain unrelated routes. | QA |
 | WI-VOICE-21 | READY | L+E | Supersedes WI-VOICE-20. Mount voice mode/limit and glide including modulated zero-base eligibility. Edit a draft, cancel and apply, protect audition and verify recalled state. | QA |
 | WI-ENTRY-18 | READY | U+I | Supersedes WI-KEYS-04. Run seven-control accessibility vectors through Rune focus; malformed retry, same-value correction, blur cancellation and Escape to chrome. | Interface |
 | WI-SCORE-10 | READY | T+A | Reopen applied patch using native track binding, render 0 and 32 pre-mixer; compare reference samples or locate first mismatch. | Linux |
@@ -64,11 +63,11 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-LIMIT-36 | ACTIVE | P | Native VST3 chord: compare 256 vs 257 host events, final release and pedal/retrigger. Use `12a77dc87c4f786dbaf587f694d94d01de06ea44` fixture. | Plugin + Linux |
+| QA-MIDI-27 | ACTIVE | N | MIDI file with running status and mixed velocity-zero note-offs: import, transpose selection, export, compare timestamps and orphan keys. | Linux |
 | QA-CURVES-34 | BLOCKED | L+I | Await WI-CHOICE-22 successor. Verify ENV1 and filter pointer choices, drag cancellation, independent tracks, exact entry and Apply/reload. | Integrator |
-| QA-VOICE-35 | READY | P+E | Native test host: exercise six Voice lanes, trigger eligibility under inverted vs positive zero-base glide, instance recall, balanced gestures and active-note boundary. | Plugin |
+| QA-LIMIT-38 | BLOCKED | P | Parent already confirmed. Only on PL-LIMIT-27 successor, run `12a77dc87c4f786dbaf587f694d94d01de06ea44` regressions, overload policy and allocation guard. | Plugin + Linux |
 | QA-OSC-37 | READY | U+I | Studio `76280597d7bf2fb43bc52bd81b3cd8299d8dc0e1`: test two oscillator frame drags, scroll reveal after docking/resizing, and Apply/cancel on separate tracks. | Integrator |
-| QA-MIDI-27 | READY | N | MIDI file with running status and mixed velocity-zero note-offs: import, transpose selection, export, compare timestamps and orphan keys. | Linux |
+| QA-RANGE-39 | READY | A | Exercise `ccf89fbf45650bfb2083f2481fdb1a158a9b5599` lab bar-range exporter on synthetic stems. Check exact source offset, CLI render, rejection of invalid ranges and overwrite. | Linux |
 | QA-SWITCH-20 | READY | U | Alternate instrument tracks during preview preparation with distinct edits. Invalidate one via removal; verify no stale audio or incorrect history using native handlers. | Integrator |
 | QA-PRESET-21 | READY | F | Round-trip an edited portable preset between two independent loaded modules. Reject truncated input without changing active sound; compare canonical recipe and playback. | Plugin + RE |
 | QA-PRINT-22 | READY | N | Step-sequence accents and gate lengths through non-rack print, save/reopen and reprint. Check seed, score and tail identity under track FX. | Linux |
@@ -80,8 +79,7 @@ Own `task/forge-plugin`, VST3 host adapters, native editor and host fixtures. Pr
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-GRID-25 | ACTIVE | D | Export first differing stereo words and table identities from a passing local historical PPQ fixture for [Linux discrepancy](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7867423860). Preserve original hashes. | Linux |
-| PL-LIMIT-27 | READY | P | First eligible: prevent stuck notes at host event overflow. Require bounded work, unchanged ≤256 lists, pedal safety, recovery on following block, no allocation. | QA + Linux |
+| PL-LIMIT-27 | ACTIVE | P | Continue from `ec05bd0aaca17876370079456e74d524b1160d39`: prevent stuck notes at host event overflow. Require bounded work, unchanged ≤256 lists, pedal safety, recovery on following block, no allocation. | QA + Linux |
 | PL-MACRO-28 | READY | P+V | Consume byte-exact macro VM, separate eight sources from performance shortcuts. Test gesture cancel, scroll, recall and unmapped status. No new host IDs. | QA |
 | PL-WIRE-20 | READY | H+Y | Take Y through replacement and state recall, inspect actual via and depth, then reject damaged routes without replacing the edited instance. | RE + Integrator |
 | PL-TOUCH-16 | READY | F | Complete a musical edit while resizing across layout thresholds. Verify capture and balanced end on view loss, no wrong destination after reflow. | QA |
@@ -110,10 +108,8 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-PROJECT-46 | ACTIVE | Z+O+A | Exercise actual stem exporter and relocated relative paths with synthetic media. Negative controls: truncated last frame, nonfinite sample, existing output. Keep output intact. | Linux |
+| RE-PERF-48 | ACTIVE | Z+O+V | Check actual factory shortcut descriptors against shared mapping ranges including cleared rate pattern, disabled and out-of-span controls. Preserve underlying patch values. | Interface |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
-| RE-EVENTS-47 | READY | O+P | Produce host-loadable dense chord vectors around event limit with last release, same-frame order, pedal and panic. Pin expected gate ordering for in-range lists. | QA |
-| RE-PERF-48 | READY | O+V | Check actual factory shortcut descriptors against shared mapping ranges including cleared rate pattern, disabled and out-of-span controls. Preserve underlying patch values. | Interface |
 | RE-VOICE-49 | READY | O+P | Compare serialized mode, polyphony, glide trigger/type and scalar precedence before and after structural replacement. Supply a real preset/session pair and invalid enum controls. | Plugin |
 | RE-PARTS-50 | READY | O+A | Run all seven generated Lantern recipes through actual consumer schemas; inventory unsupported defaults and missing tables, exercise invalid table and route ID controls. | Both hosts |
 | RE-DURABLE-51 | READY | O+N | Exercise interrupted Save As using existing persistence fixtures with external source modification. Verify independent destination, surviving original and reopen. | QA |
@@ -129,17 +125,20 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-LOAD-71 | ACTIVE | A | Aggregate seven aligned performance schedules to identify dense callback windows and per-part elapsed cost. Preserve wall vs CPU distinction. | Plugin |
-| LX-FRAME-70 | READY | Q | Compare Prism bass stack beating at two higher registers using envelope minima, stereo fold and controlled phases. | Interface |
-| LX-CHIME-72 | READY | A | Isolate Beacon attacks against the melody; compare octave displacement and target phrasing under fixed gain. | Owner |
-| LX-SWELL-73 | READY | A | Isolate Haze's chord releases across early and late changes; separate held vs releasing energy beneath Arcwire, preserve final ninth. | Owner |
-| LX-CLIP-74 | READY | A | Validate trigger and note placement on an extracted Lantern 4-bar loop vs full performance through the boundary. Separate chase from retrigger requirements. | Studio |
+| LX-GRID-13 | ACTIVE | W+A | Passing-machine words from `ec05bd0aaca17876370079456e74d524b1160d39` arrived. Isolate first mismatching arithmetic stage against both legacy and corrected traces. | Plugin |
 | LX-CLOCK-75 | READY | A | Verify section beat locations at 44.1 and 48 kHz under sample-grid conversion and MIDI tempo import. Identify any count-in drift. | QA |
 | LX-COST-76 | READY | Q | Compare held notes, pedal tails and true idle under short callbacks; isolate voice-retirement work without changing DSP. | Plugin |
-| LX-GRID-13 | BLOCKED | W+A | Local control and candidate match but historical Plugin identity disagrees in both, awaiting passing-platform samples from PL-GRID-25. | Plugin |
+| LX-SPLIT-77 | READY | A | Exercise the bar-range helper at `ccf89fbf45650bfb2083f2481fdb1a158a9b5599` across a sustained note. Verify neighboring rendered slices reconstruct uninterrupted PCM at the splice. | Studio |
+| LX-COHERENCE-78 | READY | A | Quantify kick and bass phase cancellation under the five edited G1 hits at 44.1 and 96 kHz. Hold note duration and gain fixed. | Owner |
+| LX-RELEASE-79 | READY | A | Determine whether shortening pre-chorus gates reduces worst simultaneous Haze voices and frame load, protecting the last chord. | Plugin |
+| LX-SHAPE-80 | READY | Q | Compare velocity curves on Prism soft phrases, check monotonic energy ladder and preserved upper accents across registers. | Interface |
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [QA-VOICE-35](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7868954797) visible Win32 custom host passed. [QA-LIMIT-36](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7868954989) reproduced both expected parent failures. QA successor only at PL-LIMIT-27 delivery.
+
+- WI-LFO-16 delivered `4c259f8a`; [pointer correction](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7868790549) still needed. RE-PROJECT-46 and RE-EVENTS-47 delivered. PL-GRID-25 returned historical words. LX-FRAME-70 through LX-CLIP-74 delivered through `ccf89fbf` including 14/14 exact aligned stereo references and sample-exact 23–26 excerpt.
 
 - [RE-LANTERN-45](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7868673527) recovered all 821 notes. QA-MOVE-26 delivered headless Session move, undo and reopen; GUI drag remains distinct. LX-PRIORITY-66 passed two isolated corrective tests at `12a77dc8` and went to Plugin. LX-WIDTH-67 through LX-TAIL-69 checked the seven stems and held-out G1 timing edits.
 
