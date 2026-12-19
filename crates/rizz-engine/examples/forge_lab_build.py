@@ -1,0 +1,77 @@
+"""Build an offline lab worker on a pinned stock tree, outside the checkout."""
+from hashlib import sha256
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import tarfile
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+BASE = '6196e56ed10f8f8e0c94943e51b98c876b12ab3f'
+EXE = 'forge_lab.exe' if os.name == 'nt' else 'forge_lab'
+FILES = ['forge_lab.rs', 'lab/performance.rs']
+
+
+def digest(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def git(*args):
+    return sp.check_output(['git', *args], cwd=ROOT)
+
+
+def harness():
+    return {name: digest(HERE / name) for name in FILES}
+
+
+def build(dest, source=BASE):
+    # The dev binary is for correctness and relative timing triage. Do not
+    # change workspace settings or present this as an optimized host benchmark.
+    start = time.monotonic()
+    rev = git('rev-parse', '--verify', '--end-of-options', source + '^{commit}').decode().strip()
+    target = Path(os.environ['CARGO_TARGET_DIR']).resolve()
+    dest = dest.resolve()
+    dest.mkdir(mode=0o700)
+    trace = dict(source=rev, tree=git('rev-parse', rev + '^{tree}').decode().strip(),
+                 harness=harness(), rustc=sp.check_output(['rustc', '-vV'], text=True),
+                 cargo=sp.check_output(['cargo', '-V'], text=True))
+    with tempfile.TemporaryDirectory(dir=target) as tmp:
+        src = Path(tmp)
+        with tarfile.open(fileobj=io.BytesIO(git('archive', rev))) as archive:
+            archive.extractall(src, filter='data')
+        for name in FILES:
+            path = src / HERE.relative_to(ROOT) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(HERE / name, path)
+            if digest(path) != trace['harness'][name]:
+                raise ValueError('harness changed during build')
+        trace['lock'] = digest(src / 'Cargo.lock')
+        cmd = ['cargo', 'build', '--locked', '--offline', '-p', 'rizz-engine', '--example',
+               'forge_lab', '--config', 'profile.dev.package.rizz-engine.opt-level=2',
+               '--config', 'profile.dev.package.rizz-dsp.opt-level=2']
+        trace['cmd'] = cmd
+        env = dict(os.environ, TMPDIR=tmp, CARGO_INCREMENTAL='0', CARGO_PROFILE_DEV_DEBUG='0')
+        sp.run(cmd, cwd=src, env=env, check=True)
+        shutil.copy2(target / 'debug/examples' / EXE, dest / EXE)
+    trace.update(binary=digest(dest / EXE), build_seconds=time.monotonic()-start)
+    (dest / 'build.json').write_text(json.dumps(trace, indent=2))
+    print('Worker:', rev, trace['binary'])
+
+
+def worker(directory):
+    trace = json.loads((directory / 'build.json').read_bytes())
+    path = directory.resolve() / EXE
+    if digest(path) != trace['binary'] or harness() != trace['harness']:
+        raise ValueError('Worker or fixture changed. Rebuild in a fresh directory.')
+    return path, trace
+
+
+if __name__ == '__main__':
+    import sys
+    os.umask(0o077)
+    build(Path(sys.argv[1]), *sys.argv[2:])
