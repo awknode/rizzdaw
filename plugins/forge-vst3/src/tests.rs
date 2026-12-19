@@ -2529,6 +2529,86 @@ fn env1_local_scalar_edits_publish_patch_without_host_automation_events() {
 }
 
 #[test]
+fn env1_local_patch_swap_preserves_pending_host_write_over_prior_writeback() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let audio = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        prepare(&component, &audio, 128);
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.2), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        {
+            let outgoing = &mut *plugin.exchange.generation_ptr();
+            outgoing.render.automation.count[index] = 1;
+            outgoing.render.automation.points[index][0] = (0, 0.91);
+            plugin
+                .exchange
+                .note_automation_writeback(&outgoing.render.automation);
+            outgoing.params.values[index].store(0.91f64.to_bits(), Relaxed);
+        }
+
+        let view = recording_editor(&plugin);
+        assert_eq!(view.begin_scalar("env1.attack"), kResultOk);
+        assert_eq!(view.type_scalar("0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.7), kResultOk);
+        plugin.apply_published();
+        assert_eq!(
+            plugin.value(index),
+            0.7,
+            "writeback from before the ENV publication must not overwrite a newer pending host edit"
+        );
+        let session = decode_session_state(&save_state_bytes(&component)).unwrap();
+        assert_eq!(session.params[index], 0.7);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn env1_edit_over_pending_preset_does_not_carry_prior_preset_automation() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        let audio = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        prepare(&component, &audio, 128);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        assert!(plugin.select_factory_preset("Rain Chain"));
+        let preset_value = plugin.value(index);
+        assert_ne!(preset_value, 0.91);
+        {
+            let outgoing = &mut *plugin.exchange.generation_ptr();
+            outgoing.render.automation.count[index] = 1;
+            outgoing.render.automation.points[index][0] = (0, 0.91);
+            plugin
+                .exchange
+                .note_automation_writeback(&outgoing.render.automation);
+            outgoing.params.values[index].store(0.91f64.to_bits(), Relaxed);
+        }
+
+        let view = recording_editor(&plugin);
+        assert_eq!(view.begin_scalar("env1.attack"), kResultOk);
+        assert_eq!(view.type_scalar("0.25"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        plugin.apply_published();
+
+        assert_eq!(
+            plugin.value(index),
+            preset_value,
+            "automation belonging to the prior preset must not contaminate the pending replacement"
+        );
+        let session = decode_session_state(&save_state_bytes(&component)).unwrap();
+        assert_eq!(session.params[index], preset_value);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn env1_local_patch_swap_carries_racing_host_automation_writeback() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
@@ -2548,6 +2628,9 @@ fn env1_local_patch_swap_carries_racing_host_automation_writeback() {
         outgoing.render.automation.count[2] = 1;
         outgoing.render.automation.points[2][0] = (0, 0.91);
         outgoing.params.values[2].store(0.91f64.to_bits(), Relaxed);
+        plugin
+            .exchange
+            .note_automation_writeback(&outgoing.render.automation);
         plugin.apply_published();
 
         let carried =

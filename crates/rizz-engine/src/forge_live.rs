@@ -500,6 +500,10 @@ pub struct Generation {
     /// Preset/program replacements leave this false so their authored values
     /// remain authoritative.
     pub carry_writeback_values: bool,
+    /// Shared writeback epochs captured at publication. A lane is carried only
+    /// when the outgoing generation advanced after that capture; otherwise the
+    /// incoming prepared/controller value is newer than the old writeback.
+    pub carry_writeback_sequences: [u64; PARAM_COUNT],
 }
 
 impl Generation {
@@ -508,6 +512,7 @@ impl Generation {
             render: RenderState::new(),
             params,
             carry_writeback_values: false,
+            carry_writeback_sequences: [0; PARAM_COUNT],
         }
     }
 
@@ -520,6 +525,7 @@ impl Generation {
             render: RenderState::prepared(node, maxblock),
             params: Arc::new(ParameterBank::new(values)),
             carry_writeback_values: false,
+            carry_writeback_sequences: [0; PARAM_COUNT],
         }
     }
 }
@@ -1126,6 +1132,7 @@ pub struct GenerationExchange {
     published: AtomicPtr<Generation>,
     retired: [AtomicPtr<Generation>; 2],
     reset_generation: AtomicU64,
+    writeback_sequences: [AtomicU64; PARAM_COUNT],
 }
 
 // Safety: the host adapter must uphold the module threading contract. Control
@@ -1141,17 +1148,34 @@ impl GenerationExchange {
             published: AtomicPtr::new(null_mut()),
             retired: [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())],
             reset_generation: AtomicU64::new(0),
+            writeback_sequences: std::array::from_fn(|_| AtomicU64::new(0)),
         }
     }
 
     /// Publish a fully prepared generation. Runs off the audio thread with the
     /// control state serialized by the adapter. A previously unconsumed
     /// prepared generation is dropped here because it never entered audio.
-    pub fn publish(&self, control: &mut ControlState, prepared: Box<Generation>) {
+    pub fn publish(&self, control: &mut ControlState, mut prepared: Box<Generation>) {
+        if prepared.carry_writeback_values {
+            prepared.carry_writeback_sequences = std::array::from_fn(|index| {
+                self.writeback_sequences[index].load(Acquire)
+            });
+        }
         control.current_params = prepared.params.clone();
         let old = self.published.swap(Box::into_raw(prepared), AcqRel);
         if !old.is_null() {
             drop(unsafe { Box::from_raw(old) });
+        }
+    }
+
+    /// Record one completed explicit-automation writeback epoch per lane. The
+    /// host adapter calls this after applying a control block; the exchange
+    /// uses only monotonic epochs and never inspects audio-owned state here.
+    pub fn note_automation_writeback(&self, automation: &AutomationBlock) {
+        for (index, sequence) in self.writeback_sequences.iter().enumerate() {
+            if automation.count[index] > 0 {
+                sequence.fetch_add(1, AcqRel);
+            }
         }
     }
 
@@ -1193,7 +1217,9 @@ impl GenerationExchange {
             let incoming = &mut *self.generation.get();
             if incoming.carry_writeback_values {
                 for index in 0..PARAM_COUNT {
-                    if prepared.render.automation.count[index] > 0 {
+                    let writeback_advanced = self.writeback_sequences[index].load(Acquire)
+                        != incoming.carry_writeback_sequences[index];
+                    if writeback_advanced && prepared.render.automation.count[index] > 0 {
                         incoming.params.values[index]
                             .store(prepared.params.values[index].load(Relaxed), Relaxed);
                     }

@@ -222,11 +222,14 @@ outgoing block therefore cannot overwrite either the replacement patch values
 or a control edit made after publication. Explicit queued host automation
 remains authoritative for the block and generation that received it. Local
 ENV preservation replacements are the one deliberate carry-forward case:
-when the incoming generation is adopted, lanes with explicit writeback in the
-outgoing generation's last control block copy that final value into the new
-bank before its first render. This atomic handoff preserves racing host
-automation without exposing structural lanes as host parameters; preset and
-program replacements do not opt in and keep their authored values.
+the exchange records bounded explicit-automation writeback epochs, and when
+the incoming generation is adopted a lane copies the outgoing final value only
+if that lane's writeback epoch advanced after the replacement was published.
+This atomic handoff preserves racing host automation without exposing
+structural lanes as host parameters. A writeback already complete before
+publication cannot contaminate a pending preset or overwrite a control edit
+made on the replacement bank. Preset and program replacements do not opt in
+and keep their authored values.
 
 Structural controls are not exposed as continuous host automation until their
 transition contract is reviewed. Factory preset selection is therefore not a

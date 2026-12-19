@@ -288,6 +288,7 @@ impl IAudioProcessorTrait for Plugin {
             self.filter_editor_echoes(&mut render.automation, params);
             self.note_host_automation(&render.automation, 0, params);
             flush_automation_params(params, &render.automation, 0);
+            self.exchange.note_automation_writeback(&render.automation);
             self.finish_host_automation(&render.automation);
             if let Some(value) = program_change {
                 self.request_program_change(value);
@@ -321,6 +322,7 @@ impl IAudioProcessorTrait for Plugin {
         self.filter_editor_echoes(&mut render.automation, params);
         self.note_host_automation(&render.automation, frames, params);
         flush_automation_params(params, &render.automation, frames);
+        self.exchange.note_automation_writeback(&render.automation);
         self.finish_host_automation(&render.automation);
         if let Some(value) = program_change {
             self.request_program_change(value);
