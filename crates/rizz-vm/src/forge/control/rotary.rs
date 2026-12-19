@@ -47,11 +47,16 @@ const _: () = assert!(ROTARY_CONTROL_MINIMUM_SIZE.width < ROTARY_CONTROL_COMPACT
 
 /// Canonical concise caption for production rotary scalar controls. Keys are
 /// deliberately enumerated so hosts cannot invent inconsistent captions for
-/// the shared instrument surface. Step-sequencer lanes and matrix slots are
-/// intentionally outside this rotary component.
+/// the shared instrument surface. Step-sequencer lanes are intentionally
+/// outside this rotary component.
 pub fn rotary_control_caption(key: &str) -> Option<&'static str> {
     if key == "glide.time" {
         return Some("Glide time");
+    }
+    if let Some(slot) = super::super::modulation::depth_slot(key)
+        && (1..=16).contains(&slot)
+    {
+        return Some("Depth");
     }
     match key {
         "macro1" => return Some("Macro 1"),
@@ -763,7 +768,8 @@ mod tests {
         );
         assert_eq!(rotary_control_caption("lfo4.rate"), Some("Free rate"));
         assert_eq!(rotary_control_caption("lfo1.step.1.value"), None);
-        assert_eq!(rotary_control_caption("matrix.1.depth"), None);
+        assert_eq!(rotary_control_caption("matrix.1.depth"), Some("Depth"));
+        assert_eq!(rotary_control_caption("matrix.17.depth"), None);
     }
 
     #[test]
@@ -806,6 +812,30 @@ mod tests {
             super::super::ScalarGestureEnd::Commit { changed: true }
         );
         assert_eq!(d.value("macro1"), Some(json!(0.75)));
+    }
+
+    #[test]
+    fn matrix_depth_cancellation_restores_implicit_route_representation() {
+        let mut d = draft();
+        d.route(
+            1,
+            Some(json!({"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32})),
+        )
+        .unwrap();
+        assert!(d.patch()["set"].get("matrix.1.depth").is_none());
+        assert!((d.plain("matrix.1.depth").unwrap() - 0.32).abs() < 1e-9);
+
+        let mut transaction = rotary_control_begin(&d, "matrix.1.depth").unwrap();
+        assert!(rotary_control_type(&mut transaction, &mut d, "0.6").unwrap());
+        assert!((d.plain("matrix.1.depth").unwrap() - 0.6).abs() < 1e-9);
+        assert!(d.patch()["set"].get("matrix.1.depth").is_some());
+        let end = transaction.cancel(&mut d).unwrap();
+        assert!(matches!(
+            end,
+            super::super::ScalarGestureEnd::Cancel { restored: true }
+        ));
+        assert!(d.patch()["set"].get("matrix.1.depth").is_none());
+        assert!((d.plain("matrix.1.depth").unwrap() - 0.32).abs() < 1e-9);
     }
 
     #[test]

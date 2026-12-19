@@ -999,6 +999,14 @@ fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
     h.run_steps(3);
     assert!(h.state().1.plain("lfo1.rate").unwrap() > rate_before);
 
+    let depth_before = h.state().1.plain("matrix.1.depth").unwrap();
+    h.get_by_label("Depth · matrix.1.depth").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.state().1.plain("matrix.1.depth").unwrap() > depth_before);
+    assert!(h.state().1.patch()["set"].get("matrix.1.depth").is_some());
+
     h.state_mut().0.page = Page::Instrument;
     h.run_steps(5);
     h.get_by_label("Macro 1 · macro1").focus();
