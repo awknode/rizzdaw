@@ -7,6 +7,7 @@ mod bounce;
 mod browser;
 pub mod browser_index;
 pub mod browser_preview;
+pub mod monitor;
 pub use browser::{BrowserImportDone, BrowserImportPoll};
 mod collect;
 mod comp;
@@ -246,6 +247,7 @@ impl DocumentController {
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        self.audio.monitor.silence();
         self.audio.send(TransportCmd::Stop)
     }
 

@@ -956,6 +956,7 @@ impl Compiler<'_> {
             }
         }
         let mut has_score = false;
+        let mut midi_banks = crate::forge_patch::RecipeBanks::default();
         let blocked = if doc.tracks().iter().any(|t| t.native_instrument().is_some()) {
             crate::forge_score::blocked_ids(doc)
         } else {
@@ -988,20 +989,42 @@ impl Compiler<'_> {
             }
             let mut forge = None;
             let mut forge_info = None;
+            let live_midi = t.native_instrument().is_some() && crate::forge_score::live_midi(t);
             if let Some(slot) = t.native_instrument().filter(|s| s.enabled) {
-                let prepare = || {
+                let mut prepare = || {
                     if hosted {
                         return Err("Track already has a hosted instrument");
                     }
-                    let source =
-                        crate::forge_score::read_indexed(doc, t, slot.id, &time_map, &blocked)?;
-                    let left = note_budget
-                        .checked_sub(source.notes.len())
-                        .ok_or("Plan exceeds 65536 instrument notes")?;
-                    let patch = self.processors.forge_patch(doc, t, &source)?;
-                    let node =
-                        crate::forge_node::ForgeNode::prepare(time_map, patch, &source.notes)
-                            .map_err(|_| "Unsupported Forge patch or score")?;
+                    // Direct MIDI is self-contained, including during detached
+                    // preflight. Only the print path needs a host WAV resolver.
+                    let reserve = |count| {
+                        note_budget
+                            .checked_sub(count)
+                            .ok_or("Plan exceeds 65536 instrument notes")
+                    };
+                    let (patch, notes, left) = if live_midi {
+                        let (patch, notes) = crate::forge_print::BoundSource::live_midi(
+                            doc,
+                            t,
+                            slot,
+                            &time_map,
+                            &mut midi_banks,
+                        )
+                        .map_err(|_| "Invalid Forge MIDI clips, slot or project inputs")?;
+                        let left = reserve(notes.len())?;
+                        (patch, notes, left)
+                    } else {
+                        let source =
+                            crate::forge_score::read_indexed(doc, t, slot.id, &time_map, &blocked)?;
+                        let left = reserve(source.notes.len())?;
+                        (
+                            self.processors.forge_patch(doc, t, &source)?,
+                            source.notes,
+                            left,
+                        )
+                    };
+                    let node = crate::forge_node::ForgeNode::prepare(time_map, patch, &notes)
+                        .map_err(|_| "Unsupported Forge patch or score")?;
                     Ok((node, left))
                 };
                 match prepare() {
@@ -1026,6 +1049,13 @@ impl Compiler<'_> {
                         note_budget = left;
                         has_score = true;
                     }
+                    Err(reason) if live_midi => {
+                        self.report.error(
+                            CompileIssueKind::Validation,
+                            format!("{}: {reason}", t.name()),
+                        );
+                        return Err(self.report);
+                    }
                     Err(reason) => self.report.warn(
                         CompileIssueKind::Validation,
                         format!("{}: {reason}; using Forge compatibility print", t.name()),
@@ -1034,7 +1064,14 @@ impl Compiler<'_> {
             }
             let mut clips = Vec::with_capacity(t.clips().len());
             let mut earlier_end = Ticks::ZERO;
-            for (i, c) in t.clips().iter().enumerate().filter(|_| forge.is_none()) {
+            // A disabled direct instrument is silent; its editable clips are
+            // never a second synth layer or a compatibility audio source.
+            for (i, c) in t
+                .clips()
+                .iter()
+                .enumerate()
+                .filter(|_| !live_midi && forge.is_none())
+            {
                 if i >= 2 {
                     earlier_end = earlier_end.max(t.clips()[i - 2].end());
                 }
@@ -1873,6 +1910,86 @@ pub(crate) fn rescale(v: i64, to: u32, from: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detached_live_midi_is_the_only_source_and_rejects_mixed_wrappers() {
+        use rizz_core::{
+            Clip, MediaId, MediaRef, NativeInstrumentSlot, Passthrough, ProjectId, ProjectMeta,
+            Rgb, Track, document::Blake3Hex,
+        };
+        use serde_json::json;
+
+        struct NoAudio;
+        impl MediaProvider for NoAudio {
+            fn decoded(&self, _: &MediaRef, _: u32) -> Option<Arc<dyn crate::MediaBuffer>> {
+                panic!("direct MIDI must not resolve audio")
+            }
+        }
+        let mid = MediaId::new();
+        let media = MediaRef::new(
+            mid,
+            "C:/fixtures/Pattern.wav",
+            Blake3Hex::new("ab".repeat(32)).unwrap(),
+            1,
+            48_000,
+            96_000,
+        )
+        .unwrap();
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "MIDI",
+            "2026-12-19T00:00:00Z",
+            "0.1.0",
+        ))
+        .with_media(Arc::new(media));
+        let fields = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic",
+            "notes":[{"start":0,"duration":960,"key":48,"velocity":100}]
+        }}});
+        let clip = Clip::new(ClipId::new(), mid, Ticks::ZERO, Ticks(3840))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let slot = NativeInstrumentSlot {
+            id: DeviceId::new(),
+            enabled: true,
+            patch_json: json!({"version":1,"set":{}}).to_string(),
+        };
+        let track = Track::new(TrackId::new(), "Live", Rgb::new(1, 2, 3))
+            .with_native_instrument(Some(slot.clone()))
+            .with_passthrough(Passthrough::from_json(
+                r#"{"org.rizzdaw.live-midi":1}"#.to_owned(),
+            ))
+            .with_clip(Arc::new(clip.clone()));
+        let build = |track| {
+            crate::compile(
+                &doc.clone().with_tracks(vec![Arc::new(track)]),
+                &NoAudio,
+                &crate::DspProcessorFactory,
+                &crate::NoPlugins,
+                EngineConfig::default(),
+            )
+        };
+        let plan = build(track.clone()).unwrap();
+        assert_eq!(plan.device_available(slot.id), Some(true));
+        assert!(plan.tracks[0].clips.is_empty());
+        let mut renderer = crate::OfflineRenderer::new(Arc::new(plan), 64).unwrap();
+        let (mut l, mut r) = ([0.; 1024], [0.; 1024]);
+        crate::alloc_guard::assert_no_alloc(|| renderer.render_into(&mut l, &mut r));
+        assert!(l.iter().any(|s| s.abs() > 0.001));
+
+        let disabled = track
+            .clone()
+            .with_native_instrument(Some(NativeInstrumentSlot {
+                enabled: false,
+                ..slot
+            }));
+        let plan = build(disabled).unwrap();
+        assert!(plan.tracks[0].clips.is_empty() && plan.tracks[0].forge.is_none());
+        let mut mixed = fields;
+        mixed[crate::forge_score::KEY] = json!({});
+        let clip = clip.with_passthrough(Passthrough::from_json(mixed.to_string()));
+        assert!(build(track.with_clips(vec![Arc::new(clip)])).is_err());
+    }
 
     #[test]
     fn rescale_rounds_half_away() {

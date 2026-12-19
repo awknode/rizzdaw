@@ -1,0 +1,218 @@
+//! Cross the device callback with clipless direct instruments. Only the
+//! queued attack can produce sound, even while the transport is playing.
+use super::super::monitor::{self, Input, Voice};
+use super::*;
+use rizz_core::{
+    BuiltinKind, DeviceId, DeviceKind, DeviceSlot, NativeInstrumentSlot, ParamValues, Passthrough,
+    ProjectId, ProjectMeta, Rgb, TempoBpm, Track,
+};
+use rizz_engine::forge_score::LIVE_MIDI_KEY;
+use serde_json::json;
+
+const FRAMES: usize = 2048;
+const ON: Input = Input::NoteOn {
+    sample: 0,
+    channel: 0,
+    pitch: 69,
+    note_id: 1,
+    velocity: 1.,
+};
+
+fn direct(owner: TrackId, slot: DeviceId) -> Track {
+    Track::new(owner, "Direct", Rgb::new(1, 2, 3))
+        .with_native_instrument(Some(NativeInstrumentSlot {
+            id: slot,
+            enabled: true,
+            patch_json: json!({"version":1,"set":{
+                "osc1.level":0.5,"osc1.random":0,"osc2.level":0,
+                "filter1.mode":"off","env1.sustain":1
+            }})
+            .to_string(),
+        }))
+        .with_passthrough(Passthrough::from_json(
+            json!({(LIVE_MIDI_KEY):1}).to_string(),
+        ))
+}
+
+struct Studio {
+    renderer: Renderer,
+    control: monitor::Control,
+    handle: EngineHandle,
+    _retired: RetireQueue,
+    doc: Document,
+    plan: Arc<RenderPlan>,
+}
+
+impl Studio {
+    fn new(track: &Track, playing: bool) -> Result<Self> {
+        let (control, monitor) = monitor::channel();
+        let (prepared, rx) = mpsc::channel();
+        let mut renderer = Renderer {
+            engine: None,
+            positions: Vec::new(),
+            monitor,
+            prepared,
+            position_ticks: Arc::new(AtomicI64::new(0)),
+        };
+        renderer.prepare(48_000, FRAMES);
+        let (config, mut handle, retired) = rx.try_recv()??;
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Wet",
+            "2026-01-01T00:00:00Z",
+            "1",
+        ))
+        .with_tempo(TempoBpm::new(120.)?)
+        .with_track(Arc::new(track.clone()));
+        let plan = compile(
+            &doc,
+            &MediaCacheProvider::new(Arc::new(MediaCache::new())),
+            &DspProcessorFactory::new(),
+            &NoPlugins,
+            config,
+        )
+        .map_err(|r| anyhow!("test plan: {:?}", r.errors))?;
+        let plan = Arc::new(plan);
+        handle.submit_plan(plan.clone())?;
+        if playing {
+            handle.transport(TransportCmd::Play)?;
+        }
+        let mut studio = Self {
+            renderer,
+            control,
+            handle,
+            _retired: retired,
+            doc,
+            plan,
+        };
+        studio.attack(track)?;
+        Ok(studio)
+    }
+
+    fn attack(&mut self, track: &Track) -> Result<()> {
+        let slot = track.native_instrument().unwrap();
+        self.control.install_track(
+            Voice::prepare_following(track, 48_000, 4096, 120.)?,
+            track.id(),
+            slot.id,
+        )?;
+        self.control.inputs(&[ON])
+    }
+
+    fn replace(&mut self, track: Option<Track>) -> Result<()> {
+        self.doc = self
+            .doc
+            .clone()
+            .with_tracks(track.into_iter().map(Arc::new).collect());
+        let plan = recompile(
+            &self.doc,
+            &MediaCacheProvider::new(Arc::new(MediaCache::new())),
+            &DspProcessorFactory::new(),
+            &NoPlugins,
+            self.renderer.engine.as_ref().unwrap().config(),
+            &self.plan,
+        )
+        .map_err(|r| anyhow!("replacement plan: {:?}", r.errors))?;
+        self.plan = Arc::new(plan);
+        self.handle.submit_plan(self.plan.clone())?;
+        Ok(())
+    }
+
+    fn block(&mut self) -> [Vec<f32>; 2] {
+        let mut left = vec![f32::NAN; FRAMES];
+        let mut right = left.clone();
+        self.renderer.process(&mut [&mut left, &mut right], FRAMES);
+        assert!(!self.renderer.engine.as_ref().unwrap().is_faulted());
+        assert!(left.iter().chain(&right).all(|s| s.is_finite()));
+        [left, right]
+    }
+}
+
+// Compare every settled sample against a simultaneous, unmuted renderer
+// without inserts. Allow 20 ms (960 frames) for mixer smoothing at 48 kHz.
+fn compare(wet: &mut Studio, reference: &mut Studio, gains: [f32; 2]) {
+    let actual = wet.block();
+    let expected = reference.block();
+    for (ch, gain) in gains.into_iter().enumerate() {
+        assert!(expected[ch][960..].iter().any(|x| x.abs() > 1e-3));
+        for (i, (&sample, &source)) in actual[ch].iter().zip(&expected[ch]).enumerate().skip(960) {
+            let target = source * gain;
+            assert!(
+                (sample - target).abs() < 1e-6,
+                "{ch}:{i}: {sample} vs {target}"
+            );
+        }
+    }
+}
+
+#[test]
+fn renderer_routes_one_held_attack_through_insert_pan_gain_and_mute() -> Result<()> {
+    for playing in [false, true] {
+        let track = direct(TrackId::new(), DeviceId::new());
+        let mut reference = Studio::new(&track, playing)?;
+        let insert = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::GainPan))
+            .with_params(ParamValues::new().with("phase_invert_l", 1.));
+        let track = track.with_devices(vec![Arc::new(insert)]);
+        let mut wet = Studio::new(&track, playing)?;
+
+        // Gain/Pan adds its own constant-power centre and inverts L. A dry
+        // monitor mixed after the graph would spoil the polarity and ratios.
+        let centre = std::f32::consts::FRAC_1_SQRT_2;
+        compare(&mut wet, &mut reference, [-centre, centre]);
+        assert_eq!(wet.handle.status().snapshot().playing, playing);
+        let mix = wet.plan.track_mix_params(track.id()).unwrap().clone();
+        mix.set(MIX_PAN_SLOT, -1.);
+        compare(&mut wet, &mut reference, [-1., 0.]);
+        mix.set(MIX_VOLUME_SLOT, -20.);
+        compare(&mut wet, &mut reference, [-0.1, 0.]);
+        mix.set(MIX_PAN_SLOT, 1.);
+        compare(&mut wet, &mut reference, [0., 0.1]);
+        // Rebuild at the document's original centre and unity settings.
+        // Muting should suppress the signal without killing the held key.
+        wet.replace(Some(track.clone().with_mute(true)))?;
+        compare(&mut wet, &mut reference, [0., 0.]);
+        wet.replace(Some(track))?;
+        compare(&mut wet, &mut reference, [-centre, centre]);
+    }
+    Ok(())
+}
+
+#[test]
+fn renderer_does_not_redirect_held_or_queued_input_after_a_plan_swap() -> Result<()> {
+    let owner = TrackId::new();
+    let slot = DeviceId::new();
+    let track = direct(owner, slot);
+    for playing in [false, true] {
+        for replacement in [
+            None,
+            Some(direct(owner, DeviceId::new())),
+            Some(direct(TrackId::new(), slot)),
+        ] {
+            let mut studio = Studio::new(&track, playing)?;
+            assert!(studio.block()[0].iter().any(|s| s.abs() > 1e-3));
+            studio.control.inputs(&[Input::NoteOn {
+                sample: 0,
+                channel: 0,
+                pitch: 72,
+                note_id: 2,
+                velocity: 1.,
+            }])?;
+            studio.replace(replacement.clone())?;
+            // No clips, sends or effect tails: neither a stale binding nor
+            // a dry fallback may reach even the first frame of the new plan.
+            assert!(studio.block().iter().flatten().all(|&s| s == 0.));
+            let next = match replacement {
+                Some(next) => next,
+                None => {
+                    // Undoing deletion must not replay either old attack.
+                    studio.replace(Some(track.clone()))?;
+                    assert!(studio.block().iter().flatten().all(|&s| s == 0.));
+                    track.clone()
+                }
+            };
+            studio.attack(&next)?;
+            assert!(studio.block()[0].iter().any(|s| s.abs() > 1e-3));
+        }
+    }
+    Ok(())
+}

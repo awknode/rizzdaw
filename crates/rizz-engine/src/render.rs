@@ -295,9 +295,19 @@ fn read_input<'a>(
     (a, b)
 }
 
+/// Optional track I/O borrowed for a single graph chunk.
+pub(crate) enum TrackIo<'chunk, 'callback> {
+    Capture(usize, &'chunk mut [[f32; 2]]),
+    Monitor {
+        index: usize,
+        source: &'chunk mut (dyn crate::TrackMonitor + 'callback),
+        stopped_at: i64,
+    },
+}
+
 /// Processes `n` frames of every track and the master bus. `tgain` holds the
 /// per-sample transport fade gain applied to the final mix. The master
-/// output is left in `rt.master.l/r[..n]`.
+/// output is left in `rt.master.l/r[..n]`. Returns whether live input was routed.
 pub(crate) fn process_graph(
     plan: &RenderPlan,
     rt: &mut RtState,
@@ -305,10 +315,11 @@ pub(crate) fn process_graph(
     tgain: &[f32],
     meters: &mut rtrb::Producer<MeterFrame>,
     time: PluginTransport,
-    capture: Option<(usize, &mut [[f32; 2]])>,
-) {
+    mut io: Option<TrackIo<'_, '_>>,
+) -> bool {
     let master = &mut rt.master;
     let mut monitor = false;
+    let mut routed = false;
     let positions = rt.positions.get(..n).unwrap_or_default();
     // The schedule guarantees all incoming edges point into `done`.
     for (i, info) in plan.tracks.iter().enumerate() {
@@ -362,7 +373,19 @@ pub(crate) fn process_graph(
             } else {
                 node.render(positions, l, r);
             }
-            let invalid = node.invalid_samples().saturating_sub(before);
+            let mut invalid = node.invalid_samples().saturating_sub(before);
+            if let Some(TrackIo::Monitor {
+                index,
+                source: live,
+                stopped_at,
+            }) = &mut io
+                && *index == i
+            {
+                // Live input follows the transport, not the score's delayed clock.
+                monitor |= live.mix(positions, *stopped_at, l, r);
+                routed = true;
+                invalid = invalid.saturating_add(scrub(l, r));
+            }
             if invalid != 0 {
                 source
                     .nonfinite
@@ -407,7 +430,7 @@ pub(crate) fn process_graph(
     }
     // Read the same post-fader planes as sends and keys. Final-mix PDC
     // below mutates these buffers in-place, so capture before that step.
-    if let Some((index, dst)) = capture
+    if let Some(TrackIo::Capture(index, dst)) = io
         && let Some(track) = rt.tracks.get(index)
     {
         for (pair, (&l, &r)) in dst.iter_mut().zip(track.l.iter().zip(&track.r)) {
@@ -456,6 +479,7 @@ pub(crate) fn process_graph(
             push_meter(meters, MeterTarget::Master, m);
         }
     }
+    routed
 }
 
 /// Volume → audible (mute/solo) → pan or bus balance, smoothed per sample,

@@ -1052,6 +1052,10 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
     true
 }
 
+pub(crate) fn keybed_physical_up(s: &mut Studio, event: &rune::KeyEvent, _tx: &mut Tx) -> bool {
+    forge::keybed::physical_up(s, event)
+}
+
 pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused()
         || s.prompt.is_some()
@@ -1389,6 +1393,7 @@ fn main() -> anyhow::Result<()> {
     // necessary because focused controls otherwise consume Space before AppSpec::on_key.
     let mut app = app
         .on_key_capture(studio_key_capture)
+        .on_key_up_capture(keybed_physical_up)
         .settle_ready(std::time::Duration::from_secs(10), |s: &Studio| {
             !s.browser.work_active()
                 && !s.song.ctl.browser_import_active()

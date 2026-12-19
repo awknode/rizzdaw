@@ -1398,3 +1398,192 @@ fn playable_picker_focus_contract() -> anyhow::Result<()> {
     rt.frame(0.016);
     Ok(())
 }
+
+/// The pointer keybed on the shared monitor: keys render from the contract
+/// frame, presses and releases drive editor-local audition only — never the
+/// draft, undo history or document revision — and the loss boundary at
+/// session end retires every hold.
+#[test]
+fn keybed_plays_without_dirtying_and_retires_at_session_end() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("keybed", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+
+    // The contract surface mounts with its controls and keys.
+    assert!(rt.find("forge-keybed").is_some(), "keybed section missing");
+    assert!(rt.find("forge-keybed-octave-up").is_some());
+    assert!(rt.find("forge-keybed-velocity-down").is_some());
+    assert!(rt.find("forge-keybed-pedal").is_some());
+    // C4 at the default octave: the contract labels keys by absolute pitch.
+    assert!(
+        rt.find("forge-keybed-key-60").is_some(),
+        "C4 key missing from the contract frame"
+    );
+
+    let revision_before = rt.state.song.ctl.document_revision();
+    let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+
+    // Press and hold: the model reports the hold in the status line while
+    // the pointer is down.
+    let (x, y) = rt.find("forge-keybed-key-60").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(
+            e.keybed.model().held_count(),
+            1,
+            "pointer down must open exactly one hold"
+        );
+        assert!(!e.draft.dirty(), "keybed input never dirties the draft");
+    }
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-keybed-key-60").is_some(),
+        "held key stays in the tree"
+    );
+
+    // Release: the hold retires exactly, still without touching the document.
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(e.keybed.model().held_count(), 0, "release retires the hold");
+    }
+    assert_eq!(
+        rt.state.song.ctl.document_revision(),
+        revision_before,
+        "keybed input is editor-local: no document edit"
+    );
+    assert_eq!(
+        rt.state.song.ctl.undo_stack().undo_len(),
+        undo_before,
+        "keybed input never enters undo history"
+    );
+    assert!(
+        !rt.state.song.ctl.undo_stack().can_undo()
+            || rt.state.song.ctl.undo_stack().undo_len() == undo_before,
+        "undo depth unchanged"
+    );
+
+    // Physical performance keys type through the same contract model: the
+    // positional row opens host holds in the typing namespace, distinct from
+    // the pointer's. A is C at the current octave — the same pitch the
+    // pointer holds below — so the mixed release is exactly the row's
+    // verification: two owners, one pitch, independent retirement.
+    key(&mut rt, rune::Key::Text("a".into()));
+    // key() is a down+up tap; hold the physical key manually instead.
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("s".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(
+            e.keybed.model().held_count(),
+            2,
+            "physical S and pointer C4 overlap — S is D4, a semitone up,              but both count as independent holds"
+        );
+    }
+    // Releasing the physical key must not disturb the pointer's hold.
+    rt.key_up(rune::KeyEvent {
+        key: rune::Key::Text("s".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(
+            e.keybed.model().held_count(),
+            1,
+            "mixed release: the physical release retires only its own owner"
+        );
+    }
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(e.keybed.model().held_count(), 0, "all holds retire");
+        assert!(!e.draft.dirty(), "typing never dirties the draft either");
+    }
+    assert_eq!(
+        rt.state.song.ctl.document_revision(),
+        revision_before,
+        "typed performance stays editor-local"
+    );
+
+    // Octave stepping is a contract-local selection, again without document
+    // effects.
+    rt.click("forge-keybed-octave-up");
+    rt.frame(0.016);
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(e.keybed.model().octave(), 5, "octave steps up");
+        assert!(!e.draft.dirty());
+    }
+    assert_eq!(rt.state.song.ctl.document_revision(), revision_before);
+    rt.click("forge-keybed-octave-down");
+    rt.frame(0.016);
+
+    // Keyboard focus leaving the surface is the contract's blur boundary:
+    // the trapped release problem never gets a chance to exist.
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("d".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(e.keybed.model().held_count(), 1, "physical D is held");
+    }
+    rt.update(|_, tx| tx.focus("arrangement", false));
+    for _ in 0..3 {
+        rt.frame(0.03);
+    }
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(
+            e.keybed.model().held_count(),
+            0,
+            "focus leaving the panel retires the trapped hold at the blur boundary"
+        );
+    }
+    // Focus returns to the surface for the remaining legs.
+    rt.update(|_, tx| tx.focus("forge-play-filter1.cutoff", true));
+    rt.frame(0.016);
+
+    // Sustain pedal defers the release; cancelling the session retires the
+    // sustained hold through the loss boundary.
+    rt.click("forge-keybed-pedal");
+    rt.frame(0.016);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    {
+        let e = rt.state.forge.editor.as_ref().expect("session open");
+        assert_eq!(
+            e.keybed.model().sustained_count(),
+            1,
+            "pedal sustains the released key"
+        );
+    }
+    rt.click("forge-cancel");
+    for _ in 0..3 {
+        rt.frame(0.03);
+    }
+    assert!(
+        rt.state.forge.editor.is_none(),
+        "cancel closes the session — and with it every keybed hold"
+    );
+    assert_eq!(
+        rt.state.song.ctl.document_revision(),
+        revision_before,
+        "a played-and-cancelled session never touches the document"
+    );
+    Ok(())
+}

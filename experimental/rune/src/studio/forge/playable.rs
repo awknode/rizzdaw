@@ -594,7 +594,8 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     let gap = 10.;
     let captions = h >= 260.;
     let column_h = knob_size + if captions { 74. } else { 58. };
-    let content_h = 2. * pad + 20. + 28. + 2. * gap + column_h;
+    let keybed_h = super::keybed::required_height(w);
+    let content_h = 2. * pad + 20. + 28. + 3. * gap + column_h + keybed_h;
     let height = h.max(content_h);
     let content_w = 2. * pad + SCALARS.len() as f32 * (knob_size + 30.);
     let width = w.max(content_w);
@@ -621,8 +622,20 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
         .radius(t.panel_radius)
         .child(header)
         .child(bar)
-        .child(body);
-    let panel = dock.finish(panel);
+        .child(body)
+        .child(super::keybed::view(s, e, t, width));
+    let panel = dock
+        .finish(panel)
+        .chain_on_key(|s: &mut Studio, event, tx| super::keybed::physical_down(s, event, tx))
+        .chain_on_key_up(|s: &mut Studio, event, _tx| super::keybed::physical_up(s, event))
+        // Keyboard focus leaving the surface — the arrangement, a modal, or
+        // the window deactivating — is the contract's blur boundary: retire
+        // every hold exactly once rather than risk a trapped release.
+        .chain_on_focus_within_change(|s: &mut Studio, within, _tx| {
+            if !within {
+                super::keybed::host_loss(s);
+            }
+        });
     if width > w || height > h {
         let inner = if width > w {
             row().size(w, height).min_h(height).scroll_x().child(panel)

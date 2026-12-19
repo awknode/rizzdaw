@@ -1,0 +1,522 @@
+//! Selected-instrument monitor. The device callback owns the prepared voice;
+//! UI publishes by value, then reclaims replaced voices on the document thread.
+//! A cancellation counter is independent of both queues: a full queue can
+//! never swallow the last key-up and leave a voice sounding indefinitely.
+use anyhow::{Result, ensure};
+use rizz_core::{DeviceId, TrackId};
+use rizz_engine::{Engine, TrackMonitor};
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
+pub use rizz_engine::forge_studio::{Event as Input, StudioInstrument as Voice};
+pub(super) const BLOCK: usize = rizz_engine::forge_studio::MAX_FRAMES;
+const EVENTS: usize = 128;
+type Target = (TrackId, DeviceId);
+enum Message {
+    Install(Voice, Option<Target>),
+    Event(Input),
+}
+
+pub(super) struct Control {
+    tx: Producer<(u64, Message)>,
+    returned: Consumer<Voice>,
+    cancel: Arc<AtomicU64>,
+    installed: bool,
+}
+
+pub(super) struct Output {
+    rx: Consumer<(u64, Message)>,
+    retired: Producer<Voice>,
+    cancel: Arc<AtomicU64>,
+    epoch: u64,
+    voice: Option<Voice>,
+    target: Option<Target>,
+    tail: usize,
+    pending_return: Option<Voice>,
+    inputs: Vec<Input>,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    sounding: bool,
+}
+
+pub(super) fn channel() -> (Control, Output) {
+    let (tx, rx) = RingBuffer::new(EVENTS);
+    let (retired, returned) = RingBuffer::new(2);
+    let cancel = Arc::new(AtomicU64::new(0));
+    (
+        Control {
+            tx,
+            returned,
+            cancel: cancel.clone(),
+            installed: false,
+        },
+        Output {
+            rx,
+            retired,
+            cancel,
+            epoch: 0,
+            voice: None,
+            target: None,
+            tail: 0,
+            pending_return: None,
+            inputs: Vec::with_capacity(EVENTS),
+            left: vec![0.; BLOCK],
+            right: vec![0.; BLOCK],
+            sounding: false,
+        },
+    )
+}
+
+impl Control {
+    pub(super) fn silence(&self) {
+        self.cancel.fetch_add(1, Ordering::Release);
+    }
+
+    pub(super) fn install(&mut self, instrument: Voice) -> Result<()> {
+        self.publish(instrument, None)
+    }
+
+    pub(super) fn install_track(
+        &mut self,
+        instrument: Voice,
+        track: TrackId,
+        slot: DeviceId,
+    ) -> Result<()> {
+        self.publish(instrument, Some((track, slot)))
+    }
+
+    fn publish(&mut self, instrument: Voice, target: Option<Target>) -> Result<()> {
+        self.silence();
+        self.installed = false;
+        while self.returned.pop().is_ok() {}
+        // Don't let control-side patch churn retain a queue of large voices.
+        let epoch = self.cancel.load(Ordering::Relaxed);
+        ensure!(
+            self.tx.slots() == EVENTS
+                && self
+                    .tx
+                    .push((epoch, Message::Install(instrument, target)))
+                    .is_ok(),
+            "Finish the current keyboard block first"
+        );
+        self.installed = true;
+        Ok(())
+    }
+
+    pub(super) fn inputs(&mut self, inputs: &[Input]) -> Result<()> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        ensure!(self.installed, "Choose an instrument first");
+        // Reserve before scanning, so even an oversized drain costs at most
+        // EVENTS checks. No prefix is visible until fill_from_iter commits
+        // the entire chunk (including both halves of a wrapping write).
+        let Ok(chunk) = self.tx.write_chunk_uninit(inputs.len()) else {
+            self.silence();
+            anyhow::bail!("Keyboard input full · released held notes");
+        };
+        if inputs.iter().any(|input| input.sample() != 0) {
+            self.silence();
+            anyhow::bail!("Live keyboard events must target the next block");
+        }
+        let epoch = self.cancel.load(Ordering::Relaxed);
+        chunk.fill_from_iter(inputs.iter().map(|&input| (epoch, Message::Event(input))));
+        Ok(())
+    }
+}
+
+impl Output {
+    fn reset_if_requested(&mut self) {
+        let now = self.cancel.load(Ordering::Acquire);
+        if now != self.epoch {
+            self.epoch = now;
+            self.inputs.clear();
+            if let Some(voice) = &mut self.voice {
+                voice.panic();
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn mix(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        self.mix_following(out, &vec![-1; frames], 0);
+    }
+
+    #[cfg(test)]
+    pub(super) fn mix_following(
+        &mut self,
+        out: &mut [&mut [f32]],
+        positions: &[i64],
+        stopped_at: i64,
+    ) {
+        if positions.is_empty() {
+            return;
+        }
+        self.begin();
+        self.add(out, positions, stopped_at, 0.25);
+    }
+
+    /// Take one input snapshot per device callback, even when the engine
+    /// must split it into multiple graph chunks.
+    pub(super) fn process(
+        &mut self,
+        engine: &mut Engine,
+        out: &mut [&mut [f32]],
+        positions: &mut [i64],
+    ) {
+        let frames = positions.len();
+        if frames == 0 {
+            engine.process_block(out, frames);
+            return;
+        }
+        self.begin();
+        if !self.sounding && self.tail == 0 {
+            engine.process_block(out, frames);
+        } else if let Some(target) = self.target {
+            let tail = engine.config().sample_rate as usize * 2;
+            let mut source = Routed {
+                output: self,
+                target,
+                tail,
+            };
+            if !engine.process_block_with_monitor(out, frames, &mut source) {
+                // A deleted/replaced slot cannot inherit the old key state,
+                // and a later undo must not replay the queued attack.
+                self.inputs.clear();
+                self.sounding = false;
+                self.tail = 0;
+                if let Some(voice) = &mut self.voice {
+                    voice.panic();
+                }
+            }
+        } else {
+            // Unbound patch previews have no owning track.
+            engine.process_block_with_positions(out, frames, positions);
+            if !engine.is_faulted() {
+                self.add(out, positions, engine.position_samples(), 0.25);
+            } else {
+                self.inputs.clear();
+            }
+        }
+    }
+
+    fn begin(&mut self) {
+        // Snapshot the producer once. Concurrent new events wait for the next block.
+        let count = self.rx.slots().min(EVENTS);
+        self.reset_if_requested();
+        for _ in 0..count {
+            if let Some(old) = self.pending_return.take()
+                && let Err(rtrb::PushError::Full(old)) = self.retired.push(old)
+            {
+                self.pending_return = Some(old);
+                break;
+            }
+            let Ok((epoch, message)) = self.rx.pop() else {
+                break;
+            };
+            match message {
+                Message::Install(voice, target) => {
+                    self.pending_return = self.voice.replace(voice);
+                    self.target = target;
+                    self.tail = 0;
+                    self.inputs.clear();
+                    self.sounding = false;
+                }
+                Message::Event(input) if epoch == self.epoch => {
+                    self.inputs.push(input);
+                    self.sounding = true;
+                }
+                _ => {}
+            }
+        }
+        self.reset_if_requested();
+    }
+
+    fn add(&mut self, out: &mut [&mut [f32]], positions: &[i64], stopped_at: i64, gain: f32) {
+        if !self.sounding {
+            return;
+        }
+        let Some(voice) = &mut self.voice else {
+            return;
+        };
+        for (i, run) in positions.chunks(BLOCK).enumerate() {
+            let start = i * BLOCK;
+            let n = run.len();
+            let (left, right) = (&mut self.left[..n], &mut self.right[..n]);
+            left.fill(0.);
+            right.fill(0.);
+            if voice
+                .process_following(&self.inputs, run, stopped_at, left, right)
+                .is_err()
+            {
+                voice.panic();
+            }
+            self.inputs.clear();
+            for (channel, values) in out.iter_mut().zip([left, right]) {
+                if let Some(dst) = channel.get_mut(start..start + n) {
+                    for (sample, value) in dst.iter_mut().zip(values) {
+                        if value.is_finite() {
+                            *sample += *value * gain;
+                        }
+                    }
+                }
+            }
+        }
+        // Gate and DSP state, never a peak threshold: a silent phase of an
+        // automated chord, pedal hold or release may sound again later.
+        self.sounding = !voice.is_idle();
+    }
+}
+
+struct Routed<'a> {
+    output: &'a mut Output,
+    target: Target,
+    tail: usize,
+}
+
+impl TrackMonitor for Routed<'_> {
+    fn target(&self) -> Target {
+        self.target
+    }
+
+    fn mix(
+        &mut self,
+        positions: &[i64],
+        stopped_at: i64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> bool {
+        let output = &mut *self.output;
+        if output.sounding {
+            let playing = output.voice.as_ref().is_some_and(|voice| !voice.is_idle())
+                || output
+                    .inputs
+                    .iter()
+                    .any(|event| matches!(event, Input::NoteOn {velocity, ..} if *velocity > 0.));
+            // Match the scored source gain before inserts and the fader.
+            output.add(&mut [left, right], positions, stopped_at, 1.);
+            if playing {
+                output.tail = self.tail;
+                return true;
+            }
+        }
+        // As for hosted instruments, leave the stopped bus open for
+        // two seconds after synthesis ends. Controller traffic alone
+        // must not reopen (or indefinitely extend) unrelated effect tails.
+        let monitor = output.tail > 0;
+        output.tail = output.tail.saturating_sub(positions.len());
+        monitor
+    }
+}
+
+impl super::DocumentController {
+    /// Match the immutable snapshot used by the preparation worker. The
+    /// callback independently checks the actual installed track and slot.
+    pub fn install_track_monitor(
+        &mut self,
+        instrument: Voice,
+        rate: u32,
+        track: &Arc<rizz_core::Track>,
+    ) -> Result<()> {
+        self.audio.ensure_ready()?;
+        ensure!(
+            rate == self.render_rate(),
+            "Audio device rate changed · play again"
+        );
+        ensure!(
+            self.project()
+                .track(track.id())
+                .is_some_and(|current| Arc::ptr_eq(current, track))
+                && rizz_engine::forge_score::live_midi(track),
+            "Instrument changed · play again"
+        );
+        let Some(slot) = track.native_instrument().filter(|slot| slot.enabled) else {
+            anyhow::bail!("Choose an enabled Forge instrument first");
+        };
+        self.audio
+            .monitor
+            .install_track(instrument, track.id(), slot.id)
+    }
+
+    /// Accept a worker-prepared voice only on the device it was prepared for.
+    pub fn install_monitor(&mut self, instrument: Voice, rate: u32) -> Result<()> {
+        self.audio.ensure_ready()?;
+        ensure!(
+            rate == self.render_rate(),
+            "Audio device rate changed · play again"
+        );
+        self.audio.monitor.install(instrument)
+    }
+
+    /// Producer side only. Preparation runs outside the audio owner, with
+    /// the negotiated device rate. Input is stamped at the next block edge.
+    pub fn arm_monitor(&mut self, patch: &str) -> Result<()> {
+        use rizz_core::TimeMap;
+        self.audio.ensure_ready()?;
+        self.audio.monitor.silence();
+        let mut instrument = Voice::prepare(patch, self.audio.map.sample_rate(), BLOCK)
+            .map_err(|_| anyhow::anyhow!("Cannot prepare this Forge patch for live input"))?;
+        instrument.set_transport(self.project().tempo().get(), 0, 0.);
+        self.audio.monitor.install(instrument)
+    }
+
+    pub fn monitor_input(&mut self, input: Input) -> Result<()> {
+        self.monitor_inputs(&[input])
+    }
+
+    /// Publish one ordered batch for the next block. An empty drain is a
+    /// no-op; a nonzero offset or insufficient space cancels all held and
+    /// queued notes rather than losing a release.
+    pub fn monitor_inputs(&mut self, inputs: &[Input]) -> Result<()> {
+        self.audio.monitor.inputs(inputs)
+    }
+
+    pub fn panic_monitor(&self) {
+        self.audio.monitor.silence();
+    }
+}
+
+#[cfg(test)]
+pub(super) mod follow_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TYPING_ON: Input = Input::NoteOn {
+        sample: 0,
+        channel: 0,
+        pitch: 60,
+        note_id: 0x10000,
+        velocity: 96. / 127.,
+    };
+
+    fn voice() -> Result<Voice> {
+        Ok(Voice::prepare(r#"{"version":1,"set":{}}"#, 48_000, BLOCK)?)
+    }
+
+    #[test]
+    fn stopped_bus_drains_after_release_and_wheel_alone_cannot_reopen_it() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        let target = (TrackId::new(), DeviceId::new());
+        ctl.install_track(voice()?, target.0, target.1)?;
+        let mut block = |events: &[Input]| -> Result<(bool, bool, f32)> {
+            ctl.inputs(events)?;
+            audio.begin();
+            let mut left = [0.; 480];
+            let mut right = [0.; 480];
+            let open = Routed {
+                output: &mut audio,
+                target,
+                tail: 96_000,
+            }
+            .mix(&[-1; 480], 0, &mut left, &mut right);
+            Ok((
+                open,
+                audio.sounding,
+                left.iter().map(|x| x.abs()).fold(0., f32::max),
+            ))
+        };
+        let wheel = Input::Wheel {
+            sample: 0,
+            value: 0.7,
+        };
+        assert_eq!(block(&[wheel])?, (false, false, 0.));
+        assert!(block(&[TYPING_ON])?.2 > 0.);
+        let (open, sounding, peak) = block(&[Input::Panic { sample: 0 }])?;
+        assert!(open && !sounding && peak > 0.);
+        // The voice sleeps after the panic fade, but the graph can still
+        // deliver the full two-second return even with controller traffic.
+        for _ in 0..200 {
+            assert_eq!(block(&[wheel])?, (true, false, 0.));
+        }
+        assert_eq!(block(&[wheel])?, (false, false, 0.));
+        assert!(block(&[TYPING_ON])?.2 > 0.);
+        Ok(())
+    }
+
+    fn peak(audio: &mut Output) -> f32 {
+        let mut left = [0.; 1024];
+        let mut right = [0.; 1024];
+        audio.mix(&mut [&mut left, &mut right], 1024);
+        left.iter()
+            .chain(&right)
+            .map(|v| v.abs())
+            .fold(0., f32::max)
+    }
+
+    #[test]
+    fn invalid_batches_cancel_without_publishing_and_full_wrapped_batch_fits() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        ctl.inputs(&[])?;
+        assert!(ctl.inputs(&[TYPING_ON]).is_err());
+        ctl.install(voice()?)?;
+        ctl.inputs(&[TYPING_ON])?;
+        assert!(
+            ctl.inputs(&[TYPING_ON, Input::AllNotesOff { sample: 1 }])
+                .is_err()
+        );
+        assert_eq!(audio.rx.slots(), 2);
+        assert_eq!(peak(&mut audio), 0.);
+        assert!(ctl.inputs(&[TYPING_ON; 129]).is_err());
+        assert_eq!(audio.rx.slots(), 0);
+
+        // The tail is two slots past the physical start of the ring.
+        let mut full = [Input::Wheel {
+            sample: 0,
+            value: 0.,
+        }; 128];
+        full[127] = TYPING_ON;
+        ctl.inputs(&full)?;
+        ctl.inputs(&[])?;
+        assert_eq!(audio.rx.slots(), 128);
+        assert!(peak(&mut audio) > 1e-6, "last event reached the same block");
+        assert_eq!(audio.rx.slots(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn overflow_cancels_stale_attacks_and_recovers_on_next_block() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        let voice = Voice::prepare(&rizz_engine::forge_live::factory_patch(), 48000, BLOCK)
+            .map_err(|_| anyhow::anyhow!("prepare"))?;
+        ctl.install(voice)?;
+        let on = Input::NoteOn {
+            sample: 0,
+            channel: 0,
+            pitch: 60,
+            note_id: 7,
+            velocity: 0.8,
+        };
+        for _ in 1..EVENTS {
+            ctl.inputs(&[on])?;
+        }
+        assert!(
+            ctl.inputs(&[Input::NoteOff {
+                sample: 0,
+                channel: 0,
+                pitch: 60,
+                note_id: 7
+            }])
+            .is_err()
+        );
+        let mut l = [0.; 512];
+        let mut r = [0.; 512];
+        audio.mix(&mut [&mut l, &mut r], 512);
+        assert!(l.iter().chain(&r).all(|&v| v == 0.));
+        ctl.inputs(&[on])?;
+        audio.mix(&mut [&mut l, &mut r], 512);
+        assert!(l.iter().chain(&r).any(|&v| v.abs() > 1e-8));
+        ctl.silence();
+        for _ in 0..3 {
+            l.fill(0.);
+            r.fill(0.);
+            audio.mix(&mut [&mut l, &mut r], 512);
+        }
+        assert!(l.iter().chain(&r).all(|&v| v == 0.));
+        Ok(())
+    }
+}

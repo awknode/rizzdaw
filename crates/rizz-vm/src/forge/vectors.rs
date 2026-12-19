@@ -11,15 +11,17 @@ use super::browser::{
     factory_browser_frame, factory_browser_view, factory_session_status,
     scoped_factory_metadata_query,
 };
+use super::compare::{DraftCompare, DraftComparePhase};
 use super::control::{
-    ControlSection, DiscreteStepAccumulator, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
-    ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE, ROTARY_HOST_BACKED_KEYS, Role,
-    RotaryControlFlowLayout, RotaryControlLayout, RotaryPlayableFlowLayout, ScalarControl,
-    ScalarGestureEnd, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
-    rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_drag_begin,
-    rotary_control_drag_input, rotary_control_flow_layout, rotary_control_reset,
-    rotary_control_step, rotary_control_type, rotary_control_view, rotary_input_modifiers,
-    rotary_playable_flow_layout, rotary_playable_flow_layout_auto,
+    ControlSection, DiscreteStepAccumulator, Gesture, LogicalPoint, LogicalRect,
+    ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE,
+    ROTARY_HOST_BACKED_KEYS, Role, RotaryControlFlowLayout, RotaryControlLayout,
+    RotaryPlayableFlowLayout, ScalarControl, ScalarGestureEnd, ScalarSnapshot, ScalarTransaction,
+    control_section, knob_position_delta, rotary_control_begin, rotary_control_caption,
+    rotary_control_drag, rotary_control_drag_begin, rotary_control_drag_input,
+    rotary_control_flow_layout, rotary_control_reset, rotary_control_step, rotary_control_type,
+    rotary_control_view, rotary_input_modifiers, rotary_playable_flow_layout,
+    rotary_playable_flow_layout_auto,
 };
 use super::editor::SlotEditor;
 use super::embedding::physical_to_logical_points;
@@ -30,6 +32,11 @@ use super::envelope::{
 use super::filter::{
     FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
     filter_response_required_height, filter1_response_view,
+};
+use super::keybed::{
+    Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedOwner, KeybedPhysicalKey,
+    KeybedPointerButton, keybed_focus_order_valid, keybed_frame, keybed_hit_geometry_valid,
+    keybed_hit_key, keybed_required_height, keybed_view,
 };
 use super::lfo::{
     LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
@@ -50,11 +57,17 @@ use super::performance::{
     performance_mapping_transaction_begin, performance_mapping_transaction_set_position,
     performance_mapping_type, performance_mapping_view,
 };
+use super::touch::{
+    AUDITION_DEFAULT_KEY, AUDITION_DEFAULT_VELOCITY, AUDITION_HARD_VELOCITY,
+    AUDITION_SOFT_VELOCITY, AuditionHoldToken, AuditionIntent, AuditionTouch, audition_note_name,
+    audition_touch_focus_order_valid, audition_touch_frame, audition_touch_hit_geometry_valid,
+    audition_touch_required_height, audition_touch_view,
+};
 use super::voice::{
     VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
 };
 use super::{Draft, Preset, Target, json};
-use rizz_core::{NativeInstrumentSlot, Rgb, Track};
+use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -4837,6 +4850,929 @@ fn voice_hit_geometry_valid(view: &VoiceSectionView) -> bool {
 
 fn commit_choice(draft: &mut Draft, key: &str, value: &str) -> Result<(), String> {
     draft.set(key, Value::String(value.into()))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AuditionTouchVectorReport {
+    pub default_key: u8,
+    pub default_velocity: u8,
+    pub soft_velocity: u8,
+    pub hard_velocity: u8,
+    pub compare_key: u8,
+    pub compare_same_pitch: bool,
+    pub selected_key: u8,
+    pub selected_velocity: u8,
+    pub invalid_key_rejected: bool,
+    pub invalid_velocity_rejected: bool,
+    pub invalid_selection_nonmutating: bool,
+    pub velocity_shortcuts_select_endpoints: bool,
+    pub press_sequence: Vec<AuditionIntent>,
+    pub release_sequence: Vec<AuditionIntent>,
+    pub overlapping_hold_tokens: Vec<u64>,
+    pub unknown_release_intent_count: usize,
+    pub blur_sequence: Vec<AuditionIntent>,
+    pub close_sequence: Vec<AuditionIntent>,
+    pub cleanup_clears_holds: bool,
+    pub duplicate_release_after_cleanup_empty: bool,
+    pub control_count: usize,
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub focus_order_valid: bool,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub accessibility_valid: bool,
+    pub patch_unchanged: bool,
+    pub held_summary_empty: String,
+    pub held_summary_active: String,
+}
+
+/// Validate the host-neutral audition velocity and hold/release intent model.
+/// The intent stream is exact because consumers must be able to prove that
+/// every token opened by press receives one corresponding note-off on normal
+/// release, blur, close and repeated cleanup.
+pub fn validate_audition_touch_vectors(
+    target: Target,
+) -> Result<AuditionTouchVectorReport, String> {
+    let opening = json!({"version":1,"set":{}});
+    let draft = Draft::new(target, opening.clone())?;
+    let before_patch = draft.patch().clone();
+
+    let mut touch = AuditionTouch::default();
+    let default_key = touch.key();
+    let default_velocity = touch.velocity();
+    let compare = touch.compare();
+    let (compare_key, compare_same_pitch) = match compare {
+        AuditionIntent::CompareVelocities {
+            key,
+            soft_velocity,
+            hard_velocity,
+        } => (
+            key,
+            key == default_key
+                && soft_velocity == AUDITION_SOFT_VELOCITY
+                && hard_velocity == AUDITION_HARD_VELOCITY,
+        ),
+        _ => (u8::MAX, false),
+    };
+
+    let invalid_key = touch.select_key(200).is_err();
+    let invalid_velocity = touch.select_velocity(0).is_err() && touch.select_velocity(128).is_err();
+    let before_selection = (touch.key(), touch.velocity());
+    let invalid_selection_nonmutating = before_selection == (default_key, default_velocity);
+    touch.select_soft_velocity();
+    let soft_selected = touch.velocity() == AUDITION_SOFT_VELOCITY;
+    touch.select_hard_velocity();
+    let hard_selected = touch.velocity() == AUDITION_HARD_VELOCITY;
+    let velocity_shortcuts_select_endpoints = soft_selected && hard_selected;
+    touch.select_key(64)?;
+    touch.select_velocity(72)?;
+    let (first, first_on) = touch.press();
+    touch.select_velocity(90)?;
+    let selected_key = touch.key();
+    let selected_velocity = touch.velocity();
+    let (second, second_on) = touch.press();
+    let active_frame_height = audition_touch_required_height(300.)?;
+    let active_view = audition_touch_view(&touch, 300., active_frame_height)?;
+    let held_summary_active = active_view.held_summary.clone();
+    let press_sequence: Vec<_> = first_on.into_iter().chain(second_on).collect();
+    let overlapping_hold_tokens = vec![first.0, second.0];
+    let release_sequence = touch.release(first);
+    let unknown_release_intent_count = touch.release(AuditionHoldToken(u64::MAX)).len();
+    let blur_sequence = touch.blur();
+    let cleanup_clears_holds = touch.held_count() == 0;
+    let duplicate_release_after_cleanup_empty =
+        touch.release(second).is_empty() && touch.blur().is_empty();
+
+    let (third, _) = touch.press();
+    let (fourth, _) = touch.press_key(65)?;
+    let close_sequence = touch.close();
+    let close_clears = touch.held_count() == 0
+        && touch.release(third).is_empty()
+        && touch.release(fourth).is_empty();
+
+    let compact_height = audition_touch_required_height(300.)?;
+    let expanded_height = audition_touch_required_height(640.)?;
+    let compact_frame = audition_touch_frame(300., compact_height)?;
+    let expanded_frame = audition_touch_frame(640., expanded_height)?;
+    let compact_view = audition_touch_view(&touch, 300., compact_height)?;
+    let expanded_view = audition_touch_view(&touch, 640., expanded_height)?;
+    let accessibility_valid = [
+        &compact_view.key_control,
+        &compact_view.velocity_control,
+        &compact_view.soft_control,
+        &compact_view.hard_control,
+        &compact_view.hold_control,
+        &compact_view.compare_control,
+    ]
+    .into_iter()
+    .all(|control| {
+        !control.accessibility_label.is_empty()
+            && !control.accessibility_value.is_empty()
+            && !control.accessibility_help.is_empty()
+            && control.enabled
+    }) && !compact_view.accessibility_status.is_empty()
+        && expanded_view
+            .compare_control
+            .accessibility_help
+            .contains(&audition_note_name(touch.key()));
+
+    let report = AuditionTouchVectorReport {
+        default_key,
+        default_velocity,
+        soft_velocity: AUDITION_SOFT_VELOCITY,
+        hard_velocity: AUDITION_HARD_VELOCITY,
+        compare_key,
+        compare_same_pitch,
+        selected_key,
+        selected_velocity,
+        invalid_key_rejected: invalid_key,
+        invalid_velocity_rejected: invalid_velocity,
+        invalid_selection_nonmutating,
+        velocity_shortcuts_select_endpoints,
+        press_sequence,
+        release_sequence,
+        overlapping_hold_tokens,
+        unknown_release_intent_count,
+        blur_sequence,
+        close_sequence,
+        cleanup_clears_holds: cleanup_clears_holds && close_clears,
+        duplicate_release_after_cleanup_empty,
+        control_count: compact_frame.controls.len(),
+        compact_required_height: compact_height,
+        expanded_required_height: expanded_height,
+        compact_hit_geometry_valid: audition_touch_hit_geometry_valid(&compact_frame),
+        expanded_hit_geometry_valid: audition_touch_hit_geometry_valid(&expanded_frame),
+        focus_order_valid: audition_touch_focus_order_valid(&compact_frame)
+            && audition_touch_focus_order_valid(&expanded_frame),
+        narrow_width_rejected: audition_touch_frame(279., compact_height).is_err(),
+        short_height_rejected: audition_touch_frame(300., compact_height - 1.).is_err(),
+        accessibility_valid,
+        patch_unchanged: draft.patch() == &before_patch && draft.patch() == &opening,
+        held_summary_empty: compact_view.held_summary,
+        held_summary_active,
+    };
+
+    let expected_press = vec![
+        AuditionIntent::NoteOn {
+            token: AuditionHoldToken(report.overlapping_hold_tokens[0]),
+            key: 64,
+            velocity: 72,
+        },
+        AuditionIntent::NoteOn {
+            token: AuditionHoldToken(report.overlapping_hold_tokens[1]),
+            key: 64,
+            velocity: 90,
+        },
+    ];
+    let expected_release = vec![AuditionIntent::NoteOff {
+        token: AuditionHoldToken(report.overlapping_hold_tokens[0]),
+    }];
+    let expected_blur = vec![AuditionIntent::NoteOff {
+        token: AuditionHoldToken(report.overlapping_hold_tokens[1]),
+    }];
+    let expected_close = vec![
+        AuditionIntent::NoteOff { token: third },
+        AuditionIntent::NoteOff { token: fourth },
+    ];
+    if report.default_key != AUDITION_DEFAULT_KEY
+        || report.default_velocity != AUDITION_DEFAULT_VELOCITY
+        || !report.compare_same_pitch
+        || report.selected_key != 64
+        || report.selected_velocity != 90
+        || !report.invalid_key_rejected
+        || !report.invalid_velocity_rejected
+        || !report.invalid_selection_nonmutating
+        || !report.velocity_shortcuts_select_endpoints
+        || report.press_sequence != expected_press
+        || report.release_sequence != expected_release
+        || report.blur_sequence != expected_blur
+        || report.close_sequence != expected_close
+        || report.unknown_release_intent_count != 0
+        || !report.cleanup_clears_holds
+        || !report.duplicate_release_after_cleanup_empty
+        || report.control_count != 6
+        || !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.focus_order_valid
+        || !report.narrow_width_rejected
+        || !report.short_height_rejected
+        || !report.accessibility_valid
+        || !report.patch_unchanged
+        || report.held_summary_empty != "No held audition notes"
+        || !report.held_summary_active.contains("token 1")
+        || !report.held_summary_active.contains("token 2")
+        || !report.held_summary_active.contains("E4")
+    {
+        return Err(format!(
+            "audition touch vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DraftCompareVectorReport {
+    pub clean_compare_rejected: bool,
+    pub compare_entered: bool,
+    pub repeated_compare_idempotent: bool,
+    pub phase_after_begin: DraftComparePhase,
+    pub scalar_change_count: usize,
+    pub route_change_count: usize,
+    pub first_changed_key: Option<&'static str>,
+    pub loaded_readout: Option<String>,
+    pub draft_readout: Option<String>,
+    pub restore_focus_order: u32,
+    pub status_mentions_loaded_patch: bool,
+    pub accessibility_denies_mutation_and_apply: bool,
+    pub preview_is_loaded_patch: bool,
+    pub bounded_preview_len: usize,
+    pub patch_unchanged_by_compare: bool,
+    pub revision_unchanged_by_compare: bool,
+    pub restore_exits_without_patch_mutation: bool,
+    pub dirty_after_restore: bool,
+    pub edit_during_compare_exits: bool,
+    pub newer_edit_preserved: bool,
+    pub revision_rebind_exits_compare: bool,
+    pub compare_after_revision_rebind: bool,
+    pub cross_target_rejected: bool,
+    pub topology_route_change_count: usize,
+    pub topology_preset_identity_changed: bool,
+    pub topology_scalar_change_count: usize,
+    pub topology_rate_pattern_change_count: usize,
+    pub rate_pattern_status_visible: bool,
+    pub equivalent_reset_not_counted: bool,
+    pub compare_revision_after_round_trip: u64,
+}
+
+/// Validate host-neutral draft-vs-loaded-patch compare/restore semantics.
+/// Compare is inspection-only evidence: the exact draft patch and local edit
+/// revision must survive entry, bounded loaded-patch preview and restore, and
+/// a newer edit must end inspection without being overwritten.
+pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVectorReport, String> {
+    let opening = json!({
+        "version":1,
+        "preset":"Orbit",
+        "set":{"filter1.cutoff":0.25},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4}]
+    });
+    let opening_bytes = serde_json::to_vec(&opening).map_err(|e| e.to_string())?;
+    let mut draft = Draft::new(target, opening.clone())?;
+    let mut compare = DraftCompare::new();
+    let clean_compare_rejected = !compare.begin(&draft)?;
+
+    draft.set_plain("filter1.cutoff", 8800.)?;
+    let before_patch = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let compare_entered = compare.begin(&draft)?;
+    let revision_at_entry = compare.compare_revision();
+    let repeated_compare_idempotent =
+        compare.begin(&draft)? && compare.compare_revision() == revision_at_entry;
+    let phase_after_begin = compare.phase();
+    let view = compare.view(&draft)?;
+    let first = view.changes.first();
+    let (preview_is_loaded_patch, bounded_preview_len) = {
+        let preview = compare.preview(&draft)?;
+        let bounded = preview.to_bounded_json()?;
+        let len = bounded.len();
+        let valid = preview.patch() == &opening && bounded == opening_bytes;
+        if len == 0 || len > super::DRAFT_PREVIEW_SERIALIZED_LIMIT {
+            return Err("draft compare preview serialization bound mismatch".into());
+        }
+        (valid, len)
+    };
+    let patch_unchanged_by_compare = draft.patch() == &before_patch;
+    let revision_unchanged_by_compare = draft.edit_revision() == before_revision;
+    let restore_exits_without_patch_mutation = compare.restore(&draft)?
+        && draft.patch() == &before_patch
+        && draft.edit_revision() == before_revision
+        && compare.phase() == DraftComparePhase::Draft;
+    let dirty_after_restore = draft.dirty();
+
+    assert_compare(compare.begin(&draft)?, "re-enter draft compare")?;
+    draft.set_plain("filter1.resonance", 0.65)?;
+    let edit_during_compare_exits =
+        compare.sync(&draft)? && compare.phase() == DraftComparePhase::Draft;
+    let newer_edit_preserved = draft
+        .plain("filter1.resonance")
+        .is_some_and(|value| (value - 0.65).abs() < 1e-3)
+        && draft
+            .plain("filter1.cutoff")
+            .is_some_and(|value| (value - 8800.).abs() < 1.)
+        && draft.edit_revision() > before_revision;
+
+    assert_compare(compare.begin(&draft)?, "re-enter compare before reopen")?;
+    let mut reopened_target = target;
+    reopened_target.revision = reopened_target.revision.wrapping_add(1);
+    let mut reopened = Draft::new(reopened_target, draft.patch().clone())?;
+    let revision_rebind_exits_compare =
+        compare.sync(&reopened)? && compare.phase() == DraftComparePhase::Draft;
+    reopened.set_plain("osc1.level", 0.2)?;
+    let compare_after_revision_rebind = compare.begin(&reopened)?;
+
+    let mut other_target = reopened_target;
+    other_target.slot = DeviceId::new();
+    let other = Draft::new(other_target, opening.clone())?;
+    let cross_target_rejected = compare.sync(&other).is_err();
+
+    let mut topology_draft = Draft::new(target, opening.clone())?;
+    topology_draft.select(&Preset {
+        name: "Custom".into(),
+        patch: json!({
+            "version":1,
+            "preset":"Other",
+            "set":{"osc1.pos":0.75},
+            "route":[{"slot":2,"source":"env2","dest":"osc1.level","depth":-0.2}]
+        }),
+        mappings: Vec::new(),
+    })?;
+    let mut topology_compare = DraftCompare::new();
+    assert_compare(
+        topology_compare.begin(&topology_draft)?,
+        "enter topology compare",
+    )?;
+    let topology_view = topology_compare.view(&topology_draft)?;
+
+    let mut pattern_draft = Draft::new(target, opening)?;
+    pattern_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({
+            "mode":"continuous",
+            "steps":[{"length":"1/2","rate":"1/4"}]
+        })),
+    )?;
+    let mut pattern_compare = DraftCompare::new();
+    assert_compare(
+        pattern_compare.begin(&pattern_draft)?,
+        "enter rate-pattern compare",
+    )?;
+    let pattern_view = pattern_compare.view(&pattern_draft)?;
+
+    let explicit_reset = json!({
+        "mode":"reset",
+        "steps":[{"length":"1/2","rate":"1/4"}]
+    });
+    let mut reset_draft = Draft::new(
+        target,
+        json!({"version":1,"set":{"lfo1.pattern":explicit_reset},"route":[]}),
+    )?;
+    reset_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"steps":[{"length":"1/2","rate":"1/4"}]})),
+    )?;
+    let mut reset_compare = DraftCompare::new();
+    assert_compare(
+        reset_compare.begin(&reset_draft)?,
+        "enter equivalent-reset compare",
+    )?;
+    let reset_view = reset_compare.view(&reset_draft)?;
+
+    let report = DraftCompareVectorReport {
+        clean_compare_rejected,
+        compare_entered,
+        repeated_compare_idempotent,
+        phase_after_begin,
+        scalar_change_count: view.scalar_change_count,
+        route_change_count: view.route_change_count,
+        first_changed_key: first.map(|change| change.key),
+        loaded_readout: first.map(|change| change.loaded.clone()),
+        draft_readout: first.map(|change| change.draft.clone()),
+        restore_focus_order: view.restore_focus_order,
+        status_mentions_loaded_patch: view.status_text.contains("Inspecting loaded patch"),
+        accessibility_denies_mutation_and_apply: view
+            .accessibility_text
+            .contains("without changing")
+            && view.accessibility_text.contains("applying"),
+        preview_is_loaded_patch,
+        bounded_preview_len,
+        patch_unchanged_by_compare,
+        revision_unchanged_by_compare,
+        restore_exits_without_patch_mutation,
+        dirty_after_restore,
+        edit_during_compare_exits,
+        newer_edit_preserved,
+        revision_rebind_exits_compare,
+        compare_after_revision_rebind,
+        cross_target_rejected,
+        topology_route_change_count: topology_view.route_change_count,
+        topology_preset_identity_changed: topology_view.preset_identity_changed,
+        topology_scalar_change_count: topology_view.scalar_change_count,
+        topology_rate_pattern_change_count: pattern_view.rate_pattern_change_count,
+        rate_pattern_status_visible: pattern_view.status_text.contains("rate pattern")
+            && !pattern_view.status_text.contains("representation-only"),
+        equivalent_reset_not_counted: reset_view.rate_pattern_change_count == 0
+            && reset_view.status_text.contains("representation-only"),
+        compare_revision_after_round_trip: compare.compare_revision(),
+    };
+    if !report.clean_compare_rejected
+        || !report.compare_entered
+        || !report.repeated_compare_idempotent
+        || report.phase_after_begin != DraftComparePhase::LoadedPatch
+        || report.scalar_change_count != 1
+        || report.route_change_count != 0
+        || report.first_changed_key != Some("filter1.cutoff")
+        || report.loaded_readout.as_deref() == report.draft_readout.as_deref()
+        || report.restore_focus_order != 1
+        || !report.status_mentions_loaded_patch
+        || !report.accessibility_denies_mutation_and_apply
+        || !report.preview_is_loaded_patch
+        || report.bounded_preview_len == 0
+        || report.bounded_preview_len > super::DRAFT_PREVIEW_SERIALIZED_LIMIT
+        || !report.patch_unchanged_by_compare
+        || !report.revision_unchanged_by_compare
+        || !report.restore_exits_without_patch_mutation
+        || !report.dirty_after_restore
+        || !report.edit_during_compare_exits
+        || !report.newer_edit_preserved
+        || !report.revision_rebind_exits_compare
+        || !report.compare_after_revision_rebind
+        || !report.cross_target_rejected
+        || report.topology_route_change_count != 2
+        || !report.topology_preset_identity_changed
+        || report.topology_scalar_change_count == 0
+        || report.topology_rate_pattern_change_count != 1
+        || !report.rate_pattern_status_visible
+        || !report.equivalent_reset_not_counted
+    {
+        return Err(format!(
+            "draft compare vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeybedVectorReport {
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub compact_white_key_count: usize,
+    pub compact_black_key_count: usize,
+    pub expanded_white_key_count: usize,
+    pub expanded_black_key_count: usize,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub compact_focus_order_valid: bool,
+    pub expanded_focus_order_valid: bool,
+    pub black_hit_priority_key: u8,
+    pub white_hit_key: u8,
+    pub view_ready: bool,
+    pub default_octave: i8,
+    pub default_velocity: u8,
+    pub octave_edges_clamped: bool,
+    pub velocity_edges_clamped: bool,
+    pub invalid_octave_rejected: bool,
+    pub invalid_velocity_rejected: bool,
+    pub invalid_key_rejected: bool,
+    pub overlap_tokens_distinct: bool,
+    pub secondary_press_ignored: bool,
+    pub secondary_release_ignored: bool,
+    pub first_release_exact: bool,
+    pub second_overlap_hold_retained: bool,
+    pub pointer_slide_order_exact: bool,
+    pub mixed_same_pitch_tokens_distinct: bool,
+    pub mixed_key_edge_transfer_order_exact: bool,
+    pub mixed_cancel_once_peer_retained: bool,
+    pub physical_note_key: u8,
+    pub physical_repeat_no_duplicate: bool,
+    pub physical_release_exact: bool,
+    pub held_state_accessible: bool,
+    pub held_velocity_captured: bool,
+    pub octave_shift_preserves_held_pitch: bool,
+    pub high_physical_rejected: bool,
+    pub cancel_exact_once: bool,
+    pub pedal_release_deferred_without_noteoff: bool,
+    pub sustained_state_accessible: bool,
+    pub pedal_control_accessible: bool,
+    pub retrigger_sustained_new_token_retained: bool,
+    pub pedal_up_releases_only_sustained_exactly: bool,
+    pub pedal_edge_transfer_sustains_without_cutoff: bool,
+    pub cancel_bypasses_pedal_exactly_once: bool,
+    pub blur_releases_sustained_without_ghosts: bool,
+    pub narrow_pedal_control_wraps_valid: bool,
+    pub blur_release_count: usize,
+    pub blur_releases_all_exactly_once: bool,
+    pub close_after_blur_empty: bool,
+}
+
+fn single_keybed_on(
+    intents: &[KeybedIntent],
+) -> Result<(KeybedHoldToken, KeybedOwner, u8, u8), String> {
+    match intents {
+        [
+            KeybedIntent::NoteOn {
+                token,
+                owner,
+                key,
+                velocity,
+            },
+        ] => Ok((*token, *owner, *key, *velocity)),
+        _ => Err("expected exactly one keybed note-on".into()),
+    }
+}
+
+fn single_keybed_off(intents: &[KeybedIntent]) -> Result<KeybedHoldToken, String> {
+    match intents {
+        [KeybedIntent::NoteOff { token }] => Ok(*token),
+        _ => Err("expected exactly one keybed note-off".into()),
+    }
+}
+
+/// Validate compact/expanded black/white key geometry, octave/velocity state,
+/// primary-only pointer ownership, overlapping multi-pointer and mixed
+/// physical/pointer holds, physical key ownership and exact release-on-loss
+/// semantics.
+pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
+    let compact_required_height = keybed_required_height(420., 4)?;
+    let expanded_required_height = keybed_required_height(640., 4)?;
+    let compact = keybed_frame(420., compact_required_height, 4)?;
+    let expanded = keybed_frame(640., expanded_required_height, 4)?;
+    let black = compact
+        .black_keys
+        .first()
+        .ok_or("compact keybed is missing black keys")?;
+    let black_hit_priority_key = keybed_hit_key(&compact, black.bounds.center())
+        .map(|hit| hit.key)
+        .ok_or("black key center did not hit")?;
+    let white = compact
+        .white_keys
+        .first()
+        .ok_or("compact keybed is missing white keys")?;
+    let white_point = LogicalPoint::new(
+        white.bounds.x + white.bounds.width * 0.35,
+        white.bounds.y + white.bounds.height * 0.9,
+    );
+    let white_hit_key = keybed_hit_key(&compact, white_point)
+        .map(|hit| hit.key)
+        .ok_or("white key point did not hit")?;
+    let initial = Keybed::default();
+    let initial_view = keybed_view(&initial, 420., compact_required_height)?;
+
+    let mut edge = Keybed::default();
+    edge.select_octave(-1)?;
+    let low_clamped = !edge.octave_down() && edge.octave() == -1;
+    edge.select_octave(9)?;
+    let high_clamped = !edge.octave_up() && edge.octave() == 9;
+    edge.select_velocity(1)?;
+    let low_velocity_clamped = !edge.step_velocity(-1) && edge.velocity() == 1;
+    edge.select_velocity(127)?;
+    let high_velocity_clamped = !edge.step_velocity(1) && edge.velocity() == 127;
+
+    let invalid_octave_rejected = edge.select_octave(10).is_err();
+    let invalid_velocity_rejected =
+        edge.select_velocity(0).is_err() && edge.select_velocity(128).is_err();
+    let invalid_key_rejected = edge.press(KeybedOwner::Pointer(77), 200).is_err();
+
+    let mut overlap = Keybed::default();
+    let on1 = overlap.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (token1, owner1, key1, velocity1) = single_keybed_on(&on1)?;
+    let on2 = overlap.pointer_down(22, 60, KeybedPointerButton::Primary)?;
+    let (token2, owner2, key2, velocity2) = single_keybed_on(&on2)?;
+    let overlap_tokens_distinct = token1 != token2
+        && owner1 == KeybedOwner::Pointer(11)
+        && owner2 == KeybedOwner::Pointer(22)
+        && key1 == 60
+        && key2 == 60
+        && velocity1 == 100
+        && velocity2 == 100;
+    let holds_before_secondary = overlap.held_count();
+    let secondary_press_ignored = overlap
+        .pointer_down(33, 62, KeybedPointerButton::Secondary)?
+        .is_empty()
+        && overlap.held_count() == holds_before_secondary;
+    let secondary_release_ignored = overlap
+        .pointer_up(11, KeybedPointerButton::Secondary)
+        .is_empty()
+        && overlap.is_held(token1);
+    let off1 = overlap.pointer_up(11, KeybedPointerButton::Primary);
+    let first_release_exact = single_keybed_off(&off1)? == token1 && !overlap.is_held(token1);
+    let second_overlap_hold_retained = overlap.is_held(token2) && overlap.held_count() == 1;
+
+    let slide_down = overlap.pointer_down(44, 60, KeybedPointerButton::Primary)?;
+    let (slide_token, _, _, _) = single_keybed_on(&slide_down)?;
+    let slide = overlap.pointer_move(44, 62)?;
+    let pointer_slide_order_exact = matches!(
+        slide.as_slice(),
+        [
+            KeybedIntent::NoteOff { token: off },
+            KeybedIntent::NoteOn {
+                token: on,
+                owner: KeybedOwner::Pointer(44),
+                key: 62,
+                ..
+            },
+        ] if *off == slide_token && *on != slide_token
+    );
+
+    let mut mixed = Keybed::default();
+    let mixed_pointer_on = mixed.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (mixed_pointer_token, mixed_pointer_owner, _, _) = single_keybed_on(&mixed_pointer_on)?;
+    let mixed_physical_on = mixed.press_physical(KeybedPhysicalKey::A)?;
+    let (mixed_physical_token, mixed_physical_owner, mixed_physical_key, _) =
+        single_keybed_on(&mixed_physical_on)?;
+    let mixed_same_pitch_tokens_distinct = mixed_pointer_owner == KeybedOwner::Pointer(11)
+        && mixed_physical_owner == KeybedOwner::Physical(KeybedPhysicalKey::A)
+        && mixed_pointer_token != mixed_physical_token
+        && mixed_physical_key == 60
+        && mixed.held_count() == 2;
+    let mixed_edge = mixed.pointer_move(11, 62)?;
+    let mut mixed_pointer_edge_token = None;
+    let mixed_key_edge_transfer_order_exact = match mixed_edge.as_slice() {
+        [
+            KeybedIntent::NoteOff { token: off },
+            KeybedIntent::NoteOn {
+                token: on,
+                owner: KeybedOwner::Pointer(11),
+                key: 62,
+                ..
+            },
+        ] if *off == mixed_pointer_token => {
+            mixed_pointer_edge_token = Some(*on);
+            *on != mixed_pointer_token && mixed.is_held(mixed_physical_token)
+        }
+        _ => false,
+    };
+    let mixed_cancel = mixed.pointer_cancel(11);
+    let mixed_cancel_once_peer_retained = mixed_pointer_edge_token.is_some_and(|edge_token| {
+        single_keybed_off(&mixed_cancel).is_ok_and(|off| off == edge_token)
+            && mixed.pointer_cancel(11).is_empty()
+            && !mixed.is_held(edge_token)
+            && mixed.is_held(mixed_physical_token)
+            && mixed.held_count() == 1
+    });
+
+    let mut physical = Keybed::default();
+    physical.select_velocity(48)?;
+    let physical_on = physical.press_physical(KeybedPhysicalKey::A)?;
+    let (physical_token, physical_owner, physical_note_key, physical_velocity) =
+        single_keybed_on(&physical_on)?;
+    let physical_repeat_no_duplicate =
+        physical.press_physical(KeybedPhysicalKey::A)?.is_empty() && physical.held_count() == 1;
+    let held_view = keybed_view(&physical, 420., compact_required_height)?;
+    let held_state_accessible = held_view
+        .white_keys
+        .iter()
+        .chain(&held_view.black_keys)
+        .any(|key| {
+            key.key == physical_note_key
+                && key.held
+                && key.accessibility_label.contains("held by physical A")
+                && key
+                    .accessibility_help
+                    .contains("exact primary-owner release")
+        })
+        && held_view.status_text.contains("physical A")
+        && held_view.accessibility_status.contains("physical A");
+    let octave_changed = physical.octave_up();
+    let octave_shift_preserves_held_pitch = octave_changed
+        && physical
+            .held_for_owner(physical_owner)
+            .is_some_and(|held| held.key == physical_note_key && held.velocity == 48);
+    let held_velocity_captured = physical_velocity == 48 && {
+        physical.select_velocity(127)?;
+        physical
+            .held_for_owner(physical_owner)
+            .is_some_and(|held| held.velocity == 48)
+    };
+    let physical_off = physical.release_physical(KeybedPhysicalKey::A);
+    let physical_release_exact = single_keybed_off(&physical_off)? == physical_token;
+    let high_physical_rejected = {
+        let mut high = Keybed::default();
+        high.select_octave(9)?;
+        high.press_physical(KeybedPhysicalKey::Semicolon).is_err()
+    };
+
+    let cancel_down = overlap.pointer_down(55, 65, KeybedPointerButton::Primary)?;
+    let (cancel_token, _, _, _) = single_keybed_on(&cancel_down)?;
+    let cancel = overlap.pointer_cancel(55);
+    let cancel_exact_once = single_keybed_off(&cancel)? == cancel_token
+        && overlap.pointer_cancel(55).is_empty()
+        && !overlap.is_held(cancel_token);
+
+    let narrow_required_height = keybed_required_height(280., 4)?;
+    let narrow = keybed_frame(280., narrow_required_height, 4)?;
+    let narrow_pedal = narrow
+        .controls
+        .iter()
+        .find(|control| control.kind == super::keybed::KeybedControlKind::Pedal)
+        .ok_or("narrow keybed is missing pedal control")?;
+    let narrow_pedal_control_wraps_valid = narrow_required_height == 208.
+        && narrow_pedal.bounds.y > 0.
+        && keybed_hit_geometry_valid(&narrow)
+        && keybed_focus_order_valid(&narrow);
+
+    let mut pedal = Keybed::default();
+    let pedal_open = pedal.set_pedal(true);
+    let pedal_down = pedal.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (pedal_token, _, _, _) = single_keybed_on(&pedal_down)?;
+    let pedal_key_up = pedal.pointer_up(11, KeybedPointerButton::Primary);
+    let pedal_release_deferred_without_noteoff = pedal_open.is_empty()
+        && pedal_key_up.is_empty()
+        && pedal.is_held(pedal_token)
+        && pedal.active_held_count() == 0
+        && pedal.sustained_count() == 1
+        && pedal
+            .held_for_owner(KeybedOwner::Pointer(11))
+            .is_some_and(|held| held.state == KeybedHoldState::Sustained);
+    let sustained_view = keybed_view(&pedal, 420., compact_required_height)?;
+    let sustained_state_accessible = sustained_view.white_keys.iter().any(|key| {
+        key.key == 60
+            && key.sustained
+            && !key.accessibility_label.contains("held by pointer 11")
+            && key.accessibility_label.contains("sustained by pointer 11")
+    }) && sustained_view.status_text.contains("1 sustained")
+        && sustained_view.pedal_control.active
+        && sustained_view.pedal_control.value_text == "Down";
+    let pedal_control_accessible = initial_view.pedal_control.focus_order == 3
+        && initial_view.pedal_control.accessibility_label == "Keybed pedal"
+        && initial_view.pedal_control.accessibility_value == "Up"
+        && initial_view
+            .pedal_control
+            .accessibility_help
+            .contains("sustain pedal");
+
+    let pedal_retrigger = pedal.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (retrigger_token, _, _, _) = single_keybed_on(&pedal_retrigger)?;
+    let retrigger_sustained_new_token_retained = retrigger_token != pedal_token
+        && pedal.is_held(pedal_token)
+        && pedal.is_held(retrigger_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 1;
+    let pedal_up = pedal.set_pedal(false);
+    let pedal_up_releases_only_sustained_exactly = matches!(
+        pedal_up.as_slice(),
+        [KeybedIntent::NoteOff { token }] if *token == pedal_token
+    ) && !pedal.is_held(pedal_token)
+        && pedal.is_held(retrigger_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 0;
+
+    let pedal_reopen = pedal.set_pedal(true);
+    let edge_transfer = pedal.pointer_move(11, 62)?;
+    let (edge_token, _, _, _) = single_keybed_on(&edge_transfer)?;
+    let edge_pedal_up = pedal.set_pedal(false);
+    let pedal_edge_transfer_sustains_without_cutoff = pedal_reopen.is_empty()
+        && edge_token != retrigger_token
+        && matches!(
+            edge_pedal_up.as_slice(),
+            [KeybedIntent::NoteOff { token }] if *token == retrigger_token
+        )
+        && !pedal.is_held(retrigger_token)
+        && pedal.is_held(edge_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 0;
+
+    let pedal_cancel_open = pedal.set_pedal(true);
+    let pedal_cancel = pedal.pointer_cancel(11);
+    let cancel_bypasses_pedal_exactly_once = pedal_cancel_open.is_empty()
+        && single_keybed_off(&pedal_cancel)? == edge_token
+        && pedal.pointer_cancel(11).is_empty()
+        && !pedal.is_held(edge_token)
+        && pedal.held_count() == 0;
+
+    let mut pedal_loss = Keybed::default();
+    pedal_loss.set_pedal(true);
+    let loss_on = pedal_loss.press_physical(KeybedPhysicalKey::A)?;
+    let (loss_token, _, _, _) = single_keybed_on(&loss_on)?;
+    let loss_key_up = pedal_loss.release_physical(KeybedPhysicalKey::A);
+    let loss_blur = pedal_loss.blur();
+    let blur_releases_sustained_without_ghosts = loss_key_up.is_empty()
+        && matches!(
+            loss_blur.as_slice(),
+            [KeybedIntent::NoteOff { token }] if *token == loss_token
+        )
+        && !pedal_loss.pedal()
+        && pedal_loss.held_count() == 0
+        && pedal_loss.close().is_empty();
+
+    let blur_tokens_before: Vec<KeybedHoldToken> = overlap.holds().map(|held| held.token).collect();
+    let blur = overlap.blur();
+    let blur_releases: Vec<KeybedHoldToken> = blur
+        .iter()
+        .filter_map(|intent| match intent {
+            KeybedIntent::NoteOff { token } => Some(*token),
+            _ => None,
+        })
+        .collect();
+    let blur_releases_all_exactly_once = blur.len() == blur_tokens_before.len()
+        && blur_releases == blur_tokens_before
+        && overlap.held_count() == 0;
+    let close_after_blur_empty = overlap.close().is_empty();
+
+    let report = KeybedVectorReport {
+        compact_required_height,
+        expanded_required_height,
+        compact_white_key_count: compact.white_keys.len(),
+        compact_black_key_count: compact.black_keys.len(),
+        expanded_white_key_count: expanded.white_keys.len(),
+        expanded_black_key_count: expanded.black_keys.len(),
+        compact_hit_geometry_valid: keybed_hit_geometry_valid(&compact),
+        expanded_hit_geometry_valid: keybed_hit_geometry_valid(&expanded),
+        compact_focus_order_valid: keybed_focus_order_valid(&compact),
+        expanded_focus_order_valid: keybed_focus_order_valid(&expanded),
+        black_hit_priority_key,
+        white_hit_key,
+        view_ready: initial_view.status_text.contains("Ready")
+            && initial_view.octave_control.focus_order == 1
+            && initial_view.velocity_control.focus_order == 2
+            && initial_view.white_keys.len() == 8
+            && initial_view.black_keys.len() == 5,
+        default_octave: initial.octave(),
+        default_velocity: initial.velocity(),
+        octave_edges_clamped: low_clamped && high_clamped,
+        velocity_edges_clamped: low_velocity_clamped && high_velocity_clamped,
+        invalid_octave_rejected,
+        invalid_velocity_rejected,
+        invalid_key_rejected,
+        overlap_tokens_distinct,
+        secondary_press_ignored,
+        secondary_release_ignored,
+        first_release_exact,
+        second_overlap_hold_retained,
+        pointer_slide_order_exact,
+        mixed_same_pitch_tokens_distinct,
+        mixed_key_edge_transfer_order_exact,
+        mixed_cancel_once_peer_retained,
+        physical_note_key,
+        physical_repeat_no_duplicate,
+        physical_release_exact,
+        held_state_accessible,
+        held_velocity_captured,
+        octave_shift_preserves_held_pitch,
+        high_physical_rejected,
+        cancel_exact_once,
+        pedal_release_deferred_without_noteoff,
+        sustained_state_accessible,
+        pedal_control_accessible,
+        retrigger_sustained_new_token_retained,
+        pedal_up_releases_only_sustained_exactly,
+        pedal_edge_transfer_sustains_without_cutoff,
+        cancel_bypasses_pedal_exactly_once,
+        blur_releases_sustained_without_ghosts,
+        narrow_pedal_control_wraps_valid,
+        blur_release_count: blur.len(),
+        blur_releases_all_exactly_once,
+        close_after_blur_empty,
+    };
+    if compact.white_keys.len() != 8
+        || compact.black_keys.len() != 5
+        || expanded.white_keys.len() != 15
+        || expanded.black_keys.len() != 10
+        || black_hit_priority_key != black.key
+        || white_hit_key != white.key
+        || !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.compact_focus_order_valid
+        || !report.expanded_focus_order_valid
+        || !report.view_ready
+        || report.default_octave != 4
+        || report.default_velocity != 100
+        || !report.octave_edges_clamped
+        || !report.velocity_edges_clamped
+        || !report.invalid_octave_rejected
+        || !report.invalid_velocity_rejected
+        || !report.invalid_key_rejected
+        || !report.overlap_tokens_distinct
+        || !report.secondary_press_ignored
+        || !report.secondary_release_ignored
+        || !report.first_release_exact
+        || !report.second_overlap_hold_retained
+        || !report.pointer_slide_order_exact
+        || !report.mixed_same_pitch_tokens_distinct
+        || !report.mixed_key_edge_transfer_order_exact
+        || !report.mixed_cancel_once_peer_retained
+        || report.physical_note_key != 60
+        || !report.physical_repeat_no_duplicate
+        || !report.physical_release_exact
+        || !report.held_state_accessible
+        || !report.held_velocity_captured
+        || !report.octave_shift_preserves_held_pitch
+        || !report.high_physical_rejected
+        || !report.cancel_exact_once
+        || !report.pedal_release_deferred_without_noteoff
+        || !report.sustained_state_accessible
+        || !report.pedal_control_accessible
+        || !report.retrigger_sustained_new_token_retained
+        || !report.pedal_up_releases_only_sustained_exactly
+        || !report.pedal_edge_transfer_sustains_without_cutoff
+        || !report.cancel_bypasses_pedal_exactly_once
+        || !report.blur_releases_sustained_without_ghosts
+        || !report.narrow_pedal_control_wraps_valid
+        || !report.blur_releases_all_exactly_once
+        || !report.close_after_blur_empty
+    {
+        return Err(format!(
+            "keybed vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+fn assert_compare(value: bool, label: &str) -> Result<(), String> {
+    value.then_some(()).ok_or_else(|| label.to_owned())
 }
 
 /// Validate compact/expanded voice geometry, canonical focus order, mode and

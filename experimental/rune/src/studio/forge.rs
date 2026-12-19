@@ -17,6 +17,8 @@ mod dock;
 mod editor;
 #[path = "forge/fresponse.rs"]
 mod fresponse;
+#[path = "forge/keybed.rs"]
+pub(crate) mod keybed;
 #[path = "forge/lfosection.rs"]
 mod lfosection;
 #[path = "forge/macstrip.rs"]
@@ -845,6 +847,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
 }
 
 pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    keybed::poll(s, tx);
     // Visualization tables build off-thread; reap them here so the plot
     // appears without a user gesture, and keep the frames worker-fed.
     let mut viz_landed = false;

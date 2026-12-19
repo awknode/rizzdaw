@@ -56,6 +56,9 @@ pub(super) struct Editor {
     /// Speculative draft renders on an independent output stream. Dropping
     /// the editor stops playback and the worker with it.
     pub(super) audition: super::audition::Audition,
+    /// Pointer keybed on the shared monitor: contract-owned holds, host-owned
+    /// voice routing. Editor-local audition only — never draft state.
+    pub(super) keybed: super::keybed::State,
 }
 
 fn preset(name: &str) -> Result<Preset, String> {
@@ -137,6 +140,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         viz: Default::default(),
         viz_grab: [0.; 2],
         audition: super::audition::Audition::new(s.song.doc(), target.track, slot_id, patch_json),
+        keybed: Default::default(),
     });
     if let Some(value) = cutoff {
         edit(s, target, |d| {
@@ -213,6 +217,7 @@ pub(super) fn apply(s: &mut Studio, target: Target) {
             e.submitted = true;
         }
     } else {
+        super::keybed::host_loss(s);
         s.forge.editor = None;
         s.notice = "Forge patch already current".into();
     }
@@ -228,23 +233,32 @@ pub(super) fn retry_key(s: &Studio) -> &'static str {
 }
 
 pub(super) fn finished(s: &mut Studio, owner: Option<TrackId>) {
-    if let Some(e) = &mut s.forge.editor
+    let drop = s
+        .forge
+        .editor
+        .as_ref()
+        .is_some_and(|e| e.submitted && owner == Some(e.draft.target().track));
+    if drop {
+        super::keybed::host_loss(s);
+        s.forge.editor = None;
+    } else if let Some(e) = &mut s.forge.editor
         && e.submitted
     {
-        if owner == Some(e.draft.target().track) {
-            s.forge.editor = None;
-        } else {
-            e.submitted = false;
-        }
+        e.submitted = false;
     }
 }
 
 pub(super) fn cancel(s: &mut Studio, target: Target) {
-    if let Some(e) = &mut s.forge.editor
-        && !e.submitted
-        && e.draft.target() == target
-    {
-        e.draft.cancel();
+    let cancel = s
+        .forge
+        .editor
+        .as_ref()
+        .is_some_and(|e| !e.submitted && e.draft.target() == target);
+    if cancel {
+        super::keybed::host_loss(s);
+        if let Some(e) = &mut s.forge.editor {
+            e.draft.cancel();
+        }
         s.forge.editor = None;
         s.notice = "Forge patch cancelled".into();
     }

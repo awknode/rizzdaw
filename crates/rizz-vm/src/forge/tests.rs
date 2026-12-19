@@ -2620,6 +2620,16 @@ fn auxiliary_envelope_reset_restores_opening_default_representation() {
 }
 
 #[test]
+fn audition_touch_vectors_cover_velocity_compare_hold_release_and_cleanup() {
+    super::vectors::validate_audition_touch_vectors(target()).unwrap();
+}
+
+#[test]
+fn keybed_vectors_cover_geometry_ownership_primary_filter_and_loss_release() {
+    super::vectors::validate_keybed_vectors().unwrap();
+}
+
+#[test]
 fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_routes() {
     let report = vectors::validate_voice_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
@@ -2882,4 +2892,189 @@ fn matrix_section_vectors_cover_routes_depth_removal_full_invalid_and_cancel() {
     assert!(report.compact_hit_geometry_valid);
     assert!(report.expanded_hit_geometry_valid);
     assert_eq!(report.compact_focus_orders, [1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn draft_compare_inspects_loaded_patch_without_mutating_or_applying() {
+    use crate::forge::compare::{DraftCompare, DraftComparePhase};
+
+    let patch = json!({"version":1,"preset":"Orbit","set":{"filter1.cutoff":0.25},"route":[]});
+    let original_bytes = serde_json::to_vec(&patch).unwrap();
+    let mut draft = Draft::new(target(), patch.clone()).unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(!compare.begin(&draft).unwrap());
+
+    draft.set_plain("filter1.cutoff", 8800.).unwrap();
+    let before_patch = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    assert!(compare.begin(&draft).unwrap());
+    assert_eq!(compare.phase(), DraftComparePhase::LoadedPatch);
+    assert_eq!(draft.patch(), &before_patch);
+    assert_eq!(draft.edit_revision(), before_revision);
+
+    let view = compare.view(&draft).unwrap();
+    assert!(view.modified);
+    assert_eq!(view.scalar_change_count, 1);
+    assert_eq!(view.route_change_count, 0);
+    assert_eq!(view.restore_focus_order, 1);
+    assert_eq!(view.changes.len(), 1);
+    assert_eq!(view.changes[0].key, "filter1.cutoff");
+    assert!(view.changes[0].loaded.contains("Hz"));
+    assert!(view.changes[0].draft.contains("Hz"));
+    assert!(view.status_text.contains("Inspecting loaded patch"));
+    assert!(view.accessibility_text.contains("without changing"));
+
+    let preview = compare.preview(&draft).unwrap();
+    assert_eq!(preview.patch(), draft.original());
+    assert_eq!(preview.edit_revision(), before_revision);
+    assert_eq!(preview.to_bounded_json().unwrap(), original_bytes);
+
+    assert!(compare.restore(&draft).unwrap());
+    assert_eq!(compare.phase(), DraftComparePhase::Draft);
+    assert_eq!(draft.patch(), &before_patch);
+    assert_eq!(draft.edit_revision(), before_revision);
+    assert!(draft.dirty());
+}
+
+#[test]
+fn draft_compare_edit_exits_and_route_or_preset_changes_are_counted() {
+    use crate::forge::compare::{DraftCompare, DraftComparePhase};
+
+    let patch = json!({
+        "version":1,
+        "preset":"Orbit",
+        "set":{},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.4}]
+    });
+    let mut draft = Draft::new(target(), patch).unwrap();
+    draft
+        .select(&Preset {
+            name: "Custom".into(),
+            patch: json!({
+                "version":1,
+                "preset":"Other",
+                "set":{"osc1.pos":0.75},
+                "route":[{"slot":2,"source":"env2","dest":"osc1.level","depth":-0.2}]
+            }),
+            mappings: Vec::new(),
+        })
+        .unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(compare.begin(&draft).unwrap());
+    let view = compare.view(&draft).unwrap();
+    assert!(view.preset_identity_changed);
+    assert_eq!(view.route_change_count, 2);
+    assert!(view.scalar_change_count >= 1);
+
+    draft.set_plain("osc1.level", 0.2).unwrap();
+    assert!(compare.sync(&draft).unwrap());
+    assert_eq!(compare.phase(), DraftComparePhase::Draft);
+    assert!(draft.dirty());
+    assert!(!compare.restore(&draft).unwrap());
+}
+
+#[test]
+fn draft_compare_counts_rate_pattern_topology() {
+    use crate::forge::compare::DraftCompare;
+
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{},"route":[]})).unwrap();
+    draft
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({
+                "mode":"continuous",
+                "steps":[{"length":"1/2","rate":"1/4"}]
+            })),
+        )
+        .unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(compare.begin(&draft).unwrap());
+    let view = compare.view(&draft).unwrap();
+    assert_eq!(view.scalar_change_count, 0);
+    assert_eq!(view.route_change_count, 0);
+    assert_eq!(view.rate_pattern_change_count, 1);
+    assert!(view.status_text.contains("rate pattern"));
+    assert!(!view.status_text.contains("representation-only"));
+}
+
+#[test]
+fn draft_compare_treats_explicit_and_implicit_reset_as_equal() {
+    use crate::forge::compare::DraftCompare;
+
+    let explicit_reset = json!({
+        "mode":"reset",
+        "steps":[{"length":"1/2","rate":"1/4"}]
+    });
+    let mut draft = Draft::new(
+        target(),
+        json!({"version":1,"set":{"lfo1.pattern":explicit_reset},"route":[]}),
+    )
+    .unwrap();
+    draft
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({"steps":[{"length":"1/2","rate":"1/4"}]})),
+        )
+        .unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(compare.begin(&draft).unwrap());
+    let view = compare.view(&draft).unwrap();
+    assert_eq!(view.rate_pattern_change_count, 0);
+    assert!(view.status_text.contains("representation-only"));
+
+    draft
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({
+                "mode":"continuous",
+                "steps":[{"length":"1/2","rate":"1/4"}]
+            })),
+        )
+        .unwrap();
+    let view = compare.view(&draft).unwrap();
+    assert_eq!(view.rate_pattern_change_count, 1);
+}
+
+#[test]
+fn draft_compare_rejects_cross_target_reuse() {
+    use crate::forge::compare::DraftCompare;
+
+    let mut draft = Draft::new(target(), json!({"version":1,"set":{},"route":[]})).unwrap();
+    draft.set_plain("osc1.level", 0.2).unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(compare.begin(&draft).unwrap());
+
+    let mut other_target = target();
+    other_target.slot = DeviceId::new();
+    let other = Draft::new(other_target, json!({"version":1,"set":{},"route":[]})).unwrap();
+    assert!(compare.sync(&other).is_err());
+    assert!(compare.begin(&other).is_err());
+    assert!(compare.restore(&other).is_err());
+}
+
+#[test]
+fn draft_compare_rebinds_same_instrument_after_apply_revision() {
+    use crate::forge::compare::DraftCompare;
+
+    let original_target = target();
+    let mut draft = Draft::new(original_target, json!({"version":1,"set":{},"route":[]})).unwrap();
+    draft.set_plain("osc1.level", 0.2).unwrap();
+    let mut compare = DraftCompare::new();
+    assert!(compare.begin(&draft).unwrap());
+
+    let mut reopened_target = original_target;
+    reopened_target.revision = reopened_target.revision.wrapping_add(1);
+    let mut reopened = Draft::new(
+        reopened_target,
+        json!({"version":1,"set":{"osc1.level":0.2},"route":[]}),
+    )
+    .unwrap();
+    assert!(compare.sync(&reopened).unwrap());
+    assert!(!compare.comparing());
+
+    reopened.set_plain("filter1.cutoff", 8800.).unwrap();
+    assert!(compare.begin(&reopened).unwrap());
+    let view = compare.view(&reopened).unwrap();
+    assert_eq!(view.scalar_change_count, 1);
+    assert_eq!(view.changes[0].key, "filter1.cutoff");
 }

@@ -256,6 +256,11 @@ fn expand<'a>(
     let mut copies = 0;
     let mut layers = 0;
     for (index, track) in doc.tracks().iter().enumerate() {
+        // A direct Forge track owns its MIDI. Its rack is the macro bank,
+        // not a second instrument. Validate its shape in BoundSource.
+        if track.native_instrument().is_some() && crate::forge_score::live_midi(track) {
+            continue;
+        }
         // Unknown versions remain opaque, playing the original track.
         let Ok(Some(rack)) = MusicRack::read(track) else {
             continue;
