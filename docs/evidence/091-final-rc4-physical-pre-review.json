@@ -35,8 +35,9 @@
   "producer_harness": {
     "repository_copy": "docs/evidence/091-final-rc4-physical-gates-producer.py",
     "bytes": 5973,
-    "sha256": "c8af7de528fc1247bfed62fe09257924dd8ff2c4c593b29b6ad91f2c24b83cc2",
-    "longtitle_constant": "PROBE_ROOT / \"longtitle\" / \"Song.rizz\""
+    "longtitle_constant": "PROBE_ROOT / \"longtitle\" / \"Song.rizz\"",
+    "producer_sha256_crlf": "c8af7de528fc1247bfed62fe09257924dd8ff2c4c593b29b6ad91f2c24b83cc2",
+    "repository_lf_sha256": "05adb3364ac7a8adff8fe45c3d4b0fd1a436bf4ba5c77448f09a02c035224565"
   },
   "captures": {
     "PHYS-endpoint-present-no-notice.png": {
@@ -83,5 +84,6 @@
     }
   ],
   "required_correction": "Correct the long-title fixture path or fixture filename, preserve machine-readable harness output/environment rows, recapture PHYS-P2 on the exact final extracted artifact bytes, and resubmit all physical rows for independent review.",
-  "publication_hold": true
+  "publication_hold": true,
+  "line_endings_note": "The producer harness copy observed on Windows used CRLF line endings; Git stores the repository copy normalized to LF. Python source content is canonically identical apart from newline encoding."
 }

@@ -19,20 +19,24 @@
   },
   "evidence_file_hashes": {
     "091-final-rc4-private-receipt-8stage.json": {
-      "bytes": 6764,
-      "sha256": "95b2b52851223ceb3d9b7be133ba557c6a3e23a450461d1fe3e679216eb1180f"
+      "producer_bytes_crlf": 6764,
+      "producer_sha256_crlf": "95b2b52851223ceb3d9b7be133ba557c6a3e23a450461d1fe3e679216eb1180f",
+      "repository_lf_sha256": "9ff785546bf980a493262fbde42755ab4a99dae7d4f735486e128f07f387c110"
     },
     "091-final-rc4-windows-qa-report.md": {
-      "bytes": 6335,
-      "sha256": "689e372bb580620b078afb7c56ce95462fa6bd2f0b074cb105bc33219c2b541c"
+      "producer_bytes_crlf": 6335,
+      "producer_sha256_crlf": "689e372bb580620b078afb7c56ce95462fa6bd2f0b074cb105bc33219c2b541c",
+      "repository_lf_sha256": "66ff50de13da1235732c17002e49556134602b9b6a95678dc4553f096296d271"
     },
     "091-final-rc4-windows-release-verification.json": {
-      "bytes": 16649,
-      "sha256": "31aab0788c89f477caf85ca9d589aa5955d71b13d1b7b0d26ece9f41b891b821"
+      "producer_bytes_crlf": 16649,
+      "producer_sha256_crlf": "31aab0788c89f477caf85ca9d589aa5955d71b13d1b7b0d26ece9f41b891b821",
+      "repository_lf_sha256": "75716a7bc4e112aed7f8a8d9c7011b6b028faa119c7123d5e9af05dc44b9b044"
     },
     "091-final-rc4-windows-extract-repack-audit.json": {
-      "bytes": 1260,
-      "sha256": "6890470f1138872dc5e169d95945e712773aa744b79b6c8145a86b87de50027b"
+      "producer_bytes_crlf": 1260,
+      "producer_sha256_crlf": "6890470f1138872dc5e169d95945e712773aa744b79b6c8145a86b87de50027b",
+      "repository_lf_sha256": "99a9a6b022a3953eefdde42047cc867365a8d709656960728a20fd4d1e2f2e31"
     }
   },
   "independent_checker": {
@@ -113,5 +117,6 @@
       "release notes and owner publication authorization"
     ]
   },
-  "ok": true
+  "ok": true,
+  "line_endings_note": "QA evidence attachments observed on Windows used CRLF line endings; Git stores repository copies normalized to LF. Parsed JSON and text content are canonically identical; use producer_sha256_crlf for attachment bytes and repository_lf_sha256 for normalized repository bytes."
 }
