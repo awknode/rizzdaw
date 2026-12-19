@@ -4,16 +4,15 @@
 //! input routing and scrolling stay host-owned here.
 use super::super::Studio;
 use super::controls::{Cursor, tile};
-use super::dock::{Dock, Gesture};
+use super::dock::Dock;
 use super::edit;
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor};
-use rizz_vm::forge::control::ScalarControl;
 use rizz_vm::forge::envelope::{
     ENVELOPE_ADSR_COMPACT_WIDTH, ENVELOPE_ADSR_CURVE_SPACING, ENVELOPE_ADSR_SPACING, EnvelopeDrag,
     EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view,
 };
 use rizz_vm::forge::{Draft, Target};
-use rizzdaw_rune::design::{CAPTION, LABEL, NUMBER, Tokens};
+use rizzdaw_rune::design::{CAPTION, LABEL, Tokens};
 use rune::{El, Phase, Shape, canvas, col, el, row, text};
 
 /// Deep-editor group indexes 5..=7 are envelopes 1..=3, matching the
@@ -198,77 +197,23 @@ fn retrigger_lane(
     cursor: Option<Cursor>,
     dock: &Dock,
 ) -> El {
-    let target = draft.target();
-    // The canonical key is a fixed static string per envelope; copying it
-    // into the closures keeps them `Copy` so every input handler can fan out
-    // the same step like the rotary lanes do.
     let key: &'static str = match view.key.as_str() {
         "env1.retrigger" => "env1.retrigger",
         "env2.retrigger" => "env2.retrigger",
         "env3.retrigger" => "env3.retrigger",
         _ => "env1.retrigger",
     };
-    let step = move |s: &mut Studio, delta: f64| {
-        edit(s, target, move |draft| {
-            let control =
-                ScalarControl::bind(draft, key).ok_or("Missing Forge retrigger control")?;
-            let gesture = control.step_gesture(delta, false);
-            control.apply(draft, gesture)?;
-            Ok(())
-        });
-    };
-    let elem_key = format!("forge-deep-{}", view.key);
-    let face = row()
-        .center_y()
-        .gap(4.)
-        .key(elem_key.clone())
-        .role("slider")
-        .label(view.accessibility_label.clone())
-        .a11y_value(view.accessibility_value.clone())
-        .help(format!(
-            "{} Page Up/Down selects a control. Arrows step the choice.",
-            view.accessibility_help
-        ))
-        .child(text("‹").font(LABEL).color(t.accent))
-        .child(
-            text(&view.value)
-                .font(NUMBER)
-                .color(t.text)
-                .max_lines(1)
-                .key(format!("{elem_key}-value")),
-        )
-        .child(text("›").font(LABEL).color(t.accent));
-    let Some(cursor) = cursor else {
-        return face.disabled(true);
-    };
-    let face = face
-        .focus_ring(2., 1., t.text)
-        .on_step(move |s: &mut Studio, delta, _| step(s, delta as f64))
-        .on_key_preview(move |s: &mut Studio, ev, tx| {
-            if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
-                return false;
-            }
-            match ev.key {
-                rune::Key::PageUp => cursor.move_by(s, tx, -1),
-                rune::Key::PageDown => cursor.move_by(s, tx, 1),
-                rune::Key::Left | rune::Key::Down => step(s, -1.),
-                rune::Key::Right | rune::Key::Up => step(s, 1.),
-                _ => return false,
-            }
-            true
-        })
-        .focusable(cursor.selected);
-    dock.on_select(&elem_key, move |s| {
-        let state = &mut s.forge.controls;
-        if state.group == cursor.section {
-            state.anchor = cursor.index;
-        }
-    });
-    dock.bind(face, elem_key, move |s, gesture, tx| match gesture {
-        Gesture::Step(delta) => step(s, f64::from(delta)),
-        Gesture::Page(delta) => cursor.move_by(s, tx, delta),
-        _ => (),
-    })
+    super::cohesive::choice_lane(
+        draft.target(),
+        key,
+        view.accessibility_label.clone(),
+        view.accessibility_value.clone(),
+        view.accessibility_help.clone(),
+        view.value.clone(),
+        cursor,
+        t,
+        dock,
+    )
 }
 
 /// The cohesive ADSR section for envelope `n`, replacing the generic paged

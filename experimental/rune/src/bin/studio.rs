@@ -1203,6 +1203,12 @@ fn main() -> anyhow::Result<()> {
             ("devices", |s| s.switch(Page::Devices)),
             ("forge-editor", forge::open_first_editor),
             ("forge-playable", forge::open_first_playable),
+            ("forge-filter1", |s| {
+                forge::open_first_editor_filter1(s);
+                if s.page != Page::Devices {
+                    s.switch(Page::Devices);
+                }
+            }),
             ("forge-adsr1", |s| {
                 forge::open_first_editor_env1(s);
                 // The cohesive ENV1 section on the Devices page, where the

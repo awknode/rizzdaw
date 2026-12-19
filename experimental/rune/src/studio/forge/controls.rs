@@ -53,6 +53,9 @@ pub(super) struct State {
     /// section: one shared `EnvelopeDrag` at a time, committed or cancelled
     /// with exact baseline restoration like the scalar transaction.
     pub(super) env_drag: Option<rizz_vm::forge::envelope::EnvelopeDrag>,
+    /// Live filter-response direct-manipulation gesture, same transaction
+    /// discipline as the envelope drag.
+    pub(super) filter_drag: Option<rizz_vm::forge::filter::FilterDrag>,
 }
 
 #[derive(Clone, Copy)]
@@ -68,10 +71,7 @@ impl Cursor {
         if state.group != self.section {
             return;
         }
-        let items: Vec<_> = DESCRIPTORS
-            .iter()
-            .filter(|d| group(d.key) == Some(self.section))
-            .collect();
+        let items = ordered_items(self.section);
         if items.is_empty() {
             return;
         }
@@ -92,6 +92,42 @@ const GROUP_COUNT: usize = ControlSection::ALL.len();
 /// grouping can never drift from the shared contract; layout stays host-owned.
 fn group(key: &str) -> Option<usize> {
     control_section(key).map(|section| section as usize)
+}
+
+/// Keyboard-stop ordering for one section. Cohesive sections order stops by
+/// the shared focus order, which is not always catalog order: the filter
+/// response lanes are cutoff, resonance, mode, cascade, negative, with the
+/// non-response lanes (drive, vowel) following. The roving anchor indexes
+/// into this ordering so Page Up/Down walks the canonical sequence.
+pub(super) fn ordered_items(section: usize) -> Vec<&'static Descriptor> {
+    let items: Vec<_> = DESCRIPTORS
+        .iter()
+        .filter(|d| group(d.key) == Some(section))
+        .collect();
+    if !(3..=4).contains(&section) {
+        return items;
+    }
+    let suffixes = [
+        ".cutoff",
+        ".resonance",
+        ".mode",
+        ".cascade",
+        ".negative",
+        ".drive",
+        ".vowel",
+    ];
+    let mut out: Vec<&'static Descriptor> = Vec::with_capacity(items.len());
+    for suffix in suffixes {
+        if let Some(d) = items.iter().copied().find(|d| d.key.ends_with(suffix)) {
+            out.push(d);
+        }
+    }
+    for d in items {
+        if !out.iter().any(|o| o.key == d.key) {
+            out.push(d);
+        }
+    }
+    out
 }
 
 fn knob(
@@ -495,10 +531,15 @@ pub(super) fn view(
         body = body.child(group_nav(s, t, w, enabled, dock));
         return body.child(super::adsr::view(s, draft, n, t, w, enabled, dock));
     }
-    let items: Vec<_> = DESCRIPTORS
-        .iter()
-        .filter(|d| group(d.key) == Some(section))
-        .collect();
+    if let Some(n) = super::fresponse::filter_number(section) {
+        let nav_height = 28. + 6.;
+        let mut body = col()
+            .size(w, nav_height + super::fresponse::required_height(w))
+            .gap(6.);
+        body = body.child(group_nav(s, t, w, enabled, dock));
+        return body.child(super::fresponse::view(s, draft, n, t, w, enabled, dock));
+    }
+    let items = ordered_items(section);
     let columns = ((w / 174.) as usize).clamp(2, 4);
     // Live canonical analysis for the group being edited — the oscillator
     // shape, filter response, envelope or LFO the knobs below describe.

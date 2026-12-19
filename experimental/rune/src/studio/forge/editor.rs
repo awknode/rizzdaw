@@ -422,9 +422,18 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     // The cohesive ADSR section has a canonical minimum height the shared
     // contract will not shrink below. Grow the panel so the outer viewport
     // scrolls the full section instead of clipping it.
-    if e.page == Page::Sound && super::adsr::envelope_number(s.forge.controls.group).is_some() {
-        let needed = 78. + super::adsr::required_height(width - 16.);
-        height = height.max(needed);
+    if e.page == Page::Sound {
+        let group = s.forge.controls.group;
+        let cohesive = if super::adsr::envelope_number(group).is_some() {
+            Some(super::adsr::required_height(width - 16.))
+        } else if super::fresponse::filter_number(group).is_some() {
+            Some(super::fresponse::required_height(width - 16.))
+        } else {
+            None
+        };
+        if let Some(needed) = cohesive {
+            height = height.max(78. + needed);
+        }
     }
     let (bw, bh) = (width - 16., height - 78.);
     let content = if enlarge {
@@ -1904,6 +1913,227 @@ mod tests {
         Ok(())
     }
 
+    /// WI filter phase: the cohesive filter-response section — canonical
+    /// curve, keyboard/exact-entry/choice/drag edits previewing into the
+    /// draft, supplementary drive/vowel lanes, cancel and reopen.
+    #[test]
+    fn filter1_response_section_edits_cancel_reopen() -> anyhow::Result<()> {
+        let folder = Folder(std::env::temp_dir().join(format!(
+            "rune-editor-filter1-{}",
+            rizz_core::ProjectId::new()
+        )));
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi,b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut s, presets::ALL[0].name, 0);
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let mut rt = Runtime::new(
+            s,
+            |s, _: &mut Cx<Studio>| fx::view(s, 1100., 860.),
+            (1100., 860.),
+            Env::new(true, 1.),
+        );
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 3);
+        rt.frame(0.016);
+        rt.frame(0.016);
+
+        // Canonical structure: title, status, the three choice lanes, the
+        // response preview with its drag handle, axis and gain feedback, the
+        // cutoff/resonance pair and the supplementary drive/vowel lanes.
+        for key in [
+            "forge-filter1",
+            "forge-filter1-title",
+            "forge-filter1-status",
+            "forge-filter1-response",
+            "forge-filter1-axis",
+            "forge-filter1-gain",
+            "forge-filter1-pair",
+            "forge-filter1-supplementary",
+            "forge-deep-filter1.mode",
+            "forge-deep-filter1.cascade",
+            "forge-deep-filter1.negative",
+        ] {
+            assert!(rt.find(key).is_some(), "missing cohesive element {key}");
+        }
+        for control in [
+            "filter1.cutoff",
+            "filter1.resonance",
+            "filter1.drive",
+            "filter1.vowel",
+        ] {
+            assert!(
+                rt.find(&format!("forge-tile-{control}")).is_some(),
+                "missing rotary lane {control}"
+            );
+        }
+        assert!(rt.find("forge-viz-filter1").is_none());
+
+        let plain = |rt: &Runtime<Studio>, key: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.plain(key))
+                .unwrap_or_default()
+        };
+        let resonance_original = plain(&rt, "filter1.resonance");
+
+        // Keyboard stepping: cutoff is canonical focus order 1, so the
+        // roving anchor starts there. Up raises the cutoff frequency.
+        let cutoff0 = plain(&rt, "filter1.cutoff");
+        let tile = "forge-deep-filter1.cutoff";
+        for _ in 0..60 {
+            if focused(&rt).as_deref() == Some(tile) {
+                break;
+            }
+            send(&mut rt, rune::Key::Tab);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some(tile),
+            "cutoff lane unreachable"
+        );
+        send(&mut rt, rune::Key::Up);
+        let cutoff1 = plain(&rt, "filter1.cutoff");
+        assert!(
+            cutoff1 > cutoff0,
+            "keyboard stepping did not preview into the draft: {cutoff0} -> {cutoff1}"
+        );
+
+        // Exact entry on resonance: one Page Down roves to focus order 2
+        // even though resonance is later in catalog order — the cohesive
+        // keyboard sequence is the shared focus order, not catalog order.
+        send(&mut rt, rune::Key::PageDown);
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-filter1.resonance"),
+            "Page Down did not rove in canonical focus order"
+        );
+        send(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        send(&mut rt, rune::Key::Text("0.65".into()));
+        send(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let resonance = plain(&rt, "filter1.resonance");
+        assert!(
+            (resonance - 0.65).abs() < 0.02,
+            "exact entry did not land the canonical parse: {resonance}"
+        );
+
+        // Mode stepping cycles canonical response names only.
+        let value_text = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-deep-filter1.mode-value"))
+                .and_then(|e| e.text)
+                .unwrap_or_default()
+        };
+        let mode0 = value_text(&rt);
+        send(&mut rt, rune::Key::PageDown);
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-filter1.mode"),
+            "mode lane not in canonical focus order"
+        );
+        send(&mut rt, rune::Key::Right);
+        let mode1 = value_text(&rt);
+        assert_ne!(mode0, mode1, "mode lane did not step the choice");
+        assert!(
+            [
+                "off", "low", "band", "high", "notch", "peak", "ladder", "comb", "formant"
+            ]
+            .contains(&mode1.as_str()),
+            "mode shows a non-canonical alias: {mode1:?}"
+        );
+
+        // Direct manipulation while the response is live: horizontal drag
+        // moves cutoff on the normalized log axis, vertical moves resonance.
+        if mode1 == "off" {
+            send(&mut rt, rune::Key::Right);
+        }
+        rt.frame(0.016);
+        if let Some((x, y)) = rt.find("forge-filter1-handle") {
+            let pre_cut = plain(&rt, "filter1.cutoff");
+            let pre_res = plain(&rt, "filter1.resonance");
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 30., y - 20.);
+            rt.frame(0.016);
+            rt.pointer_up(x + 30., y - 20.);
+            rt.frame(0.016);
+            assert!(
+                plain(&rt, "filter1.cutoff") > pre_cut,
+                "horizontal drag did not raise the cutoff"
+            );
+            assert!(
+                plain(&rt, "filter1.resonance") > pre_res,
+                "vertical drag did not raise the resonance"
+            );
+
+            // Cancel mid-drag restores both baselines exactly.
+            let mid_cut = plain(&rt, "filter1.cutoff");
+            rt.pointer_down(x, y);
+            rt.pointer_move(x - 25., y);
+            rt.frame(0.016);
+            rt.cancel_pointer();
+            rt.frame(0.016);
+            assert!(
+                (plain(&rt, "filter1.cutoff") - mid_cut).abs() < 1e-6,
+                "cancel did not restore the pre-drag cutoff"
+            );
+        } else {
+            panic!("response handle missing while mode is {mode1}");
+        }
+
+        // Draft-only until Apply; cancel discards everything; reopen shows
+        // the original sound.
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "preview edits leaked into the document before Apply"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json,
+            original_patch,
+            "cancel mutated the document"
+        );
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 3);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(rt.find("forge-filter1-response").is_some());
+        assert_eq!(
+            plain(&rt, "filter1.resonance"),
+            resonance_original,
+            "reopen kept cancelled edits instead of the original sound"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        let _ = std::fs::remove_dir_all(&folder.0);
+        Ok(())
+    }
+
     #[test]
     fn viz_strip_renders_for_filter_envelope_and_osc_groups() -> anyhow::Result<()> {
         let folder = Folder(
@@ -1940,8 +2170,8 @@ mod tests {
             "group navigation renders"
         );
         assert!(
-            rt.find("forge-viz-filter1").is_some(),
-            "filter response strip renders"
+            rt.find("forge-filter1-response").is_some(),
+            "cohesive filter response renders"
         );
 
         // Env 2: the cohesive ADSR section renders its canonical preview.

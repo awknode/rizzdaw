@@ -5,6 +5,8 @@
 mod adsr;
 #[path = "forge/audition.rs"]
 pub(crate) mod audition;
+#[path = "forge/cohesive.rs"]
+mod cohesive;
 #[path = "forge/controls.rs"]
 mod controls;
 
@@ -13,6 +15,8 @@ pub(crate) use controls::cancel_entry;
 mod dock;
 #[path = "forge/editor.rs"]
 mod editor;
+#[path = "forge/fresponse.rs"]
+mod fresponse;
 #[path = "forge/matrix.rs"]
 mod matrix;
 #[path = "forge/picker.rs"]
@@ -103,12 +107,22 @@ pub(super) fn open_first_editor(s: &mut Studio) {
 }
 
 /// Capture/verification entry: open the deep editor on the first forge track
-/// with the cohesive ENV1 ADSR section selected.
-pub(super) fn open_first_editor_env1(s: &mut Studio) {
+/// with the given sound-page group selected.
+fn open_first_editor_group(s: &mut Studio, group: usize) {
     open_first_editor(s);
     if s.forge.editor.is_some() {
-        s.forge.controls.group = 5;
+        s.forge.controls.group = group;
     }
+}
+
+/// Capture/verification entry: cohesive ENV1 ADSR section.
+pub(super) fn open_first_editor_env1(s: &mut Studio) {
+    open_first_editor_group(s, 5);
+}
+
+/// Capture/verification entry: cohesive filter 1 response section.
+pub(super) fn open_first_editor_filter1(s: &mut Studio) {
+    open_first_editor_group(s, 3);
 }
 
 /// Capture/verification entry: open the playable surface with the preset
