@@ -458,8 +458,18 @@ pub(super) fn view(
         // hold latent patch state the musician may preconfigure — but render
         // dimmed with the reason, never implying an audible effect.
         let cur = cursor(focus_order);
-        let mut tile_el = tile(draft, d, t, size.width, size.height, cur, None, dock)
-            .key(format!("forge-tile-{}", d.key));
+        let mut tile_el = tile(
+            draft,
+            d,
+            &lane.caption,
+            t,
+            size.width,
+            size.height,
+            cur,
+            None,
+            dock,
+        )
+        .key(format!("forge-tile-{}", d.key));
         if lane.activity == LfoControlActivity::Inactive {
             tile_el = tile_el.opacity(0.45).help(format!(
                 "{} Currently {}.",

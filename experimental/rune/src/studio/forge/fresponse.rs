@@ -295,6 +295,7 @@ pub(super) fn view(
         tile(
             draft,
             d,
+            &cv.caption,
             t,
             cv.bounds.width,
             cv.bounds.height,
@@ -331,8 +332,18 @@ pub(super) fn view(
             let size = if compact { 60. } else { 76. };
             let h = if compact { 94. } else { 110. };
             supplementary = supplementary.child(
-                tile(draft, d, t, size, h, lane_cursor(index), entry, dock)
-                    .key(format!("forge-tile-{}", d.key)),
+                tile(
+                    draft,
+                    d,
+                    &super::controls::concise_caption(d.key),
+                    t,
+                    size,
+                    h,
+                    lane_cursor(index),
+                    entry,
+                    dock,
+                )
+                .key(format!("forge-tile-{}", d.key)),
             );
         }
     }

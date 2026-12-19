@@ -6,7 +6,10 @@ use std::io::{BufWriter, Write};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use rizz_core::{Clip, ClipId, ConstantTempoMap, MediaId, MediaRef, Passthrough, TimeMap};
+use rizz_core::{
+    Clip, ClipId, ConstantTempoMap, MediaId, MediaRef, PPQ, Passthrough, Rgb, Samples, Ticks,
+    TimeMap, Track, TrackId,
+};
 use rizz_engine::rack::{Groove, Pad, Rack};
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use serde_json::Value;
@@ -14,6 +17,13 @@ use serde_json::Value;
 use super::{DocumentController, project};
 
 const KEY: &str = "org.rizzdaw.rack";
+const BAR: i64 = 4 * PPQ;
+
+enum Destination {
+    NewTrack,
+    Append(usize),
+    Replace(usize, usize),
+}
 
 fn validate_printable(rack: &Rack) -> Result<()> {
     rack.validate().map_err(anyhow::Error::msg)?;
@@ -100,6 +110,68 @@ impl DocumentController {
 
     pub fn drum_rack(&self, clip: ClipId) -> Result<Rack> {
         Ok(self.drum_source(clip)?.3)
+    }
+
+    /// Create the track and its first audible bar in one history entry.
+    pub fn add_drum_track(&mut self) -> Result<ClipId> {
+        let rack = Rack::preset("pulse").map_err(anyhow::Error::msg)?;
+        self.insert_drums(&rack, None)
+    }
+
+    /// Vary the selected recipe, not necessarily the last clip. Print the
+    /// whole phrase independently of source trims, links and other metadata.
+    pub fn append_drum_variation(&mut self, source: ClipId) -> Result<ClipId> {
+        let (lane, _, _, mut rack) = self.drum_source(source)?;
+        // Apply the same membership checks as Duplicate (including pair
+        // markers on *other* clips in the lane and legacy-only metadata).
+        self.copy_clip(source)?;
+        rack.variation().map_err(anyhow::Error::msg)?;
+        self.insert_drums(&rack, Some(lane))
+    }
+
+    fn insert_drums(&mut self, rack: &Rack, lane: Option<usize>) -> Result<ClipId> {
+        ensure!(
+            !self.forge_edit_active(),
+            "Wait for the Forge print to finish"
+        );
+        validate_printable(rack)?;
+        let (target, label, name, start) = if let Some(lane) = lane {
+            // A long earlier clip can extend past the last clip's end.
+            let mut end = 0;
+            for clip in self.project().tracks()[lane].clips() {
+                end = end.max(
+                    clip.start()
+                        .get()
+                        .checked_add(clip.length().get())
+                        .context("Clip end out of range")?,
+                );
+            }
+            let start = end.checked_add(BAR - 1).context("Drum bar out of range")? / BAR * BAR;
+            (
+                Destination::Append(lane),
+                "Append drum variation",
+                "Variation",
+                start,
+            )
+        } else {
+            (Destination::NewTrack, "Add Drum Rack", "Beat", 0)
+        };
+        let length = i64::from(rack.bars()) * BAR;
+        let end = start
+            .checked_add(length)
+            .context("Drum clip end out of range")?;
+        ensure!(
+            self.audio.map.ticks_to_samples(Ticks(end)) < Samples(i64::MAX / 2),
+            "Drum clip end out of range"
+        );
+        let id = ClipId::new();
+        let mut fields = serde_json::json!({(KEY): rack});
+        fields.sort_all_objects();
+        let clip = Clip::new(id, MediaId::new(), Ticks(start), Ticks(length))?
+            .with_name(format!("{name} · Bar {}", start / BAR + 1))
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        self.print_drums(label, rack, self.render_rate(), clip, target)?;
+        Ok(id)
     }
 
     /// Zero-based pad and sixteenth; zero velocity clears the step. A short
@@ -213,7 +285,7 @@ impl DocumentController {
             "Drum metadata does not match the edited pattern"
         );
 
-        let doc = self.project().clone();
+        let doc = self.project();
         let track = &doc.tracks()[lane];
         let old = &track.clips()[index];
         let rate = doc
@@ -221,11 +293,30 @@ impl DocumentController {
             .get(&old.media())
             .context("Missing drum media")?
             .native_rate();
+        let clip = Clip::new(id, MediaId::new(), old.start(), old.length())?
+            .with_source_offset(old.source_offset())?
+            .with_gain_db(old.gain_db())?
+            .with_fades(old.fade_in(), old.fade_out(), old.fade_shape())?
+            .with_color(old.color())
+            .with_name(old.name())
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        self.print_drums(label, &rack, rate, clip, Destination::Replace(lane, index))
+    }
+
+    fn print_drums(
+        &mut self,
+        label: &str,
+        rack: &Rack,
+        rate: u32,
+        clip: Clip,
+        target: Destination,
+    ) -> Result<()> {
+        let doc = self.project().clone();
         let native = ConstantTempoMap::new(doc.tempo(), rate)?;
         let frames =
             (rack.steps() as f64 * 15. * f64::from(rate) / doc.tempo().get()).round() as u64;
-        let offset = u64::try_from(old.source_offset().get())?;
-        let length = u64::try_from(native.ticks_to_samples(old.length()).get())?;
+        let offset = u64::try_from(clip.source_offset().get())?;
+        let length = u64::try_from(native.ticks_to_samples(clip.length()).get())?;
         ensure!(
             offset < frames && offset.saturating_add(length) <= frames + 1,
             "Clip trim exceeds drum pattern"
@@ -244,18 +335,23 @@ impl DocumentController {
         ensure!(remaining >= cost + 44, "Insufficient drum render workspace");
         self.audio.ensure_ready()?;
 
-        let media_id = MediaId::new();
-        let clip = Clip::new(id, media_id, old.start(), old.length())?
-            .with_source_offset(old.source_offset())?
-            .with_gain_db(old.gain_db())?
-            .with_fades(old.fade_in(), old.fade_out(), old.fade_shape())?
-            .with_color(old.color())
-            .with_name(old.name())
-            .with_passthrough(Passthrough::from_json(fields.to_string()));
-        let mut clips = track.clips().to_vec();
-        clips[index] = Arc::new(clip);
+        let media_id = clip.media();
+        let clip = Arc::new(clip);
         let mut tracks = doc.tracks().to_vec();
-        tracks[lane] = Arc::new((**track).clone().with_clips(clips));
+        match target {
+            Destination::NewTrack => {
+                let track = Track::new(TrackId::new(), "Drum Rack", Rgb::new(241, 163, 77));
+                tracks.push(Arc::new(track.with_clip(clip)));
+            }
+            Destination::Append(lane) => {
+                tracks[lane] = Arc::new((*tracks[lane]).clone().with_clip(clip));
+            }
+            Destination::Replace(lane, index) => {
+                let mut clips = tracks[lane].clips().to_vec();
+                clips[index] = clip;
+                tracks[lane] = Arc::new((*tracks[lane]).clone().with_clips(clips));
+            }
+        }
 
         let pcm = rack
             .render(doc.tempo().get(), rate, None)
@@ -333,6 +429,87 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn blank() -> Result<(Song, DocumentController)> {
+        let song = Song(std::env::temp_dir().join(format!("rune-beat-{}", MediaId::new())));
+        fs::create_dir(&song.0)?;
+        let path = DocumentController::create(&song.0.join("Beat.rizz"))?;
+        Ok((song, DocumentController::open(path, true)?))
+    }
+
+    #[test]
+    fn blank_to_beat_and_variation_are_independent_history_entries() -> Result<()> {
+        let (_song, mut ctl) = blank()?;
+        let empty = ctl.project().clone();
+        let beat = ctl.add_drum_track()?;
+        let first = ctl.project().clone();
+        assert_eq!(first.tracks().len(), 2);
+        assert!(Arc::ptr_eq(&empty.tracks()[0], &first.tracks()[0]));
+        let track = &first.tracks()[1];
+        assert_eq!(track.name(), "Drum Rack");
+        let clip = &track.clips()[0];
+        assert_eq!(
+            (clip.id(), clip.start(), clip.length()),
+            (beat, Ticks(0), Ticks(3840))
+        );
+        assert_eq!(clip.name(), "Beat · Bar 1");
+        let audio = ctl.native_audio(clip.media()).unwrap();
+        assert!(audio.channel(0).iter().any(|v| v.abs() > 0.1));
+        let variation = ctl.append_drum_variation(beat)?;
+        let pair = ctl.project().clone();
+        let clips = pair.tracks()[1].clips();
+        assert!(Arc::ptr_eq(clip, &clips[0]));
+        assert_ne!(beat, variation);
+        assert_ne!(clip.media(), clips[1].media());
+        assert_eq!(
+            (clips[1].start(), clips[1].length()),
+            (Ticks(3840), Ticks(3840))
+        );
+        assert_eq!(clips[1].name(), "Variation · Bar 2");
+        assert_eq!(ctl.drum_rack(variation)?.seed, 1);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&first, ctl.project()));
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&empty, ctl.project()));
+        assert!(ctl.redo()?);
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(&pair, ctl.project()));
+
+        ctl.set_drum_step(variation, 0, 0, 33)?;
+        assert_eq!(ctl.drum_rack(beat)?.pads[0].steps[0], 121);
+        ctl.set_drum_step(beat, 0, 0, 99)?;
+        let mut reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(reopened.drum_rack(beat)?.pads[0].steps[0], 99);
+        assert_eq!(reopened.drum_rack(variation)?.pads[0].steps[0], 33);
+        reopened.set_drum_step(variation, 0, 0, 0)?;
+        assert_eq!(reopened.drum_rack(beat)?.pads[0].steps[0], 99);
+        Ok(())
+    }
+
+    #[test]
+    fn variation_of_earlier_beat_starts_at_next_free_bar_and_respects_budget() -> Result<()> {
+        let (song, mut ctl) = blank()?;
+        let beat = ctl.add_drum_track()?;
+        let second = ctl.append_drum_variation(beat)?;
+        ctl.move_clip(second, 1)?;
+        ctl.set_drum_step(beat, 0, 0, 56)?;
+        let third = ctl.append_drum_variation(beat)?;
+        let clip = &ctl.project().tracks()[1].clips()[2];
+        assert_eq!((clip.id(), clip.start()), (third, Ticks(11520)));
+        assert_eq!(clip.name(), "Variation · Bar 4");
+        assert_eq!(ctl.drum_rack(third)?.pads[0].steps[0], 56);
+        assert_eq!(ctl.drum_rack(second)?.pads[0].steps[0], 121);
+        assert!(ctl.undo()?);
+        let before = ctl.project().clone();
+        let files = fs::read_dir(&song.0)?.count();
+        ctl.import_remaining = 0;
+        assert!(ctl.append_drum_variation(beat).is_err());
+        assert!(ctl.add_drum_track().is_err());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert_eq!(fs::read_dir(&song.0)?.count(), files);
+        assert!(ctl.redo()?);
+        Ok(())
     }
 
     fn fixture(change: impl FnOnce(&mut Value)) -> Result<(Song, DocumentController)> {
@@ -497,15 +674,36 @@ mod tests {
     }
 
     #[test]
+    fn variation_respects_pair_markers_on_other_clips() -> Result<()> {
+        let (song, mut ctl) = fixture(|_| {})?;
+        let clips = ctl.project().tracks()[0].clips();
+        let (id, other) = (clips[0].id(), clips[1].id());
+        ctl.extensions
+            .clips
+            .entry(other)
+            .or_default()
+            .insert("org.rizzdaw.crossfade.v1".into(), json!(id.to_string()));
+        assert!(ctl.drum_rack(id).is_ok());
+        assert!(ctl.append_drum_variation(id).is_err());
+        assert!(!ctl.undo_stack().can_undo());
+        assert_eq!(fs::read_dir(&song.0)?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn rejects_locked_frozen_and_unsupported_recipes_before_printing() -> Result<()> {
-        for case in 0..4 {
+        for case in 0..7 {
             let (song, mut ctl) = fixture(|track| match case {
                 0 => track["locked"] = json!(true),
                 1 => track["clips"][0]["org.rizzdaw.locked"] = json!(true),
                 2 => track["clips"][1]["org.rizzdaw.freeze"] = json!({}),
+                3 => track["clips"][0]["org.rizzdaw.link"] = json!({}),
+                4 => track["clips"][0]["org.rizzdaw.pattern"] = json!({}),
+                5 => track["clips"][0][KEY]["pads"][0]["sound"] = json!("slice:1"),
                 _ => track["clips"][0][KEY]["future"] = json!(true),
             })?;
             let id = ctl.project().tracks()[0].clips()[0].id();
+            assert!(ctl.append_drum_variation(id).is_err());
             assert!(ctl.set_drum_step(id, 0, 0, 127).is_err());
             assert!(ctl.set_drum_preset(id, "house").is_err());
             assert!(ctl.edit_drum_pad(id, 1, |pad| pad.solo = true).is_err());

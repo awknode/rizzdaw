@@ -185,13 +185,57 @@ fn adjust(
     group
 }
 
+fn select_beat(s: &mut Studio, lane: usize, index: usize) {
+    s.select_clip(lane, index);
+    s.first = s
+        .first
+        .min(lane)
+        .max((lane + 1).saturating_sub(s.visible_rows.get()));
+    s.drums.bank = 0;
+    s.drums.bar = 0;
+    s.drums.row = 0;
+    s.drums.step = 0;
+    s.drums.stroke = None;
+}
+
+fn add_beat(s: &mut Studio, source: Option<ClipId>) {
+    if !crate::forge::can_add_track(s) {
+        return;
+    }
+    let mut created = None;
+    s.run(|ctl| {
+        created = Some(match source {
+            Some(id) => ctl.append_drum_variation(id)?,
+            None => ctl.add_drum_track()?,
+        });
+        Ok(())
+    });
+    if let Some(id) = created
+        && let Some((lane, index)) =
+            s.song
+                .doc()
+                .tracks()
+                .iter()
+                .enumerate()
+                .find_map(|(lane, track)| {
+                    track
+                        .clips()
+                        .iter()
+                        .position(|c| c.id() == id)
+                        .map(|index| (lane, index))
+                })
+    {
+        if source.is_none() {
+            crate::forge::track_added(s);
+        }
+        select_beat(s, lane, index);
+    }
+}
+
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let doc = s.song.doc();
-    let mut panel = el().key("drum-grid").size(w, h).fill(p.panel).child(
-        p.label("RIZZ RACK", 14., 780., p.accent)
-            .absolute(20. * u, 19. * u),
-    );
+    let mut panel = el().key("drum-grid").size(w, h).fill(p.panel);
     let mut clips = Vec::new();
     for (i, track) in doc.tracks().iter().enumerate() {
         for (j, clip) in track.clips().iter().enumerate() {
@@ -206,16 +250,27 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
     let count = clips.len();
     if count == 0 {
-        return panel.child(
-            p.label(
-                "Open a project with embedded drum clips, such as Night Market.",
-                16.,
-                600.,
-                p.dim,
+        let hint =
+            "Start with one bar of Pulse. Edit the steps, then use + Variation to extend the beat.";
+        return panel
+            .child(
+                p.label("Start a beat", 22., 750., p.ink)
+                    .absolute(20. * u, 24. * u),
             )
-            .absolute(20. * u, 74. * u),
-        );
+            .child(p.label(hint, 14., 600., p.dim).absolute(20. * u, 63. * u))
+            .child(
+                p.control("drum-add-track", "+ Drum Rack", 132., true, |s| {
+                    add_beat(s, None)
+                })
+                .absolute(20. * u, 103. * u),
+            );
     }
+    panel = panel.child(
+        p.control("drum-add-track", "+ Drum Rack", 100., false, |s| {
+            add_beat(s, None)
+        })
+        .absolute(20. * u, 14. * u),
+    );
     let current = clips
         .iter()
         .position(|&pair| pair == (s.track, s.clip))
@@ -230,19 +285,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     ] {
         let (i, j) = clips[dest];
         panel = panel.child(
-            p.control(key, label, 68., false, move |s| {
-                s.select_clip(i, j);
-                s.drums.bank = 0;
-                s.drums.bar = 0;
-                s.drums.row = 0;
-                s.drums.step = 0;
-            })
-            .absolute(x * u, 14. * u),
+            p.control(key, label, 68., false, move |s| select_beat(s, i, j))
+                .absolute(x * u, 14. * u),
         );
     }
-    let title = format!("{}   /   {}", track.name(), clip.name())
+    let title = format!("{} / {}", clip.name(), track.name())
         .chars()
-        .take(31)
+        .take(((w / u - 710.) / 9.).clamp(0., 31.) as usize)
         .collect::<String>();
     let tick = clip.start().get();
     panel = panel
@@ -258,7 +307,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 650.,
                 p.dim,
             )
-            .absolute(w - 225. * u, 20. * u),
+            .absolute(w - 340. * u, 20. * u),
         )
         .child(
             p.control("drum-cue", "Cue clip", 110., false, move |s| {
@@ -280,6 +329,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let velocity = s.drums.velocity;
     let paint = s.drums.paint;
     panel = panel
+        .child(
+            p.control("drum-variation", "+ Variation", 106., false, move |s| {
+                add_beat(s, Some(id))
+            })
+            .label(format!(
+                "Append a variation of {} to {}",
+                clip.name(),
+                track.name()
+            ))
+            .absolute(w - 244. * u, 14. * u),
+        )
         .child(
             p.label("VELOCITY", 12., 700., p.dim)
                 .absolute(20. * u, 67. * u),
@@ -797,19 +857,19 @@ mod tests {
             }
         }
         let path = temp.join("Night Market.rizz.json");
-        let song = Score::load(&path, true)?;
-        Ok((
-            Runtime::new(
-                Studio::new(song),
-                |s, _: &mut Cx<Studio>| {
-                    let p = Palette::new(s.style, 1100., 620., 1.);
-                    view(s, &p, 1100., 620.)
-                },
-                (1100., 620.),
-                Env::new(true, 1.),
-            ),
-            copy,
-        ))
+        Ok((runtime(Score::load(&path, true)?), copy))
+    }
+
+    fn runtime(song: Score) -> Runtime<Studio> {
+        Runtime::new(
+            Studio::new(song),
+            |s, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1100., 620., 1.);
+                view(s, &p, 1100., 620.)
+            },
+            (1100., 620.),
+            Env::new(true, 1.),
+        )
     }
 
     fn step_value(s: &Studio, id: ClipId, pad: usize, step: usize) -> u8 {
@@ -836,6 +896,41 @@ mod tests {
         rt.key(event.clone());
         rt.key_up(event);
         rt.frame(0.016);
+    }
+
+    #[test]
+    fn blank_project_can_build_and_navigate_a_beat_from_the_grid() -> anyhow::Result<()> {
+        let dir = ProjectCopy(
+            std::env::temp_dir().join(format!("rune-beat-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&dir.0)?;
+        let path = crate::Controller::create(&dir.0.join("Blank.rizz"))?;
+        let mut rt = runtime(Score::load(&path, true)?);
+        rt.frame(0.0);
+        rt.click("drum-add-track");
+        rt.frame(0.016);
+        let beat = rt.state.selected().expect("new beat selected").id();
+        assert_eq!(rt.state.song.clips, 1);
+        rt.click("drum-variation");
+        rt.frame(0.016);
+        let variation = rt.state.selected().expect("variation selected").id();
+        assert_ne!(beat, variation);
+        assert_eq!((rt.state.anchor, rt.state.song.clips), (3840, 2));
+        rt.click("drum-step-0-0");
+        rt.frame(0.016);
+        assert_eq!(step_value(&rt.state, variation, 0, 0), 0);
+        assert_eq!(step_value(&rt.state, beat, 0, 0), 121);
+        rt.click("drum-prev");
+        rt.frame(0.016);
+        assert_eq!(rt.state.selected().unwrap().id(), beat);
+        rt.click("drum-step-0-4");
+        rt.frame(0.016);
+        assert_eq!(step_value(&rt.state, beat, 0, 4), 100);
+        assert_eq!(step_value(&rt.state, variation, 0, 4), 0);
+        rt.click("drum-next");
+        rt.frame(0.016);
+        assert_eq!(rt.state.selected().unwrap().id(), variation);
+        Ok(())
     }
 
     #[test]
