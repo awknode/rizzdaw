@@ -309,6 +309,92 @@ fn editor_platform() -> FIDString {
     }
 }
 
+struct PluginRig {
+    plugin: ComWrapper<Plugin>,
+    component: ComPtr<IComponent>,
+    processor: ComPtr<IAudioProcessor>,
+    recorder: ComWrapper<RecordingComponentHandler>,
+}
+
+fn plugin_rig(frames: i32) -> PluginRig {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, frames);
+        PluginRig {
+            plugin,
+            component,
+            processor,
+            recorder,
+        }
+    }
+}
+
+impl PluginRig {
+    fn render_note_bits(&self) -> (Vec<u32>, Vec<u32>) {
+        let events = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        stereo_bits(&process(&self.processor, events.as_ptr(), 64))
+    }
+
+    fn shutdown(&self) {
+        unsafe {
+            let _ = self.processor.setProcessing(0);
+            assert_eq!(self.component.setActive(0), kResultOk);
+            assert_eq!(self.plugin.terminate(), kResultOk);
+        }
+    }
+}
+
+fn scalar_gesture_events(
+    recorder: &ComWrapper<RecordingComponentHandler>,
+) -> Vec<(u8, ParamID, f64)> {
+    recorder
+        .0
+        .borrow()
+        .iter()
+        .filter(|(_, id, _)| *id == ID_OSC1_POS)
+        .copied()
+        .collect()
+}
+
+fn assert_one_balanced_osc1_gesture(recorder: &ComWrapper<RecordingComponentHandler>) {
+    let events = scalar_gesture_events(recorder);
+    assert_eq!(events.first().map(|(kind, _, _)| *kind), Some(0));
+    assert_eq!(events.last().map(|(kind, _, _)| *kind), Some(2));
+    assert_eq!(
+        events.iter().filter(|(kind, _, _)| *kind == 0).count(),
+        1,
+        "stale host races must not duplicate beginEdit: {events:?}"
+    );
+    assert_eq!(
+        events.iter().filter(|(kind, _, _)| *kind == 2).count(),
+        1,
+        "stale host races must close exactly one host gesture: {events:?}"
+    );
+    assert_eq!(
+        events.iter().filter(|(kind, _, _)| *kind == 1).count(),
+        1,
+        "the original automated drag must have exactly one pre-race performEdit: {events:?}"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(kind, _, _)| *kind == 1)
+            .map(|(_, _, value)| *value)
+            .collect::<Vec<_>>(),
+        [0.62],
+        "no stale post-race writeback may be emitted: {events:?}"
+    );
+}
+
 fn native_test_parent() -> native_view::NativeWindow {
     native_view::NativeWindow::create_test_parent(640, 360)
         .expect("native editor lifecycle tests require a display/window system")
@@ -4783,6 +4869,109 @@ fn factory_selection_during_active_scalar_gesture_preserves_replacement() {
         );
         assert_eq!(plugin.value(PROGRAM), normalized_program(wobble));
         assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn stale_gesture_host_race_matrix_keeps_one_balanced_gesture_and_authoritative_sound() {
+    static SAME_BLOCK_UPDATE: [(i32, f64); 2] = [(0, 0.40), (32, 0.70)];
+    static RESTART_BASELINE: [(i32, f64); 1] = [(0, 0.50)];
+    unsafe {
+        let rig = plugin_rig(64);
+        let reference = plugin_rig(64);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let adapter = rig.plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(
+            rig.plugin.host_select_factory_preset("Rain Chain"),
+            kResultOk
+        );
+        assert_eq!(
+            reference.plugin.host_select_factory_preset("Rain Chain"),
+            kResultOk
+        );
+        assert_eq!(scalar.change_position(0.80), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        drop(scalar);
+        assert_one_balanced_osc1_gesture(&rig.recorder);
+        let rain = presets::ALL
+            .iter()
+            .find(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let rain_params = patch_parameters(&rain.patch_json());
+        assert_eq!(
+            rig.plugin.value(index).to_bits(),
+            rain_params[index].to_bits()
+        );
+        assert_eq!(
+            rig.render_note_bits(),
+            reference.render_note_bits(),
+            "replacement during an active drag must leave only the selected patch audible"
+        );
+        rig.shutdown();
+        reference.shutdown();
+
+        let rig = plugin_rig(64);
+        let reference = plugin_rig(64);
+        let adapter = rig.plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        let automation = changes(ID_OSC1_POS, &SAME_BLOCK_UPDATE);
+        let reference_automation = changes(ID_OSC1_POS, &SAME_BLOCK_UPDATE);
+        let _ = process_with(&rig.processor, null_mut(), automation.as_ptr(), 64);
+        let _ = process_with(
+            &reference.processor,
+            null_mut(),
+            reference_automation.as_ptr(),
+            64,
+        );
+        assert_eq!(rig.plugin.value(index), 0.70);
+        assert_eq!(scalar.change_position(0.80), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        drop(scalar);
+        assert_one_balanced_osc1_gesture(&rig.recorder);
+        assert_eq!(
+            rig.render_note_bits(),
+            reference.render_note_bits(),
+            "a same-block host update must own the audible value after the stale drag closes"
+        );
+        rig.shutdown();
+        reference.shutdown();
+
+        let rig = plugin_rig(64);
+        let reference = plugin_rig(64);
+        assert_eq!(rig.processor.setProcessing(0), kResultOk);
+        assert_eq!(reference.processor.setProcessing(0), kResultOk);
+        let adapter = rig.plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        assert_eq!(rig.processor.setProcessing(1), kResultOk);
+        assert_eq!(reference.processor.setProcessing(1), kResultOk);
+        let automation = changes(ID_OSC1_POS, &RESTART_BASELINE);
+        let reference_automation = changes(ID_OSC1_POS, &RESTART_BASELINE);
+        let _ = process_with(&rig.processor, null_mut(), automation.as_ptr(), 64);
+        let _ = process_with(
+            &reference.processor,
+            null_mut(),
+            reference_automation.as_ptr(),
+            64,
+        );
+        assert_eq!(rig.plugin.value(index), 0.50);
+        assert_eq!(scalar.change_position(0.80), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        drop(scalar);
+        assert_one_balanced_osc1_gesture(&rig.recorder);
+        assert_eq!(
+            rig.render_note_bits(),
+            reference.render_note_bits(),
+            "the first restarted host block must own the audible baseline over stopped-drag state"
+        );
+        rig.shutdown();
+        reference.shutdown();
     }
 }
 
