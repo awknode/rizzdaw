@@ -16,8 +16,8 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | F | `6fabb945c3eec84633e748f14f521bc725bd1d6c` Plugin through sustained recall |
 | P | `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b` two-instance overflow isolation and suspend/resume |
 | H | `21e6bbcc2468f09e5c55914d6c53e2a0c56e676f` [accepted unit matrix and seven typed edits](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867842235), I VM |
-| D | `1a09ebfb0bc730b3091a538c48a2b3b299ddacfc` Studio through WI-ROLL-05 |
-| V | `f49435cf138d9658cee2a1ddb4f365d26c106d48` IF-ENV receipt; macro reference correction `4eb25b59c26982518d16247269ec4757517a7eaf` has identical consumer VM `64b2648a685d7b5a399e64d9a305eb22cbb7ad71` |
+| D | `0b91a25b01ec93a4d83bce4cce0e9ddd8d27798f` playable Studio including viewport and voice/glide |
+| V | `535310dd3dc3d0841e90a678c73fd5733d298d9c` [IF-PAIR final](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732), VM `2002fba1a83c2e4f3e42645e53472b283f469fe6` only |
 | E | `0bd33652eb9f4c9449b6d8c09b479675eab87898` [corrected IF-VOICE-08](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867279821), VM `adff5fab8bbd34a0586ed6e8996c138c78afed0c` |
 | G | `5274671122469ab3bfa12470dd8ba075cc4316fb` musician workflow through Perform |
 | Q | `a5048ffe32d82e83d9149a7f08ed623b6dac8d06` Low Tide, gate-counting score worker and two pressure recipes |
@@ -45,19 +45,21 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-KEYBED-25 | ACTIVE | D+W | [Real held notes](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871443862) via on-screen keys and QWERTY down/up. Use prepared voices, suppress repeat and text conflicts; release on blur, close and track change. Use final corrected Interface implementation only for shared consumption. | QA |
+| WI-MIDI-26 | ACTIVE | D+N | [Native MIDI](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871832450): port choice, bounded events, sustain, disconnect, reselect. | Linux |
+| WI-KEYBED-25 | BLOCKED | D+W | [Two dependencies](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871496096): final IF-KEYBED and live voice integration. Then wire pointer/QWERTY cancellation and held notes. | QA |
+| WI-DOCK-36 | READY | D | BABA2-06 two matrix rows, dock overflow, keep tabs and Apply visible at 1080p. | QA |
+| WI-CHOICES-37 | READY | D | BABA2-07 verify choice order, correct Up/Down across popup and inline values. | QA |
+| WI-LABELS-38 | READY | D | BABA2-08 remove oscillator and envelope label overlaps, minimum and preferred widths. | QA |
+| WI-QUIT-39 | READY | D | BABA2-09 Automation Ctrl+Q clean/dirty, ordinary focus and active pass. Preserve unsaved work. | QA |
 | WI-BROWSER-32 | READY | K+G | Resolve [browser-dock sibling shift](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7870868571). Check caret, focus and preset identity through search and row changes with diagnostics enabled. | QA |
-| WI-LOCATE-35 | READY | D+R | Bring chooser and Locate protections to playable Studio. Check canceled locate then Open, pin preservation, dirty decision replacement and Save As retry. | QA |
-| WI-COMPARE-33 | BLOCKED | K+B | Await corrected IF-PAIR notice. Mount draft comparison, check edit revision, explicit restore, cancel and undo. | QA |
-| WI-VOICE-21 | READY | L+E | Supersedes WI-VOICE-20. Mount voice mode/limit and glide including modulated zero-base eligibility. Edit a draft, cancel and apply, protect audition and verify recalled state. | QA |
+| WI-COMPARE-33 | READY | D+V | Mount final VM, compare and restore on explicit action. Check revision, cancel and undo. | QA |
 | WI-ENTRY-18 | READY | U+I | Supersedes WI-KEYS-04. Run seven-control accessibility vectors through Rune focus; malformed retry, same-value correction, blur cancellation and Escape to chrome. | Interface |
 | WI-SCORE-10 | READY | T+A | Reopen applied patch using native track binding, render 0 and 32 pre-mixer; compare reference samples or locate first mismatch. | Linux |
 | WI-WIRE-19 | READY | U+Y | Load Y through Studio draft and audition binding, commit/reopen the via-depth patch, prove 0.75 decodes once to 0.5 and identity survives. | RE + Plugin |
 | WI-LINT-11 | READY | T | Address remaining strict Clippy findings in owned playable lineage, including consumer files in that worktree only; check input journey remains intact. | QA |
-| WI-MIDI-26 | READY | L+N | Adapt existing MIDI input lifecycle for Rune. Port choice, channel ownership, bounded events, pedal, disconnect panic and reselection; document any manifest change request before dependency edits. | QA |
 | WI-VOICEKEY-27 | READY | L+E | On `7e906e2c376feab2eaf8c0fb170e50782b5d11fe`, test Bright Exit mode/limit/glide and routing. Make arrows edit the clicked parameter, not its neighbor; test LFO Shape vs Division, wheel and pointer. | QA |
 | WI-DEVICES-28 | READY | L | Reflow Devices and Reverb, Add to chain, labels and footer at 1024×700 best effort; verify no regression at 1280×720 and 1920×1080. | QA |
-| WI-PRESET-29 | READY | L | Confirm replacement of already-edited instrument patch. Cancel must retain patch, track and history. Expose explicit Forge instrument track creation and starter MIDI clip. | QA |
+| WI-PRESET-29 | READY | D | Design native instrument-track action and edited preset confirmation with retention vectors. Linux owns actual source binding; no parallel controller implementation. | Linux |
 | WI-OUTPUT-30 | READY | L | Replace cycling through output devices with a named picker, preserving stopped Apply, cancel and missing-device fallback. Test 11 mock endpoints. | QA |
 | WI-LAYOUT-06 | READY | S | Long titles and sticky actions in original dock, prevent clipped controls at short heights. | QA |
 | WI-FIND-09 | FALLBACK | S | Sample browser empty filtered list: reachable clear/reset, first result keyboard focus and no stale audition. | QA |
@@ -68,10 +70,12 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-RING-50 | ACTIVE | K | Independently replay failed QA-MATRIX ring only: chained source/via/destination/depth/remove wide and compact. | Integrator |
-| QA-PHRASE-53 | READY | R | [Native musician flow](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7871375185). Select a pair, change to triplets, snap 50 and 100%, undo twice, rehearse with Ctrl+K loop moves and seek. Share build with QA-NAME. | Linux |
+| QA-PHRASE-53 | ACTIVE | R | [Actual source e1c17284](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7871744686) `e1c172843cf9f1de3d60c276acb5e88dcb917cf3`: selected timing, undo and loop commands. | Linux |
+| QA-PAIR-54 | READY | V | Verify rate, scrolled compare panel, explicit restore with dirty draft and unchanged document. | Interface |
+| QA-VOICE-55 | READY | D | Independently verify glide with zero base plus modulation, routing, voice limit and saved state. | Integrator |
+| QA-ROLL-56 | READY | D | Scroll bars and octaves; inspect indicators, velocity and bar 16. | Integrator |
+| QA-LOST-57 | READY | F | Establish native DLL repeated IDs, channels, sustain and panic baseline for Studio. | Plugin |
 | QA-GROUP-52 | READY | M | Night Market Shift-select, group drag and Shift-resize, toolbar pitch, length and velocity. Verify selection retained, single undo and no mutation outside bounds. | Linux |
-| QA-RESIZE-51 | READY | F | Native Win32 Plugin `c424f2c85dd69b81582d2810c32708794eb4753f`: resize during drag, verify destination, balanced end and view-loss cancellation. | Plugin |
 | QA-PERFORM-49 | READY | S | Use successor `5274671122469ab3bfa12470dd8ba075cc4316fb`: non-mapped patch → Try Wobble 1/8T → rate controls → Cancel. Verify same document, draft protection, keyboard focus and explicit Apply. | Linux |
 | QA-ENV-47 | READY | Z | Verify Plugin `96733e5bf85fcc6df038bb315d533e9e9950e41f` native ENV2/3 scoped reset, exact entry, recall, compact focus and 14 host IDs. | Plugin |
 | QA-CURVES-34 | READY | J+I | Verify ENV1 and filter pointer choices, drag cancellation, independent tracks, exact entry and Apply/reload. | Integrator |
@@ -90,7 +94,11 @@ Own `task/forge-plugin`, VST3 host adapters, native editor and host fixtures. Pr
 |---|---|---|---|---|
 | PL-TAB-18 | ACTIVE | F | [Restore the last reachable section](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7871088262) and scroll position on view recreation per instance; clamp after resize, never serialize UI into the patch. | QA |
 | PL-AUDITION-32 | READY | B+F | Corrected audition VM. Use token-owned holds, release on loss and atomic 48/104 pairs or reject whole. Check peer isolation and stable host IDs. | QA |
-| PL-COMPARE-33 | BLOCKED | B+P | Await corrected IF-PAIR notice. Mount comparison with canonical focus, compact status, dirty edits and no implicit publication. | QA |
+| PL-COMPARE-33 | READY | F+V | Mount corrected compare VM. No implicit publication or host gestures. | QA |
+| PL-PARITY-37 | READY | F | Provide matched live schedule IDs, pressure, sustain and release fingerprints. | Linux |
+| PL-REUSE-38 | READY | F | Audit shared generation publication, reclaim and loss paths. Prove no callback allocations with dense schedule. | Linux |
+| PL-ID-39 | READY | F | Compare identical pitches across channels against sustain, steals, explicit ID and untagged releases. | QA |
+| PL-PANIC-40 | READY | F | Overflow plus panic and generation replacement at same block boundary; verify recovery and peer isolation. | Linux |
 | PL-ENTRY-34 | READY | B+P | Ensure focus returns after invalid exact entry, Escape and resize across a structural edit. Preserve draft, key and balanced gestures. | QA |
 | PL-BANK-35 | READY | B+P | Add native bank navigation. Check Wobble/Bass filtering, query retention and cancel without program changes. | QA |
 | PL-DIRTY-36 | READY | F | Guard edited patch replacement in the native chooser; preserve host recall semantics, canceled selection, query, focus and audio. | QA |
@@ -103,8 +111,9 @@ Own `task/forge-shared-ui`, shared VM and reference harness. Ship compact/expand
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-PAIR-15 | ACTIVE | B | [Validate correction](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732) `535310dd3dc3d0841e90a678c73fd5733d298d9c` for compare/restore. Hold both a6b9b7a6 and f4c2548b. Publish exact replacement and regression checks. | Both hosts |
-| IF-KEYBED-17 | BLOCKED | B | Reserved next after IF-PAIR validation. Play keyboard: black/white key geometry, octave/velocity, multi-pointer and physical key ownership, cancellation and held visuals. Provide compact vectors to both consumers. | Both hosts |
+| IF-KEYBED-17 | ACTIVE | V | [Unblocked](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871938862): geometry, held visuals, octave/velocity, multi-input ownership, loss and accessible labels. Independent Windows compare check separate. | Both hosts |
+| IF-HOLDS-20 | READY | V | Define same-pitch holds on independent physical and pointer tokens, transfer across key edges, cancel once. | Integrator |
+| IF-PEDAL-21 | READY | V | Show held vs sustained voices, retrigger and pedal release, no ghost keys after loss. | Both hosts |
 | IF-TYPING-18 | READY | B | Physical key mapping, octave shifting and repeat suppression. Keep held pitch through octave change; verify blur and Ctrl/Alt conflicts. | Both hosts |
 | IF-REPLACE-19 | READY | B | Distinguish applied custom patch, clean factory load and dirty draft for replacement confirmation. Check missing origin, same preset and cancel with focus return. | Both hosts |
 | IF-PEAK-16 | READY | V | Add host-neutral clipping hold/reset state over existing measured peaks. Show idle vs unavailable and test a short overload without altering gain. | Both hosts |
@@ -118,16 +127,16 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-LINK-94 | ACTIVE | M | [Continuing](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871365970) with 95–97. Actual controller: reject edits while linked, frozen and locked. Verify exact source, redo and serialized sibling, then unlink and retry. | Linux |
+| RE-PRINT-107 | ACTIVE | D | Round-trip legacy printed projects, compare source WAVs, slot metadata and disabled instrument state. | QA |
+| RE-INVERSE-115 | READY | D | BABA2-01 actual Studio, CLI, reopen, render and inverse. Compare effective values and audio without rewriting. | Linux |
+| RE-SLOT-108 | READY | D | Existing native slot plus editable MIDI migration fixture through production loader. Verify GUID, macro lanes and event tuples. | Linux |
+| RE-THAW-109 | READY | D | Freeze/thaw same instrument and source digests; compare editability and undo after reopen. | Linux |
+| RE-LENGTH-110 | READY | R | BABA2-04 Compare MIDI gates ending at 1/4/16 bars with last tick and trailing rests through import/export. | Linux |
+| RE-RANGE-111 | READY | D | BABA2-10 Inspect actual WAV destination, extension, cancellation, existing-file safety, loop and full-song range. | QA |
+| RE-PRESET-112 | READY | D | BABA2-02 Before/after preset drop, Undo and reopen; inspect clip identities, source notes, new media and byte sizes. | Linux |
+| RE-COST-113 | READY | F | Measure prepared memory and capacity of 4/8/16 instances, separate active and idle. Coordinate heavy slot first. | Linux |
+| RE-BEAT-114 | FALLBACK | D | BABA2-13 Compare CLI beat stdin schema with documented 32 steps and supported positive control. | Linux |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
-| RE-ROLLSNAP-105 | READY | R | Actual Paper Kites Keys import: snap bar 9 only at 50%, verify 0/16/35/56 then 100% to 0/0/0/0, velocities and lengths unchanged, unrelated bars exact. Undo twice. | QA |
-| RE-SNAPFILE-101 | READY | R | Half snap a selected early attack, export MIDI and read back. Confirm unrelated pickups untouched and redirected tempo preserves tick positions. | QA |
-| RE-SAVELOOP-102 | READY | R | Persist a shifted off-grid active loop to a sibling and reopen, disable it and re-save. Check both states retain exact endpoints and original bytes. | Linux |
-| RE-CANCEL-103 | READY | R | Stage a Save As during dirty Close then replace the transition with Open on a different path. Ensure old chooser response cannot write or consume the new decision. | QA |
-| RE-TAIL-95 | READY | M | Real controller export/reimport a chord ending at last tick, earlier overlapping release and a rest. Verify note lengths and fresh project timebase. | QA |
-| RE-LOCATION-96 | READY | G | Reopen moved project with obsolete absolute shadow and regenerated peaks. Compare actual media digests and explicit missing-media behavior. | QA |
-| RE-EDGE-97 | READY | M | Verify simultaneous release and new attack at the same tick during grouped transposition in actual controller. Compare event stream before and after undo. | Integrator |
-| RE-FX-80 | FALLBACK | O+N | Check EQ and reverb order and bypass across independent track duplication and reopen. Include a curved automation lane bound to one instance only. | QA |
 
 ### Linux Coordinator · #2
 
@@ -135,8 +144,12 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-PHRASE-99 | ACTIVE | M | [Musician flow](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7871287834) through R. Reconcile actual chooser, selection-only Snap and loop test results with the Paper Kites score. Native portal capture remains open. | QA |
-| LX-VIEW-100 | READY | R+D | Adapt isolated group gestures and Snap to WI-ROLL viewport on Linux's own branch. Preserve absolute ticks, viewport bounds and off-grid starts. Test Paper Kites bar 9 and drag through bar 16. Supersedes WI-GROUP-34. | Integrator + QA |
+| LX-VIEW-100 | ACTIVE | R+D | Combine both refreshed inputs on task/rune-live-integration. Verify viewport, grouped editing and save/reopen before single pin to Windows QA and Baba. | QA |
+| LX-LIVE-101 | READY | D+F | Reuse forge_live renderer, one audio owner, bounded messages and recovery. | Integrator |
+| LX-SOURCE-102 | READY | D | Retain source MIDI on preset assignment and edits, preserve legacy prints. | Integrator |
+| LX-RANGE-103 | READY | R | BABA2-10 user-selected export path, range, cancellation and original preservation. | QA |
+| LX-SPACE-104 | READY | R | BABA2-12 trace Space from OS text input through search and commands, check actual field text. | QA |
+| LX-BARS-105 | READY | R | BABA2-04 multi-bar creation and visible length, reject any cut through retained notes. | Integrator |
 | LX-RESIZE-97 | READY | M | Exercise group Shift-resize with a short pickup, pointer cancellation, scroll and edge rejection, then keyboard fine edits with the same selection and a single undo. | QA |
 | LX-FOCUS-98 | READY | M | Follow selected chord after moving across a bar or octave. Keep the dragged note visible even when it was not the last selected. Preserve ownership on undo. | Integrator |
 | LX-CLIPBOARD-95 | READY | R | Check cross-clip note paste across different snap grids, repeated duplication and off-grid pickups; prove untouched source and atomic refusal on a short target. | Integrator |
@@ -149,6 +162,8 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- Owner live priority: [Baba register](091-live.md). Windows voice 245 Studio passes; [matrix ring closed](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871483179), [native resize accepted](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7871726700). RE through 105 plus FX fallback retired, direct refill sent. IF-PAIR release notice supersedes intermediate holds; independent Windows verification remains QA-PAIR.
 
 - [WI-ROLL delivered](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871431607) separately from R; Linux owns isolated viewport adaptation. [RE-LOCATE](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871443565) exact R: 15/15 session and recents under normal temp policy, 1/1 eligible relocation rerun.
 
