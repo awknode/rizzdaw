@@ -27,7 +27,7 @@ fn primary_release_pos(ui: &Ui) -> Option<egui::Pos2> {
     })
 }
 
-fn contextual_destination_feedback(ui: &mut Ui, d: &Draft, prefix: &str) {
+pub(super) fn contextual_destination_feedback(ui: &mut Ui, d: &Draft, prefix: &str) {
     for descriptor in destinations()
         .iter()
         .filter(|descriptor| descriptor.key.starts_with(prefix))
@@ -430,6 +430,32 @@ impl Editor {
             );
             let rect = response.rect;
             let painter = ui.painter_at(rect);
+            let total = settings.preview_total_seconds().max(f32::EPSILON);
+            let sustain_start = ((settings.attack_s + settings.decay_s) / total).clamp(0., 1.);
+            let sustain_end =
+                ((settings.attack_s + settings.decay_s + EnvelopeShape::PREVIEW_HOLD_S) / total)
+                    .clamp(0., 1.);
+            if sustain_end > sustain_start {
+                let sustain_rect = egui::Rect::from_min_max(
+                    pos2(rect.left() + rect.width() * sustain_start, rect.top() + 3.),
+                    pos2(rect.left() + rect.width() * sustain_end, rect.bottom() - 3.),
+                );
+                painter.rect_filled(sustain_rect, 3., color.gamma_multiply(0.075));
+                painter.rect_stroke(
+                    sustain_rect,
+                    3.,
+                    Stroke::new(1., color.gamma_multiply(0.22)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let gate_x = rect.left() + rect.width() * sustain_end;
+            painter.line_segment(
+                [
+                    pos2(gate_x, rect.top() + 3.),
+                    pos2(gate_x, rect.bottom() - 3.),
+                ],
+                Stroke::new(1., LILAC.gamma_multiply(0.55)),
+            );
             for item in envelope_handle_layout(settings) {
                 painter.circle(
                     pos2(

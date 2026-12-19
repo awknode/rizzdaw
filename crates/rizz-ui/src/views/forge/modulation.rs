@@ -1,3 +1,4 @@
+use super::sound::contextual_destination_feedback;
 use super::*;
 use crate::vm::forge::{
     analysis::{LfoShape, RatePatternShape},
@@ -368,36 +369,68 @@ impl Editor {
     }
 
     fn envelope(&mut self, ui: &mut Ui, d: &mut Draft) {
-        card(ui, "ENVELOPE", |ui| {
+        card(ui, "ENVELOPE  /  ADSR", |ui| {
             ui.horizontal_wrapped(|ui| {
                 for i in 0..3 {
                     ui.selectable_value(&mut self.env, i, format!("Env {}", i + 1));
                 }
             });
-            let prefix = format!("env{}", self.env + 1);
+            let number = self.env + 1;
+            let prefix = format!("env{number}");
             let color = [AQUA, LILAC, theme::WARNING][self.env];
-            self.envelope_plot(ui, d, self.env + 1, 112., color);
+            let width = ui.available_width();
+            if width < crate::vm::forge::envelope::ENVELOPE_ADSR_MINIMUM_WIDTH {
+                ui.colored_label(
+                    theme::WARNING,
+                    "Envelope section requires at least 280 logical points",
+                );
+                return;
+            }
+            let compact = width < crate::vm::forge::envelope::ENVELOPE_ADSR_COMPACT_WIDTH;
+            let height = envelope_adsr_required_height(compact);
+            let Ok(view) = envelope_adsr_view(d, number, width, height) else {
+                ui.colored_label(theme::WARNING, "Unavailable envelope ADSR contract");
+                return;
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(color, RichText::new(&view.title).strong());
+                describe(
+                    ui.colored_label(theme::TEXT_DIM, &view.status_text),
+                    "Envelope ADSR status",
+                    &view.accessibility_status,
+                );
+            });
+            self.envelope_plot(ui, d, number, view.preview.bounds.height, color);
+            ui.horizontal_wrapped(|ui| {
+                describe(
+                    ui.colored_label(theme::TEXT_DIM, &view.sustain_text),
+                    "Envelope sustain feedback",
+                    &view.accessibility_status,
+                );
+                describe(
+                    ui.colored_label(theme::TEXT_DIM, &view.retrigger_text),
+                    "Envelope retrigger feedback",
+                    "Canonical envelope retrigger behavior. This controls how a new note gate enters the DSP envelope; it is not a visual-only setting.",
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                for control in &view.adsr_controls {
+                    self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (index, control) in view.curve_controls.iter().enumerate() {
+                    if index != 0 {
+                        ui.add_space(6.);
+                    }
+                    self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
+                }
+            });
             self.control(ui, d, &format!("{prefix}.retrigger"), "Retrigger");
             source_feedback(ui, d, &prefix);
-            for row in [
-                &[
-                    ("attack", "Attack"),
-                    ("decay", "Decay"),
-                    ("sustain", "Sustain"),
-                    ("release", "Release"),
-                ][..],
-                &[
-                    ("attack_curve", "Attack bend"),
-                    ("decay_curve", "Decay bend"),
-                    ("release_curve", "Release bend"),
-                ],
-            ] {
-                ui.horizontal_wrapped(|ui| {
-                    for (k, label) in row {
-                        self.control(ui, d, &format!("{prefix}.{k}"), label);
-                    }
-                });
-            }
+            ui.horizontal_wrapped(|ui| {
+                contextual_destination_feedback(ui, d, &format!("{prefix}."));
+            });
         });
     }
 

@@ -987,6 +987,88 @@ fn production_rotary_controls_cover_oscillator_and_voice_scalars() {
 }
 
 #[test]
+fn cohesive_env1_adsr_section_exposes_feedback_precision_and_exact_entry() {
+    let mut h = Harness::builder()
+        .with_size(vec2(420., 1100.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(5);
+    for label in [
+        "Envelope 1 preview",
+        "Attack · env1.attack",
+        "Decay · env1.decay",
+        "Sustain · env1.sustain",
+        "Release · env1.release",
+        "Attack bend · env1.attack_curve",
+        "Decay bend · env1.decay_curve",
+        "Release bend · env1.release_curve",
+        "Retrigger · env1.retrigger",
+    ] {
+        assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
+    }
+
+    assert_eq!(h.query_all_by_label_contains("held while gated").count(), 1);
+    assert_eq!(
+        h.query_all_by_label_contains("new gates attack again")
+            .count(),
+        1
+    );
+
+    let attack = "Attack · env1.attack";
+    let node = h.get_by_label(attack).accesskit_node();
+    assert!((node.numeric_value_step().unwrap() - 0.01).abs() < 1e-6);
+    h.get_by_label(attack).focus();
+    h.run_steps(2);
+    let before = h.state().1.patch()["set"].get("env1.attack").cloned();
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(3);
+    let fine = h.state().1.patch()["set"]["env1.attack"].as_f64().unwrap();
+    let opening = before
+        .as_ref()
+        .and_then(|wire| wire.as_f64())
+        .unwrap_or(0.0005);
+    assert!(
+        (fine - opening - 0.001).abs() < 1e-9,
+        "fine attack wire {fine}, opening {opening}"
+    );
+
+    h.get_by_label(attack)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("0.25".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let typed = h.state().1.patch()["set"]["env1.attack"].as_f64().unwrap();
+    assert!((typed - 0.025).abs() < 1e-9, "typed wire {typed}");
+
+    h.state_mut()
+        .1
+        .set("env1.retrigger", json!("legato"))
+        .unwrap();
+    h.run_steps(4);
+    assert!(
+        h.state().1.patch()["set"]["env1.retrigger"] == json!("legato"),
+        "retrigger did not remain canonical patch state"
+    );
+}
+
+#[test]
 fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
     let mut draft = fixture();
     draft.set("lfo1.shape", json!("steps")).unwrap();

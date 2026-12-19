@@ -8,7 +8,7 @@ use crate::vm::forge::{
         scoped_factory_metadata_query,
     },
     control as forge_control,
-    envelope::{EnvelopeDrag, EnvelopeHandle},
+    envelope::{EnvelopeDrag, EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view},
     filter::FilterDrag,
     modulation::destinations,
 };
