@@ -7748,6 +7748,9 @@ fn scalar_parameter_strings_use_canonical_units_and_host_compatibility() {
             (ID_OSC1_POS, "1.000 kHz"),
             (ID_OSC1_POS, "1000 Hz"),
             (ID_FILTER1_CUTOFF, "21 kHz"),
+            (ID_FILTER1_CUTOFF, "50%"),
+            (ID_FILTER2_CUTOFF, "50%"),
+            (ID_GLIDE_TIME, "50%"),
         ] {
             input = wide(source);
             value = 0.;

@@ -338,6 +338,9 @@ impl IEditControllerTrait for Plugin {
                 }
             }
         }
+        if index <= 6 && DESCRIPTORS[index].unit != "r" && text.ends_with('%') {
+            return kResultFalse;
+        }
         let cleaned = text.trim_end_matches('%');
         let Ok(value) = cleaned.parse::<f64>() else {
             return kResultFalse;
