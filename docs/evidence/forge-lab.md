@@ -1,0 +1,95 @@
+# Forge Lab · private musical references
+
+Run from this lab checkout with the pinned consumers already present in Git.
+Python 3.12+, NumPy, SciPy, the repository Rust toolchain and locked offline
+Cargo sources. FFmpeg supplies integrated loudness and true peak; `--fast` skips both.
+Use fresh, private output directories. The build extracts an exact consumer into
+the temporary target, overlays only the example, and keeps one small worker.
+The examples in the lab checkout itself are **not** a stock sound baseline.
+
+```sh
+lab=crates/rizz-engine/examples/forge_lab.py
+slot=../nl1/docs/next-level/build_slot.py
+python3 -B "$slot" --quick python3 -B "$lab" build "$D/live"
+python3 -B "$lab" render "$D/live" "$D/bank" --programs all --cache "$D/cache"
+python3 -B "$lab" render "$D/live" "$D/fresh" --programs all --block 511 --fast --fresh
+python3 -B "$lab" compare "$D/bank" "$D/fresh"
+```
+
+`D` is an existing private parent outside the tree. The stock live pin is
+`6196e56e`; `--source` selects a compatible local commit. Default is 48 kHz,
+127 frames and one program (index 0). `--fixture` accepts one or several names.
+`survey` is a common 120 BPM D-minor phrase, soft repeated note, overlapping
+chord and 1 s rest. `survey-tail` extends only that rest to 10 s. `hold`, `arp`,
+`legato`, `pedal`, `bend`, `automation`, `sync`, `arrangement`, `dense` and
+`silence` isolate different event paths. A dense score requests 32 notes;
+actual voice count depends on patch mode. A common register can fall outside
+the recommended key range. A quiet result alone does not imply a defect.
+
+Reports contain the actual input schedules, patch identities, 1024-frame PCM
+digests, residual-tail flags and measurements. `--keep` retains up to 12 raw
+float examples per run, enabling exact first-divergent-frame comparisons.
+Cache keys include binary, full consumer revision/tree, lock, build command,
+Rust toolchain, fixture and analysis code, platform, meter and parameters.
+`--fresh` and `--keep` bypass reuse. Cached timing is historical. Use fresh
+comparisons for adoption; output identity excludes elapsed time.
+
+## Results
+
+- [Factory survey](forge-lab-survey-6196.csv) taken at `11b5bf52`: 128 unique
+  recipe and stereo hashes, 128/128 identical across 127/511. Both runs fresh.
+  All enabled filters were single low-pass, resonance 0–0.47. Tilt Table peaked
+  at 0.287 (−10.84 dBTP); no overs. The +12.52 dBFS derivative used a cascade
+  at resonance 1. Preserve existing gain. Check edited-patch overload separately.
+- 14 pending tails were measured again on the longer rest. All decayed to silence
+  and drained. Last frame above −60 dBFS: 1.006–5.376 s after key-up. The first
+  140 complete PCM blocks matched the shorter run for each. No truncation proposed.
+- `--programs 0,32 --fixture hold arp legato pedal bend automation sync arrangement dense silence --fast`
+  matched 20/20 at 127 vs 512. Both sides use the same live adapter and canonical
+  control hook. Automation is continuous across partitions; the desktop/VST3 host
+  may supply different ramp breakpoints.
+- In the initial survey 145,152 guarded callbacks recorded zero allocator calls,
+  34 elapsed overruns on the VPS. Worker process CPU includes setup and WAV output;
+  callback percentiles are wall time. This dev build uses opt-level 2 on engine
+  and DSP. Keep the prior musical performance decision on voice tails.
+- Initial full run took 43.15 s; identical local request reused all 128 entries in
+  0.194 s without compiling or rendering. Fresh 511-frame run without the loudness
+  meter took 18.62 s. Use the controlled pulse-width references for alias analysis;
+  spectral bands in this survey include intentional upper harmonics.
+
+## Shared host input
+
+[Portable reference](forge-lab-portable.json) contains eight notes at four rates,
+explicit frames, MIDI velocities, expected recipes and raw interleaved LE float32
+stereo hashes. Studio compiled-score `7336051e` versus live `6196e56e`: 32/32
+matched for programs 0,17,32,64,66,79,97,126. Live blocks 64/127/256/511 in
+ascending rate order, score blocks 512. This covers the engine boundary.
+Use the existing Plugin ABI fixture for the next host comparison. Compare program,
+patch and schedule before PCM. State/route persistence belongs to RE-PORT and PL-STATE.
+
+```sh
+python3 -B "$slot" --quick python3 -B "$lab" build "$D/score" --backend score
+python3 -B "$lab" render "$D/score" "$D/a" --fixture portable --programs 0,32 --block 512 --fast
+python3 -B "$lab" render "$D/live" "$D/b" --fixture portable --programs 0,32 --fast
+python3 -B "$lab" compare "$D/a" "$D/b"
+```
+
+Windows QA can consume the JSON directly in the existing host fixture. To build
+the workers independently in PowerShell, set `$env:CARGO_TARGET_DIR` to a fresh
+private target per backend, `$env:CARGO_BUILD_JOBS='4'`, use `python -B` on
+`forge_lab.py build` directly and run the same render/compare arguments.
+
+## Private listening
+
+`python3 -B "$lab" listen pairs.json review.html` embeds 48 kHz stereo originals
+and optional fixed-gain copies. Keep both the HTML and source WAVs private.
+Use relative paths under the manifest directory:
+
+```json
+{"pairs":[{"study":"Timing","name":"Bass","a":"original.wav","b":"trial.wav","matched_a":"level/a.wav","matched_b":"level/b.wav","metrics":{"bpm":120}}]}
+```
+
+Start at low volume. Choose a passage, compare A/B or identify X, and export
+the review JSON before moving the file. Browser local storage may be restricted
+for local files. The source WAVs remain separate. Run `python3 -B "$slot" --quick
+python3 -B "$lab" clock "$D/clock"` for the isolated three-way timing study.

@@ -5,6 +5,43 @@ from pathlib import Path
 import sys
 
 
+def portable_reports(root, out):
+    """Freeze host-neutral scores plus both engine observations, even on mismatch."""
+    doc = {'schema': 1, 'workers': {}, 'schedules': {}, 'comparisons': []}
+    for rate in [44100, 48000, 88200, 96000]:
+        data = {}
+        for kind in ['score', 'live']:
+            report = json.loads((root / f'{kind}-{rate}' / 'report.json').read_bytes())
+            build = report['identity']['build']
+            if build['backend'] != kind or doc['workers'].setdefault(kind, build) != build:
+                raise ValueError('Mixed worker identities')
+            schedule = report['schedules']['portable']
+            if schedule['hz'] != rate or doc['schedules'].setdefault(rate, schedule) != schedule:
+                raise ValueError('Different input schedules')
+            rows = report['rows']
+            for row in rows:
+                if (row['fixture'] != 'portable' or row['frames'] != schedule['frames']
+                        or row['hz'] != rate or row['timing']['allocations'] or row['invalid']
+                        or row['reused']):
+                    raise ValueError('Invalid reference observation')
+            data[kind] = {row['program']: row for row in rows}
+            if not rows or len(data[kind]) != len(rows):
+                raise ValueError('Missing or duplicate observations')
+        if data['score'].keys() != data['live'].keys():
+            raise ValueError('Mismatched programs')
+        for i, score in data['score'].items():
+            live = data['live'][i]
+            fields = ['name', 'recipe_blake3', 'schedule_id', 'pcm_sha256', 'pending_tail']
+            first = next((k for k in fields if live[k] != score[k]), None)
+            doc['comparisons'].append(dict(hz=rate, program=i, name=live['name'],
+                first_difference=first, live_block=live['block'], score_block=score['block'],
+                recipe_blake3=live['recipe_blake3'], live_pcm=live['pcm_sha256'],
+                score_pcm=score['pcm_sha256']))
+    with out.open('x') as f:
+        json.dump(doc, f, indent=2, allow_nan=False)
+        f.write('\n')
+
+
 def snapshot(first, second, out):
     a, b = [json.loads((p / 'report.json').read_bytes()) for p in (first, second)]
     fields = ('name', 'bank', 'recipe_blake3', 'schedule_id', 'pcm_sha256', 'frames',

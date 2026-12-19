@@ -1,0 +1,777 @@
+{
+  "schema": 1,
+  "workers": {
+    "score": {
+      "backend": "score",
+      "binary": "a7909ba29c6a686ae935f0489520288367e0d00e3a0e56a810f064a94e8ac47b",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\n",
+      "cmd": [
+        "cargo",
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "rizz-engine",
+        "--example",
+        "forge_lab",
+        "--config",
+        "profile.dev.package.rizz-engine.opt-level=2",
+        "--config",
+        "profile.dev.package.rizz-dsp.opt-level=2"
+      ],
+      "harness": {
+        "forge_lab.rs": "eef18de2cb03392d024a9182dadcf031120c3da9291b3e2c60d863f23cc42a1a",
+        "lab/native_score.rs": "f02df016b098ff8cc15183f4bbbbbe8c335c91c8d6913300e19162b00fa7c966",
+        "lab/portable.rs": "285003236e80f772957c9c6d45ef58343f309e39bee78c551306bdbf60a3e2e0"
+      },
+      "lock": "15ba11616d102cdb11be583c8b0a2525ddb5af444da248bc0b7da1df0dee1a71",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+      "source": "7336051e0a9ec8ea336675f841c773e2e9dce5b5",
+      "tree": "5cd0f605d910a8463c5a7f8219b911afc16ef374"
+    },
+    "live": {
+      "backend": "live",
+      "binary": "797a04c02d2c86e7af3c2cbac9cda46d91f28e73acac539c09b8a3964816a51b",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\n",
+      "cmd": [
+        "cargo",
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "rizz-engine",
+        "--example",
+        "forge_lab",
+        "--config",
+        "profile.dev.package.rizz-engine.opt-level=2",
+        "--config",
+        "profile.dev.package.rizz-dsp.opt-level=2"
+      ],
+      "harness": {
+        "forge_lab.rs": "eef18de2cb03392d024a9182dadcf031120c3da9291b3e2c60d863f23cc42a1a",
+        "lab/performance.rs": "e07d2061301c8ad9729f9cc08a65c62ffb9fcc175277cacf47a66cc21b3e15f3",
+        "lab/portable.rs": "285003236e80f772957c9c6d45ef58343f309e39bee78c551306bdbf60a3e2e0"
+      },
+      "lock": "1f93f80bedab2d268b5f7ffe9d7029243e7702018e0e824c7219bd1fca87ff95",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+      "source": "6196e56ed10f8f8e0c94943e51b98c876b12ab3f",
+      "tree": "e1b9913a695daa06f7c580f3d6666a9c7ff4ba51"
+    }
+  },
+  "schedules": {
+    "44100": {
+      "channel": 0,
+      "fixture": "portable",
+      "frames": 220500,
+      "hz": 44100,
+      "linear_normalized": {},
+      "notes": [
+        {
+          "note_id": 0,
+          "off": 33075,
+          "on": 0,
+          "pitch": 38,
+          "tick": 0,
+          "velocity": 0.8188976645469666,
+          "velocity_midi": 104
+        },
+        {
+          "note_id": 1,
+          "off": 38588,
+          "on": 33075,
+          "pitch": 38,
+          "tick": 1440,
+          "velocity": 0.4330708682537079,
+          "velocity_midi": 55
+        },
+        {
+          "note_id": 2,
+          "off": 60638,
+          "on": 44100,
+          "pitch": 45,
+          "tick": 1920,
+          "velocity": 0.8897637724876404,
+          "velocity_midi": 113
+        },
+        {
+          "note_id": 3,
+          "off": 88200,
+          "on": 55125,
+          "pitch": 50,
+          "tick": 2400,
+          "velocity": 0.7322834730148315,
+          "velocity_midi": 93
+        },
+        {
+          "note_id": 4,
+          "off": 88200,
+          "on": 60638,
+          "pitch": 53,
+          "tick": 2640,
+          "velocity": 0.6220472455024719,
+          "velocity_midi": 79
+        },
+        {
+          "note_id": 5,
+          "off": 88200,
+          "on": 66150,
+          "pitch": 57,
+          "tick": 2880,
+          "velocity": 0.6692913174629211,
+          "velocity_midi": 85
+        },
+        {
+          "note_id": 6,
+          "off": 110250,
+          "on": 93713,
+          "pitch": 48,
+          "tick": 4080,
+          "velocity": 0.834645688533783,
+          "velocity_midi": 106
+        },
+        {
+          "note_id": 7,
+          "off": 132300,
+          "on": 104738,
+          "pitch": 38,
+          "tick": 4560,
+          "velocity": 0.9370078444480896,
+          "velocity_midi": 119
+        }
+      ],
+      "sustain": [],
+      "transport": [
+        {
+          "bpm": 120,
+          "frame": 0,
+          "ppq": 0
+        }
+      ],
+      "version": 1
+    },
+    "48000": {
+      "channel": 0,
+      "fixture": "portable",
+      "frames": 240000,
+      "hz": 48000,
+      "linear_normalized": {},
+      "notes": [
+        {
+          "note_id": 0,
+          "off": 36000,
+          "on": 0,
+          "pitch": 38,
+          "tick": 0,
+          "velocity": 0.8188976645469666,
+          "velocity_midi": 104
+        },
+        {
+          "note_id": 1,
+          "off": 42000,
+          "on": 36000,
+          "pitch": 38,
+          "tick": 1440,
+          "velocity": 0.4330708682537079,
+          "velocity_midi": 55
+        },
+        {
+          "note_id": 2,
+          "off": 66000,
+          "on": 48000,
+          "pitch": 45,
+          "tick": 1920,
+          "velocity": 0.8897637724876404,
+          "velocity_midi": 113
+        },
+        {
+          "note_id": 3,
+          "off": 96000,
+          "on": 60000,
+          "pitch": 50,
+          "tick": 2400,
+          "velocity": 0.7322834730148315,
+          "velocity_midi": 93
+        },
+        {
+          "note_id": 4,
+          "off": 96000,
+          "on": 66000,
+          "pitch": 53,
+          "tick": 2640,
+          "velocity": 0.6220472455024719,
+          "velocity_midi": 79
+        },
+        {
+          "note_id": 5,
+          "off": 96000,
+          "on": 72000,
+          "pitch": 57,
+          "tick": 2880,
+          "velocity": 0.6692913174629211,
+          "velocity_midi": 85
+        },
+        {
+          "note_id": 6,
+          "off": 120000,
+          "on": 102000,
+          "pitch": 48,
+          "tick": 4080,
+          "velocity": 0.834645688533783,
+          "velocity_midi": 106
+        },
+        {
+          "note_id": 7,
+          "off": 144000,
+          "on": 114000,
+          "pitch": 38,
+          "tick": 4560,
+          "velocity": 0.9370078444480896,
+          "velocity_midi": 119
+        }
+      ],
+      "sustain": [],
+      "transport": [
+        {
+          "bpm": 120,
+          "frame": 0,
+          "ppq": 0
+        }
+      ],
+      "version": 1
+    },
+    "88200": {
+      "channel": 0,
+      "fixture": "portable",
+      "frames": 441000,
+      "hz": 88200,
+      "linear_normalized": {},
+      "notes": [
+        {
+          "note_id": 0,
+          "off": 66150,
+          "on": 0,
+          "pitch": 38,
+          "tick": 0,
+          "velocity": 0.8188976645469666,
+          "velocity_midi": 104
+        },
+        {
+          "note_id": 1,
+          "off": 77175,
+          "on": 66150,
+          "pitch": 38,
+          "tick": 1440,
+          "velocity": 0.4330708682537079,
+          "velocity_midi": 55
+        },
+        {
+          "note_id": 2,
+          "off": 121275,
+          "on": 88200,
+          "pitch": 45,
+          "tick": 1920,
+          "velocity": 0.8897637724876404,
+          "velocity_midi": 113
+        },
+        {
+          "note_id": 3,
+          "off": 176400,
+          "on": 110250,
+          "pitch": 50,
+          "tick": 2400,
+          "velocity": 0.7322834730148315,
+          "velocity_midi": 93
+        },
+        {
+          "note_id": 4,
+          "off": 176400,
+          "on": 121275,
+          "pitch": 53,
+          "tick": 2640,
+          "velocity": 0.6220472455024719,
+          "velocity_midi": 79
+        },
+        {
+          "note_id": 5,
+          "off": 176400,
+          "on": 132300,
+          "pitch": 57,
+          "tick": 2880,
+          "velocity": 0.6692913174629211,
+          "velocity_midi": 85
+        },
+        {
+          "note_id": 6,
+          "off": 220500,
+          "on": 187425,
+          "pitch": 48,
+          "tick": 4080,
+          "velocity": 0.834645688533783,
+          "velocity_midi": 106
+        },
+        {
+          "note_id": 7,
+          "off": 264600,
+          "on": 209475,
+          "pitch": 38,
+          "tick": 4560,
+          "velocity": 0.9370078444480896,
+          "velocity_midi": 119
+        }
+      ],
+      "sustain": [],
+      "transport": [
+        {
+          "bpm": 120,
+          "frame": 0,
+          "ppq": 0
+        }
+      ],
+      "version": 1
+    },
+    "96000": {
+      "channel": 0,
+      "fixture": "portable",
+      "frames": 480000,
+      "hz": 96000,
+      "linear_normalized": {},
+      "notes": [
+        {
+          "note_id": 0,
+          "off": 72000,
+          "on": 0,
+          "pitch": 38,
+          "tick": 0,
+          "velocity": 0.8188976645469666,
+          "velocity_midi": 104
+        },
+        {
+          "note_id": 1,
+          "off": 84000,
+          "on": 72000,
+          "pitch": 38,
+          "tick": 1440,
+          "velocity": 0.4330708682537079,
+          "velocity_midi": 55
+        },
+        {
+          "note_id": 2,
+          "off": 132000,
+          "on": 96000,
+          "pitch": 45,
+          "tick": 1920,
+          "velocity": 0.8897637724876404,
+          "velocity_midi": 113
+        },
+        {
+          "note_id": 3,
+          "off": 192000,
+          "on": 120000,
+          "pitch": 50,
+          "tick": 2400,
+          "velocity": 0.7322834730148315,
+          "velocity_midi": 93
+        },
+        {
+          "note_id": 4,
+          "off": 192000,
+          "on": 132000,
+          "pitch": 53,
+          "tick": 2640,
+          "velocity": 0.6220472455024719,
+          "velocity_midi": 79
+        },
+        {
+          "note_id": 5,
+          "off": 192000,
+          "on": 144000,
+          "pitch": 57,
+          "tick": 2880,
+          "velocity": 0.6692913174629211,
+          "velocity_midi": 85
+        },
+        {
+          "note_id": 6,
+          "off": 240000,
+          "on": 204000,
+          "pitch": 48,
+          "tick": 4080,
+          "velocity": 0.834645688533783,
+          "velocity_midi": 106
+        },
+        {
+          "note_id": 7,
+          "off": 288000,
+          "on": 228000,
+          "pitch": 38,
+          "tick": 4560,
+          "velocity": 0.9370078444480896,
+          "velocity_midi": 119
+        }
+      ],
+      "sustain": [],
+      "transport": [
+        {
+          "bpm": 120,
+          "frame": 0,
+          "ppq": 0
+        }
+      ],
+      "version": 1
+    }
+  },
+  "comparisons": [
+    {
+      "hz": 44100,
+      "program": 0,
+      "name": "Wobble 1/8T",
+      "first_difference": null,
+      "live_block": 64,
+      "score_block": 512,
+      "recipe_blake3": "cc85dac194bd2261ada831446fae2bab42d38089da2b80f9df1e6f5c0e8cfc8b",
+      "live_pcm": "919a9b6ea694a77a1422c96a11463e8cda232322ce68c4b578b4d9303efe4f64",
+      "score_pcm": "919a9b6ea694a77a1422c96a11463e8cda232322ce68c4b578b4d9303efe4f64"
+    },
+    {
+      "hz": 44100,
+      "program": 17,
+      "name": "Pogo Post",
+      "first_difference": null,
+      "live_block": 64,
+      "score_block": 512,
+      "recipe_blake3": "884efa63ea65c7d639b5d33874594e72a107e475240a70af739100abc10f6c06",
+      "live_pcm": "35f932cc82bf11eb40e0478429f3598f5f554a1dacce0db4486b8736f8d82090",
+      "score_pcm": "35f932cc82bf11eb40e0478429f3598f5f554a1dacce0db4486b8736f8d82090"
+    },
+    {
+      "hz": 44100,
+      "program": 32,
+      "name": "Long Chute",
+      "first_difference": null,
+      "live_block": 64,
+      "score_block": 512,
+      "recipe_blake3": "ec17e70d205400ed5b6315f3736640549570e6eb4d923a58405feaffa358f1ad",
+      "live_pcm": "52c6a2abaecef84b062953ab9b924877c41daeb7961c33074d3bc3b1403d66d9",
+      "score_pcm": "52c6a2abaecef84b062953ab9b924877c41daeb7961c33074d3bc3b1403d66d9"
+    },
+    {
+      "hz": 44100,
+      "program": 64,
+      "name": "Cloud Map",
+      "first_difference": null,
+      "live_block": 64,
+      "score_block": 512,
+      "recipe_blake3": "8d52a66b22bfc0ec8fcf5886754885bd6686c88580efb41ad6ef8cb3acc1f232",
+      "live_pcm": "322333e2db8f9272557073db49d517eb9282ed6e9aad1b54700b670d91340e39",
+      "score_pcm": "322333e2db8f9272557073db49d517eb9282ed6e9aad1b54700b670d91340e39"
+    },
+    {
+      "hz": 44100,
+      "program": 66,
+      "name": "Kilometer Zero",
+      "first_difference": null,
+      "live_block": 64,
+      "score_block": 512,
+      "recipe_blake3": "4b019b5082e84c34bdd182aade3f1e60b6d14e05530b36b6e02f10b93aec371b",
+      "live_pcm": "667099927305f1821d0ef6d53135f0419e8ed7bb0e2c1a8201c27ca1300c41a3",
+      "score_pcm": "667099927305f1821d0ef6d53135f0419e8ed7bb0e2c1a8201c27ca1300c41a3"
+    },
+    {
+      "hz": 44100,
+      "program": 79,
+      "name": "Clear Morning",
+      "first_difference": null,
+      "live_block": 64,
+      "score_block": 512,
+      "recipe_blake3": "8564914f40c5f31957d572fa19da1c43f3908899f3cbba1cdd3320b968e5efa6",
+      "live_pcm": "dd4e1854f7ce8dc336ab4fef3d228254d232ed5d511b24579d54cea993ab94a9",
+      "score_pcm": "dd4e1854f7ce8dc336ab4fef3d228254d232ed5d511b24579d54cea993ab94a9"
+    },
+    {
+      "hz": 44100,
+      "program": 97,
+      "name": "Parade Float",
+      "first_difference": null,
+      "live_block": 64,
+      "score_block": 512,
+      "recipe_blake3": "2f6cdbbb006493a218a7e6feffa42c969e59681d9c54bc97e1b669fe7a819b4c",
+      "live_pcm": "d4ac96864f73c8337f96a86a82f41192cf33f001e1d01d1a5996a476dbabdf02",
+      "score_pcm": "d4ac96864f73c8337f96a86a82f41192cf33f001e1d01d1a5996a476dbabdf02"
+    },
+    {
+      "hz": 44100,
+      "program": 126,
+      "name": "Tilt Table",
+      "first_difference": null,
+      "live_block": 64,
+      "score_block": 512,
+      "recipe_blake3": "0c570a88fad592dc9795d453cff81abafb07c2194d9a6c6246d0253b0e6b7e74",
+      "live_pcm": "4dfe37502887ebfc97987d0f94606ce2fd25901143803f4364a88365c8641ee8",
+      "score_pcm": "4dfe37502887ebfc97987d0f94606ce2fd25901143803f4364a88365c8641ee8"
+    },
+    {
+      "hz": 48000,
+      "program": 0,
+      "name": "Wobble 1/8T",
+      "first_difference": null,
+      "live_block": 127,
+      "score_block": 512,
+      "recipe_blake3": "cc85dac194bd2261ada831446fae2bab42d38089da2b80f9df1e6f5c0e8cfc8b",
+      "live_pcm": "13839890ffe467d33a73b25d0f92b8e494bf6b001bb16a3ef271d5f349799d9d",
+      "score_pcm": "13839890ffe467d33a73b25d0f92b8e494bf6b001bb16a3ef271d5f349799d9d"
+    },
+    {
+      "hz": 48000,
+      "program": 17,
+      "name": "Pogo Post",
+      "first_difference": null,
+      "live_block": 127,
+      "score_block": 512,
+      "recipe_blake3": "884efa63ea65c7d639b5d33874594e72a107e475240a70af739100abc10f6c06",
+      "live_pcm": "631110b5fea67cbf7bac9b5ea4f76a4205450bb4f863e0cf2fc79e408261d94a",
+      "score_pcm": "631110b5fea67cbf7bac9b5ea4f76a4205450bb4f863e0cf2fc79e408261d94a"
+    },
+    {
+      "hz": 48000,
+      "program": 32,
+      "name": "Long Chute",
+      "first_difference": null,
+      "live_block": 127,
+      "score_block": 512,
+      "recipe_blake3": "ec17e70d205400ed5b6315f3736640549570e6eb4d923a58405feaffa358f1ad",
+      "live_pcm": "8d54dc8540100ef57d89edbae73036a896b72c78b42d15d33c6358e60ccb3edc",
+      "score_pcm": "8d54dc8540100ef57d89edbae73036a896b72c78b42d15d33c6358e60ccb3edc"
+    },
+    {
+      "hz": 48000,
+      "program": 64,
+      "name": "Cloud Map",
+      "first_difference": null,
+      "live_block": 127,
+      "score_block": 512,
+      "recipe_blake3": "8d52a66b22bfc0ec8fcf5886754885bd6686c88580efb41ad6ef8cb3acc1f232",
+      "live_pcm": "3cef79bf6335044cbcc4800b02d3cb034b150543f493f0e2ee9047d1ae952363",
+      "score_pcm": "3cef79bf6335044cbcc4800b02d3cb034b150543f493f0e2ee9047d1ae952363"
+    },
+    {
+      "hz": 48000,
+      "program": 66,
+      "name": "Kilometer Zero",
+      "first_difference": null,
+      "live_block": 127,
+      "score_block": 512,
+      "recipe_blake3": "4b019b5082e84c34bdd182aade3f1e60b6d14e05530b36b6e02f10b93aec371b",
+      "live_pcm": "b7a926c522632cd488d02157315780c7e56566351b3a54a3ab4dc53785a26db6",
+      "score_pcm": "b7a926c522632cd488d02157315780c7e56566351b3a54a3ab4dc53785a26db6"
+    },
+    {
+      "hz": 48000,
+      "program": 79,
+      "name": "Clear Morning",
+      "first_difference": null,
+      "live_block": 127,
+      "score_block": 512,
+      "recipe_blake3": "8564914f40c5f31957d572fa19da1c43f3908899f3cbba1cdd3320b968e5efa6",
+      "live_pcm": "47cef7fc432164f3d1dd1c2ad44f43f8c8dbfdec9c9744a56c04449784246ce7",
+      "score_pcm": "47cef7fc432164f3d1dd1c2ad44f43f8c8dbfdec9c9744a56c04449784246ce7"
+    },
+    {
+      "hz": 48000,
+      "program": 97,
+      "name": "Parade Float",
+      "first_difference": null,
+      "live_block": 127,
+      "score_block": 512,
+      "recipe_blake3": "2f6cdbbb006493a218a7e6feffa42c969e59681d9c54bc97e1b669fe7a819b4c",
+      "live_pcm": "f253f2b5b783010b38084f258dd1995355a6eb3fd090fed332734326364903af",
+      "score_pcm": "f253f2b5b783010b38084f258dd1995355a6eb3fd090fed332734326364903af"
+    },
+    {
+      "hz": 48000,
+      "program": 126,
+      "name": "Tilt Table",
+      "first_difference": null,
+      "live_block": 127,
+      "score_block": 512,
+      "recipe_blake3": "0c570a88fad592dc9795d453cff81abafb07c2194d9a6c6246d0253b0e6b7e74",
+      "live_pcm": "6df910784cf9efb74217ca4e6a6c1249c4060b0f885484eeecbbddbfc39264c3",
+      "score_pcm": "6df910784cf9efb74217ca4e6a6c1249c4060b0f885484eeecbbddbfc39264c3"
+    },
+    {
+      "hz": 88200,
+      "program": 0,
+      "name": "Wobble 1/8T",
+      "first_difference": null,
+      "live_block": 256,
+      "score_block": 512,
+      "recipe_blake3": "cc85dac194bd2261ada831446fae2bab42d38089da2b80f9df1e6f5c0e8cfc8b",
+      "live_pcm": "45ab88229b13a5eab3545f2c0146bc21b6b8f9678eb7b31c31bee9ddf77bd726",
+      "score_pcm": "45ab88229b13a5eab3545f2c0146bc21b6b8f9678eb7b31c31bee9ddf77bd726"
+    },
+    {
+      "hz": 88200,
+      "program": 17,
+      "name": "Pogo Post",
+      "first_difference": null,
+      "live_block": 256,
+      "score_block": 512,
+      "recipe_blake3": "884efa63ea65c7d639b5d33874594e72a107e475240a70af739100abc10f6c06",
+      "live_pcm": "b3bb44d2890b89b8019a04a9cbf3834984aa41ccf12ad627b581f7fa1a2d3b67",
+      "score_pcm": "b3bb44d2890b89b8019a04a9cbf3834984aa41ccf12ad627b581f7fa1a2d3b67"
+    },
+    {
+      "hz": 88200,
+      "program": 32,
+      "name": "Long Chute",
+      "first_difference": null,
+      "live_block": 256,
+      "score_block": 512,
+      "recipe_blake3": "ec17e70d205400ed5b6315f3736640549570e6eb4d923a58405feaffa358f1ad",
+      "live_pcm": "5a5f2beaeed088980a1fc6995d005924992c529ac85ad59a898dd2334abed294",
+      "score_pcm": "5a5f2beaeed088980a1fc6995d005924992c529ac85ad59a898dd2334abed294"
+    },
+    {
+      "hz": 88200,
+      "program": 64,
+      "name": "Cloud Map",
+      "first_difference": null,
+      "live_block": 256,
+      "score_block": 512,
+      "recipe_blake3": "8d52a66b22bfc0ec8fcf5886754885bd6686c88580efb41ad6ef8cb3acc1f232",
+      "live_pcm": "4e724259ef08d24e91729018471b93032556c7257d60c7fe5f095cd6beb07930",
+      "score_pcm": "4e724259ef08d24e91729018471b93032556c7257d60c7fe5f095cd6beb07930"
+    },
+    {
+      "hz": 88200,
+      "program": 66,
+      "name": "Kilometer Zero",
+      "first_difference": null,
+      "live_block": 256,
+      "score_block": 512,
+      "recipe_blake3": "4b019b5082e84c34bdd182aade3f1e60b6d14e05530b36b6e02f10b93aec371b",
+      "live_pcm": "c6904df7b6a6b03a81b5f26564f97c26230add18795f1cbafc52f5ad3745fedf",
+      "score_pcm": "c6904df7b6a6b03a81b5f26564f97c26230add18795f1cbafc52f5ad3745fedf"
+    },
+    {
+      "hz": 88200,
+      "program": 79,
+      "name": "Clear Morning",
+      "first_difference": null,
+      "live_block": 256,
+      "score_block": 512,
+      "recipe_blake3": "8564914f40c5f31957d572fa19da1c43f3908899f3cbba1cdd3320b968e5efa6",
+      "live_pcm": "ce33ed851baec6b9c6c6ef092c84ade5d4560812d6b3e2776115c109a857047f",
+      "score_pcm": "ce33ed851baec6b9c6c6ef092c84ade5d4560812d6b3e2776115c109a857047f"
+    },
+    {
+      "hz": 88200,
+      "program": 97,
+      "name": "Parade Float",
+      "first_difference": null,
+      "live_block": 256,
+      "score_block": 512,
+      "recipe_blake3": "2f6cdbbb006493a218a7e6feffa42c969e59681d9c54bc97e1b669fe7a819b4c",
+      "live_pcm": "5ffdc75effda76d21ad980bcbf23d0fdf2367f8cec6e6c37e3303798b306c6e5",
+      "score_pcm": "5ffdc75effda76d21ad980bcbf23d0fdf2367f8cec6e6c37e3303798b306c6e5"
+    },
+    {
+      "hz": 88200,
+      "program": 126,
+      "name": "Tilt Table",
+      "first_difference": null,
+      "live_block": 256,
+      "score_block": 512,
+      "recipe_blake3": "0c570a88fad592dc9795d453cff81abafb07c2194d9a6c6246d0253b0e6b7e74",
+      "live_pcm": "e91df236f8bf70e8972f2c90bde7f75902dc782999e3a900e142ba6ba02e3f8a",
+      "score_pcm": "e91df236f8bf70e8972f2c90bde7f75902dc782999e3a900e142ba6ba02e3f8a"
+    },
+    {
+      "hz": 96000,
+      "program": 0,
+      "name": "Wobble 1/8T",
+      "first_difference": null,
+      "live_block": 511,
+      "score_block": 512,
+      "recipe_blake3": "cc85dac194bd2261ada831446fae2bab42d38089da2b80f9df1e6f5c0e8cfc8b",
+      "live_pcm": "6c53c80d7cd4a6b395c22219571ddcca7fe5a14acb3c204db4a4d320aa8147b7",
+      "score_pcm": "6c53c80d7cd4a6b395c22219571ddcca7fe5a14acb3c204db4a4d320aa8147b7"
+    },
+    {
+      "hz": 96000,
+      "program": 17,
+      "name": "Pogo Post",
+      "first_difference": null,
+      "live_block": 511,
+      "score_block": 512,
+      "recipe_blake3": "884efa63ea65c7d639b5d33874594e72a107e475240a70af739100abc10f6c06",
+      "live_pcm": "40b8e74524b1ffc23785bfc2518e60d8720842d7e8cf9fffaebad77e30cd11b9",
+      "score_pcm": "40b8e74524b1ffc23785bfc2518e60d8720842d7e8cf9fffaebad77e30cd11b9"
+    },
+    {
+      "hz": 96000,
+      "program": 32,
+      "name": "Long Chute",
+      "first_difference": null,
+      "live_block": 511,
+      "score_block": 512,
+      "recipe_blake3": "ec17e70d205400ed5b6315f3736640549570e6eb4d923a58405feaffa358f1ad",
+      "live_pcm": "9c1e9581a2c45e304d0191242351b4f987e91431accf6dab43c2f060b932adee",
+      "score_pcm": "9c1e9581a2c45e304d0191242351b4f987e91431accf6dab43c2f060b932adee"
+    },
+    {
+      "hz": 96000,
+      "program": 64,
+      "name": "Cloud Map",
+      "first_difference": null,
+      "live_block": 511,
+      "score_block": 512,
+      "recipe_blake3": "8d52a66b22bfc0ec8fcf5886754885bd6686c88580efb41ad6ef8cb3acc1f232",
+      "live_pcm": "db85364fb086f588ecb294354c261a0e8a853aea74263893245ea8fc86128e02",
+      "score_pcm": "db85364fb086f588ecb294354c261a0e8a853aea74263893245ea8fc86128e02"
+    },
+    {
+      "hz": 96000,
+      "program": 66,
+      "name": "Kilometer Zero",
+      "first_difference": null,
+      "live_block": 511,
+      "score_block": 512,
+      "recipe_blake3": "4b019b5082e84c34bdd182aade3f1e60b6d14e05530b36b6e02f10b93aec371b",
+      "live_pcm": "e800cec90932b69801679ae2c4c2400144d3c5cb41c231c48d3d8aaf1aa0163d",
+      "score_pcm": "e800cec90932b69801679ae2c4c2400144d3c5cb41c231c48d3d8aaf1aa0163d"
+    },
+    {
+      "hz": 96000,
+      "program": 79,
+      "name": "Clear Morning",
+      "first_difference": null,
+      "live_block": 511,
+      "score_block": 512,
+      "recipe_blake3": "8564914f40c5f31957d572fa19da1c43f3908899f3cbba1cdd3320b968e5efa6",
+      "live_pcm": "ae40297b8bae43523e0b2ff7ed0e03a028e8413bd287e405262ea6df35cc86e7",
+      "score_pcm": "ae40297b8bae43523e0b2ff7ed0e03a028e8413bd287e405262ea6df35cc86e7"
+    },
+    {
+      "hz": 96000,
+      "program": 97,
+      "name": "Parade Float",
+      "first_difference": null,
+      "live_block": 511,
+      "score_block": 512,
+      "recipe_blake3": "2f6cdbbb006493a218a7e6feffa42c969e59681d9c54bc97e1b669fe7a819b4c",
+      "live_pcm": "a2a012814aba7c7e8fbd1846abe0de52062658cb5fa43bef6e51974bd3153365",
+      "score_pcm": "a2a012814aba7c7e8fbd1846abe0de52062658cb5fa43bef6e51974bd3153365"
+    },
+    {
+      "hz": 96000,
+      "program": 126,
+      "name": "Tilt Table",
+      "first_difference": null,
+      "live_block": 511,
+      "score_block": 512,
+      "recipe_blake3": "0c570a88fad592dc9795d453cff81abafb07c2194d9a6c6246d0253b0e6b7e74",
+      "live_pcm": "e2905d054d35b984e8c5643c7902fa9051491dde1a2538626cb1e395f8123049",
+      "score_pcm": "e2905d054d35b984e8c5643c7902fa9051491dde1a2538626cb1e395f8123049"
+    }
+  ]
+}

@@ -10,9 +10,9 @@ import sys
 import tempfile
 import time
 
-from forge_lab_build import BASE, HERE, build, digest, worker
+from forge_lab_build import HERE, build, digest, worker
 
-FIXTURES = 'survey hold arp legato pedal bend automation sync arrangement dense silence'.split()
+FIXTURES = 'survey survey-tail portable hold arp legato pedal bend automation sync arrangement dense silence'.split()
 
 
 def encode(value):
@@ -69,6 +69,8 @@ def render(args):
     import numpy
     import scipy
     exe, trace = worker(args.worker)
+    if trace['backend'] == 'score' and args.fixture != ['portable']:
+        raise ValueError('Native score requires --fixture portable')
     programs = selection(args.programs)
     requests = [[i, f, args.hz, args.block, not args.fast] for f in dict.fromkeys(args.fixture)
                 for i in programs]
@@ -125,6 +127,30 @@ def render(args):
     print('\n'.join(lines[:9]))
 
 
+def divergence(left, right, r, s):
+    name = f"{r['program']:03}-{r['fixture']}.wav"
+    start = next((1024*i for i, (a, b) in enumerate(zip(r['blocks'], s['blocks'])) if a != b), None)
+    if start is None:
+        raise ValueError('PCM and block fingerprints disagree')
+    if not all((d / name).is_file() for d in (left, right)):
+        return f"PCM at frames {start}..{min(start+1024, r['frames'])-1}"
+    import numpy as np
+    from scipy.io import wavfile
+    waves = []
+    for root, row in [(left,r),(right,s)]:
+        hz, samples = wavfile.read(root/name)
+        if (hz != row['hz'] or samples.shape != (row['frames'], 2)
+                or samples.dtype != np.dtype('<f4')
+                or sha256(samples.tobytes()).hexdigest() != row['pcm_sha256']):
+            raise ValueError(f'Unbound audio: {root/name}')
+        waves.append(samples)
+    a, b = waves
+    frame, ch = divmod(int(np.argmax(a.view('<u4') != b.view('<u4'))), 2)
+    delta = np.abs(a.astype(float)-b)
+    return (f"PCM frame {frame} {'LR'[ch]}: {a[frame,ch]:.8g} vs {b[frame,ch]:.8g}; "
+            f"max delta {delta.max():.8g}, RMS {np.sqrt(np.mean(delta**2)):.8g}")
+
+
 def compare(left, right):
     def load(directory):
         report = json.loads((directory / 'report.json').read_bytes())
@@ -132,6 +158,11 @@ def compare(left, right):
         by_key = {(r['fixture'], r['program']): r for r in rows}
         if not rows or len(rows) != len(by_key) or report['summary']['count'] != len(rows):
             raise ValueError('Missing or duplicate report entries')
+        for (fixture, program), row in by_key.items():
+            if (fixture not in FIXTURES or type(program) is not int or not 0 <= program < 128
+                    or stamp(report['schedules'][fixture]) != row['schedule_id']
+                    or len(row['blocks']) != (row['frames']+1023)//1024):
+                raise ValueError('Unbound fixture or truncated block list')
         return by_key
     a, b = load(left), load(right)
     if a.keys() != b.keys():
@@ -143,9 +174,7 @@ def compare(left, right):
                                           'pcm_sha256', 'pending_tail'] if r[field] != s[field]), None)
         if cause:
             if cause == 'pcm_sha256':
-                block = next(i for i, pair in enumerate(zip(r['blocks'], s['blocks']))
-                             if pair[0] != pair[1])
-                cause = f"PCM at frames {1024*block}..{min(1024*(block+1),r['frames'])-1}"
+                cause = divergence(left, right, r, s)
             print(k, r['name'], cause)
             failed += 1
     print(f'{len(a)-failed}/{len(a)} matched')
@@ -158,7 +187,10 @@ def main():
     sub = parser.add_subparsers(dest='cmd', required=True)
     b = sub.add_parser('build', help='Build in a private CARGO_TARGET_DIR via build_slot.py')
     b.add_argument('worker', type=Path)
-    b.add_argument('--source', default=BASE)
+    b.add_argument('--source', help='Exact local consumer revision; defaults to the backend pin')
+    b.add_argument('--backend', choices=['live','score'], default='live')
+    t = sub.add_parser('clock', help='Under build_slot: reproduce, correct and audition grid timing')
+    t.add_argument('out', type=Path)
     r = sub.add_parser('render', help='Render selected factory programs; keep measurements by default')
     r.add_argument('worker', type=Path)
     r.add_argument('out', type=Path)
@@ -178,7 +210,10 @@ def main():
     w.add_argument('out', type=Path)
     args = parser.parse_args()
     if args.cmd == 'build':
-        build(args.worker, args.source)
+        build(args.worker, args.source, args.backend)
+    elif args.cmd == 'clock':
+        from forge_lab_clock import run
+        run(args.out)
     elif args.cmd == 'render':
         render(args)
     elif args.cmd == 'compare':

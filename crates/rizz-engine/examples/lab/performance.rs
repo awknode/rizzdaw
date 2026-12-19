@@ -87,7 +87,13 @@ fn score(hz: u32, fixture: &str) -> Score<'_> {
         linear_normalized.insert(key, points.iter().map(|&(s, v)| (frame(s), v)).collect());
     };
     let end = match fixture {
-        "survey" => {
+        "portable" => {
+            for (on, off, key, v) in crate::portable::NOTES {
+                note(on, off, key, f32::from(v) / 127.);
+            }
+            crate::portable::END
+        }
+        "survey" | "survey-tail" => {
             // Same D minor line across the bank. Start exposed; pick up into
             // the fifth, then overlap the final minor chord. One second rest.
             note(0, 6, 38, 0.82);
@@ -96,7 +102,7 @@ fn score(hz: u32, fixture: &str) -> Score<'_> {
             note(10, 16, 50, 0.73);
             note(11, 16, 53, 0.62);
             note(12, 16, 57, 0.67);
-            24
+            if fixture == "survey-tail" { 96 } else { 24 }
         }
         "hold" => {
             note(0, 16, 69, 0.85);
@@ -255,7 +261,14 @@ fn score(hz: u32, fixture: &str) -> Score<'_> {
 /// precede coincident notes. Linear [frame, normalized] points hold their last
 /// value; bend 0/0.5/1 means -2/0/+2 semitones. Omitted bases stay patch-owned.
 pub fn schedule(hz: u32, fixture: &str) -> String {
+    if fixture == "portable" {
+        return crate::portable::schedule(hz);
+    }
     serde_json::to_string(&score(hz, fixture)).expect("finite Forge fixture")
+}
+
+pub fn compiled(_: u32, _: &str) -> Result<Vec<rizz_engine::forge_score::CompiledNote>, String> {
+    Ok(Vec::new())
 }
 
 // The node exposes patch bases through TrackInput, not a public patch getter.

@@ -1,6 +1,8 @@
 //! Offline worker. forge_lab.py binds the consumer, binary and analysis identities.
 #[path = "lab/performance.rs"]
 mod performance;
+#[path = "lab/portable.rs"]
+mod portable;
 use hound::{SampleFormat, WavSpec, WavWriter};
 use rizz_core::{ConstantTempoMap, TempoBpm};
 use rizz_dsp::forge::presets;
@@ -66,7 +68,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let schedule: Value = serde_json::from_str(&performance::schedule(hz, fixture))?;
     let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), hz).unwrap();
-    let mut node = ForgeNode::prepare(map, patch, &[]).map_err(|e| format!("{e:?}"))?;
+    let notes = performance::compiled(hz, fixture)?;
+    let mut node = ForgeNode::prepare(map, patch, &notes).map_err(|e| format!("{e:?}"))?;
     let mut trace = Trace::default();
     let (left, right) = performance::performance(&mut node, hz, block, fixture, &mut trace);
     assert_eq!(node.invalid_samples(), 0);
