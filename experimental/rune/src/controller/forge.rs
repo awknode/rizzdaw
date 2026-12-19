@@ -1227,6 +1227,42 @@ mod tests {
     }
 
     #[test]
+    fn macro_lane_save_guard_distinguishes_print_and_direct_midi() -> Result<()> {
+        use rizz_engine::automation::{Point, Shape};
+        let dir = folder("macro-save")?;
+        let (mut ctl, print, _) = draft_fixture(&dir.0)?;
+        let before = ctl.project().clone();
+        let point = Point {
+            tick: 120,
+            value: 0.625,
+            shape: Shape::Linear,
+        };
+        let err = ctl
+            .edit_rack_macro_lane(print.track, 1, None, Some(point))
+            .unwrap_err();
+        assert!(err.to_string().contains("new render"), "{err:#}");
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        let id = ctl.add_forge_track("Ballast")?;
+        ctl.edit_rack_macro_lane(id, 1, None, Some(point))?;
+        let saved = ctl.save_copy()?;
+        let mut reopened = DocumentController::open(saved, true)?;
+        assert_eq!(reopened.rack_macro_lane(id, 1)?.points, [point]);
+        assert!(live_midi(reopened.project().track(id).unwrap()));
+        assert!(
+            reopened
+                .project()
+                .track(print.track)
+                .unwrap()
+                .native_instrument()
+                .is_some()
+        );
+        reopened.clear_rack_macro_lane(id, 1)?;
+        assert!(reopened.undo()?);
+        assert_eq!(reopened.rack_macro_lane(id, 1)?.points, [point]);
+        Ok(())
+    }
+
+    #[test]
     fn quartet_reopens_with_independent_patches_notes_and_curved_effect() -> Result<()> {
         use rizz_core::{BuiltinKind, edit::DeviceTarget};
         use rizz_engine::automation::{Point, Shape};

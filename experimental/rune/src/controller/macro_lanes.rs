@@ -216,6 +216,28 @@ impl DocumentController {
         let payload = lanes.apply(track).map_err(Error::msg)?;
         *track = track.as_ref().clone().with_passthrough(payload).into();
         let next = self.project().as_ref().clone().with_tracks(tracks);
+        let candidate = next.track(id).context("Missing rack track")?;
+        if super::forge::has_forge(candidate) {
+            // A legacy print's render key includes its macro automation. An
+            // ordinary lane edit cannot regenerate that WAV. Validate before
+            // committing, not at the musician's next Save.
+            let slot = candidate
+                .native_instrument()
+                .context("Unverified Forge source · original preserved")?;
+            ensure!(
+                super::forge::live_midi(candidate),
+                "This Forge print needs a new render · use an editable Forge instrument for macro automation"
+            );
+            let dsp = rizz_engine::DspProcessorFactory::new();
+            let codec = rizzdaw_cli::forge::ProjectForge::new(
+                self.source(),
+                &super::project::Builtins,
+                &dsp,
+            );
+            codec
+                .verify(&next, candidate, slot)
+                .context("Cannot safely save this Forge macro lane")?;
+        }
         self.audio.rebuild(&next)?;
         self.history.push(label, next.into());
         Ok(())
