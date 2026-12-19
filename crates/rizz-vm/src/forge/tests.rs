@@ -1593,6 +1593,50 @@ fn lfo_preview_preserves_integer_step_count() {
 }
 
 #[test]
+fn lfo_step_preview_does_not_skip_thirty_two_step_pattern() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.shape", json!("steps")).unwrap();
+    d.set("lfo1.count", json!(32)).unwrap();
+    let expected: Vec<f32> = (0..32)
+        .map(|index| -1. + index as f32 * (2. / 31.))
+        .collect();
+    for (index, value) in expected.iter().enumerate() {
+        d.set_plain(&format!("lfo1.step.{}.value", index + 1), f64::from(*value))
+            .unwrap();
+    }
+
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .waveform(192)
+        .unwrap();
+    let indexes: Vec<usize> = samples
+        .iter()
+        .map(|sample| {
+            expected
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    (*sample - **a)
+                        .abs()
+                        .partial_cmp(&(*sample - **b).abs())
+                        .unwrap()
+                })
+                .unwrap()
+                .0
+        })
+        .collect();
+    for pair in indexes.windows(2) {
+        let advance = (pair[1] + 32 - pair[0]) % 32;
+        assert!(
+            advance <= 1,
+            "preview skipped from step {} to step {}",
+            pair[0] + 1,
+            pair[1] + 1
+        );
+    }
+}
+
+#[test]
 fn fast_lfo_preview_avoids_temporal_aliasing() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.set("lfo1.sync", json!("1/64T")).unwrap();
