@@ -1423,24 +1423,50 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
             state: 0,
         });
         assert_eq!(recorder.0.borrow().len(), 1);
-        let moved_y = y + (18.0 * scale).round() as i32;
+        let accepted_y = y + (18.0 * scale).round() as i32;
         view.handle_native_event(native_view::NativeInputEvent::Motion {
             x,
-            y: moved_y,
+            y: accepted_y,
+            state: 0,
+        });
+        assert_eq!(recorder.0.borrow().len(), 2);
+        let accepted_value = plugin.value(index);
+        assert_ne!(accepted_value, 0.50);
+
+        let modified_y = y + (90.0 * scale).round() as i32;
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: modified_y,
             state: 8,
         });
         assert_eq!(
             recorder.0.borrow().len(),
-            1,
+            2,
             "Alt-modified motion noise must not become scalar drag input"
         );
+        assert_eq!(plugin.value(index), accepted_value);
+
+        let resume_y = y + (108.0 * scale).round() as i32;
         view.handle_native_event(native_view::NativeInputEvent::Motion {
             x,
-            y: moved_y,
+            y: resume_y,
             state: 0,
         });
+        assert_eq!(
+            plugin.value(index),
+            accepted_value,
+            "releasing Alt must resume from the frozen drag position instead of counting skipped travel"
+        );
         assert_eq!(recorder.0.borrow().len(), 2);
-        assert_ne!(plugin.value(index), 0.50);
+
+        let continued_y = y + (126.0 * scale).round() as i32;
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: continued_y,
+            state: 0,
+        });
+        assert_eq!(recorder.0.borrow().len(), 3);
+        assert_ne!(plugin.value(index), accepted_value);
 
         assert_eq!(
             view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
@@ -1458,9 +1484,9 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
         assert_eq!(plugin.value(index), 0.50);
         let events = recorder.0.borrow();
         let kinds = events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>();
-        assert_eq!(kinds, [0, 1, 1, 2]);
+        assert_eq!(kinds, [0, 1, 1, 1, 2]);
         assert!(events.iter().all(|(_, id, _)| *id == ID_OSC1_POS));
-        assert_eq!(events[2].2, 0.50);
+        assert_eq!(events[3].2, 0.50);
         drop(events);
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);

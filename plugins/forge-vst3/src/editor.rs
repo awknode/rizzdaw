@@ -91,7 +91,9 @@ struct ConsumedArrowKey {
 #[derive(Clone, Copy)]
 struct PointerDrag {
     start: LogicalPoint,
+    last_accepted: LogicalPoint,
     control: usize,
+    modifier_suspended: bool,
 }
 
 struct EditorViewState {
@@ -843,7 +845,9 @@ impl EditorView {
                         state.focused_control = control;
                         state.pointer_drag = Some(PointerDrag {
                             start: point,
+                            last_accepted: point,
                             control,
+                            modifier_suspended: false,
                         });
                         state.pointer_grabbed = true;
                         drop(state);
@@ -854,18 +858,35 @@ impl EditorView {
                 }
             }
             NativeInputEvent::Motion { x, y, state } => {
-                if state & HOST_RESERVED_MASK != 0 {
-                    return;
-                }
-                let Some(drag) = self.state.lock().unwrap().pointer_drag else {
+                let point = self.logical_point(x, y);
+                let motion = {
+                    let mut view_state = self.state.lock().unwrap();
+                    let Some(drag) = view_state.pointer_drag.as_mut() else {
+                        return;
+                    };
+                    if state & HOST_RESERVED_MASK != 0 {
+                        drag.modifier_suspended = true;
+                        None
+                    } else {
+                        if drag.modifier_suspended {
+                            let accepted_dx = drag.last_accepted.x - drag.start.x;
+                            let accepted_dy = drag.last_accepted.y - drag.start.y;
+                            drag.start.x = point.x - accepted_dx;
+                            drag.start.y = point.y - accepted_dy;
+                            drag.modifier_suspended = false;
+                        }
+                        drag.last_accepted = point;
+                        Some((
+                            point.x - drag.start.x,
+                            point.y - drag.start.y,
+                            state & SHIFT_MASK != 0,
+                        ))
+                    }
+                };
+                let Some((dx, dy, fine)) = motion else {
                     return;
                 };
-                let point = self.logical_point(x, y);
-                let result = self.scalar.lock().unwrap().drag_rotary(
-                    point.x - drag.start.x,
-                    point.y - drag.start.y,
-                    state & SHIFT_MASK != 0,
-                );
+                let result = self.scalar.lock().unwrap().drag_rotary(dx, dy, fine);
                 if result == kResultOk {
                     self.refresh_visual();
                 }
