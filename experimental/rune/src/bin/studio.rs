@@ -1203,6 +1203,14 @@ fn main() -> anyhow::Result<()> {
             ("devices", |s| s.switch(Page::Devices)),
             ("forge-editor", forge::open_first_editor),
             ("forge-playable", forge::open_first_playable),
+            ("forge-picker", |s| {
+                forge::open_first_picker(s);
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Devices;
+                s.layout.bottom_open = true;
+            }),
             ("forge-playable-docked", |s| {
                 forge::open_first_playable(s);
                 // Same direct layout writes as forge-editor-docked: the

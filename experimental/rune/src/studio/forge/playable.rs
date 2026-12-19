@@ -557,12 +557,27 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     } else {
         format!("forge-play-{}", SCALARS[0])
     };
+    let browse_button = fx::button(t, "forge-play-browse", "Browse", 62., false, ready, |_| {})
+        .press_on_return()
+        .help("Search and preview factory presets; arrows preview, Enter or a row press chooses, Escape closes")
+        .h(24.);
+    let browse_button = if ready {
+        dock.button(browse_button, "forge-play-browse", move |s, tx| {
+            if s.forge.editor.is_some() && s.forge.picker.is_none() {
+                s.forge.picker = Some(super::picker::Picker::open());
+                tx.instant();
+            }
+        })
+    } else {
+        browse_button
+    };
     let bar = row()
         .center_y()
         .gap(6.)
         .key("forge-play-bar")
         .on_mount(move |_: &mut Studio, tx| tx.focus(initial.clone(), true))
         .child(stepper)
+        .child(browse_button)
         .child(spacer())
         .child(audition_button)
         .child(cancel_button)
@@ -588,6 +603,11 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
         knobs = knobs.child(knob_column(s, e, t, key, knob_size, captions, &dock));
     }
 
+    let body = if s.forge.picker.is_some() {
+        super::picker::view(s, target, t, width - 2. * pad, column_h + 28.)
+    } else {
+        row().center_y().child(knobs)
+    };
     let panel = col()
         // The docked ring focuses this panel by key; without it keyboard
         // input never enters the surface.
@@ -601,7 +621,7 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
         .radius(t.panel_radius)
         .child(header)
         .child(bar)
-        .child(row().center_y().child(knobs));
+        .child(body);
     let panel = dock.finish(panel);
     if width > w || height > h {
         let inner = if width > w {

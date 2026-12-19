@@ -13,6 +13,8 @@ mod dock;
 mod editor;
 #[path = "forge/matrix.rs"]
 mod matrix;
+#[path = "forge/picker.rs"]
+pub(crate) mod picker;
 #[path = "forge/playable.rs"]
 pub(crate) mod playable;
 #[cfg(test)]
@@ -47,6 +49,9 @@ pub struct State {
     /// View choice for an open editor session: the playable performance
     /// surface when true, the deep patch editor when false.
     playable: bool,
+    /// Preset picker overlay for the playable surface. Session-bound: it is
+    /// dropped in poll the moment no editor session exists.
+    pub(crate) picker: Option<picker::Picker>,
 }
 
 impl Default for State {
@@ -60,6 +65,7 @@ impl Default for State {
             cutoff_draft: None,
             macro_draft: None,
             playable: false,
+            picker: None,
         }
     }
 }
@@ -91,6 +97,15 @@ pub(super) fn open_first_editor(s: &mut Studio) {
     });
     if let Some(target) = found {
         editor::open(s, target, None);
+    }
+}
+
+/// Capture/verification entry: open the playable surface with the preset
+/// picker overlay on the first forge track.
+pub(super) fn open_first_picker(s: &mut Studio) {
+    open_first_playable(s);
+    if s.forge.editor.is_some() && s.forge.picker.is_none() {
+        s.forge.picker = Some(picker::Picker::open());
     }
 }
 
@@ -735,6 +750,12 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
         // welcome scan repaint.
         tx.invalidate_memos_by_prefix("forge-viz");
     }
+    // The picker is session-bound state: no session, no overlay. While it
+    // lives, the shared query machine mirrors the host text field.
+    if s.forge.editor.is_none() {
+        s.forge.picker = None;
+    }
+    picker::maintain(s);
     // A session whose document moved on must never keep playing: the draft
     // it previews no longer exists in the arrangement. Stopping here covers
     // every view and every input path; the buttons gate on top of this

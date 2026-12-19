@@ -1012,3 +1012,389 @@ fn playable_disable_invalidation() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+fn key_shift(rt: &mut Runtime<Studio>, key: rune::Key) {
+    let event = rune::KeyEvent {
+        key,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+}
+
+/// WI-PICKER-12 core milestone: a real track, search, arrow previews, and
+/// session Cancel leaving neither an edit nor history behind — no matter
+/// how many rows were previewed.
+#[test]
+fn playable_picker_search_preview_cancel() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("pickcancel", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    let original_patch = rt.state.song.doc().tracks()[0]
+        .native_instrument()
+        .unwrap()
+        .patch_json
+        .clone();
+    let undo_len = rt.state.song.ctl.undo_stack().undo_len();
+    let original_name = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .name()
+        .to_owned();
+
+    rt.click("forge-play-browse");
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-picker-search").is_some(),
+        "picker did not open"
+    );
+
+    // Typing filters the list through the shared machine: "deep" matches
+    // exactly the one factory preset with that token.
+    key(&mut rt, rune::Key::Text("deep".into()));
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-picker-row-0").is_some(),
+        "query killed every factory row"
+    );
+    assert!(
+        rt.find("forge-picker-row-1").is_none(),
+        "loose query matched more than the deep preset"
+    );
+
+    // Clearing restores the full library and the cursor to the current
+    // sound, without touching the draft.
+    rt.click("forge-picker-clear");
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-picker-row-1").is_some(),
+        "clearing the query did not restore the full library"
+    );
+    assert_eq!(
+        rt.state.forge.editor.as_ref().unwrap().draft.name(),
+        original_name,
+        "clearing search is navigation, not selection"
+    );
+
+    // Arrows preview into the audible draft: each press is an ordinary
+    // draft edit and the draft name follows the cursor row.
+    key(&mut rt, rune::Key::Down);
+    let first = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .name()
+        .to_owned();
+    assert_ne!(
+        first, original_name,
+        "arrow preview did not reach the draft"
+    );
+    key(&mut rt, rune::Key::Down);
+    let second = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .name()
+        .to_owned();
+    assert_ne!(second, first, "second arrow did not advance the preview");
+    key(&mut rt, rune::Key::Up);
+    assert_eq!(
+        rt.state.forge.editor.as_ref().unwrap().draft.name(),
+        first,
+        "reverse arrow did not wrap back to the first preview"
+    );
+
+    // Escape egresses; cancel then restores the document exactly.
+    key(&mut rt, rune::Key::Escape);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-picker").is_none(),
+        "Escape did not close the picker"
+    );
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    assert!(rt.state.forge.editor.is_none());
+    assert_eq!(
+        rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        original_patch,
+        "cancel after previews mutated the document"
+    );
+    assert_eq!(
+        rt.state.song.ctl.undo_stack().undo_len(),
+        undo_len,
+        "previews created document history"
+    );
+    Ok(())
+}
+
+/// WI-PICKER-12 activation path: row activation through Enter applies once,
+/// undo/redo straddle exactly one edit, and save/reopen restores the chosen
+/// sound.
+#[test]
+fn playable_picker_apply_undo_reopen() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("pickapply", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    let original_patch = rt.state.song.doc().tracks()[0]
+        .native_instrument()
+        .unwrap()
+        .patch_json
+        .clone();
+    let undo_len = rt.state.song.ctl.undo_stack().undo_len();
+
+    rt.click("forge-play-browse");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("deep".into()));
+    key(&mut rt, rune::Key::Down);
+    let previewed = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .name()
+        .to_owned();
+    // Enter on the cursor row is explicit activation: the picker closes even
+    // though the query still holds text, and the query machine resets.
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-picker").is_none(),
+        "successful row activation did not close the picker"
+    );
+    assert_eq!(
+        rt.state.forge.editor.as_ref().unwrap().draft.name(),
+        previewed,
+        "activation changed the already-previewed sound"
+    );
+
+    rt.click("forge-apply");
+    await_deadline(&mut rt, "verified print", |s| {
+        !s.song.ctl.forge_edit_active() && s.forge.editor.is_none()
+    });
+    assert_eq!(
+        rt.state.song.ctl.undo_stack().undo_len(),
+        undo_len + 1,
+        "Apply did not land as exactly one undoable edit"
+    );
+    let applied_patch = rt.state.song.doc().tracks()[0]
+        .native_instrument()
+        .unwrap()
+        .patch_json
+        .clone();
+    assert_ne!(applied_patch, original_patch);
+
+    assert!(rt.state.song.ctl.undo()?);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        original_patch,
+        "undo did not restore the pre-apply sound"
+    );
+    assert!(rt.state.song.ctl.redo()?);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json,
+        applied_patch,
+        "redo did not restore the applied sound"
+    );
+
+    // Save and reopen: the chosen sound survives the round trip, verified
+    // through the same in-place save and Score::load oracle as the
+    // milestone chain.
+    rt.click("menu-file");
+    rt.frame(0.016);
+    rt.click("menu-save");
+    rt.frame(0.1);
+    assert!(
+        !rt.state.song.ctl.undo_stack().is_dirty(),
+        "in-place save must clear the dirty state"
+    );
+    drop(rt);
+    let reopened = Score::load(&source, true)?;
+    assert_eq!(
+        reopened.doc().tracks()[0]
+            .native_instrument()
+            .expect("forge instrument after reopen")
+            .patch_json,
+        applied_patch,
+        "reopened project lost the picker-chosen sound"
+    );
+    Ok(())
+}
+
+/// WI-PICKER-12 keyboard contract: Enter without a cursor row is inert —
+/// no preview, no replacement, no close — even when the query has text.
+#[test]
+fn playable_picker_enter_inert_without_cursor() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("pickinert", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    let original_name = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .name()
+        .to_owned();
+    let original_patch = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+
+    rt.click("forge-play-browse");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    let editor = rt.state.forge.editor.as_ref().unwrap();
+    assert_eq!(
+        editor.draft.name(),
+        original_name,
+        "inert Enter replaced the sound"
+    );
+    assert_eq!(
+        editor.draft.patch(),
+        &original_patch,
+        "inert Enter mutated the draft"
+    );
+    assert!(
+        rt.find("forge-picker").is_some(),
+        "inert Enter closed the picker"
+    );
+
+    // Typing a query keeps Enter inert: any real query edit clears the
+    // cursor, so there is still no row to activate.
+    key(&mut rt, rune::Key::Text("wobble".into()));
+    key(&mut rt, rune::Key::Enter);
+    rt.frame(0.016);
+    let editor = rt.state.forge.editor.as_ref().unwrap();
+    assert_eq!(
+        editor.draft.name(),
+        original_name,
+        "Enter after typing previewed a row"
+    );
+    assert!(
+        rt.find("forge-picker").is_some(),
+        "inert Enter closed the picker"
+    );
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    Ok(())
+}
+
+/// WI-PICKER-12 focus contract: preview focus follows the cursor only when
+/// the cursor moves, reverse Tab is not trapped, and arrows after leaving
+/// the picker do not overwrite edits.
+#[test]
+fn playable_picker_focus_contract() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("pickfocus", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    rt.click("forge-play-browse");
+    rt.frame(0.016);
+
+    // Arrow previews move focus onto the cursor row.
+    key(&mut rt, rune::Key::Down);
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key.clone());
+    assert_eq!(
+        focused.as_deref(),
+        Some("forge-picker-row-0"),
+        "preview did not synchronize focus to the cursor row, got {focused:?}"
+    );
+
+    // Reverse Tab from the first row is not trapped: focus leaves the row.
+    key_shift(&mut rt, rune::Key::Tab);
+    let after_reverse = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key.clone());
+    assert_ne!(
+        after_reverse.as_deref(),
+        Some("forge-picker-row-0"),
+        "reverse Tab is trapped on the cursor row"
+    );
+
+    // The first reverse Tab lands on the search field, still inside the
+    // overlay; the second leaves the picker entirely, and focus loss
+    // cancels it without activation rather than trapping or lingering.
+    key_shift(&mut rt, rune::Key::Tab);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-picker").is_none(),
+        "focus leaving the picker did not cancel it"
+    );
+
+    // Escape egresses explicitly from inside: reopen, preview, Escape.
+    rt.click("forge-play-browse");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Down);
+    key(&mut rt, rune::Key::Escape);
+    rt.frame(0.016);
+    assert!(
+        rt.find("forge-picker").is_none(),
+        "Escape inside the picker did not close it"
+    );
+
+    // Arrows afterwards belong to the surface again and must not overwrite
+    // the previewed draft.
+    let previewed = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    key(&mut rt, rune::Key::Down);
+    key(&mut rt, rune::Key::Up);
+    assert_eq!(
+        rt.state.forge.editor.as_ref().unwrap().draft.patch(),
+        &previewed,
+        "arrows outside the picker overwrote the draft"
+    );
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    Ok(())
+}

@@ -209,6 +209,14 @@ impl Dock {
             if ev.mods.cmd || ev.mods.ctrl || ev.mods.logo || ev.mods.alt || !docked(s) {
                 return false;
             }
+            // While the preset picker is open it is the surface's keyboard
+            // context: arrows must reach its search field and rows as
+            // canonical preview steps, not ring adjustments of a control
+            // the musician is no longer looking at. Escape egresses and the
+            // ring resumes.
+            if s.forge.picker.is_some() {
+                return false;
+            }
             ring.handle(s, tx, &ev.key, fallback)
         })
     }
