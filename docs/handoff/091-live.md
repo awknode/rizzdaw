@@ -2,6 +2,14 @@
 
 Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Round 2 was on `7e906e2c`. Round 3 was on `4f9ccfa92ca69f6f0e7c0910af5c95319457a985`. No independent merge for musicians.
 
+### Live MIDI monitor · LX-INPUT-110
+
+[QA and Baba extension](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7874439388) `51549a773dc5c5e4a73e20fa0bdb8c9f44dd6d6b`, tree `f06707bde1fce83328ca3f734079038153df4bc7`. Select a direct Forge instrument, then Record → Scan → Next input if needed → Connect → Monitor off. Wait for Monitor on. Silent driver identifies a null device. Record → Stop → Commit take adds one editable history entry. Cancel, changing tracks or losing focus silences the old monitor. A monitor-only overflow disarms monitoring and preserves capture; actual input loss fails the incomplete take.
+
+The dry instrument uses the saved patch and manual macro bases including glide. Bend, wheel and channel pressure are live, instrument-wide; sustain extends recorded gates on its own channel. Automation, downstream effects and transport alignment are outside this comparison. The requested 4 ms wake interval is not a measured device latency.
+
+[Input 15/15 and monitor 5/5](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874415464) on `d4286996`; [Studio MIDI 7/7, typing 1/1, engine 11/11](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7874433342) on `51549a77`, including injected overlap, cancellation, same-name replacement, dry rack signal and guarded processing. Physical performance and native desktop verification remain open.
+
 ### Round 3 · Kinetic Amber
 
 Baba reports 2.55 s first note in the software exercise, 977/977 notes after four preset changes, five live Forge instruments and three drums, 52 bars at 124 BPM. Studio WAV reported −11.2 LUFS, −1.4 dBTP, no clipped samples. Subjective listening and physical playback unconfirmed. Drum construction and stem production used helpers. The three-instrument ceiling did not recur.
