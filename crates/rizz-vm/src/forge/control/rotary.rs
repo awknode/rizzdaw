@@ -5,7 +5,9 @@
 //! and hit-test geometry only; hosts own colors, rasterization, platform input
 //! routing, focus chrome, undo and edit publication.
 
-use super::{Gesture, Role, ScalarSnapshot, ScalarTransaction, knob_position_delta};
+use super::{
+    Gesture, Role, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
+};
 use crate::forge::Draft;
 use crate::forge::embedding::LogicalSize;
 use rizz_dsp::forge::params::{Taper, V1};
@@ -42,6 +44,9 @@ pub const OSC1_POSITION_PREFERRED_SIZE: LogicalSize = ROTARY_CONTROL_COMPACT_SIZ
 pub const OSC1_POSITION_MINIMUM_SIZE: LogicalSize = ROTARY_CONTROL_MINIMUM_SIZE;
 /// Logical spacing between independent rotary controls in the reusable flow.
 pub const ROTARY_CONTROL_FLOW_SPACING: f32 = 8.;
+/// Logical height reserved below each playable rotary row for its canonical
+/// section label. Hosts own the typeface and capitalization style.
+pub const ROTARY_SECTION_LABEL_HEIGHT: f32 = 12.;
 
 const _: () = assert!(ROTARY_CONTROL_MINIMUM_SIZE.width < ROTARY_CONTROL_COMPACT_SIZE.width);
 
@@ -329,6 +334,31 @@ pub struct RotaryControlFlowLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryPlayableControlLayout {
+    pub key: &'static str,
+    pub bounds: LogicalRect,
+    /// Canonical mixed-case section caption. Hosts decide whether to paint it
+    /// uppercase, but must not invent a different grouping.
+    pub section_caption: &'static str,
+    /// Center-center logical anchor for the section caption.
+    pub section_position: LogicalPoint,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryPlayableFlowLayout {
+    /// Underlying control-only flow before section-label strips are inserted.
+    pub flow: RotaryControlFlowLayout,
+    pub required_width: f32,
+    /// Flow height plus one section-label strip below every row.
+    pub required_height: f32,
+    pub section_label_height: f32,
+    /// Bounds and canonical section metadata in `ROTARY_HOST_BACKED_KEYS`
+    /// order. Coordinates are relative to `(0, 0)`; hosts own centering,
+    /// scrolling and physical scale.
+    pub controls: Vec<RotaryPlayableControlLayout>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RotaryControlView {
     pub key: String,
     pub normalized: f64,
@@ -453,6 +483,55 @@ pub fn rotary_control_flow_layout(
         required_width,
         required_height,
         bounds,
+    })
+}
+
+/// Canonical section caption for one production rotary scalar key.
+pub fn rotary_control_section_caption(key: &str) -> Option<&'static str> {
+    control_section(key).map(|section| section.title())
+}
+
+/// Resolve the canonical seven-control playable rotary surface, including the
+/// section-label strip inserted below each row. The result is relative to
+/// `(0, 0)`; hosts may offset, center or scroll it as a group. Compact versus
+/// expanded remains an explicit host sizing choice because the surrounding
+/// surface owns its available logical width and height.
+pub fn rotary_playable_flow_layout(
+    available_width: f32,
+    compact: bool,
+) -> Result<RotaryPlayableFlowLayout, String> {
+    let flow = rotary_control_flow_layout(available_width, ROTARY_HOST_BACKED_KEYS.len(), compact)?;
+    let mut controls = Vec::with_capacity(flow.bounds.len());
+    for (index, (key, bounds)) in ROTARY_HOST_BACKED_KEYS
+        .iter()
+        .copied()
+        .zip(flow.bounds.iter().copied())
+        .enumerate()
+    {
+        let row = index / flow.columns;
+        let bounds = LogicalRect::new(
+            bounds.x,
+            bounds.y + row as f32 * ROTARY_SECTION_LABEL_HEIGHT,
+            bounds.width,
+            bounds.height,
+        );
+        controls.push(RotaryPlayableControlLayout {
+            key,
+            bounds,
+            section_caption: rotary_control_section_caption(key)
+                .ok_or_else(|| format!("missing canonical rotary section for {key}"))?,
+            section_position: LogicalPoint::new(
+                bounds.center().x,
+                bounds.bottom() + ROTARY_SECTION_LABEL_HEIGHT * 0.5,
+            ),
+        });
+    }
+    Ok(RotaryPlayableFlowLayout {
+        required_width: flow.required_width,
+        required_height: flow.required_height + flow.rows as f32 * ROTARY_SECTION_LABEL_HEIGHT,
+        section_label_height: ROTARY_SECTION_LABEL_HEIGHT,
+        flow,
+        controls,
     })
 }
 
@@ -837,6 +916,42 @@ mod tests {
             super::super::ScalarGestureEnd::Commit { changed: true }
         );
         assert_eq!(d.value("macro1"), Some(json!(0.75)));
+    }
+
+    #[test]
+    fn playable_flow_layout_adds_canonical_section_strips() {
+        let compact = rotary_playable_flow_layout(300., true).unwrap();
+        assert_eq!(compact.flow.columns, 4);
+        assert_eq!(compact.flow.rows, 2);
+        assert_eq!(compact.required_width, 264.);
+        assert_eq!(compact.required_height, 220.);
+        assert_eq!(compact.controls.len(), ROTARY_HOST_BACKED_KEYS.len());
+        assert_eq!(compact.controls[0].key, "filter1.cutoff");
+        assert_eq!(compact.controls[0].section_caption, "Filter 1");
+        assert_eq!(
+            compact.controls[0].bounds,
+            LogicalRect::new(0., 0., 60., 94.)
+        );
+        assert_eq!(
+            compact.controls[0].section_position,
+            LogicalPoint::new(30., 100.)
+        );
+        assert_eq!(compact.controls[2].section_caption, "Osc 1");
+        assert_eq!(
+            compact.controls[4].bounds,
+            LogicalRect::new(0., 114., 60., 94.)
+        );
+        assert_eq!(
+            compact.controls[4].section_position,
+            LogicalPoint::new(30., 214.)
+        );
+        assert_eq!(compact.controls[6].section_caption, "Voice");
+
+        let expanded = rotary_playable_flow_layout(1280., false).unwrap();
+        assert_eq!(expanded.flow.rows, 1);
+        assert_eq!(expanded.required_width, 580.);
+        assert_eq!(expanded.required_height, 122.);
+        assert!(rotary_playable_flow_layout(0., true).is_err());
     }
 
     #[test]

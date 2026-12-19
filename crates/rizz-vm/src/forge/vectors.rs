@@ -10,10 +10,10 @@
 use super::control::{
     ControlSection, DiscreteStepAccumulator, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
     ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE, ROTARY_HOST_BACKED_KEYS, Role,
-    RotaryControlFlowLayout, RotaryControlLayout, ScalarControl, ScalarGestureEnd, ScalarSnapshot,
-    ScalarTransaction, control_section, knob_position_delta, rotary_control_begin,
-    rotary_control_caption, rotary_control_drag, rotary_control_flow_layout, rotary_control_step,
-    rotary_control_type, rotary_control_view,
+    RotaryControlFlowLayout, RotaryControlLayout, RotaryPlayableFlowLayout, ScalarControl,
+    ScalarGestureEnd, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
+    rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_flow_layout,
+    rotary_control_step, rotary_control_type, rotary_control_view, rotary_playable_flow_layout,
 };
 use super::embedding::physical_to_logical_points;
 use super::{Draft, Target, json};
@@ -808,6 +808,8 @@ pub struct RotaryFlowVector {
     pub compact_narrow: RotaryControlFlowLayout,
     pub compact_too_narrow: RotaryControlFlowLayout,
     pub expanded_wide: RotaryControlFlowLayout,
+    pub playable_compact_narrow: RotaryPlayableFlowLayout,
+    pub playable_expanded_wide: RotaryPlayableFlowLayout,
 }
 
 /// Machine-readable production rotary-control evidence shared by consumers.
@@ -1091,6 +1093,8 @@ fn validate_rotary_flow() -> Result<RotaryFlowVector, String> {
         compact_narrow: rotary_control_flow_layout(300., 7, true)?,
         compact_too_narrow: rotary_control_flow_layout(50., 7, true)?,
         expanded_wide: rotary_control_flow_layout(1280., 7, false)?,
+        playable_compact_narrow: rotary_playable_flow_layout(300., true)?,
+        playable_expanded_wide: rotary_playable_flow_layout(1280., false)?,
     };
     if flow.compact_wide.columns != 7
         || flow.compact_wide.rows != 1
@@ -1101,6 +1105,11 @@ fn validate_rotary_flow() -> Result<RotaryFlowVector, String> {
         || flow.compact_too_narrow.required_width <= 50.
         || flow.expanded_wide.columns != 7
         || flow.expanded_wide.required_width != 580.
+        || flow.playable_compact_narrow.required_height != 220.
+        || flow.playable_compact_narrow.controls[4].bounds.y != 114.
+        || flow.playable_compact_narrow.controls[0].section_caption != "Filter 1"
+        || flow.playable_expanded_wide.required_height != 122.
+        || flow.playable_expanded_wide.controls[6].section_caption != "Voice"
     {
         return Err("rotary flow layout mismatch".into());
     }

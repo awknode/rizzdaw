@@ -7,7 +7,7 @@ use rizz_vm::forge::control::{
     ROTARY_HOST_BACKED_KEYS, ScalarGestureVisualState, ScalarSnapshot, osc1_position_begin,
     osc1_position_drag, osc1_position_hit, osc1_position_reset, osc1_position_type,
     osc1_position_view, rotary_control_begin, rotary_control_caption, rotary_control_flow_layout,
-    rotary_control_layout, rotary_control_type, rotary_control_view,
+    rotary_control_layout, rotary_control_type, rotary_control_view, rotary_playable_flow_layout,
 };
 use rizz_vm::forge::embedding::physical_to_logical_points;
 use rizz_vm::forge::{Draft, Target};
@@ -177,6 +177,7 @@ fn main() -> Result<(), String> {
     let compact_flow = rotary_control_flow_layout(1280., 7, true)?;
     let narrow_flow = rotary_control_flow_layout(300., 7, true)?;
     let expanded_flow = rotary_control_flow_layout(1280., 7, false)?;
+    let playable_narrow_flow = rotary_playable_flow_layout(300., true)?;
 
     println!(
         "{}",
@@ -209,6 +210,7 @@ fn main() -> Result<(), String> {
                 "compact_flow_1280": compact_flow,
                 "narrow_flow_300": narrow_flow,
                 "expanded_flow_1280": expanded_flow,
+                "playable_narrow_flow_300": playable_narrow_flow,
             },
             "responsive_geometry": {
                 "preferred_size": [OSC1_POSITION_PREFERRED_SIZE.width, OSC1_POSITION_PREFERRED_SIZE.height],

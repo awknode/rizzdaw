@@ -497,62 +497,43 @@ impl Editor {
     fn playable_page(&mut self, ui: &mut Ui, draft: &mut Draft) {
         card(ui, "PLAYABLE CONTROLS", |ui| {
             let compact = ui.available_width() < 640.;
-            let flow = forge_control::rotary_control_flow_layout(
-                ui.available_width(),
-                forge_control::ROTARY_HOST_BACKED_KEYS.len(),
-                compact,
-            );
-            let Ok(flow) = flow else {
+            let surface = forge_control::rotary_playable_flow_layout(ui.available_width(), compact);
+            let Ok(surface) = surface else {
                 ui.colored_label(theme::WARNING, "Unavailable playable-control layout");
                 return;
             };
-            let tag_strip_height = 12.;
             let (outer, _) = ui.allocate_exact_size(
-                vec2(
-                    flow.required_width,
-                    flow.required_height + flow.rows as f32 * tag_strip_height,
-                ),
+                vec2(surface.required_width, surface.required_height),
                 egui::Sense::hover(),
             );
-            for (key, logical) in forge_control::ROTARY_HOST_BACKED_KEYS
-                .iter()
-                .copied()
-                .zip(&flow.bounds)
-            {
-                let row = (logical.y / (logical.height + flow.spacing)).round() as usize;
+            for control in &surface.controls {
+                let logical = control.bounds;
                 let rect = egui::Rect::from_min_size(
-                    outer.min + vec2(logical.x, logical.y + row as f32 * tag_strip_height),
+                    outer.min + vec2(logical.x, logical.y),
                     vec2(logical.width, logical.height),
                 );
-                let caption = forge_control::rotary_control_caption(key).unwrap_or(key);
+                let caption =
+                    forge_control::rotary_control_caption(control.key).unwrap_or(control.key);
                 let mut control_ui = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(rect)
-                        .id_salt(("playable-control", key)),
+                        .id_salt(("playable-control", control.key)),
                 );
                 self.mapped_control_sized(
                     &mut control_ui,
                     draft,
-                    key,
+                    control.key,
                     caption,
                     None,
                     Some(logical.width),
                 );
-                let group = if key.starts_with("filter1.") {
-                    "FILTER 1"
-                } else if key.starts_with("filter2.") {
-                    "FILTER 2"
-                } else if key.starts_with("osc1.") {
-                    "OSC 1"
-                } else if key.starts_with("osc2.") {
-                    "OSC 2"
-                } else {
-                    "VOICE"
-                };
                 ui.painter().text(
-                    pos2(rect.center().x, rect.bottom() + 1.),
-                    Align2::CENTER_TOP,
-                    group,
+                    pos2(
+                        outer.min.x + control.section_position.x,
+                        outer.min.y + control.section_position.y,
+                    ),
+                    Align2::CENTER_CENTER,
+                    control.section_caption.to_ascii_uppercase(),
                     theme::medium(9.),
                     theme::TEXT_DIM,
                 );
