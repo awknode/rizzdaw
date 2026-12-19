@@ -2563,6 +2563,182 @@ fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() 
 }
 
 #[test]
+fn auxiliary_envelope_vectors_cover_env2_env3_targets_and_scoped_reset() {
+    let report = vectors::validate_auxiliary_envelope_vectors(target()).unwrap();
+    assert_eq!(
+        report.independent_focus_keys,
+        ["env2.attack", "env2.retrigger"]
+    );
+    assert!(report.independent_previews_differ);
+    assert_eq!(report.env2_assigned_slots, [2, 3]);
+    assert_eq!(report.env3_assigned_slots, [4]);
+    assert!(report.via_assignment_visualized);
+    assert!(report.reset_changed);
+    assert_eq!(report.reset_revision_delta, 1);
+    assert_eq!(report.reset_changed_control_count, 2);
+    assert!(report.reset_only_current_envelope);
+    assert!(report.reset_preserves_routes_and_depth_overrides);
+    assert!(report.second_reset_disabled_and_nonmutating);
+    assert_eq!(report.env2.reset.accessibility_label, "Reset Envelope 2");
+    assert!(
+        report.env3.assigned_routes[0]
+            .summary
+            .contains("env3 → osc2.level")
+    );
+}
+
+#[test]
+fn auxiliary_envelope_reset_restores_opening_default_representation() {
+    let implicit = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target(), implicit).unwrap();
+    draft.set_plain("env2.attack", 0.5).unwrap();
+    assert!(draft.dirty());
+    assert!(super::envelope::reset_envelope(&mut draft, 2).unwrap());
+    assert!(
+        !draft.dirty(),
+        "implicit-default reset left representation-only edits: {}",
+        draft.patch()["set"]
+    );
+    assert!(draft.patch()["set"].get("env2.attack").is_none());
+
+    let probe = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let default_wire = control::ScalarControl::bind(&probe, "env2.attack")
+        .unwrap()
+        .change(control::Gesture::Reset)
+        .unwrap();
+    let explicit = json!({"version":1,"set":{"env2.attack":default_wire}});
+    let mut draft = Draft::new(target(), explicit).unwrap();
+    draft.set_plain("env2.attack", 0.5).unwrap();
+    assert!(draft.dirty());
+    assert!(super::envelope::reset_envelope(&mut draft, 2).unwrap());
+    assert!(
+        !draft.dirty(),
+        "explicit-default reset left representation-only edits: {}",
+        draft.patch()["set"]
+    );
+    assert_eq!(draft.patch()["set"]["env2.attack"], default_wire);
+}
+
+#[test]
+fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_routes() {
+    let report = vectors::validate_voice_section_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert_eq!(report.focus_order, vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        report.focus_keys,
+        [
+            "mode",
+            "polyphony",
+            "routing",
+            "glide.time",
+            "glide.trigger",
+            "glide.type"
+        ]
+    );
+    assert_eq!(report.default_status, "Poly · up to 32 voices · glide off");
+    assert!(report.default_polyphony_enabled);
+    assert!(report.glide_controls_inactive_at_zero);
+    assert!(!report.mono_polyphony_enabled);
+    assert!(!report.legato_polyphony_enabled);
+    assert!(report.glide_controls_enabled_at_nonzero);
+    assert!(report.modulated_zero_glide_controls_enabled);
+    assert!(report.negative_only_glide_modulation_stays_inactive);
+    assert!(
+        report
+            .modulated_zero_glide_status
+            .contains("modulated glide")
+    );
+    assert_eq!(report.typed_glide_normalized, 0.125);
+    assert!((report.integer_keyboard_step - 1. / 31.).abs() < 1e-12);
+    assert_eq!(report.reset_glide_normalized, 0.);
+    assert!(report.glide_cancel_restored_opening_patch);
+    assert_eq!(
+        report.bass_to_lead_changed_keys,
+        [
+            "filter1.cutoff",
+            "glide.time",
+            "glide.trigger",
+            "glide.type",
+            "mode",
+            "polyphony"
+        ]
+    );
+    assert!(report.unrelated_routes_preserved);
+    assert!(report.unrelated_sound_state_preserved);
+    assert!(report.compact_hit_geometry_valid);
+    assert!(report.expanded_hit_geometry_valid);
+}
+
+#[test]
+fn macro_strip_vectors_cover_destinations_endpoints_unmapped_and_reversible_edits() {
+    let report = vectors::validate_macro_strip_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert_eq!(report.compact_required_height, 578.);
+    assert_eq!(report.expanded_required_height, 286.);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert!(report.focus_order_valid);
+    assert_eq!(
+        report.focus_keys,
+        [
+            "macro1", "macro2", "macro3", "macro4", "macro5", "macro6", "macro7", "macro8"
+        ]
+    );
+    assert_eq!(report.empty_unmapped_count, 8);
+    assert!((report.macro1_normalized - 0.625).abs() < 1e-12);
+    assert_eq!(report.macro1_route_count, 2);
+    assert_eq!(report.macro1_first_destination, "filter1.cutoff");
+    assert!((report.macro1_first_start_normalized - 0.5).abs() < 1e-12);
+    assert!((report.macro1_first_end_normalized - 0.9).abs() < 1e-12);
+    assert!(report.macro1_second_reversed);
+    assert!((report.macro1_second_end_normalized - 0.05).abs() < 1e-12);
+    assert!((report.macro2_via_scaled_endpoint_min - 0.5).abs() < 1e-12);
+    assert_eq!(report.macro2_via_scaled_endpoint_max, 1.);
+    assert_eq!(report.macro2_via_use_count, 1);
+    assert!(report.macro3_unmapped);
+    assert!(report.macro3_unmapped_help_visible);
+    assert_eq!(report.typed_macro_normalized, 0.75);
+    assert!((report.keyboard_macro_step_normalized - 0.76).abs() < 1e-12);
+    assert!(report.malformed_macro_entry_nonmutating);
+    assert!(report.macro_cancel_restored_opening_patch);
+    assert!(report.committed_macro_edit_reverted_by_draft_cancel);
+    assert_eq!(report.reset_macro_normalized, 0.);
+    assert!(report.compact_hit_geometry_valid);
+    assert!(report.expanded_hit_geometry_valid);
+}
+
+#[test]
+fn performance_mapping_vectors_cover_endpoints_rate_unmapped_and_reversible_edits() {
+    let report = vectors::validate_performance_mapping_vectors(target()).unwrap();
+    assert_eq!(report.lane_count, 4);
+    assert_eq!(
+        report.labels,
+        ["Wobble Rate", "Wobble Depth", "Grit", "Vowel/Table"]
+    );
+    assert!(report.endpoints_increasing);
+    assert!((report.wobble_depth_start_normalized - 0.5).abs() < 1e-12);
+    assert!((report.wobble_depth_end_normalized - 0.75).abs() < 1e-12);
+    assert_eq!(report.grit_start_normalized, 0.);
+    assert!((report.grit_end_normalized - 0.5).abs() < 1e-12);
+    assert_eq!(report.vowel_start_normalized, 0.);
+    assert_eq!(report.vowel_end_normalized, 1.);
+    assert!(report.exact_depth_edit_changed);
+    assert!(report.exact_grit_entry_changed);
+    assert!((report.grit_position_after_typed_entry - 0.5).abs() < 1e-12);
+    assert!(report.malformed_entry_nonmutating);
+    assert!(report.continuous_transaction_cancel_restored);
+    assert!(report.wobble_rate_outside_range_detected);
+    assert_eq!(report.rate_position_edit_value, "1/16");
+    assert!(report.rate_pattern_cleared_by_rate_edit);
+    assert!(report.unsupported_mapping_disabled);
+    assert!(report.draft_cancel_restored_opening_patch);
+}
+
+#[test]
 fn oscillator_section_vectors_cover_source_frame_independence_reset_and_resize() {
     let report = vectors::validate_oscillator_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);

@@ -13,11 +13,14 @@ pub mod embedding;
 pub mod envelope;
 pub mod filter;
 pub mod lfo;
+pub mod macro_strip;
 pub mod matrix;
 pub mod modulation;
 pub mod oscillator;
 pub mod peak;
+pub mod performance;
 pub mod vectors;
+pub mod voice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Target {

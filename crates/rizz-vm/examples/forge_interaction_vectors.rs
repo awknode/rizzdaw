@@ -84,6 +84,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let auxiliary_envelopes = match vectors::validate_auxiliary_envelope_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let filter_response = match vectors::validate_filter_response_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -112,6 +119,27 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let voice_section = match vectors::validate_voice_section_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let macro_strip = match vectors::validate_macro_strip_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let performance_mappings = match vectors::validate_performance_mapping_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let peak_indicator = match vectors::validate_peak_indicator_vectors() {
         Ok(report) => report,
         Err(error) => {
@@ -130,10 +158,14 @@ fn main() {
             "factory_browser_row_count": factory_browser.compact.row_count,
             "session_workflow_reopen_revision": session_workflow.reopened_revision,
             "envelope_adsr_focus_count": envelope_adsr.focus_order.len(),
+            "auxiliary_envelope_target_count": auxiliary_envelopes.target_selection.targets.len(),
             "filter_response_focus_count": filter_response.focus_order.len(),
             "oscillator_section_focus_count": oscillator_section.focus_order.len(),
             "lfo_section_focus_count": lfo_section.focus_order.len(),
             "matrix_section_row_count": matrix_section.compact.row_count,
+            "voice_section_focus_count": voice_section.focus_order.len(),
+            "macro_strip_lane_count": macro_strip.compact.items.len(),
+            "performance_mapping_lane_count": performance_mappings.lane_count,
             "peak_indicator_reset_focus_order": peak_indicator.reset_focus_order,
             "reports": reports,
             "direct_reports": direct_reports,
@@ -144,10 +176,14 @@ fn main() {
             "factory_browser": factory_browser,
             "session_workflow": session_workflow,
             "envelope_adsr": envelope_adsr,
+            "auxiliary_envelopes": auxiliary_envelopes,
             "filter_response": filter_response,
             "oscillator_section": oscillator_section,
             "lfo_section": lfo_section,
             "matrix_section": matrix_section,
+            "voice_section": voice_section,
+            "macro_strip": macro_strip,
+            "performance_mappings": performance_mappings,
             "peak_indicator": peak_indicator,
         }))
         .expect("serialize vector reports")

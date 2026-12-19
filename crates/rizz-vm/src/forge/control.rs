@@ -433,6 +433,32 @@ impl ScalarTransaction {
         Ok(changed)
     }
 
+    /// Apply one continuous factory-performance input in physical units while
+    /// preserving `Draft::performance` metadata such as the explicit Grit
+    /// insert association. The transaction still validates, commits and
+    /// cancels the destination scalar exactly.
+    pub fn change_performance(
+        &mut self,
+        draft: &mut Draft,
+        mapping: &super::Mapping,
+        plain: f64,
+    ) -> Result<bool, String> {
+        if self.control.key() != mapping.key {
+            return Err(format!(
+                "Performance mapping {} does not target {}",
+                mapping.label,
+                self.control.key()
+            ));
+        }
+        self.validate_draft(draft)?;
+        let before = self.control.value().clone();
+        draft.performance(mapping, plain)?;
+        self.control =
+            ScalarControl::bind(draft, self.control.key()).ok_or("Missing Forge control")?;
+        self.current_entry = explicit_entry(draft, self.control.key());
+        Ok(self.control.value() != &before)
+    }
+
     /// End the gesture normally. `changed` compares the final canonical wire
     /// value with the value captured at `begin`. Exact reversal also restores
     /// the baseline representation, including an originally absent override.
