@@ -31,6 +31,7 @@ pin. Never import another lane's full tree. Use detached copies for verification
 | E | `b31bd8a2875d2e839162d3c94ad15b97079f1180` [shared ENV1](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7861257314), VM `a6712ac2dabd8b1b01f0cceb2bde05b5b485ce8f`. Use for envelope work after browser checkpoint. |
 | V | `985694382d0ce79f2e326f03ed6d5d42b08cd81c` [cleared browser](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7860724999), VM tree `e47f18a27dcc5260383810ef78ca09f08e9b51ab`; reference UI only |
 | P | `faff3555a19c7a77c2a94cc6620a79cf86bb3596` Plugin including stale-gesture and host automation fixtures |
+| B | `3d4b2a915841a6758327c25a004c11078ee27658` [factory browser host](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7861366013), Linux checked tree `a59da4d3` and exact V VM |
 | W | `6196e56ed10f8f8e0c94943e51b98c876b12ab3f` [Windows executable checkpoint](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860522142) |
 | M | `c25af0a077c43aa63b4f1d87abb117c097a25ade` combined MIDI preview |
 | N | `e0045cf365cb2fd4ed608a96919b8f95aba7fe9c` cumulative MIDI, Formant, sequencer, intents and dynamics telemetry |
@@ -71,14 +72,14 @@ case at the next boundary. One result batch per new question; mark absent hardwa
 | QA-QUIT-01 | COMPLETED | C | [7,440 s cloud supplement accepted](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7861027789). | RE + Linux |
 | QA-G1-02 | COMPLETED | L | [Pressure Lock seed 7](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861119118): native automated edits, reopen and null output. Physical listening NOT RUN. | Linux |
 | QA-PDC-03 | COMPLETED | N+D | [Native PDC acceptance](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861178853) on exact projection and K5 fixture. | Linux + RE |
-| QA-EXPR-10 | ACTIVE | N | Verify existing K4 catalog expression boundaries, unsupported inputs and persisted note data on Windows. Report unsupported editor features separately. | Linux |
+| QA-EXPR-10 | COMPLETED | N | [Prototype tests and gaps](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861346510): v2 admission, note expression UI and hosted playback remain open. | Linux |
 | QA-ARR-04 | COMPLETED | N | [Windows arrangement report](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861261442): pattern edit, duplicate, automation, undo/redo and persistence. | Linux |
-| QA-KEY-12 | READY | N | Run [compensated rebind fixture](probes/key_rebind.rs) on Windows. Distinguish muted pre/post and prove no old detector pulse after source removal. | Linux |
+| QA-KEY-12 | ACTIVE | N | Run [compensated rebind fixture](probes/key_rebind.rs) on Windows. Distinguish muted pre/post and prove no old detector pulse after source removal. | Linux |
+| QA-VST-13 | READY | B | Supersedes blocked QA-VST-08 on delivered browser pin. Native ordinary/compact selection, dirty indicator, automation, independent recalls and teardown; report Windows search input limitation. | Plugin |
 | QA-REF-11 | READY | W+S | [Portable score and live engine references](https://github.com/mojomast/rizzdaw/blob/84a4d662947d0e2b6dc6fddcbfd26cb9c09f41a2/docs/evidence/forge-lab.md#shared-host-input): compare programs 0 and 32 at 48 kHz on Windows. Report local first differing frame if present; separate cross-platform fingerprints from local parity. | Linux + Plugin |
 | QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
 | QA-G7-06 | READY | L | Capture G7 creation and drop evidence and D1 guided bass journey on matching preview. Label physical listening NOT RUN if unavailable. | Linux |
 | QA-STUDIO-07 | BLOCKED | S | On WI-STUDIO-01 runnable pin: independent user-input journey on real draft including Apply/Cancel, undo and reload; return capture and defects. | Integrator |
-| QA-VST-08 | BLOCKED | P | On PL-BROWSER-01 runnable pin: ordinary/compact Windows host, real selection, dirty indicator, automation, independent recalls and teardown. | Plugin |
 | QA-KEY-09 | FALLBACK | N | Built-in sidechain key matrix: compressor/gate, mute/bypass, remove source, undo and reopen; verify meter follows selected key and falls silent on removal. | Linux |
 
 ### Forge Plugin · #6
@@ -88,8 +89,9 @@ Option A and legacy state. No new parameter IDs; flag unexposed controls to Inte
 
 | ID | State | Input | Outcome, scope and acceptance | To |
 |---|---|---|---|---|
-| PL-BROWSER-01 | ACTIVE | P+V | [Wire VM into native browser](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7860756551): all 128 programs, canonical modified/local status, corrected drag, selection, automation and dual recall. Supply host steps, pin and captures. | QA + Interface |
-| PL-AUTO-02 | READY | P | Extend stale-gesture fixtures: replacement during an automated drag, same-block host update and stopped restart; one balanced gesture, no old writeback or stale sound. | QA |
+| PL-BROWSER-01 | COMPLETED | P+V | [128-program selector, modified feedback and session checkpoints](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7861366013). Windows review queued. | QA + Interface |
+| PL-AUTO-02 | ACTIVE | P | Extend stale-gesture fixtures: replacement during an automated drag, same-block host update and stopped restart; one balanced gesture, no old writeback or stale sound. | QA |
+| PL-SEARCH-10 | READY | B | Native Windows browser text input, search-only key capture and focus release. Verify typing, Backspace, Escape and host shortcut return without changing parameter IDs. | QA + Interface |
 | PL-STATE-03 | READY | P | Exercise two live instances with clean/edited programs, reversed restore order and different block partitions; independent normalized values and same-history PCM after reopen. | RE + QA |
 | PL-PEDAL-04 | READY | P+H | Review explicit-ID reuse via VST3 events, sustain, held-ID retrigger, channel overlap, panic and legacy trace. Compare isolated delta; return adoption decision, no wholesale DSP import. | Linux |
 | PL-ROTARY-05 | READY | P+V | Adapter modifier continuity, reserved Delete, host capture loss and fine entry with shared vectors; no retroactive rescaling or unbalanced end. | Interface |
