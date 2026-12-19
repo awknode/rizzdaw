@@ -2120,6 +2120,152 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
 }
 
 #[test]
+fn editor_native_browser_search_editing_escape_and_reserved_chord_release() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let press_point = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let key = |keysym: u32, text: u8, state: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+                keysym,
+                text,
+                state,
+            });
+        };
+
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        assert!(view.test_browser_search_focused());
+        recorder.0.borrow_mut().clear();
+
+        for character in "wobblex".chars() {
+            key(character as u32, character as u8, 0);
+        }
+        key(0xff08, 0, 0);
+        let (_, query, _, _) = view.test_browser_state();
+        assert_eq!(query, "wobble", "Backspace must edit native browser search");
+        key(0xffff, 0, 0);
+        let (_, query, _, _) = view.test_browser_state();
+        assert_eq!(query, "", "Delete must clear native browser search");
+
+        for character in "rain".chars() {
+            key(character as u32, character as u8, 0);
+        }
+        key(u32::from(b's'), b's', 4);
+        assert!(
+            !view.test_browser_search_focused(),
+            "a host-reserved shortcut chord must release browser search focus"
+        );
+        let (open, query, _, _) = view.test_browser_state();
+        assert!(open);
+        assert_eq!(
+            query, "rain",
+            "host-reserved chords must not edit the query"
+        );
+
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        assert!(view.test_browser_search_focused());
+        key(0xff1b, 0, 0);
+        let (open, _, _, _) = view.test_browser_state();
+        assert!(
+            !open,
+            "Escape must close the browser and release key capture"
+        );
+        assert!(!view.test_browser_search_focused());
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "browser search keys must not create parameter gestures or automation"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_child_key_messages_drive_browser_search_and_release_focus() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_CONTROL, VK_ESCAPE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR, WM_KEYDOWN};
+
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let press_point = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        assert!(view.test_browser_search_focused());
+        let child = view
+            .test_native_child_handle()
+            .expect("Windows editor child window");
+
+        for character in "rainx".bytes() {
+            SendMessageW(child as _, WM_CHAR, usize::from(character), 0);
+        }
+        let (_, query, _, _) = view.test_browser_state();
+        assert_eq!(query, "rainx");
+        SendMessageW(child as _, WM_KEYDOWN, VK_BACK as usize, 0);
+        let (_, query, _, _) = view.test_browser_state();
+        assert_eq!(query, "rain", "native Backspace must edit browser search");
+        SendMessageW(child as _, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+        let (open, _, _, _) = view.test_browser_state();
+        assert!(!open, "native Escape must close the browser");
+        assert!(!view.test_browser_search_focused());
+
+        let (button, _, _) = view.test_browser_geometry();
+        press_point(button);
+        let (_, search, _) = view.test_browser_geometry();
+        press_point(search);
+        assert!(view.test_browser_search_focused());
+        SendMessageW(child as _, WM_KEYDOWN, VK_CONTROL as usize, 0);
+        assert!(
+            !view.test_browser_search_focused(),
+            "a native host-reserved modifier must release browser search focus"
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn editor_compact_browser_overlay_intercepts_covered_rotary_input() {
     unsafe {
         let _native_window_serial = native_window_test_guard();

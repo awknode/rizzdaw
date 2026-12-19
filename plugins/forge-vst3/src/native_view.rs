@@ -39,8 +39,10 @@ pub(crate) enum PaintCommand {
     },
 }
 
-/// Native pointer/exposure events polled through the host-provided VST3 run
-/// loop. Keyboard input remains host-mediated through `IPlugView`.
+/// Native pointer, keyboard and exposure events. X11 input is polled through
+/// the host-provided VST3 run loop; Windows input arrives through the child
+/// window subclass. Non-browser keyboard input remains host-mediated through
+/// `IPlugView`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
 pub(crate) enum NativeInputEvent {
@@ -100,16 +102,18 @@ mod windows {
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetCapture, GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
-        VK_SHIFT,
+        GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_BACK,
+        VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN,
+        VK_MENU, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_UP,
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, GetClientRect, GetParent, HTCLIENT, IsWindow, KillTimer,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowPos,
-        WHEEL_DELTA, WM_CANCELMODE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_TIMER, WS_CHILD,
-        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+        WHEEL_DELTA, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_ERASEBKGND, WM_KEYDOWN,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST,
+        WM_PAINT, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        WS_VISIBLE,
     };
     #[cfg(test)]
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, WS_OVERLAPPEDWINDOW};
@@ -349,6 +353,53 @@ mod windows {
         }
     }
 
+    fn key_modifier_state() -> u32 {
+        modifiers()
+    }
+
+    fn is_modifier_virtual_key(key: u16) -> bool {
+        matches!(
+            key,
+            VK_CONTROL
+                | VK_LCONTROL
+                | VK_RCONTROL
+                | VK_MENU
+                | VK_LMENU
+                | VK_RMENU
+                | VK_LWIN
+                | VK_RWIN
+        )
+    }
+
+    fn special_key_keysym(key: u16) -> Option<u32> {
+        match key {
+            VK_BACK => Some(0xff08),
+            VK_RETURN => Some(0xff0d),
+            VK_ESCAPE => Some(0xff1b),
+            VK_DELETE => Some(0xffff),
+            VK_LEFT => Some(0xff51),
+            VK_UP => Some(0xff52),
+            VK_RIGHT => Some(0xff53),
+            VK_DOWN => Some(0xff54),
+            VK_CONTROL | VK_LCONTROL => Some(0xffe3),
+            VK_RCONTROL => Some(0xffe4),
+            VK_MENU | VK_LMENU => Some(0xffe9),
+            VK_RMENU => Some(0xffea),
+            VK_LWIN => Some(0xffeb),
+            VK_RWIN => Some(0xffec),
+            _ => None,
+        }
+    }
+
+    fn forward_key_to_parent(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> isize {
+        let parent = unsafe { GetParent(hwnd) };
+        if parent.is_null() {
+            unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+        } else {
+            unsafe { SendMessageW(parent, message, wparam, lparam) }
+        }
+    }
+
     fn wheel_point(hwnd: HWND, lparam: isize) -> (i32, i32) {
         let mut point = POINT {
             x: signed_x(lparam),
@@ -408,6 +459,46 @@ mod windows {
                         state: modifiers(),
                     },
                 );
+                0
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                let key = wparam.min(usize::from(u16::MAX)) as u16;
+                let state = key_modifier_state();
+                let special = special_key_keysym(key);
+                let reserved = state & (4 | 8 | 64) != 0;
+                if special.is_some() || reserved {
+                    dispatch(
+                        hwnd,
+                        super::NativeInputEvent::KeyPress {
+                            keysym: special.unwrap_or(u32::from(key)),
+                            text: 0,
+                            state,
+                        },
+                    );
+                }
+                if reserved && !is_modifier_virtual_key(key) {
+                    return forward_key_to_parent(hwnd, message, wparam, lparam);
+                }
+                0
+            }
+            WM_CHAR | WM_SYSCHAR => {
+                let state = key_modifier_state();
+                if state & (4 | 8 | 64) != 0 {
+                    return forward_key_to_parent(hwnd, message, wparam, lparam);
+                }
+                if let Ok(text) = u8::try_from(wparam)
+                    && (0x20..=0xff).contains(&text)
+                    && text != 0x7f
+                {
+                    dispatch(
+                        hwnd,
+                        super::NativeInputEvent::KeyPress {
+                            keysym: u32::from(text),
+                            text,
+                            state,
+                        },
+                    );
+                }
                 0
             }
             WM_MOUSEWHEEL => {
@@ -590,6 +681,31 @@ mod windows {
         #[allow(dead_code)]
         pub(crate) fn last_paint_commands(&self) -> Vec<super::PaintCommand> {
             self.state.borrow().commands.clone()
+        }
+
+        pub(crate) fn focus_keyboard(&self) {
+            unsafe {
+                if IsWindow(self.hwnd) != 0 {
+                    SetFocus(self.hwnd);
+                }
+            }
+        }
+
+        pub(crate) fn unfocus_keyboard(&self) {
+            unsafe {
+                if IsWindow(self.hwnd) != 0 {
+                    let parent = GetParent(self.hwnd);
+                    if !parent.is_null() {
+                        SetFocus(parent);
+                    }
+                    if GetFocus() == self.hwnd {
+                        // Some hosts parent the editor across a window that cannot
+                        // accept focus directly. Clearing focus is still safer than
+                        // trapping every subsequent host shortcut in the child.
+                        SetFocus(std::ptr::null_mut());
+                    }
+                }
+            }
         }
 
         pub(crate) fn grab_pointer(&self) -> bool {

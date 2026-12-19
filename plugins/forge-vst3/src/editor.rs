@@ -1227,7 +1227,7 @@ impl EditorView {
         LogicalPoint::new(x as f32 / scale, y as f32 / scale)
     }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(any(all(unix, not(target_os = "macos")), windows))]
     fn sync_browser_keyboard_focus(&self) {
         let (focused, native) = {
             let state = self.state.lock().unwrap();
@@ -1242,7 +1242,7 @@ impl EditorView {
         }
     }
 
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    #[cfg(not(any(all(unix, not(target_os = "macos")), windows)))]
     fn sync_browser_keyboard_focus(&self) {}
 
     fn native_vst_modifiers(state: u32) -> int16 {
@@ -1349,6 +1349,16 @@ impl EditorView {
             | KeyModifier_::kCommandKey as int16
             | KeyModifier_::kAlternateKey as int16;
         if modifiers & host_reserved != 0 {
+            let release_focus = {
+                let mut state = self.state.lock().unwrap();
+                let release_focus = state.browser_search_focused;
+                state.browser_search_focused = false;
+                release_focus
+            };
+            if release_focus {
+                self.refresh_visual();
+                self.sync_browser_keyboard_focus();
+            }
             return false;
         }
         let (swallowed, choice) = {
@@ -1638,6 +1648,16 @@ impl EditorView {
     #[cfg(test)]
     pub(crate) fn test_browser_search_focused(&self) -> bool {
         self.state.lock().unwrap().browser_search_focused
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_native_child_handle(&self) -> Option<usize> {
+        self.state
+            .lock()
+            .unwrap()
+            .native
+            .as_ref()
+            .map(|native| native.handle())
     }
 
     #[cfg(test)]

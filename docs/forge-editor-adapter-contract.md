@@ -346,14 +346,16 @@ key-up remains a no-op complement rather than another edit. Host-mediated VST3
 keyboard handling through `IPlugView` remains available so unhandled host
 shortcuts remain host-owned. On Linux the native X11 child additionally
 selects exposure, button, pointer-motion and key-press input and polls it
-through the host-provided `Linux::IRunLoop` on the UI thread. Native key
-presses are used only for the factory-browser search while that search field
-is explicitly focused; the child requests keyboard focus for that field and
-returns focus to its native parent when the field or browser closes. Pressing
-a host-reserved Control, Alt/Meta or Command/Super modifier explicitly ends
-that browser-search focus before the following shortcut key can reach the
-child. Rotary keyboard traversal and other plugin keys remain host-mediated.
-Pointer capture
+through the host-provided `Linux::IRunLoop` on the UI thread. On Windows the
+child subclass receives printable `WM_CHAR` input and the browser-relevant
+`WM_KEYDOWN`/`WM_SYSKEYDOWN` keys directly. Native key presses are used only
+for the factory-browser search while that search field is explicitly focused;
+the child requests keyboard focus for that field and returns focus to its
+native parent when the field or browser closes. Pressing a host-reserved
+Control, Alt/Meta or Command/Super modifier—or receiving an already modified
+host-reserved chord—ends browser-search focus without editing; Windows also
+forwards that chord toward its parent. Rotary keyboard traversal and other
+plugin keys remain host-mediated. Pointer capture
 is limited to an active left-button drag and is released on commit, cancel,
 focus loss, explicit capture loss or teardown. Pointer deltas are converted
 from physical pixels back to logical points before calling Interface reducers.
