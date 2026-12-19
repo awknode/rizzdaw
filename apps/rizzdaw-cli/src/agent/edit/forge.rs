@@ -12,10 +12,17 @@ pub const WOBBLE: &str = "Wobble 1/8T";
 // Expand only explicit preset selections. A stored patch never needs a
 // matching name (or a particular revision of the factory sound bank).
 fn factory(name: &Value, macros: Option<&Value>) -> Result<Value, String> {
-    let preset = name
+    let name = name
         .as_str()
-        .and_then(presets::find)
-        .ok_or("preset: unknown Forge preset")?;
+        .ok_or("preset: expected a Forge preset name")?;
+    let preset = presets::find(name).ok_or_else(|| {
+        // Show the whole v1 ID, but don't echo an unbounded recipe field.
+        let id: String = name.chars().take(64).collect();
+        let suffix = if id.len() < name.len() { "…" } else { "" };
+        format!(
+            "preset: unknown Forge preset {id:?}{suffix}. Choose an exact factory name from `rizzdaw-cli actions` (forge_presets), or omit preset and supply custom set/route values."
+        )
+    })?;
     let raw = if let Some(values) = macros {
         let keys = ["M1", "M2", "M3", "M4"];
         let fields = object(values, "macros", &keys)?;

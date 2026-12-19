@@ -18,10 +18,7 @@ pub(super) fn checked_marker(track: &Track) -> Result<bool> {
 }
 
 fn factory_slot(preset: &str) -> Result<NativeInstrumentSlot> {
-    ensure!(
-        rizz_dsp::forge::presets::find(preset).is_some(),
-        "Unknown Forge preset"
-    );
+    factory_preset(preset).map_err(anyhow::Error::msg)?;
     Ok(NativeInstrumentSlot {
         id: DeviceId::new(),
         enabled: true,

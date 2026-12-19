@@ -187,6 +187,39 @@ pub fn patch_preset(patch_json: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+// Only explicit selections require the factory. Saved custom patches are
+// self-contained, even if their original preset is no longer in the bank.
+pub(super) fn factory_preset(
+    name: &str,
+) -> Result<&'static rizz_dsp::forge::presets::Preset, String> {
+    rizz_dsp::forge::presets::find(name).ok_or_else(|| {
+        format!("Unknown Forge preset {name:?}. Choose an available sound in the Forge browser.")
+    })
+}
+
+/// Match CLI render admission before starting Studio audio. An unlifted v1
+/// live slot has no print. Without a typed slot the neutral rack would play
+/// the clip synth instead. Keep unmarked compatibility prints playable.
+pub(super) fn check_live_patches(doc: &Document) -> Result<()> {
+    for track in doc.tracks() {
+        if track.native_instrument().is_none() && live_midi(track) {
+            // The wire patch may lack `set`, so even read_forge_slot can fail.
+            // Use the untrusted label only for diagnostics, never for binding.
+            let data = fields(track).map_err(anyhow::Error::msg)?;
+            let label = data
+                .get(FORGE_KEY)
+                .and_then(|slot| slot["patch"]["preset"].as_str())
+                .map(|name| format!(" preset {:?}", name.chars().take(64).collect::<String>()))
+                .unwrap_or_default();
+            anyhow::bail!(
+                "Cannot verify live Forge{label} on track {:?}. Restore the complete instrument and MIDI from a backup or reopen in a compatible version. Original preserved.",
+                track.name()
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn patch_control(patch_json: &str, key: &str) -> Option<f64> {
     serde_json::from_str::<Value>(patch_json)
         .ok()?
@@ -573,10 +606,7 @@ impl DocumentController {
                 (Some(slot.slot()), new_slot, "Apply Forge draft".to_owned())
             }
             ForgeEdit::ApplyPreset { preset } => {
-                ensure!(
-                    rizz_dsp::forge::presets::find(&preset).is_some(),
-                    "Unknown Forge preset"
-                );
+                factory_preset(&preset).map_err(anyhow::Error::msg)?;
                 if let Some(slot) = current {
                     ensure!(slot.enabled, "Enable Forge before applying a preset");
                     ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
@@ -1115,6 +1145,73 @@ mod tests {
                 .is_err()
         );
         assert!(!ctl.forge_edit_active());
+        Ok(())
+    }
+
+    #[test]
+    fn live_preset_identity_survives_custom_reopen_and_failed_replacement() -> Result<()> {
+        let dir = folder("live-preset")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let owner = ctl.project().tracks()[0].id();
+        let clip = ctl.import_midi(owner, &midi_file(&dir.0)?)?;
+        ctl.assign_live_preset(owner, "Wobble 1/8T")?;
+        let track = ctl.project().track(owner).unwrap();
+        let original = track.native_instrument().unwrap();
+        let dsp = DspProcessorFactory::new();
+        let codec = rizzdaw_cli::forge::ProjectForge::new(ctl.source(), &Codec, &dsp);
+        let mut saved =
+            rizz_persist::project::to_json_value(ctl.project(), ctl.extensions(), &codec)?;
+        let name = "My missing reed";
+        let wire = &mut saved["project"]["tracks"][0][FORGE_KEY];
+        wire["patch"]["preset"] = json!(name);
+        wire["patch"]["set"]["osc1.pos"] = json!(0.125);
+        let custom = dir.0.join("Custom.rizz.json");
+        fs::write(&custom, saved.to_string())?;
+        let mut session = DocumentController::open_preserving(&custom, true)?;
+        let before = session.project().clone();
+        let reopened = before.track(owner).unwrap();
+        let slot = reopened.native_instrument().unwrap();
+        assert_eq!(slot.id, original.id);
+        assert_eq!(patch_preset(&slot.patch_json).as_deref(), Some(name));
+        assert_eq!(patch_control(&slot.patch_json, "osc1.pos"), Some(0.125));
+        assert_eq!(reopened.clip(clip), track.clip(clip));
+        assert_eq!(session.audio.plan.device_available(slot.id), Some(true));
+        let revision = session.document_revision();
+        let error = session
+            .assign_live_preset(owner, name)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(name) && error.contains("browser"), "{error}");
+        assert_eq!(revision, session.document_revision());
+        assert!(Arc::ptr_eq(&before, session.project()));
+        assert!(!session.forge_edit_active());
+
+        // A label alone isn't a patch. Never synthesize the MIDI via Silk
+        // when the loader cannot lift this explicit live instrument.
+        let broken = dir.0.join("Broken.rizz.json");
+        let row = &mut saved["project"]["tracks"][0];
+        row[FORGE_KEY]["patch"]
+            .as_object_mut()
+            .unwrap()
+            .remove("set");
+        let bytes = serde_json::to_vec(&saved)?;
+        fs::write(&broken, &bytes)?;
+        let error = project::load(&broken)
+            .err()
+            .context("expected rejection")?
+            .to_string();
+        assert!(
+            error.contains(name) && error.contains(track.name()) && error.contains("backup"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&broken)?, bytes);
+        saved["project"]["tracks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(FORGE_KEY);
+        fs::write(&broken, saved.to_string())?;
+        assert!(project::read_preserving(&broken).is_err());
         Ok(())
     }
 

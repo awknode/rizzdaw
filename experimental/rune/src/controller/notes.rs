@@ -723,6 +723,8 @@ impl DocumentController {
             "Track too long"
         );
         let rate = self.audio.map.sample_rate();
+        // A fixed compatibility fallback, not the duration of the generated
+        // source. Tempo changes must leave these bytes and their identity alone.
         let frames = u32::try_from(self.audio.map.ticks_to_samples(Ticks(length)).get())?;
         let cost = u64::from(frames) * 4;
         ensure!(
@@ -808,6 +810,97 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn tempo_changes_preserve_backings_and_export_both_late_attacks() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("tempo-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Tempo.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        for bars in [1, 2] {
+            let id = ctl.append_midi_bars(track, bars)?;
+            let clip = ctl
+                .project()
+                .track(track)
+                .unwrap()
+                .clip(id)
+                .unwrap()
+                .clone();
+            ctl.add_note(&clip, bars * BAR - 48, 67, 110)?;
+        }
+        let original = ctl.project().clone();
+        let old_save = ctl.save_copy()?;
+        let backing = |doc: &Document| -> Result<Vec<_>> {
+            doc.tracks()[0]
+                .clips()
+                .iter()
+                .map(|clip| {
+                    let media = &doc.media()[&clip.media()];
+                    Ok((media.length_frames(), fs::read(media.path_absolute())?))
+                })
+                .collect()
+        };
+        let before = backing(&original)?;
+        assert_eq!((before[0].0, before[1].0), (96_000, 192_000));
+        for bpm in [118., 180., 60., 120., 118.] {
+            ctl.set_tempo(bpm)?;
+            assert_eq!(ctl.project().tempo().get(), bpm);
+            assert_eq!(ctl.project().tracks(), original.tracks());
+            assert_eq!(ctl.project().media(), original.media());
+            if bpm == 180. {
+                let fast = rizz_media::decode_file(&ctl.export_wav()?)?.buffer;
+                assert_eq!(fast.frames(), 192_000);
+                for on in [63_200, 191_200] {
+                    assert!(
+                        fast.channel(0)[on..on + 800]
+                            .iter()
+                            .any(|x| x.abs() > 0.001)
+                    );
+                }
+            }
+        }
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.project().tempo().get(), 120.);
+        assert!(ctl.redo()?);
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(reopened.project().tempo().get(), 118.);
+        assert!(reopened.warnings().is_empty(), "{:?}", reopened.warnings());
+        assert_eq!(reopened.project().tracks(), original.tracks());
+        assert_eq!(backing(reopened.project())?, before);
+        let previous = project::load(&old_save)?;
+        assert_eq!(previous.document.tempo().get(), 120.);
+        assert_eq!(backing(&previous.document)?, before);
+
+        // 118 BPM, 48 kHz: both attacks start *past* the old PCM ends
+        // (96,000 and 97,627 + 192,000). Check the actual reopened mix.
+        let mix = rizz_media::decode_file(&reopened.export_wav()?)?.buffer;
+        assert_eq!(mix.frames(), 292_881);
+        let left = mix.channel(0);
+        for (on, end) in [(96_407, 97_627), (291_661, 292_881)] {
+            assert!(left[on - 400..on].iter().all(|x| *x == 0.));
+            assert!(left[on..end].iter().any(|x| x.abs() > 0.001));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn slower_live_midi_reopens_and_sounds_past_the_original_starter() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("live-tempo-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Live.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let id = ctl.add_forge_track("Floor Pillow")?;
+        let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+        ctl.add_note(&clip, 15_200, 57, 110)?;
+        ctl.set_tempo(118.)?;
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(reopened.warnings().is_empty(), "{:?}", reopened.warnings());
+        let mix = rizz_media::decode_file(&reopened.export_wav()?)?.buffer;
+        assert_eq!(mix.frames(), 390_508);
+        assert!(mix.channel(0)[384_000..].iter().any(|x| x.abs() > 0.001));
+        Ok(())
     }
 
     #[test]

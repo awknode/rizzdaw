@@ -240,6 +240,52 @@ fn validate_and_info_commands() {
 }
 
 #[test]
+fn validate_distinguishes_generated_midi_from_audio_sharing_the_same_media() {
+    use rizz_core::{Passthrough, TempoBpm};
+    use serde_json::json;
+
+    let temp = TempDir::new("tempo-validation");
+    let (media, mid, _) = write_media(&temp.path, "Pattern-legacy.wav", vec![0.25; 96_000], 48_000);
+    let note = json!({"key":67,"start":3792,"duration":48,"velocity":110});
+    let recipe = |version: u32, voices: usize| {
+        Passthrough::from_json(
+            json!({"org.rizzdaw.pattern": {
+                "version":version, "instrument":"synth", "midi":{
+                    "version":1,"bars":1,"root":0,"scale":"Chromatic","step":240,
+                    "tone":"Silk","notes":vec![note.clone(); voices]
+                }
+            }})
+            .to_string(),
+        )
+    };
+    let clip = |start, length| Clip::new(ClipId::new(), mid, Ticks(start), Ticks(length)).unwrap();
+    let midi = clip(0, 3840).with_passthrough(recipe(1, 1));
+    let doc = project_with_clip("Legacy MIDI", media, mid, midi, vec![])
+        .with_tempo(TempoBpm::new(118.).unwrap());
+    let saved = save_project(&temp.path, "midi.rizz", &doc);
+    let valid = cli(&[OsStr::new("validate"), saved.as_os_str()]);
+    assert_success(&valid);
+    assert!(valid.stderr.is_empty(), "{}", stderr(&valid));
+
+    let mut track = (*doc.tracks()[0]).clone();
+    for c in [
+        clip(3840, 3840),
+        clip(7680, 3840).with_passthrough(recipe(2, 1)),
+        clip(11520, 3840).with_passthrough(recipe(1, 33)),
+        clip(15360, 4000).with_passthrough(recipe(1, 1)),
+    ] {
+        track = track.with_clip(Arc::new(c));
+    }
+    let mixed = doc.with_tracks(vec![Arc::new(track)]);
+    let saved = save_project(&temp.path, "mixed.rizz", &mixed);
+    let valid = cli(&[OsStr::new("validate"), saved.as_os_str()]);
+    assert_success(&valid);
+    // Real audio, unsupported recipe, polyphony fallback, actual overrun.
+    let warnings = stderr(&valid);
+    assert_eq!(warnings.matches("will be clamped").count(), 4, "{warnings}");
+}
+
+#[test]
 fn verified_paged_export_matches_resident_and_refuses_changed_input() {
     let temp = TempDir::new("paged-export");
     let project = dsp_project(&temp.path);

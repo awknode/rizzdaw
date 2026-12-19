@@ -61,7 +61,9 @@ pub(super) struct Editor {
 fn preset(name: &str) -> Result<Preset, String> {
     // Canonical factory expansion lives in the shared layer: patch and the
     // four performance mappings arrive together, never diverging.
-    Preset::from_factory(presets::find(name).ok_or("Unknown Forge preset")?)
+    Preset::from_factory(presets::find(name).ok_or_else(|| {
+        format!("Unknown Forge preset {name:?}. Draft unchanged. Choose another browser sound.")
+    })?)
 }
 
 fn bound(s: &Studio, target: Target) -> bool {

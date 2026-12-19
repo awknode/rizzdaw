@@ -45,6 +45,43 @@ fn project() -> Value {
 }
 
 #[test]
+fn missing_factory_selection_cannot_replace_an_embedded_custom_sound() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let source = dir.path().join("source.rizz.json");
+    let recipe = dir.path().join("recipe.json");
+    let output = dir.path().join("out.rizz");
+    let mut data = project();
+    let name = "User / Midnight Reed";
+    data["project"]["tracks"][0][SLOT]["patch"]["preset"] = json!(name);
+    fs::write(&source, data.to_string()).unwrap();
+    let actions = json!({"version":1,"actions":[
+        {"op":"forge","track":"Lead","preset":name,"set":{"osc1.pos":0.25}}
+    ]});
+    fs::write(&recipe, actions.to_string()).unwrap();
+    for target in [None, Some(output.as_path())] {
+        let err = execute(&source, &recipe, target).unwrap_err();
+        assert!(err.message.contains(name), "{}", err.message);
+        assert!(err.message.contains("forge_presets"), "{}", err.message);
+        assert!(!output.exists());
+    }
+    assert_eq!(fs::read_to_string(&source).unwrap(), data.to_string());
+
+    // The same ID is provenance in a saved patch, not a dependency.
+    let mut edit = actions;
+    edit["actions"][0].as_object_mut().unwrap().remove("preset");
+    fs::write(&recipe, edit.to_string()).unwrap();
+    let result =
+        execute(&source, &recipe, Some(&output)).unwrap_or_else(|e| panic!("{}", e.message));
+    let slot = &result["state"]["tracks"][0]["forge"];
+    assert_eq!(slot["id"], data["project"]["tracks"][0][SLOT]["id"]);
+    assert_eq!(slot["patch"]["preset"], name);
+    assert_eq!(
+        slot["patch"]["set"],
+        json!({"filter1.cutoff":0.4,"osc1.pos":0.25})
+    );
+}
+
+#[test]
 fn plan_apply_and_reopen_edit_direct_patch_without_printing_or_replacing_clips() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let source = dir.path().join("source.rizz.json");

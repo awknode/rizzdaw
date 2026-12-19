@@ -249,9 +249,14 @@ impl BrowserPreview {
         key_note: u8,
         output_enabled: bool,
     ) {
-        let Some(factory) = rizz_dsp::forge::presets::find(preset) else {
-            self.status = PreviewStatus::Failed("unknown Forge preset".into());
-            return;
+        let factory = match super::forge::factory_preset(preset) {
+            Ok(factory) => factory,
+            Err(message) => {
+                // A stale preview must not keep sounding or replace this error.
+                self.clear();
+                self.status = PreviewStatus::Failed(message);
+                return;
+            }
         };
         let raw = factory.patch_json();
         let index = rizz_dsp::forge::presets::ALL
@@ -579,7 +584,7 @@ fn render_forge_preview(request: ForgePreviewRequest) {
         tx,
     } = request;
     let outcome = (|| {
-        let factory = rizz_dsp::forge::presets::find(preset).ok_or("unknown Forge preset")?;
+        let factory = super::forge::factory_preset(preset)?;
         let raw = factory.patch_json();
         let mut banks = rizz_engine::forge_patch::RecipeBanks::default();
         let patch = banks.bind(&raw)?;
@@ -1160,6 +1165,13 @@ mod tests {
             "factory audition should be audible, peak {peak}"
         );
         assert!(Arc::ptr_eq(&data.audio, &data.playback));
+        preview.select_forge_preset("Missing reed", 120., 60, false);
+        assert!(
+            matches!(preview.status(), PreviewStatus::Failed(message) if message.contains("Missing reed"))
+        );
+        assert!(preview.current().is_none() && !preview.wants_play);
+        preview.select_forge_preset(preset.name, 120., 60, false);
+        assert_eq!(preview.status(), &PreviewStatus::Ready);
         drop(preview);
         let _ = std::fs::remove_dir_all(base);
     }

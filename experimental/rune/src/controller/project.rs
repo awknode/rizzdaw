@@ -43,11 +43,18 @@ pub(super) fn read_session(
     // The path may already name a different file by the time audio starts.
     // Only the buffer actually decoded can identify the opened generation.
     let bytes = fs::read(source).with_context(|| format!("reading {}", source.display()))?;
-    let loaded = rizz_persist::project::decode_any(&bytes, &forge)
+    let mut loaded = rizz_persist::project::decode_any(&bytes, &forge)
         .with_context(|| format!("opening {}", source.display()))?;
     ensure!(!loaded.read_only, "{}", rizz_persist::READ_ONLY_BANNER);
+    super::forge::check_live_patches(&loaded.document)?;
     if !allow_offline {
         reject_plugins(&loaded.document)?;
+    }
+    {
+        let mut fallback_range = rizz_engine::freeze::fallback_range_warning(&loaded.document);
+        loaded.warnings.retain(|warning| {
+            !matches!(warning, rizz_persist::LoadWarning::Validation(issue) if fallback_range(issue))
+        });
     }
     let digest = (rizz_persist::container::has_magic(&bytes)
         && loaded.source_schema_version == rizz_persist::SCHEMA_VERSION)

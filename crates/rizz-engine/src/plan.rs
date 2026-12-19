@@ -16,7 +16,7 @@ use rizz_core::params::{ParamDesc, ParamScale, ParamUnit};
 use rizz_core::plugin_api::PluginProcessor;
 use rizz_core::processor::{ParamBlock, Processor};
 use rizz_core::time::{ConstantTempoMap, TimeMap};
-use rizz_core::validate::{Issue, Severity, validate};
+use rizz_core::validate::{Issue, IssueKind, Location, Severity, validate};
 use rizz_core::{
     BuiltinKind, ClipId, DeviceId, DeviceKind, DeviceSlot, Document, FadeShape, PluginInstanceId,
     Ticks, TrackId,
@@ -888,7 +888,17 @@ impl Compiler<'_> {
             );
             return Err(self.report);
         }
+        // Core sees a MediaRef even for a generated score. Defer only its
+        // range warning until we know whether this clip actually reads PCM.
+        let mut media_ranges = std::collections::BTreeMap::new();
         for issue in validate(doc) {
+            if issue.severity == Severity::Warning
+                && issue.kind == IssueKind::SourceRangeExceedsMedia
+                && let Location::Clip(_, id) = issue.location
+            {
+                media_ranges.insert(id, issue);
+                continue;
+            }
             match issue.severity {
                 Severity::Error => self
                     .report
@@ -1089,7 +1099,9 @@ impl Compiler<'_> {
                         }
                     }
                 }
-                if let Some(mut s) = self.schedule_clip(doc, &time_map, c) {
+                if let Some(mut s) =
+                    self.schedule_clip(doc, &time_map, c, media_ranges.get(&c.id()))
+                {
                     // Check adjacency on the document, not the filtered list:
                     // an unavailable layer must never redirect a crossfade.
                     if i > 0
@@ -1561,6 +1573,7 @@ impl Compiler<'_> {
         doc: &Document,
         tm: &ConstantTempoMap,
         c: &rizz_core::Clip,
+        media_range: Option<&Issue>,
     ) -> Option<ClipSched> {
         let sr = self.config.sample_rate;
         let Some(mref) = doc.media().get(&c.media()) else {
@@ -1586,6 +1599,12 @@ impl Compiler<'_> {
             );
             None
         });
+        if synth.is_none()
+            && let Some(issue) = media_range
+        {
+            self.report
+                .warn(CompileIssueKind::Validation, issue_message(issue));
+        }
         let (source, frames) = if let Some(synth) = synth {
             let frames = synth.frames;
             (ClipSource::Synth(synth), frames)

@@ -74,7 +74,11 @@ pub(crate) fn describe_load_warning(warning: &LoadWarning) -> String {
 }
 
 fn print_load_warnings(loaded: &LoadedProject) {
+    let mut fallback_range = rizz_engine::freeze::fallback_range_warning(&loaded.document);
     for warning in &loaded.warnings {
+        if matches!(warning, LoadWarning::Validation(issue) if fallback_range(issue)) {
+            continue;
+        }
         eprintln!("warning: {}", describe_load_warning(warning));
     }
 }
@@ -87,8 +91,10 @@ pub fn validate_command(project: &Path) -> u8 {
         Err(code) => return code,
     };
     print_load_warnings(&loaded);
+    // Persistence already returned the core warnings. Check the lifted
+    // document for errors without printing the same PCM diagnostics again.
     let issues = validate(&loaded.document);
-    for issue in &issues {
+    for issue in issues.iter().filter(|i| i.severity == Severity::Error) {
         eprintln!("{issue}");
     }
     if issues.iter().any(|i| i.severity == Severity::Error) {
