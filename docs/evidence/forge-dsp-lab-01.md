@@ -113,6 +113,64 @@ These are offline whole-ForgeNode timings on the shared Linux host. The
 score path does not establish live host scheduling, hardware latency, editor
 state serialization or listening quality. Keep the change isolated for now.
 
+## Paired live-clock riff and independent diagnosis · 2026-12-19
+
+Run `python3 -B ../nl1/docs/next-level/build_slot.py --quick python3 -B crates/rizz-engine/examples/forge_clock_listen.py NEW_DIR`.
+This archives Plugin `0bb50dd1` and compares it to that same tree with **only**
+`deafaa25` applied (diff SHA-256 `d95661eacfbb080a962dd9a6a0d6471215578f75527d4a3ce6cd3e0600e4becc`).
+The release examples are built offline with locked dependencies. Both schedules
+were byte-identical within each pair. At 48 kHz the 6.5 s steady 120 BPM
+control matched byte-for-byte; the 8.5 s 120 → 60 → 120 BPM riff differed.
+Both used 257-frame buffers split at bar lines, with 0.5 s of tail. This is
+a Class C compatibility difference. Keep existing session interpretation;
+test restored legacy states, seeks and fractional PPQ before opt-in use.
+
+From `crates/rizz-engine/examples/` run `python3 -B forge_clock_match.py NEW_DIR PRIVATE_ZIP`
+and `python3 -B forge_clock_player.py NEW_DIR PRIVATE_HTML` with absolute paths.
+First changed stereo frame: **96,000** (tempo change, 2 s); 207,031 of 408,000
+frames differ. FFmpeg fixed-gain 24-bit A/B: −19.99/−20.00 LUFS and −10.72/−10.31
+dBTP. Control copies: −19.99 LUFS each. Both raw renders, schedules, source
+and metrics retained locally. Verified every packaged payload checksum and
+decoded all four embedded WAVs byte-for-byte. Node syntax and mocked aligned
+starts, 6 ms switch, stop and stale decode cancellation passed. Browser audio,
+owner listening and private delivery remain pending.
+
+On the unchanged parent, `forge_legato_probe` reproduced a gain step at
+unchanged pitch. A constant stereo source with filters disabled and ENV1 at
+sustain changed 0.16 → 0.02 at frame 512 on velocity 1 → 0.125, then back to
+0.16 at 1024 on held-note priority return. Equal velocities produced zero step.
+Both 64 and 257 frame partitions matched. A step is a potential click source;
+test a short ramp against fast articulations before changing any gain behavior.
+
+`forge_filter_probe` completed 24 mono cases with finite output. Minimum
+1 kHz tone headroom (dB), 0.125 input amplitude, 44.1/48/88.2/96 kHz:
+
+| Resonance | Low-pass | Cascaded low-pass | Ladder |
+|---|---:|---:|---:|
+| 0.35 | 17.58 | 17.04 | 25.14 |
+| 1.0 | −4.91 | −24.08 | 10.36 |
+
+At full resonance, ladder output in the second 100 ms of silence after a
+step reached RMS 0.189, versus ≤1.02e−9 for both low-pass modes. Check gain
+staging and intended self-oscillation before considering changes. These raw
+filter levels are not host output, and the public API can sanitize internals.
+
+### Reused host note ID while the sustain pedal is down
+
+On `3ecc5e56` an isolated event probe got note-off at frame **4** instead of
+pedal-up at **20** when ID 3 was reused after note-off. Unique IDs and anonymous
+notes passed the same gate sequence. Affected input: note-on 0, pedal down 1,
+note-off 3, same-pitch note-on 4, pedal up 20, final note-off 29. Original
+`forge_lifetime` plus this comparison: 5 passed, 1 failed.
+
+`90ef8938` excludes pedal-owned lanes from explicit ID lookup without changing
+the storage or event budget. Projected just the two changed files onto
+`9588fb282556c42a4c1f8fb90f53d974f9bfc7a9` (unchanged input blobs). Ran
+`cargo test --offline --locked -p rizz-engine --test forge_lifetime -- --test-threads=1`:
+6/6 including no-allocation conversion, distinct attacks and releases at 20/29.
+This changes audio for the affected sequence. Plugin should verify the host
+ID contract and recall behavior before integration; do not import the lab tree.
+
 ## 1. Class B: why does silence cost more after a large chord?
 
 The allocator already retires voices, but modulation and feedback both visited

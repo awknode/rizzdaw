@@ -16,7 +16,8 @@ def loudness(path):
     cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-threads', '1', '-i', path,
            '-af', 'loudnorm=I=-20:TP=-2:LRA=11:print_format=json', '-f', 'null', '-']
     text = subprocess.run(cmd, check=True, capture_output=True, text=True).stderr
-    metrics = json.loads(text[text.rindex('{'):])
+    # Some FFmpeg builds append muxer statistics after the loudnorm object.
+    metrics, _ = json.JSONDecoder().raw_decode(text[text.rindex('{'):])
     values = [float(metrics[k]) for k in ('input_i', 'input_tp')]
     if not all(map(math.isfinite, values)):
         raise ValueError('Invalid loudness measurement')
@@ -54,7 +55,7 @@ def match(root, name, seconds):
 
 def main(root, output):
     os.umask(0o077)
-    (root / 'matched').mkdir()
+    (root / 'matched').mkdir(exist_ok=True)
     results = {name: match(root, name, seconds) for name, seconds in
                [('clock_120', 6.5), ('clock_120_60_120', 8.5)]}
     (root / 'comparison.json').write_text(json.dumps(results, indent=2))
