@@ -235,6 +235,7 @@ dependencies = [
  "rizz-core",
  "rizz-dsp",
  "rizz-engine",
+ "rizz-plugin",
  "rizz-plugin-clap",
  "rizz-vm",
  "serde_json",

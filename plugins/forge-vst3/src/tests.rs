@@ -13429,6 +13429,140 @@ fn rizzdaw_native_host_renders_actual_bundle() {
 }
 
 #[cfg(target_os = "linux")]
+fn monitor_note_id(channel: u8, pitch: u8) -> i32 {
+    0x20000 + i32::from(channel) * 128 + i32::from(pitch)
+}
+
+#[cfg(target_os = "linux")]
+fn native_channel_events() -> rizz_plugin_clap::InstrumentEvents {
+    let channel0 = monitor_note_id(0, 60);
+    let channel15 = monitor_note_id(15, 60);
+    assert_eq!(channel0 & 0x7f, channel15 & 0x7f);
+    let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(16);
+    events.parameter(0, ID_SUSTAIN, 1.);
+    events.note_channel(1, channel0 as u32, 0, 60, 85);
+    events.note_channel(3, channel15 as u32, 15, 60, 127);
+    events.note_channel(8, channel0 as u32, 0, 60, 0);
+    events.note_channel(10, channel15 as u32, 15, 60, 0);
+    events.note_channel(12, channel0 as u32, 1, 60, 0);
+    events.note_channel(14, channel15 as u32, 14, 60, 0);
+    events.parameter(32, ID_SUSTAIN, 0.);
+    events.note_channel(40, channel0 as u32, 0, 60, 90);
+    events.note_channel(42, channel15 as u32, 15, 60, 100);
+    events.note_channel(44, channel0 as u32, 1, 60, 0);
+    events.note_channel(46, channel15 as u32, 14, 60, 0);
+    events.note_channel(52, channel15 as u32, 15, 60, 0);
+    events.note_channel(56, channel0 as u32, 0, 60, 0);
+    events.note_channel(60, channel15 as u32, 15, 60, 0);
+    events.note_channel(62, channel0 as u32, 0, 60, 0);
+    events
+}
+
+#[cfg(target_os = "linux")]
+fn native_channel_live_events() -> Vec<LiveEvent> {
+    let velocity = |value: u8| (f64::from(value) / 127.) as f32;
+    vec![
+        LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: velocity(85),
+            },
+        },
+        LiveEvent {
+            sample: 3,
+            gate: LiveGate::NoteOn {
+                lane: 1,
+                key: 60,
+                velocity: velocity(127),
+            },
+        },
+        LiveEvent {
+            sample: 32,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+        LiveEvent {
+            sample: 32,
+            gate: LiveGate::NoteOff { lane: 1 },
+        },
+        LiveEvent {
+            sample: 40,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: velocity(90),
+            },
+        },
+        LiveEvent {
+            sample: 42,
+            gate: LiveGate::NoteOn {
+                lane: 1,
+                key: 60,
+                velocity: velocity(100),
+            },
+        },
+        LiveEvent {
+            sample: 52,
+            gate: LiveGate::NoteOff { lane: 1 },
+        },
+        LiveEvent {
+            sample: 56,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+    ]
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_preserves_channels_for_low_bit_note_ids_pedal_and_late_offs() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    const FRAMES: usize = 256;
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    assert!(
+        cache.trusted_instrument(FORGE_ID).is_ok(),
+        "staged Forge scan must be a current supported instrument"
+    );
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+    let instance = rizz_core::PluginInstanceId::new();
+    host.authorize_instrument(instance, FORGE_ID).unwrap();
+    host.instantiate_with_id(FORGE_ID, instance).unwrap();
+    let (mut processor, _) = host.checkout_processor(instance, 48_000, FRAMES).unwrap();
+    let events = native_channel_events();
+    let mut left = [0.; FRAMES];
+    let mut right = [0.; FRAMES];
+    processor.play(&mut left, &mut right, &events);
+    drop(processor);
+    host.poll();
+    assert!(!host.is_active(instance));
+    host.remove_instance(instance);
+
+    let plugin = (left.to_vec(), right.to_vec());
+    let live = native_channel_live_events();
+    let direct = direct_live_blocks(&[(0, &live)], FRAMES);
+    assert_eq!(
+        stereo_bits(&plugin),
+        stereo_bits(&direct),
+        "native host channel routing diverged from shared Forge lane rendering"
+    );
+    assert!(
+        plugin
+            .0
+            .iter()
+            .chain(&plugin.1)
+            .any(|sample| sample.abs() > 0.001),
+        "native host channel validation must render audible output"
+    );
+}
+
+#[cfg(target_os = "linux")]
 fn byte_fingerprint(bytes: &[u8]) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for &byte in bytes {

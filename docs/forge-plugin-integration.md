@@ -388,6 +388,13 @@ Implemented and covered by the embedded host harness:
 - bit-exact host-to-shared-runtime comparison for identical pitch and explicit
   note ID overlap across channels through sustain, oldest-lane steals and
   untagged releases;
+- channel-preserving native-host note input: channel-aware native instrument
+  events retain PCKN channels, the native VST3 event conversion emits them, and
+  an actual hosted staged bundle validates monitor-style IDs `0x2003c` and
+  `0x207bc` at the same pitch across channels 0/15. Pedal-deferred releases
+  lift in lane order, wrong-channel note-offs are no-ops while the matching
+  cross-channel notes are active, repeated late note-offs remain no-ops, and
+  the native render is bit-identical to direct shared Forge lane rendering;
 - block-size-independent rendering across uniform 32-1024 sample blocks and
   irregular changing block sizes;
 - pitch bend through the shared voice path;

@@ -26,5 +26,6 @@ libloading = "=0.8.9"
 
 [dev-dependencies]
 libloading = "=0.8.9"
+rizz-plugin = { path = "../../crates/rizz-plugin" }
 rizz-plugin-clap = { path = "../../crates/rizz-plugin-clap" }
 sha2 = "=0.10.9"

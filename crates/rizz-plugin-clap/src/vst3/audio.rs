@@ -150,12 +150,15 @@ impl Notes {
         })
     }
 
-    fn push(&self, offset: i32, id: i32, pitch: i16, velocity: f32, ppq: f64) {
+    fn push(&self, offset: i32, id: i32, channel: i16, pitch: i16, velocity: f32, ppq: f64) {
         let i = self.count.get();
         let Some(slot) = self.events.get(i) else {
             return;
         };
-        if !(0..=127).contains(&pitch) || !(0.0..=1.0).contains(&velocity) {
+        if !(0..16).contains(&channel)
+            || !(0..=127).contains(&pitch)
+            || !(0.0..=1.0).contains(&velocity)
+        {
             return;
         }
         let (kind, data) = if velocity == 0.0 {
@@ -163,7 +166,7 @@ impl Notes {
                 kNoteOffEvent,
                 Event__type0 {
                     noteOff: NoteOffEvent {
-                        channel: 0,
+                        channel,
                         pitch,
                         velocity,
                         noteId: id,
@@ -176,7 +179,7 @@ impl Notes {
                 kNoteOnEvent,
                 Event__type0 {
                     noteOn: NoteOnEvent {
-                        channel: 0,
+                        channel,
                         pitch,
                         tuning: 0.0,
                         velocity,
@@ -488,6 +491,7 @@ impl VstProcessor {
                         self.notes.push(
                             at as i32,
                             note.note_id,
+                            note.channel,
                             note.key,
                             note.velocity as f32,
                             ppq,
@@ -495,7 +499,8 @@ impl VstProcessor {
                     }
                     Some(CoreEventSpace::NoteOff(off)) => {
                         let note = off.as_raw();
-                        self.notes.push(at as i32, note.note_id, note.key, 0.0, ppq);
+                        self.notes
+                            .push(at as i32, note.note_id, note.channel, note.key, 0.0, ppq);
                     }
                     _ => {}
                 }
