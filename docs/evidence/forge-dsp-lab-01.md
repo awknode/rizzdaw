@@ -7,6 +7,53 @@ Examples at `3471afc0` use those exact production trees. Performance delta
 `13571c6b9c706aad78ac80aa008b446c4233a173` affects the shared ForgeNode in
 native rendering and VST3. No preset, parameter, automation or wire change.
 
+## Consumer parity: release, steal and slot reuse · 2026-12-19
+
+[`forge_polyphony.py`](../../crates/rizz-engine/examples/forge_polyphony.py)
+builds the same [score probe](../../crates/rizz-engine/examples/forge_polyphony.rs)
+on two archived consumer trees. Each uses its own engine, DSP, preset decoder
+and lockfile. The only production change is the first three hunks from
+`13571c6b9c706aad78ac80aa008b446c4233a173` (patch SHA-256
+`1c221ae1fdce9940d0b2407af2d22518226dc8052b210a106d34a65011e6c8b6`).
+Run from the lab root, with a fresh output directory:
+
+```sh
+python3 -B ../nl1/docs/next-level/build_slot.py --quick python3 -B crates/rizz-engine/examples/forge_polyphony.py OUTPUT_DIR plugin studio
+```
+
+Cargo builds `rizz-engine --example forge_polyphony` offline, locked, release
+with debug information off. A Bird Wire derivative sets poly mode, capacity
+32 and an 8 ms amplitude release. The 16,384-frame score rearticulates ten
+samples into release (steals at capacity), drains completely and plays an
+inverted voicing. Both channels must sound before and after the silent gap,
+stay finite, drain to silence again and leave no pending tail. Hash the left
+then right f32 LE samples. At each of 44.1/48/88.2/96 kHz × 1/4/8/16/32 notes,
+compare a 2048-frame uninterrupted reference against 32/64/127/256/511/1024/2048
+blocks with an in-flight compatible state transfer. Compare all 160 rows
+before/after on each parent. That's 20 scores and 140 partition/transfer
+checks, not 160 independent performances.
+
+Initial Plugin `0bb50dd105526f8c89eff846ee4f64fd8363d4d5` matched **160/160**.
+SHA-256 of headerless `hz,voices,block,transfer,pcm` rows in emitted order
+(LF including last row) was `a9b9d81f3a0054639dc03cb854302e2aaf173ac7e41c1a4625dbc674332aa8a9`
+on both builds. At 32 notes, median of the 28 transfer cells' active/idle
+times (ns/frame) was 4642/180 before and 4480/121 after. Full-block deadline
+misses were **0 → 27 of 20,500** in this sequential pass. Preserve the outlier
+and investigate with alternating order before attributing a cause. `64f39890`
+changes only the editor and its tests relative to this parent.
+
+Studio `7336051e0a9ec8ea336675f841c773e2e9dce5b5` matched **160/160** with
+the same row digest. At 32 notes the corresponding active/idle medians were
+4578/196 before and 4519/121 after. Full-block misses went **23 → 8 of 20,500**.
+The two parents do not agree on the direction of the deadline change; neither
+one-pass result establishes a realtime improvement. These first passes used
+one pair each. The reproduction command now alternates execution order over
+four pairs and rejects missing or duplicated cases.
+
+These are offline whole-ForgeNode timings on the shared Linux host. The
+score path does not establish live host scheduling, hardware latency, editor
+state serialization or listening quality. Keep the change isolated for now.
+
 ## 1. Class B: why does silence cost more after a large chord?
 
 The allocator already retires voices, but modulation and feedback both visited
