@@ -30,6 +30,10 @@ use super::filter::{
     FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
     filter_response_required_height, filter1_response_view,
 };
+use super::oscillator::{
+    OscillatorScalarTaper, OscillatorSectionView, osc1_section_view, oscillator_section_frame,
+    oscillator_section_required_height, oscillator_section_view,
+};
 use super::{Draft, Preset, Target, json};
 use rizz_core::{NativeInstrumentSlot, Rgb, Track};
 use serde::Serialize;
@@ -2097,6 +2101,391 @@ pub fn validate_filter_response_vectors(
         preview_matches_canonical_analysis,
         preview_contract: "samples come from the canonical Forge filter analysis at 48 kHz over a 20 Hz–20 kHz log axis; samples are normalized to ±36 dB while peak_db/peak_x remain unclamped truthful gain feedback",
         entry_contract: "exact entry is physical-unit canonical scalar input; coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
+    })
+}
+
+/// Canonical machine-readable result of the cohesive oscillator section
+/// vectors. The views are serializable host-neutral state; native painting,
+/// scrolling, focus delivery, undo and publication remain consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorSectionVectorReport {
+    pub compact: OscillatorSectionView,
+    pub expanded: OscillatorSectionView,
+    pub narrow_width_rejected: bool,
+    pub short_height_rejected: bool,
+    pub focus_order: Vec<usize>,
+    pub focus_keys: Vec<String>,
+    pub table_choice_count: usize,
+    pub default_status: String,
+    pub default_osc1_level: String,
+    pub default_osc2_level: String,
+    pub typed_min_position_wire: Value,
+    pub typed_min_position_normalized: f64,
+    pub typed_max_position_wire: Value,
+    pub typed_max_position_normalized: f64,
+    pub fine_position_delta: f64,
+    pub typed_min_detune_normalized: f64,
+    pub typed_max_detune_normalized: f64,
+    pub typed_min_curve_normalized: f64,
+    pub typed_max_curve_normalized: f64,
+    pub typed_max_unison_wire: Value,
+    pub typed_max_unison_normalized: f64,
+    pub independent_positions: [f64; 2],
+    pub independent_levels: [f64; 2],
+    pub active_frames_follow_independent_positions: bool,
+    pub preview_matches_canonical_analysis: bool,
+    pub preview_sample_count: usize,
+    pub preview_frame_count: usize,
+    pub position_cancel_restored_opening_patch: bool,
+    pub reset_position_normalized: f64,
+    pub reset_detune_normalized: f64,
+    pub reset_detune_text: String,
+    pub reset_preserved_table: String,
+    pub reset_preserved_warp_mode: String,
+    pub reset_preserved_curve_normalized: f64,
+    pub pitch_feedback: String,
+    pub pitch_detune_normalized: f64,
+    pub pitch_curve_normalized: f64,
+    pub stale_frame_bank_rejected: bool,
+    pub preview_contract: &'static str,
+    pub entry_contract: &'static str,
+}
+
+fn commit_type_normalized(draft: &mut Draft, key: &str, text: &str) -> Result<f64, String> {
+    commit_scalar_type(draft, key, text)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("oscillator vector missing committed control {key}"))
+}
+
+fn commit_scalar_reset(draft: &mut Draft, key: &str) -> Result<f64, String> {
+    let mut transaction = ScalarTransaction::begin(draft, key)
+        .ok_or_else(|| format!("oscillator vector missing control {key}"))?;
+    transaction.change(draft, Gesture::Reset)?;
+    transaction.commit(draft)?;
+    ScalarControl::bind(draft, key)
+        .map(|control| control.normalized())
+        .ok_or_else(|| format!("oscillator vector missing reset control {key}"))
+}
+
+/// Validate compact/expanded geometry, focus order, canonical source/tuning
+/// metadata, exact endpoints, independent Osc 1/Osc 2 state, active-frame
+/// analysis, safe reset/cancellation and pitch-unit feedback.
+pub fn validate_oscillator_section_vectors(
+    target: Target,
+) -> Result<OscillatorSectionVectorReport, String> {
+    let empty = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target, empty)?;
+    let compact_height = oscillator_section_required_height(true);
+    let expanded_height = oscillator_section_required_height(false);
+    let compact = osc1_section_view(&draft, 300., compact_height)?;
+    let expanded = osc1_section_view(&draft, 640., expanded_height)?;
+    if !compact.frame.compact
+        || expanded.frame.compact
+        || compact.preview.samples.len() != rizz_dsp::forge::tables::CYCLE
+        || compact.table.choices.len() != rizz_dsp::forge::recipes::ALL.len()
+    {
+        return Err("compact oscillator section shape mismatch".into());
+    }
+    let compact_tuning_rows = {
+        let mut rows = compact
+            .frame
+            .tuning_control_bounds
+            .iter()
+            .map(|bounds| bounds.y.to_bits())
+            .collect::<Vec<_>>();
+        rows.sort_unstable();
+        rows.dedup();
+        rows.len()
+    };
+    if compact_tuning_rows < 2 {
+        return Err("compact oscillator tuning rows did not wrap".into());
+    }
+    if expanded
+        .frame
+        .tuning_control_bounds
+        .iter()
+        .any(|bounds| bounds.y != expanded.frame.tuning_control_bounds[0].y)
+    {
+        return Err("expanded oscillator tuning controls should share one row".into());
+    }
+    let hit_bounds = Vec::from_iter(
+        [
+            compact.table.bounds,
+            compact.warp_mode.bounds,
+            compact.preview.bounds,
+        ]
+        .into_iter()
+        .chain(
+            compact
+                .primary_controls
+                .iter()
+                .map(|control| control.bounds),
+        )
+        .chain(compact.tuning_controls.iter().map(|control| control.bounds)),
+    );
+    let overlaps = |a: LogicalRect, b: LogicalRect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    if hit_bounds.iter().any(|bounds| {
+        bounds.width < ROTARY_CONTROL_MINIMUM_SIZE.width
+            || bounds.right() > compact.frame.width
+            || bounds.bottom() > compact.frame.required_height
+    }) || hit_bounds.iter().enumerate().any(|(index, bounds)| {
+        hit_bounds
+            .iter()
+            .skip(index + 1)
+            .any(|other| overlaps(*bounds, *other))
+    }) {
+        return Err("compact oscillator logical hit geometry mismatch".into());
+    }
+    if compact.primary_controls[0].taper != OscillatorScalarTaper::Linear
+        || compact.tuning_controls[0].taper != OscillatorScalarTaper::Integer
+        || compact.tuning_controls[2].taper != OscillatorScalarTaper::Log
+        || compact.tuning_controls[1].unit != "cents"
+        || compact.tuning_controls[2].unit != "r"
+    {
+        return Err("oscillator canonical taper/unit mismatch".into());
+    }
+    let focus_keys = vec![
+        compact.table.key.clone(),
+        compact.warp_mode.key.clone(),
+        compact.primary_controls[0].key.clone(),
+        compact.primary_controls[1].key.clone(),
+        compact.primary_controls[2].key.clone(),
+        compact.tuning_controls[0].key.clone(),
+        compact.tuning_controls[1].key.clone(),
+        compact.tuning_controls[2].key.clone(),
+        compact.tuning_controls[3].key.clone(),
+        compact.tuning_controls[4].key.clone(),
+        compact.tuning_controls[5].key.clone(),
+    ];
+    let focus_order = vec![
+        compact.table.focus_order,
+        compact.warp_mode.focus_order,
+        compact.primary_controls[0].focus_order,
+        compact.primary_controls[1].focus_order,
+        compact.primary_controls[2].focus_order,
+        compact.tuning_controls[0].focus_order,
+        compact.tuning_controls[1].focus_order,
+        compact.tuning_controls[2].focus_order,
+        compact.tuning_controls[3].focus_order,
+        compact.tuning_controls[4].focus_order,
+        compact.tuning_controls[5].focus_order,
+    ];
+    if focus_keys
+        != [
+            "osc1.table",
+            "osc1.warp.mode",
+            "osc1.pos",
+            "osc1.level",
+            "osc1.warp.amount",
+            "osc1.unison",
+            "osc1.detune",
+            "osc1.curve",
+            "osc1.spread",
+            "osc1.blend",
+            "osc1.random",
+        ]
+        || focus_order != (1..=11).collect::<Vec<_>>()
+    {
+        return Err("oscillator focus vector mismatch".into());
+    }
+    if (compact.primary_controls[0].keyboard_step - 0.01).abs() > VECTOR_EPSILON
+        || (compact.primary_controls[0].keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
+    {
+        return Err("oscillator keyboard precision vector mismatch".into());
+    }
+    let default_status = compact.status_text.clone();
+    let default_osc1_level = compact.primary_controls[1].value_text.clone();
+    let default_osc2_level = oscillator_section_view(&draft, 2, 300., compact_height)?
+        .primary_controls[1]
+        .value_text
+        .clone();
+
+    let default_position = compact.primary_controls[0].normalized;
+    let mut fine = rotary_control_begin(&draft, "osc1.pos")
+        .ok_or("oscillator vector missing fine position control")?;
+    let gesture = fine.control().step_gesture(1., true);
+    fine.change(&mut draft, gesture)?;
+    fine.commit(&mut draft)?;
+    let fine_position_delta = ScalarControl::bind(&draft, "osc1.pos")
+        .ok_or("oscillator vector missing fine position result")?
+        .normalized()
+        - default_position;
+    if (fine_position_delta - 0.001).abs() > VECTOR_EPSILON {
+        return Err(format!(
+            "oscillator fine position delta mismatch: {fine_position_delta}"
+        ));
+    }
+    commit_scalar_reset(&mut draft, "osc1.pos")?;
+
+    let typed_min_position_normalized = commit_type_normalized(&mut draft, "osc1.pos", "0")?;
+    let typed_min_position_wire = draft.patch()["set"]
+        .get("osc1.pos")
+        .cloned()
+        .ok_or("oscillator minimum position did not write canonical wire state")?;
+    let typed_max_position_normalized = commit_type_normalized(&mut draft, "osc1.pos", "1")?;
+    let typed_max_position_wire = draft.patch()["set"]
+        .get("osc1.pos")
+        .cloned()
+        .ok_or("oscillator maximum position did not write canonical wire state")?;
+    if typed_min_position_normalized != 0. || typed_max_position_normalized != 1. {
+        return Err("oscillator position endpoint mismatch".into());
+    }
+
+    let typed_min_detune_normalized = commit_type_normalized(&mut draft, "osc1.detune", "0 cents")?;
+    let typed_max_detune_normalized =
+        commit_type_normalized(&mut draft, "osc1.detune", "100 cents")?;
+    let typed_min_curve_normalized = commit_type_normalized(&mut draft, "osc1.curve", "0.25 r")?;
+    let typed_max_curve_normalized = commit_type_normalized(&mut draft, "osc1.curve", "4 r")?;
+    commit_scalar_type(&mut draft, "osc1.unison", "16")?;
+    let typed_max_unison_wire = draft.patch()["set"]
+        .get("osc1.unison")
+        .cloned()
+        .ok_or("oscillator maximum unison did not write canonical wire state")?;
+    let typed_max_unison_normalized = ScalarControl::bind(&draft, "osc1.unison")
+        .ok_or("oscillator vector missing maximum unison")?
+        .normalized();
+    if typed_min_detune_normalized != 0.
+        || typed_max_detune_normalized != 1.
+        || typed_min_curve_normalized != 0.
+        || typed_max_curve_normalized != 1.
+        || typed_max_unison_normalized != 1.
+    {
+        return Err("oscillator tuning endpoint mismatch".into());
+    }
+
+    commit_type_normalized(&mut draft, "osc1.pos", "0.75")?;
+    commit_type_normalized(&mut draft, "osc2.pos", "0.25")?;
+    commit_type_normalized(&mut draft, "osc1.level", "0.8")?;
+    commit_type_normalized(&mut draft, "osc2.level", "0.2")?;
+    let osc1_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
+    let osc2_view = oscillator_section_view(&draft, 2, 300., compact_height)?;
+    let independent_positions = [
+        osc1_view.primary_controls[0].normalized,
+        osc2_view.primary_controls[0].normalized,
+    ];
+    let independent_levels = [
+        osc1_view.primary_controls[1].normalized,
+        osc2_view.primary_controls[1].normalized,
+    ];
+    if (independent_positions[0] - 0.75).abs() > VECTOR_EPSILON
+        || (independent_positions[1] - 0.25).abs() > VECTOR_EPSILON
+        || (independent_levels[0] - 0.8).abs() > VECTOR_EPSILON
+        || (independent_levels[1] - 0.2).abs() > VECTOR_EPSILON
+    {
+        return Err("oscillator independent A/B state mismatch".into());
+    }
+    let active_frames_follow_independent_positions = osc1_view.preview.position == 0.75
+        && osc2_view.preview.position == 0.25
+        && osc1_view.preview.samples != osc2_view.preview.samples;
+    if !active_frames_follow_independent_positions {
+        return Err("oscillator active frames do not follow independent positions".into());
+    }
+    let recipe = rizz_dsp::forge::recipes::find(&osc1_view.table.value)
+        .ok_or("oscillator vector missing canonical table recipe")?;
+    let canonical_frames = super::analysis::Frames::build(recipe);
+    let canonical_samples = canonical_frames.samples(osc1_view.preview.position);
+    let preview_matches_canonical_analysis = osc1_view.preview.samples == canonical_samples
+        && osc1_view.preview.frame_count == canonical_frames.frame_count();
+    if !preview_matches_canonical_analysis {
+        return Err("oscillator active frame diverged from canonical analysis".into());
+    }
+
+    let opening_after_independent = draft.patch().clone();
+    let mut cancel = rotary_control_begin(&draft, "osc1.pos")
+        .ok_or("oscillator vector missing cancellation control")?;
+    let gesture = cancel.control().step_gesture(-2., false);
+    cancel.change(&mut draft, gesture)?;
+    let end = cancel.cancel(&mut draft)?;
+    let position_cancel_restored_opening_patch = draft.patch() == &opening_after_independent;
+    if end != (ScalarGestureEnd::Cancel { restored: true })
+        || !position_cancel_restored_opening_patch
+    {
+        return Err("oscillator cancellation did not restore exact state".into());
+    }
+
+    commit_scalar_type(&mut draft, "osc1.table", "Felt Tooth")?;
+    commit_scalar_type(&mut draft, "osc1.warp.mode", "bend")?;
+    commit_type_normalized(&mut draft, "osc1.detune", "25 cents")?;
+    let pitch_curve_normalized = commit_type_normalized(&mut draft, "osc1.curve", "2 r")?;
+    let pitch_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
+    let pitch_detune_normalized = pitch_view.tuning_controls[1].normalized;
+    let pitch_feedback = pitch_view.tuning_text.clone();
+    if (pitch_detune_normalized - 0.25).abs() > VECTOR_EPSILON
+        || (pitch_curve_normalized - 0.75).abs() > VECTOR_EPSILON
+        || !pitch_feedback.contains("detune 25.00 cents")
+        || !pitch_feedback.contains("curve 2.000 r")
+    {
+        return Err("oscillator pitch-unit feedback mismatch".into());
+    }
+
+    let reset_position_normalized = commit_scalar_reset(&mut draft, "osc1.pos")?;
+    let reset_detune_normalized = commit_scalar_reset(&mut draft, "osc1.detune")?;
+    let reset_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
+    let reset_preserved_curve_normalized = reset_view.tuning_controls[2].normalized;
+    let reset_preserved_table = reset_view.table.value.clone();
+    let reset_preserved_warp_mode = reset_view.warp_mode.value.clone();
+    if reset_position_normalized != 0.
+        || (reset_detune_normalized - 0.1).abs() > VECTOR_EPSILON
+        || reset_view.tuning_controls[1].value_text != "10.00 cents"
+        || reset_preserved_table != "Felt Tooth"
+        || reset_preserved_warp_mode != "bend"
+        || (reset_preserved_curve_normalized - 0.75).abs() > VECTOR_EPSILON
+    {
+        return Err("oscillator safe reset did not preserve independent state".into());
+    }
+    let stale_frame_bank_rejected = super::oscillator::oscillator_section_view_with_frames(
+        &draft,
+        1,
+        300.,
+        compact_height,
+        &canonical_frames,
+    )
+    .is_err();
+
+    Ok(OscillatorSectionVectorReport {
+        compact,
+        expanded,
+        narrow_width_rejected: oscillator_section_frame(279., compact_height).is_err(),
+        short_height_rejected: oscillator_section_frame(300., compact_height - 1.).is_err(),
+        focus_order,
+        focus_keys,
+        table_choice_count: rizz_dsp::forge::recipes::ALL.len(),
+        default_status,
+        default_osc1_level,
+        default_osc2_level,
+        typed_min_position_wire,
+        typed_min_position_normalized,
+        typed_max_position_wire,
+        typed_max_position_normalized,
+        fine_position_delta,
+        typed_min_detune_normalized,
+        typed_max_detune_normalized,
+        typed_min_curve_normalized,
+        typed_max_curve_normalized,
+        typed_max_unison_wire,
+        typed_max_unison_normalized,
+        independent_positions,
+        independent_levels,
+        active_frames_follow_independent_positions,
+        preview_matches_canonical_analysis,
+        preview_sample_count: osc1_view.preview.samples.len(),
+        preview_frame_count: osc1_view.preview.frame_count,
+        position_cancel_restored_opening_patch,
+        reset_position_normalized,
+        reset_detune_normalized,
+        reset_detune_text: reset_view.tuning_controls[1].value_text.clone(),
+        reset_preserved_table,
+        reset_preserved_warp_mode,
+        reset_preserved_curve_normalized,
+        pitch_feedback,
+        pitch_detune_normalized,
+        pitch_curve_normalized,
+        stale_frame_bank_rejected,
+        preview_contract: "samples are the canonical interpolated wavetable frame for the selected table and position; horizontal direct manipulation edits oscN.pos through the canonical scalar transaction",
+        entry_contract: "exact entry is physical-unit canonical scalar input; continuous coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
     })
 }
 

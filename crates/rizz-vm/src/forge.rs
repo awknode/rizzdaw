@@ -13,6 +13,7 @@ pub mod embedding;
 pub mod envelope;
 pub mod filter;
 pub mod modulation;
+pub mod oscillator;
 pub mod vectors;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

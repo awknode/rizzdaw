@@ -27,6 +27,12 @@ impl Frames {
             frames: recipe.frames(),
         }
     }
+    /// Canonical baked frame count. Position interpolates adjacent frames;
+    /// hosts may use this for frame-axis metadata without inspecting recipes.
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
     pub fn samples(&self, position: f32) -> Vec<f32> {
         let last = self.frames.len() - 1;
         let x = position.clamp(0., 1.) * last as f32;

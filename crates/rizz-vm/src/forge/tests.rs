@@ -2389,6 +2389,55 @@ fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() 
 }
 
 #[test]
+fn oscillator_section_vectors_cover_source_frame_independence_reset_and_resize() {
+    let report = vectors::validate_oscillator_section_vectors(target()).unwrap();
+    assert!(report.compact.frame.compact);
+    assert!(!report.expanded.frame.compact);
+    assert_eq!(report.compact.frame.required_height, 506.);
+    assert_eq!(report.expanded.frame.required_height, 416.);
+    assert!(report.narrow_width_rejected);
+    assert!(report.short_height_rejected);
+    assert_eq!(report.focus_order, (1..=11).collect::<Vec<_>>());
+    assert_eq!(report.focus_keys[0], "osc1.table");
+    assert_eq!(report.focus_keys[1], "osc1.warp.mode");
+    assert_eq!(report.focus_keys[2], "osc1.pos");
+    assert_eq!(report.focus_keys[10], "osc1.random");
+    assert_eq!(
+        report.default_status,
+        "Basic · pos 0.000 · level 0.500 · unison 1"
+    );
+    assert_eq!(report.default_osc1_level, "0.500");
+    assert_eq!(report.default_osc2_level, "0.000");
+    assert_eq!(report.typed_min_position_normalized, 0.);
+    assert_eq!(report.typed_max_position_normalized, 1.);
+    assert!((report.fine_position_delta - 0.001).abs() < 1e-12);
+    assert_eq!(report.typed_min_detune_normalized, 0.);
+    assert_eq!(report.typed_max_detune_normalized, 1.);
+    assert_eq!(report.typed_min_curve_normalized, 0.);
+    assert_eq!(report.typed_max_curve_normalized, 1.);
+    assert_eq!(report.typed_max_unison_wire, json!(16));
+    assert!((report.independent_positions[0] - 0.75).abs() < 1e-12);
+    assert!((report.independent_positions[1] - 0.25).abs() < 1e-12);
+    assert!((report.independent_levels[0] - 0.8).abs() < 1e-12);
+    assert!((report.independent_levels[1] - 0.2).abs() < 1e-12);
+    assert!(report.active_frames_follow_independent_positions);
+    assert!(report.preview_matches_canonical_analysis);
+    assert_eq!(report.preview_sample_count, 2048);
+    assert_eq!(report.preview_frame_count, 9);
+    assert!(report.position_cancel_restored_opening_patch);
+    assert_eq!(report.reset_position_normalized, 0.);
+    assert!((report.reset_detune_normalized - 0.1).abs() < 1e-12);
+    assert_eq!(report.reset_detune_text, "10.00 cents");
+    assert_eq!(report.reset_preserved_table, "Felt Tooth");
+    assert_eq!(report.reset_preserved_warp_mode, "bend");
+    assert!((report.reset_preserved_curve_normalized - 0.75).abs() < 1e-12);
+    assert!(report.pitch_feedback.contains("detune 25.00 cents"));
+    assert!(report.pitch_feedback.contains("curve 2.000 r"));
+    assert!((report.pitch_curve_normalized - 0.75).abs() < 1e-12);
+    assert!(report.stale_frame_bank_rejected);
+}
+
+#[test]
 fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resize() {
     let report = vectors::validate_filter_response_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
