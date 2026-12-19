@@ -419,6 +419,12 @@ impl Editor {
                     300.
                 };
                 let browser_frame = factory_browser_frame(picker_width, 240.).ok();
+                let picker_query = self.browser.query().to_owned();
+                let picker_id = ui.make_persistent_id(egui::IdSalt::new((
+                    "preset picker",
+                    picker_query.clone(),
+                )));
+                let picker_open = egui::ComboBox::is_open(ui.ctx(), picker_id);
                 let escape_pressed = ui.input(|input| input.key_pressed(egui::Key::Escape));
                 let browser_view = browser_frame
                     .map(|frame| factory_browser_view(&self.browser, inputs.presets, draft, frame));
@@ -479,8 +485,12 @@ impl Editor {
                         "No matches"
                     });
                 } else {
-                    let browse = if search_focused { preset_browse_key(ui) } else { 0 };
-                    if search_focused && (browse != 0 || enter_pressed) {
+                    let browse = if search_focused || picker_open {
+                        preset_browse_key(ui)
+                    } else {
+                        0
+                    };
+                    if (search_focused || picker_open) && (browse != 0 || enter_pressed) {
                         let result = if browse != 0 {
                             self.browser.preview_move(draft, inputs.presets, browse)
                         } else {
@@ -493,7 +503,7 @@ impl Editor {
                         self.error = result.err();
                     }
                     let title = draft.name();
-                    let picker = egui::ComboBox::from_id_salt(("preset picker", self.browser.query()))
+                    let picker = egui::ComboBox::from_id_salt(("preset picker", picker_query))
                         .width(picker_width)
                         .height(240.)
                         .selected_text(title)

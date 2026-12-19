@@ -1825,6 +1825,43 @@ fn scoped_preset_clear_restores_selected_identity_in_zero_match_and_compact_list
 }
 
 #[test]
+fn compact_open_preset_list_accepts_arrow_navigation_without_search_focus() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    assert!(
+        h.query_all_by_label("Study 002").count() > 0,
+        "preset popup open"
+    );
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 002");
+    assert_eq!(h.state().0.browser.cursor(), Some(1));
+}
+
+#[test]
 fn custom_preset_capture_is_hidden_until_host_opts_in() {
     let draft = fixture();
     let mut h = Harness::builder()
