@@ -1,6 +1,8 @@
 use super::*;
 use crate::alloc_guard::{assert_no_alloc, is_installed};
 
+mod parity;
+
 const PATCH: &str = r#"{"version":1,"set":{},"route":[{"slot":1,"source":"pressure","dest":"osc1.level","depth":-0.5}]}"#;
 
 fn instrument() -> StudioInstrument {

@@ -132,6 +132,7 @@ fn reveal_note(s: &mut Studio, clip: &Arc<Clip>, start: i64, key: u8) {
 #[derive(Default)]
 pub struct State {
     window: Option<Viewport>,
+    new_bars: Option<i64>,
     selected: Option<(Weak<Clip>, usize)>,
     batch: batch::Batch,
     new_velocity: Option<u8>,
@@ -486,6 +487,12 @@ fn pitch(key: u8) -> String {
 // handler and tests — spatial order, top row first, rows left to right.
 
 const GRID_STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
+const NEW_LENGTHS: [(&str, i64); 4] = [
+    ("notes-new-bars-1", 1),
+    ("notes-new-bars-4", 4),
+    ("notes-new-bars-8", 8),
+    ("notes-new-bars-16", 16),
+];
 const PATTERN_DELTAS: [i8; 3] = [0, -1, 1];
 const VELOCITY_DELTAS: [i8; 4] = [-10, -1, 1, 10];
 const SNAP_ACTIONS: [(&str, u8); 2] = [("notes-snap-50", 50), ("notes-snap-100", 100)];
@@ -558,19 +565,19 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         return items;
     }
     items.push(("notes-import".to_owned(), true));
-    let Some(clip) = current(s).cloned() else {
-        items.push(("notes-new".to_owned(), true));
-        return items;
-    };
-    let Ok(grid) = Controller::midi_grid(&clip) else {
-        items.push(("notes-new".to_owned(), true));
-        return items;
-    };
-    if !tiers.slim {
+    let pattern =
+        current(s).and_then(|clip| Controller::midi_grid(clip).ok().map(|grid| (clip, grid)));
+    if !tiers.slim
+        && let Some((_, grid)) = &pattern
+    {
         items.push(("notes-export".to_owned(), !grid.notes.is_empty()));
     }
     items.push(("notes-new".to_owned(), true));
-    let vp = viewport(s, &clip, &grid);
+    items.extend(NEW_LENGTHS.map(|(key, _)| (key.to_owned(), true)));
+    let Some((clip, grid)) = pattern else {
+        return items;
+    };
+    let vp = viewport(s, clip, &grid);
     for (key, enabled) in [
         ("notes-prev-bar", vp.bar > 0),
         ("notes-next-bar", vp.bar < (grid.bars - vp.zoom).max(0)),
@@ -591,7 +598,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             items.push((format!("notes-pattern-{delta}"), !grid.notes.is_empty()));
         }
     }
-    let selected = selected_note_index(s, &clip);
+    let selected = selected_note_index(s, clip);
     if selected.is_some() {
         items.extend(SNAP_ACTIONS.map(|(key, _)| (key.to_owned(), true)));
     }
@@ -618,7 +625,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     if let Some(i) = selected
         && let Some(&n) = grid.notes.get(i)
     {
-        let group = batch::indices(s, &clip);
+        let group = batch::indices(s, clip);
         if !tiers.narrow && !tiers.cramped {
             items.push(("notes-fine".to_owned(), true));
         }
@@ -722,6 +729,11 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
 /// Perform the cursor control's action, replicating its press behavior with
 /// context re-derived from current state. Only called for enabled controls.
 fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
+    if let Some(&(_, bars)) = NEW_LENGTHS.iter().find(|(id, _)| *id == key) {
+        s.notes.new_bars = Some(bars);
+        tx.instant();
+        return true;
+    }
     match key {
         "notes-import" => {
             import(s, tx);
@@ -735,9 +747,10 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
             let Some(tid) = s.song.doc().tracks().get(s.track).map(|t| t.id()) else {
                 return true;
             };
+            let bars = s.notes.new_bars.unwrap_or(1);
             let mut added = None;
             s.run(|ctl| {
-                added = Some(ctl.append_midi(tid)?);
+                added = Some(ctl.append_midi_bars(tid, bars)?);
                 Ok(())
             });
             if let Some(id) = added
@@ -750,6 +763,9 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
             {
                 s.select_clip(s.track, index);
                 batch::reset_clip(s);
+                s.notes.new_bars = Some(bars);
+                s.notes.toolbar_cursor = Some("notes-new".to_owned());
+                tx.instant();
             }
             true
         }
@@ -962,9 +978,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     );
     // Leave room for the selection summary and the file actions at narrow widths.
     let title_width = if w < 850. * u {
-        w - 418. * u
+        w - 580. * u
     } else {
-        w - 640. * u
+        w - 800. * u
     };
     let title = title
         .chars()
@@ -1032,46 +1048,59 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 cursor_key.as_deref() == Some("notes-import"),
                 p.accent,
             )
-            .absolute(w - if tiers.slim { 238. } else { 338. } * u, 10. * u),
+            .absolute(w - if tiers.slim { 400. } else { 500. } * u, 10. * u),
         )
         .child(
             toolbar_wire(
-                p.control("notes-new", "+ MIDI at end", 122., false, move |s| {
-                    if s.song
-                        .doc()
-                        .tracks()
-                        .get(s.track)
-                        .is_none_or(|t| t.id() != tid)
-                    {
-                        return;
-                    }
-                    let mut added = None;
-                    s.run(|ctl| {
-                        added = Some(ctl.append_midi(tid)?);
-                        Ok(())
-                    });
-                    if let Some(id) = added
-                        && let Some(index) = s
-                            .song
+                p.control("notes-new", "+ MIDI at end", 102., false, |_| {})
+                    .label(format!(
+                        "Append a {}-bar MIDI clip at the track end",
+                        s.notes.new_bars.unwrap_or(1)
+                    ))
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        if s.song
                             .doc()
                             .tracks()
                             .get(s.track)
-                            .and_then(|t| t.clips().iter().position(|c| c.id() == id))
-                    {
-                        s.select_clip(s.track, index);
-                        batch::reset_clip(s);
-                    }
-                }),
+                            .is_some_and(|t| t.id() == tid)
+                        {
+                            activate_toolbar(s, tx, "notes-new");
+                        }
+                    }),
                 "notes-new",
                 cursor_key.as_deref() == Some("notes-new"),
                 p.accent,
             )
-            .absolute(w - 138. * u, 10. * u),
+            .absolute(w - 300. * u, 10. * u),
         );
+    panel = panel.child(
+        p.label("Bars", 12., 600., p.dim)
+            .absolute(w - 190. * u, 17. * u),
+    );
+    for (i, (key, bars)) in NEW_LENGTHS.into_iter().enumerate() {
+        let active = s.notes.new_bars.unwrap_or(1) == bars;
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control(key, &bars.to_string(), 31., active, |_| {})
+                    .label(format!(
+                        "New MIDI clip length: {bars} {}",
+                        if bars == 1 { "bar" } else { "bars" }
+                    ))
+                    .focus_selected(active)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        activate_toolbar(s, tx, key);
+                    }),
+                key,
+                cursor_key.as_deref() == Some(key),
+                p.accent,
+            )
+            .absolute(w - (152. - i as f32 * 35.) * u, 10. * u),
+        );
+    }
     let Some(clip) = current(s) else {
         return panel.child(toolbar).child(
             p.label(
-                "Start a one-bar MIDI pattern with + MIDI at end",
+                "Choose a length in bars, then press + MIDI at end",
                 15.,
                 600.,
                 p.dim,
@@ -1102,7 +1131,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 cursor_key.as_deref() == Some("notes-export"),
                 p.accent,
             )
-            .absolute(w - 238. * u, 10. * u),
+            .absolute(w - 400. * u, 10. * u),
         );
     }
     if let Some(primary) = selected {
@@ -1115,15 +1144,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     600.,
                     p.accent,
                 )
-                .absolute(w - 610. * u, 17. * u),
+                .absolute(w - 772. * u, 17. * u),
             );
         }
         for (j, (key, strength)) in SNAP_ACTIONS.into_iter().enumerate() {
             let source = clip.clone();
             let (x, y, width) = if tiers.slim {
-                (w - 394. * u, 10. * u, 72.)
+                (w - 556. * u, 10. * u, 72.)
             } else {
-                (w - 516. * u, 10. * u, 82.)
+                (w - 678. * u, 10. * u, 82.)
             };
             toolbar = toolbar.child(
                 toolbar_wire(
@@ -1155,29 +1184,56 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 550.,
                 p.dim,
             )
-            .absolute(w - 610. * u, 17. * u),
+            .absolute(w - 772. * u, 17. * u),
         );
     }
     // Viewport navigation: scrolling moves one bar or octave per press and
     // zoom steps the visible bar count through the canonical powers of two.
     // Pointer presses run the same scroll_viewport path as the keyboard
     // composite, so both inputs always agree on what is enabled.
-    for (key, name, width, x, enabled) in [
-        ("notes-prev-bar", "‹ Bar", 58., 16., vp.bar > 0),
+    // Count attacks, not sustain cells. Route out-of-time notes to the bar
+    // controls first, so the octave cues describe just these visible bars.
+    let rows = visible_rows(s);
+    let (mut earlier, mut later, mut below, mut above) = (0, 0, 0, 0);
+    for n in &grid.notes {
+        if n.start < vp.start() {
+            earlier += 1;
+        } else if n.start >= vp.start() + vp.span() {
+            later += 1;
+        } else if n.key < low {
+            below += 1;
+        } else if n.key >= low + rows {
+            above += 1;
+        }
+    }
+    for (key, name, width, x, enabled, count, direction) in [
+        (
+            "notes-prev-bar",
+            "‹ Bar",
+            58.,
+            16.,
+            vp.bar > 0,
+            earlier,
+            "earlier",
+        ),
         (
             "notes-next-bar",
             "Bar ›",
             58.,
             142.,
             vp.bar < (grid.bars - vp.zoom).max(0),
+            later,
+            "later",
         ),
-        ("notes-down", "− Oct", 58., 206., vp.low > 0),
+        ("notes-down", "↓ Oct", 58., 206., vp.low > 0, below, "below"),
         (
             "notes-up",
-            "+ Oct",
+            "↑ Oct",
             58.,
             336.,
-            vp.low < max_low(visible_rows(s)),
+            vp.low < max_low(rows),
+            above,
+            "above",
         ),
         (
             "notes-zoom-out",
@@ -1185,12 +1241,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             32.,
             400.,
             vp.zoom < 8 && vp.zoom < grid.bars,
+            0,
+            "",
         ),
-        ("notes-zoom-in", "+", 32., 436., vp.zoom > 1),
+        ("notes-zoom-in", "+", 32., 436., vp.zoom > 1, 0, ""),
     ] {
+        let caption = match count {
+            0 => name.to_owned(),
+            1..=99 => format!("{name} {count}"),
+            _ => format!("{name} 99+"),
+        };
         toolbar = toolbar.child(
             toolbar_wire(
-                p.control(key, name, width, false, move |s| {
+                p.control(key, &caption, width, count > 0, move |s| {
                     if enabled {
                         scroll_viewport(s, key);
                     }
@@ -1198,7 +1261,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .label(match key {
                     "notes-zoom-out" => "Zoom out: show more bars".to_owned(),
                     "notes-zoom-in" => "Zoom in: show fewer bars".to_owned(),
-                    _ => name.to_owned(),
+                    _ => format!("{name}: {count} hidden note attacks {direction}"),
                 })
                 .disabled(!enabled),
                 key,
@@ -1220,11 +1283,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         )
         .child(
             p.label(
-                format!(
-                    "{}–{}",
-                    pitch(low),
-                    pitch((low + visible_rows(s) - 1).min(127))
-                ),
+                format!("{}–{}", pitch(low), pitch(low + rows - 1)),
                 12.,
                 600.,
                 p.dim,
@@ -1312,7 +1371,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else {
         (106. * u, 46. * u, 96. * u)
     };
-    let rows = visible_rows(s);
     let row_h = ((h - top - slack - lane_h) / f32::from(rows)).max(2. * u);
     let cell_w = (w - 84. * u) / vis_cols as f32;
     // Dense zoom and compact rows still need positive hit and paint areas.
@@ -1491,7 +1549,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             p.dim
                         },
                     )
-                    .absolute(19. * u, y + (row_h - 15. * u) / 2.),
+                    .absolute(
+                        19. * u,
+                        (y + (row_h - 15. * u) / 2.)
+                            .clamp(top, top + row_h * f32::from(rows) - 15. * u),
+                    ),
                 );
             }
             let slot = (i64::from(row) * vis_cols + col) as usize;
@@ -1520,6 +1582,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     p.dim,
                     if bar_start {
                         0.22
+                    } else if key.is_multiple_of(12) {
+                        0.18
                     } else if beat {
                         0.15
                     } else if black {
@@ -2575,6 +2639,99 @@ mod tests {
             (w, h),
             Env::new(true, 1.),
         ))
+    }
+
+    #[test]
+    fn new_clip_length_chooser_appends_only_on_activation() -> anyhow::Result<()> {
+        // Appending creates fallback audio beside the project. Use a fresh
+        // empty track rather than writing into the shared example fixture.
+        let folder =
+            std::env::temp_dir().join(format!("rune-notes-length-{}", rizz_core::ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        let path = folder.join("Song.rizz");
+        Controller::create(&path)?;
+        let mut s = Studio::new(crate::Score::load(&path, true)?);
+        s.switch(Page::Notes);
+        let mut rt = Runtime::new(s, crate::view, (1100., 620.), Env::new(true, 1.));
+        rt.frame(0.);
+        let mut start = 0;
+        for (index, bars) in [1, 4, 8, 16].into_iter().enumerate() {
+            let before = rt.state.song.doc().clone();
+            if bars == 4 {
+                // From the append button, rove through 1 to 4, choose it,
+                // then return to append. Choosing never edits the open clip.
+                rt.update(|_, tx| tx.focus("notes-toolbar", true));
+                rt.frame(0.016);
+                key(&mut rt, rune::Key::Right);
+                key(&mut rt, rune::Key::Right);
+                key(&mut rt, rune::Key::Enter);
+                key(&mut rt, rune::Key::Left);
+                key(&mut rt, rune::Key::Left);
+                assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+                key(&mut rt, rune::Key::Enter);
+            } else {
+                if bars != 1 {
+                    rt.click(&format!("notes-new-bars-{bars}"));
+                    rt.frame(0.016);
+                    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+                }
+                rt.click("notes-new");
+                rt.frame(0.016);
+            }
+            assert_eq!(
+                rt.state.song.doc().tracks()[0].clips().len(),
+                index + 1,
+                "{}",
+                rt.state.notice
+            );
+            let clip = current(&rt.state).unwrap();
+            let grid = Controller::midi_grid(clip)?;
+            assert_eq!(grid.bars, bars);
+            assert!(grid.notes.is_empty());
+            assert_eq!(clip.start().get(), start);
+            start += bars * 3840;
+            assert_eq!(clip.end().get(), start);
+        }
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(rt.state.song.doc().tracks()[0].clips().len(), 3);
+        drop(rt);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    #[test]
+    fn compact_roll_cues_count_hidden_attacks_in_the_scrolled_bars() -> anyhow::Result<()> {
+        let mut rt = studio_runtime_sized(640., 133.)?;
+        rt.frame(0.);
+        let before = rt.state.song.doc().clone();
+        let visible = |rt: &Runtime<Studio>, text: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == Some(text))
+        };
+        for _ in 0..2 {
+            rt.click("notes-zoom-in");
+            rt.frame(0.016);
+        }
+        // In bar one only the C#5 attack is above C4–B4. Its sustain
+        // crosses several cells but must contribute exactly once.
+        assert!(visible(&rt, "C4"));
+        assert!(visible(&rt, "↑ Oct 1"));
+        rt.click("notes-up");
+        rt.frame(0.016);
+        assert!(visible(&rt, "C5"));
+        assert!(visible(&rt, "↓ Oct 5"));
+        assert!(rt.find(&cell_key(&rt.state, 73, 960)).is_some());
+        rt.click("notes-next-bar");
+        rt.frame(0.016);
+        assert!(visible(&rt, "‹ Bar 6"));
+        assert!(visible(&rt, "↓ Oct 3"));
+        rt.click("notes-down");
+        rt.frame(0.016);
+        assert!(visible(&rt, "↓ Oct"));
+        assert!(rt.find(&cell_key(&rt.state, 68, 3840)).is_some());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
     }
 
     #[test]
