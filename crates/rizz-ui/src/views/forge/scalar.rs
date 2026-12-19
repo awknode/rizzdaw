@@ -36,6 +36,8 @@ pub enum ScalarChange {
 pub struct ScalarOutcome {
     pub response: Response,
     pub error: Option<String>,
+    /// Cancellation after a rejected exact entry ended transient input feedback.
+    pub clear_error: bool,
     /// Canonical draft result of the scalar gesture processed in this frame.
     pub canonical_change: ScalarChange,
 }
@@ -324,6 +326,7 @@ pub fn scalar_slider_with_travel(
     Some(ScalarOutcome {
         response,
         error,
+        clear_error: false,
         canonical_change: change,
     })
 }
@@ -583,6 +586,7 @@ pub fn integer_stepper(
     Some(ScalarOutcome {
         response,
         error,
+        clear_error: false,
         canonical_change: change,
     })
 }
@@ -699,6 +703,7 @@ pub fn rotary_control(
     let layout = rotary_control_layout(bounds).ok()?;
     let id = response.id;
     let mut error = None;
+    let mut clear_error = false;
     let mut change = ScalarChange::Idle;
 
     if let Some(transaction) = active.as_ref()
@@ -737,6 +742,7 @@ pub fn rotary_control(
                         .unwrap_or_else(|| format!("Enter a valid value for {key}")),
                 );
             }
+            ExactEntryOutcome::CancelledInvalid => clear_error = true,
             ExactEntryOutcome::Open | ExactEntryOutcome::Cancelled => {}
         }
     } else {
@@ -965,6 +971,7 @@ pub fn rotary_control(
     Some(ScalarOutcome {
         response,
         error,
+        clear_error,
         canonical_change: change,
     })
 }

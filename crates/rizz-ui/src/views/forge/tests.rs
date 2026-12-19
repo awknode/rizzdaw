@@ -1603,6 +1603,12 @@ fn playable_rotary_invalid_exact_entry_stays_retryable_and_escape_cancels() {
         &opening,
         "focus loss before confirmation must cancel a corrected retry"
     );
+    assert_eq!(
+        h.query_all_by_label("Enter a number for filter1.cutoff")
+            .count(),
+        0,
+        "cancelling a corrected retry clears the transient invalid-entry error"
+    );
 
     h.get_by_label(label)
         .click_modifiers(egui::Modifiers::COMMAND);

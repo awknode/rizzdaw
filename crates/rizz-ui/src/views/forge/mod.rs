@@ -917,7 +917,9 @@ impl Editor {
                             self.rotary_transactions.insert(key.to_owned(), transaction);
                         }
                         if let Some(outcome) = outcome {
-                            if outcome.error.is_some() {
+                            if outcome.clear_error {
+                                self.error = None;
+                            } else if outcome.error.is_some() {
                                 self.error = outcome.error;
                             } else if outcome.canonical_change == ScalarChange::Changed {
                                 self.error = None;

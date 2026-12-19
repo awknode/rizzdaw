@@ -20,6 +20,7 @@ struct EditState {
     opened: String,
     focus_requested: bool,
     invalid: bool,
+    rejected_invalid: bool,
 }
 
 /// Opens exact entry for widget `id` with the current value.
@@ -41,6 +42,7 @@ pub fn begin_exact_entry(ui: &Ui, id: Id, value: f64, decimals: usize) {
                 text,
                 focus_requested: false,
                 invalid: false,
+                rejected_invalid: false,
             },
         );
     });
@@ -61,6 +63,8 @@ pub enum ExactEntryOutcome {
     Commit(f64),
     /// Escape, unchanged confirmation, or focus loss ended input without mutation.
     Cancelled,
+    /// Cancellation ended input after a malformed retry; callers should clear the transient parse error.
+    CancelledInvalid,
     /// Entered text was malformed. Retry-aware callers keep the text open for correction.
     Invalid,
 }
@@ -132,27 +136,44 @@ fn entry_with_mode(
     let mut done = false;
     if esc {
         done = true;
-        outcome = ExactEntryOutcome::Cancelled;
+        outcome = if st.rejected_invalid {
+            ExactEntryOutcome::CancelledInvalid
+        } else {
+            ExactEntryOutcome::Cancelled
+        };
     } else if enter || r.lost_focus() {
         // The opened text is rounded for display. Confirming it unchanged is
         // a cancellation, not a request to quantize the underlying value.
         if st.text == st.opened {
             done = true;
-            outcome = ExactEntryOutcome::Cancelled;
+            outcome = if st.rejected_invalid {
+                ExactEntryOutcome::CancelledInvalid
+            } else {
+                ExactEntryOutcome::Cancelled
+            };
         } else if let Some(v) = parse(&st.text).filter(|v| v.is_finite()) {
             if enter || !retry_invalid {
                 outcome = ExactEntryOutcome::Commit(v.clamp(*range.start(), *range.end()));
             } else {
-                outcome = ExactEntryOutcome::Cancelled;
+                outcome = if st.rejected_invalid {
+                    ExactEntryOutcome::CancelledInvalid
+                } else {
+                    ExactEntryOutcome::Cancelled
+                };
             }
             done = true;
         } else if enter && retry_invalid {
             st.invalid = true;
+            st.rejected_invalid = true;
             r.request_focus();
             outcome = ExactEntryOutcome::Invalid;
         } else {
             done = true;
-            outcome = ExactEntryOutcome::Cancelled;
+            outcome = if st.rejected_invalid {
+                ExactEntryOutcome::CancelledInvalid
+            } else {
+                ExactEntryOutcome::Cancelled
+            };
         }
     }
     if st.invalid {
