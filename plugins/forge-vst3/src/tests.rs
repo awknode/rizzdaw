@@ -11277,6 +11277,16 @@ fn transport_flags_are_block_scoped_and_apply_only_when_valid() {
     }
 }
 
+fn clock_probe_patch() -> String {
+    let mut json: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+    let set = json["set"].as_object_mut().unwrap();
+    set.insert("lfo1.global".into(), serde_json::json!(false));
+    set.insert("lfo1.origin".into(), serde_json::json!("note"));
+    set.insert("lfo1.shape".into(), serde_json::json!("square"));
+    set.insert("lfo1.sync".into(), serde_json::json!("1/4"));
+    serde_json::to_string(&json).unwrap()
+}
+
 #[derive(Clone, Copy)]
 struct ClockStep {
     sample: i64,
@@ -11300,8 +11310,9 @@ fn render_clock_steps(steps: &[ClockStep], frames: i32) -> (Vec<f32>, Vec<f32>) 
     unsafe {
         let c = instance();
         let p = c.cast::<IAudioProcessor>().unwrap();
+        restore_patch_on_instance(&c, &clock_probe_patch());
         prepare(&c, &p, frames);
-        let on = ComWrapper::new(Events(vec![note_on(17, 60, 1.)]))
+        let on = ComWrapper::new(Events(vec![note_on(17, 60, 0.8)]))
             .to_com_ptr::<IEventList>()
             .unwrap();
         let mut plugin_left = Vec::new();
@@ -11333,7 +11344,7 @@ fn render_clock_steps(steps: &[ClockStep], frames: i32) -> (Vec<f32>, Vec<f32>) 
         let plugin = (plugin_left, plugin_right);
 
         let mut banks = RecipeBanks::default();
-        let patch = banks.bind(&factory_patch()).unwrap();
+        let patch = banks.bind(&clock_probe_patch()).unwrap();
         let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
         let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
         let note = [LiveEvent {
@@ -11341,7 +11352,7 @@ fn render_clock_steps(steps: &[ClockStep], frames: i32) -> (Vec<f32>, Vec<f32>) 
             gate: LiveGate::NoteOn {
                 lane: 0,
                 key: 60,
-                velocity: 1.,
+                velocity: 0.8,
             },
         }];
         let mut direct_left = Vec::new();
@@ -11388,6 +11399,138 @@ fn first_nonzero_stereo_sample(stereo: &(Vec<f32>, Vec<f32>)) -> Option<usize> {
         .position(|(left, right)| *left != 0. || *right != 0.)
 }
 
+fn render_square_clock_probe(
+    start: i64,
+    music: f64,
+    frames: i32,
+    note_offset: i32,
+    sample_rate: f64,
+) -> (Vec<f32>, Vec<f32>) {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        restore_patch_on_instance(&c, &clock_probe_patch());
+        prepare_custom(&c, &p, frames, sample_rate, ProcessModes_::kRealtime);
+        let on = ComWrapper::new(Events(vec![note_on(note_offset, 60, 0.8)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut context: ProcessContext = zeroed();
+        context.state = states_and_flags_to_ffi(
+            ProcessContext_::StatesAndFlags_::kPlaying
+                | ProcessContext_::StatesAndFlags_::kTempoValid
+                | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid,
+        );
+        context.sampleRate = sample_rate;
+        context.projectTimeSamples = start;
+        context.projectTimeMusic = music;
+        context.tempo = 120.;
+        let output = process_with_context(&p, on.as_ptr(), frames, &mut context);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        output
+    }
+}
+
+fn direct_square_clock_probe(
+    start: i64,
+    music: f64,
+    frames: usize,
+    note_offset: i32,
+    sample_rate: u32,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(&clock_probe_patch()).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), sample_rate).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    node.set_live_transport(120., start, music);
+    let positions: Vec<i64> = (0..frames).map(|index| start + index as i64).collect();
+    let note = [LiveEvent {
+        sample: note_offset as u32,
+        gate: LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: 0.8,
+        },
+    }];
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    node.render_live(&positions, &note, &mut left, &mut right, &mut ());
+    (left, right)
+}
+
+fn direct_square_cutoff_onset(anchor_sample: i64, anchor_music: f64, sample_rate: u32) -> i64 {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(&clock_probe_patch()).unwrap();
+    let base_cutoff = patch.filters[0].cutoff_hz;
+    let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), sample_rate).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    node.set_live_transport(120., anchor_sample, anchor_music);
+    let note = [LiveEvent {
+        sample: 0,
+        gate: LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: 0.8,
+        },
+    }];
+    for offset in 0..200 {
+        let at = 367 + offset;
+        let mut left = [0.];
+        let mut right = [0.];
+        let events: &[LiveEvent] = if offset == 0 { &note } else { &[] };
+        node.render_live(&[at], events, &mut left, &mut right, &mut ());
+        if (node.cutoff_hz(0) - base_cutoff).abs() > 0.01 {
+            return at;
+        }
+    }
+    panic!("square note-synced cutoff never opened")
+}
+
+#[test]
+fn equivalent_44100_transport_grids_preserve_historical_cutoff_onset() {
+    let rate = 44100.;
+    let origin = render_square_clock_probe(0, 0., 512, 367, rate);
+    let anchor95_music = 95. * 120. / (60. * rate);
+    let anchor95 = render_square_clock_probe(95, anchor95_music, 417, 272, rate);
+    assert_eq!(
+        stereo_bits(&origin),
+        stereo_bits(&direct_square_clock_probe(0, 0., 512, 367, 44100)),
+        "VST3 origin-zero output diverged from the shared Forge runtime"
+    );
+    assert_eq!(
+        stereo_bits(&anchor95),
+        stereo_bits(&direct_square_clock_probe(
+            95,
+            anchor95_music,
+            417,
+            272,
+            44100
+        )),
+        "VST3 sample-95 PPQ output diverged from the shared Forge runtime"
+    );
+    let origin_overlap = (origin.0[95..].to_vec(), origin.1[95..].to_vec());
+    assert_eq!(
+        stereo_bits(&origin_overlap),
+        stereo_bits(&anchor95),
+        "origin-zero and equivalent sample-95 PPQ grids must be bit-identical"
+    );
+    assert_eq!(direct_square_cutoff_onset(0, 0., 44100), 368);
+    assert_eq!(direct_square_cutoff_onset(95, anchor95_music, 44100), 368);
+    assert_eq!(first_nonzero_stereo_sample(&origin), Some(367));
+    assert_eq!(first_nonzero_stereo_sample(&anchor95), Some(272));
+    assert_eq!(
+        stereo_fingerprint(&origin.0, &origin.1),
+        "0e24ef702b05d225",
+        "historical origin-zero output hash changed"
+    );
+    assert_eq!(
+        stereo_fingerprint(&anchor95.0, &anchor95.1),
+        "4ca60d2daa9c6465",
+        "historical sample-95 PPQ output hash changed"
+    );
+}
+
 #[test]
 fn missing_and_recovered_ppq_preserve_clock_and_pin_output_history() {
     let frames = 64;
@@ -11410,7 +11553,7 @@ fn missing_and_recovered_ppq_preserve_clock_and_pin_output_history() {
     assert_eq!(first_nonzero_stereo_sample(&continuous), Some(17));
     assert_eq!(
         stereo_fingerprint(&continuous.0, &continuous.1),
-        "8cd20a8a72c6412d",
+        "c0bb2db72299d9c5",
         "historical continuous missing/recovered-PPQ output hash changed"
     );
 }
@@ -11430,7 +11573,7 @@ fn stopped_restart_and_seek_clock_sequences_pin_output_history() {
     assert_eq!(first_nonzero_stereo_sample(&restart), Some(17));
     assert_eq!(
         stereo_fingerprint(&restart.0, &restart.1),
-        "784978efae7d3245",
+        "ee10f4a5719eaba5",
         "historical stopped/restart output hash changed"
     );
 
@@ -11445,7 +11588,7 @@ fn stopped_restart_and_seek_clock_sequences_pin_output_history() {
     assert_eq!(first_nonzero_stereo_sample(&seek), Some(17));
     assert_eq!(
         stereo_fingerprint(&seek.0, &seek.1),
-        "46beabdc8fec4275",
+        "d2d2dff9d4ea5b81",
         "historical seek output hash changed"
     );
 }
