@@ -871,8 +871,8 @@ impl EditorView {
                         drag.modifier_suspended = true;
                         None
                     } else {
-                        if drag.modifier_suspended {
-                            let fine = state & SHIFT_MASK != 0;
+                        let fine = state & SHIFT_MASK != 0;
+                        if drag.modifier_suspended || drag.accepted_fine != fine {
                             let sensitivity_scale = match (drag.accepted_fine, fine) {
                                 (false, true) => (1. / FINE_STEP_RATIO) as f32,
                                 (true, false) => FINE_STEP_RATIO as f32,
@@ -887,7 +887,7 @@ impl EditorView {
                             drag.modifier_suspended = false;
                         }
                         drag.last_accepted = point;
-                        drag.accepted_fine = state & SHIFT_MASK != 0;
+                        drag.accepted_fine = fine;
                         Some((
                             point.x - drag.start.x,
                             point.y - drag.start.y,

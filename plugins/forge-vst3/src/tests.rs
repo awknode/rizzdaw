@@ -1433,6 +1433,25 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
         let accepted_value = plugin.value(index);
         assert_ne!(accepted_value, 0.50);
 
+        for state in [1, 0] {
+            let transition_y = y + ((if state == 1 { 36.0 } else { 54.0 }) * scale).round() as i32;
+            view.handle_native_event(native_view::NativeInputEvent::Motion {
+                x,
+                y: transition_y,
+                state,
+            });
+            assert_eq!(
+                plugin.value(index),
+                accepted_value,
+                "toggling Shift during a continuous drag must not retroactively rescale accepted travel"
+            );
+        }
+        assert_eq!(
+            recorder.0.borrow().len(),
+            2,
+            "fine-mode continuity transitions must not emit extra host edits"
+        );
+
         let modified_y = y + (90.0 * scale).round() as i32;
         view.handle_native_event(native_view::NativeInputEvent::Motion {
             x,
