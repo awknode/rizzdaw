@@ -1147,6 +1147,18 @@ impl Editor {
                 .iter()
                 .any(|touch| (touch.x - pos.x).abs() <= 0.01 && (touch.y - pos.y).abs() <= 0.01)
         };
+        // egui-winit can mirror touch end as PointerGone. That mirrored loss
+        // must not cancel an independent mouse hold; a terminal touch already
+        // retires its own exact owner.
+        let terminal_touch = events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Touch {
+                    phase: egui::TouchPhase::End | egui::TouchPhase::Cancel,
+                    ..
+                }
+            )
+        });
         let window_focused = ui.input(|input| input.focused);
         let text_editing = ui.ctx().text_edit_focused();
         let visible_clip = ui.clip_rect();
@@ -1206,6 +1218,10 @@ impl Editor {
                             Err(error) => self.error = Some(error),
                         }
                     }
+                }
+                egui::Event::PointerGone if !terminal_touch => {
+                    let intents = self.keybed.pointer_cancel(MOUSE_POINTER);
+                    self.queue_keybed_intents(intents);
                 }
                 egui::Event::Touch {
                     device_id,

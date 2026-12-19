@@ -2595,6 +2595,103 @@ fn playable_keybed_multitouch_overlap_and_cancel_use_distinct_exact_tokens() {
 }
 
 #[test]
+fn playable_keybed_mixed_physical_pointer_same_pitch_slide_and_loss_are_exact() {
+    use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let c4 = h.get_by_label("White key C4").rect().center();
+    let d4 = h.get_by_label("White key D4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(c4),
+        egui::Event::PointerButton {
+            pos: c4,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let mouse_opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: mouse_c4_token,
+        owner: KeybedOwner::Pointer(0),
+        key: 60,
+        ..
+    } = mouse_opening[0]
+    else {
+        panic!("unexpected mouse opening: {mouse_opening:?}");
+    };
+
+    h.event(keybed_key_event(egui::Key::A, true, false));
+    h.run_steps(2);
+    let physical_opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: physical_token,
+        owner: KeybedOwner::Physical(crate::vm::forge::keybed::KeybedPhysicalKey::A),
+        key: 60,
+        ..
+    } = physical_opening[0]
+    else {
+        panic!("unexpected physical opening: {physical_opening:?}");
+    };
+    assert_ne!(mouse_c4_token, physical_token);
+    assert_eq!(h.state().0.keybed.held_count(), 2);
+
+    h.input_mut().events.push(egui::Event::PointerMoved(d4));
+    h.run_steps(2);
+    let slide = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        slide.len(),
+        2,
+        "mixed pointer slide should transfer exactly: {slide:?}"
+    );
+    assert_eq!(
+        slide[0],
+        KeybedIntent::NoteOff {
+            token: mouse_c4_token
+        }
+    );
+    let KeybedIntent::NoteOn {
+        token: mouse_d4_token,
+        owner: KeybedOwner::Pointer(0),
+        key: 62,
+        ..
+    } = slide[1]
+    else {
+        panic!("unexpected mixed slide opening: {slide:?}");
+    };
+    assert_eq!(h.state().0.keybed.held_count(), 2);
+
+    h.input_mut().events.push(egui::Event::PointerGone);
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff {
+            token: mouse_d4_token
+        }]
+    );
+    h.input_mut().events.push(egui::Event::PointerGone);
+    h.run_steps(2);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "repeated pointer loss must not duplicate cancellation"
+    );
+    assert!(h.state().0.keybed.is_held(physical_token));
+    assert_eq!(h.state().0.keybed.held_count(), 1);
+
+    h.event(keybed_key_event(egui::Key::A, false, false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff {
+            token: physical_token
+        }]
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
 fn playable_keybed_winit_mirrored_touch_move_does_not_duplicate_mouse_owner() {
     use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
 
@@ -2755,6 +2852,86 @@ fn playable_keybed_mirrored_touch_press_does_not_hide_independent_mouse_slide() 
             }
         ),
         "mirrored touch press hid the independent mouse slide: {mixed:?}"
+    );
+}
+
+#[test]
+fn playable_keybed_touch_end_pointer_gone_does_not_cancel_independent_mouse() {
+    use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let c4 = h.get_by_label("White key C4").rect().center();
+    let d4 = h.get_by_label("White key D4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(c4),
+        egui::Event::PointerButton {
+            pos: c4,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: mouse_token,
+        owner: KeybedOwner::Pointer(0),
+        ..
+    } = opening[0]
+    else {
+        panic!("unexpected mouse opening: {opening:?}");
+    };
+    let touch = |phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(13),
+        phase,
+        pos: d4,
+        force: None,
+    };
+    h.input_mut().events.extend([
+        touch(egui::TouchPhase::Start),
+        egui::Event::PointerMoved(d4),
+        egui::Event::PointerButton {
+            pos: d4,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        touch(egui::TouchPhase::End),
+        egui::Event::PointerButton {
+            pos: d4,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerGone,
+    ]);
+    h.run_steps(2);
+    let touch_intents = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        touch_intents.len(),
+        2,
+        "touch should open and close its own token only: {touch_intents:?}"
+    );
+    assert!(matches!(
+        touch_intents[0],
+        KeybedIntent::NoteOn { key: 62, .. }
+    ));
+    assert!(matches!(touch_intents[1], KeybedIntent::NoteOff { .. }));
+    assert!(h.state().0.keybed.is_held(mouse_token));
+    assert_eq!(h.state().0.keybed.held_count(), 1);
+
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: c4,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token: mouse_token }]
     );
 }
 
