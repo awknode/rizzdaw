@@ -376,7 +376,59 @@ mod audition {
                 }
             }
         }
+
+        use rizz_vm::forge::touch::{AuditionIntent, AuditionTouch};
+        let mut audition = AuditionTouch::default();
+        audition.select_key(60)?;
+        let compare = audition.compare();
+        let AuditionIntent::CompareVelocities {
+            key,
+            soft_velocity,
+            hard_velocity,
+        } = compare
+        else {
+            return Err("Audition compare did not produce a bounded velocity comparison".into());
+        };
+        let notes = [
+            CompiledNote {
+                start: 0,
+                off: 18_000,
+                note_tick: 0,
+                lane: 0,
+                key,
+                velocity: soft_velocity,
+            },
+            CompiledNote {
+                start: 24_000,
+                off: 42_000,
+                note_tick: 0,
+                lane: 1,
+                key,
+                velocity: hard_velocity,
+            },
+        ];
+        let comparison = render_notes(&before_json, &notes)?;
+        validate_stereo("audition-compare", &comparison.0, &comparison.1)?;
+        let compare_path = out.join("forge-audition-soft-hard-compare.wav");
+        write_wav(&compare_path, &comparison.0, &comparison.1)?;
+        let soft_rms = rms(&comparison.0[1_000..17_000]);
+        let hard_rms = rms(&comparison.0[25_000..41_000]);
+        println!(
+            "audition_compare={} key={key} soft_velocity={soft_velocity} hard_velocity={hard_velocity}",
+            compare_path.display()
+        );
+        println!("audition_compare.soft_rms={soft_rms:.6}");
+        println!("audition_compare.hard_rms={hard_rms:.6}");
+        if key != 60 || soft_velocity >= hard_velocity || hard_rms <= soft_rms {
+            return Err(format!(
+                "Soft/hard audition comparison is not an identical-pitch increasing-intensity render: soft={soft_rms:.6} hard={hard_rms:.6}"
+            ));
+        }
         Ok(())
+    }
+
+    fn rms(samples: &[f32]) -> f64 {
+        (samples.iter().map(|x| f64::from(x * x)).sum::<f64>() / samples.len() as f64).sqrt()
     }
 
     fn apply_type(session: &mut SlotEditor, key: &'static str, input: &str) -> Result<(), String> {
@@ -709,8 +761,6 @@ mod audition {
     }
 
     fn render(patch_json: &str) -> Result<(Vec<f32>, Vec<f32>), String> {
-        let mut banks = RecipeBanks::default();
-        let patch = banks.bind(patch_json)?;
         let note = CompiledNote {
             start: 0,
             off: 36_000,
@@ -719,9 +769,18 @@ mod audition {
             key: 45,
             velocity: 100,
         };
+        render_notes(patch_json, &[note])
+    }
+
+    fn render_notes(
+        patch_json: &str,
+        notes: &[CompiledNote],
+    ) -> Result<(Vec<f32>, Vec<f32>), String> {
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(patch_json)?;
         let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), RATE)
             .map_err(|e| format!("Tempo map: {e}"))?;
-        let mut node = ForgeNode::prepare(map, patch, &[note])
+        let mut node = ForgeNode::prepare(map, patch, notes)
             .map_err(|e| format!("Prepare ForgeNode: {e:?}"))?;
         let positions: Vec<_> = (0..FRAMES as i64).collect();
         let mut left = vec![0.; FRAMES];

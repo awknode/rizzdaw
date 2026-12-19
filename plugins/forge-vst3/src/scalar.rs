@@ -463,7 +463,6 @@ impl HeadlessScalarAdapter {
         self.mutate_local_patch(|draft| draft.set(key, wire.clone()))
     }
 
-
     pub(crate) fn reset_envelope_controls(&mut self, envelope: usize) -> tresult {
         if !(1..=3).contains(&envelope) {
             return kInvalidArgument;

@@ -46,24 +46,24 @@ unsafe fn parse_automation(
 
 #[allow(clippy::unnecessary_cast)]
 unsafe fn collect_events(render: &mut RenderState, list: *mut IEventList, frames: i32) {
-    render.adapter_events.clear();
     let Some(list) = (unsafe { ComRef::from_raw(list) }) else {
         return;
     };
     unsafe {
-        // An unread suffix can contain releases for currently held keys, so
-        // overflow cannot be treated as a lossless prefix. Reserve the final
-        // adapter slot for a bounded end-of-block panic in that case. This is
-        // deliberately conservative: it can retire notes whose unread suffix
-        // was irrelevant, but it never leaves a stuck voice or scans an
-        // unbounded host list. Lists within the host capacity are unchanged.
-        let count = list.getEventCount();
-        let overflow = count > MAX_HOST_EVENTS as i32;
-        let limit = if overflow {
-            MAX_HOST_EVENTS as i32 - 1
+        // Editor audition playback is inserted before host collection so an
+        // exact-token release always wins bounded adapter capacity. If the
+        // combined block cannot fit, reserve the final slot for a conservative
+        // end-of-block panic rather than treating an unread suffix as lossless.
+        let count = list.getEventCount().max(0);
+        let existing = render.adapter_events.len() as i32;
+        let capacity = MAX_HOST_EVENTS as i32;
+        let overflow = existing + count > capacity;
+        let budget = if overflow {
+            capacity - 1 - existing
         } else {
-            count
+            capacity - existing
         };
+        let limit = count.min(budget.max(0));
         for index in 0..limit {
             let mut event: Event = std::mem::zeroed();
             if list.getEvent(index, &mut event) != kResultOk
@@ -249,6 +249,7 @@ impl IAudioProcessorTrait for Plugin {
             return kResultFalse;
         };
         self.reclaim_retired();
+        self.audition_router.set_sample_rate(rate);
         if control.sample_rate != rate {
             control.sample_rate = rate;
             control.dirty = true;
@@ -300,7 +301,8 @@ impl IAudioProcessorTrait for Plugin {
         let generation = unsafe { &mut *self.exchange.generation_ptr() };
         let params = &generation.params.values;
         let render = &mut generation.render;
-        render.apply_reset_generation(self.exchange.live_reset_generation());
+        let reset_generation = self.exchange.live_reset_generation();
+        render.apply_reset_generation(reset_generation);
         if frames == 0 {
             // Hosts may flush parameter queues with a zero-frame, bufferless
             // process call. Consume that queue without requiring audio buses.
@@ -353,16 +355,18 @@ impl IAudioProcessorTrait for Plugin {
             && self.processing.load(Relaxed)
             && self.audio_out.load(Relaxed);
         if !runnable {
+            self.audition_router.discard_pending_audio();
             left.fill(0.);
             right.fill(0.);
             self.output_peak_feed.publish_output_block(left, right);
             unsafe { (*data.outputs).silenceFlags = 3 };
             return kResultOk;
         }
+        render.adapter_events.clear();
+        self.audition_router
+            .process_audio(render, frames, reset_generation);
         if self.events_in.load(Relaxed) {
             unsafe { collect_events(render, data.inputEvents, frames) };
-        } else {
-            render.adapter_events.clear();
         }
         // Host event lists are expected to be ordered, but do not trust that
         // contract in the render path. The shared bounded ordering preserves

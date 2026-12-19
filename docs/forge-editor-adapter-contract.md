@@ -1,10 +1,10 @@
 # Forge editor adapter contract
 
 Status: active plugin-owned headless adapter contract. The plugin consumes
-Interface commit `e0b08e18b752f08d6bc912b11727ffba74faa5d0` through the exact
-`crates/rizz-vm` tree `694362580655062d0bf02c9a3e4342fd6485b4a9`. That tree is
-additive over the IF-MACRO tree and includes the independent auxiliary-envelope
-selection/reset contract with canonical assigned-route visualization. This
+corrected Interface commit `9d94b55ba8bb29f84c408087e4ff136c84eb57bb` through
+the exact `crates/rizz-vm` tree
+`0baaa68b7e1a6de630c76c0cdf0e8c6b0b95717f`. That tree is additive over the
+IF-ENV tree and includes the editor-local touch/audition contract. This
 document defines the plugin-owned boundary only; it does not assign the shared
 visual implementation to the plugin agent.
 
@@ -205,6 +205,57 @@ their transition contract is reviewed; no partial mutation outside these lane
 sets is permitted. The host-neutral `EnvelopeDrag` contract remains shared
 mechanics for a later direct-manipulation phase; it does not by itself
 authorize graph gestures in the plugin shell.
+
+## Editor-local audition playback
+
+The Audition page is host opt-in: it is exposed only because this adapter
+routes canonical audition requests into real Forge voice playback. A host or
+embedding path that cannot drain and route those requests must not present
+silent audition controls. The page consumes `audition_touch_view` geometry,
+labels, compact wrapping and focus order without importing the reference UI.
+Key/velocity selection, holds and compare are editor-local only: they never
+rewrite patch JSON, dirty the draft, enter undo, create host parameter IDs or
+emit host automation gestures.
+
+Manual holds receive fresh canonical touch tokens. The adapter maps those
+tokens to bounded VST3 user-range note identities on an internal high channel,
+with independent exact identities for overlapping same-key holds. Note-off
+routing pairs that exact identity rather than pitch; unknown or duplicate
+cleanup remains a no-op. The shared lane matcher treats `-10000..=-1000` as
+exact identity space while preserving the historical same-key fallback for
+`-1` and other negative host sentinel values. Same-frame press/release remains
+an ordered complete tap.
+
+Playback publication is a bounded single-producer/single-consumer command
+queue. UI publication is serialized outside the audio callback; audio consumes
+fixed-size commands without allocation, locks, I/O or wall-clock timing.
+Internal audition events are inserted before host event collection so
+exact-token releases are not sacrificed to host-list capacity. If combined
+traffic exceeds bounded adapter capacity, the conservative end-of-block panic
+path prevents stuck voices while host-only in-range event semantics remain
+unchanged.
+
+Compare is one bounded atomic sequence at the canonical selected key: soft
+velocity 48, exact note-off, a short silence gap, hard velocity 104 and exact
+note-off. The adapter owns that sample-rate-scaled bounded timing inside
+render frames rather than exposing compare as automation. A compare request
+received while another compare is active is rejected whole rather than
+partially interleaved. An accepted compare continues across patch or
+generation replacement so the pair cannot become partial; a host processing
+reset cancels the remainder with an exact note-off because the reset itself
+must not be followed by newly triggered audition audio.
+
+Primary-pointer Hold activation is momentary and primary-button-only.
+Keyboard/assistive Enter/Space activation may latch, but repeated key-down
+without key-up does not toggle repeatedly. Pointer activation of Hold while a
+keyboard latch is open releases that latch rather than layering. Pointer
+capture/touch cancellation releases the active hold and suppresses immediate
+reopening until the stale primary sequence completes. Page navigation away,
+focus loss, capture loss, editor removal and final view drop publish
+deterministic exact-token note-offs before editor-local tokens are dropped;
+release ordering does not depend on the widget remaining visible.
+Narrow audition controls wrap without shrinking hit targets, and short host
+viewports clip input while wheel/keyboard focus reveals the logical content.
 
 ## Independent envelope target sections
 

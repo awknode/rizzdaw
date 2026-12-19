@@ -364,7 +364,13 @@ impl Lanes {
     }
 
     pub fn lane_for(&self, key: usize, note_id: i32) -> u8 {
-        if note_id >= 0 {
+        // Non-negative IDs are host-owned exact identities. VST3 additionally
+        // reserves -10000..=-1000 for plug-in-generated identities; adapter
+        // audition playback depends on the same exact matching there. Other
+        // negative values remain the historical same-key wildcard behavior,
+        // with -1 as the ordinary no-ID sentinel.
+        let exact_identity = note_id >= 0 || (-10000..=-1000).contains(&note_id);
+        if exact_identity {
             return (0..32)
                 .find(|&lane| {
                     // A key-up transfers ownership to the pedal. A new key

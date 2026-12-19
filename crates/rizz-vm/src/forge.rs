@@ -19,6 +19,7 @@ pub mod modulation;
 pub mod oscillator;
 pub mod peak;
 pub mod performance;
+pub mod touch;
 pub mod vectors;
 pub mod voice;
 

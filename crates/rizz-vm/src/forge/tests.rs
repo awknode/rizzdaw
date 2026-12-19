@@ -2620,6 +2620,11 @@ fn auxiliary_envelope_reset_restores_opening_default_representation() {
 }
 
 #[test]
+fn audition_touch_vectors_cover_velocity_compare_hold_release_and_cleanup() {
+    super::vectors::validate_audition_touch_vectors(target()).unwrap();
+}
+
+#[test]
 fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_routes() {
     let report = vectors::validate_voice_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);

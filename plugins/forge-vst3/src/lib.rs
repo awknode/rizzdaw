@@ -31,6 +31,7 @@ use std::{
 };
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
+mod audition;
 mod controller;
 mod editor;
 mod native_view;
@@ -162,6 +163,10 @@ struct Plugin {
     // view. These adapters are control/UI-thread only and are closed during
     // teardown before the component handler drops.
     scalar_adapters: Mutex<Vec<Weak<Mutex<scalar::HeadlessScalarAdapter>>>>,
+    // Bounded editor-audition playback router. Control/UI publication is
+    // serialized outside the audio callback; audio consumes fixed-size commands
+    // without allocation, locks or wall-clock timing.
+    audition_router: Arc<audition::AuditionRouter>,
     // Lock-free measured-output channel. Audio publishes block peaks only;
     // the control-side program worker owns the single per-instance meter.
     output_peak_feed: OutputPeakFeed,
@@ -893,6 +898,7 @@ impl Plugin {
             process_block_counter,
             automation_revision_mask: AtomicU32::new(0),
             scalar_adapters: Mutex::new(Vec::new()),
+            audition_router: Arc::new(audition::AuditionRouter::new()),
             output_peak_feed,
             output_peak_meter,
             output_peak_revision,

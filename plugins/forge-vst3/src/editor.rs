@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    audition::{AUDITION_COMPARE_SLOT, AUDITION_MANUAL_SLOTS, AuditionCommand, AuditionRouter},
     controller::same_c_string,
     native_view::{NativeInputEvent, NativeWindow, PaintCommand},
     scalar::{
@@ -48,6 +49,10 @@ use rizz_vm::forge::{
         PeakIndicatorStatus, peak_indicator_required_height, peak_indicator_view,
     },
     performance::PerformanceMappingView,
+    touch::{
+        AUDITION_DEFAULT_KEY, AUDITION_DEFAULT_VELOCITY, AuditionControlKind, AuditionHoldToken,
+        AuditionIntent, AuditionTouch, audition_touch_required_height, audition_touch_view,
+    },
     voice::{
         VOICE_SECTION_MINIMUM_WIDTH, VoiceChoiceOptionView, VoiceSectionView,
         voice_section_required_height, voice_section_view,
@@ -109,6 +114,11 @@ const PERFORM_FOCUS_SURFACE_COUNT: usize = MACRO_SURFACE_COUNT + PERFORMANCE_SUR
 const ENV_TARGET_CONTROL_OFFSET: usize = PERFORM_CONTROL_OFFSET + PERFORM_FOCUS_SURFACE_COUNT;
 const ENV_TARGET_SURFACE_COUNT: usize = 3;
 const ENV_RESET_CONTROL: usize = ENV_TARGET_CONTROL_OFFSET + ENV_TARGET_SURFACE_COUNT;
+const AUDITION_CONTROL_OFFSET: usize = ENV_RESET_CONTROL + 1;
+const AUDITION_SURFACE_COUNT: usize = 6;
+const AUDITION_SECTION_SPACING: f32 = 8.;
+const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
+const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
 const PERFORMANCE_ROW_HEIGHT: f32 = 58.;
 const PERFORM_SECTION_SPACING: f32 = 8.;
 const MOD_SECTION_SELECTOR_HEIGHT: f32 = 22.;
@@ -123,6 +133,7 @@ enum EditorPage {
     Modulation,
     Voice,
     Perform,
+    Audition,
     Output,
 }
 
@@ -140,6 +151,16 @@ fn env_target_control_parts(control: usize) -> Option<usize> {
     (ENV_TARGET_CONTROL_OFFSET..ENV_TARGET_CONTROL_OFFSET + ENV_TARGET_SURFACE_COUNT)
         .contains(&control)
         .then(|| control - ENV_TARGET_CONTROL_OFFSET)
+}
+
+fn audition_control_index(index: usize) -> usize {
+    AUDITION_CONTROL_OFFSET + index
+}
+
+fn audition_control_parts(control: usize) -> Option<usize> {
+    (AUDITION_CONTROL_OFFSET..AUDITION_CONTROL_OFFSET + AUDITION_SURFACE_COUNT)
+        .contains(&control)
+        .then(|| control - AUDITION_CONTROL_OFFSET)
 }
 
 fn envelope_lane_key(selection: usize, lane: usize) -> Option<String> {
@@ -419,6 +440,14 @@ enum PointerDrag {
         baseline: f64,
         host_backed: bool,
     },
+    AuditionKey {
+        start: LogicalPoint,
+        baseline: u8,
+    },
+    AuditionVelocity {
+        start: LogicalPoint,
+        baseline: u8,
+    },
 }
 
 impl PointerDrag {
@@ -428,6 +457,8 @@ impl PointerDrag {
             Self::Filter { filter, .. } => filter - 1,
             Self::Oscillator { oscillator, .. } => oscillator + 1,
             Self::Performance { mapping, .. } => performance_control_index(*mapping),
+            Self::AuditionKey { .. } => audition_control_index(0),
+            Self::AuditionVelocity { .. } => audition_control_index(1),
         }
     }
 }
@@ -496,6 +527,18 @@ struct EditorViewState {
     output_peak_reset_bounds: LogicalRect,
     output_peak_revision: u64,
     peak_reset_key_consumed: Option<ConsumedKey>,
+    audition_page_bounds: LogicalRect,
+    audition_touch: AuditionTouch,
+    audition_slots: [Option<(AuditionHoldToken, u8, i32, usize)>; AUDITION_MANUAL_SLOTS],
+    audition_pointer_hold: Option<AuditionHoldToken>,
+    audition_latched_hold: Option<AuditionHoldToken>,
+    audition_touch_cancel_suppressed: bool,
+    audition_key_consumed: Option<ConsumedKey>,
+    audition_bounds: [LogicalRect; AUDITION_SURFACE_COUNT],
+    audition_status_bounds: LogicalRect,
+    audition_viewport_bounds: LogicalRect,
+    audition_content_height: f32,
+    audition_scroll: f32,
     filter_selector_bounds: [LogicalRect; 2],
     oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT],
     oscillator_integer_bounds: [LogicalRect; OSCILLATOR_INTEGER_SURFACE_COUNT],
@@ -581,6 +624,7 @@ pub(crate) struct EditorView {
     scalar: Arc<Mutex<HeadlessScalarAdapter>>,
     output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
     output_peak_revision: Arc<AtomicU64>,
+    audition_router: Arc<AuditionRouter>,
     ui_thread: ThreadId,
     state: Mutex<EditorViewState>,
 }
@@ -608,6 +652,12 @@ struct PaintedVisualScene {
     output_page_bounds: LogicalRect,
     output_peak_reset_bounds: LogicalRect,
     output_peak_revision: u64,
+    audition_page_bounds: LogicalRect,
+    audition_bounds: [LogicalRect; AUDITION_SURFACE_COUNT],
+    audition_status_bounds: LogicalRect,
+    audition_viewport_bounds: LogicalRect,
+    audition_content_height: f32,
+    audition_scroll: f32,
     filter_selector_bounds: [LogicalRect; 2],
     oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT],
     oscillator_integer_bounds: [LogicalRect; OSCILLATOR_INTEGER_SURFACE_COUNT],
@@ -1178,6 +1228,43 @@ fn voice_section_geometry(logical_width: f32, surface_height: f32) -> Option<Voi
     })
 }
 
+#[derive(Clone, Copy, Debug)]
+struct AuditionSectionGeometry {
+    origin: LogicalPoint,
+    width: f32,
+    height: f32,
+    content_origin: LogicalPoint,
+    content_height: f32,
+    visible_content_height: f32,
+}
+
+fn audition_section_geometry(
+    logical_width: f32,
+    surface_height: f32,
+) -> Option<AuditionSectionGeometry> {
+    let width = (logical_width - AUDITION_SECTION_SPACING * 2.).min(AUDITION_MAX_CONTENT_WIDTH);
+    if width < 280. {
+        return None;
+    }
+    let content_height = audition_touch_required_height(width).ok()?;
+    let available_content =
+        (surface_height - AUDITION_SECTION_TITLE_HEIGHT - AUDITION_SECTION_SPACING * 2.).max(1.);
+    let visible_content_height = content_height.min(available_content);
+    let height = visible_content_height + AUDITION_SECTION_TITLE_HEIGHT + AUDITION_SECTION_SPACING;
+    let origin = LogicalPoint::new(
+        ((logical_width - width) * 0.5).max(AUDITION_SECTION_SPACING),
+        FACTORY_CHROME_HEIGHT + AUDITION_SECTION_SPACING * 0.5,
+    );
+    Some(AuditionSectionGeometry {
+        origin,
+        width,
+        height,
+        content_origin: LogicalPoint::new(origin.x, origin.y + AUDITION_SECTION_TITLE_HEIGHT),
+        content_height,
+        visible_content_height,
+    })
+}
+
 fn output_peak_geometry(
     logical_width: f32,
     surface_height: f32,
@@ -1297,6 +1384,16 @@ pub(crate) struct PerformTestGeometry {
 }
 
 #[cfg(test)]
+pub(crate) struct AuditionTestGeometry {
+    pub(crate) page_button: LogicalPoint,
+    pub(crate) control_centers: Vec<LogicalPoint>,
+    pub(crate) control_bounds: Vec<LogicalRect>,
+    pub(crate) viewport_bounds: LogicalRect,
+    pub(crate) scroll: f32,
+    pub(crate) content_height: f32,
+}
+
+#[cfg(test)]
 pub(crate) struct VoiceTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) choice_centers: Vec<LogicalPoint>,
@@ -1321,11 +1418,13 @@ impl EditorView {
         scalar: Arc<Mutex<HeadlessScalarAdapter>>,
         output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
         output_peak_revision: Arc<AtomicU64>,
+        audition_router: Arc<AuditionRouter>,
     ) -> Self {
         Self {
             scalar,
             output_peak_meter,
             output_peak_revision,
+            audition_router,
             ui_thread: std::thread::current().id(),
             state: Mutex::new(EditorViewState {
                 attached: false,
@@ -1369,6 +1468,18 @@ impl EditorView {
                 output_peak_reset_bounds: LogicalRect::new(0., 0., 0., 0.),
                 output_peak_revision: 0,
                 peak_reset_key_consumed: None,
+                audition_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                audition_touch: AuditionTouch::default(),
+                audition_slots: std::array::from_fn(|_| None),
+                audition_pointer_hold: None,
+                audition_latched_hold: None,
+                audition_touch_cancel_suppressed: false,
+                audition_key_consumed: None,
+                audition_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                audition_status_bounds: LogicalRect::new(0., 0., 0., 0.),
+                audition_viewport_bounds: LogicalRect::new(0., 0., 0., 0.),
+                audition_content_height: 0.,
+                audition_scroll: 0.,
                 filter_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 oscillator_hit_regions: std::array::from_fn(|_| None),
                 oscillator_integer_bounds: std::array::from_fn(|_| {
@@ -2055,6 +2166,285 @@ impl EditorView {
         })
     }
 
+    fn audition_slot_position(state: &EditorViewState, token: AuditionHoldToken) -> Option<usize> {
+        state
+            .audition_slots
+            .iter()
+            .position(|slot| slot.is_some_and(|(held, _, _, _)| held == token))
+    }
+
+    /// Open one exact-token hold after reserving its release identity. Failure
+    /// leaves the shared touch model unchanged rather than exposing a silent
+    /// or stuck Hold control.
+    fn audition_begin_hold(&self) -> Option<AuditionHoldToken> {
+        let mut state = self.state.lock().unwrap();
+        let slot = self.audition_router.allocate_manual_slot()?;
+        let note_id = self.audition_router.note_id(slot);
+        let (token, intents) = state.audition_touch.press();
+        let [
+            AuditionIntent::NoteOn {
+                key,
+                velocity,
+                token: intent_token,
+            },
+        ] = intents.as_slice()
+        else {
+            self.audition_router.release_manual_slot(slot);
+            return None;
+        };
+        if *intent_token != token {
+            self.audition_router.release_manual_slot(slot);
+            return None;
+        }
+        let command = AuditionCommand::NoteOn {
+            token: token.0,
+            key: *key,
+            velocity: *velocity,
+            note_id,
+        };
+        if !self.audition_router.push_commands(&[command]) {
+            let _ = state.audition_touch.release(token);
+            self.audition_router.release_manual_slot(slot);
+            return None;
+        }
+        state.audition_slots[slot] = Some((token, *key, note_id, slot));
+        Some(token)
+    }
+
+    fn audition_release_command(
+        &self,
+        state: &EditorViewState,
+        token: AuditionHoldToken,
+    ) -> Option<AuditionCommand> {
+        let slot = Self::audition_slot_position(state, token)?;
+        let (_, key, note_id, _) = state.audition_slots[slot]?;
+        Some(AuditionCommand::NoteOff {
+            token: token.0,
+            key,
+            note_id,
+        })
+    }
+
+    fn audition_finish_release_locked(
+        &self,
+        state: &mut EditorViewState,
+        token: AuditionHoldToken,
+    ) {
+        let _ = state.audition_touch.release(token);
+        if let Some(index) = Self::audition_slot_position(state, token)
+            && let Some((_, _, _, slot)) = state.audition_slots[index].take()
+        {
+            self.audition_router.release_manual_slot(slot);
+        }
+        if state.audition_pointer_hold == Some(token) {
+            state.audition_pointer_hold = None;
+        }
+        if state.audition_latched_hold == Some(token) {
+            state.audition_latched_hold = None;
+        }
+    }
+
+    /// Release one exact hold token. Unknown/duplicate releases remain a
+    /// no-op, matching the canonical touch model.
+    fn audition_release_token(&self, token: AuditionHoldToken) -> bool {
+        let prepared = {
+            let state = self.state.lock().unwrap();
+            self.audition_release_command(&state, token)
+        };
+        let Some(command) = prepared else {
+            return true;
+        };
+        if !self.audition_router.push_commands(&[command]) {
+            return false;
+        }
+        let mut state = self.state.lock().unwrap();
+        self.audition_finish_release_locked(&mut state, token);
+        true
+    }
+
+    /// Deterministic all-holds-off cleanup used for page navigation, focus
+    /// loss, visibility loss and close. Releases are published before the
+    /// editor-local tokens are dropped, so view teardown cannot strand a key
+    /// merely because the widget disappeared.
+    fn audition_release_all(&self) -> bool {
+        let (tokens, commands) = {
+            let state = self.state.lock().unwrap();
+            let tokens = state
+                .audition_touch
+                .holds()
+                .map(|held| held.token)
+                .collect::<Vec<_>>();
+            let commands = tokens
+                .iter()
+                .filter_map(|token| self.audition_release_command(&state, *token))
+                .collect::<Vec<_>>();
+            (tokens, commands)
+        };
+        if !self.audition_router.push_commands(&commands) {
+            return false;
+        }
+        let mut state = self.state.lock().unwrap();
+        for token in tokens {
+            self.audition_finish_release_locked(&mut state, token);
+        }
+        state.audition_pointer_hold = None;
+        state.audition_latched_hold = None;
+        state.audition_touch_cancel_suppressed = false;
+        true
+    }
+
+    fn audition_compare(&self) -> bool {
+        let intent = self.state.lock().unwrap().audition_touch.compare();
+        let AuditionIntent::CompareVelocities {
+            key,
+            soft_velocity,
+            hard_velocity,
+        } = intent
+        else {
+            return false;
+        };
+        self.audition_router
+            .push_commands(&[AuditionCommand::Compare {
+                key,
+                soft_velocity,
+                hard_velocity,
+                note_id: self.audition_router.note_id(AUDITION_COMPARE_SLOT),
+            }])
+    }
+
+    fn audition_select_velocity(&self, soft: bool) {
+        let mut state = self.state.lock().unwrap();
+        if soft {
+            state.audition_touch.select_soft_velocity();
+        } else {
+            state.audition_touch.select_hard_velocity();
+        }
+    }
+
+    fn audition_change_key(&self, delta: i32) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let key = (i32::from(state.audition_touch.key()) + delta).clamp(0, 127) as u8;
+        state.audition_touch.select_key(key).is_ok()
+    }
+
+    fn audition_change_velocity(&self, delta: i32) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let velocity = (i32::from(state.audition_touch.velocity()) + delta).clamp(1, 127) as u8;
+        state.audition_touch.select_velocity(velocity).is_ok()
+    }
+
+    fn audition_reset_selection(&self, control: usize) -> bool {
+        let mut state = self.state.lock().unwrap();
+        match audition_control_parts(control) {
+            Some(0) => state
+                .audition_touch
+                .select_key(AUDITION_DEFAULT_KEY)
+                .is_ok(),
+            Some(1) => state
+                .audition_touch
+                .select_velocity(AUDITION_DEFAULT_VELOCITY)
+                .is_ok(),
+            _ => false,
+        }
+    }
+
+    fn audition_key_input(&self, key_code: int16, modifiers: int16) -> bool {
+        let host_reserved = KeyModifier_::kControlKey as int16
+            | KeyModifier_::kCommandKey as int16
+            | KeyModifier_::kAlternateKey as int16;
+        if modifiers & host_reserved != 0 {
+            return false;
+        }
+        let (page, control, repeat) = {
+            let state = self.state.lock().unwrap();
+            (
+                state.page,
+                state.focused_control,
+                state
+                    .audition_key_consumed
+                    .is_some_and(|key| key.key_code == key_code && key.modifiers == modifiers),
+            )
+        };
+        if page != EditorPage::Audition {
+            return false;
+        }
+        let Some(index) = audition_control_parts(control) else {
+            return false;
+        };
+        if repeat {
+            return true;
+        }
+        match key_code {
+            code if code == VirtualKeyCodes_::KEY_LEFT as int16
+                || code == VirtualKeyCodes_::KEY_DOWN as int16 =>
+            {
+                let changed = match index {
+                    0 => self.audition_change_key(-1),
+                    1 => self.audition_change_velocity(-1),
+                    _ => false,
+                };
+                if changed {
+                    self.refresh_visual();
+                }
+                changed
+            }
+            code if code == VirtualKeyCodes_::KEY_RIGHT as int16
+                || code == VirtualKeyCodes_::KEY_UP as int16 =>
+            {
+                let changed = match index {
+                    0 => self.audition_change_key(1),
+                    1 => self.audition_change_velocity(1),
+                    _ => false,
+                };
+                if changed {
+                    self.refresh_visual();
+                }
+                changed
+            }
+            code if code == VirtualKeyCodes_::KEY_HOME as int16
+                || code == VirtualKeyCodes_::KEY_DELETE as int16 =>
+            {
+                let changed = modifiers == 0 && self.audition_reset_selection(control);
+                if changed {
+                    self.refresh_visual();
+                }
+                changed
+            }
+            code if code == VirtualKeyCodes_::KEY_ENTER as int16
+                || code == VirtualKeyCodes_::KEY_RETURN as int16
+                || code == VirtualKeyCodes_::KEY_SPACE as int16 =>
+            {
+                if modifiers != 0 {
+                    return false;
+                }
+                let activated = match index {
+                    2 | 3 => {
+                        self.audition_select_velocity(index == 2);
+                        true
+                    }
+                    4 => {
+                        let latched = self.state.lock().unwrap().audition_latched_hold;
+                        if let Some(token) = latched {
+                            self.audition_release_token(token)
+                        } else if let Some(token) = self.audition_begin_hold() {
+                            self.state.lock().unwrap().audition_latched_hold = Some(token);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    5 => self.audition_compare(),
+                    _ => false,
+                };
+                if activated {
+                    self.refresh_visual();
+                }
+                activated
+            }
+            _ => false,
+        }
+    }
+
     fn reset_focused_scalar(&self) -> tresult {
         let control = self.state.lock().unwrap().focused_control;
         if self.begin_scalar_index(control) != kResultOk {
@@ -2108,6 +2498,62 @@ impl EditorView {
             visible[0]
         };
         state.focused_control = next;
+        true
+    }
+
+    fn scroll_audition_focus_locked(state: &mut EditorViewState) -> bool {
+        if state.page != EditorPage::Audition || state.audition_viewport_bounds.height <= 0. {
+            return false;
+        }
+        let Some(index) = audition_control_parts(state.focused_control) else {
+            return false;
+        };
+        let bounds = state.audition_bounds[index];
+        if bounds.width <= 0. {
+            return false;
+        }
+        let viewport = state.audition_viewport_bounds;
+        let maximum = (state.audition_content_height - viewport.height).max(0.);
+        let opening = state.audition_scroll;
+        if bounds.y < viewport.y {
+            state.audition_scroll =
+                (state.audition_scroll - (viewport.y - bounds.y)).clamp(0., maximum);
+        } else if bounds.bottom() > viewport.bottom() {
+            state.audition_scroll =
+                (state.audition_scroll + (bounds.bottom() - viewport.bottom())).clamp(0., maximum);
+        }
+        state.audition_scroll.to_bits() != opening.to_bits()
+    }
+
+    fn step_audition_focus(&self, reverse: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Audition {
+            return false;
+        }
+        let visible = state
+            .audition_bounds
+            .iter()
+            .enumerate()
+            .filter(|(_, bounds)| bounds.width > 0.)
+            .map(|(index, _)| audition_control_index(index))
+            .collect::<Vec<_>>();
+        if visible.is_empty() {
+            return false;
+        }
+        let current = state.focused_control;
+        let next = if let Some(position) = visible.iter().position(|control| *control == current) {
+            if reverse {
+                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)]
+            } else {
+                visible[(position + 1) % visible.len()]
+            }
+        } else if reverse {
+            visible[visible.len() - 1]
+        } else {
+            visible[0]
+        };
+        state.focused_control = next;
+        let _ = Self::scroll_audition_focus_locked(&mut state);
         true
     }
 
@@ -2734,6 +3180,122 @@ impl EditorView {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn push_audition_section_commands(
+        commands: &mut Vec<PaintCommand>,
+        touch: &AuditionTouch,
+        geometry: AuditionSectionGeometry,
+        focused: bool,
+        focused_control: usize,
+        scale: f32,
+        audition_bounds: &mut [LogicalRect; AUDITION_SURFACE_COUNT],
+        status_bounds: &mut LogicalRect,
+        scroll: f32,
+    ) -> Option<(LogicalRect, f32)> {
+        let view = audition_touch_view(touch, geometry.width, geometry.content_height).ok()?;
+        let panel = LogicalRect::new(
+            geometry.origin.x - 4.,
+            geometry.origin.y - 3.,
+            geometry.width + 8.,
+            geometry.height + 6.,
+        );
+        push_logical_fill_rect(commands, panel, 0x0017_2027, scale);
+        Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+        push_left_text(
+            commands,
+            &view.title,
+            LogicalPoint::new(geometry.origin.x + 4., geometry.origin.y + 3.),
+            8.5,
+            0x0072_7f89,
+            scale,
+        );
+        let content_origin = geometry.content_origin;
+        let viewport = LogicalRect::new(
+            content_origin.x,
+            content_origin.y,
+            geometry.width,
+            geometry.visible_content_height,
+        );
+        let scroll = scroll.clamp(0., (geometry.content_height - viewport.height).max(0.));
+        push_logical_clip(commands, viewport, scale);
+        let controls = [
+            view.key_control.clone(),
+            view.velocity_control.clone(),
+            view.soft_control.clone(),
+            view.hard_control.clone(),
+            view.hold_control.clone(),
+            view.compare_control.clone(),
+        ];
+        for (index, control) in controls.iter().enumerate() {
+            let bounds = LogicalRect::new(
+                content_origin.x + control.bounds.x,
+                content_origin.y + control.bounds.y - scroll,
+                control.bounds.width,
+                control.bounds.height,
+            );
+            audition_bounds[index] = bounds;
+            let active = control.selected
+                || (control.kind == AuditionControlKind::Hold && view.held_count > 0);
+            push_logical_fill_rect(
+                commands,
+                bounds,
+                if active { 0x0027_4a42 } else { 0x0027_313a },
+                scale,
+            );
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if focused && focused_control == audition_control_index(index) {
+                    0x0075_c7aa
+                } else if active {
+                    0x00b7_95ff
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            let label = clipped_text(&control.label, bounds.width - 8., 7.5);
+            let value = clipped_text(&control.value_text, bounds.width - 8., 8.5);
+            Self::push_centered_text(
+                commands,
+                &label,
+                LogicalPoint::new(bounds.center().x, bounds.y + bounds.height * 0.34),
+                7.5,
+                if active { 0x00e5_f0ea } else { 0x0072_7f89 },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &value,
+                LogicalPoint::new(bounds.center().x, bounds.y + bounds.height * 0.72),
+                8.5,
+                0x00e5_f0ea,
+                scale,
+            );
+        }
+        let status = LogicalRect::new(
+            content_origin.x + view.frame.status_bounds.x,
+            content_origin.y + view.frame.status_bounds.y - scroll,
+            view.frame.status_bounds.width,
+            view.frame.status_bounds.height,
+        );
+        *status_bounds = status;
+        push_left_text(
+            commands,
+            &clipped_text(&view.status_text, status.width - 8., 8.5),
+            LogicalPoint::new(status.x + 4., status.y + 3.),
+            8.5,
+            if view.held_count > 0 {
+                0x00b7_95ff
+            } else {
+                0x0072_7f89
+            },
+            scale,
+        );
+        commands.push(PaintCommand::PopClip);
+        Some((viewport, scroll))
+    }
+
     fn push_rotary_control_commands(
         commands: &mut Vec<PaintCommand>,
         paint: &RotaryControlPaint,
@@ -3072,7 +3634,11 @@ impl EditorView {
             push_logical_fill_rect(
                 commands,
                 bounds,
-                if target.selected { 0x0027_4a42 } else { 0x0027_313a },
+                if target.selected {
+                    0x0027_4a42
+                } else {
+                    0x0027_313a
+                },
                 scale,
             );
             Self::push_rect_outline(
@@ -3092,7 +3658,11 @@ impl EditorView {
                 &format!("E{}·{}", target.number, target.assigned_target_count),
                 bounds.center(),
                 7.,
-                if target.changed_control_count > 0 { 0x00e5_f0ea } else { 0x009e_a8ad },
+                if target.changed_control_count > 0 {
+                    0x00e5_f0ea
+                } else {
+                    0x009e_a8ad
+                },
                 scale,
             );
         }
@@ -3257,7 +3827,11 @@ impl EditorView {
         push_logical_fill_rect(
             commands,
             reset,
-            if view.reset.enabled { 0x0027_313a } else { 0x001b_2229 },
+            if view.reset.enabled {
+                0x0027_313a
+            } else {
+                0x001b_2229
+            },
             scale,
         );
         Self::push_rect_outline(
@@ -3282,7 +3856,11 @@ impl EditorView {
             &reset_text,
             reset.center(),
             8.,
-            if view.reset.enabled { 0x00e5_f0ea } else { 0x0072_7f89 },
+            if view.reset.enabled {
+                0x00e5_f0ea
+            } else {
+                0x0072_7f89
+            },
             scale,
         );
         Some(())
@@ -5128,6 +5706,7 @@ impl EditorView {
             matrix_scroll,
             stored_voice_scroll,
             stored_perform_scroll,
+            stored_audition_scroll,
         ) = {
             let state = self.state.lock().unwrap();
             (
@@ -5140,6 +5719,7 @@ impl EditorView {
                 state.matrix_scroll,
                 state.voice_scroll,
                 state.perform_scroll,
+                state.audition_scroll,
             )
         };
         let filter_geometries = if page == EditorPage::Filters {
@@ -5178,6 +5758,12 @@ impl EditorView {
         } else {
             None
         };
+        let audition_geometry = if page == EditorPage::Audition {
+            audition_section_geometry(logical_width, surface_height)
+        } else {
+            None
+        };
+        let audition_touch = self.state.lock().unwrap().audition_touch.clone();
         // Read the revision before copying the meter. A concurrent update then
         // leaves the scene intentionally stale and the next timer repaints it;
         // the opposite order could acknowledge a newer revision with older pixels.
@@ -5408,6 +5994,10 @@ impl EditorView {
         let mut perform_scroll = 0.;
         let mut perform_focus_sequence = [usize::MAX; PERFORM_FOCUS_SURFACE_COUNT];
         let mut output_peak_reset_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut audition_viewport_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut audition_scroll = 0.;
+        let mut audition_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut audition_status_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
 
@@ -5440,8 +6030,9 @@ impl EditorView {
             ForgeEditState::SavedPatch
         };
         let browser_width = if compact_header { 36. } else { 70. };
-        let output_width = if compact_header { 36. } else { 60. };
-        let filter_width = if compact_header { 36. } else { 68. };
+        let output_width = if compact_header { 26. } else { 60. };
+        let audition_width = if compact_header { 26. } else { 68. };
+        let filter_width = if compact_header { 26. } else { 68. };
         let page_width = if compact_header { 26. } else { 44. };
         let header_gap = if compact_header { 6. } else { 8. };
         let browser_button_bounds = LogicalRect::new(
@@ -5456,8 +6047,14 @@ impl EditorView {
             output_width,
             22.,
         );
+        let audition_page_bounds = LogicalRect::new(
+            (output_page_bounds.x - audition_width - header_gap).max(8.),
+            4.,
+            audition_width,
+            22.,
+        );
         let filter_page_bounds = LogicalRect::new(
-            (output_page_bounds.x - filter_width - header_gap).max(8.),
+            (audition_page_bounds.x - filter_width - header_gap).max(8.),
             4.,
             filter_width,
             22.,
@@ -5651,6 +6248,34 @@ impl EditorView {
             &mut commands,
             if compact_header { "Prf" } else { "Perform" },
             perform_page_bounds.center(),
+            8.5,
+            0x00e5_f0ea,
+            scale,
+        );
+        push_logical_fill_rect(
+            &mut commands,
+            audition_page_bounds,
+            if page == EditorPage::Audition {
+                0x0027_4a42
+            } else {
+                0x0027_313a
+            },
+            scale,
+        );
+        Self::push_rect_outline(
+            &mut commands,
+            audition_page_bounds,
+            if page == EditorPage::Audition {
+                0x0075_c7aa
+            } else {
+                0x0039_434e
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            &mut commands,
+            if compact_header { "Aud" } else { "Audition" },
+            audition_page_bounds.center(),
             8.5,
             0x00e5_f0ea,
             scale,
@@ -6018,7 +6643,8 @@ impl EditorView {
                 if let Some(entry) = exact_entry.as_ref()
                     && (ENV_CONTROL_OFFSET..ENV_CONTROL_OFFSET + ENV_CONTINUOUS_SURFACE_COUNT)
                         .contains(&entry.control_index)
-                    && let Some(layout) = env_hit_regions[entry.control_index - ENV_CONTROL_OFFSET].as_ref()
+                    && let Some(layout) =
+                        env_hit_regions[entry.control_index - ENV_CONTROL_OFFSET].as_ref()
                 {
                     Self::push_exact_entry_commands(
                         &mut commands,
@@ -6201,6 +6827,23 @@ impl EditorView {
                 perform_viewport_bounds = viewport;
                 perform_scroll = applied_scroll;
             }
+        } else if page == EditorPage::Audition
+            && let Some(geometry) = audition_geometry
+        {
+            if let Some((viewport, applied_scroll)) = Self::push_audition_section_commands(
+                &mut commands,
+                &audition_touch,
+                geometry,
+                focused,
+                focused_control,
+                scale,
+                &mut audition_bounds,
+                &mut audition_status_bounds,
+                stored_audition_scroll,
+            ) {
+                audition_viewport_bounds = viewport;
+                audition_scroll = applied_scroll;
+            }
         } else if page == EditorPage::Output
             && let Some((origin, peak_width, peak_height)) = output_peak_geometry
         {
@@ -6235,6 +6878,14 @@ impl EditorView {
             output_page_bounds,
             output_peak_reset_bounds,
             output_peak_revision,
+            audition_page_bounds,
+            audition_bounds,
+            audition_status_bounds,
+            audition_viewport_bounds,
+            audition_content_height: audition_geometry
+                .map(|geometry| geometry.content_height)
+                .unwrap_or(0.),
+            audition_scroll,
             filter_selector_bounds,
             oscillator_hit_regions,
             oscillator_integer_bounds,
@@ -6355,6 +7006,12 @@ impl EditorView {
         state.output_page_bounds = scene.output_page_bounds;
         state.output_peak_reset_bounds = scene.output_peak_reset_bounds;
         state.output_peak_revision = scene.output_peak_revision;
+        state.audition_page_bounds = scene.audition_page_bounds;
+        state.audition_bounds = scene.audition_bounds;
+        state.audition_status_bounds = scene.audition_status_bounds;
+        state.audition_viewport_bounds = scene.audition_viewport_bounds;
+        state.audition_content_height = scene.audition_content_height;
+        state.audition_scroll = scene.audition_scroll;
         state.filter_selector_bounds = scene.filter_selector_bounds;
         state.oscillator_hit_regions = scene.oscillator_hit_regions;
         state.oscillator_integer_bounds = scene.oscillator_integer_bounds;
@@ -6661,11 +7318,13 @@ impl EditorView {
             XK_RIGHT => VirtualKeyCodes_::KEY_RIGHT as int16,
             XK_DOWN => VirtualKeyCodes_::KEY_DOWN as int16,
             XK_END => VirtualKeyCodes_::KEY_END as int16,
+            0x20 => VirtualKeyCodes_::KEY_SPACE as int16,
             _ => 0,
         };
         let modifiers = Self::native_vst_modifiers(state);
         let handled = self.exact_key_input(char16::from(text), key_code, modifiers)
-            || self.browser_key_input(char16::from(text), key_code, modifiers);
+            || self.browser_key_input(char16::from(text), key_code, modifiers)
+            || self.audition_key_input(key_code, modifiers);
         self.sync_browser_keyboard_focus();
         handled
     }
@@ -6922,6 +7581,32 @@ impl EditorView {
         changed
     }
 
+    fn scroll_audition_at(&self, point: LogicalPoint, delta: f32) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if state.page != EditorPage::Audition
+                || state.audition_viewport_bounds.width <= 0.
+                || !state.audition_viewport_bounds.contains(point)
+            {
+                false
+            } else {
+                let maximum =
+                    (state.audition_content_height - state.audition_viewport_bounds.height).max(0.);
+                let next = (state.audition_scroll - delta * 24.).clamp(0., maximum);
+                if next.to_bits() == state.audition_scroll.to_bits() {
+                    true
+                } else {
+                    state.audition_scroll = next;
+                    true
+                }
+            }
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
     fn scroll_matrix_at(&self, point: LogicalPoint, delta: f32) -> bool {
         let changed = {
             let mut state = self.state.lock().unwrap();
@@ -7039,7 +7724,16 @@ impl EditorView {
         }
         let action = {
             let mut state = self.state.lock().unwrap();
-            if state.output_page_bounds.contains(point) {
+            if state.audition_page_bounds.contains(point) {
+                state.page = if state.page == EditorPage::Audition {
+                    state.focused_control = Self::osc1_index();
+                    EditorPage::Play
+                } else {
+                    state.focused_control = audition_control_index(0);
+                    EditorPage::Audition
+                };
+                PagePress::Change
+            } else if state.output_page_bounds.contains(point) {
                 state.page = if state.page == EditorPage::Output {
                     state.focused_control = Self::osc1_index();
                     EditorPage::Play
@@ -7172,6 +7866,9 @@ impl EditorView {
         if matches!(action, PagePress::None) {
             return false;
         }
+        if self.state.lock().unwrap().page != EditorPage::Audition {
+            let _ = self.audition_release_all();
+        }
         self.refresh_visual();
         if self.ensure_visible_modulation_focus() {
             self.refresh_visual();
@@ -7187,10 +7884,12 @@ impl EditorView {
             .factory_session_status()
             .map(|(name, _, _)| name)
             .unwrap_or_default();
+        let mut browser_opened = false;
         let action = {
             let mut state = self.state.lock().unwrap();
             if state.browser_button_bounds.contains(point) {
                 state.browser_open = !state.browser_open;
+                browser_opened = state.browser_open;
                 state.browser_scroll = 0.;
                 state.browser_cursor_scroll_pending = state.browser_open;
                 state.browser_search_focused = false;
@@ -7228,6 +7927,9 @@ impl EditorView {
                 BrowserPress::Swallow
             }
         };
+        if browser_opened {
+            let _ = self.audition_release_all();
+        }
         match action {
             BrowserPress::None => false,
             BrowserPress::Swallow => {
@@ -7242,10 +7944,137 @@ impl EditorView {
         }
     }
 
+    fn audition_pointer_press(&self, point: LogicalPoint) -> bool {
+        let hit = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Audition
+                || (state.audition_viewport_bounds.width > 0.
+                    && !state.audition_viewport_bounds.contains(point))
+            {
+                return false;
+            }
+            state
+                .audition_bounds
+                .iter()
+                .position(|bounds| bounds.width > 0. && bounds.contains(point))
+        };
+        let Some(index) = hit else {
+            return false;
+        };
+        match index {
+            0 | 1 => {
+                let (native, baseline) = {
+                    let state = self.state.lock().unwrap();
+                    (
+                        state.native.clone(),
+                        if index == 0 {
+                            state.audition_touch.key()
+                        } else {
+                            state.audition_touch.velocity()
+                        },
+                    )
+                };
+                if native.as_ref().is_some_and(|native| !native.grab_pointer()) {
+                    return true;
+                }
+                let mut state = self.state.lock().unwrap();
+                state.focused_control = audition_control_index(index);
+                state.pointer_drag = Some(if index == 0 {
+                    PointerDrag::AuditionKey {
+                        start: point,
+                        baseline,
+                    }
+                } else {
+                    PointerDrag::AuditionVelocity {
+                        start: point,
+                        baseline,
+                    }
+                });
+                state.pointer_grabbed = true;
+                drop(state);
+                self.refresh_visual();
+                true
+            }
+            2 | 3 => {
+                {
+                    let mut state = self.state.lock().unwrap();
+                    state.focused_control = audition_control_index(index);
+                }
+                self.audition_select_velocity(index == 2);
+                self.refresh_visual();
+                true
+            }
+            4 => {
+                let latched = self.state.lock().unwrap().audition_latched_hold;
+                if let Some(token) = latched {
+                    let _ = self.audition_release_token(token);
+                    self.refresh_visual();
+                    return true;
+                }
+                if self.state.lock().unwrap().audition_pointer_hold.is_some() {
+                    return true;
+                }
+                if self.state.lock().unwrap().audition_touch_cancel_suppressed {
+                    return true;
+                }
+                let native = self.state.lock().unwrap().native.clone();
+                if native.as_ref().is_some_and(|native| !native.grab_pointer()) {
+                    return true;
+                }
+                if let Some(token) = self.audition_begin_hold() {
+                    let mut state = self.state.lock().unwrap();
+                    state.focused_control = audition_control_index(index);
+                    state.audition_pointer_hold = Some(token);
+                    state.pointer_grabbed = true;
+                    drop(state);
+                }
+                self.refresh_visual();
+                true
+            }
+            5 => {
+                {
+                    let mut state = self.state.lock().unwrap();
+                    state.focused_control = audition_control_index(index);
+                }
+                let _ = self.audition_compare();
+                self.refresh_visual();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn audition_release_pointer_hold(&self) -> bool {
+        let token = {
+            let mut state = self.state.lock().unwrap();
+            let token = state.audition_pointer_hold.take();
+            if token.is_some() {
+                state.pointer_grabbed = false;
+            }
+            token
+        };
+        let Some(token) = token else {
+            return false;
+        };
+        self.release_pointer_capture();
+        let _ = self.audition_release_token(token);
+        self.refresh_visual();
+        true
+    }
+
     pub(crate) fn handle_native_event(&self, event: NativeInputEvent) {
         const LEFT_BUTTON: u32 = 1;
         const WHEEL_UP: u32 = 4;
         const WHEEL_DOWN: u32 = 5;
+        if matches!(
+            event,
+            NativeInputEvent::ButtonRelease {
+                button: LEFT_BUTTON,
+                ..
+            }
+        ) {
+            self.state.lock().unwrap().audition_touch_cancel_suppressed = false;
+        }
         match event {
             NativeInputEvent::Expose => self.refresh_visual(),
             NativeInputEvent::ButtonPress {
@@ -7261,6 +8090,7 @@ impl EditorView {
                 if self.scroll_browser_at(self.logical_point(x, y), units)
                     || self.scroll_perform_at(self.logical_point(x, y), units)
                     || self.scroll_voice_at(self.logical_point(x, y), units)
+                    || self.scroll_audition_at(self.logical_point(x, y), units)
                     || self.scroll_matrix_at(self.logical_point(x, y), units)
                 {
                     return;
@@ -7283,6 +8113,7 @@ impl EditorView {
                 if self.scroll_browser_at(self.logical_point(x, y), delta)
                     || self.scroll_perform_at(self.logical_point(x, y), delta)
                     || self.scroll_voice_at(self.logical_point(x, y), delta)
+                    || self.scroll_audition_at(self.logical_point(x, y), delta)
                     || self.scroll_matrix_at(self.logical_point(x, y), delta)
                 {
                     return;
@@ -7319,6 +8150,9 @@ impl EditorView {
                     return;
                 }
                 if self.browser_pointer_press(point) {
+                    return;
+                }
+                if self.audition_pointer_press(point) {
                     return;
                 }
                 let output_reset_press = {
@@ -8073,6 +8907,34 @@ impl EditorView {
                                 .set_performance_position(position)
                         }
                     }
+                    PointerDrag::AuditionKey { start, baseline } => {
+                        let divisor = if state & SHIFT_MASK != 0 { 8. } else { 2. };
+                        let delta = ((point.x - start.x) / divisor).round() as i32;
+                        let key = (i32::from(baseline) + delta).clamp(0, 127) as u8;
+                        let changed = {
+                            let mut view_state = self.state.lock().unwrap();
+                            if view_state.audition_touch.key() == key {
+                                false
+                            } else {
+                                view_state.audition_touch.select_key(key).is_ok()
+                            }
+                        };
+                        if changed { kResultOk } else { kResultFalse }
+                    }
+                    PointerDrag::AuditionVelocity { start, baseline } => {
+                        let divisor = if state & SHIFT_MASK != 0 { 8. } else { 2. };
+                        let delta = ((point.x - start.x) / divisor).round() as i32;
+                        let velocity = (i32::from(baseline) + delta).clamp(1, 127) as u8;
+                        let changed = {
+                            let mut view_state = self.state.lock().unwrap();
+                            if view_state.audition_touch.velocity() == velocity {
+                                false
+                            } else {
+                                view_state.audition_touch.select_velocity(velocity).is_ok()
+                            }
+                        };
+                        if changed { kResultOk } else { kResultFalse }
+                    }
                 };
                 if result == kResultOk {
                     self.refresh_visual();
@@ -8084,6 +8946,12 @@ impl EditorView {
                 state,
             } => {
                 let _ = self.native_browser_key_input(keysym, text, state);
+            }
+            NativeInputEvent::ButtonRelease {
+                button: LEFT_BUTTON,
+                ..
+            } if self.state.lock().unwrap().audition_pointer_hold.is_some() => {
+                let _ = self.audition_release_pointer_hold();
             }
             NativeInputEvent::ButtonRelease {
                 x,
@@ -8117,16 +8985,33 @@ impl EditorView {
                         (baseline + f64::from((point.x - start.x) / width)).clamp(0., 1.),
                     );
                     let _ = self.commit_scalar();
+                } else if matches!(
+                    drag,
+                    Some(PointerDrag::AuditionKey { .. } | PointerDrag::AuditionVelocity { .. })
+                ) {
+                    // Audition key/velocity selection is editor-local and has no
+                    // host parameter gesture to close.
                 } else {
                     let _ = self.commit_scalar();
                 }
                 self.refresh_visual();
+            }
+            NativeInputEvent::CaptureLost
+                if self.state.lock().unwrap().audition_pointer_hold.is_some() =>
+            {
+                let _ = self.audition_release_pointer_hold();
+                self.state.lock().unwrap().audition_touch_cancel_suppressed = true;
             }
             NativeInputEvent::CaptureLost if self.state.lock().unwrap().pointer_drag.is_some() => {
                 let drag = self.state.lock().unwrap().pointer_drag.take();
                 self.release_pointer_capture();
                 if matches!(drag, Some(PointerDrag::Filter { .. })) {
                     let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+                } else if matches!(
+                    drag,
+                    Some(PointerDrag::AuditionKey { .. } | PointerDrag::AuditionVelocity { .. })
+                ) {
+                    // Editor-local selection needs no cancellation transaction.
                 } else {
                     let _ = self.finish_gesture(true, false);
                 }
@@ -8462,6 +9347,61 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_audition_geometry(&self) -> AuditionTestGeometry {
+        let state = self.state.lock().unwrap();
+        AuditionTestGeometry {
+            page_button: state.audition_page_bounds.center(),
+            control_centers: state
+                .audition_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            control_bounds: state
+                .audition_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .copied()
+                .collect(),
+            viewport_bounds: state.audition_viewport_bounds,
+            scroll: state.audition_scroll,
+            content_height: state.audition_content_height,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_audition_state(&self) -> (u8, u8, usize) {
+        let state = self.state.lock().unwrap();
+        (
+            state.audition_touch.key(),
+            state.audition_touch.velocity(),
+            state.audition_touch.held_count(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_audition_begin_latch(&self) -> Option<u64> {
+        let token = self.audition_begin_hold()?;
+        self.state.lock().unwrap().audition_latched_hold = Some(token);
+        Some(token.0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_audition_release_token(&self, token: u64) -> bool {
+        self.audition_release_token(AuditionHoldToken(token))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_audition_compare(&self) -> bool {
+        self.audition_compare()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_audition_release_all(&self) -> bool {
+        self.audition_release_all()
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_output_peak_geometry(&self) -> OutputPeakTestGeometry {
         let state = self.state.lock().unwrap();
         OutputPeakTestGeometry {
@@ -8560,6 +9500,15 @@ impl EditorView {
             (unsafe { same_c_string(platform, kPlatformTypeX11EmbedWindowID) })
                 && NativeWindow::runtime_available()
         }
+    }
+}
+
+impl Drop for EditorView {
+    fn drop(&mut self) {
+        // Host teardown paths differ in whether `removed` is delivered before
+        // the final reference is dropped. Exact-token release is idempotent,
+        // so this close fallback cannot duplicate an already-published note-off.
+        let _ = self.audition_release_all();
     }
 }
 
@@ -8700,8 +9649,10 @@ impl IPlugViewTrait for EditorView {
             state.pointer_drag.take();
             state.exact_entry = None;
             state.exact_key_consumed = None;
+            state.audition_key_consumed = None;
         }
         self.release_pointer_capture();
+        let _ = self.audition_release_all();
         self.close_gesture_without_writeback();
         self.unregister_run_loop();
         let mut state = self.state.lock().unwrap();
@@ -8725,6 +9676,12 @@ impl IPlugViewTrait for EditorView {
         state.filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_direct_enabled = [false; 2];
+        state.audition_page_bounds = LogicalRect::new(0., 0., 0., 0.);
+        state.audition_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.audition_status_bounds = LogicalRect::new(0., 0., 0., 0.);
+        state.audition_viewport_bounds = LogicalRect::new(0., 0., 0., 0.);
+        state.audition_content_height = 0.;
+        state.audition_scroll = 0.;
         state.filter_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.oscillator_hit_regions = std::array::from_fn(|_| None);
         state.oscillator_integer_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -8771,6 +9728,11 @@ impl IPlugViewTrait for EditorView {
                 self.release_pointer_capture();
                 if matches!(drag, PointerDrag::Filter { .. }) {
                     let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+                } else if matches!(
+                    drag,
+                    PointerDrag::AuditionKey { .. } | PointerDrag::AuditionVelocity { .. }
+                ) {
+                    // Audition selection is editor-local; Escape only ends capture.
                 } else {
                     let _ = self.finish_gesture(true, false);
                 }
@@ -8797,6 +9759,7 @@ impl IPlugViewTrait for EditorView {
                     || self.step_lfo_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_voice_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_perform_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                    || self.step_audition_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_output_peak_focus())
             {
                 self.refresh_visual();
@@ -8811,6 +9774,18 @@ impl IPlugViewTrait for EditorView {
             });
             return kResultOk;
         }
+        if self.audition_key_input(key_code, modifiers) {
+            if key_code == VirtualKeyCodes_::KEY_ENTER as int16
+                || key_code == VirtualKeyCodes_::KEY_RETURN as int16
+                || key_code == VirtualKeyCodes_::KEY_SPACE as int16
+            {
+                self.state.lock().unwrap().audition_key_consumed = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+            }
+            return kResultOk;
+        }
         if (key_code == VirtualKeyCodes_::KEY_ENTER as int16
             || key_code == VirtualKeyCodes_::KEY_RETURN as int16)
             && modifiers == 0
@@ -8820,7 +9795,12 @@ impl IPlugViewTrait for EditorView {
                 if state.page != EditorPage::Play {
                     None
                 } else if let Some(index) = env_target_control_parts(state.focused_control) {
-                    Some((Some(index), false, state.env_reset_enabled, state.env_selection))
+                    Some((
+                        Some(index),
+                        false,
+                        state.env_reset_enabled,
+                        state.env_selection,
+                    ))
                 } else if state.focused_control == ENV_RESET_CONTROL {
                     Some((None, true, state.env_reset_enabled, state.env_selection))
                 } else {
@@ -8942,6 +9922,13 @@ impl IPlugViewTrait for EditorView {
         if browser_consumed {
             return kResultOk;
         }
+        let audition_consumed = {
+            let mut state = self.state.lock().unwrap();
+            take_consumed_key(&mut state.audition_key_consumed, key_code, modifiers)
+        };
+        if audition_consumed {
+            return kResultOk;
+        }
         let env_button_consumed = {
             let mut state = self.state.lock().unwrap();
             take_consumed_key(&mut state.env_button_key_consumed, key_code, modifiers)
@@ -9025,6 +10012,7 @@ impl IPlugViewTrait for EditorView {
                 state.exact_key_consumed = None;
                 state.matrix_button_key_consumed = None;
                 state.reset_key_consumed = None;
+                state.audition_key_consumed = None;
                 state.escape_key_consumed = false;
                 (
                     state.pointer_drag.take(),
@@ -9034,6 +10022,9 @@ impl IPlugViewTrait for EditorView {
                 (None, false)
             }
         };
+        if focused == 0 {
+            let _ = self.audition_release_all();
+        }
         if cancel_exact {
             let _ = self.finish_gesture(true, false);
         }
@@ -9041,6 +10032,11 @@ impl IPlugViewTrait for EditorView {
             self.release_pointer_capture();
             if matches!(drag, PointerDrag::Filter { .. }) {
                 let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+            } else if matches!(
+                drag,
+                PointerDrag::AuditionKey { .. } | PointerDrag::AuditionVelocity { .. }
+            ) {
+                // Editor-local selection has no host transaction on blur.
             } else {
                 let _ = self.finish_gesture(true, false);
             }

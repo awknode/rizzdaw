@@ -281,6 +281,7 @@ fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorVie
         plugin.editor_scalar_adapter(),
         plugin.output_peak_meter.clone(),
         plugin.output_peak_revision.clone(),
+        plugin.audition_router.clone(),
     ));
     if let Some(ptr) = view.to_com_ptr::<IPlugView>() {
         view.set_view_ptr(ptr.as_ptr());
@@ -355,6 +356,23 @@ impl PluginRig {
             assert_eq!(self.plugin.terminate(), kResultOk);
         }
     }
+}
+
+fn audition_lane_note_ids(plugin: &ComWrapper<Plugin>, pitch: u8) -> Vec<i32> {
+    let key = usize::from(pitch) + 15 * 128;
+    let render = unsafe { &(*plugin.exchange.generation_ptr()).render };
+    render
+        .lanes
+        .lane_key
+        .iter()
+        .zip(render.lanes.lane_note_id.iter())
+        .filter(|(lane_key, _)| usize::from(**lane_key) == key)
+        .map(|(_, note_id)| *note_id)
+        .collect()
+}
+
+fn render_drop_count(plugin: &ComWrapper<Plugin>) -> u64 {
+    unsafe { (*plugin.exchange.generation_ptr()).render.dropped_events }
 }
 
 fn process_note_partitioned_bits(
@@ -2429,11 +2447,11 @@ fn editor_resize_reflow_preserves_drag_destination_and_view_loss_balances_end() 
         });
         assert!(!view.test_pointer_capture_active());
         assert_eq!(plugin.value(glide_index), continued_value);
-        for index in 0..7 {
+        for (index, initial_value) in initial_values.iter().enumerate() {
             if index != glide_index {
                 assert_eq!(
                     plugin.value(index),
-                    initial_values[index],
+                    *initial_value,
                     "reflowed drag wrote wrong host-backed destination {index}"
                 );
             }
@@ -3969,9 +3987,13 @@ fn editor_auxiliary_envelopes_select_independently_visualize_routes_and_scope_re
             view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
             kResultOk
         );
-        assert!(view.test_exact_entry_state().is_some_and(|(_, _, error)| error.is_some()));
+        assert!(
+            view.test_exact_entry_state()
+                .is_some_and(|(_, _, error)| error.is_some())
+        );
         assert_eq!(
-            patch_json(), before_invalid,
+            patch_json(),
+            before_invalid,
             "malformed env2 exact input must be nonmutating and retryable"
         );
         replace_exact_text("0.5");
@@ -3988,7 +4010,10 @@ fn editor_auxiliary_envelopes_select_independently_visualize_routes_and_scope_re
         let routes_before_reset = exact_edited["route"].clone();
 
         let (_, _, reset_center, reset_enabled, _) = view.test_env_aux_geometry();
-        assert!(reset_enabled, "changed env2 controls must enable scoped reset");
+        assert!(
+            reset_enabled,
+            "changed env2 controls must enable scoped reset"
+        );
         let events_before_reset = recorder.0.borrow().len();
         click(reset_center, 0);
         let reset = patch_json();
@@ -4035,7 +4060,8 @@ fn editor_auxiliary_envelopes_select_independently_visualize_routes_and_scope_re
         assert_eq!(view.commit_scalar(), kResultOk);
         assert_eq!(restore_state_bytes(&component, &saved), kResultOk);
         assert_eq!(
-            patch_json()["set"]["env1.attack"], env1_attack,
+            patch_json()["set"]["env1.attack"],
+            env1_attack,
             "session recall must restore independent envelope scalar state"
         );
 
@@ -6467,6 +6493,263 @@ fn editor_voice_section_short_host_viewport_scrolls_and_keyboard_focus_reveals_i
             0.,
             "cyclic keyboard focus back to the first voice lane must reveal it at the viewport top"
         );
+    }
+}
+
+#[test]
+fn editor_audition_pointer_is_momentary_and_keyboard_latch_is_non_repeat() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint, button: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button,
+                state: 0,
+            });
+        };
+        click(view.test_audition_geometry().page_button, 1);
+        let hold = view.test_audition_geometry().control_centers[4];
+
+        for expected_key in [61, 62] {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+                kResultOk
+            );
+            assert_eq!(
+                view.test_audition_state().0,
+                expected_key,
+                "arrow-key auto-repeat must continue adjusting selection"
+            );
+        }
+
+        for _ in 0..4 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_audition_state().2, 1);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk,
+            "host auto-repeat without a key-up must not toggle the non-repeat latch"
+        );
+        assert_eq!(view.test_audition_state().2, 1);
+        let _ = view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RETURN as int16, 0);
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: hold.x.round() as i32,
+            y: hold.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            view.test_audition_state().2,
+            0,
+            "pointer activation must release an existing keyboard latch rather than layering"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: hold.x.round() as i32,
+            y: hold.y.round() as i32,
+            button: 2,
+            state: 0,
+        });
+        assert_eq!(
+            view.test_audition_state().2,
+            0,
+            "non-primary pointer activation must not open a hold"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: hold.x.round() as i32,
+            y: hold.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(view.test_audition_state().2, 1);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: hold.x.round() as i32,
+            y: hold.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            view.test_audition_state().2,
+            0,
+            "pointer activation is momentary and releases on button release"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: hold.x.round() as i32,
+            y: hold.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(view.test_audition_state().2, 1);
+        view.handle_native_event(native_view::NativeInputEvent::CaptureLost);
+        assert_eq!(
+            view.test_audition_state().2,
+            0,
+            "capture/touch cancellation must release the active hold"
+        );
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: hold.x.round() as i32,
+            y: hold.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            view.test_audition_state().2,
+            0,
+            "stale emulated primary input after cancellation must not reopen the hold"
+        );
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: hold.x.round() as i32,
+            y: hold.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: hold.x.round() as i32,
+            y: hold.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            view.test_audition_state().2,
+            1,
+            "a fresh press after the cancelled primary sequence must work"
+        );
+        assert!(view.test_audition_release_all());
+        let _ = view_ptr.removed();
+    }
+}
+
+#[test]
+fn editor_audition_short_viewport_clips_input_and_scrolls_focus() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut short = ViewRect {
+            left: 0,
+            top: 0,
+            right: 420,
+            bottom: 120,
+        };
+        assert_eq!(view_ptr.onSize(&mut short), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: view.test_audition_geometry().page_button.x.round() as i32,
+            y: view.test_audition_geometry().page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let geometry = view.test_audition_geometry();
+        assert_eq!(geometry.control_centers.len(), 6);
+        assert_eq!(geometry.control_bounds.len(), 6);
+        assert!(
+            geometry
+                .control_bounds
+                .iter()
+                .all(|bounds| bounds.width >= 72. && bounds.height >= 36.),
+            "compact audition controls must preserve hit-target size: {:?}",
+            geometry.control_bounds
+        );
+        assert!(geometry.viewport_bounds.height > 0.);
+        assert!(
+            geometry.content_height > geometry.viewport_bounds.height,
+            "short audition test geometry must require logical scrolling: {:?}",
+            geometry.viewport_bounds
+        );
+        let rows = geometry
+            .control_centers
+            .iter()
+            .map(|point| (point.y / 20.).round() as i32)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            rows.len() > 1,
+            "compact audition controls must wrap without shrinking away"
+        );
+        let (clips, unclips) = view.last_paint_commands().iter().fold(
+            (0usize, 0usize),
+            |(clips, unclips), command| match command {
+                native_view::PaintCommand::PushClip { .. } => (clips + 1, unclips),
+                native_view::PaintCommand::PopClip => (clips, unclips + 1),
+                _ => (clips, unclips),
+            },
+        );
+        assert_eq!((clips, unclips), (1, 1));
+
+        if let Some(clipped) = geometry
+            .control_centers
+            .iter()
+            .copied()
+            .find(|point| point.y > geometry.viewport_bounds.bottom())
+        {
+            let pending = plugin.audition_router.test_pending_len();
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: clipped.x.round() as i32,
+                y: clipped.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+            assert_eq!(
+                plugin.audition_router.test_pending_len(),
+                pending,
+                "clipped audition geometry must not receive input"
+            );
+        }
+
+        let wheel = geometry.viewport_bounds.center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: wheel.x.round() as i32,
+            y: wheel.y.round() as i32,
+            button: 5,
+            state: 0,
+        });
+        assert!(
+            view.test_audition_geometry().scroll > 0.,
+            "wheel input inside the audition viewport must scroll logical content"
+        );
+        for _ in 0..6 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            view.test_audition_geometry().scroll,
+            0.,
+            "cyclic keyboard focus back to the first audition control must reveal it"
+        );
+        let _ = view_ptr.removed();
     }
 }
 
@@ -11634,22 +11917,22 @@ fn oversize_events_are_instance_local_and_suspend_resume_restores_normal_operati
         let peer_resumed = process(&peer_processor, note.as_ptr(), 256);
         for (name, audio) in [("stressed", &stressed_resumed), ("peer", &peer_resumed)] {
             assert!(
-                audio.0.iter().chain(&audio.1).all(|sample| sample.is_finite())
-                    && audio.0.iter().chain(&audio.1).any(|sample| sample.abs() > 0.001),
+                audio
+                    .0
+                    .iter()
+                    .chain(&audio.1)
+                    .all(|sample| sample.is_finite())
+                    && audio
+                        .0
+                        .iter()
+                        .chain(&audio.1)
+                        .any(|sample| sample.abs() > 0.001),
                 "{name} instance must render normal finite audio after suspend/resume"
             );
         }
         let mut banks = RecipeBanks::default();
-        let resumed_reference = direct_forge_live_with_banks(
-            &factory_patch(),
-            256,
-            0,
-            48000,
-            60,
-            1.,
-            &mut banks,
-            true,
-        );
+        let resumed_reference =
+            direct_forge_live_with_banks(&factory_patch(), 256, 0, 48000, 60, 1., &mut banks, true);
         assert_eq!(
             stereo_bits(&peer_resumed),
             stereo_bits(&resumed_reference),
@@ -11970,6 +12253,38 @@ fn audio_callback_performs_no_heap_allocation_or_deallocation() {
 }
 
 #[test]
+fn audition_audio_callback_performs_no_heap_allocation_or_deallocation() {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let rig = plugin_rig(256);
+        let view = recording_editor(&rig.plugin);
+        let token = view
+            .test_audition_begin_latch()
+            .expect("audition no-allocation fixture must open a hold");
+        assert!(view.test_audition_release_token(token));
+        assert!(view.test_audition_compare());
+
+        let mut left = vec![0.; 256];
+        let mut right = vec![0.; 256];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut channels);
+        let mut data = ProcessData {
+            numSamples: 256,
+            numOutputs: 1,
+            outputs: &mut output,
+            symbolicSampleSize: FLOAT,
+            ..zeroed()
+        };
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            for _ in 0..3 {
+                assert_eq!(rig.processor.process(&mut data), kResultOk);
+            }
+        });
+        rig.shutdown();
+    }
+}
+
+#[test]
 fn prepared_handoff_is_applied_on_callback_and_retired_off_callback() {
     unsafe {
         let plugin = Plugin::new();
@@ -12093,12 +12408,8 @@ fn sustained_route_recall_replacement_restart_matches_clean_instance() {
         );
         let mut sustained_context =
             continuous_transport_context(256, transport_music_at(256, 120.), 120.);
-        let sustained = process_with_context(
-            &recalled_processor,
-            null_mut(),
-            256,
-            &mut sustained_context,
-        );
+        let sustained =
+            process_with_context(&recalled_processor, null_mut(), 256, &mut sustained_context);
         assert!(
             sustained.0[32..]
                 .iter()
@@ -12109,24 +12420,24 @@ fn sustained_route_recall_replacement_restart_matches_clean_instance() {
 
         assert_eq!(restore_state_bytes(&recalled, &state_bytes), kResultOk);
         assert_eq!(
-            recalled_controller.getParamNormalized(ID_OSC2_POS).to_bits(),
+            recalled_controller
+                .getParamNormalized(ID_OSC2_POS)
+                .to_bits(),
             expected_osc2.to_bits(),
             "recall did not publish the edited patch osc2.pos baseline"
         );
         let mut replaced_context =
             continuous_transport_context(512, transport_music_at(512, 120.), 120.);
-        let replaced = process_with_context(
-            &recalled_processor,
-            null_mut(),
-            256,
-            &mut replaced_context,
-        );
+        let replaced =
+            process_with_context(&recalled_processor, null_mut(), 256, &mut replaced_context);
         assert!(
             replaced.0.iter().chain(&replaced.1).all(|x| *x == 0.),
             "structural recall must not transfer or continue the pre-recall sustained voice"
         );
         assert_eq!(
-            recalled_controller.getParamNormalized(ID_OSC2_POS).to_bits(),
+            recalled_controller
+                .getParamNormalized(ID_OSC2_POS)
+                .to_bits(),
             expected_osc2.to_bits(),
             "stale pre-recall osc2.pos write reached the active replacement bank"
         );
@@ -15794,7 +16105,10 @@ fn interchange_via_depth_is_exact_and_damaged_routes_do_not_replace_edited_insta
         assert!(matches!(route.source, Source::Env(3)));
         assert!(matches!(route.via, Some(Source::Macro(8))));
         assert_eq!(route.dest, control_id("osc2.pos").unwrap());
-        assert_eq!(route.depth, 0.5, "matrix.2.depth wire 0.75 must expand exactly once");
+        assert_eq!(
+            route.depth, 0.5,
+            "matrix.2.depth wire 0.75 must expand exactly once"
+        );
         let chains: serde_json::Value = serde_json::from_str(INTERCHANGE_DOUBLE_EXPANSION).unwrap();
         assert_eq!(chains["correct_canonical"].as_f64().unwrap(), 0.5);
         for chain in chains["chains"].as_array().unwrap() {
@@ -15807,7 +16121,9 @@ fn interchange_via_depth_is_exact_and_damaged_routes_do_not_replace_edited_insta
         }
         assert!((bound.macros[7] - 0.65).abs() < 1e-7);
 
-        let shrunk = RecipeBanks::default().bind(INTERCHANGE_SILENT_SHRINK).unwrap();
+        let shrunk = RecipeBanks::default()
+            .bind(INTERCHANGE_SILENT_SHRINK)
+            .unwrap();
         assert!(
             shrunk.routes.iter().all(Option::is_none),
             "silent-shrink negative fixture unexpectedly retained routes"
@@ -16015,7 +16331,11 @@ fn sparse_one_based_routes_depth_override_survive_adjacent_preset_replacement_an
             )
             .expect("RizzDAW native VST3 loader rejected sparse-route state recall");
             assert!(
-                print.frames.iter().flatten().any(|sample| sample.abs() > 0.001),
+                print
+                    .frames
+                    .iter()
+                    .flatten()
+                    .any(|sample| sample.abs() > 0.001),
                 "native-loader sparse-route recall rendered silence"
             );
             assert_eq!(
@@ -16593,6 +16913,46 @@ fn lane_trace(events: Vec<AdapterEvent>) -> (Vec<LiveEvent>, RenderState) {
 }
 
 #[test]
+fn golden_lane_trace_vst_user_range_ids_overlap_exactly() {
+    let (trace, _) = lane_trace(vec![
+        adapter_on(1, 60, -1000, 0.5),
+        adapter_on(2, 60, -1001, 0.7),
+        adapter_off(3, 60, -1000),
+        adapter_off(4, 60, -1001),
+    ]);
+    assert_eq!(
+        trace,
+        vec![
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 0.5,
+                },
+            },
+            LiveEvent {
+                sample: 2,
+                gate: LiveGate::NoteOn {
+                    lane: 1,
+                    key: 60,
+                    velocity: 0.7,
+                },
+            },
+            LiveEvent {
+                sample: 3,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+            LiveEvent {
+                sample: 4,
+                gate: LiveGate::NoteOff { lane: 1 },
+            },
+        ],
+        "VST3 plug-in user-range note IDs must pair exact overlapping same-key lanes"
+    );
+}
+
+#[test]
 fn golden_lane_trace_overlaps_positive_ids_without_unknown_fallback() {
     let (trace, _) = lane_trace(vec![
         adapter_on(1, 60, 10, 0.5),
@@ -16643,7 +17003,42 @@ fn golden_lane_trace_overlaps_positive_ids_without_unknown_fallback() {
                 gate: LiveGate::NoteOff { lane: 1 },
             },
         ],
-        "positive unknown note IDs must be ignored; negative IDs use the current same-key lane"
+        "positive unknown note IDs must be ignored; the -1 sentinel uses the current same-key lane"
+    );
+}
+
+#[test]
+fn golden_lane_trace_non_user_negative_ids_keep_same_key_fallback() {
+    let (trace, _) = lane_trace(vec![
+        adapter_on(1, 62, 10, 0.5),
+        adapter_on(2, 62, 11, 0.7),
+        adapter_off(3, 62, -999),
+    ]);
+    assert_eq!(
+        trace,
+        vec![
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 62,
+                    velocity: 0.5,
+                },
+            },
+            LiveEvent {
+                sample: 2,
+                gate: LiveGate::NoteOn {
+                    lane: 1,
+                    key: 62,
+                    velocity: 0.7,
+                },
+            },
+            LiveEvent {
+                sample: 3,
+                gate: LiveGate::NoteOff { lane: 1 },
+            },
+        ],
+        "negative IDs outside the VST3 user range retain historical same-key fallback"
     );
 }
 
@@ -17791,6 +18186,302 @@ fn sustain_retrigger_release_matches_shared_runtime_bit_exactly() {
         render_sustain_retrigger_comparison(),
         "sustain retrigger/release diverged from shared lane-gate rendering"
     );
+}
+
+#[test]
+fn audition_exact_tokens_overlap_and_release_without_host_events() {
+    let rig = plugin_rig(512);
+    rig.recorder.0.borrow_mut().clear();
+    let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+    let view = recording_editor(&rig.plugin);
+    let first = view
+        .test_audition_begin_latch()
+        .expect("first audition hold must allocate");
+    let second = view
+        .test_audition_begin_latch()
+        .expect("overlapping audition hold must allocate a distinct identity");
+    assert_ne!(first, second);
+    assert_eq!(rig.plugin.audition_router.test_pending_len(), 2);
+
+    let (left, right) = process(&rig.processor, null_mut(), 128);
+    assert!(
+        left.iter()
+            .chain(right.iter())
+            .any(|sample| sample.abs() > 1e-6),
+        "safe playback routing must render the editor-local audition hold"
+    );
+    let mut ids = audition_lane_note_ids(&rig.plugin, 60);
+    ids.sort_unstable();
+    assert_eq!(ids, [-1001, -1000]);
+
+    assert!(view.test_audition_release_token(first));
+    assert_eq!(rig.plugin.audition_router.test_pending_len(), 1);
+    let _ = process(&rig.processor, null_mut(), 128);
+    assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1001]);
+    assert!(
+        view.test_audition_release_token(first),
+        "duplicate exact-token release is an idempotent no-op"
+    );
+    assert_eq!(rig.plugin.audition_router.test_pending_len(), 0);
+    assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1001]);
+
+    assert!(view.test_audition_release_token(second));
+    let _ = process(&rig.processor, null_mut(), 128);
+    assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+    assert_eq!(
+        rig.plugin.control.lock().unwrap().patch_json,
+        patch_before,
+        "audition playback must never write patch state"
+    );
+    assert!(
+        rig.recorder.0.borrow().is_empty(),
+        "audition playback must never emit host automation or undo gestures"
+    );
+    rig.shutdown();
+}
+
+#[test]
+fn audition_multiple_editor_views_get_distinct_exact_identities() {
+    let rig = plugin_rig(512);
+    let first_view = recording_editor(&rig.plugin);
+    let second_view = recording_editor(&rig.plugin);
+    let first = first_view
+        .test_audition_begin_latch()
+        .expect("first view audition hold must allocate");
+    let second = second_view
+        .test_audition_begin_latch()
+        .expect("second view audition hold must allocate");
+    assert_eq!(
+        first, second,
+        "canonical per-editor touch tokens may collide; host identity must not"
+    );
+
+    let _ = process(&rig.processor, null_mut(), 128);
+    let mut ids = audition_lane_note_ids(&rig.plugin, 60);
+    ids.sort_unstable();
+    assert_eq!(ids, [-1001, -1000]);
+    assert!(first_view.test_audition_release_token(first));
+    let _ = process(&rig.processor, null_mut(), 128);
+    assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1001]);
+    assert!(second_view.test_audition_release_token(second));
+    let _ = process(&rig.processor, null_mut(), 128);
+    assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+    rig.shutdown();
+}
+
+#[test]
+fn audition_focus_loss_publishes_deterministic_exact_release() {
+    unsafe {
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let token = view
+            .test_audition_begin_latch()
+            .expect("audition latch must allocate");
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 1);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(
+            audition_lane_note_ids(&rig.plugin, 60).is_empty(),
+            "focus loss token {token} must produce a deterministic exact note-off"
+        );
+        rig.shutdown();
+    }
+}
+
+#[test]
+fn audition_compare_plays_soft_then_hard_as_one_bounded_sequence() {
+    let rig = plugin_rig(512);
+    let view = recording_editor(&rig.plugin);
+    assert!(view.test_audition_compare());
+    assert_eq!(rig.plugin.audition_router.test_pending_len(), 1);
+
+    let mut samples = Vec::new();
+    for _ in 0..84 {
+        let (left, right) = process(&rig.processor, null_mut(), 512);
+        samples.extend(
+            left.iter()
+                .zip(right.iter())
+                .map(|(left, right)| left.abs().max(right.abs())),
+        );
+    }
+    let rms = |start: usize, end: usize| {
+        (samples[start..end]
+            .iter()
+            .map(|sample| sample * sample)
+            .sum::<f32>()
+            / (end - start) as f32)
+            .sqrt()
+    };
+    let soft = rms(1_000, 17_000);
+    let hard_start = 24_000;
+    let hard = rms(hard_start + 1_000, hard_start + 17_000);
+    assert!(
+        soft > 0.0001 && hard > soft * 1.25,
+        "compare must render soft then hard at the same key: soft={soft}, hard={hard}"
+    );
+    assert!(!rig.plugin.audition_router.test_compare_active());
+    assert!(
+        !audition_lane_note_ids(&rig.plugin, 60).contains(&-1031),
+        "compare must end with its exact note-off"
+    );
+    rig.shutdown();
+}
+
+#[test]
+fn audition_overlapping_compare_is_rejected_whole() {
+    let router = audition::AuditionRouter::new();
+    let note_id = router.note_id(audition::AUDITION_COMPARE_SLOT);
+    assert!(router.push_commands(&[
+        audition::AuditionCommand::Compare {
+            key: 60,
+            soft_velocity: 48,
+            hard_velocity: 104,
+            note_id,
+        },
+        audition::AuditionCommand::Compare {
+            key: 62,
+            soft_velocity: 48,
+            hard_velocity: 104,
+            note_id,
+        },
+    ]));
+    let mut render = RenderState::new();
+    router.process_audio(&mut render, 512, 0);
+    assert_eq!(
+        render.adapter_events.len(),
+        1,
+        "the overlapping compare must be rejected whole rather than interleaved"
+    );
+    match render.adapter_events[0] {
+        AdapterEvent::NoteOn {
+            sample,
+            channel,
+            pitch,
+            note_id: actual_id,
+            velocity,
+        } => {
+            assert_eq!((sample, channel, pitch, actual_id), (0, 15, 60, note_id));
+            assert_eq!(velocity, 48. / 127.);
+        }
+        _ => panic!("compare must begin with the accepted soft note-on"),
+    }
+}
+
+#[test]
+fn audition_compare_is_canceled_whole_across_processing_reset() {
+    unsafe {
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        assert!(view.test_audition_compare());
+        let _ = process(&rig.processor, null_mut(), 512);
+        assert!(rig.plugin.audition_router.test_compare_active());
+
+        assert_eq!(rig.processor.setProcessing(0), kResultOk);
+        assert_eq!(rig.processor.setProcessing(1), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 0);
+        let (left, right) = process(&rig.processor, null_mut(), 512);
+        assert!(
+            !rig.plugin.audition_router.test_compare_active(),
+            "a host processing reset must cancel the incomplete compare instead of resuming a partial pair"
+        );
+        assert!(
+            left.iter()
+                .chain(right.iter())
+                .all(|sample| sample.is_finite()),
+            "the canceled compare must leave finite canonical reset output"
+        );
+        rig.shutdown();
+    }
+}
+
+#[test]
+fn audition_compare_completes_whole_across_patch_replacement() {
+    let rig = plugin_rig(512);
+    let view = recording_editor(&rig.plugin);
+    assert!(view.test_audition_compare());
+    let _ = process(&rig.processor, null_mut(), 512);
+    assert!(rig.plugin.audition_router.test_compare_active());
+
+    assert!(rig.plugin.select_factory_preset("Rain Chain"));
+    for _ in 0..84 {
+        let _ = process(&rig.processor, null_mut(), 512);
+    }
+    assert!(
+        !rig.plugin.audition_router.test_compare_active(),
+        "an accepted compare must remain one bounded atomic pair across patch replacement"
+    );
+    assert!(
+        !audition_lane_note_ids(&rig.plugin, 60).contains(&-1031),
+        "patch replacement must not strand the exact compare identity"
+    );
+    rig.shutdown();
+}
+
+#[test]
+fn audition_same_frame_tap_survives_saturated_host_event_input() {
+    let rig = plugin_rig(512);
+    let view = recording_editor(&rig.plugin);
+    let token = view
+        .test_audition_begin_latch()
+        .expect("same-frame tap must allocate");
+    assert!(view.test_audition_release_token(token));
+    assert_eq!(rig.plugin.audition_router.test_pending_len(), 2);
+
+    let host = ComWrapper::new(Events(host_event_limit_input(256)))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let (left, right) = process(&rig.processor, host.as_ptr(), 512);
+    assert!(
+        left.iter()
+            .chain(right.iter())
+            .all(|sample| sample.is_finite())
+    );
+    assert!(
+        audition_lane_note_ids(&rig.plugin, 60).is_empty(),
+        "same-frame audition tap must not orphan a held note"
+    );
+    assert_eq!(
+        render_drop_count(&rig.plugin),
+        3,
+        "internal exact-token events must be prioritized before host input; only host overflow is dropped"
+    );
+    rig.shutdown();
+}
+
+#[test]
+fn audition_playback_is_instance_local_and_peer_bits_are_unchanged() {
+    let stressed = plugin_rig(256);
+    let peer = plugin_rig(256);
+    let view = recording_editor(&stressed.plugin);
+    let note = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let stressed_start = process(&stressed.processor, note.as_ptr(), 256);
+    let peer_start = process(&peer.processor, note.as_ptr(), 256);
+    assert!(stressed_start.0.iter().any(|sample| sample.abs() > 0.001));
+
+    let token = view
+        .test_audition_begin_latch()
+        .expect("peer-isolation audition hold must allocate");
+    let _stressed_audition = process(&stressed.processor, null_mut(), 256);
+    let peer_during_audition = process(&peer.processor, null_mut(), 256);
+    let mut peer_left = peer_start.0.clone();
+    peer_left.extend_from_slice(&peer_during_audition.0);
+    let mut peer_right = peer_start.1.clone();
+    peer_right.extend_from_slice(&peer_during_audition.1);
+    assert_eq!(
+        stereo_bits(&(peer_left, peer_right)),
+        stereo_bits(&direct_forge(512)),
+        "editor-local audition playback must not alter or reset its peer instance"
+    );
+    assert!(view.test_audition_release_token(token));
+    let _ = process(&stressed.processor, null_mut(), 256);
+    stressed.shutdown();
+    peer.shutdown();
 }
 
 fn host_event_limit_input(count: usize) -> Vec<Event> {
