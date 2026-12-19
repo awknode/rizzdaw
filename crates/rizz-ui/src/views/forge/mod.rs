@@ -1147,7 +1147,6 @@ impl Editor {
                 .iter()
                 .any(|touch| (touch.x - pos.x).abs() <= 0.01 && (touch.y - pos.y).abs() <= 0.01)
         };
-        let primary_down = ui.input(|input| input.pointer.primary_down());
         let window_focused = ui.input(|input| input.focused);
         let text_editing = ui.ctx().text_edit_focused();
         if !window_focused {
@@ -1178,7 +1177,10 @@ impl Editor {
                         self.queue_keybed_intents(intents);
                     }
                 }
-                egui::Event::PointerMoved(pos) if primary_down && !mirrored_touch(pos) => {
+                egui::Event::PointerMoved(pos) if !mirrored_touch(pos) => {
+                    // Moves are inert without an open owner. Processing them in
+                    // event order preserves a slide when the move and release
+                    // are batched into one frame.
                     if let Some(key) = Self::keybed_key_at(frame, outer, pos) {
                         match self.keybed.pointer_move(MOUSE_POINTER, key) {
                             Ok(intents) => self.queue_keybed_intents(intents),

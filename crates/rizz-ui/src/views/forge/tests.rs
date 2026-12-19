@@ -2405,6 +2405,61 @@ fn playable_keybed_black_hit_and_mouse_slide_release_exact_tokens() {
 }
 
 #[test]
+fn playable_keybed_mouse_move_and_release_in_one_frame_keep_slide_order() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let c4 = h.get_by_label("White key C4").rect().center();
+    let d4 = h.get_by_label("White key D4").rect().center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(c4),
+        egui::Event::PointerButton {
+            pos: c4,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token: c4_token, ..
+    } = opening[0]
+    else {
+        panic!("unexpected opening: {opening:?}");
+    };
+
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(d4),
+        egui::Event::PointerButton {
+            pos: d4,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    let intents = h.state_mut().0.take_keybed_intents();
+    assert_eq!(
+        intents.len(),
+        3,
+        "move then release must transfer and close the new token: {intents:?}"
+    );
+    assert_eq!(intents[0], KeybedIntent::NoteOff { token: c4_token });
+    let KeybedIntent::NoteOn {
+        token: d4_token,
+        key: 62,
+        ..
+    } = intents[1]
+    else {
+        panic!("slide did not open D4 before release: {intents:?}");
+    };
+    assert_eq!(intents[2], KeybedIntent::NoteOff { token: d4_token });
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
 fn playable_keybed_multitouch_overlap_and_cancel_use_distinct_exact_tokens() {
     use crate::vm::forge::keybed::{KeybedIntent, KeybedOwner};
 
