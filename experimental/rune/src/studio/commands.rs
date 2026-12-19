@@ -1,5 +1,5 @@
 //! Studio command search. Keep text focus in the field while browsing results.
-use super::{Page, Palette, Studio, session};
+use super::{Page, Palette, Studio, edit::LoopAction, session};
 use rune::{El, Key, TextEdit, TextStyle, Tx, el, text_input};
 
 #[derive(Default)]
@@ -199,6 +199,21 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Split clip at playhead", "S", Edit("split")),
     ("Toggle loop", "L", Edit("loop")),
     ("Loop selected clip", "", Edit("loop-clip")),
+    (
+        "Move loop back by one length",
+        "",
+        Run(|s, _| s.rehearse(LoopAction::Back)),
+    ),
+    (
+        "Move loop forward by one length",
+        "",
+        Run(|s, _| s.rehearse(LoopAction::Forward)),
+    ),
+    (
+        "Jump to loop start",
+        "",
+        Run(|s, _| s.rehearse(LoopAction::Jump)),
+    ),
     ("Loop 1 bar", "", Edit("loop-1")),
     ("Loop 2 bars", "", Edit("loop-2")),
     ("Loop 4 bars", "", Edit("loop-4")),
@@ -377,6 +392,126 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .center()
         .fill(p.bg.alpha(0.72))
         .child(dialog)
+}
+
+#[cfg(test)]
+mod rehearse_tests {
+    use super::*;
+    use rizz_core::Ticks;
+    use rune::{Env, Runtime};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn session() -> anyhow::Result<(Folder, Runtime<Studio>)> {
+        let dir = Folder(std::env::temp_dir().join(format!("loop-{}", rizz_core::ClipId::new())));
+        std::fs::create_dir(&dir.0)?;
+        let path = crate::Controller::create(&dir.0.join("Rehearse.rizz"))?;
+        let mut score = crate::Score::load(&path, true)?;
+        let first = score.doc().tracks()[0].id();
+        let second = score.ctl.add_track("Bass")?;
+        let a = score.ctl.append_midi(first)?;
+        let b = score.ctl.append_midi(second)?;
+        score.ctl.move_clip(b, 118)?; // ends at 3958; the displayed timeline ends at 7680
+        score.reindex();
+        let mut s = Studio::new(score);
+        s.edit.group.extend([a, b]);
+        Ok((
+            dir,
+            Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.)),
+        ))
+    }
+
+    fn command(rt: &mut Runtime<Studio>, query: &str) {
+        rt.update(|s, tx| {
+            open(s);
+            s.commands.query.text = query.into();
+            let ids = s.commands.results();
+            assert_eq!(ids.len(), 1, "{query}");
+            execute(s, tx, ids[0]);
+            assert!(!s.commands.is_open());
+        });
+    }
+
+    #[test]
+    fn exact_off_grid_moves_preserve_content_and_undo_one_at_a_time() -> anyhow::Result<()> {
+        let (_dir, mut rt) = session()?;
+        rt.state.song.ctl.set_loop(Some((0, 1979)), true)?;
+        let before = rt.state.song.doc().clone();
+        let group = rt.state.edit.group.clone();
+        command(&mut rt, "loop forward");
+        let moved = rt.state.song.doc().clone();
+        assert_eq!(moved.loop_range(), Some((Ticks(1979), Ticks(3958))));
+        assert!(moved.loop_enabled());
+        assert_eq!(moved.tracks(), before.tracks());
+        assert_eq!(rt.state.edit.group, group);
+        command(&mut rt, "loop back");
+        assert_eq!(rt.state.song.doc(), &before);
+        command(&mut rt, "undo");
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &moved));
+        command(&mut rt, "undo");
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_commands_leave_history_and_transport_alone() -> anyhow::Result<()> {
+        let (_dir, mut rt) = session()?;
+        for (range, enabled, query, notice) in [
+            (None, false, "loop start", "No loop range"),
+            (None, false, "loop forward", "No loop range"),
+            (Some((200, 300)), false, "loop back", "Enable"),
+            (Some((3959, 4200)), true, "loop start", "beyond"),
+            (Some((1978, 3957)), true, "loop back", "fit"), // would start at -1
+            (Some((1, 1980)), true, "loop forward", "fit"), // would end at 3959
+        ] {
+            rt.state.song.ctl.set_loop(range, enabled)?;
+            let before = rt.state.song.doc().clone();
+            let revision = rt.state.song.ctl.document_revision();
+            let transport = (rt.state.position, rt.state.playing);
+            rt.state.pending = 0;
+            rt.state.notice.clear();
+            command(&mut rt, query);
+            assert!(rt.state.notice.contains(notice), "{}", rt.state.notice);
+            assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
+            assert_eq!(rt.state.song.ctl.document_revision(), revision);
+            assert_eq!((rt.state.position, rt.state.playing), transport);
+            assert_eq!(rt.state.pending, 0, "unexpected transport or edit request");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn jump_seeks_a_stored_loop_without_enabling_or_playing() -> anyhow::Result<()> {
+        let (_dir, mut rt) = session()?;
+        rt.state.song.ctl.set_loop(Some((719, 1823)), false)?;
+        let before = rt.state.song.doc().clone();
+        command(&mut rt, "loop start");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frame = rt.state.song.ctl.telemetry();
+            assert!(!frame.status.playing);
+            if frame.position_ticks == 719 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "seek failed: {}",
+                rt.state.notice
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
+        Ok(())
+    }
 }
 
 #[cfg(test)]

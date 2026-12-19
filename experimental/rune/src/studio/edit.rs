@@ -202,7 +202,65 @@ const STEPS: [(&str, i64); 5] = [
     ("Tick", 1),
 ];
 
+pub(super) enum LoopAction {
+    Back,
+    Forward,
+    Jump,
+}
+
 impl Studio {
+    pub(super) fn rehearse(&mut self, action: LoopAction) {
+        if self.record.active() {
+            self.notice = "Commit or cancel the current take first".into();
+            return;
+        }
+        if self.automation.active() {
+            self.notice = "Finish or discard the automation pass first".into();
+            return;
+        }
+        let doc = self.song.doc();
+        let Some((start, end)) = doc.loop_range() else {
+            self.notice = "No loop range · set a loop first".into();
+            return;
+        };
+        let (start, end) = (start.get(), end.get());
+        let Some(width) = end.checked_sub(start).filter(|&n| n > 0 && start >= 0) else {
+            self.notice = "Invalid loop range · set a new loop first".into();
+            return;
+        };
+        // Score::end is rounded up to a bar for display. Only clips count here.
+        let Some(last_tick) = doc
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips())
+            .map(|clip| clip.end().get())
+            .max()
+        else {
+            self.notice = "Add a clip to the arrangement first".into();
+            return;
+        };
+        let shifted = match action {
+            LoopAction::Jump => {
+                if start > last_tick {
+                    self.notice = "Loop start is beyond the last clip".into();
+                    return;
+                }
+                return self.seek(start);
+            }
+            _ if !doc.loop_enabled() => {
+                self.notice = "Enable the loop before moving it".into();
+                return;
+            }
+            LoopAction::Back => start.checked_sub(width).map(|left| (left, start)),
+            LoopAction::Forward => end.checked_add(width).map(|right| (end, right)),
+        };
+        let Some(range) = shifted.filter(|&(a, b)| a >= 0 && b <= last_tick) else {
+            self.notice = "The full loop must fit between zero and the last clip end".into();
+            return;
+        };
+        self.run(|ctl| ctl.set_loop(Some(range), true));
+    }
+
     pub fn selected(&self) -> Option<&Clip> {
         self.song
             .doc()
