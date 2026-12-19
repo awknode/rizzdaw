@@ -104,6 +104,7 @@ pub struct Editor {
     custom_preset_capture: bool,
     draft_compare: DraftCompare,
     pending_compare_restore_focus: bool,
+    pending_compare_entry_focus: bool,
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
@@ -322,6 +323,10 @@ impl Editor {
                         &view.compare_label,
                         compare_help,
                     );
+                    if self.pending_compare_entry_focus {
+                        compare_response.request_focus();
+                        self.pending_compare_entry_focus = false;
+                    }
                     if compare_response.clicked() {
                         match self.draft_compare.begin(draft) {
                             Ok(true) => self.pending_compare_restore_focus = true,
@@ -341,10 +346,12 @@ impl Editor {
                         restore.request_focus();
                         self.pending_compare_restore_focus = false;
                     }
-                    if restore.clicked()
-                        && let Err(error) = self.draft_compare.restore(draft)
-                    {
-                        self.error = Some(error);
+                    if restore.clicked() {
+                        match self.draft_compare.restore(draft) {
+                            Ok(true) => self.pending_compare_entry_focus = true,
+                            Ok(false) => {}
+                            Err(error) => self.error = Some(error),
+                        }
                     }
                 }
                 describe(

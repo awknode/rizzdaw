@@ -173,7 +173,7 @@ fn draft_compare_inspects_loaded_patch_and_restores_focus_without_mutation() {
     restore.click();
     h.run_steps(3);
     assert_eq!(h.query_all_by_label("Back to draft").count(), 0);
-    assert_eq!(h.query_all_by_label("Compare loaded patch").count(), 1);
+    assert!(h.get_by_label("Compare loaded patch").is_focused());
     assert_eq!(h.state().1.patch(), &before_patch);
     assert_eq!(h.state().1.edit_revision(), before_revision);
     assert!(h.state().1.dirty());
