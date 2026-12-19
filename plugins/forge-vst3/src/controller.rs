@@ -255,10 +255,7 @@ impl IEditControllerTrait for Plugin {
             return kInvalidArgument;
         }
         let shown = match index {
-            0..=6 => DESCRIPTORS[index]
-                .denormalize(value)
-                .map(|v| format!("{v:.3}"))
-                .unwrap_or_else(|| value.to_string()),
+            0..=6 => forge_readout(&DESCRIPTORS[index], &forge_wire(&DESCRIPTORS[index], value)),
             BEND => format!("{:+.1}%", (value * 2. - 1.) * 100.),
             SUSTAIN | ALL_NOTES_OFF | PANIC => if value >= 0.5 { "On" } else { "Off" }.to_owned(),
             PROGRAM => presets::ALL[program_index_for_normalized(value)]
@@ -307,7 +304,41 @@ impl IEditControllerTrait for Plugin {
                 return kResultOk;
             }
         }
-        let cleaned = text.trim().trim_end_matches('%');
+        let text = text.trim();
+        if index <= 6 {
+            if let Ok(parsed) = parse_forge_control(&DESCRIPTORS[index], text)
+                && let Some(value) = parsed.as_f64()
+            {
+                unsafe { out.write(value) };
+                return kResultOk;
+            }
+            let lower = text.to_ascii_lowercase();
+            if DESCRIPTORS[index].unit == "r" && lower.ends_with('%') {
+                let normalized = lower[..lower.len() - 1]
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .map(|percent| percent / 100.)
+                    .filter(|normalized| (0.0..=1.0).contains(normalized));
+                if let Some(normalized) = normalized {
+                    unsafe { out.write(normalized) };
+                    return kResultOk;
+                }
+            }
+            if matches!(index, 4 | 5) && lower.ends_with("db") {
+                let normalized = lower[..lower.len() - 2]
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|db| db.is_finite() && *db <= 0.)
+                    .and_then(|db| DESCRIPTORS[index].normalize(10f64.powf(db / 20.)));
+                if let Some(normalized) = normalized {
+                    unsafe { out.write(normalized) };
+                    return kResultOk;
+                }
+            }
+        }
+        let cleaned = text.trim_end_matches('%');
         let Ok(value) = cleaned.parse::<f64>() else {
             return kResultFalse;
         };

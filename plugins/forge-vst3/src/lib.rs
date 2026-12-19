@@ -12,7 +12,10 @@ use rizz_engine::forge_live::{
     normalized_program, patch_parameters, program_count, program_index_for_normalized,
     program_steps, push_adapter,
 };
-use rizz_vm::forge::peak::{OutputLevelMeasurement, OutputPeakMeter};
+use rizz_vm::forge::{
+    control::{parse as parse_forge_control, readout as forge_readout, wire as forge_wire},
+    peak::{OutputLevelMeasurement, OutputPeakMeter},
+};
 use std::{
     ffi::c_void,
     ptr::null_mut,

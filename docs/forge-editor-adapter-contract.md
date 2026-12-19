@@ -45,6 +45,19 @@ canonical normalized wire position. The VST3 adapter must consume that value
 directly and must not reapply taper math, invent a second conversion or expose
 dense descriptor indices.
 
+## Host string conversion
+
+`IEditController` string conversion is a host-boundary compatibility surface,
+not a second editor parser. For the seven host-backed scalars the adapter first
+uses canonical `rizz-vm::forge::control::readout`/`parse`: display strings
+carry their descriptor units (`Hz`/`kHz`, `ms`/`s`, or unitless ratio text),
+and unit-bearing input round-trips through the shared taper conversion. Bare
+normalized decimal input remains accepted for VST3 host compatibility when it
+is not already valid canonical plain input. Ratio controls additionally accept
+percent input at this host boundary, and oscillator level controls accept
+nonpositive amplitude decibels. Those compatibility forms are not canonical
+exact-entry syntax and do not change shared patch or descriptor semantics.
+
 The first plugin editor phase may expose only these host-backed scalar keys:
 
 | Canonical key | VST3 host ID | Descriptor behavior |
@@ -120,7 +133,8 @@ and displays transient adapter-local parse feedback; editing the text clears
 that feedback. A valid correction commits and closes, including a correction
 that resolves to the unchanged underlying value. Confirming the unedited
 opening text is a cancellation so rounded display text never quantizes the
-stored value.
+stored value. Transient parse feedback is clipped inside the readout rectangle
+rather than drawn over the caption or section text beneath it.
 
 Escape cancels an active edit. Focus loss, clicking outside the edit or Tab
 focus movement before confirmation also cancel without committing; Tab then

@@ -1442,6 +1442,78 @@ fn editor_exact_entry_invalid_retry_commit_focus_loss_and_host_chord() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_exact_entry_error_paints_inside_readout_box() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let timer = view.to_com_ptr::<Linux::ITimerHandler>().unwrap();
+        let parent = native_view::NativeWindow::create_test_parent(1280, 720)
+            .expect("native exact-entry paint test requires a display/window system");
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        for character in "bad".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        Linux::ITimerHandlerTrait::onTimer(&timer);
+
+        let paint = view.last_paint_commands();
+        let entry_rect = paint
+            .iter()
+            .find_map(|command| match command {
+                crate::native_view::PaintCommand::FillRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color,
+                } if *color == 0x000b_1015 => Some((*x, *y, *width, *height)),
+                _ => None,
+            })
+            .expect("exact entry must paint its readout box");
+        let error_text = paint
+            .iter()
+            .find_map(|command| match command {
+                crate::native_view::PaintCommand::Text {
+                    x, y, text, color, ..
+                } if *color == 0x00e0_6155 && text.contains("Enter a number") => {
+                    Some((*x, *y, text.clone()))
+                }
+                _ => None,
+            })
+            .expect("invalid exact input must paint transient parse feedback");
+        assert!(
+            error_text.0 >= entry_rect.0 && error_text.1 <= entry_rect.1 + entry_rect.3 as i32,
+            "parse feedback {:?} must remain inside exact-entry rect {:?}",
+            error_text,
+            entry_rect
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
 #[test]
 fn editor_exact_entry_escape_and_tab_cancel_or_move_focus() {
     unsafe {
@@ -7602,6 +7674,89 @@ fn factory_bus_mapping_and_parameter_contracts() {
             prefetch.getPrefetchableSupport(null_mut()),
             kInvalidArgument
         );
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn scalar_parameter_strings_use_canonical_units_and_host_compatibility() {
+    unsafe {
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        let mut text: String128 = zeroed();
+        let mut input;
+        let mut value;
+
+        let cutoff_1k = DESCRIPTORS[0].normalize(1000.).unwrap();
+        assert_eq!(
+            ctrl.getParamStringByValue(ID_FILTER1_CUTOFF, cutoff_1k, &mut text),
+            kResultOk
+        );
+        assert_eq!(wide_text(&text), "1.000 kHz");
+        for source in ["1.000 kHz", "1000 Hz"] {
+            input = wide(source);
+            value = 0.;
+            assert_eq!(
+                ctrl.getParamValueByString(ID_FILTER1_CUTOFF, input.as_mut_ptr(), &mut value),
+                kResultOk,
+                "parse {source}"
+            );
+            assert!((value - cutoff_1k).abs() < 1e-12, "parse {source}");
+        }
+        input = wide("0.5");
+        value = 0.;
+        assert_eq!(
+            ctrl.getParamValueByString(ID_FILTER1_CUTOFF, input.as_mut_ptr(), &mut value),
+            kResultOk,
+            "bare normalized host input remains compatible"
+        );
+        assert_eq!(value, 0.5);
+
+        let glide_250ms = DESCRIPTORS[6].normalize(0.25).unwrap();
+        assert_eq!(
+            ctrl.getParamStringByValue(ID_GLIDE_TIME, glide_250ms, &mut text),
+            kResultOk
+        );
+        assert_eq!(wide_text(&text), "250.0 ms");
+        input = wide("250 ms");
+        value = 0.;
+        assert_eq!(
+            ctrl.getParamValueByString(ID_GLIDE_TIME, input.as_mut_ptr(), &mut value),
+            kResultOk
+        );
+        assert!((value - glide_250ms).abs() < 1e-12);
+
+        input = wide("50%");
+        value = 0.;
+        assert_eq!(
+            ctrl.getParamValueByString(ID_OSC1_POS, input.as_mut_ptr(), &mut value),
+            kResultOk,
+            "ratio percentage input remains host-compatible"
+        );
+        assert_eq!(value, 0.5);
+
+        input = wide("-6.0 dB");
+        value = 0.;
+        assert_eq!(
+            ctrl.getParamValueByString(ID_OSC1_LEVEL, input.as_mut_ptr(), &mut value),
+            kResultOk,
+            "oscillator level accepts decibel input at the host boundary"
+        );
+        assert!((value - 10f64.powf(-6. / 20.)).abs() < 1e-12);
+
+        for (id, source) in [
+            (ID_OSC1_POS, "1.000 kHz"),
+            (ID_OSC1_POS, "1000 Hz"),
+            (ID_FILTER1_CUTOFF, "21 kHz"),
+        ] {
+            input = wide(source);
+            value = 0.;
+            assert_eq!(
+                ctrl.getParamValueByString(id, input.as_mut_ptr(), &mut value),
+                kResultFalse,
+                "wrong or out-of-range unit {source} must not parse"
+            );
+        }
         assert_eq!(c.terminate(), kResultOk);
     }
 }

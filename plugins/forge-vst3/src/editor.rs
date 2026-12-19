@@ -2078,13 +2078,19 @@ impl EditorView {
             },
             scale,
         );
-        let font_size = 8.5;
+        let has_error = entry.error.is_some();
+        let font_size = if has_error { 7. } else { 8.5 };
         let inset = 4.;
+        let text_top = if has_error {
+            rect.y + 0.5
+        } else {
+            rect.y + 3.5
+        };
         let text = clipped_text(&entry.text, rect.width - inset * 2., font_size);
         push_left_text(
             commands,
             &text,
-            LogicalPoint::new(rect.x + inset, rect.y + 3.5),
+            LogicalPoint::new(rect.x + inset, text_top),
             font_size,
             0x00f2_f6f4,
             scale,
@@ -2095,8 +2101,13 @@ impl EditorView {
             * font_size
             * 0.56;
         let caret_x = (rect.x + inset + prefix_width).min(rect.right() - 2.);
-        let (x1, y1) = Self::scale_point(LogicalPoint::new(caret_x, rect.y + 3.), scale);
-        let (_, y2) = Self::scale_point(LogicalPoint::new(caret_x, rect.bottom() - 3.), scale);
+        let caret_bottom = if has_error {
+            text_top + font_size + 1.
+        } else {
+            rect.bottom() - 3.
+        };
+        let (x1, y1) = Self::scale_point(LogicalPoint::new(caret_x, text_top), scale);
+        let (_, y2) = Self::scale_point(LogicalPoint::new(caret_x, caret_bottom), scale);
         commands.push(PaintCommand::Line {
             x1,
             y1,
@@ -2106,11 +2117,12 @@ impl EditorView {
             color: 0x00f2_f6f4,
         });
         if let Some(error) = entry.error.as_ref() {
+            let error_font = 5.8;
             push_left_text(
                 commands,
-                &clipped_text(error, 150., 6.8),
-                LogicalPoint::new(rect.x + 1., rect.bottom() + 1.),
-                6.8,
+                &clipped_text(error, rect.width - 2., error_font),
+                LogicalPoint::new(rect.x + 1., rect.bottom() - error_font - 1.),
+                error_font,
                 0x00e0_6155,
                 scale,
             );
