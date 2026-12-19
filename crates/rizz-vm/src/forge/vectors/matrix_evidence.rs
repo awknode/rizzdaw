@@ -42,6 +42,8 @@ pub struct MatrixSectionVectorReport {
     pub compact_hit_geometry_valid: bool,
     pub expanded_hit_geometry_valid: bool,
     pub compact_focus_orders: Vec<usize>,
+    pub unordered_file_slot_order: Vec<u64>,
+    pub unordered_file_focus_order_valid: bool,
     pub semantic_contract: &'static str,
 }
 
@@ -310,6 +312,37 @@ pub fn validate_matrix_section_vectors(
         return Err("matrix logical hit geometry mismatch".into());
     }
 
+    let unordered_patch = json!({
+        "version":1,
+        "set":{},
+        "route":[
+            route(2,"lfo2","filter1.cutoff",0.),
+            route(1,"lfo1","filter1.cutoff",0.),
+        ]
+    });
+    let unordered_draft = Draft::new(target, unordered_patch)?;
+    let unordered_height = matrix_section_required_height(false, 2, true);
+    let unordered = matrix_section_view(&unordered_draft, 800., unordered_height)?;
+    let unordered_file_slot_order = unordered
+        .rows
+        .iter()
+        .map(|row| row.slot)
+        .collect::<Vec<_>>();
+    let unordered_file_focus_order_valid = unordered_file_slot_order == [1, 2]
+        && unordered.rows.len() == 2
+        && unordered.rows[0].source.focus_order == 1
+        && unordered.rows[0].remove.focus_order == 5
+        && unordered.rows[1].source.focus_order == 6
+        && unordered.rows[1].remove.focus_order == 10
+        && unordered
+            .add_route
+            .as_ref()
+            .map(|button| button.focus_order)
+            == Some(11);
+    if !unordered_file_focus_order_valid {
+        return Err("matrix unordered file slot/focus ordering mismatch".into());
+    }
+
     Ok(MatrixSectionVectorReport {
         source_choice_count: first.source.choices.len(),
         via_choice_count: first.via.choices.len(),
@@ -341,6 +374,8 @@ pub fn validate_matrix_section_vectors(
         compact_hit_geometry_valid,
         expanded_hit_geometry_valid,
         compact_focus_orders,
+        unordered_file_slot_order,
+        unordered_file_focus_order_valid,
         semantic_contract: "existing routes expose exact canonical source/via/destination choices, signed bipolar depth through ScalarTransaction, removal through set_route_present, and whole-draft cancellation; hosts own focus, pixels, undo and publication",
     })
 }

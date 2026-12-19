@@ -506,7 +506,8 @@ pub fn matrix_section_view(
     width: f32,
     height: f32,
 ) -> Result<MatrixSectionView, String> {
-    let routes = draft.routes();
+    let mut routes = draft.routes().to_vec();
+    routes.sort_by_key(|route| route["slot"].as_u64().unwrap_or(u64::MAX));
     let row_count = routes.len();
     let add_slot = draft.first_free_route_slot();
     let frame = matrix_section_frame(width, height, row_count, add_slot.is_some())?;
