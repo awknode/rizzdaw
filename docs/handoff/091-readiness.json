@@ -804,13 +804,18 @@
           "label": "Current dispatch",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828698376"
+        },
+        {
+          "label": "RE 251cba2f schema-v3 and source concurrence",
+          "path": "docs/evidence/091-rehearsal-251cba-re-source-concurrence.json",
+          "type": "local"
         }
       ],
       "id": "artifact-final-rc4-combined-zip",
       "owner": "Windows integrator",
       "sha256": null,
-      "status": "pending",
-      "title": "Final combined RC4 ZIP including verified packaging, independently accepted usability r4/successor and owner-directed post-R2 inputs"
+      "status": "in_progress",
+      "title": "Final combined RC4 ZIP from exact detached 251cba2f \u2014 one private production attempt authorized, artifact still pending"
     }
   ],
   "deferred_features": [
@@ -2098,12 +2103,12 @@
       "Linux x86-64 GNU for platform-independent release-engineering checks",
       "Python 3.12+ for smoke/compatibility checks"
     ],
-    "candidate_source_revision": null,
-    "candidate_stage": "publication-hold-final-combined-rc4-pending",
-    "candidate_tree": null,
-    "generated_utc": "2026-12-19T01:08:00Z",
+    "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
+    "candidate_stage": "publication-hold-final-combined-rc4-private-zip-authorized-pending-artifact",
+    "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
+    "generated_utc": "2026-12-19T02:08:00Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
-    "publication_hold": "active \u2014 no publication, tag or release until final combined RC4 source/tree/ZIP, exact artifact verification, exact R4/successor native runtime acceptance, composition manifest, visual/hardware gates and owner authorization are complete",
+    "publication_hold": "active \u2014 no publication, tag or release until exact final ZIP production, artifact verification, recipient-bound transfer, final runtime/compatibility/rollback evidence, physical hardware rows and owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
     "status": "in_progress",
     "supported_operating_systems": [
@@ -2504,15 +2509,60 @@
           "label": "fadfa7ee composition-source negative output",
           "path": "docs/evidence/091-branch-tip-fadfa-composition-source-negative.json",
           "type": "local"
+        },
+        {
+          "label": "RE 251cba2f schema-v3 and source concurrence",
+          "path": "docs/evidence/091-rehearsal-251cba-re-source-concurrence.json",
+          "type": "local"
+        },
+        {
+          "label": "producer schema-v3 machine evidence",
+          "path": "docs/evidence/091-rehearsal-251cba-producer-v3-evidence.json",
+          "type": "local"
+        },
+        {
+          "label": "RE schema-v3 checker replay 8/8",
+          "path": "docs/evidence/091-rehearsal-251cba-producer-v3-check.json",
+          "type": "local"
+        },
+        {
+          "label": "pre-artifact composition manifest",
+          "path": "docs/evidence/091-rehearsal-251cba-preartifact-composition-manifest.json",
+          "type": "local"
+        },
+        {
+          "label": "pre-artifact composition check 35/2",
+          "path": "docs/evidence/091-rehearsal-251cba-preartifact-composition-check.json",
+          "type": "local"
+        },
+        {
+          "label": "final composition-source recheck 38/38",
+          "path": "docs/evidence/091-rehearsal-251cba-final-source-recheck.json",
+          "type": "local"
+        },
+        {
+          "label": "final overlay recheck zero mismatches",
+          "path": "docs/evidence/091-rehearsal-251cba-final-overlay-recheck.json",
+          "type": "local"
+        },
+        {
+          "label": "Windows integrator source/manifest freeze",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7858879280"
+        },
+        {
+          "label": "Linux packaging-concurrence instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7858893949"
         }
       ],
       "gate_type": "existing_gate",
       "id": "candidate-not-selected",
-      "impact": "Combined candidates 7d8cb2f9, 0419f27b and 0b602fac remain rejected and their declared ZIPs must not be transferred. The sole admitted C1 development-rehearsal target is detached exact 251cba2fcef174b59c52d2cba01e2ea59245409e / tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44: hardened RE source admission passes 38/38, one locked Linux Studio compile passed, and guard-aware overlay checker 69f2387435b2b0c764256d812196d655132ec087 passes exact 251cba2f with zero mismatches. Windows QA exact 251cba2f focused evidence passed 7/7 live Space/transport checks; Linux reconciliation closes the live Space blocker, and QA control accepts the C1 development-rehearsal product scope within cloud-hardware limits. This is not final-candidate acceptance. RE runtime schema-v3 reconciliation of the published narrative evidence is 5/8: exact candidate/binary identity shape, geometry coverage and focused Space isolation pass, but amended matrix coverage fails because published P1/P2 cloud rows are 1584x1120 rather than primary-desktop 1920x1080-or-larger and P1 full interaction is incomplete; matrix-wide interaction coverage fails for lack of pointer activation of recovery controls; Recover click/restore proof fails because published P1 restoration is Enter-based, not a pointer click. The Windows Integrator exact producer 251cba2f binary bytes/hash and P1 pointer Recover click-through are still missing, machine-readable producer/QA schema-v3 evidence has not been supplied, and inherited d016680d rows must remain attributed to that distinct parent binary even though welcome.rs is unchanged. Branch descendants 9f932476 and fadfa7ee remain excluded because they descend from the broad all-Welcome transport exemption; RE independently confirms fadfa7ee is a test-only 18-line insertion over 9f932476 with no production delta, still fails the guard-aware overlay with exactly studio.rs/welcome.rs mismatches and composition source 37/1, so their tests/geometry are supplementary only. No final combined source freeze, composition manifest, formal ZIP, private transfer, final artifact matrix, physical hardware coverage or publication authorization exists yet.",
+      "impact": "Combined candidates 7d8cb2f9, 0419f27b and 0b602fac remain rejected and their declared ZIPs must not be transferred; branch descendants 9f932476/fadfa7ee remain excluded. Exact detached 251cba2fcef174b59c52d2cba01e2ea59245409e / tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44 is now the selected final combined source for one private ZIP production attempt: RE independently replays producer schema-v3 evidence 8/8, composition-source 38/38 and overlay 69f23874 with zero mismatches, verifies the clean detached local source and exact producer binary 63,139,840 bytes / cee481ae443680ffec6d6102d7058d209ba9beeb5b1e296fe83819fd0ea63dc1, and validates the frozen pre-artifact composition manifest 35/2 with exactly artifact-identity and deterministic-repack pending because no ZIP exists yet. This is source/packaging concurrence only \u2014 not final artifact acceptance, transfer acceptance, final QA verification or publication authorization.",
       "owner": "Windows integrator",
-      "recommended_resolution": "Windows Integrator uses a fresh detached exact 251cba2f checkout, confirms tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44, declares the exact producer development binary bytes/SHA-256/build commands/delta, and executes/publishes P1 pointer Recover click-through with original-integrity and guarded-save evidence. Windows producer/QA then supply machine-readable schema-v3 evidence pinned by --expected-candidate-revision 251cba2fcef174b59c52d2cba01e2ea59245409e and --expected-candidate-tree 1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44, preserving separate binary attribution for exact and inherited rows. Linux consolidates the four reports before assembly. Treat true P1/P2 primary-desktop, OS-DPI, real-GPU and physical-endpoint rows as mandatory final hardware coverage; do not respin solely for the already-closed live Space defect or for test-only descendants. Only after reconciliation, freeze the exact reviewed source or a separately admitted successor, produce the composition manifest and one deterministic POSIX ZIP through RE. Do not package fadfa7ee, 9f932476, branch HEAD or any unreviewed successor.",
+      "recommended_resolution": "Windows Integrator may produce exactly one deterministic private POSIX ZIP from the clean detached exact 251cba2f worktree using the pinned scripts/package.ps1 and scripts/zip_package.py commands recorded in the concurrence evidence. Record exact bytes/SHA-256/inventory, raw POSIX member names and byte-identical deterministic repack, complete the two pending manifest artifact rows, then use the recipient-bound private transfer path for independent QA rehash and final artifact verification. Do not substitute branch HEAD, 9f932476, fadfa7ee or any unreviewed successor.",
       "required_evidence": "",
-      "required_verification": "Structured schema-v3 evidence must pass docs/handoff/check_welcome_recovery_successor.py with external exact candidate arguments 251cba2fcef174b59c52d2cba01e2ea59245409e/1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44. Current diagnostic narrative-derived evidence passes 5/8 and fails exactly: amended-c1-runtime-matrix (P1/P2 primary-desktop and full interaction), interaction-coverage (pointer activation), and recover-click-restore-proof. Required closure is exact producer binary identity plus P1 pointer Recover restoration, correct project/newest autosave/original unchanged/guarded Save/explicit Save As, matrix-wide pointer/keyboard/focus/scrolling/session-only/background-inertness evidence, P1/P2 primary-desktop coverage where physically available, C/K/E representative-client evidence, explicit focused Space activation/transport isolation, geometry coverage across 0/1/2/4/8 offers and both notice states/scales, and clear binary attribution for inherited rows. Exact final commit/tree plus ZIP SHA-256, composition manifest, successor-aware overlay witness, fresh consolidated verification, physical hardware rows and evidence reuse/invalidation closure remain mandatory before final acceptance.",
+      "required_verification": "Before final candidate acceptance: exact artifact identity/hash/inventory/raw central-directory audit, deterministic byte-identical repack, completed composition manifest 37/37, recipient-bound transfer and independent QA rehash, consolidated verification, runtime/compatibility/rollback evidence on the extracted package, physical primary-desktop/GPU/DPI/audio-endpoint rows, evidence reuse/invalidation closure and explicit owner publication authorization. Schema-v3 development-rehearsal evidence is closed at 8/8 subject to the recorded geometry-command erratum; final artifact scopes remain open.",
       "status": "in_progress",
       "title": "Final combined RC4 revision/tree/ZIP is held pending formal assembly"
     },
@@ -3166,15 +3216,40 @@
           "label": "Windows QA a7659e78 native matrix and UI overlap failure",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7848167981"
+        },
+        {
+          "label": "RE 251cba2f schema-v3 and source concurrence",
+          "path": "docs/evidence/091-rehearsal-251cba-re-source-concurrence.json",
+          "type": "local"
+        },
+        {
+          "label": "pre-artifact composition manifest",
+          "path": "docs/evidence/091-rehearsal-251cba-preartifact-composition-manifest.json",
+          "type": "local"
+        },
+        {
+          "label": "pre-artifact composition check 35/2",
+          "path": "docs/evidence/091-rehearsal-251cba-preartifact-composition-check.json",
+          "type": "local"
+        },
+        {
+          "label": "Windows integrator source/manifest freeze",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7858879280"
+        },
+        {
+          "label": "Linux packaging-concurrence instruction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7858893949"
         }
       ],
       "gate_type": "existing_gate",
       "id": "release-zip-missing",
-      "impact": "No acceptable final combined source or ZIP exists. Exact R4 f92979da is independently accepted only in isolated usability scope. Declared 8acc39c5/artifact d955cce93d28d23c447718c5bad5c57ee33ff18b0b53004d4d85b58252990c9b is rejected as final-candidate evidence because device memory is excluded without owner deferral and QA exposed real Welcome manual-union layout defects; archive/repack/recovery/manual-conflict rows remain scoped staging evidence only. Declared 0419f27b/artifact 0b653d4e96d0c91b17335a56a1e6c59874839a4328cecea66eccff994ba05f30 is likewise rejected before transfer because the source candidate fails usable-recovery-surface and test-hygiene admission. Declared 0b602fac/artifact c85bf21815d4628cf6ad2d74090a81208868ce35b1f0b5ed10ae3d5c99629071 is also rejected before transfer because it is a test-only descendant preserving the same unusable product layout. Final packaging remains blocked.",
+      "impact": "No final combined RC4 ZIP exists yet, but exact source/packaging concurrence is now granted for one private ZIP production attempt from detached 251cba2f. Prior artifacts remain rejected or out of scope: 8acc39c5/d955cce9, 0419f27b/0b653d4e, 0b602fac/c85bf218 and the byte-identical c85bf218 copy observed in the local rc4dry worktree must not be transferred. The pending ZIP is not accepted merely by production; it remains unverified until exact hash, inventory, repack, transfer and final QA evidence close.",
       "owner": "Windows integrator",
-      "recommended_resolution": "Produce a new final combined ZIP only after exact R4 f92979da or successor is independently accepted and integrated; do not rerun D3CBAE9A, treat B958C2C7 as final evidence, or promote bd868997.",
+      "recommended_resolution": "Produce exactly one deterministic private POSIX ZIP now from the clean detached exact 251cba2f worktree using the pinned package/zip commands, then complete artifact identity and deterministic-repack rows before the sole recipient-bound transfer. Do not rerun D3CBAE9A, treat B958C2C7 as final evidence, reuse c85bf218/0b653d4e/d955cce9, or package branch HEAD/fadfa7ee/9f932476.",
       "required_verification": "Fresh exact final ZIP transfer/hash, raw archive integrity, strict archive/tree audit, manifest comparison, assets, notices, README, inventories, version, smoke, compatibility, upgrade/rollback, deterministic repack and archiver provenance",
-      "status": "failed",
+      "status": "in_progress",
       "title": "No accepted final combined RC4 ZIP exists; replacement notices-only ZIP is verified but out of final scope"
     },
     {
