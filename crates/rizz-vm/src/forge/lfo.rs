@@ -399,6 +399,20 @@ fn bind_scalar(draft: &Draft, n: usize, suffix: &str) -> Result<ScalarControl, S
     ScalarControl::bind(draft, key).ok_or_else(|| format!("Missing Forge LFO control {key}"))
 }
 
+struct LfoScalarSpec<'a> {
+    suffix: &'a str,
+    caption: &'a str,
+    bounds: LogicalRect,
+    focus_order: usize,
+}
+
+struct LfoChoiceState<'a> {
+    sync: &'a str,
+    origin: &'a str,
+    global: bool,
+    pattern_active: bool,
+}
+
 fn scalar_activity(suffix: &str, shape: &str, sync: &str) -> (LfoControlActivity, bool, String) {
     match suffix {
         "rate" if sync != "free" => (
@@ -422,14 +436,17 @@ fn scalar_activity(suffix: &str, shape: &str, sync: &str) -> (LfoControlActivity
 
 fn lfo_scalar_view(
     control: &ScalarControl,
-    caption: &str,
+    spec: LfoScalarSpec<'_>,
     section_title: &str,
-    suffix: &str,
     shape: &str,
     sync: &str,
-    bounds: LogicalRect,
-    focus_order: usize,
 ) -> Result<LfoScalarView, String> {
+    let LfoScalarSpec {
+        suffix,
+        caption,
+        bounds,
+        focus_order,
+    } = spec;
     let (taper, physical_value) = match control.descriptor().taper {
         Taper::Linear => (LfoScalarTaper::Linear, control.plain().unwrap_or_default()),
         Taper::Log => (LfoScalarTaper::Log, control.plain().unwrap_or_default()),
@@ -502,11 +519,14 @@ fn disabled_reason(
     key: &str,
     candidate: &str,
     candidate_wire: &Value,
-    sync: &str,
-    origin: &str,
-    global: bool,
-    pattern_active: bool,
+    state: &LfoChoiceState<'_>,
 ) -> Option<String> {
+    let LfoChoiceState {
+        sync,
+        origin,
+        global,
+        pattern_active,
+    } = *state;
     if candidate_valid(draft, key, candidate_wire) {
         return None;
     }
@@ -533,10 +553,7 @@ fn lfo_choice_view(
     control: &ScalarControl,
     caption: &str,
     section_title: &str,
-    sync: &str,
-    origin: &str,
-    global: bool,
-    pattern_active: bool,
+    state: &LfoChoiceState<'_>,
     bounds: LogicalRect,
     focus_order: usize,
 ) -> Result<LfoChoiceView, String> {
@@ -554,16 +571,7 @@ fn lfo_choice_view(
         .enumerate()
         .map(|(index, item)| {
             let wire_value = choice_wire(control, index, items.len());
-            let disabled_reason = disabled_reason(
-                draft,
-                control.key(),
-                item,
-                &wire_value,
-                sync,
-                origin,
-                global,
-                pattern_active,
-            );
+            let disabled_reason = disabled_reason(draft, control.key(), item, &wire_value, state);
             LfoChoiceOptionView {
                 value: (*item).to_owned(),
                 label: super::control::readout(control.descriptor(), &wire_value),
@@ -625,15 +633,18 @@ pub fn lfo_section_view(
         .get(&pattern_key)
         .is_some_and(|v| !v.is_null());
     let section_title = section.accessibility_caption();
+    let choice_state = LfoChoiceState {
+        sync: &sync_value,
+        origin: &origin_value,
+        global: global_value,
+        pattern_active,
+    };
     let shape = lfo_choice_view(
         draft,
         &shape_control,
         "Shape",
         section_title,
-        &sync_value,
-        &origin_value,
-        global_value,
-        pattern_active,
+        &choice_state,
         frame.shape_bounds,
         1,
     )?;
@@ -642,10 +653,7 @@ pub fn lfo_section_view(
         &sync_control,
         "Division",
         section_title,
-        &sync_value,
-        &origin_value,
-        global_value,
-        pattern_active,
+        &choice_state,
         frame.sync_bounds,
         2,
     )?;
@@ -654,10 +662,7 @@ pub fn lfo_section_view(
         &origin_control,
         "Origin",
         section_title,
-        &sync_value,
-        &origin_value,
-        global_value,
-        pattern_active,
+        &choice_state,
         frame.origin_bounds,
         3,
     )?;
@@ -666,10 +671,7 @@ pub fn lfo_section_view(
         &global_control,
         "Global",
         section_title,
-        &sync_value,
-        &origin_value,
-        global_value,
-        pattern_active,
+        &choice_state,
         frame.global_bounds,
         4,
     )?;
@@ -678,10 +680,7 @@ pub fn lfo_section_view(
         &bipolar_control,
         "Bipolar",
         section_title,
-        &sync_value,
-        &origin_value,
-        global_value,
-        pattern_active,
+        &choice_state,
         frame.bipolar_bounds,
         5,
     )?;
@@ -691,13 +690,15 @@ pub fn lfo_section_view(
         let control = bind_scalar(draft, n, suffix)?;
         scalar_controls.push(lfo_scalar_view(
             &control,
-            SCALAR_CAPTIONS[index],
+            LfoScalarSpec {
+                suffix,
+                caption: SCALAR_CAPTIONS[index],
+                bounds: frame.scalar_control_bounds[index],
+                focus_order: index + 6,
+            },
             section_title,
-            suffix,
             &shape_value,
             &sync_value,
-            frame.scalar_control_bounds[index],
-            index + 6,
         )?);
     }
 
