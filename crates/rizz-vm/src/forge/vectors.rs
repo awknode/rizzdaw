@@ -6760,11 +6760,12 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         || numeric_factory_exact.exact != Some(true)
         || ambiguous.kind != "ambiguous_reference"
         || ambiguous.candidates != Some(3)
+        || ambiguous.visual_caption != "Ambiguous reference · embedded sound"
         || !ambiguous
             .accessibility_caption
             .contains("embedded sound remains available")
         || missing.kind != "missing_reference"
-        || missing.visual_caption != "Missing preset reference"
+        || missing.visual_caption != "Missing reference · embedded sound"
         || !missing
             .accessibility_caption
             .contains("embedded sound remains available")

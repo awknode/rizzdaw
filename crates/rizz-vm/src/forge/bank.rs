@@ -680,8 +680,8 @@ impl PortablePatchProvenance {
             Self::EmbeddedCustom => "Embedded custom".into(),
             Self::Referenced { exact: true, .. } => "Preset reference".into(),
             Self::Referenced { exact: false, .. } => "Modified preset reference".into(),
-            Self::AmbiguousReference { .. } => "Ambiguous preset reference".into(),
-            Self::MissingReference { .. } => "Missing preset reference".into(),
+            Self::AmbiguousReference { .. } => "Ambiguous reference · embedded sound".into(),
+            Self::MissingReference { .. } => "Missing reference · embedded sound".into(),
         }
     }
 
@@ -1046,5 +1046,37 @@ mod tests {
             [portable_entry_identity_key("bank", "missing")]
         );
         assert_ne!(set.entries[0].identity_key, set.entries[1].identity_key);
+    }
+    #[test]
+    fn mappings_and_entry_order_affect_bank_fingerprint() {
+        let patch = patch_with_token(None);
+        let entry = |key: &str, mappings| PortableBankEntryInput {
+            key: key.into(),
+            name: "Same".into(),
+            patch: patch.clone(),
+            mappings,
+        };
+        let plain = PortableBank::new("bank", "Bank", vec![entry("a", vec![])]).unwrap();
+        let mapped = PortableBank::new(
+            "bank",
+            "Bank",
+            vec![entry(
+                "a",
+                vec![Mapping {
+                    label: "Macro".into(),
+                    key: "macro1".into(),
+                }],
+            )],
+        )
+        .unwrap();
+        assert_ne!(plain.fingerprint, mapped.fingerprint);
+
+        let forward =
+            PortableBank::new("bank", "Bank", vec![entry("a", vec![]), entry("b", vec![])])
+                .unwrap();
+        let reverse =
+            PortableBank::new("bank", "Bank", vec![entry("b", vec![]), entry("a", vec![])])
+                .unwrap();
+        assert_ne!(forward.fingerprint, reverse.fingerprint);
     }
 }
