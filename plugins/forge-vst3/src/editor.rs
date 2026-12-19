@@ -21,7 +21,7 @@ use rizz_vm::forge::{
         rotary_playable_flow_layout,
     },
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
-    envelope::{env1_adsr_view, envelope_adsr_required_height},
+    envelope::{envelope_adsr_required_height, envelope_adsr_view, envelope_target_selection_view},
     filter::{
         FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView, filter_response_required_height,
     },
@@ -63,7 +63,7 @@ use vst3::Steinberg::Linux::IRunLoopTrait;
 const MAX_WIDTH: i32 = 4096;
 const MAX_HEIGHT: i32 = 4096;
 const SCALAR_SURFACE_COUNT: usize = 7;
-const ENV_CONTROL_OFFSET: usize = SCALAR_SURFACE_COUNT;
+pub(crate) const ENV_CONTROL_OFFSET: usize = SCALAR_SURFACE_COUNT;
 const ENV_CONTINUOUS_SURFACE_COUNT: usize = ENV1_CONTINUOUS_LOCAL_COUNT;
 const ENV_RETRIGGER_CONTROL: usize = ENV_CONTROL_OFFSET + ENV_CONTINUOUS_SURFACE_COUNT;
 const ENV_SURFACE_COUNT: usize = ENV_CONTINUOUS_SURFACE_COUNT + 1;
@@ -106,6 +106,9 @@ const PERFORM_CONTROL_OFFSET: usize = VOICE_CONTROL_OFFSET + VOICE_LOCAL_SURFACE
 const MACRO_SURFACE_COUNT: usize = 8;
 const PERFORMANCE_SURFACE_COUNT: usize = 4;
 const PERFORM_FOCUS_SURFACE_COUNT: usize = MACRO_SURFACE_COUNT + PERFORMANCE_SURFACE_COUNT;
+const ENV_TARGET_CONTROL_OFFSET: usize = PERFORM_CONTROL_OFFSET + PERFORM_FOCUS_SURFACE_COUNT;
+const ENV_TARGET_SURFACE_COUNT: usize = 3;
+const ENV_RESET_CONTROL: usize = ENV_TARGET_CONTROL_OFFSET + ENV_TARGET_SURFACE_COUNT;
 const PERFORMANCE_ROW_HEIGHT: f32 = 58.;
 const PERFORM_SECTION_SPACING: f32 = 8.;
 const MOD_SECTION_SELECTOR_HEIGHT: f32 = 22.;
@@ -127,6 +130,24 @@ enum EditorPage {
 enum ModulationSection {
     Lfo,
     Matrix,
+}
+
+fn env_target_control_index(index: usize) -> usize {
+    ENV_TARGET_CONTROL_OFFSET + index
+}
+
+fn env_target_control_parts(control: usize) -> Option<usize> {
+    (ENV_TARGET_CONTROL_OFFSET..ENV_TARGET_CONTROL_OFFSET + ENV_TARGET_SURFACE_COUNT)
+        .contains(&control)
+        .then(|| control - ENV_TARGET_CONTROL_OFFSET)
+}
+
+fn envelope_lane_key(selection: usize, lane: usize) -> Option<String> {
+    if !(1..=3).contains(&selection) || lane >= ENV1_LOCAL_KEYS.len() {
+        return None;
+    }
+    let suffix = ENV1_LOCAL_KEYS[lane].strip_prefix("env1.")?;
+    Some(format!("env{selection}.{suffix}"))
 }
 
 fn filter_control_index(filter_index: usize, lane: usize) -> usize {
@@ -439,6 +460,7 @@ struct EditorViewState {
     browser_key_consumed: Option<ConsumedKey>,
     exact_key_consumed: Option<ConsumedKey>,
     reset_key_consumed: Option<ConsumedKey>,
+    env_button_key_consumed: Option<ConsumedKey>,
     escape_key_consumed: bool,
     parent: usize,
     #[cfg(windows)]
@@ -457,6 +479,10 @@ struct EditorViewState {
     hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
     env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
     env_retrigger_bounds: LogicalRect,
+    env_selector_bounds: [LogicalRect; ENV_TARGET_SURFACE_COUNT],
+    env_reset_bounds: LogicalRect,
+    env_reset_enabled: bool,
+    env_selection: usize,
     filter_hit_regions: [Option<RotaryControlLayout>; FILTER_RESONANCE_SURFACE_COUNT],
     filter_choice_bounds: [LogicalRect; 6],
     filter_preview_bounds: [LogicalRect; 2],
@@ -570,6 +596,9 @@ struct PaintedVisualScene {
     hit_regions: [Option<RotaryControlLayout>; SCALAR_SURFACE_COUNT],
     env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
     env_retrigger_bounds: LogicalRect,
+    env_selector_bounds: [LogicalRect; ENV_TARGET_SURFACE_COUNT],
+    env_reset_bounds: LogicalRect,
+    env_reset_enabled: bool,
     filter_hit_regions: [Option<RotaryControlLayout>; FILTER_RESONANCE_SURFACE_COUNT],
     filter_choice_bounds: [LogicalRect; 6],
     filter_preview_bounds: [LogicalRect; 2],
@@ -1194,10 +1223,19 @@ struct EnvSectionPaintInput {
     origin: LogicalPoint,
     width: f32,
     height: f32,
+    selection: usize,
     focused: bool,
     focused_control: usize,
     gesture_control: Option<usize>,
     scale: f32,
+}
+
+struct EnvSectionHitTargets<'a> {
+    hit_regions: &'a mut [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
+    retrigger_bounds: &'a mut LogicalRect,
+    selector_bounds: &'a mut [LogicalRect; ENV_TARGET_SURFACE_COUNT],
+    reset_bounds: &'a mut LogicalRect,
+    reset_enabled: &'a mut bool,
 }
 
 #[cfg(test)]
@@ -1296,6 +1334,7 @@ impl EditorView {
                 browser_key_consumed: None,
                 exact_key_consumed: None,
                 reset_key_consumed: None,
+                env_button_key_consumed: None,
                 parent: 0,
                 #[cfg(windows)]
                 native_event_liveness: Rc::new(()),
@@ -1313,6 +1352,10 @@ impl EditorView {
                 hit_regions: std::array::from_fn(|_| None),
                 env_hit_regions: std::array::from_fn(|_| None),
                 env_retrigger_bounds: LogicalRect::new(0., 0., 0., 0.),
+                env_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                env_reset_bounds: LogicalRect::new(0., 0., 0., 0.),
+                env_reset_enabled: false,
+                env_selection: 1,
                 filter_hit_regions: std::array::from_fn(|_| None),
                 filter_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
@@ -1435,12 +1478,15 @@ impl EditorView {
         self.scalar.lock().unwrap().begin(key)
     }
 
-    fn scalar_control_key(index: usize) -> Option<String> {
+    fn scalar_control_key(&self, index: usize) -> Option<String> {
         if index < SCALAR_SURFACE_COUNT {
             Some(DESCRIPTORS[index].key.into())
-        } else if index < ENV_CONTROL_OFFSET + ENV_SURFACE_COUNT {
-            Some(ENV1_LOCAL_KEYS[index - ENV_CONTROL_OFFSET].into())
-        } else if index < FILTER_CONTROL_OFFSET + FILTER_LOCAL_SURFACE_COUNT {
+        } else if (ENV_CONTROL_OFFSET..=ENV_RETRIGGER_CONTROL).contains(&index) {
+            let selection = self.state.lock().unwrap().env_selection;
+            envelope_lane_key(selection, index - ENV_CONTROL_OFFSET)
+        } else if (FILTER_CONTROL_OFFSET..FILTER_CONTROL_OFFSET + FILTER_LOCAL_SURFACE_COUNT)
+            .contains(&index)
+        {
             Some(FILTER_LOCAL_KEYS[index - FILTER_CONTROL_OFFSET].into())
         } else if index < OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT {
             Some(OSCILLATOR_LOCAL_KEYS[index - OSC_CONTROL_OFFSET].into())
@@ -1480,7 +1526,7 @@ impl EditorView {
                 scalar.begin_performance_mapping(mapping)
             };
         }
-        let Some(key) = Self::scalar_control_key(index) else {
+        let Some(key) = self.scalar_control_key(index) else {
             return kInvalidArgument;
         };
         if let Some((item, _)) = voice_control_parts(index) {
@@ -1614,6 +1660,8 @@ impl EditorView {
                     .is_some_and(|index| performance_enabled.get(index).copied().unwrap_or(false))
         } else {
             control_index < SCALAR_SURFACE_COUNT
+                || (ENV_CONTROL_OFFSET..ENV_CONTROL_OFFSET + ENV_CONTINUOUS_SURFACE_COUNT)
+                    .contains(&control_index)
         }
     }
 
@@ -1624,6 +1672,14 @@ impl EditorView {
                 .hit_regions
                 .get(control_index)
                 .and_then(Option::as_ref)
+                .map(|layout| layout.readout_rect);
+        }
+        if (ENV_CONTROL_OFFSET..ENV_CONTROL_OFFSET + ENV_CONTINUOUS_SURFACE_COUNT)
+            .contains(&control_index)
+            && state.page == EditorPage::Play
+        {
+            return state.env_hit_regions[control_index - ENV_CONTROL_OFFSET]
+                .as_ref()
                 .map(|layout| layout.readout_rect);
         }
         if let Some(index) = macro_control_parts(control_index)
@@ -1666,6 +1722,15 @@ impl EditorView {
         {
             return Self::exact_control_visible(control, state.page, state.performance_enabled)
                 .then_some(control);
+        }
+        if state.page == EditorPage::Play
+            && let Some(index) = state.env_hit_regions.iter().position(|layout| {
+                layout.as_ref().is_some_and(|layout| {
+                    rotary_control_hit(layout, point) && layout.readout_rect.contains(point)
+                })
+            })
+        {
+            return Some(ENV_CONTROL_OFFSET + index);
         }
         if state.page == EditorPage::Perform && state.perform_viewport_bounds.contains(point) {
             if let Some(index) = state.macro_hit_regions.iter().position(|layout| {
@@ -1722,7 +1787,7 @@ impl EditorView {
         if self.exact_entry_active() {
             self.cancel_exact_entry();
         }
-        let key = Self::scalar_control_key(control_index);
+        let key = self.scalar_control_key(control_index);
         if key.is_none() && performance_control_parts(control_index).is_none() {
             return false;
         }
@@ -1784,7 +1849,7 @@ impl EditorView {
                 .unwrap()
                 .performance_mapping_parse_error(mapping, text);
         }
-        let key = Self::scalar_control_key(control_index)?;
+        let key = self.scalar_control_key(control_index)?;
         let descriptor = V1::get(&key)?;
         parse(descriptor, text).err()
     }
@@ -2009,19 +2074,38 @@ impl EditorView {
         if state.page != EditorPage::Play {
             return false;
         }
+        let mut visible = (0..ROTARY_HOST_BACKED_KEYS.len()).collect::<Vec<_>>();
+        let env_visible = state.env_retrigger_bounds.width > 0.
+            || state.env_hit_regions.iter().any(Option::is_some);
+        if env_visible {
+            visible.extend((0..ENV_CONTINUOUS_SURFACE_COUNT).map(|lane| ENV_CONTROL_OFFSET + lane));
+            visible.push(ENV_RETRIGGER_CONTROL);
+            if state.env_reset_enabled {
+                visible.push(ENV_RESET_CONTROL);
+            }
+            visible.extend(
+                state
+                    .env_selector_bounds
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, bounds)| bounds.width > 0.)
+                    .map(|(index, _)| env_target_control_index(index)),
+            );
+        }
+        if visible.is_empty() {
+            return false;
+        }
         let current = state.focused_control;
-        let next = if current < ROTARY_HOST_BACKED_KEYS.len() {
+        let next = if let Some(position) = visible.iter().position(|control| *control == current) {
             if reverse {
-                current
-                    .checked_sub(1)
-                    .unwrap_or(ROTARY_HOST_BACKED_KEYS.len() - 1)
+                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)]
             } else {
-                (current + 1) % ROTARY_HOST_BACKED_KEYS.len()
+                visible[(position + 1) % visible.len()]
             }
         } else if reverse {
-            ROTARY_HOST_BACKED_KEYS.len() - 1
+            visible[visible.len() - 1]
         } else {
-            0
+            visible[0]
         };
         state.focused_control = next;
         true
@@ -2936,23 +3020,31 @@ impl EditorView {
         Some(())
     }
 
-    fn push_env1_section_commands(
+    fn push_env_section_commands(
         commands: &mut Vec<PaintCommand>,
         draft: &rizz_vm::forge::Draft,
         input: EnvSectionPaintInput,
-        hit_regions: &mut [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT],
-        retrigger_bounds: &mut LogicalRect,
+        hits: EnvSectionHitTargets<'_>,
     ) -> Option<()> {
         let EnvSectionPaintInput {
             origin,
             width,
             height,
+            selection,
             focused,
             focused_control,
             gesture_control,
             scale,
         } = input;
-        let view = env1_adsr_view(draft, width, height).ok()?;
+        let EnvSectionHitTargets {
+            hit_regions,
+            retrigger_bounds,
+            selector_bounds,
+            reset_bounds,
+            reset_enabled,
+        } = hits;
+        let view = envelope_adsr_view(draft, selection, width, height).ok()?;
+        let target_selection = envelope_target_selection_view(draft, selection).ok()?;
         let panel = LogicalRect::new(origin.x, origin.y, width, height);
         push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
         Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
@@ -2966,10 +3058,52 @@ impl EditorView {
             0x00f2_f6f4,
             scale,
         );
+        let button_width = 34.;
+        let button_height = 15.;
+        let button_spacing = 3.;
+        let selector_right = title_bounds.right() - 6.;
+        for target in &target_selection.targets {
+            let index = target.number - 1;
+            let x = selector_right
+                - (3 - index) as f32 * button_width
+                - (2 - index) as f32 * button_spacing;
+            let bounds = LogicalRect::new(x, title_bounds.y + 1.5, button_width, button_height);
+            selector_bounds[index] = bounds;
+            push_logical_fill_rect(
+                commands,
+                bounds,
+                if target.selected { 0x0027_4a42 } else { 0x0027_313a },
+                scale,
+            );
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if focused && focused_control == env_target_control_index(index) {
+                    0x00e5_f0ea
+                } else if target.selected {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &format!("E{}·{}", target.number, target.assigned_target_count),
+                bounds.center(),
+                7.,
+                if target.changed_control_count > 0 { 0x00e5_f0ea } else { 0x009e_a8ad },
+                scale,
+            );
+        }
         let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
         push_left_text(
             commands,
-            &clipped_text(&view.status_text, width - 16., 8.5),
+            &clipped_text(
+                &format!("{} · {}", view.status_text, view.routes_text),
+                width - 16.,
+                8.5,
+            ),
             LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
             8.5,
             0x0072_7f89,
@@ -3042,6 +3176,23 @@ impl EditorView {
                 scale,
             );
         }
+        if preview.width >= 220. {
+            let rows_width = (preview.width * 0.43).min(260.);
+            let rows_x = preview.right() - rows_width - 5.;
+            for (row_index, row) in view.assigned_routes.iter().take(4).enumerate() {
+                push_left_text(
+                    commands,
+                    &clipped_text(&row.summary, rows_width, 7.),
+                    LogicalPoint::new(rows_x, preview.y + 4. + row_index as f32 * 10.5),
+                    7.,
+                    match row.role {
+                        rizz_vm::forge::envelope::EnvelopeRouteRole::Source => 0x0075_c7aa,
+                        rizz_vm::forge::envelope::EnvelopeRouteRole::Via => 0x00c9_a227,
+                    },
+                    scale,
+                );
+            }
+        }
 
         for (index, control) in view
             .adsr_controls
@@ -3097,6 +3248,41 @@ impl EditorView {
             LogicalPoint::new(choice_bounds.x + 6., choice_bounds.y + 4.),
             8.5,
             0x00e5_f0ea,
+            scale,
+        );
+
+        let reset = logical_offset_rect(view.reset.bounds, origin);
+        *reset_bounds = reset;
+        *reset_enabled = view.reset.enabled;
+        push_logical_fill_rect(
+            commands,
+            reset,
+            if view.reset.enabled { 0x0027_313a } else { 0x001b_2229 },
+            scale,
+        );
+        Self::push_rect_outline(
+            commands,
+            reset,
+            if focused && focused_control == ENV_RESET_CONTROL {
+                0x00e5_f0ea
+            } else if view.reset.enabled {
+                0x0039_434e
+            } else {
+                0x0028_3037
+            },
+            scale,
+        );
+        let reset_text = if view.reset.enabled {
+            format!("Reset · {}", view.reset.changed_control_count)
+        } else {
+            view.reset.label.clone()
+        };
+        Self::push_centered_text(
+            commands,
+            &reset_text,
+            reset.center(),
+            8.,
+            if view.reset.enabled { 0x00e5_f0ea } else { 0x0072_7f89 },
             scale,
         );
         Some(())
@@ -4934,6 +5120,7 @@ impl EditorView {
         let surface_height = (logical_height - FACTORY_CHROME_HEIGHT).max(1.);
         let (
             page,
+            env_selection,
             filter_selection,
             oscillator_selection,
             lfo_selection,
@@ -4945,6 +5132,7 @@ impl EditorView {
             let state = self.state.lock().unwrap();
             (
                 state.page,
+                state.env_selection,
                 state.filter_selection,
                 state.oscillator_selection,
                 state.lfo_selection,
@@ -5150,6 +5338,9 @@ impl EditorView {
         let mut env_hit_regions: [Option<RotaryControlLayout>; ENV_CONTINUOUS_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
         let mut env_retrigger_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut env_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut env_reset_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut env_reset_enabled = false;
         let mut filter_hit_regions: [Option<RotaryControlLayout>; FILTER_RESONANCE_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
         let mut filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -5803,21 +5994,39 @@ impl EditorView {
             {
                 let env_origin =
                     LogicalPoint::new(surface_origin.x, surface_origin.y + FACTORY_CHROME_HEIGHT);
-                let _ = Self::push_env1_section_commands(
+                let _ = Self::push_env_section_commands(
                     &mut commands,
                     &session_draft,
                     EnvSectionPaintInput {
                         origin: env_origin,
                         width: env_width,
                         height: env_height,
+                        selection: env_selection,
                         focused,
                         focused_control,
                         gesture_control,
                         scale,
                     },
-                    &mut env_hit_regions,
-                    &mut env_retrigger_bounds,
+                    EnvSectionHitTargets {
+                        hit_regions: &mut env_hit_regions,
+                        retrigger_bounds: &mut env_retrigger_bounds,
+                        selector_bounds: &mut env_selector_bounds,
+                        reset_bounds: &mut env_reset_bounds,
+                        reset_enabled: &mut env_reset_enabled,
+                    },
                 );
+                if let Some(entry) = exact_entry.as_ref()
+                    && (ENV_CONTROL_OFFSET..ENV_CONTROL_OFFSET + ENV_CONTINUOUS_SURFACE_COUNT)
+                        .contains(&entry.control_index)
+                    && let Some(layout) = env_hit_regions[entry.control_index - ENV_CONTROL_OFFSET].as_ref()
+                {
+                    Self::push_exact_entry_commands(
+                        &mut commands,
+                        layout.readout_rect,
+                        entry,
+                        scale,
+                    );
+                }
             }
         } else if page == EditorPage::Filters {
             let show_selector = filter_views.len() == 1;
@@ -6014,6 +6223,9 @@ impl EditorView {
             hit_regions,
             env_hit_regions,
             env_retrigger_bounds,
+            env_selector_bounds,
+            env_reset_bounds,
+            env_reset_enabled,
             filter_hit_regions,
             filter_choice_bounds,
             filter_preview_bounds,
@@ -6131,6 +6343,9 @@ impl EditorView {
         state.hit_regions = scene.hit_regions;
         state.env_hit_regions = scene.env_hit_regions;
         state.env_retrigger_bounds = scene.env_retrigger_bounds;
+        state.env_selector_bounds = scene.env_selector_bounds;
+        state.env_reset_bounds = scene.env_reset_bounds;
+        state.env_reset_enabled = scene.env_reset_enabled;
         state.filter_hit_regions = scene.filter_hit_regions;
         state.filter_choice_bounds = scene.filter_choice_bounds;
         state.filter_preview_bounds = scene.filter_preview_bounds;
@@ -6937,6 +7152,19 @@ impl EditorView {
                     }
                     None => PagePress::None,
                 }
+            } else if state.page == EditorPage::Play {
+                match state
+                    .env_selector_bounds
+                    .iter()
+                    .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                {
+                    Some(index) if state.pointer_drag.is_none() => {
+                        state.env_selection = index + 1;
+                        state.focused_control = env_target_control_index(index);
+                        PagePress::Change
+                    }
+                    _ => PagePress::None,
+                }
             } else {
                 PagePress::None
             }
@@ -7108,6 +7336,33 @@ impl EditorView {
                 if output_reset_press {
                     let _ = self.reset_output_peak();
                     self.refresh_visual();
+                    return;
+                }
+                let env_reset_press = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.page == EditorPage::Play
+                        && state.env_reset_bounds.width > 0.
+                        && state.env_reset_bounds.contains(point)
+                    {
+                        if state.env_reset_enabled {
+                            state.focused_control = ENV_RESET_CONTROL;
+                        }
+                        Some((state.env_reset_enabled, state.env_selection))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((enabled, selection)) = env_reset_press {
+                    if enabled
+                        && self
+                            .scalar
+                            .lock()
+                            .unwrap()
+                            .reset_envelope_controls(selection)
+                            == kResultOk
+                    {
+                        self.refresh_visual();
+                    }
                     return;
                 }
                 let retrigger_press = {
@@ -8055,6 +8310,25 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_env_aux_geometry(
+        &self,
+    ) -> (Vec<LogicalPoint>, LogicalRect, LogicalPoint, bool, usize) {
+        let state = self.state.lock().unwrap();
+        (
+            state
+                .env_selector_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            state.env_reset_bounds,
+            state.env_reset_bounds.center(),
+            state.env_reset_enabled,
+            state.env_selection,
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_lfo_geometry(&self) -> LfoTestGeometry {
         let state = self.state.lock().unwrap();
         LfoTestGeometry {
@@ -8444,6 +8718,9 @@ impl IPlugViewTrait for EditorView {
         state.hit_regions = std::array::from_fn(|_| None);
         state.env_hit_regions = std::array::from_fn(|_| None);
         state.env_retrigger_bounds = LogicalRect::new(0., 0., 0., 0.);
+        state.env_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.env_reset_bounds = LogicalRect::new(0., 0., 0., 0.);
+        state.env_reset_enabled = false;
         state.filter_hit_regions = std::array::from_fn(|_| None);
         state.filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -8538,6 +8815,41 @@ impl IPlugViewTrait for EditorView {
             || key_code == VirtualKeyCodes_::KEY_RETURN as int16)
             && modifiers == 0
         {
+            let env_button = {
+                let state = self.state.lock().unwrap();
+                if state.page != EditorPage::Play {
+                    None
+                } else if let Some(index) = env_target_control_parts(state.focused_control) {
+                    Some((Some(index), false, state.env_reset_enabled, state.env_selection))
+                } else if state.focused_control == ENV_RESET_CONTROL {
+                    Some((None, true, state.env_reset_enabled, state.env_selection))
+                } else {
+                    None
+                }
+            };
+            if let Some((target, reset, enabled, selection)) = env_button {
+                let mut activated = false;
+                if let Some(index) = target {
+                    let mut state = self.state.lock().unwrap();
+                    state.env_selection = index + 1;
+                    activated = true;
+                } else if reset && enabled {
+                    activated = self
+                        .scalar
+                        .lock()
+                        .unwrap()
+                        .reset_envelope_controls(selection)
+                        == kResultOk;
+                }
+                if activated {
+                    self.refresh_visual();
+                }
+                self.state.lock().unwrap().env_button_key_consumed = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+                return kResultOk;
+            }
             let matrix_button = {
                 let state = self.state.lock().unwrap();
                 state.page == EditorPage::Modulation
@@ -8628,6 +8940,13 @@ impl IPlugViewTrait for EditorView {
             take_consumed_key(&mut state.browser_key_consumed, key_code, modifiers)
         };
         if browser_consumed {
+            return kResultOk;
+        }
+        let env_button_consumed = {
+            let mut state = self.state.lock().unwrap();
+            take_consumed_key(&mut state.env_button_key_consumed, key_code, modifiers)
+        };
+        if env_button_consumed {
             return kResultOk;
         }
         let matrix_button_consumed = {

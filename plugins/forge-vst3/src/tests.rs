@@ -3166,6 +3166,21 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(envelope.sustain_cancel_restored_opening_patch);
     assert_eq!(envelope.preview_sample_count, 192);
     assert_eq!(envelope.retrigger_mode, "legato");
+    let auxiliary = rizz_vm::forge::vectors::validate_auxiliary_envelope_vectors(target)
+        .unwrap_or_else(|error| panic!("auxiliary envelope vectors: {error}"));
+    assert_eq!(
+        auxiliary.independent_focus_keys,
+        ["env2.attack", "env2.retrigger"]
+    );
+    assert!(auxiliary.independent_previews_differ);
+    assert_eq!(auxiliary.env2_assigned_slots, [2, 3]);
+    assert_eq!(auxiliary.env3_assigned_slots, [4]);
+    assert!(auxiliary.via_assignment_visualized);
+    assert!(auxiliary.reset_changed);
+    assert_eq!(auxiliary.reset_revision_delta, 1);
+    assert!(auxiliary.reset_only_current_envelope);
+    assert!(auxiliary.reset_preserves_routes_and_depth_overrides);
+    assert!(auxiliary.second_reset_disabled_and_nonmutating);
     let filter = rizz_vm::forge::vectors::validate_filter_response_vectors(target)
         .unwrap_or_else(|error| panic!("filter response vectors: {error}"));
     assert_eq!(filter.focus_order, [1, 2, 3, 4, 5]);
@@ -3621,6 +3636,236 @@ fn editor_env1_section_renders_canonical_curve_and_binds_native_lane_input() {
 
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_auxiliary_envelopes_select_independently_visualize_routes_and_scope_reset() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+        let patch_json = || {
+            serde_json::from_str::<serde_json::Value>(&plugin.control.lock().unwrap().patch_json)
+                .unwrap()
+        };
+        let replace_exact_text = |text: &str| {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+                kResultOk
+            );
+            for _ in 0..24 {
+                assert_eq!(
+                    view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                    kResultOk
+                );
+            }
+            for character in text.chars() {
+                assert_eq!(
+                    view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                    kResultOk
+                );
+            }
+        };
+
+        let (selectors, _, _, _, selection) = view.test_env_aux_geometry();
+        assert_eq!(selectors.len(), 3);
+        assert_eq!(selection, 1);
+        assert!(view.test_paint_has_text("ENV 1 / ADSR"));
+        let opening_patch = patch_json();
+        recorder.0.borrow_mut().clear();
+        click(selectors[1], 0);
+        let (_, _, _, _, selection) = view.test_env_aux_geometry();
+        assert_eq!(selection, 2);
+        assert_eq!(
+            patch_json(),
+            opening_patch,
+            "envelope target selection must remain editor-local navigation"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "editor-local envelope selection must not publish patch or automation events"
+        );
+        assert!(view.test_paint_has_text("ENV 2 / ADSR"));
+
+        assert_eq!(view.begin_scalar("env1.attack"), kResultOk);
+        assert_eq!(view.change_plain_scalar(0.5), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let env1_attack = patch_json()["set"]["env1.attack"].clone();
+        assert_ne!(env1_attack, serde_json::Value::Null);
+
+        assert_eq!(
+            view.test_set_matrix_route_field(
+                1,
+                rizz_vm::forge::modulation::RouteField::Source,
+                &serde_json::json!("env2"),
+            ),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_set_matrix_route_field(
+                1,
+                rizz_vm::forge::modulation::RouteField::Destination,
+                &serde_json::json!("osc1.pos"),
+            ),
+            kResultOk
+        );
+        view.handle_native_event(native_view::NativeInputEvent::Expose);
+        assert!(view.test_paint_has_text("env2 assigned to 1 target"));
+        assert!(view.test_paint_has_text("osc1.pos"));
+
+        let (centers, _, _) = view.test_env_geometry();
+        let attack_center = centers[0];
+        recorder.0.borrow_mut().clear();
+        click(attack_center, 0);
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: attack_center.x.round() as i32,
+            y: attack_center.y.round() as i32 - 30,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: attack_center.x.round() as i32,
+            y: attack_center.y.round() as i32 - 30,
+            button: 1,
+            state: 0,
+        });
+        let edited = patch_json();
+        assert!(
+            edited["set"].get("env2.attack").is_some(),
+            "the same native lane must bind env2 after editor-local selection"
+        );
+        assert_eq!(edited["set"]["env1.attack"], env1_attack);
+        assert!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "env2 lane input must emit only patch-dirty restart notification, never host automation"
+        );
+
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk,
+            "Enter on the selected env2 lane must open canonical exact entry"
+        );
+        assert_eq!(
+            view.test_exact_entry_state().map(|(control, _, _)| control),
+            Some(editor::ENV_CONTROL_OFFSET),
+            "exact entry must remain bound to the selected env2 lane"
+        );
+        let before_invalid = patch_json();
+        replace_exact_text("bad");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert!(view.test_exact_entry_state().is_some_and(|(_, _, error)| error.is_some()));
+        assert_eq!(
+            patch_json(), before_invalid,
+            "malformed env2 exact input must be nonmutating and retryable"
+        );
+        replace_exact_text("0.5");
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        let exact_edited = patch_json();
+        assert!(
+            (exact_edited["set"]["env2.attack"].as_f64().unwrap() - 0.05).abs() < 1e-9,
+            "valid env2 exact input must write canonical normalized wire state"
+        );
+        let routes_before_reset = exact_edited["route"].clone();
+
+        let (_, _, reset_center, reset_enabled, _) = view.test_env_aux_geometry();
+        assert!(reset_enabled, "changed env2 controls must enable scoped reset");
+        let events_before_reset = recorder.0.borrow().len();
+        click(reset_center, 0);
+        let reset = patch_json();
+        let env2_attack_default = {
+            let descriptor = rizz_dsp::forge::params::V1::get("env2.attack").unwrap();
+            f64::from((descriptor.default - descriptor.min) / (descriptor.max - descriptor.min))
+        };
+        assert!(
+            (reset["set"]["env2.attack"].as_f64().unwrap() - env2_attack_default).abs() < 1e-9,
+            "reset must restore env2 attack to its descriptor default while preserving the factory representation"
+        );
+        assert_eq!(
+            reset["set"]["env1.attack"], env1_attack,
+            "scoped reset must preserve independent env1 state"
+        );
+        assert_eq!(
+            reset["route"], routes_before_reset,
+            "scoped reset must preserve matrix target assignments"
+        );
+        assert!(
+            recorder.0.borrow().len() > events_before_reset,
+            "scoped reset must publish its semantic patch edit"
+        );
+        assert!(
+            recorder
+                .0
+                .borrow()
+                .iter()
+                .all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "scoped envelope reset must never emit host automation"
+        );
+
+        let after_reset = patch_json();
+        let events_after_reset = recorder.0.borrow().len();
+        let (_, _, _, reset_enabled, _) = view.test_env_aux_geometry();
+        assert!(!reset_enabled, "a second reset lane must be disabled");
+        click(reset_center, 0);
+        assert_eq!(patch_json(), after_reset);
+        assert_eq!(recorder.0.borrow().len(), events_after_reset);
+
+        let saved = save_state_bytes(&component);
+        assert_eq!(view.begin_scalar("env1.attack"), kResultOk);
+        assert_eq!(view.change_plain_scalar(0.75), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(restore_state_bytes(&component, &saved), kResultOk);
+        assert_eq!(
+            patch_json()["set"]["env1.attack"], env1_attack,
+            "session recall must restore independent envelope scalar state"
+        );
+
+        let before_env3 = patch_json();
+        click(selectors[2], 0);
+        let (_, _, _, _, selection) = view.test_env_aux_geometry();
+        assert_eq!(selection, 3);
+        assert_eq!(patch_json(), before_env3);
+        assert!(view.test_paint_has_text("ENV 3 / ADSR"));
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(component.terminate(), kResultOk);
     }
 }
 

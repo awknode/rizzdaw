@@ -1,11 +1,12 @@
 # Forge editor adapter contract
 
 Status: active plugin-owned headless adapter contract. The plugin consumes
-Interface commit `581046ea19c8916bea6ac6b9ba55bbbeca6a3848` through the exact
-`crates/rizz-vm` tree `661cc5285c5ef79aa19ca7a83aebbe5ff11e5f9d`. That tree is
-additive over the IF-LFO tree and includes the cohesive modulation-matrix
-contract with canonical slot-order presentation. This document defines the plugin-owned boundary only; it does not
-assign the shared visual implementation to the plugin agent.
+Interface commit `e0b08e18b752f08d6bc912b11727ffba74faa5d0` through the exact
+`crates/rizz-vm` tree `694362580655062d0bf02c9a3e4342fd6485b4a9`. That tree is
+additive over the IF-MACRO tree and includes the independent auxiliary-envelope
+selection/reset contract with canonical assigned-route visualization. This
+document defines the plugin-owned boundary only; it does not assign the shared
+visual implementation to the plugin agent.
 
 ## Ownership boundary
 
@@ -160,10 +161,12 @@ publishes atomically at the next render boundary and emits one
 `restartComponent(kParamValuesChanged)` rather than per-parameter edits.
 
 Most structural patch editing (for example routing fields) remains outside
-the current embedding phase. ENV1 ADSR, the cohesive filter-response sections,
+the current embedding phase. Independent ENV1/ENV2/ENV3 ADSR target
+sections, the cohesive filter-response sections,
 cohesive oscillator-source sections, cohesive LFO sections and cohesive
-modulation-matrix sections are deliberate local structural exceptions. The seven continuous ENV1 ADSR/bend lanes, the
-DSP-backed retrigger choice, filter resonance, filter mode, cascade,
+modulation-matrix sections are deliberate local structural exceptions. For the
+selected envelope, the seven continuous ADSR/bend lanes, the
+DSP-backed retrigger choice and the scoped envelope reset control, plus filter resonance, filter mode, cascade,
 negative-feedback lanes, oscillator table, warp mode, warp amount, unison,
 detune, curve, spread, blend and random lanes, plus the LFO shape, sync,
 origin, global, bipolar, free-rate, fine, phase, delay, fade, width and
@@ -202,6 +205,30 @@ their transition contract is reviewed; no partial mutation outside these lane
 sets is permitted. The host-neutral `EnvelopeDrag` contract remains shared
 mechanics for a later direct-manipulation phase; it does not by itself
 authorize graph gestures in the plugin shell.
+
+## Independent envelope target sections
+
+The adapter-owned Play page consumes `envelope_target_selection_view` and
+`envelope_adsr_view` for independent ENV1/ENV2/ENV3 editing. Target selection
+is editor-local navigation only: it must not mutate patch JSON, undo history,
+host parameters or automation, and it is not recalled as patch state. Lane
+indices on screen remain stable while their canonical keys retarget to the
+selected `env1`, `env2` or `env3` namespace.
+
+Each selected envelope exposes the shared canonical focus order Attack, Decay,
+Sustain, Release, Attack bend, Decay bend, Release bend, Retrigger and Reset.
+The continuous lanes retain ordinary scalar exact-entry/cancel semantics.
+Assigned direct and via matrix routes are read-only canonical visualization
+rows derived from existing matrix topology; opening, focusing or clicking them
+must not mutate route state.
+
+Reset is scoped to exactly the selected envelope's eight controls as one
+semantic edit through `reset_envelope`. A changed reset publishes one complete
+local structural replacement, preserves matrix routes/depth overrides and the
+other envelopes, restores implicit/explicit opening representation exactly,
+and emits only the dirty/refresh restart. A disabled reset is visible but
+inert and nonmutating. Envelope target selection/reset adds no host parameter
+IDs or host automation gestures.
 
 Waveform/scalar preview must be derived from canonical patch JSON, canonical
 descriptors and the current host-parameter overlay. Interface owns the visual
@@ -474,7 +501,7 @@ only; it is not evidence of visual embedding, focus, scaling or window parenting
 
 Current plugin harness status: production `createView` returns a native
 editor shell for `ViewType::kEditor`. On Windows it creates a child `HWND`
-and rasterizes the shared seven-control rotary, ENV1 ADSR, cohesive
+and rasterizes the shared seven-control rotary, independent ENV1/ENV2/ENV3 ADSR target sections, cohesive
 filter-response sections, cohesive oscillator-source sections, cohesive LFO
 sections, cohesive voice/routing/glide sections, measured-output peak page
 and factory-browser surface through GDI;
@@ -495,7 +522,7 @@ close-without-writeback for open scalar gestures, shared control
 geometry/text, browser overlay z-order/input interception, clipped
 scrolled browser rows, visible search/Clear/zero-match chrome,
 identity-guarded row activation and nonmutating clear-to-selection,
-host-value visual invalidation, canonical ENV1 curve painting and ENV1 lane input, canonical
+host-value visual invalidation, canonical selected-envelope curve painting and lane input, canonical
 filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
 input, off-mode direct-manipulation rejection, exact direct-drag cancellation,
 atomic mixed-lane publication, canonical oscillator active-frame previews,
@@ -506,7 +533,7 @@ rejection/dimming, LFO focus-order traversal, integer step-count input and
 independent per-LFO state. The adapter-owned Output page paints
 the canonical measured stereo lanes, held-peak markers, full-scale reference,
 explicit unavailable state and indicator-only reset button. At sizes that can fit the section, the
-seven host-backed rotaries move to the top row and the canonical ENV1 ADSR
+seven host-backed rotaries move to the top row and the independent ENV1/ENV2/ENV3 ADSR target sections
 section is placed beneath them; smaller sizes retain the prior centered rotary
 layout without clipping a partial envelope section. The adapter-owned Filters
 page places the two cohesive response sections side by side when their minimum
@@ -582,7 +609,7 @@ gesture without cancellation writeback before dropping the component handler.
 `rizz_vm::forge::vectors` is the shared host-neutral conformance catalog. The
 plugin harness validates the pinned eighteen scalar, nine direct and six
 structural/topology interaction vectors, the factory-browser vectors, the
-factory session workflow, the stale-Apply fixture, the ENV1 ADSR vector report
+factory session workflow, the stale-Apply fixture, the auxiliary-envelope vector report
 the oscillator-section vector report, the measured-output peak vector report,
 the LFO-section vector report, the voice-section vector report, the
 macro-strip vector report, the factory performance-mapping vector report and
@@ -737,7 +764,7 @@ named host on each supported OS.
 ## Current gaps
 
 - Production `IPlugView` exposure now provides the native shell, seven
-  host-backed rotary controls, the canonical ENV1 ADSR section, cohesive
+  host-backed rotary controls, the independent ENV1/ENV2/ENV3 ADSR target sections, cohesive
   filter-response sections, cohesive oscillator sections, cohesive LFO
   sections, cohesive voice/routing/glide sections, measured-output peak page
   and the factory browser described above,
@@ -756,13 +783,13 @@ named host on each supported OS.
   dynamically at runtime only when a host attaches an X11 editor view.
 - Host component-handler gesture storage/forwarding is implemented for
   host-backed scalars and covered by the native shell/scalar harness. The
-  seven-control playable surface is wired through it; ENV1 ADSR, filter
+  seven-control playable surface is wired through it; independent ENV1/ENV2/ENV3 ADSR sections, filter
   response, oscillator-source, cohesive LFO and cohesive voice sections are
   wired through the same binding; measured output uses the shared read-only peak contract rather
   than scalar transactions. Deeper shared visual sections beyond those lane
   sets are not.
-- Structural patch editing UX beyond the ENV1/filter/oscillator/LFO/voice
+- Structural patch editing UX beyond the envelope/filter/oscillator/LFO/voice
   lane sets, visual modulation telemetry, OS accessibility exposure and DPI-aware visual
-  content belong to the shared editor milestone. ENV1 direct graph-handle
+  content belong to the shared editor milestone. Envelope direct graph-handle
   manipulation is not yet routed by the plugin even though the scalar lanes and
   canonical preview are bound.

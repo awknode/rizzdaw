@@ -2563,6 +2563,63 @@ fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() 
 }
 
 #[test]
+fn auxiliary_envelope_vectors_cover_env2_env3_targets_and_scoped_reset() {
+    let report = vectors::validate_auxiliary_envelope_vectors(target()).unwrap();
+    assert_eq!(
+        report.independent_focus_keys,
+        ["env2.attack", "env2.retrigger"]
+    );
+    assert!(report.independent_previews_differ);
+    assert_eq!(report.env2_assigned_slots, [2, 3]);
+    assert_eq!(report.env3_assigned_slots, [4]);
+    assert!(report.via_assignment_visualized);
+    assert!(report.reset_changed);
+    assert_eq!(report.reset_revision_delta, 1);
+    assert_eq!(report.reset_changed_control_count, 2);
+    assert!(report.reset_only_current_envelope);
+    assert!(report.reset_preserves_routes_and_depth_overrides);
+    assert!(report.second_reset_disabled_and_nonmutating);
+    assert_eq!(report.env2.reset.accessibility_label, "Reset Envelope 2");
+    assert!(
+        report.env3.assigned_routes[0]
+            .summary
+            .contains("env3 → osc2.level")
+    );
+}
+
+#[test]
+fn auxiliary_envelope_reset_restores_opening_default_representation() {
+    let implicit = json!({"version":1,"set":{}});
+    let mut draft = Draft::new(target(), implicit).unwrap();
+    draft.set_plain("env2.attack", 0.5).unwrap();
+    assert!(draft.dirty());
+    assert!(super::envelope::reset_envelope(&mut draft, 2).unwrap());
+    assert!(
+        !draft.dirty(),
+        "implicit-default reset left representation-only edits: {}",
+        draft.patch()["set"]
+    );
+    assert!(draft.patch()["set"].get("env2.attack").is_none());
+
+    let probe = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let default_wire = control::ScalarControl::bind(&probe, "env2.attack")
+        .unwrap()
+        .change(control::Gesture::Reset)
+        .unwrap();
+    let explicit = json!({"version":1,"set":{"env2.attack":default_wire}});
+    let mut draft = Draft::new(target(), explicit).unwrap();
+    draft.set_plain("env2.attack", 0.5).unwrap();
+    assert!(draft.dirty());
+    assert!(super::envelope::reset_envelope(&mut draft, 2).unwrap());
+    assert!(
+        !draft.dirty(),
+        "explicit-default reset left representation-only edits: {}",
+        draft.patch()["set"]
+    );
+    assert_eq!(draft.patch()["set"]["env2.attack"], default_wire);
+}
+
+#[test]
 fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_routes() {
     let report = vectors::validate_voice_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);

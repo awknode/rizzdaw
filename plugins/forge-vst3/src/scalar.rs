@@ -13,6 +13,7 @@ use rizz_vm::forge::{
         Gesture, RotaryControlDrag, RotaryInputModifiers, ScalarControl, ScalarGestureEnd,
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
     },
+    envelope::reset_envelope,
     filter::{FilterDrag, FilterResponseSectionView, filter_response_view},
     macro_strip::MACRO_KEYS,
     matrix::MATRIX_SECTION_MAX_ROWS,
@@ -39,6 +40,32 @@ pub(crate) const ENV1_LOCAL_KEYS: [&str; 8] = [
     "env1.retrigger",
 ];
 pub(crate) const ENV1_CONTINUOUS_LOCAL_COUNT: usize = 7;
+pub(crate) const ENV_LOCAL_KEYS: [&str; 24] = [
+    "env1.attack",
+    "env1.decay",
+    "env1.sustain",
+    "env1.release",
+    "env1.attack_curve",
+    "env1.decay_curve",
+    "env1.release_curve",
+    "env1.retrigger",
+    "env2.attack",
+    "env2.decay",
+    "env2.sustain",
+    "env2.release",
+    "env2.attack_curve",
+    "env2.decay_curve",
+    "env2.release_curve",
+    "env2.retrigger",
+    "env3.attack",
+    "env3.decay",
+    "env3.sustain",
+    "env3.release",
+    "env3.attack_curve",
+    "env3.decay_curve",
+    "env3.release_curve",
+    "env3.retrigger",
+];
 pub(crate) const FILTER_LOCAL_KEYS: [&str; 8] = [
     "filter1.resonance",
     "filter1.mode",
@@ -138,7 +165,7 @@ fn matrix_depth_key(key: &str) -> bool {
 }
 
 fn local_scalar_key(key: &str) -> bool {
-    ENV1_LOCAL_KEYS.contains(&key)
+    ENV_LOCAL_KEYS.contains(&key)
         || FILTER_LOCAL_KEYS.contains(&key)
         || OSCILLATOR_LOCAL_KEYS.contains(&key)
         || LFO_LOCAL_KEYS.contains(&key)
@@ -434,6 +461,14 @@ impl HeadlessScalarAdapter {
             return kInvalidArgument;
         }
         self.mutate_local_patch(|draft| draft.set(key, wire.clone()))
+    }
+
+
+    pub(crate) fn reset_envelope_controls(&mut self, envelope: usize) -> tresult {
+        if !(1..=3).contains(&envelope) {
+            return kInvalidArgument;
+        }
+        self.mutate_local_patch(|draft| reset_envelope(draft, envelope).map(|_| ()))
     }
 
     pub(crate) fn set_matrix_route_present(&mut self, slot: u64, present: bool) -> tresult {
