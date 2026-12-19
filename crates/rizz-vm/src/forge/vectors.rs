@@ -13,8 +13,8 @@ use super::control::{
     RotaryControlFlowLayout, RotaryControlLayout, RotaryPlayableFlowLayout, ScalarControl,
     ScalarGestureEnd, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
     rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_flow_layout,
-    rotary_control_step, rotary_control_type, rotary_control_view, rotary_playable_flow_layout,
-    rotary_playable_flow_layout_auto,
+    rotary_control_step, rotary_control_type, rotary_control_view, rotary_input_modifiers,
+    rotary_playable_flow_layout, rotary_playable_flow_layout_auto,
 };
 use super::embedding::physical_to_logical_points;
 use super::{Draft, Target, json};
@@ -839,6 +839,17 @@ pub struct RotaryFlowVector {
     pub playable_auto_expanded_wide: RotaryPlayableFlowLayout,
 }
 
+/// Canonical rotary modifier classification evidence. Hosts map their native
+/// bits onto the booleans and must preserve this split.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryModifierVector {
+    pub unmodified: super::control::RotaryInputModifiers,
+    pub shift: super::control::RotaryInputModifiers,
+    pub control: super::control::RotaryInputModifiers,
+    pub alternate: super::control::RotaryInputModifiers,
+    pub command: super::control::RotaryInputModifiers,
+}
+
 /// Machine-readable production rotary-control evidence shared by consumers.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RotaryVectorReport {
@@ -849,6 +860,7 @@ pub struct RotaryVectorReport {
     /// rotary family; it is not a list of host automation parameters.
     pub extended_reference_controls: Vec<RotaryControlVector>,
     pub matrix_depth_cancellation: RotaryMatrixDepthVector,
+    pub modifiers: RotaryModifierVector,
     pub simultaneous: RotarySimultaneousGestureVector,
     pub independent_instances: RotaryIndependentGestureVector,
     pub flow: RotaryFlowVector,
@@ -1211,6 +1223,27 @@ fn validate_rotary_flow() -> Result<RotaryFlowVector, String> {
     Ok(flow)
 }
 
+fn validate_rotary_modifiers() -> Result<RotaryModifierVector, String> {
+    let vector = RotaryModifierVector {
+        unmodified: rotary_input_modifiers(false, false, false, false),
+        shift: rotary_input_modifiers(true, false, false, false),
+        control: rotary_input_modifiers(false, true, false, false),
+        alternate: rotary_input_modifiers(false, false, true, false),
+        command: rotary_input_modifiers(false, false, false, true),
+    };
+    if vector.unmodified.fine
+        || vector.unmodified.host_reserved
+        || !vector.shift.fine
+        || vector.shift.host_reserved
+        || !vector.control.host_reserved
+        || !vector.alternate.host_reserved
+        || !vector.command.host_reserved
+    {
+        return Err("rotary modifier classification mismatch".into());
+    }
+    Ok(vector)
+}
+
 /// Validate production rotary-control geometry, metadata, keyboard/pointer/
 /// typed input, cancellation, external supersession, simultaneous independent
 /// transactions and responsive compact/expanded flow. Native focus/event
@@ -1228,6 +1261,7 @@ pub fn validate_rotary_control_vectors(target: Target) -> Result<RotaryVectorRep
     Ok(RotaryVectorReport {
         host_backed_keys: ROTARY_HOST_BACKED_KEYS.to_vec(),
         matrix_depth_cancellation: validate_matrix_depth_rotary_cancellation(target)?,
+        modifiers: validate_rotary_modifiers()?,
         simultaneous: validate_simultaneous_rotary_gestures(target)?,
         independent_instances: validate_independent_rotary_instances(target)?,
         flow: validate_rotary_flow()?,

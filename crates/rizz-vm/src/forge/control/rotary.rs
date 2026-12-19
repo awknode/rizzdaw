@@ -79,6 +79,31 @@ fn step_lane_caption(key: &str) -> Option<&'static str> {
     None
 }
 
+/// Host-independent modifier classification for rotary keyboard and pointer
+/// input. Shift is the shared fine-adjust modifier; Control, Alt/Option and
+/// Command/Super remain host-reserved. Hosts may use a reserved primary click
+/// for a deliberately implemented exact-entry gesture, but must never turn
+/// reserved modified pointer noise into a scalar drag.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct RotaryInputModifiers {
+    pub fine: bool,
+    pub host_reserved: bool,
+}
+
+/// Classify platform modifier bits without coupling the shared contract to a
+/// windowing or plug-in API.
+pub fn rotary_input_modifiers(
+    shift: bool,
+    control: bool,
+    alternate: bool,
+    command: bool,
+) -> RotaryInputModifiers {
+    RotaryInputModifiers {
+        fine: shift,
+        host_reserved: control || alternate || command,
+    }
+}
+
 /// Canonical concise caption for production rotary scalar controls. Keys are
 /// deliberately enumerated so hosts cannot invent inconsistent captions for
 /// the shared instrument surface.
@@ -867,6 +892,31 @@ mod tests {
         .unwrap();
         assert_eq!(minimum.diameter, 56.);
         assert_eq!(minimum.hit_region.width, OSC1_POSITION_MINIMUM_SIZE.width);
+    }
+
+    #[test]
+    fn rotary_input_modifiers_separate_fine_from_host_reserved_chords() {
+        assert_eq!(
+            rotary_input_modifiers(true, false, false, false),
+            RotaryInputModifiers {
+                fine: true,
+                host_reserved: false,
+            }
+        );
+        for (control, alternate, command) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            assert_eq!(
+                rotary_input_modifiers(false, control, alternate, command),
+                RotaryInputModifiers {
+                    fine: false,
+                    host_reserved: true,
+                }
+            );
+        }
     }
 
     #[test]

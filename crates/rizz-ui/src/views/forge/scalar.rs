@@ -9,7 +9,7 @@ use crate::vm::forge::{
         self, Gesture, LogicalPoint, LogicalRect, ROTARY_CONTROL_MINIMUM_SIZE, Role, ScalarControl,
         ScalarGestureVisualState, ScalarSnapshot, rotary_control_begin, rotary_control_drag,
         rotary_control_layout, rotary_control_reset, rotary_control_step, rotary_control_type,
-        rotary_control_view,
+        rotary_control_view, rotary_input_modifiers,
     },
     modulation::ModulationTravel,
 };
@@ -59,13 +59,14 @@ fn key_input(ui: &Ui) -> KeyInput {
             else {
                 continue;
             };
-            if modifiers.alt || modifiers.ctrl || modifiers.command || modifiers.mac_cmd {
+            let rotary_modifiers = rotary_modifiers(*modifiers);
+            if rotary_modifiers.host_reserved {
                 if matches!(key, Key::ArrowLeft | Key::ArrowRight) {
                     keys.modified_horizontal = true;
                 }
                 continue;
             }
-            let amount = if modifiers.shift { 0.1 } else { 1. };
+            let amount = if rotary_modifiers.fine { 0.1 } else { 1. };
             match key {
                 Key::ArrowRight => keys.horizontal += amount,
                 Key::ArrowLeft => keys.horizontal -= amount,
@@ -77,6 +78,15 @@ fn key_input(ui: &Ui) -> KeyInput {
         }
         keys
     })
+}
+
+fn rotary_modifiers(modifiers: egui::Modifiers) -> control::RotaryInputModifiers {
+    rotary_input_modifiers(
+        modifiers.shift,
+        modifiers.ctrl,
+        modifiers.alt,
+        modifiers.command || modifiers.mac_cmd,
+    )
 }
 
 fn text_input(ui: &Ui) -> bool {
@@ -486,12 +496,8 @@ pub fn rotary_control(
         let drag_cancelled = ui
             .data_mut(|data| data.get_persisted::<bool>(cancel_key))
             .unwrap_or(false);
-        let host_pointer_modified = ui.input(|input| {
-            input.modifiers.alt
-                || input.modifiers.ctrl
-                || input.modifiers.command
-                || input.modifiers.mac_cmd
-        });
+        let host_pointer_modified =
+            ui.input(|input| rotary_modifiers(input.modifiers).host_reserved);
         if response.drag_started() && !drag_cancelled && !host_pointer_modified {
             *active = rotary_control_begin(draft, key);
             ui.memory_mut(|memory| memory.request_focus(id));
@@ -572,8 +578,8 @@ pub fn rotary_control(
                     input.key_pressed(Key::ArrowDown),
                     input.key_pressed(Key::Home) || input.key_pressed(Key::Delete),
                     input.key_pressed(Key::Enter),
-                    input.modifiers.shift,
-                    input.modifiers.alt || input.modifiers.ctrl || input.modifiers.command,
+                    rotary_modifiers(input.modifiers).fine,
+                    rotary_modifiers(input.modifiers).host_reserved,
                     input.modifiers.command,
                 )
             });
