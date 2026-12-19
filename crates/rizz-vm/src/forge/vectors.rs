@@ -4900,12 +4900,11 @@ fn voice_lane_input_vector(
     bounds: LogicalRect,
     focus_order: usize,
     view: &VoiceSectionView,
-    input_permitted: impl Fn(VoiceLaneInput) -> bool,
 ) -> VoiceLaneInputVector {
     let mut permitted_inputs = Vec::new();
     let mut rejected_inputs = Vec::new();
     for input in VoiceLaneInput::ALL {
-        if input_permitted(input) {
+        if enabled {
             permitted_inputs.push(input);
         } else {
             rejected_inputs.push(input);
@@ -5952,7 +5951,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             compact.polyphony.bounds,
             compact.polyphony.focus_order,
             &compact,
-            |input| compact.polyphony.input_permitted(input),
         ),
         voice_lane_input_vector(
             "zero-glide-trigger-inactive",
@@ -5962,7 +5960,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             compact.glide_trigger.bounds,
             compact.glide_trigger.focus_order,
             &compact,
-            |input| compact.glide_trigger.input_permitted(input),
         ),
         voice_lane_input_vector(
             "zero-glide-type-inactive",
@@ -5972,7 +5969,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             compact.glide_type.bounds,
             compact.glide_type.focus_order,
             &compact,
-            |input| compact.glide_type.input_permitted(input),
         ),
         voice_lane_input_vector(
             "mono-polyphony-inactive",
@@ -5982,7 +5978,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             mono.polyphony.bounds,
             mono.polyphony.focus_order,
             &mono,
-            |input| mono.polyphony.input_permitted(input),
         ),
         voice_lane_input_vector(
             "legato-polyphony-inactive",
@@ -5992,7 +5987,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             legato.polyphony.bounds,
             legato.polyphony.focus_order,
             &legato,
-            |input| legato.polyphony.input_permitted(input),
         ),
         voice_lane_input_vector(
             "positive-zero-glide-trigger-active",
@@ -6002,7 +5996,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             modulated.glide_trigger.bounds,
             modulated.glide_trigger.focus_order,
             &modulated,
-            |input| modulated.glide_trigger.input_permitted(input),
         ),
         voice_lane_input_vector(
             "positive-zero-glide-type-active",
@@ -6012,7 +6005,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             modulated.glide_type.bounds,
             modulated.glide_type.focus_order,
             &modulated,
-            |input| modulated.glide_type.input_permitted(input),
         ),
         voice_lane_input_vector(
             "negative-zero-glide-trigger-inactive",
@@ -6022,7 +6014,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             negative.glide_trigger.bounds,
             negative.glide_trigger.focus_order,
             &negative,
-            |input| negative.glide_trigger.input_permitted(input),
         ),
         voice_lane_input_vector(
             "negative-zero-glide-type-inactive",
@@ -6032,7 +6023,6 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
             negative.glide_type.bounds,
             negative.glide_type.focus_order,
             &negative,
-            |input| negative.glide_type.input_permitted(input),
         ),
     ];
 
