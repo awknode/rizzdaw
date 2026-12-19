@@ -376,14 +376,59 @@ difference was 81.16% versus legacy and 1.61% versus quarter. These are
 differences between modes, not errors against a reference or listening
 judgments. Keep the original mode for existing sessions.
 
+### Controlled chord timings
+
+The first sequential comparison suggested a 36.8% legacy five-lane slowdown.
+To check it, I used the same chord probe from `2fe787fa` with three versions
+of `tables.rs`: search (`48f83c9d`), inline index (`b80347d6`) and a temporary
+split variant changing only `dense_coordinates` to `#[inline(never)]` plus a
+comment. I cleaned `rizz-dsp` in the temporary target between builds, checked
+the three source and executable digests, and ran all six permutations of
+`(search, inline, split)` in Python `itertools.permutations` order. Each run
+wrote a separate CSV (`search-0.csv` through `split-5.csv`) and matched the
+same 120-file PCM manifest. All 15,120 partition checks passed. Split also
+passed 23 focused oscillator/table tests and the scoped chord example Clippy
+check. The inline source remains the selected experimental implementation.
+
+`python3 -B crates/rizz-dsp/examples/forge_pulse_chords.py --rotation CSV_DIR`
+computes per-cell medians over the six orders. For each workload below, take
+the median of 140 ratios to search (4 rates × 5 voice counts × 7 chunks).
+Smaller means less time. These are shared-VPS measurements.
+
+| Mode | Lanes | Inline/search | Split/search | Inline cells faster |
+|---|---:|---:|---:|---:|
+| Legacy | 1 | 0.9996 | 1.0046 | 72/140 |
+| Legacy | 5 | 1.0003 | 0.9918 | 70/140 |
+| Quarter | 1 | 1.0197 | 0.9965 | 32/140 |
+| Quarter | 5 | 0.9857 | 0.9848 | 97/140 |
+| Dense | 1 | 0.5235 | 0.5375 | 140/140 |
+| Dense | 5 | 0.5632 | 0.5765 | 140/140 |
+
+The legacy slowdown did not reproduce. Dense improved consistently and the
+inline version was faster in aggregate. At 32 voices × 5 lanes the inline
+dense medians over the seven per-chunk medians were 8.78, 8.86, 8.63 and
+8.56 µs per stereo frame at ascending rates. At 96 kHz this alone consumes
+about 82% of a frame's 10.42 µs on this machine, before filters, modulation,
+effects and the rest of the host. Keep the feature experimental pending
+whole-instrument callback measurements and musical compatibility review.
+
 ## Independent checkpoint recommendations
 
-- **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
+- **Voice tail:** evaluate `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
   [Existing evidence](forge-dsp-lab-01.md): 140 matching PCM hashes, 41% lower
-  32→0 cost, 22% lower 32→1 cost. No intended sound change. After A1.1, Plugin
+  32→0 cost, 22% lower 32→1 cost. No intended sound change. After the integrated visual checkpoint, Plugin
   and native receivers compare exact same-history PCM for release, silent active
   fades, voice reuse and session recall against their unchanged parent, and
   check callback tails on the target. Revert this one commit on mismatch.
+  I checked the two-file diff against parent `3471afc023a06195c4d9d2f488f83ba0b9244ff1`
+  using a temporary Git index (`git read-tree`, `git apply --cached --check`,
+  `git apply --cached`). On Plugin `c8b88ed83a71604961619f1eeb6da67dff935b6e`
+  both resulting blobs matched the optimization exactly. On native
+  `7336051e0a9ec8ea336675f841c773e2e9dce5b5` the patch applied but both
+  resulting files differed: the native base lacks the Plugin pitch-bend and
+  live control additions. This is source applicability only. Compare each
+  consumer to its own exact parent, and resolve the common DSP baseline
+  before integration. Do not replace either source tree wholesale.
 - **Clock:** defer `deafaa25b51d6c51a5ed996eab7f62e14d090b65`. The 8000/24000
   sample errors became zero; constant control onsets stayed zero. Twelve Plugin
   tests cover offsets, a backward loop, block tempo changes, validity flags,
