@@ -12,11 +12,15 @@
   "producer_receipt": {
     "reference": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859231545",
     "composition_manifest": "docs/evidence/091-final-rc4-composition-manifest.json",
-    "composition_manifest_sha256": "bce404038e01f9efe32d9d16cd2bdb10d77d1054593de624cbe0a05d3c798f4b",
     "producer_report": "docs/evidence/091-final-rc4-composition-manifest-producer-report.json",
-    "producer_report_sha256": "1517efa1682a4356e6c6c5bc4ce41a738230e68362b041c404d86e356f48a420",
     "zip_inventory": "docs/evidence/091-final-rc4-zip-inventory.json",
-    "zip_inventory_sha256": "c1826dafc99ab99882278f2ba6aa2b72dc1e9a62c92161e8858c183e39d21918"
+    "composition_manifest_producer_file_sha256_crlf": "bce404038e01f9efe32d9d16cd2bdb10d77d1054593de624cbe0a05d3c798f4b",
+    "composition_manifest_repository_lf_sha256": "919d89bbace29ba33aaaebe0e5646681d7afa067bf2a0847ecb7a3620095d011",
+    "producer_report_producer_file_sha256_crlf": "1517efa1682a4356e6c6c5bc4ce41a738230e68362b041c404d86e356f48a420",
+    "producer_report_repository_lf_sha256": "1c7b4f6f179107d21bcf4f20e21ad92f136039627fe1e7d6bf576c3265e62af9",
+    "zip_inventory_producer_file_sha256_crlf": "c1826dafc99ab99882278f2ba6aa2b72dc1e9a62c92161e8858c183e39d21918",
+    "zip_inventory_repository_lf_sha256": "cb209be6f537c61ee469da988a4383448013eafc90ce79888f94937c47182e1e",
+    "line_endings_note": "Producer evidence files observed on Windows used CRLF line endings; Git stores repository copies normalized to LF. Canonical parsed JSON is identical. Artifact ZIP hashes are unaffected and exact."
   },
   "release_engineering_independent_observations": {
     "origin_local_sha256_verified": true,
