@@ -736,3 +736,279 @@ fn playable_audition_renders_settled_edits() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// WI-TRACK-02 alternation: draft sessions cycle between two distinct lanes
+/// during preparation. Every session binds its own lane with its own preset
+/// identity, every cancel is clean, and no sibling's content or history ever
+/// changes.
+#[test]
+fn playable_two_track_alternation() -> anyhow::Result<()> {
+    let first = rizz_dsp::forge::presets::ALL[0].name;
+    let second = rizz_dsp::forge::presets::ALL[1].name;
+    let (_cleanup, source) = forge_project("alternate", &[first, second])?;
+    let mut rt = runtime(&source)?;
+    let track_ids: Vec<_> = rt
+        .state
+        .song
+        .doc()
+        .tracks()
+        .iter()
+        .map(|t| t.id())
+        .collect();
+    let pristine: Vec<String> = rt
+        .state
+        .song
+        .doc()
+        .tracks()
+        .iter()
+        .map(|t| t.native_instrument().unwrap().patch_json.clone())
+        .collect();
+    let undo_len = rt.state.song.ctl.undo_stack().undo_len();
+
+    for round in 0..2 {
+        for (lane, track_id) in track_ids.iter().enumerate() {
+            rt.state.track = lane;
+            open_playable(&mut rt);
+            let editor = rt.state.forge.editor.as_ref().unwrap();
+            assert_eq!(
+                editor.draft.target().track,
+                *track_id,
+                "round {round} lane {lane}: session bound the wrong track"
+            );
+            let expected = if lane == 0 { first } else { second };
+            assert_eq!(
+                editor.draft.name(),
+                expected,
+                "round {round} lane {lane}: session carries the wrong preset identity"
+            );
+            key(&mut rt, rune::Key::Up);
+            rt.click("forge-cancel");
+            rt.frame(0.016);
+            assert!(rt.state.forge.editor.is_none());
+        }
+    }
+
+    let after: Vec<String> = rt
+        .state
+        .song
+        .doc()
+        .tracks()
+        .iter()
+        .map(|t| t.native_instrument().unwrap().patch_json.clone())
+        .collect();
+    assert_eq!(
+        after, pristine,
+        "alternating cancel-only sessions mutated a lane"
+    );
+    assert_eq!(
+        rt.state.song.ctl.undo_stack().undo_len(),
+        undo_len,
+        "alternation created document history"
+    );
+    Ok(())
+}
+
+/// WI-TRACK-02 rebind: the instrument is rebound underneath an open session.
+/// The session turns visibly stale, audition playback ceases (no stale
+/// play), writes and Apply are rejected (no wrong-slot edit), cancel still
+/// exits cleanly, and reopening binds the new identity.
+#[test]
+fn playable_rebind_invalidation() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let other = rizz_dsp::forge::presets::ALL[1].name;
+    let (_cleanup, source) = forge_project("rebind", &[preset, preset])?;
+    let mut rt = runtime(&source)?;
+    let sibling_patch = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .unwrap()
+        .patch_json
+        .clone();
+    let sibling_slot = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .unwrap()
+        .id;
+    open_playable(&mut rt);
+
+    key(&mut rt, rune::Key::Up);
+    assert!(rt.state.forge.editor.as_ref().unwrap().audition.enabled());
+
+    // The lane is rebound by an external conversion while the session is open.
+    let track = rt.state.song.doc().tracks()[0].id();
+    rt.update(|s, _tx| {
+        s.run(|c| {
+            c.start_forge_edit(
+                track,
+                ForgeEdit::ApplyPreset {
+                    preset: other.into(),
+                },
+            )?;
+            Ok(())
+        });
+    });
+    await_deadline(&mut rt, "rebind conversion", |s| {
+        !s.song.ctl.forge_edit_active()
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+
+    assert!(
+        rt.find("forge-play-stale").is_some(),
+        "rebind must present the session as source-changed"
+    );
+    assert!(
+        !rt.state.forge.editor.as_ref().unwrap().audition.enabled(),
+        "stale play: audition kept running after the rebind"
+    );
+    let before = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    key(&mut rt, rune::Key::Up);
+    let after = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    assert_eq!(
+        before, after,
+        "wrong-slot edit: stale session accepted a write"
+    );
+    let apply = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("forge-apply"))
+        .expect("apply button present");
+    assert!(apply.disabled, "wrong-slot edit: stale Apply still armed");
+
+    let track1 = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        track1.patch_json, sibling_patch,
+        "rebinding lane 0 rewrote the sibling lane's patch"
+    );
+    assert_eq!(
+        track1.id, sibling_slot,
+        "rebinding lane 0 rebound the sibling lane's slot identity"
+    );
+
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    assert!(rt.state.forge.editor.is_none());
+
+    // Reopening binds the rebound identity, not the ghost of the old one.
+    open_playable(&mut rt);
+    assert_eq!(
+        rt.state.forge.editor.as_ref().unwrap().draft.name(),
+        other,
+        "reopened session must bind the rebound preset"
+    );
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    Ok(())
+}
+
+/// WI-TRACK-02 removal-class invalidation: the musician flips the lane
+/// from LIVE to PRINT underneath an open session — the editable Forge
+/// source is gone. Same contract as rebind: visible staleness, no stale
+/// play, no wrong-slot edit, sibling untouched, cancel exits cleanly.
+#[test]
+fn playable_disable_invalidation() -> anyhow::Result<()> {
+    let first = rizz_dsp::forge::presets::ALL[0].name;
+    let second = rizz_dsp::forge::presets::ALL[1].name;
+    let (_cleanup, source) = forge_project("disable", &[first, second])?;
+    let mut rt = runtime(&source)?;
+    let sibling_patch = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .unwrap()
+        .patch_json
+        .clone();
+    let sibling_slot = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .unwrap()
+        .id;
+    open_playable(&mut rt);
+    key(&mut rt, rune::Key::Up);
+    assert!(rt.state.forge.editor.as_ref().unwrap().audition.enabled());
+
+    // The lane's LIVE/PRINT switch drives this same controller operation
+    // from the pedal; the pedal strip is not mounted while the docked
+    // surface is open, so the test injects the gesture inside the update
+    // pipeline — the harness-correct form of an external mutation, exactly
+    // as the switch's own event handler runs it.
+    let lane = rt.state.song.doc().tracks()[0].id();
+    rt.update(|s, _tx| {
+        s.run(|c| c.set_forge_enabled(lane, false));
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+
+    assert!(
+        rt.find("forge-play-stale").is_some(),
+        "disable must present the session as source-changed"
+    );
+    assert!(
+        !rt.state.forge.editor.as_ref().unwrap().audition.enabled(),
+        "stale play: audition kept running after the lane went to print"
+    );
+    let before = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    key(&mut rt, rune::Key::Up);
+    let after = rt
+        .state
+        .forge
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .patch()
+        .clone();
+    assert_eq!(
+        before, after,
+        "wrong-slot edit: disabled lane accepted a write"
+    );
+    let apply = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("forge-apply"))
+        .expect("apply button present");
+    assert!(apply.disabled, "wrong-slot edit: stale Apply still armed");
+
+    let track1 = rt.state.song.doc().tracks()[1]
+        .native_instrument()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        track1.patch_json, sibling_patch,
+        "disabling lane 0 rewrote the sibling lane's patch"
+    );
+    assert_eq!(
+        track1.id, sibling_slot,
+        "disabling lane 0 rebound the sibling lane's slot identity"
+    );
+
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    assert!(
+        rt.state.forge.editor.is_none(),
+        "cancel must close a disabled session"
+    );
+    Ok(())
+}

@@ -735,6 +735,18 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
         // welcome scan repaint.
         tx.invalidate_memos_by_prefix("forge-viz");
     }
+    // A session whose document moved on must never keep playing: the draft
+    // it previews no longer exists in the arrangement. Stopping here covers
+    // every view and every input path; the buttons gate on top of this
+    // backstop.
+    let stale_playing = s
+        .forge
+        .editor
+        .as_ref()
+        .is_some_and(|e| !e.current(s) && e.audition.enabled());
+    if stale_playing && let Some(e) = &mut s.forge.editor {
+        e.audition.set_enabled(false);
+    }
     if let Some(e) = &mut s.forge.editor {
         let draft = &e.draft;
         let revision = draft.edit_revision();

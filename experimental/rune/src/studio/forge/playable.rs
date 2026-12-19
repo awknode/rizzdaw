@@ -490,7 +490,7 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
         "Audition",
         66.,
         e.audition.enabled(),
-        !e.submitted,
+        !e.submitted && current,
         |_| {},
     )
     .help(if let Some(problem) = e.audition.status() {
@@ -498,7 +498,10 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     } else {
         "Hear the draft looped through its own score after each edit.".to_owned()
     });
-    let audition_button = if e.submitted {
+    // Ring activation bypasses the disabled face, so a stale session drops
+    // the binding itself: there is no input path that can restart preview
+    // playback of a draft the arrangement no longer contains.
+    let audition_button = if e.submitted || !current {
         audition_button
     } else {
         dock.button(audition_button, "forge-audition", move |s, _tx| {
