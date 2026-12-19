@@ -231,7 +231,7 @@ impl super::DocumentController {
 }
 
 #[cfg(test)]
-mod follow_tests;
+pub(super) mod follow_tests;
 
 #[cfg(test)]
 mod tests {

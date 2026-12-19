@@ -95,6 +95,61 @@ impl AudioRenderer for Renderer {
     }
 }
 
+// Cross the actual device renderer boundary, including same-rate driver
+// renegotiation. No clip in this plan can account for the audible signal.
+#[test]
+fn renderer_follows_queued_seek_and_loop_with_one_live_attack() -> Result<()> {
+    use rizz_core::{ProjectId, ProjectMeta, TempoBpm, Ticks};
+    let (_control, monitor) = super::monitor::follow_tests::monitor(0.)?;
+    let (prepared, rx) = mpsc::channel();
+    let mut renderer = Renderer {
+        engine: None,
+        positions: Vec::new(),
+        monitor,
+        prepared,
+        position_ticks: Arc::new(AtomicI64::new(0)),
+    };
+    renderer.prepare(48_000, 128);
+    let (config, mut handle, _retired) = rx.try_recv()??;
+    renderer.prepare(48_000, 5280);
+    let doc = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Follow",
+        "2026-01-01T00:00:00Z",
+        "1",
+    ))
+    .with_tempo(TempoBpm::new(100.)?);
+    let plan = compile(
+        &doc,
+        &MediaCacheProvider::new(Arc::new(MediaCache::new())),
+        &DspProcessorFactory::new(),
+        &NoPlugins,
+        config,
+    )
+    .map_err(|r| anyhow!("test plan: {:?}", r.errors))?;
+    handle.submit_plan(Arc::new(plan))?;
+    let mut left = vec![0.; 5280];
+    let mut right = left.clone();
+    // At rest the playhead holds the level open even after 3840 frames.
+    handle.transport(TransportCmd::Seek(Ticks(960)))?;
+    renderer.process(&mut [&mut left, &mut right], 5280);
+    let audible = |xs: &[f32]| xs.iter().any(|s| s.abs() > 1e-3);
+    assert!(audible(&left[4400..]));
+    assert_eq!(renderer.position_ticks.load(Ordering::Acquire), 960);
+    // Wrap at frame 1200. The same note crosses the opening a second time
+    // at frame 4320, beyond the engine and voice scratch chunk boundaries.
+    handle.transport(TransportCmd::SetLoop(Some((Ticks(856), Ticks(1000))), true))?;
+    handle.transport(TransportCmd::Play)?;
+    renderer.process(&mut [&mut left, &mut right], 5280);
+    for channel in [&left, &right] {
+        assert!(audible(&channel[..1200]));
+        assert!(channel[1800..4320].iter().all(|&s| s == 0.));
+        assert!(audible(&channel[4320..]));
+    }
+    assert_eq!(renderer.position_ticks.load(Ordering::Acquire), 992);
+    Ok(())
+}
+
 pub(super) struct Audio {
     // Drop the stream/engine before the producer, plan pin and retire collector.
     io: Option<AudioIo>,

@@ -19,7 +19,7 @@ const ON: Input = Input::NoteOn {
     velocity: 1.,
 };
 
-fn monitor(lfo_depth: f64) -> Result<(Control, Output)> {
+pub(in crate::controller) fn monitor(lfo_depth: f64) -> Result<(Control, Output)> {
     let fields = json!({
         (LIVE_MIDI_KEY): 1,
         (MusicRack::KEY): {
