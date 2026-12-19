@@ -58,11 +58,23 @@ pub(super) struct State {
     pub(super) filter_drag: Option<rizz_vm::forge::filter::FilterDrag>,
 }
 
+impl State {
+    fn entry_for(&self, key: &str) -> Option<&TextEdit> {
+        self.entry
+            .as_ref()
+            .filter(|(open, _)| *open == key)
+            .map(|(_, edit)| edit)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Cursor {
     pub(super) section: usize,
     pub(super) index: usize,
     pub(super) selected: bool,
+    /// Some Voice lanes are inspectable and keyboard-reachable but cannot
+    /// mutate their latent patch state through any input path.
+    pub(super) active: bool,
 }
 
 impl Cursor {
@@ -163,6 +175,18 @@ pub(super) fn ordered_items(section: usize) -> Vec<&'static Descriptor> {
     out
 }
 
+/// Both direct focus and the dock's roving stop open the same inline
+/// editor. Enter starts empty; a printable character seeds the field.
+fn begin_entry(s: &mut Studio, tx: &mut rune::Tx, key: &'static str, seed: &str) {
+    if s.forge.controls.entry.is_some() {
+        return;
+    }
+    let mut edit = TextEdit::default();
+    edit.replace_text(seed);
+    s.forge.controls.entry = Some((key, edit));
+    tx.instant();
+}
+
 fn knob(
     t: Tokens,
     target: Target,
@@ -221,6 +245,9 @@ fn knob(
             match ev.key {
                 rune::Key::PageUp => cursor.move_by(s, tx, -1),
                 rune::Key::PageDown => cursor.move_by(s, tx, 1),
+                // Keep inspection navigation, but never open an entry or
+                // change a disabled lane.
+                _ if !cursor.active => return false,
                 rune::Key::Delete => apply_one(s, ScalarGesture::Reset),
                 // Shift+arrows are the fine-stepping chord: coarse arrows reach
                 // the knob through the focus step handler, so only the fine
@@ -228,45 +255,41 @@ fn knob(
                 // the canonical FINE_STEP_RATIO; discrete still move one item.
                 rune::Key::Up if ev.mods.shift => step_one(s, 1., true),
                 rune::Key::Down if ev.mods.shift => step_one(s, -1., true),
-                rune::Key::Enter => {
-                    // Enter opens exact entry empty: the readout above the box
-                    // already shows the current value, and an empty field makes
-                    // typing unambiguous — no append-onto-seed accidents.
-                    if s.forge.controls.entry.is_some() {
-                        return false;
-                    }
-                    s.forge.controls.entry = Some((d.key, TextEdit::default()));
-                    tx.instant();
-                }
-                rune::Key::Text(ref typed) if typed.chars().count() == 1 => {
-                    // A printable character typed at a knob seeds exact entry
-                    // with it, so typing "800" lands "800" in the box.
-                    if s.forge.controls.entry.is_some() {
-                        return false;
-                    }
-                    let mut edit = TextEdit::default();
-                    edit.replace_text(typed.as_str());
-                    s.forge.controls.entry = Some((d.key, edit));
-                    tx.instant();
+                rune::Key::Enter => begin_entry(s, tx, d.key, ""),
+                rune::Key::Text(ref typed)
+                    if typed.chars().count() == 1 && !typed.contains(char::is_control) =>
+                {
+                    begin_entry(s, tx, d.key, typed);
                 }
                 _ => return false,
             }
             true
         })
-        .on_step(move |s: &mut Studio, delta, _| step_one(s, delta as f64, false))
+        .on_step(move |s: &mut Studio, delta, _| {
+            if cursor.active {
+                step_one(s, delta as f64, false);
+            }
+        })
         .on_step_limit(move |s: &mut Studio, end, _| {
-            apply_one(s, ScalarGesture::SetPosition(if end { 1. } else { 0. }))
+            if cursor.active {
+                apply_one(s, ScalarGesture::SetPosition(if end { 1. } else { 0. }));
+            }
         })
         .on_set_value(move |s: &mut Studio, v, _| {
-            if v.is_finite() {
+            if cursor.active && v.is_finite() {
                 apply_one(s, ScalarGesture::SetPosition(v));
             }
         })
         .on_double_press(move |s: &mut Studio, tx: &mut rune::Tx| {
             cursor.move_by(s, tx, 0);
-            apply_one(s, ScalarGesture::Reset);
+            if cursor.active {
+                apply_one(s, ScalarGesture::Reset);
+            }
         })
         .on_wheel(move |s: &mut Studio, wheel, tx| {
+            if !cursor.active {
+                return false;
+            }
             if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
                 return true;
             }
@@ -283,6 +306,12 @@ fn knob(
             true
         })
         .on_drag(move |s: &mut Studio, drag, tx| {
+            if !cursor.active {
+                if drag.phase == Phase::Down {
+                    cursor.move_by(s, tx, 0);
+                }
+                return;
+            }
             match drag.phase {
                 Phase::Down => {
                     // A scalar drag is one canonical transaction: the baseline
@@ -351,10 +380,11 @@ fn knob(
         }
     });
     dock.bind(face, key, move |s, gesture, tx| match gesture {
-        Gesture::Press => (),
-        Gesture::Step(delta) => step_one(s, f64::from(delta), false),
-        Gesture::Reset => apply_one(s, ScalarGesture::Reset),
+        Gesture::Press if cursor.active => begin_entry(s, tx, d.key, ""),
+        Gesture::Step(delta) if cursor.active => step_one(s, f64::from(delta), false),
+        Gesture::Reset if cursor.active => apply_one(s, ScalarGesture::Reset),
         Gesture::Page(delta) => cursor.move_by(s, tx, delta),
+        _ => (),
     })
 }
 
@@ -387,12 +417,19 @@ pub(super) fn tile(
     w: f32,
     h: f32,
     cursor: Option<Cursor>,
-    entry: Option<&TextEdit>,
+    state: &State,
     dock: &Dock,
 ) -> El {
     let target = draft.target();
     let value = draft.value(d.key).unwrap_or_default();
     let x = position(d, &value);
+    // A tile that can open an editor must also mount it. Bind by stable
+    // descriptor key here rather than relying on each section to pass the
+    // right field when lanes wrap, move or become inactive.
+    let cursor = cursor.filter(|_| x.is_some());
+    let entry = state
+        .entry_for(d.key)
+        .filter(|_| cursor.is_some_and(|c| c.active));
     let label = readout(d, &value);
     let size = (h - 38.).clamp(28., 70.);
     // Destination feedback: routes naming this parameter mark the tile, so a
@@ -435,17 +472,19 @@ pub(super) fn tile(
             d,
             (x.unwrap_or_default(), &label),
             size,
-            cursor.filter(|_| x.is_some()),
+            cursor,
             &modulated,
             dock,
         ))
         .child(if let Some(edit) = entry {
             text_input(edit, rune::TextStyle::new(11., 500.))
                 .key(format!("forge-entry-{}", d.key))
-                .on_mount(|_: &mut Studio, tx| {
+                .on_mount(move |_: &mut Studio, tx| {
                     // The element only exists from this frame on; focusing it
                     // here is the production idiom (arrangement does the same).
-                    tx.focus(format!("forge-entry-{}", d.key), false);
+                    let key = format!("forge-entry-{}", d.key);
+                    tx.focus(&key, false);
+                    tx.scroll_into_view(key);
                 })
                 .label(format!("Exact value for {}", d.key))
                 .help("Type a value with units, Enter commits, Escape cancels.")
@@ -458,42 +497,47 @@ pub(super) fn tile(
                 .fill(t.background)
                 .radius(4.)
                 .focus_ring(1., 1., t.accent)
-                .on_edit(move |s: &mut Studio| {
-                    let entry = s
-                        .forge
+                .on_edit_opt(move |s: &mut Studio| {
+                    s.forge
                         .controls
                         .entry
                         .as_mut()
-                        .expect("entry open while editing");
-                    &mut entry.1
+                        .filter(|(key, _)| *key == d.key)
+                        .map(|(_, edit)| edit)
                 })
-                .on_key_preview(move |s: &mut Studio, ev, tx| {
-                    if ev.key == rune::Key::Escape {
+                .on_focus_change(move |s: &mut Studio, focused, tx| {
+                    // Tab, clicking elsewhere, or unmounting a lane must not
+                    // leave an invisible edit blocking the next exact entry.
+                    if !focused && s.forge.controls.entry_for(d.key).is_some() {
                         s.forge.controls.entry = None;
                         tx.instant();
+                    }
+                })
+                .on_key_preview(move |s: &mut Studio, ev, tx| {
+                    if ev.key == rune::Key::Escape && s.forge.controls.entry_for(d.key).is_some() {
+                        s.forge.controls.entry = None;
+                        dock::focus(s, tx, format!("forge-deep-{}", d.key));
                         true
                     } else {
                         false
                     }
                 })
                 .on_submit(move |s: &mut Studio, tx| {
-                    let Some((_, edit)) = s.forge.controls.entry.take() else {
+                    let Some(edit) = s.forge.controls.entry_for(d.key) else {
                         return;
                     };
                     let typed = edit.text.clone();
-                    let retry = typed.clone();
                     super::edit(s, target, move |draft| {
                         let value = parse(d, &typed)?;
                         draft.set(d.key, value)
                     });
                     if s.notice.is_empty() {
+                        s.forge.controls.entry = None;
                         dock::focus(s, tx, format!("forge-deep-{}", d.key));
                     } else {
-                        // Keep the entry open on a rejected parse so the
-                        // musician can correct it rather than retype.
-                        let mut again = TextEdit::default();
-                        again.replace_text(&retry);
-                        s.forge.controls.entry = Some((d.key, again));
+                        // Preserve the same edit (selection, caret and undo)
+                        // on a rejected parse so the musician can retry.
+                        tx.focus(format!("forge-entry-{}", d.key), false);
                         tx.instant();
                     }
                 })
@@ -707,12 +751,8 @@ pub(super) fn view(
                 section,
                 index,
                 selected: index == state.anchor,
+                active: true,
             });
-            let entry = state
-                .entry
-                .as_ref()
-                .filter(|(key, _)| *key == d.key)
-                .map(|(_, edit)| edit);
             strip = strip.child(
                 tile(
                     draft,
@@ -722,7 +762,7 @@ pub(super) fn view(
                     width,
                     height,
                     cursor,
-                    entry,
+                    state,
                     dock,
                 )
                 .key(format!("forge-tile-{}", d.key)),

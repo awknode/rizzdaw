@@ -57,14 +57,10 @@ fn item(
         section: state.group,
         index,
         selected: index == state.anchor,
+        active: true,
     });
-    let entry = state
-        .entry
-        .as_ref()
-        .filter(|(key, _)| *key == d.key)
-        .map(|(_, edit)| edit);
     let width = if compact { 136. } else { 144. };
-    let rotary = tile(draft, d, &view.caption, t, width, 98., cursor, entry, dock)
+    let rotary = tile(draft, d, &view.caption, t, width, 98., cursor, state, dock)
         .key(format!("forge-tile-{}", d.key));
 
     let mut detail = col()

@@ -10,7 +10,16 @@ mod cohesive;
 #[path = "forge/controls.rs"]
 mod controls;
 
-pub(crate) use controls::cancel_entry;
+pub(crate) fn cancel_entry(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    let key = s.forge.controls.entry.as_ref().map(|(key, _)| *key);
+    if let Some(key) = key
+        && controls::cancel_entry(s)
+    {
+        dock::focus(s, tx, format!("forge-deep-{key}"));
+        return true;
+    }
+    false
+}
 #[path = "forge/dock.rs"]
 mod dock;
 #[path = "forge/editor.rs"]

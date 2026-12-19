@@ -223,7 +223,10 @@ impl Dock {
             // canonical preview steps, not ring adjustments of a control
             // the musician is no longer looking at. Escape egresses and the
             // ring resumes.
-            if s.forge.picker.is_some() {
+            // A mounted numeric editor owns Enter, Home/End, Delete and
+            // arrows until submit or cancellation. Never let the enclosing
+            // toolbar navigate or change a parameter beneath its text field.
+            if s.forge.picker.is_some() || tx.text_focused() {
                 return false;
             }
             ring.handle(s, tx, &ev.key, fallback)

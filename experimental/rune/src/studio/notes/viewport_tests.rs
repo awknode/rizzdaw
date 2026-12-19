@@ -1,0 +1,247 @@
+//! QA-ROLL-56: exercise the mounted roll and its input handlers at small sizes.
+use super::tests::{cell_key, key, studio_runtime_sized};
+use super::{Studio, toolbar_model};
+use rune::{Mods, Runtime, WheelEvent};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+fn one_bar_view() -> anyhow::Result<Runtime<Studio>> {
+    let mut rt = studio_runtime_sized(740., 220.)?;
+    rt.frame(0.);
+    // The opening clip has four bars; zoom to one so that both edges and
+    // two interior positions are distinguishable without editing the clip.
+    for _ in 0..2 {
+        rt.click("notes-zoom-in");
+        rt.frame(0.016);
+    }
+    let vp = rt.state.notes.window.unwrap();
+    assert_eq!((vp.bar, vp.zoom, vp.low), (0, 1, 60));
+    Ok(rt)
+}
+
+fn wheel(rt: &mut Runtime<Studio>, event: WheelEvent, bar: i64, low: u8) {
+    let (x, y) = rt.find("notes-grid").expect("grid");
+    rt.wheel_event(event.at(x, y));
+    rt.frame(0.016);
+    let vp = rt.state.notes.window.unwrap();
+    assert_eq!((vp.bar, vp.zoom, vp.low), (bar, 1, low), "{event:?}");
+}
+
+#[test]
+fn hwheel_and_shift_wheel_step_one_bar_and_clamp_at_both_edges() -> anyhow::Result<()> {
+    let mut rt = one_bar_view()?;
+    let before = rt.state.song.doc().clone();
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    // Raw ticks are vertical only. Windows HWHEEL right sends negative
+    // content dx and zero ticks; Shift+down retains -1 even after re-routing.
+    for forward in [
+        WheelEvent::new(-100., 0.).ticks(Some(0.)),
+        WheelEvent::new(-100., 0.)
+            .mods(shift)
+            .ticks(Some(-1.))
+            .unrouted_dy(Some(-100.)),
+        WheelEvent::new(0., -100.).mods(shift).ticks(Some(-1.)),
+    ] {
+        let forward = forward.notch(true);
+        let back = WheelEvent::new(-forward.dx, -forward.dy)
+            .mods(forward.mods)
+            .ticks(forward.ticks.map(|t| -t))
+            .unrouted_dy(forward.unrouted_dy.map(|d| -d))
+            .notch(true);
+        for bar in [1, 2, 3, 3] {
+            wheel(&mut rt, forward, bar, 60);
+        }
+        for bar in [2, 1, 0, 0] {
+            wheel(&mut rt, back, bar, 60);
+        }
+    }
+    // Plain wheel still moves by pitch, independent of the point magnitude.
+    wheel(
+        &mut rt,
+        WheelEvent::new(0., 100.).ticks(Some(1.)).notch(true),
+        0,
+        61,
+    );
+    wheel(
+        &mut rt,
+        WheelEvent::new(0., -100.).ticks(Some(-1.)).notch(true),
+        0,
+        60,
+    );
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn precise_wheel_accumulates_by_bar_width_independently_of_notches() -> anyhow::Result<()> {
+    let mut rt = one_bar_view()?;
+    // 740pt roll, 68pt key column and 16pt right margin: 656pt/bar.
+    let half = WheelEvent::new(-328., 0.).precise(true);
+    wheel(&mut rt, half, 0, 60);
+    // Rune classifies a whole line within 500ms of a precise event as
+    // another sample of the same swipe. Start a distinct wheel run.
+    rt.frame(0.6);
+    wheel(
+        &mut rt,
+        WheelEvent::new(100., 0.).ticks(Some(0.)).notch(true),
+        0,
+        60,
+    );
+    wheel(&mut rt, half, 1, 60);
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    let back = WheelEvent::new(0., 328.).mods(shift).precise(true);
+    wheel(&mut rt, back, 1, 60);
+    wheel(&mut rt, back, 0, 60);
+    Ok(())
+}
+
+#[test]
+fn compact_viewport_reaches_all_128_pitches() -> anyhow::Result<()> {
+    for (h, rows, ceiling, presses) in [(620., 36, 92, 3), (300., 24, 104, 4), (133., 12, 116, 5)] {
+        let mut rt = studio_runtime_sized(740., h)?;
+        rt.frame(0.);
+        assert_eq!(rt.state.notes.tiers.get().rows, rows);
+        for _ in 0..presses {
+            rt.click("notes-up");
+            rt.frame(0.016);
+        }
+        assert_eq!(rt.state.notes.window.unwrap().low, ceiling);
+        assert!(rt.find(&cell_key(&rt.state, 127, 0)).is_some());
+        assert!(toolbar_model(&rt.state).contains(&("notes-up".to_owned(), false)));
+        let (x, y) = rt.find("notes-grid").unwrap();
+        for (ticks, expected) in [(-1., ceiling - 1), (1., ceiling), (1., ceiling)] {
+            rt.wheel_event(
+                WheelEvent::new(0., ticks * 100.)
+                    .ticks(Some(ticks))
+                    .notch(true)
+                    .at(x, y),
+            );
+            rt.frame(0.016);
+            assert_eq!(rt.state.notes.window.unwrap().low, expected);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn toolbar_model_matches_rendered_tree_at_every_tier() -> anyhow::Result<()> {
+    for (w, h) in [
+        (1100., 620.),
+        (1000., 620.),
+        (740., 520.),
+        (1100., 330.),
+        (850., 330.),
+        (740., 330.),
+        (1100., 220.),
+        (640., 133.),
+    ] {
+        let mut rt = studio_runtime_sized(w, h)?;
+        rt.frame(0.);
+        // Exercise Snap and the selection-only controls in the model too.
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        let model: BTreeSet<_> = toolbar_model(&rt.state)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        let tree: BTreeSet<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.role == "button")
+            .filter_map(|e| e.key)
+            .collect();
+        assert_eq!(model, tree, "{w}x{h}");
+        assert!(tree.contains("notes-snap-100"));
+        assert_eq!(tree.contains("notes-import"), w >= 850.);
+        assert_eq!(tree.contains("notes-export"), w >= 850.);
+
+        // A formerly active Import must not strand the cursor after shrinking.
+        rt.update(|s, tx| {
+            s.notes.toolbar_cursor = Some("notes-import".to_owned());
+            tx.focus("notes-toolbar", true);
+        });
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Right);
+        assert_eq!(
+            rt.state.notes.toolbar_cursor.as_deref(),
+            Some(if w < 850. {
+                "notes-new-bars-1"
+            } else {
+                "notes-export"
+            })
+        );
+        key(&mut rt, rune::Key::Home);
+        assert_eq!(
+            rt.state.notes.toolbar_cursor.as_deref(),
+            Some(if w < 850. {
+                "notes-new"
+            } else {
+                "notes-import"
+            })
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn slim_layout_geometry_has_no_collisions() -> anyhow::Result<()> {
+    for (w, h, has_lane) in [
+        (740., 520., true),
+        (860., 330., true),
+        (740., 330., true),
+        (640., 230., false),
+        (640., 133., false),
+    ] {
+        let mut rt = studio_runtime_sized(w, h)?;
+        rt.frame(0.);
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .map(|e| e.rect)
+        };
+        let title = elements
+            .iter()
+            .find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("01    ")))
+            .expect("track title")
+            .rect;
+        assert!(title[2] > 0. && title[0] + title[2] <= rect("notes-snap-50").unwrap()[0]);
+        let snap = rect("notes-snap-100").unwrap();
+        let next = if w < 850. {
+            "notes-new"
+        } else {
+            "notes-import"
+        };
+        assert!(snap[0] + snap[2] <= rect(next).unwrap()[0]);
+
+        let grid = rect("notes-grid").unwrap();
+        let nav = rect("notes-up").unwrap();
+        let ruler = elements
+            .iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("1.1"));
+        if h >= 230. {
+            let label = ruler.expect("beat ruler").rect;
+            assert!(nav[1] + nav[3] <= label[1] && label[1] + label[3] <= grid[1]);
+        } else {
+            assert!(ruler.is_none());
+            assert!(nav[1] + nav[3] <= grid[1]);
+        }
+        let lane = rect("notes-velocity-lane");
+        assert_eq!(lane.is_some(), has_lane, "{w}x{h}");
+        let strip_top = rect("notes-new-velocity-1").map_or(h, |r| r[1]);
+        assert!(grid[1] + grid[3] <= lane.map_or(strip_top, |r| r[1]));
+        if let Some(lane) = lane {
+            assert!(lane[1] + lane[3] < strip_top);
+        }
+    }
+    Ok(())
+}

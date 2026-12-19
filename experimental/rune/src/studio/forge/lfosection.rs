@@ -385,6 +385,7 @@ pub(super) fn view(
                 section,
                 index,
                 selected: state.anchor == index,
+                active: true,
             })
         } else {
             None
@@ -466,7 +467,7 @@ pub(super) fn view(
             size.width,
             size.height,
             cur,
-            None,
+            state,
             dock,
         )
         .key(format!("forge-tile-{}", d.key));

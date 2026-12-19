@@ -60,8 +60,10 @@ pub(super) fn choice_lane(
                 // a choice edit on this lane, so the anchor must follow.
                 if let Some(cursor) = cursor {
                     cursor.move_by(s, tx, 0);
+                    if cursor.active {
+                        step_control(s, target, key, delta);
+                    }
                 }
-                step_control(s, target, key, delta);
                 tx.instant();
             })
             .child(text(glyph).font(LABEL).color(t.accent))
@@ -122,12 +124,21 @@ fn finish_lane(
             // The press must seat the keyboard exactly like a wheel edit:
             // moving the roving anchor here makes the lane focusable on the
             // very next render, so arrows edit the lane just clicked rather
-            // than falling on a stale neighbour or nowhere at all.
+            // than falling on a stale neighbour or nowhere at all. Inert
+            // lanes still seat — inspection focus is preserved — but the
+            // choice itself never steps.
             cursor.move_by(s, tx, 0);
-            step_control(s, target, key, 1.);
+            if cursor.active {
+                step_control(s, target, key, 1.);
+            }
             tx.instant();
         })
         .on_wheel(move |s: &mut Studio, wheel, tx| {
+            if !cursor.active {
+                // Inert lanes hold no wheel mutation at all; the gesture
+                // bubbles so it can scroll the page like anywhere else.
+                return false;
+            }
             if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
                 return true;
             }
@@ -143,7 +154,11 @@ fn finish_lane(
             step_control(s, target, key, f64::from(ticks));
             true
         })
-        .on_step(move |s: &mut Studio, delta, _| step_control(s, target, key, delta as f64))
+        .on_step(move |s: &mut Studio, delta, _| {
+            if cursor.active {
+                step_control(s, target, key, delta as f64);
+            }
+        })
         .on_key_preview(move |s: &mut Studio, ev, tx| {
             if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
                 return false;
@@ -151,6 +166,7 @@ fn finish_lane(
             match ev.key {
                 rune::Key::PageUp => cursor.move_by(s, tx, -1),
                 rune::Key::PageDown => cursor.move_by(s, tx, 1),
+                _ if !cursor.active => return false,
                 rune::Key::Left | rune::Key::Down => step_control(s, target, key, -1.),
                 rune::Key::Right | rune::Key::Up => step_control(s, target, key, 1.),
                 _ => return false,
@@ -165,7 +181,7 @@ fn finish_lane(
         }
     });
     dock.bind(face, elem_key, move |s, gesture, tx| match gesture {
-        Gesture::Step(delta) => step_control(s, target, key, f64::from(delta)),
+        Gesture::Step(delta) if cursor.active => step_control(s, target, key, f64::from(delta)),
         Gesture::Page(delta) => cursor.move_by(s, tx, delta),
         _ => (),
     })

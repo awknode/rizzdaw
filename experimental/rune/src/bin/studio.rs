@@ -837,7 +837,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     s.dock.close_modal();
                     return true;
                 }
-                if forge::cancel_entry(s) {
+                if forge::cancel_entry(s, tx) {
                     // An open exact-entry box is the innermost transient: Escape
                     // cancels the entry, not the page or the draft session.
                     tx.instant();

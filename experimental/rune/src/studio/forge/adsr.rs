@@ -276,12 +276,8 @@ pub(super) fn view(
             section: state.group,
             index,
             selected: index == state.anchor,
+            active: true,
         });
-        let entry = state
-            .entry
-            .as_ref()
-            .filter(|(key, _)| *key == d.key)
-            .map(|(_, edit)| edit);
         tile(
             draft,
             d,
@@ -290,7 +286,7 @@ pub(super) fn view(
             cv.bounds.width,
             cv.bounds.height,
             cursor,
-            entry,
+            state,
             dock,
         )
         .key(format!("forge-tile-{}", d.key))
@@ -322,6 +318,7 @@ pub(super) fn view(
                 section: state.group,
                 index: 7,
                 selected: state.anchor == 7,
+                active: true,
             }),
             dock,
         ))

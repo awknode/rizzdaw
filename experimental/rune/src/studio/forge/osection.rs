@@ -174,6 +174,7 @@ pub(super) fn view(
             section: state.group,
             index,
             selected: index == state.anchor,
+            active: true,
         })
     };
 
@@ -226,11 +227,6 @@ pub(super) fn view(
         let Some(d) = descriptor(&cv.key) else {
             return el().key(format!("forge-osc-missing-{}", cv.key));
         };
-        let entry = state
-            .entry
-            .as_ref()
-            .filter(|(key, _)| *key == d.key)
-            .map(|(_, edit)| edit);
         tile(
             draft,
             d,
@@ -239,7 +235,7 @@ pub(super) fn view(
             cv.bounds.width,
             cv.bounds.height,
             lane_cursor(cv.focus_order - 1),
-            entry,
+            state,
             dock,
         )
         .key(format!("forge-tile-{}", d.key))

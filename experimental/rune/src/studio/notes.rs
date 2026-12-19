@@ -15,6 +15,9 @@ mod batch;
 #[cfg(test)]
 #[path = "notes/group_journey.rs"]
 mod group_journey;
+#[cfg(test)]
+#[path = "notes/viewport_tests.rs"]
+mod viewport_tests;
 
 /// Progressive layout tiers for small panels, mirroring the mixer strip
 /// philosophy: positions always derive from the panel bounds, and lower-value
@@ -27,7 +30,7 @@ struct NotesTiers {
     cramped: bool,
     /// w < 1050: the quantize/shift-all pattern cluster hides.
     narrow: bool,
-    /// w < 850: the grid-step buttons hide; w < 950 hides edit-row velocity.
+    /// w < 850: file, grid-step and edit-row controls yield to Snap and append.
     slim: bool,
     /// Visible rows: three octaves at full height, two when compact, one
     /// when cramped — the viewport contract yields rows to the panel before
@@ -564,13 +567,13 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     if rizz_engine::freeze::is_frozen(track) {
         return items;
     }
-    items.push(("notes-import".to_owned(), true));
     let pattern =
         current(s).and_then(|clip| Controller::midi_grid(clip).ok().map(|grid| (clip, grid)));
-    if !tiers.slim
-        && let Some((_, grid)) = &pattern
-    {
-        items.push(("notes-export".to_owned(), !grid.notes.is_empty()));
+    if !tiers.slim {
+        items.push(("notes-import".to_owned(), true));
+        if let Some((_, grid)) = &pattern {
+            items.push(("notes-export".to_owned(), !grid.notes.is_empty()));
+        }
     }
     items.push(("notes-new".to_owned(), true));
     items.extend(NEW_LENGTHS.map(|(key, _)| (key.to_owned(), true)));
@@ -976,18 +979,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             |c| c.name().chars().take(20).collect()
         )
     );
-    // Leave room for the selection summary and the file actions at narrow widths.
-    let title_width = if w < 850. * u {
-        w - 580. * u
-    } else {
-        w - 800. * u
-    };
-    let title = title
-        .chars()
-        .take((title_width / (9. * u)) as usize)
-        .collect::<String>();
+    // Reserve the selection area even before selection, so the title stays
+    // put. In slim mode Snap sits directly beside the right-anchored append.
+    let slim = w < 850. * u;
+    let snap_x = w - if slim { 456. } else { 678. } * u;
+    let summary_x = w - 772. * u;
+    let title_end = if slim { snap_x } else { summary_x };
     panel = panel.child(
         p.label(title, 14., 650., p.accent)
+            .size((title_end - 24. * u).max(0.), 20. * u)
+            .truncate()
             .absolute(16. * u, 16. * u),
     );
     if rizz_engine::freeze::is_frozen(track) {
@@ -1012,7 +1013,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let tiers = NotesTiers {
         cramped,
         narrow: w < 1050. * u,
-        slim: w < 850. * u,
+        slim,
         rows: if cramped {
             12
         } else if compact {
@@ -1039,8 +1040,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // Every toolbar control is a tree child of the composite so assistive
     // technology sees the grouping. The container takes no pointer hits
     // itself, so its empty regions fall through to the grid below.
-    toolbar = toolbar
-        .child(
+    if !tiers.slim {
+        toolbar = toolbar.child(
             toolbar_wire(
                 p.control("notes-import", "Import .mid", 94., false, |_| {})
                     .on_press(import),
@@ -1048,31 +1049,32 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 cursor_key.as_deref() == Some("notes-import"),
                 p.accent,
             )
-            .absolute(w - if tiers.slim { 400. } else { 500. } * u, 10. * u),
-        )
-        .child(
-            toolbar_wire(
-                p.control("notes-new", "+ MIDI at end", 102., false, |_| {})
-                    .label(format!(
-                        "Append a {}-bar MIDI clip at the track end",
-                        s.notes.new_bars.unwrap_or(1)
-                    ))
-                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                        if s.song
-                            .doc()
-                            .tracks()
-                            .get(s.track)
-                            .is_some_and(|t| t.id() == tid)
-                        {
-                            activate_toolbar(s, tx, "notes-new");
-                        }
-                    }),
-                "notes-new",
-                cursor_key.as_deref() == Some("notes-new"),
-                p.accent,
-            )
-            .absolute(w - 300. * u, 10. * u),
+            .absolute(w - 500. * u, 10. * u),
         );
+    }
+    toolbar = toolbar.child(
+        toolbar_wire(
+            p.control("notes-new", "+ MIDI at end", 102., false, |_| {})
+                .label(format!(
+                    "Append a {}-bar MIDI clip at the track end",
+                    s.notes.new_bars.unwrap_or(1)
+                ))
+                .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                    if s.song
+                        .doc()
+                        .tracks()
+                        .get(s.track)
+                        .is_some_and(|t| t.id() == tid)
+                    {
+                        activate_toolbar(s, tx, "notes-new");
+                    }
+                }),
+            "notes-new",
+            cursor_key.as_deref() == Some("notes-new"),
+            p.accent,
+        )
+        .absolute(w - 300. * u, 10. * u),
+    );
     panel = panel.child(
         p.label("Bars", 12., 600., p.dim)
             .absolute(w - 190. * u, 17. * u),
@@ -1144,16 +1146,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     600.,
                     p.accent,
                 )
-                .absolute(w - 772. * u, 17. * u),
+                .absolute(summary_x, 17. * u),
             );
         }
         for (j, (key, strength)) in SNAP_ACTIONS.into_iter().enumerate() {
             let source = clip.clone();
-            let (x, y, width) = if tiers.slim {
-                (w - 556. * u, 10. * u, 72.)
-            } else {
-                (w - 678. * u, 10. * u, 82.)
-            };
+            let width = if tiers.slim { 72. } else { 82. };
             toolbar = toolbar.child(
                 toolbar_wire(
                     p.control(key, &format!("Snap {strength}%"), width, false, move |s| {
@@ -1168,7 +1166,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     cursor_key.as_deref() == Some(key),
                     p.accent,
                 )
-                .absolute(x + j as f32 * (width + 4.) * u, y),
+                .absolute(snap_x + j as f32 * (width + 4.) * u, 10. * u),
             );
         }
     } else if !tiers.slim {
@@ -1184,7 +1182,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 550.,
                 p.dim,
             )
-            .absolute(w - 772. * u, 17. * u),
+            .absolute(summary_x, 17. * u),
         );
     }
     // Viewport navigation: scrolling moves one bar or octave per press and
@@ -1364,14 +1362,23 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // zooming never rewrite the music.
     let cols = BAR / grid.step;
     let vis_cols = cols * zoom.min(grid.bars);
-    let (top, lane_h, slack) = if cramped {
-        (78. * u, 0., 8. * u)
-    } else if compact {
-        (78. * u, 30. * u, 74. * u)
+    // The nav ends at 76. Leave a gap and a 22pt ruler band unless cramped.
+    // Work up from the strip's upper row, dropping the lane before the
+    // grid would fall below 2pt per key.
+    let top = if cramped { 80. } else { 102. } * u;
+    let strip_y = h - if compact { 38. } else { 43. } * u;
+    let strip_top = strip_y - 36. * u;
+    let lane_h = if compact { 30. } else { 46. } * u;
+    let lane_y = strip_top - 4. * u - lane_h;
+    let lane_visible = !cramped && lane_y - 2. * u - top >= f32::from(rows) * 2. * u;
+    let grid_bottom = if cramped {
+        h - 8. * u
+    } else if lane_visible {
+        lane_y - 2. * u
     } else {
-        (106. * u, 46. * u, 96. * u)
+        strip_top - 2. * u
     };
-    let row_h = ((h - top - slack - lane_h) / f32::from(rows)).max(2. * u);
+    let row_h = ((grid_bottom - top) / f32::from(rows)).max(2. * u);
     let cell_w = (w - 84. * u) / vis_cols as f32;
     // Dense zoom and compact rows still need positive hit and paint areas.
     let cell_width = cell_w - (cell_w * 0.25).min(2.);
@@ -1468,7 +1475,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             };
             let vp = viewport(s, &clip, &grid);
             let mut next = vp;
-            let precise = ev.ticks.is_none();
             if (ev.mods.ctrl || ev.mods.cmd) && ev.dy != 0. {
                 s.notes.wheel_zoom += ev.ticks.unwrap_or(ev.dy / 40.);
                 let steps = (s.notes.wheel_zoom / 3.).trunc() as i32;
@@ -1480,16 +1486,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 next.zoom = ZOOMS[(i - steps).clamp(0, 3) as usize];
             } else if ev.mods.shift || ev.dx.abs() > ev.dy.abs() {
                 let delta = if ev.dx != 0. { ev.dx } else { ev.dy };
-                s.notes.wheel_bars += if precise {
-                    delta / (cell_w * cols as f32)
+                // Rune reports OS-scaled content points on both axes. Its
+                // raw ticks are vertical only (zero on WM_MOUSEHWHEEL), so
+                // take the direction from the routed delta for a notch.
+                let bars = if ev.notch && delta != 0. {
+                    delta.signum() as i64
                 } else {
-                    delta / 3.
+                    s.notes.wheel_bars += delta / (cell_w * cols as f32);
+                    let bars = s.notes.wheel_bars.trunc() as i64;
+                    s.notes.wheel_bars -= bars as f32;
+                    bars
                 };
-                let bars = s.notes.wheel_bars.trunc() as i64;
-                if bars == 0 {
-                    return true;
-                }
-                s.notes.wheel_bars -= bars as f32;
                 next.bar -= bars;
             } else {
                 s.notes.wheel_keys += ev.ticks.unwrap_or(ev.dy / row_h);
@@ -1519,7 +1526,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let in_bar = col % cols;
         let bar_start = in_bar == 0;
         let beat = col % (cols / 4) == 0;
-        if !compact && beat && (beat_w >= 40. * u || bar_start) {
+        if !cramped && beat && (beat_w >= 40. * u || bar_start) {
             panel = panel.child(
                 p.label(
                     format!("{}.{}", bar + col / cols + 1, 1 + in_bar / (cols / 4)),
@@ -1817,12 +1824,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     panel = panel.child(note_grid);
     // Paint every visible attack in a column together, including chords.
     // The preview lives only in Studio; publish once at pointer-up. The lane
-    // hides in the cramped tier, yielding its space to the rows.
-    let lane_y = if compact {
-        h - 74. * u - lane_h
-    } else {
-        h - 90. * u - lane_h
-    };
+    // yields its space to the rows first at low heights.
     let source = clip.clone();
     let stroke = s
         .notes
@@ -1860,7 +1862,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
     }
     let lane_w = cell_w * vis_cols as f32;
-    if !cramped {
+    if lane_visible {
         panel = panel
             .child(
                 p.label("Drag", 12., 550., p.dim)
@@ -1919,7 +1921,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(left, lane_y),
             );
     }
-    let y = if compact { h - 38. * u } else { h - 43. * u };
+    let y = strip_y;
     let nav = neighbors(
         grid.notes
             .iter()
@@ -2104,6 +2106,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 550.,
                 p.dim,
             )
+            .size((w - 130. * u).max(0.), 18. * u)
+            .truncate()
             .absolute(16. * u, y + 6. * u),
         );
     }
@@ -2625,7 +2629,7 @@ mod tests {
         Ok(())
     }
 
-    fn studio_runtime_sized(w: f32, h: f32) -> anyhow::Result<Runtime<Studio>> {
+    pub(super) fn studio_runtime_sized(w: f32, h: f32) -> anyhow::Result<Runtime<Studio>> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/night-market/Night Market.rizz.json");
         let song = crate::Score::load(&path, true)?;

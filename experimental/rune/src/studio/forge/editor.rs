@@ -721,6 +721,10 @@ fn performance(e: &Editor, t: Tokens, ready: bool, dock: &Dock) -> El {
 }
 
 #[cfg(test)]
+#[path = "voice_entry_tests.rs"]
+mod voice_entry_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Controller, Score};
@@ -1080,6 +1084,45 @@ mod tests {
                 DESCRIPTORS[1].key
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn docked_voice_entry_owns_navigation_and_returns_to_glide() -> anyhow::Result<()> {
+        use rune::Key;
+        let (_folder, mut s, _) = instrument()?;
+        s.switch(crate::Page::Arrange);
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        let knob = "forge-deep-glide.time";
+        let input = "forge-entry-glide.time";
+        reach(&mut rt, knob);
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some(input));
+        key(&mut rt, Key::Text("1.4".into()));
+        key(&mut rt, Key::Left);
+        key(&mut rt, Key::End);
+        key(&mut rt, Key::Text("2 s".into()));
+        assert_eq!(rt.presented_focus_key(), Some(input));
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        assert_eq!(active_control(&rt), knob);
+        assert!(rt.state.forge.controls.entry.is_none());
+        let after = draft_value(&mut rt, "glide.time").parse::<f64>()?;
+        assert!((after - 0.71).abs() < 1e-6, "{after}");
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        key(&mut rt, Key::Text("0".into()));
+        key(&mut rt, Key::Escape);
+        settle(&mut rt);
+        assert_eq!(active_control(&rt), knob);
+        assert_eq!(draft_value(&mut rt, "glide.time").parse::<f64>()?, after);
         Ok(())
     }
 
@@ -3900,6 +3943,279 @@ mod tests {
         Ok(())
     }
 
+    /// Build the voice-section fixture the QA-VOICE-55 regression tests
+    /// share: a factory preset applied over a one-note MIDI clip, opened in
+    /// the deep editor at the voice group.
+    fn voice_wide_view(s: &Studio, _: &mut Cx<Studio>) -> El {
+        fx::view(s, 1100., 900.)
+    }
+
+    fn voice_narrow_view(s: &Studio, _: &mut Cx<Studio>) -> El {
+        fx::view(s, 480., 760.)
+    }
+
+    fn voice_fixture(
+        name: &str,
+        view: fn(&Studio, &mut Cx<Studio>) -> El,
+        size: (f32, f32),
+    ) -> anyhow::Result<(Folder, Runtime<Studio>)> {
+        let folder = Folder(std::env::temp_dir().join(format!(
+            "rune-editor-{name}-{}",
+            rizz_core::ProjectId::new()
+        )));
+        fs::create_dir(&folder.0)?;
+        let path = Controller::create(&folder.0.join("Song.rizz"))?;
+        let mut s = Studio::new(Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let midi = folder.0.join("note.mid");
+        fs::write(&midi, b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0")?;
+        s.song.ctl.import_midi(track, &midi)?;
+        s.song.ctl.assign_live_preset(track, presets::ALL[0].name)?;
+        s.song.reindex();
+        let mut rt = Runtime::new(s, view, size, Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.group = 0);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        Ok((folder, rt))
+    }
+
+    fn lane_text(rt: &Runtime<Studio>, key: &str) -> String {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+            .unwrap_or_default()
+    }
+
+    fn draft_value(rt: &mut Runtime<Studio>, key: &str) -> String {
+        let mut out = String::new();
+        rt.update(|s, _| {
+            out = s
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.value(key))
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| v.as_f64().map(|f| f.to_string()))
+                })
+                .unwrap_or_default()
+        });
+        out
+    }
+
+    #[test]
+    fn voice_inactive_lanes_are_inert_across_every_input_modality() -> anyhow::Result<()> {
+        let (_folder, mut rt) = voice_fixture("voice-inert", voice_wide_view, (1100., 900.))?;
+        let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+        // Exact inert state: mono mode (polyphony inactive) plus zero-base
+        // glide with no raising route (trigger/type inactive).
+        rt.update(|s, _| {
+            super::edit(s, target, |draft| {
+                draft.set("mode", "mono".into())?;
+                draft.set_plain("glide.time", 0.)?;
+                Ok(())
+            });
+        });
+        for _ in 0..4 {
+            rt.frame(0.016);
+        }
+        let trigger0 = lane_text(&rt, "forge-deep-glide.trigger-value");
+        let type0 = lane_text(&rt, "forge-deep-glide.type-value");
+        let poly0 = draft_value(&mut rt, "polyphony");
+        assert!(!trigger0.is_empty() && !type0.is_empty() && !poly0.is_empty());
+
+        // Pointer: chevron presses, lane-body presses and wheel input over
+        // the inactive choice lanes must not mutate.
+        rt.click("forge-deep-glide.trigger-forward");
+        rt.click("forge-deep-glide.trigger-back");
+        rt.click("forge-deep-glide.trigger");
+        rt.click("forge-deep-glide.type-forward");
+        rt.click("forge-deep-glide.type");
+        for key in ["forge-deep-glide.trigger", "forge-deep-glide.type"] {
+            let (x, y) = rt.find(key).unwrap();
+            rt.wheel_xy(x, y, 0., -80.);
+            rt.frame(0.016);
+        }
+        assert_eq!(
+            lane_text(&rt, "forge-deep-glide.trigger-value"),
+            trigger0,
+            "pointer mutated inactive trigger"
+        );
+        assert_eq!(
+            lane_text(&rt, "forge-deep-glide.type-value"),
+            type0,
+            "pointer mutated inactive type"
+        );
+
+        // Keyboard: focus the lane and step with arrows — still no mutation.
+        // Focus reachability itself is the preserved inspection behavior.
+        // The roving anchor seats at mode explicitly, then roves down the
+        // canonical order to the inactive trigger lane.
+        rt.update(|s, _| s.forge.controls.anchor = 0);
+        rt.frame(0.016);
+        for _ in 0..60 {
+            if focused(&rt).as_deref() == Some("forge-deep-mode") {
+                break;
+            }
+            send(&mut rt, rune::Key::Tab);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-mode"));
+        for _ in 0..4 {
+            send(&mut rt, rune::Key::PageDown);
+        }
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("forge-deep-glide.trigger"),
+            "inactive lanes must stay keyboard-reachable for inspection"
+        );
+        send(&mut rt, rune::Key::Right);
+        send(&mut rt, rune::Key::Left);
+        send(&mut rt, rune::Key::Up);
+        assert_eq!(
+            lane_text(&rt, "forge-deep-glide.trigger-value"),
+            trigger0,
+            "arrows mutated inactive trigger"
+        );
+
+        // Scalar inertness in mono: drag, wheel, keys, double-click reset and
+        // exact entry all leave polyphony untouched.
+        let (px, py) = rt.find("forge-tile-polyphony").unwrap();
+        rt.pointer_down(px, py);
+        rt.pointer_move(px, py - 30.);
+        rt.pointer_up(px, py - 30.);
+        rt.frame(0.016);
+        rt.wheel_xy(px, py, 0., -80.);
+        rt.frame(0.016);
+        rt.update(|s, _| s.forge.controls.anchor = 0);
+        rt.frame(0.016);
+        for _ in 0..60 {
+            if focused(&rt).as_deref() == Some("forge-deep-mode") {
+                break;
+            }
+            send(&mut rt, rune::Key::Tab);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-mode"));
+        send(&mut rt, rune::Key::PageDown);
+        assert_eq!(focused(&rt).as_deref(), Some("forge-deep-polyphony"));
+        send(&mut rt, rune::Key::Up);
+        send(&mut rt, rune::Key::Down);
+        send(&mut rt, rune::Key::Delete);
+        // Exact entry must not even open on an inactive lane.
+        send(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert!(
+            rt.find("forge-entry-polyphony").is_none(),
+            "exact entry opened on an inactive lane"
+        );
+        assert_eq!(
+            draft_value(&mut rt, "polyphony"),
+            poly0,
+            "mono polyphony mutated"
+        );
+
+        // Positive control: once a route can raise glide above zero the same
+        // chevron press MUST mutate — proving the negative legs are capable
+        // of detecting real mutation rather than passing vacuously.
+        rt.update(|s, _| {
+            super::edit(s, target, |draft| {
+                let slot = draft
+                    .first_free_route_slot()
+                    .ok_or_else(|| "no free matrix slot".to_owned())?;
+                draft.set_route_present(slot, true)?;
+                draft.set_route_field(
+                    slot,
+                    rizz_vm::forge::modulation::RouteField::Source,
+                    Some("constant"),
+                )?;
+                draft.set_route_field(
+                    slot,
+                    rizz_vm::forge::modulation::RouteField::Destination,
+                    Some("glide.time"),
+                )?;
+                let depth_key = format!("matrix.{slot}.depth");
+                let control = rizz_vm::forge::control::ScalarControl::bind(draft, &depth_key)
+                    .ok_or_else(|| "missing depth control".to_owned())?;
+                control.apply(draft, rizz_vm::forge::control::Gesture::SetPosition(0.75))?;
+                Ok(())
+            });
+        });
+        for _ in 0..10 {
+            rt.frame(0.016);
+        }
+        rt.click("forge-deep-glide.trigger-forward");
+        assert_ne!(
+            lane_text(&rt, "forge-deep-glide.trigger-value"),
+            trigger0,
+            "modulated zero-base trigger must stay editable"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn voice_frame_positions_are_consumed_at_expanded_and_compact_widths() -> anyhow::Result<()> {
+        // The shared frame is the oracle: item x/y positions come from
+        // rizz-vm; the implementation under test is the consumer's placement.
+        for (name, view, size) in [
+            (
+                "voice-geom-wide",
+                voice_wide_view as fn(&Studio, &mut Cx<Studio>) -> El,
+                (1100., 900.),
+            ),
+            (
+                "voice-geom-narrow",
+                voice_narrow_view as fn(&Studio, &mut Cx<Studio>) -> El,
+                (480., 760.),
+            ),
+        ] {
+            let (w, h) = size;
+            let (_folder, rt) = voice_fixture(name, view, size)?;
+            let section = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-voice"))
+                .map(|e| e.rect);
+            let Some(section) = section else {
+                panic!("no voice section at {w}x{h}");
+            };
+            let width = section[2];
+            let height =
+                rizz_vm::forge::voice::voice_section_required_height(width).unwrap_or(220.);
+            let frame = rizz_vm::forge::voice::voice_section_frame(width, height)
+                .unwrap_or_else(|e| panic!("frame rejected: {e}"));
+            let area = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-voice-items"))
+                .map(|e| e.rect)
+                .unwrap_or_else(|| panic!("missing frame area at {w}x{h}"));
+            for item in &frame.items {
+                let key = format!("forge-voice-item-{}", item.key);
+                let el = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key.as_str()))
+                    .unwrap_or_else(|| panic!("missing item wrapper {key} at {w}x{h}"));
+                let dx = (el.rect[0] - area[0] - item.bounds.x).abs();
+                let dy = (el.rect[1] - area[1] - item.bounds.y).abs();
+                assert!(
+                    dx < 1.5 && dy < 1.5,
+                    "{} at {w}x{h}: host ({}, {}) vs frame ({}, {})",
+                    item.key,
+                    el.rect[0] - area[0],
+                    el.rect[1] - area[1],
+                    item.bounds.x,
+                    item.bounds.y
+                );
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn voice_section_modes_glide_eligibility_cancel_reopen() -> anyhow::Result<()> {
         let folder = Folder(
@@ -3938,8 +4254,13 @@ mod tests {
             "forge-voice",
             "forge-voice-title",
             "forge-voice-status",
-            "forge-voice-choices",
-            "forge-voice-scalars",
+            "forge-voice-items",
+            "forge-voice-item-mode",
+            "forge-voice-item-polyphony",
+            "forge-voice-item-routing",
+            "forge-voice-item-glide.time",
+            "forge-voice-item-glide.trigger",
+            "forge-voice-item-glide.type",
             "forge-deep-mode",
             "forge-deep-routing",
             "forge-deep-glide.trigger",

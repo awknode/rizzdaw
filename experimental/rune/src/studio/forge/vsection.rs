@@ -9,12 +9,12 @@ use super::controls::{Cursor, tile};
 use super::dock::Dock;
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor};
 use rizz_vm::forge::voice::{
-    VOICE_SECTION_COMPACT_WIDTH, VOICE_SECTION_ITEM_SPACING, VOICE_SECTION_SPACING,
-    VoiceChoiceView, VoiceControlActivity, voice_section_required_height, voice_section_view,
+    VOICE_SECTION_SPACING, VoiceChoiceView, VoiceControlActivity, VoiceScalarView,
+    voice_section_required_height, voice_section_view,
 };
 use rizz_vm::forge::{Draft, Target};
 use rizzdaw_rune::design::{CAPTION, Tokens};
-use rune::{El, col, row, text};
+use rune::{El, col, el, text};
 
 /// Deep-editor group 0 is the voice section, matching the canonical section
 /// ordering the pager already uses.
@@ -22,11 +22,15 @@ pub(super) fn voice_section(section: usize) -> bool {
     section == 0
 }
 
+/// Host chrome above the shared frame: the section title line plus the
+/// flow gap separating it from the contract area.
+const TITLE_BLOCK: f32 = 18. + VOICE_SECTION_SPACING;
+
 /// Height the sound page must allocate for the cohesive section at this
-/// width, including the pager navigation row the host adds above the
-/// canonical section content.
+/// width, including the pager navigation row and section title the host
+/// adds above the canonical frame content.
 pub(super) fn required_height(width: f32) -> f32 {
-    28. + 6. + voice_section_required_height(width).unwrap_or(220.)
+    28. + 6. + TITLE_BLOCK + voice_section_required_height(width).unwrap_or(220.)
 }
 
 fn descriptor(key: &str) -> Option<&'static Descriptor> {
@@ -37,9 +41,8 @@ fn descriptor(key: &str) -> Option<&'static Descriptor> {
 /// glide type). Chrome, stepping and keyboard behaviour all come from the
 /// shared cohesive helper: voice choices carry no per-option invariants, so
 /// generic canonical stepping is exactly right. Inactive lanes stay
-/// keyboard-reachable in canonical order — they hold latent patch state the
-/// musician may preconfigure — but render dimmed with the reason, never
-/// implying an audible effect.
+/// keyboard-reachable in canonical order for inspection, but render dimmed
+/// and cannot change their latent patch state.
 fn choice(
     view: &VoiceChoiceView,
     target: Target,
@@ -75,13 +78,12 @@ fn choice(
 }
 
 pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, enabled: bool, dock: &Dock) -> El {
-    let compact = w < VOICE_SECTION_COMPACT_WIDTH;
-    let height = voice_section_required_height(w).unwrap_or(220.);
-    let view = match voice_section_view(draft, w, height) {
+    let contract_height = voice_section_required_height(w).unwrap_or(220.);
+    let view = match voice_section_view(draft, w, contract_height) {
         Ok(view) => view,
         Err(e) => {
             return col()
-                .size(w, height)
+                .size(w, contract_height)
                 .key("forge-voice")
                 .child(text(e).font(CAPTION).color(t.secondary));
         }
@@ -89,20 +91,23 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, enabled: bool, 
     let state = &s.forge.controls;
     let section = state.group;
     let target = draft.target();
-    let cursor = |focus_order: usize| {
+    // A latent lane keeps its place in the focus order, but the shared
+    // contract disables all mutations independently of the editor's state.
+    let cursor = |focus_order: usize, active: bool| {
         let index = focus_order - 1;
         if enabled {
             Some(Cursor {
                 section,
                 index,
                 selected: state.anchor == index,
+                active,
             })
         } else {
             None
         }
     };
     let mut body = col()
-        .size(w, height)
+        .size(w, contract_height + TITLE_BLOCK)
         .key("forge-voice")
         .role("group")
         .label("Voice mode, routing and glide")
@@ -113,22 +118,18 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, enabled: bool, 
             .color(t.accent)
             .key("forge-voice-title"),
     );
-    // Choice lanes in canonical focus order: mode, then routing, then the
-    // glide behavior pair. Their widths come from the shared frame so
-    // compact surfaces wrap exactly as the contract lays out.
-    let lanes = [
-        (&view.mode, 1usize),
-        (&view.routing, 3),
-        (&view.glide_trigger, 5),
-        (&view.glide_type, 6),
-    ];
-    let mut choices = row().gap(VOICE_SECTION_ITEM_SPACING);
-    let mut rows: Vec<El> = Vec::new();
-    for (lane, order) in lanes {
-        let lane_el = choice(lane, target, cursor(order), t, dock);
-        let width = lane.bounds.width;
-        let captioned = col()
-            .w(width)
+    // The shared frame owns wrapping and item positions. Build both lane
+    // kinds in focus order so registration in the dock follows it too.
+    let choice_item = |lane: &VoiceChoiceView| {
+        let lane_el = choice(
+            lane,
+            target,
+            cursor(lane.focus_order, lane.enabled),
+            t,
+            dock,
+        );
+        col()
+            .size(lane.bounds.width, lane.bounds.height)
             .gap(2.)
             .child(
                 text(lane.caption.clone())
@@ -136,50 +137,23 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, enabled: bool, 
                     .color(t.secondary)
                     .max_lines(1),
             )
-            .child(lane_el);
-        if compact {
-            rows.push(captioned);
-        } else {
-            choices = choices.child(captioned);
-        }
-    }
-    if compact {
-        let mut grid = col().gap(VOICE_SECTION_SPACING);
-        let mut current = row().gap(VOICE_SECTION_ITEM_SPACING);
-        let mut count = 0;
-        for captioned in rows {
-            if count == 2 {
-                grid = grid.child(current);
-                current = row().gap(VOICE_SECTION_ITEM_SPACING);
-                count = 0;
-            }
-            current = current.child(captioned);
-            count += 1;
-        }
-        if count > 0 {
-            grid = grid.child(current);
-        }
-        body = body.child(grid.key("forge-voice-choices"));
-    } else {
-        body = body.child(choices.key("forge-voice-choices"));
-    }
-    // Scalar lanes: polyphony and glide time as canonical rotary tiles in
-    // focus order 2 and 4, dimmed with their reason while inactive.
-    let mut scalars = row().gap(rizz_vm::forge::control::ROTARY_CONTROL_FLOW_SPACING);
-    for (lane, order) in [(&view.polyphony, 2usize), (&view.glide_time, 4)] {
+            .child(lane_el)
+            .key(format!("forge-voice-item-{}", lane.key))
+            .absolute(lane.bounds.x, lane.bounds.y)
+    };
+    let scalar_item = |lane: &VoiceScalarView| {
         let Some(d) = descriptor(&lane.key) else {
-            continue;
+            return el().key(format!("forge-voice-missing-{}", lane.key));
         };
-        let size = lane.bounds;
         let mut tile_el = tile(
             draft,
             d,
             &lane.caption,
             t,
-            size.width,
-            size.height,
-            cursor(order),
-            None,
+            lane.bounds.width,
+            lane.bounds.height,
+            cursor(lane.focus_order, lane.enabled),
+            state,
             dock,
         )
         .key(format!("forge-tile-{}", d.key));
@@ -189,18 +163,28 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, enabled: bool, 
                 lane.accessibility_help, lane.activity_text
             ));
         }
-        scalars = scalars.child(tile_el);
-    }
-    body = body.child(scalars.key("forge-voice-scalars"));
-    // The status line closes the section, matching the shared frame's
-    // bottom placement: it reads the whole behavior sentence — mode, voice
-    // count, glide state — in one glance.
-    body = body.child(
-        text(view.status_text.clone())
-            .font(CAPTION)
-            .color(t.secondary)
-            .key("forge-voice-status")
-            .label(view.accessibility_status.clone()),
-    );
-    body
+        el().key(format!("forge-voice-item-{}", lane.key))
+            .size(lane.bounds.width, lane.bounds.height)
+            .child(tile_el)
+            .absolute(lane.bounds.x, lane.bounds.y)
+    };
+    let area = el()
+        .size(w, contract_height)
+        .key("forge-voice-items")
+        .child(choice_item(&view.mode))
+        .child(scalar_item(&view.polyphony))
+        .child(choice_item(&view.routing))
+        .child(scalar_item(&view.glide_time))
+        .child(choice_item(&view.glide_trigger))
+        .child(choice_item(&view.glide_type))
+        .child(
+            text(view.status_text.clone())
+                .font(CAPTION)
+                .color(t.secondary)
+                .key("forge-voice-status")
+                .label(view.accessibility_status.clone())
+                .max_lines(1)
+                .absolute(view.frame.status_bounds.x, view.frame.status_bounds.y),
+        );
+    body.child(area)
 }
