@@ -6379,9 +6379,14 @@ pub struct PortableBankProvenanceCaseReport {
 pub struct PortableBankVectorReport {
     pub contract: &'static str,
     pub factory_entry_count: usize,
+    pub factory_fingerprint: String,
     pub factory_fingerprint_len: usize,
     pub factory_fingerprint_repeatable: bool,
+    pub custom_fingerprint: String,
     pub custom_fingerprint_len: usize,
+    pub factory_rain_sound_digest: String,
+    pub favorite_sound_digest: String,
+    pub implicit_default_sound_digest: String,
     pub duplicate: PortableBankDuplicateVectorReport,
     pub favorite_identity_key: String,
     pub favorite_label: String,
@@ -6635,9 +6640,14 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
     let report = PortableBankVectorReport {
         contract: "portable patches are self-contained; hosts supply durable bank and entry keys while the shared contract fingerprints ordered bank content, never uses display names as identity, disambiguates duplicate labels deterministically, preserves missing favourites as missing, and distinguishes embedded custom, exact/modified references, ambiguous duplicate references and missing references without claiming the embedded sound is unavailable",
         factory_entry_count: factory_bank.entry_count(),
+        factory_fingerprint: factory_bank.fingerprint.clone(),
         factory_fingerprint_len: factory_bank.fingerprint.len(),
         factory_fingerprint_repeatable: factory_bank.fingerprint == factory_repeat.fingerprint,
+        custom_fingerprint: custom_bank.fingerprint.clone(),
         custom_fingerprint_len: custom_bank.fingerprint.len(),
+        factory_rain_sound_digest: factory_exact_patch.sound_digest().to_owned(),
+        favorite_sound_digest: gamma_patch.sound_digest().to_owned(),
+        implicit_default_sound_digest: implicit_exact_patch.sound_digest().to_owned(),
         duplicate,
         favorite_identity_key: gamma.identity_key.clone(),
         favorite_label: gamma.favorite_label.clone(),
@@ -6677,6 +6687,12 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         || !report.factory_fingerprint_repeatable
         || report.factory_fingerprint_len != 48
         || report.custom_fingerprint_len != 48
+        || report.factory_fingerprint.len() != 48
+        || report.custom_fingerprint.len() != 48
+        || report.factory_rain_sound_digest.len() != 48
+        || report.favorite_sound_digest.len() != 48
+        || report.implicit_default_sound_digest.len() != 48
+        || report.implicit_default_sound_digest == report.favorite_sound_digest
         || report.duplicate.duplicate_count != 3
         || report.duplicate.labels
             != [
