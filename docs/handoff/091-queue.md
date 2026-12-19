@@ -22,7 +22,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | V | `535310dd3dc3d0841e90a678c73fd5733d298d9c` [IF-PAIR final](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732), VM `2002fba1a83c2e4f3e42645e53472b283f469fe6` only |
 | E | `0bd33652eb9f4c9449b6d8c09b479675eab87898` [corrected IF-VOICE-08](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867279821), VM `adff5fab8bbd34a0586ed6e8996c138c78afed0c` |
 | Q | `a5048ffe32d82e83d9149a7f08ed623b6dac8d06` Low Tide, gate-counting score worker and two pressure recipes |
-| T | `42cc671bb467b300ad73115239480140f2d5368f` daily-driver integration through generated clip validation, exact BPM, Notes zoom and export |
+| T | `74a13c755a6e95f081a236416aa33fc260d8164b` daily-driver integration through user bank snapshots and deferred drum publication |
 | L | `ac6dc72d36d6b96960cb0f28da7011120b21aae7` [Studio picker](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867199708), I VM verified |
 | B | `0bf5ebd4fa14e8fca544e01daaa84fea67fb270a` [IF-BASE-24](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7875645246) final host-neutral VM |
 | M | `cf8f1c62ed9ce326edb71b51ed26ac2e41496fb6` [Interface pedal FINAL](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7873974683), VM only `7d660c9b122cde202a69b63cc9c7aecc625194a4` |
@@ -65,10 +65,10 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-FOLLOW-65 | ACTIVE | K | [Transport and automation](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7875491391) held chord over macro step, seek and loop, stopped scrub and Stop cancellation. Distinguish software audio from heard playback. | Linux |
+| QA-INERT-66 | ACTIVE | T | [Corrective input](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7875914570): inert lanes, exact glide retry and docked Enter. Real stationary Toggle, original and variation, undo/redo, save/reopen. | Linux |
 | QA-WET-67 | READY | R | Monitor held chord in Notes and Record with hard pan, mute, insert, loop and return; verify armed track meter and no duplicate dry copy. | Linux |
 | QA-SLIM-68 | READY | T | Visible Notes from open: Ctrl+A, Shift+Up, undo, Keys ±, key 127, sparse labels. HWHEEL and Shift-wheel one notch at start, middle and ends with one bar visible. | Linux |
-| QA-INERT-66 | READY | T | Inert voice lanes, exact glide 1.42 s, invalid retry, cancel and docked Enter. Real stationary Toggle on original and variation, undo/redo, save/reopen. Carry accepted mix and Quit. | Linux |
+| QA-BANK-71 | READY | T | User presets: folder chooser, search, favourite, apply on live track, remove bank, save/reopen retained sound and notes. Sample [sounds](round5-sounds). | Linux |
 | QA-DELIVER-69 | READY | T | Verify typed path in native window and folder dialog for Mix + stems; compare master and source lengths; existing file, Cancel and permission refusal. | Linux |
 | QA-BPM-70 | READY | T | Numeric tempo, rename first keystroke and UUID recovery title at 1080p. Keep original unchanged. | Linux |
 | QA-HOLDS-60 | READY | M | Verify mixed-token holds, pedal and blur on accepted replacement only. | Interface |
@@ -107,7 +107,7 @@ Own `task/forge-shared-ui`, shared VM and reference harness. Ship compact/expand
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-BANK-26 | ACTIVE | B | [Portable bank identity](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7875777603), duplicate labels, missing vs embedded sounds and searchable favourites. Shared VM only. | Both hosts |
+| IF-BANK-26 | ACTIVE | B | [Portable bank identity](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7875868063), duplicate labels, missing vs embedded sounds and searchable favourites. Shared VM only. | Both hosts |
 | IF-EXACT-25 | READY | M | Test glide seconds, milliseconds, localized decimals, retry, range boundaries and disabled polyphony entry in host-neutral vectors. | Both hosts |
 | IF-DEPTH-23 | READY | B | Distinguish preset and effective signed modulation depth in display and accessible labels. | Both hosts |
 | IF-REPLACE-19 | READY | B | Distinguish applied custom patch, clean factory load and dirty draft for replacement confirmation. Check missing origin, same preset and cancel with focus return. | Both hosts |
@@ -122,8 +122,9 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-TEMPO-206 | ACTIVE | T | [Generated backing ranges](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875783547), true audio clamp, identity, Notes and tempo. | Linux |
-| RE-SET-207 | READY | T | Short 112 BPM excerpt with eleven non-silent sources, one mix plus aligned stems. Confirm retained edits and distinct folders. | Linux |
+| RE-ROUTE-214 | ACTIVE | T | [Distinct valid Matrix slots](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875943215) but conflicting macro bases on one destination track: reject without changing MIDI or history. | Linux |
+| RE-READ-215 | READY | T | Verify both portable [fixtures](round5-sounds) and user-bank import with a non-ASCII folder. Capture source names and values after cycling tracks. | Linux |
+| RE-DENY-216 | READY | T | Refuse a non-writable drum snapshot destination, verify pending data still exports and a subsequent save can recover. | Linux |
 | RE-SPACE-208 | READY | T | Probe failed mid-set publication on a constrained private scratch path, preserve existing exports. | Linux |
 | RE-DUCK-200 | READY | R | Dynamic cross-track sidechain against a rolling audio bed: measure attenuation keyed by monitored notes vs no-note reference. | Linux |
 | RE-RETURN-201 | READY | R | Check final master output around two seconds after synth retirement, comparing stopped vs rolling graph on a long native echo. | Linux |
@@ -140,7 +141,7 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | LX-DELIVER-116 | ACTIVE | S | [Daily driver](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7875677631): portal-free delivery, generated source lifetime, user presets, focus and navigation. One integrated Round 5 pin when ready. | QA |
-| LX-BANK-117 | READY | T | User bank selection, search and recall of embedded sounds with duplicate labels. Keep source files immutable. | QA |
+| LX-RACK-118 | READY | T | Check BPM changes on printed drum variations against musical beat onsets, distinguish true fixed WAVs from generated MIDI. Protect trimmed and legacy media. | QA |
 | LX-QUARTET-107 | READY | O | Four independent editable instrument parts, insert FX, automation and retained note render inspection. | QA |
 | LX-TAIL-114 | READY | R | Characterize stopped master cutoffs with delayed and long-decay native effects; preserve silence after Stop and avoid a held bus on controller-only input. | Integrator |
 | LX-CLIPBOARD-95 | READY | O | Check cross-clip note paste across different snap grids, repeated duplication and off-grid pickups; prove untouched source and atomic refusal on a short target. | Integrator |
@@ -153,6 +154,8 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | LX-ROLL-09 | FALLBACK | O | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [QA-FOLLOW-65 accepted](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7875777008) on K, cloud scope. [Tempo and editor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875867629) `42cc671b`; [drum lifetime](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875893568) `acaa4759`; [preset bank](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875914864) `d83220ea`.
 
 - [QA-AMBER-63 failed](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7875454580) on `ee161cdf`. [Drums 7/7](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875587720) on `034819ea`; [matched red/green](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875684157) Toggle, Voice and wheel on `5a128ddf`. [Portal-free and delivery checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875769044) on `94df449f`. [RE-188–192](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875254371) reported; dynamic sidechain and final master cutoff tracked separately.
 

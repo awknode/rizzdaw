@@ -2,6 +2,18 @@
 
 Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Round 2 was on `7e906e2c`. Round 3 was on `4f9ccfa92ca69f6f0e7c0910af5c95319457a985`. No independent merge for musicians.
 
+### Round 5 · Studio delivery exercise
+
+One development revision for Windows QA and Baba: `74a13c755a6e95f081a236416aa33fc260d8164b`, tree `0407c7e9a2db400595dd81b7e089853dbaa4d395` on `task/rune-live-integration`. No combining branches. Use 1920×1080 first. Previous exact checks carry; concentrate on these changes:
+
+1. Empty project → add Forge track → Rename, type immediately → Notes. Play a chord and edit multiple bars. Open Notes again, Ctrl+A then Shift+Up before clicking the grid, undo. Try Keys ± or Alt+wheel. Check the last note after entering 118 BPM at the tempo readout, then a faster tempo. Restore the intended tempo.
+2. Browser → User presets… → select a folder or type its full path → Import. The two original [portable session JSON sounds](round5-sounds) are legacy-compatible test inputs. Search, favourite and apply one; confirm editable notes, undo and recall. For exact recipe coverage use a compatible portable export. Record any rejection of the private bank with its format; do not convert it silently.
+3. Drums → + Drum Rack → + Variation. Real single click on each, save, reopen and edit independently. Count generated WAVs before edits, after a burst and after saving. On a live mono track verify exact Glide entry accepts 1.42 s, retry and Escape.
+4. Output → Mix + stems → Enter path… → existing writable parent → confirm. On Linux exercise this without a portal; also try Cancel and an occupied mix filename. Check master and numbered stems for nonzero signal, equal frame lengths, alignment and preserved originals. Stems precede bus/return/master FX. Use a scratch copy of `examples/afterglow` for the four-source control.
+5. On private production copies only: reopen and deliver both Glass Harbor variants. Record project, MIDI and sound identity, musical timing, performance and output evidence below. Keep the scored musician path GUI-only. Identify physical input and heard playback separately. The pointer keyboard remains in Windows integration.
+
+[Exact source verification](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7875940559): durable-only drum publication, recovery and clipboard tests passed. A synthetic 112 BPM excerpt produced eleven non-silent stems and one non-silent master, all 12,857 frames. Glass Harbor remains an independent production gate.
+
 ### Daily driver · Round 4 intake
 
 Baba's independent report on `ee161cdfba9433e7f185dc741d82415e18f11759` closes **CLI live parity** (four patches + control, zero sample difference) and **Voice Glide** (2 s → M7 100%, 14+ intermediate pitch frames). Retain as regression evidence. The 1920×1080 run reached first note in 1.49 s and completed the repeat in 24.55 s (8 pass, 1 partial, 1 blocked); extra tasks 9 pass, 1 partial, 2 failed/blocked. Pinned GUI production stopped at a missing export portal. Separate full-length production is not proof of that path. No subjective listening result.

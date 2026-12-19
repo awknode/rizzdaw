@@ -1,0 +1,1 @@
+{"version":1,"patch":"{\"version\":1,\"preset\":\"Beacon\",\"set\":{\"osc1.table\":\"Basic\",\"osc1.pos\":0.75,\"filter1.resonance\":0.42},\"route\":[{\"slot\":3,\"source\":\"velocity\",\"dest\":\"osc1.pos\",\"depth\":0.2}]}","params":[]}
