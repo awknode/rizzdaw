@@ -42,10 +42,14 @@ layout size separately. Use representative client sizes, not exact window border
 | K | 1280×720 or 1366×768 | 100% | 4+ / no | Readable actions and navigation to last offer |
 | E | 1024×640 | 150% | 4+ / yes | Reach Recover and dismiss by reasonable navigation or scrolling (~683×427 layout) |
 
-- [ ] **Windows Integrator**: retain the bounded, isolated modal, scrollable body,
-  topmost paint and safe title bounds. Declare exact commit/tree, development
-  binary digest, commands and delta. Smoke P1; retain cheap geometry coverage
-  (0/1/2/4/8 offers, both notice states, both dimensions scaled, existing zooms).
+- [x] **Windows Integrator — development rehearsal**: [producer receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7858456666)
+  on detached `251cba2f`, `cargo check --locked --bin studio` and `cargo build
+  --release --bin studio`. Producer reports 63,139,840 bytes, SHA-256
+  `cee481ae443680ffec6d6102d7058d209ba9beeb5b1e296fe83819fd0ea63dc1`.
+  P1 clicked the newest offer, restoring 131 BPM over a byte-unchanged 121 BPM
+  original. Guarded Ctrl+S preserved originals; sibling Save As is covered by
+  `recovered_session_saves_as_sibling_and_survives_rapid_close`. Geometry sweep
+  includes 0/1/2/4/8 offers, both notice states and both zoom-scaled dimensions.
 - [x] **Windows Verification — focused activation**: [QA `251cba2f`](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857781152)
   reports 7/7 live checks and 24/24 Welcome tests on its own MSVC development
   executable (63,165,440 bytes, SHA-256
@@ -59,13 +63,17 @@ layout size separately. Use representative client sizes, not exact window border
   accepted the combined parent and focused evidence within the 1600×1200,
   96 DPI, WARP, no-physical-endpoint limit. Retain compact and interaction
   results with their actual dimensions. Primary desktop and hardware remain open.
-- [ ] **Windows Verification — coverage**: reconcile P1/P2 and C/K/E against
-  the actual build records. Verify keyboard, pointer, focus, scrolling and session-only dismissal;
-  no background activation. Click Recover: newest unsaved edits restored, correct
-  project selected, original unchanged. Preserve guarded Save and explicit Save As.
-  In E, controls may start offscreen. Record how to reach them; no cosmetic-only
-  respin. A trap, crash, data loss or inaccessible essential action still blocks.
-  Reuse applicable exact-build rows; no repeat extreme runs for unrelated changes.
+- [x] **Linux — combined rehearsal evidence**: [decision](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7858481578).
+  Replayed the pinned `bb059728` validator against the producer's posted JSON:
+  8/8, replacing the earlier 5/8 diagnostic. Checked both layout dimensions
+  against logical client and app zoom for each row. Producer reports a 2560×1600
+  display at 125%, headless capture with DPI compensation, P1/P2 at 1920×1080
+  logical and E at 682.67×426.67 after zoom, with wheel and Tab navigation.
+  Preserve capture metadata and actual geometry command (the named filter
+  selects one test; `recovery_modal_` selects six). Linux validated the record;
+  independent QA covered live interaction within its VM limits. Native primary
+  desktop/DPI on the final bytes remains in B. No repeat extreme sweep for
+  unrelated changes.
 - [x] **Linux**: [reviewed source](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857543298)
   at the pins below: 2,545 entries, all ten ancestors, three reviewed manual
   unions, zero mismatches. Ran `python3 -B -m unittest discover -s docs/handoff
