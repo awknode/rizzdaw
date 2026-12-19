@@ -724,6 +724,27 @@ impl Editor {
                     last_key,
                 )))
             });
+            let rotary_ids: Vec<(&'static str, egui::Id)> = forge_control::ROTARY_HOST_BACKED_KEYS
+                .iter()
+                .filter_map(|key| {
+                    ui.data_mut(|data| {
+                        data.get_persisted::<egui::Id>(egui::Id::unique((
+                            "forge-playable-rotary-id",
+                            key,
+                        )))
+                    })
+                    .map(|id| (*key, id))
+                })
+                .collect();
+            if ui.input(|input| input.key_pressed(egui::Key::Escape))
+                && let Some((key, id)) = ui
+                    .ctx()
+                    .memory(|memory| memory.focused())
+                    .and_then(|focused| rotary_ids.iter().find(|(_, id)| *id == focused).copied())
+                && !self.rotary_transactions.contains_key(key)
+            {
+                ui.ctx().memory_mut(|memory| memory.surrender_focus(id));
+            }
             let focus_at_start = ui.ctx().memory(|memory| memory.focused());
             let tab_direction = playable_tab_direction(ui);
             let wraps_forward = tab_direction > 0 && last_id.is_some() && focus_at_start == last_id;

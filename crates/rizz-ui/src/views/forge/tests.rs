@@ -1513,6 +1513,24 @@ fn playable_surface_exposes_seven_controls_focus_exact_entry_and_feedback() {
         h.get_by_label("Glide time · glide.time").is_focused(),
         "reverse Tab wraps to the last playable control"
     );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    for label in [
+        "Cutoff · filter1.cutoff",
+        "Cutoff · filter2.cutoff",
+        "Position · osc1.pos",
+        "Position · osc2.pos",
+        "Level · osc1.level",
+        "Level · osc2.level",
+        "Glide time · glide.time",
+    ] {
+        assert!(
+            !h.get_by_label(label).is_focused(),
+            "Escape then Tab must allow focus to leave {label}"
+        );
+    }
     h.get_by_label("Cutoff · filter2.cutoff")
         .click_modifiers(egui::Modifiers::COMMAND);
     h.run_steps(4);
