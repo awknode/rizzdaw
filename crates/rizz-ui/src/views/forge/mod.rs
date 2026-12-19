@@ -349,6 +349,7 @@ impl Editor {
                 );
                 if self.pending_compare_restore_focus {
                     restore.request_focus();
+                    restore.scroll_to_me(None);
                     self.pending_compare_restore_focus = false;
                 }
                 if restore.clicked() {

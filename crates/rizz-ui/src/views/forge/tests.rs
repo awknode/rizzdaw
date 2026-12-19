@@ -219,6 +219,39 @@ fn forge_draft_compare_capture() {
 }
 
 #[test]
+fn draft_compare_open_scrolls_panel_into_view() {
+    let mut h = Harness::builder()
+        .with_size(vec2(420., 520.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(ui, draft, Inputs::default());
+            },
+            (Editor::default(), fixture()),
+        );
+    h.state_mut().1.set_plain("filter1.cutoff", 8800.).unwrap();
+    h.run_steps(3);
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(pos2(210., 300.)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0., -12.),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(5);
+    h.get_by_label("Compare loaded patch").click();
+    h.run_steps(5);
+    let restore = h.get_by_label("Back to draft").rect();
+    assert!(
+        restore.top() >= 0. && restore.bottom() <= 520.,
+        "opening compare must reveal the restore control from a scrolled page: {restore:?}"
+    );
+}
+
+#[test]
 fn draft_compare_detail_rows_scroll_at_minimum_height() {
     let mut h = Harness::builder()
         .with_size(vec2(420., 520.))
