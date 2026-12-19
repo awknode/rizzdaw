@@ -5,6 +5,9 @@ use rune::{El, FileDialogOptions, Tx, el};
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
 
+#[path = "notes/batch.rs"]
+mod batch;
+
 /// Progressive layout tiers for small panels, mirroring the mixer strip
 /// philosophy: positions always derive from the panel bounds, and lower-value
 /// control groups hide as space runs out instead of overlapping or escaping.
@@ -24,6 +27,7 @@ struct NotesTiers {
 pub struct State {
     window: Option<(ClipId, i64, u8)>,
     selected: Option<(Weak<Clip>, usize)>,
+    batch: batch::Batch,
     new_velocity: Option<u8>,
     fine: bool,
     stroke: Option<Stroke>,
@@ -53,6 +57,8 @@ struct Create {
     key: u8,
     column: usize,
     span: (usize, usize),
+    // Shift-drag from an empty cell selects attacks rather than drawing.
+    marquee_to: Option<u8>,
 }
 
 impl Create {
@@ -142,7 +148,7 @@ pub fn import(s: &mut Studio, tx: &mut Tx) {
                         .position(|c| c.id() == cid)
                 {
                     s.select_clip(s.track, index);
-                    s.notes = State::default();
+                    batch::reset_clip(s);
                     s.switch(Page::Notes);
                     s.notice = "Imported MIDI notes at project tempo".into();
                     tx.instant();
@@ -198,6 +204,7 @@ pub fn export(s: &mut Studio, tx: &mut Tx) {
 }
 
 fn select(s: &mut Studio, index: usize) {
+    s.notes.batch.clear();
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
 
@@ -327,6 +334,9 @@ fn note_cell_key(id: ClipId, key: u8, start: i64, base: i64, step: i64) -> Strin
 }
 
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if batch::shortcut(s, event, tx) {
+        return true;
+    }
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
     }
@@ -339,22 +349,6 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::End => edge_note(s, true),
         rune::Key::Enter => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
-        rune::Key::Delete | rune::Key::Backspace => {
-            let Some((weak, i)) = s.notes.selected.clone() else {
-                return false;
-            };
-            let Some(source) = weak.upgrade() else {
-                return false;
-            };
-            if current(s).is_none_or(|c| !Arc::ptr_eq(c, &source))
-                || !Controller::midi_grid(&source).is_ok_and(|g| i < g.notes.len())
-            {
-                return false;
-            }
-            s.run(|ctl| ctl.remove_note(&source, i));
-            tx.instant();
-            return true;
-        }
         _ => return false,
     };
     target.is_some_and(|index| choose_note(s, tx, index))
@@ -474,7 +468,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             items.push((format!("notes-new-velocity-{delta}"), v != velocity));
         }
     }
-    if let Some(i) = selected
+    if let Some(i) = selected.filter(|_| !s.notes.batch.multiple())
         && let Some(&n) = grid.notes.get(i)
     {
         if !tiers.narrow && !tiers.cramped {
@@ -529,6 +523,9 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
 /// first/last, Enter or Space activates the cursor control. Modifier chords
 /// fall through to shortcuts and focus traversal.
 fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if batch::shortcut(s, event, tx) {
+        return true;
+    }
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
     }
@@ -607,7 +604,7 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
                     .and_then(|t| t.clips().iter().position(|c| c.id() == id))
             {
                 s.select_clip(s.track, index);
-                s.notes = State::default();
+                batch::reset_clip(s);
             }
             true
         }
@@ -615,9 +612,7 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
             let Some(source) = current(s).cloned() else {
                 return true;
             };
-            if let Some(i) = selected_note_index(s, &source) {
-                s.run(|ctl| ctl.remove_note(&source, i));
-            }
+            batch::remove(s, &source);
             true
         }
         "notes-fine" => {
@@ -769,6 +764,7 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
         && let Some(key) = k.filter(|&key| key < 128)
     {
         s.notes.window = Some((id, b, key));
+        s.notes.batch.clear();
         s.notes.selected = None;
         tx.instant();
     }
@@ -892,7 +888,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             .and_then(|t| t.clips().iter().position(|c| c.id() == id))
                     {
                         s.select_clip(s.track, index);
-                        s.notes = State::default();
+                        batch::reset_clip(s);
                     }
                 }),
                 "notes-new",
@@ -934,11 +930,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 first.map_or(60, |n| n.key / 12 * 12),
             )
         });
-    let selected = s
-        .notes
-        .selected
-        .as_ref()
-        .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i));
+    let selected = selected_note_index(s, clip);
     if !tiers.slim {
         toolbar = toolbar.child(
             toolbar_wire(
@@ -980,6 +972,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.control(key, name, 62., false, move |s| {
                     if enabled && let Some(key) = k {
                         s.notes.window = Some((id, b, key));
+                        s.notes.batch.clear();
                         s.notes.selected = None;
                     }
                 })
@@ -1128,7 +1121,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it.",
+            "Piano roll for {}. Arrows select, Enter seeks. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects the pattern, Ctrl+C copies, Ctrl+V pastes, Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(12)
@@ -1180,13 +1173,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let slot = (i64::from(row) * cols + col) as usize;
             let hit = hits[slot];
             let tick = base + col * grid.step;
-            let active = hit.is_some() && hit == selected;
+            let active = hit.is_some_and(|i| s.notes.batch.contains(selected, i));
             let preview = (ghost.is_some_and(|drag| {
                 drag.key == key
                     && drag.start < tick + grid.step
                     && drag.start + drag.duration > tick
-            })) || (create
-                .is_some_and(|c| c.key == key && (c.span.0..=c.span.1).contains(&(col as usize))));
+            })) || create.is_some_and(|c| {
+                let last = c.marquee_to.unwrap_or(c.key);
+                (c.key.min(last)..=c.key.max(last)).contains(&key)
+                    && (c.span.0..=c.span.1).contains(&(col as usize))
+            });
             let fill = if preview {
                 p.dim.mix(p.accent, 0.75)
             } else if active {
@@ -1194,6 +1190,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             } else if let Some(i) = hit {
                 p.panel
                     .mix(p.accent, 0.38 + f32::from(grid.notes[i].velocity) / 230.)
+            } else if s.notes.batch.insertion(clip) == Some(tick) {
+                p.panel.mix(p.accent, 0.32)
             } else if tails[slot] {
                 p.panel.mix(p.accent, 0.24)
             } else {
@@ -1225,9 +1223,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     "{} · tick {tick} · {}",
                     pitch(key),
                     if hit.is_some() {
-                        "Select or drag note · Shift-drag to resize"
+                        "Select or move · Shift-click to toggle · Shift-drag to resize"
                     } else {
-                        "Add note"
+                        "Add note · Shift-click to place paste · Shift-drag to select"
                     }
                 ))
                 .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
@@ -1235,7 +1233,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         return;
                     }
                     s.notes.window = Some((id, bar, low));
-                    if let Some(i) = hit {
+                    if tx.mods().shift {
+                        if let Some(i) = hit {
+                            batch::toggle(s, &source, i);
+                        } else {
+                            batch::anchor(s, &source, tick);
+                        }
+                    } else if let Some(i) = hit {
                         select(s, i);
                     } else {
                         edit(s, &source, Some(count), |ctl| {
@@ -1261,6 +1265,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             key,
                             column: col as usize,
                             span: (col as usize, col as usize),
+                            marquee_to: d.press_mods().shift.then_some(key),
                         });
                     }
                     let Some(mut sketch) = s
@@ -1273,11 +1278,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     };
                     let end = (col + (d.dx / cell_w).round() as i64).clamp(0, cols - 1) as usize;
                     sketch.span = (sketch.column.min(end), sketch.column.max(end));
+                    if let Some(last) = &mut sketch.marquee_to {
+                        *last = key
+                            .saturating_add_signed((-d.dy / row_h).round() as i8)
+                            .clamp(low, (low + 11).min(127));
+                    }
                     if d.phase == rune::Phase::Up {
                         // A press that never left the click slop belongs to
                         // on_press, which adds the same one-step note.
                         if d.dx.abs() > 4. || d.dy.abs() > 4. {
                             let start = base + sketch.span.0 as i64 * step;
+                            if let Some(last) = sketch.marquee_to {
+                                let end = base + (sketch.span.1 as i64 + 1) * step;
+                                batch::marquee(s, &source, start..end, key, last);
+                                tx.focus("notes-grid", false);
+                                return;
+                            }
                             let duration = ((sketch.span.1 - sketch.span.0 + 1) as i64 * step)
                                 .min(length - start);
                             let same = current(s)
@@ -1550,7 +1566,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
     }
-    if let Some(i) = selected
+    if selected.is_some() && s.notes.batch.multiple() && !cramped {
+        panel = panel.child(
+            p.label(format!("{} notes selected", s.notes.batch.count()), 13., 650., p.accent)
+                .absolute(172. * u, y - 30. * u),
+        ).child(
+            p.label(if tiers.slim { "Ctrl+C / X / V / D" } else {
+                "Ctrl+C Copy   ·   Ctrl+X Cut   ·   Ctrl+V Paste   ·   Ctrl+D Duplicate   ·   Shift-click empty cell to place paste"
+            }, 12., 550., p.dim).absolute(16. * u, y + 6. * u),
+        );
+    } else if let Some(i) = selected
         && let Some(&n) = grid.notes.get(i)
         && !cramped
     {
@@ -1657,7 +1682,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else if !cramped {
         panel = panel.child(
             p.label(
-                "Click or drag to add   ·   Drag to move   ·   Shift-drag to resize   ·   Right-click or Delete erases   ·   Drag Vel to paint visible chords",
+                if tiers.slim { "Shift-click notes to select · Ctrl+C / V / D" } else {
+                    "Shift-click notes to select   ·   Shift-drag empty cells to select or a note to resize   ·   Ctrl+C / V / D   ·   Drag Vel to paint"
+                },
                 12.,
                 550.,
                 p.dim,
@@ -1671,10 +1698,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         toolbar = toolbar.child(
             toolbar_wire(
                 p.control("notes-remove", "Remove", 90., false, move |s| {
-                    if let Some(i) = selected
-                        && current(s).is_some_and(|c| Arc::ptr_eq(c, &source))
-                    {
-                        s.run(|ctl| ctl.remove_note(&source, i));
+                    if selected.is_some() && current(s).is_some_and(|c| Arc::ptr_eq(c, &source)) {
+                        batch::remove(s, &source);
                     }
                 })
                 .disabled(selected.is_none()),
@@ -1861,6 +1886,82 @@ mod tests {
         rt.key(rune::KeyEvent::from(rune::Key::Delete));
         rt.frame(0.016);
         assert_eq!(grid_len(&rt.state), len, "no selection, no delete");
+        Ok(())
+    }
+
+    #[test]
+    fn note_batch_shift_copy_anchor_duplicate_and_undo() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.);
+        let before = current(&rt.state).unwrap().clone();
+        let n = grid_len(&rt.state);
+        let shift = |rt: &mut Runtime<Studio>, shift| {
+            rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+                shift,
+                ..Default::default()
+            }));
+            rt.frame(0.016);
+        };
+        rt.click(&cell_key(&rt.state, 64, 240));
+        shift(&mut rt, true);
+        rt.click(&cell_key(&rt.state, 66, 720));
+        shift(&mut rt, false);
+        assert_eq!(rt.state.notes.batch.count(), 2);
+        key(&mut rt, rune::Key::Command('c'));
+        shift(&mut rt, true);
+        rt.click(&cell_key(&rt.state, 60, 1440));
+        shift(&mut rt, false);
+        assert!(Arc::ptr_eq(&before, current(&rt.state).unwrap()));
+        key(&mut rt, rune::Key::Command('v'));
+        let pasted = current(&rt.state).unwrap().clone();
+        let grid = Controller::midi_grid(&pasted)?;
+        assert_eq!(grid.notes.len(), n + 2, "{}", rt.state.notice);
+        let actual = grid.notes[n..]
+            .iter()
+            .map(|note| (note.start, note.key, note.duration, note.velocity))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, [(1440, 64, 360, 87), (1920, 66, 194, 96)]);
+        key(&mut rt, rune::Key::Command('d'));
+        let grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+        assert_eq!(grid.notes.len(), n + 4);
+        assert_eq!(
+            (grid.notes[n + 2].start, grid.notes[n + 3].start),
+            (2160, 2640)
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&pasted, current(&rt.state).unwrap()));
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, current(&rt.state).unwrap()));
+        Ok(())
+    }
+
+    #[test]
+    fn note_batch_reverse_marquee_selects_attacks_without_drawing() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.);
+        let before = current(&rt.state).unwrap().clone();
+        let n = grid_len(&rt.state);
+        let start = rt.find(&cell_key(&rt.state, 67, 960)).unwrap();
+        let end = rt.find(&cell_key(&rt.state, 63, 0)).unwrap();
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+            shift: true,
+            ..Default::default()
+        }));
+        rt.pointer_down(start.0, start.1);
+        rt.frame(0.016);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(0.016);
+        rt.pointer_up(end.0, end.1);
+        rt.frame(0.016);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::default()));
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&before, current(&rt.state).unwrap()));
+        assert_eq!(rt.state.notes.batch.count(), 2);
+        key(&mut rt, rune::Key::Command('x'));
+        assert_eq!(grid_len(&rt.state), n - 2);
+        assert!(note_shape(&rt.state, 73, 960).is_some());
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, current(&rt.state).unwrap()));
         Ok(())
     }
 

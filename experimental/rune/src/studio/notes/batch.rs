@@ -1,0 +1,209 @@
+//! Pattern-local selection and clipboard. Only copied note values cross clips;
+//! every index and insertion point belongs to an exact immutable snapshot.
+use super::{
+    Arc, BAR, Clip, Controller, State, Studio, Tx, Weak, current, select, selected_note_index,
+};
+use rizzdaw_rune::controller::MidiNote;
+use rune::{Key, KeyEvent};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub(super) struct Batch {
+    others: BTreeSet<usize>,
+    at: Option<(Weak<Clip>, i64)>,
+    clipboard: Vec<MidiNote>,
+}
+
+impl Batch {
+    pub(super) fn clear(&mut self) {
+        self.others.clear();
+        self.at = None;
+    }
+
+    pub(super) fn multiple(&self) -> bool {
+        !self.others.is_empty()
+    }
+
+    pub(super) fn count(&self) -> usize {
+        1 + self.others.len()
+    }
+
+    pub(super) fn contains(&self, primary: Option<usize>, index: usize) -> bool {
+        primary.is_some_and(|i| i == index || self.others.contains(&index))
+    }
+
+    pub(super) fn insertion(&self, clip: &Arc<Clip>) -> Option<i64> {
+        let (weak, at) = self.at.as_ref()?;
+        Arc::ptr_eq(&weak.upgrade()?, clip).then_some(*at)
+    }
+}
+
+pub(super) fn reset_clip(s: &mut Studio) {
+    let clipboard = std::mem::take(&mut s.notes.batch.clipboard);
+    s.notes = State::default();
+    s.notes.batch.clipboard = clipboard;
+}
+
+fn indices(s: &Studio, source: &Arc<Clip>) -> Vec<usize> {
+    let Some(primary) = selected_note_index(s, source) else {
+        return vec![];
+    };
+    let mut all = s.notes.batch.others.clone();
+    all.insert(primary);
+    all.into_iter().collect()
+}
+
+fn replace(s: &mut Studio, mut next: impl Iterator<Item = usize>) {
+    if let Some(first) = next.next() {
+        select(s, first);
+        s.notes.batch.others.extend(next);
+    } else {
+        s.notes.batch.clear();
+        s.notes.selected = None;
+    }
+}
+
+pub(super) fn toggle(s: &mut Studio, source: &Arc<Clip>, index: usize) {
+    let mut group = indices(s, source);
+    if let Ok(position) = group.binary_search(&index) {
+        group.remove(position);
+        replace(s, group.into_iter());
+    } else {
+        replace(s, std::iter::once(index).chain(group));
+    }
+}
+
+pub(super) fn anchor(s: &mut Studio, source: &Arc<Clip>, tick: i64) {
+    s.notes.selected = None;
+    s.notes.batch.clear();
+    s.notes.batch.at = Some((Arc::downgrade(source), tick));
+    s.notice = format!("Paste at tick {tick} · Ctrl+V");
+}
+
+pub(super) fn marquee(
+    s: &mut Studio,
+    source: &Arc<Clip>,
+    ticks: std::ops::Range<i64>,
+    a: u8,
+    b: u8,
+) {
+    let Ok(grid) = Controller::midi_grid(source) else {
+        return;
+    };
+    let keys = a.min(b)..=a.max(b);
+    replace(
+        s,
+        grid.notes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| (ticks.contains(&n.start) && keys.contains(&n.key)).then_some(i)),
+    );
+}
+
+pub(super) fn remove(s: &mut Studio, source: &Arc<Clip>) {
+    let group = indices(s, source);
+    if !group.is_empty() {
+        s.run(|ctl| ctl.remove_notes(source, &group));
+        if s.notice.is_empty() {
+            s.notes.selected = None;
+            s.notes.batch.clear();
+        }
+    }
+}
+
+// Advance by a whole number of grid steps, preserving the pickup's original
+// sub-step timing. Only a deliberate paste anchor snaps the first onset.
+fn after(notes: &[MidiNote], step: i64) -> Option<i64> {
+    let start = notes.iter().map(|n| n.start).min()?;
+    let end = notes.iter().map(|n| n.start + n.duration).max()?;
+    Some(start + ((end - start + step - 1) / step) * step)
+}
+
+fn paste(s: &mut Studio, source: &Arc<Clip>, notes: &[MidiNote], at: i64) {
+    if notes.is_empty() {
+        s.notice = "Copy notes first · Ctrl+C".into();
+        return;
+    }
+    let mut inserted = 0..0;
+    s.run(|ctl| {
+        inserted = ctl.paste_notes(source, notes, at)?;
+        Ok(())
+    });
+    if s.notice.is_empty() && current(s).is_some_and(|c| c.id() == source.id()) {
+        replace(s, inserted);
+        if let Some(first) = notes.iter().min_by_key(|n| n.start) {
+            s.notes.window = Some((source.id(), at / BAR, first.key / 12 * 12));
+        }
+    }
+}
+
+pub(super) fn shortcut(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if tx.text_focused() || event.mods.alt || event.mods.shift {
+        return false;
+    }
+    let command = match event.key {
+        Key::Command(c @ ('a' | 'c' | 'x' | 'v' | 'd')) => c,
+        Key::Delete | Key::Backspace if !event.mods.cmd && !event.mods.ctrl && !event.mods.logo => {
+            '\x7f'
+        }
+        _ => return false,
+    };
+    let Some(source) = current(s).cloned() else {
+        return false;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return false;
+    };
+    let group = indices(s, &source);
+    if group.is_empty() && !matches!(command, 'a' | 'v') {
+        return false;
+    }
+    tx.instant();
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return true;
+    }
+    let notes: Vec<_> = group.iter().map(|&i| grid.notes[i]).collect();
+    match command {
+        'a' => replace(s, 0..grid.notes.len()),
+        'c' => {
+            s.notice = format!(
+                "Copied {} notes · Shift-click an empty cell to place",
+                notes.len()
+            );
+            s.notes.batch.clipboard = notes;
+        }
+        'x' => {
+            remove(s, &source);
+            if s.notice.is_empty() {
+                s.notes.batch.clipboard = notes;
+            }
+        }
+        'd' => {
+            if let Some(at) = after(&notes, grid.step) {
+                paste(s, &source, &notes, at);
+            }
+        }
+        'v' => {
+            let at = s
+                .notes
+                .batch
+                .insertion(&source)
+                .or_else(|| after(&notes, grid.step))
+                .unwrap_or_else(|| {
+                    s.notes
+                        .window
+                        .filter(|&(id, bar, _)| id == source.id() && bar < grid.bars)
+                        .map_or_else(
+                            || grid.notes.iter().map(|n| n.start / BAR).min().unwrap_or(0),
+                            |(_, bar, _)| bar,
+                        )
+                        * BAR
+                });
+            let copied = s.notes.batch.clipboard.clone();
+            paste(s, &source, &copied, at);
+        }
+        _ => remove(s, &source),
+    }
+    true
+}
