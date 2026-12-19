@@ -266,12 +266,15 @@ explicit delta review and corresponding witness update before use.
   matched source/tree, both executable identities, inherited Welcome blob,
   fault totals and WAV size arithmetic in the report. RE receives log hashes.
   Hands-on Studio editing and export remain in the musician session below.
-- [ ] **QA — [one combined probe](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860109413)**:
+- [x] **[QA control](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860198305)**
+  accepted §7 within cloud scope. [RE bound both receipts](https://github.com/mojomast/rizzdaw/blob/5c684a17f62f8964fb618fe7a92714f6bc1cd879/docs/evidence/091-final-rc4-qa-control-verdict.json)
+  to the exact source, tree and original ZIP. Retain all results above.
+- [ ] **QA — [one combined probe](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860228980)**:
   [original R4 pair](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7840071877)
   had a 7,190 s **gap**. §7 instead seeded a single checkpoint **age** of
   7,190 s (7,194.05 at capture, “1 hr ago” correct; 3,610 s newer than base).
   Verify ordering with two projects' checkpoint mtimes ≥7,200 s apart,
-  recover, Save As sibling, immediately choose Quit RizzDAW, verify disk
+  recover, edit, File → Quit RizzDAW → Cancel, Quit → Save As sibling, verify disk
   recents and original/checkpoint hashes. `studio/session.rs:1018` sets Close;
   `studio/menus.rs:772` selects Quit, a separate path. No gate rerun.
 - [ ] **Windows Integrator — physical 125%**: [producer evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859349346)
@@ -302,23 +305,46 @@ explicit delta review and corresponding witness update before use.
   (`bin/studio.rs:324`, `studio/settings.rs:137,205` under `experimental/rune/src`).
   All call `configure_output`; startup reads existing settings, Apply persists
   a successful change, and Retry reopens remembered output while stopped.
-- [ ] **Windows Integrator / owner — one hands-on session** (original ZIP; use
-  disposable projects). Integrator records the outcomes, settings and rollback.
-  - **Listen and record:** hear default playback, arm/record an input and replay.
-    Stop, Apply an alternate supported rate, relaunch and hear the saved output.
-  - **Loss and recovery:** unplug the active removable output during playback,
-    check visible fallback, reconnect, stop, Retry output, resume and listen.
-  - **MIDI:** in `rizzdaw.exe`, select a physical input and play/release notes.
-  - **Musician workflow:** in Studio create a song, browse samples, audition
-    Forge, edit and undo/redo, save/reopen and export. Check real pointer and
-    keyboard recovery, dismissal, focus return and unsaved work/original safety.
-  - **Desktop:** confirm native dialogs and essential controls at actual 150%
-    and across mixed-DPI monitors, long paths and redirected Documents if available.
-  - If unavailable, record `NOT RUN`, the exact setup missing and the proposed
-    disposition. Prefer another approved machine for MIDI, audio and display;
-    propose an explicit documented limitation for unavailable folder redirection.
-    Keep required rows open until tested or explicitly dispositioned by the owner.
-    No driver install or persistent system changes for these checks.
+## Owner acceptance · one session with Windows Integrator
+
+Use the existing `f2958f1e…19e5` extraction and disposable copies. Integrator
+records device, requested/actual settings, physical pixels, OS DPI, app zoom,
+effective workspace, outcome and restoration. No new package or installation.
+
+**Mandatory hands-on checks**
+
+- [ ] Hear the default output, arm an input, record and play the take back.
+- [ ] Stop, Apply an alternate supported rate, relaunch and hear the remembered
+  output. Unplug an active removable output while playing, check visible fallback,
+  reconnect, stop, Retry and hear restored playback. Restore original settings.
+- [ ] Use a physical MIDI input in `rizzdaw.exe`: play/release notes, verify
+  sound and no stuck notes. Studio and the fallback have different input paths.
+- [ ] In Studio create a song, browse factory samples, audition Forge, edit,
+  undo/redo, save/reopen and export. Use real pointer and keyboard recovery,
+  dismissal and focus return; preserve unsaved work and the original file.
+- [ ] Review essential controls and the five WARP-affected views on real GPU.
+  Check native dialogs and long paths on the primary desktop. Recommended
+  minimum 1920×1080, preferred 2560×1440. Check actual 150% OS scaling and
+  mixed-DPI monitor moves where configured; check redirected Documents if active.
+
+**Unavailable configurations and proposed dispositions**
+
+- Cloud WARP has no endpoints. Prefer the existing physical machine for GPU,
+  recording and output. Keep core playback, recording and workflow mandatory.
+- Missing MIDI, alternate-rate or removable hardware: use an approved existing
+  device if available. Otherwise record `NOT RUN` per capability and request
+  explicit acceptance of unverified physical note handling, persistence or
+  reconnect behavior. Do not infer success from enumeration or seeded startup.
+- If additional displays, true 150% or KFM are unavailable, recommend documenting
+  the untested configuration and limiting the corresponding claim. No driver,
+  redirection or persistent OS changes. Owner must explicitly disposition each
+  unresolved row. A failure remains a failure, not an unavailable setup.
+
+**Optional:** additional monitors, extra interfaces and 4K polish. No further
+compact matrix. Report each required row as pass, fail, or unavailable with
+the reason and explicit disposition. Publication is a separate decision.
+
+## Final reconciliation
 - [ ] **RE / Integrator — distribution record**: [three non-normalized PE timestamps](https://github.com/mojomast/rizzdaw/blob/c98e0b66d404d7e3655d8d6d4249781e28d41c6d/docs/evidence/091-final-rc4-binary-reproducibility-review.json)
   match producer file times. Byte-identical ZIP repacking is proven; clean
   executable rebuild reproducibility is not. [RE corrected the scope](https://github.com/mojomast/rizzdaw/blob/8bf6aad56a4d1a8c5389ffe03b6bf1bab59ad69f/docs/handoff/091-closeout.md#L37-L40):
@@ -330,7 +356,8 @@ explicit delta review and corresponding witness update before use.
   [Draft `d7f9f038`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859771315)
   regenerated byte-for-byte with display wording, Welcome/Night Market, F12,
   MPL links and CLI-only rollback scope. `--final` refused four open blockers
-  as expected. At `8bf6aad5` Linux matched the RE final-note refusal to three
+  as expected. [Current RE draft](https://github.com/mojomast/rizzdaw/blob/5c684a17f62f8964fb618fe7a92714f6bc1cd879/docs/handoff/091-release-notes-draft.md)
+  includes the PE limitation. At `8bf6aad5` Linux matched the RE final-note refusal to three
   open readiness rows: R4, physical desktop/hardware and interactive visual
   acceptance. Preserve these details in the final notes.
 - [ ] **Linux** reconcile independent reports in parallel with one report per
