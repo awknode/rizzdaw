@@ -401,26 +401,7 @@ pub fn integer_stepper(
     let mut change = ScalarChange::Idle;
     let exact_active = exact_entry_active(ui, id);
 
-    if exact_active {
-        let entry_rect =
-            egui::Rect::from_center_size(body_rect.center(), vec2(body_rect.width().max(56.), 24.));
-        let mut typed_text = String::new();
-        if entry_with(ui, id, entry_rect, &(0.0..=1.0), |text| {
-            typed_text = text.to_owned();
-            control::parse(control.descriptor(), text)
-                .ok()
-                .and_then(|wire| control::position(control.descriptor(), &wire))
-        })
-        .is_some()
-        {
-            match scalar_one_shot(draft, key, |transaction, draft| {
-                transaction.change(draft, Gesture::Type(typed_text.clone()))
-            }) {
-                Ok(next) => change = next,
-                Err(message) => error = Some(message),
-            }
-        }
-    } else {
+    if !exact_active {
         let (right, left, up, down, reset_key, enter_key, host_modified, command_click) =
             ui.input(|input| {
                 (
@@ -564,6 +545,27 @@ pub fn integer_stepper(
         );
         if response.has_focus() {
             theme::paint_focus_ring(painter, rect, 8);
+        }
+    }
+
+    if exact_active {
+        let entry_rect =
+            egui::Rect::from_center_size(body_rect.center(), vec2(body_rect.width().max(56.), 24.));
+        let mut typed_text = String::new();
+        if entry_with(ui, id, entry_rect, &(0.0..=1.0), |text| {
+            typed_text = text.to_owned();
+            control::parse(control.descriptor(), text)
+                .ok()
+                .and_then(|wire| control::position(control.descriptor(), &wire))
+        })
+        .is_some()
+        {
+            match scalar_one_shot(draft, key, |transaction, draft| {
+                transaction.change(draft, Gesture::Type(typed_text.clone()))
+            }) {
+                Ok(next) => change = next,
+                Err(message) => error = Some(message),
+            }
         }
     }
 
