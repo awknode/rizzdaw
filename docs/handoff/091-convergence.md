@@ -277,12 +277,13 @@ explicit delta review and corresponding witness update before use.
   both prompt and Save As cancellation preserved edits. Save As produced a
   CLI-valid 9,345-byte sibling, then Studio exited 0. Linux matched both
   executable hashes against RE and checked the reported timestamp pairs.
-- [ ] **QA — [exact combined coverage only](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860476164)**:
-  both new gaps were 3,540 s; original R4 gap 7,190 s; §7 measured one
-  checkpoint age of 7,194.05 s. RE's interactive gate is closed. Retain
-  the narrower outstanding request for a ≥7,200 s pair → recover → edit →
-  menu Quit → Save As → verify exit, sibling in disk recents and unchanged
-  input hashes. Accept an existing matching receipt. Do not repeat the matrix.
+- [x] **QA — [combined supplement](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860997493)**:
+  [QA control](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7861027789) accepted
+  extracted C1 on cloud Windows with null audio. Checkpoints 7,500 − 60 = 7,440 s
+  apart → recover newest → dirty edit → actual File/Quit → Save As → CLI-valid
+  9,345-byte sibling first in disk recents, exit 0, all four input hashes intact.
+  This closes the supplemental ≥7,200 s pair only. Earlier 3,540 s pairs and
+  §7 single age are separate observations.
 - [ ] **Windows Integrator — physical 125%**: [producer evidence](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859349346)
   for packaged `studio.exe`, SHA-256 `448523f683a25603b833d4388d73e0be182ea7f2106910c164ffb57bb52532fa`.
   [RE pre-review](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859678090)

@@ -66,9 +66,9 @@ case at the next boundary. One result batch per new question; mark absent hardwa
 
 | ID | State | Input | Outcome, scope and acceptance | To |
 |---|---|---|---|---|
-| QA-MIDI-01 | ACTIVE | M | [Native combined MIDI](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860538317): lint, drag/snap and undo/redo; two keys on one snapped pitch, wrap release and focus loss without stuck preview. | Linux |
-| QA-QUIT-01 | READY | C | [Single supplement](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7860476164): ≥7200 s mtime pair, recover newest, edit, menu Quit → Save As, exit, disk recents, input hashes. Existing matching evidence suffices. | RE + Linux |
-| QA-G1-02 | READY | L | Pressure Lock seed 7: switch preview before ready, cancel generation, create, edit percussion and reopen copy. Retain project/captures; distinguish null output from physical listening. | Linux |
+| QA-MIDI-01 | COMPLETED | M | [Native automation accepted](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861027668): 59 focused tests including collisions, focus loss and wrap. | Linux |
+| QA-QUIT-01 | COMPLETED | C | [7,440 s cloud supplement accepted](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7861027789). | RE + Linux |
+| QA-G1-02 | ACTIVE | L | Pressure Lock seed 7: switch preview before ready, cancel generation, create, edit percussion and reopen copy. Retain project/captures; distinguish null output from physical listening. | Linux |
 | QA-PDC-03 | READY | N+D | Native delayed gain/plugin changes across rapid tempo edits; record sample alignment and delay-limit rejection on the temporary projection. No merge. | Linux + RE |
 | QA-ARR-04 | READY | N | Edit sequencer pattern, duplicate arrangement region, adjust automation, undo/redo and render reopened edit; compare positions, duration and selected-section PCM. | Linux |
 | QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
@@ -140,12 +140,13 @@ renders private. Voice-tail change remains deferred. No shared branch integratio
 | LX-FILTER-02 | COMPLETED | A+W | [72 whole-node cases](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860876727), nine matched copies; peak 4.23 on extreme cascade. | Interface + Plugin |
 | LX-CLOCK-03 | COMPLETED | W+A | [Eight paired traces](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860914716) confirmed equivalent-grid PCM divergence. Preserve legacy. | Plugin |
 | LX-KEY-04 | COMPLETED | N | [Source replacement](probes/key_rebind.rs) passed: no queued stale detector pulse, correct mute/tap semantics and restored alignment across three buffers. | QA |
-| LX-PW-05 | ACTIVE | A | Compare moving widths with static controls across rich frames; measure legal harmonics, alias residual, gain, phase, headroom and whole-node cost. Reject silent substitution. | Plugin |
+| LX-LAB-12 | ACTIVE | W | Forge Lab: isolated consumer render command, 128-program exposure, reusable scores, cached comparison and blind listening. Publish exact controls and measured findings. Incorporates LX-STAGE-11. | Both hosts + QA |
+| LX-PW-05 | READY | A | Resume after Lab baseline: compare moving widths with static controls across rich frames; measure legal harmonics, alias residual, gain, phase, headroom and whole-node cost. Reject silent substitution. | Plugin |
 | LX-NOTE-06 | READY | P+H | Stress dense pedal release, re-ID, steal and panic at block boundaries with allocation guard. Compare lane retirement and render identity at 1/8/32 voices. | Plugin |
 | LX-MOD-07 | READY | W | Check interrupted 200→2000 Hz ramps with a fresh voice halfway, envelope timing and state transfer; verify plain units and frame accuracy. | Interface |
 | LX-LISTEN-08 | READY | A | Extend legato A/B to real factory articulation and rapid retargets, including velocity routes; measure level, transient and CPU changes, retain private examples. | Plugin + owner |
 | LX-ARR-10 | READY | N | Test duplicate arrangement region with automation and note endings at loop boundaries. Verify command undo and reopened event positions, and reject hanging voices. | QA |
-| LX-STAGE-11 | READY | W | Profile actual factory resonance settings before discussing headroom policy. Rank peaks under a fixed phrase, record ordinary controls and extreme settings separately. | Interface + Plugin |
+| LX-GRID-13 | READY | W+A | Correct equivalent-anchor ties inside the clock experiment. Compare both 44.1 kHz anchors and PPQ loss vs stock, preserve slow-tempo improvement. | Plugin |
 | LX-ROLL-09 | FALLBACK | M | Piano-roll snap/drag and preview regression fixture: duplicate pitch, loop wrap, cancel, single undo and focus loss. Isolate any fix for QA. | QA |
 
 For NL1, G1/G7/D1 remain open until their actual evidence is returned. Preserve A6, Q4 and
