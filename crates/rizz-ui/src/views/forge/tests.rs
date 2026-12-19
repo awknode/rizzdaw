@@ -1825,6 +1825,37 @@ fn scoped_preset_clear_restores_selected_identity_in_zero_match_and_compact_list
 }
 
 #[test]
+fn enter_on_open_picker_without_row_activation_does_not_preview_or_replace_sound() {
+    let presets = bank(&fixture());
+    let mut draft = fixture();
+    draft.set_plain("osc1.pos", 0.62).unwrap();
+    let opening = draft.patch().clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(h.state().1.name(), "Wobble 1/8T");
+}
+
+#[test]
 fn compact_open_preset_list_accepts_arrow_navigation_without_search_focus() {
     let draft = fixture();
     let presets = bank(&draft);

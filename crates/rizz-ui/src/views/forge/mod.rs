@@ -495,17 +495,16 @@ impl Editor {
                     } else {
                         0
                     };
-                    if (search_focused || picker_open) && (browse != 0 || enter_pressed) {
-                        let result = if browse != 0 {
-                            self.browser.preview_move(draft, inputs.presets, browse)
-                        } else {
-                            self.browser.preview_key(
-                                draft,
-                                inputs.presets,
-                                PresetBrowseKey::Submit,
-                            )
-                        };
-                        self.error = result.err();
+                    if (search_focused || picker_open) && browse != 0 {
+                        self.error = self
+                            .browser
+                            .preview_move(draft, inputs.presets, browse)
+                            .err();
+                    } else if search_focused && !picker_open && enter_pressed {
+                        self.error = self
+                            .browser
+                            .preview_key(draft, inputs.presets, PresetBrowseKey::Submit)
+                            .err();
                     }
                     let title = draft.name();
                     let picker = egui::ComboBox::from_id_salt(("preset picker", picker_query))
