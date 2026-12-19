@@ -24,7 +24,7 @@ DEFAULT_STEPS = {
     "manifest-compare", "assets", "rune-notices", "package-readme", "inventories", "version",
     "composition-manifest", "composition-source",
 }
-OPTIONAL_STEPS = {"smoke-cli", "compat", "upgrade-rollback"}
+OPTIONAL_STEPS = {"smoke-cli", "compat", "upgrade-rollback", "package-hardening"}
 ALL_STEPS = DEFAULT_STEPS | OPTIONAL_STEPS
 REVISION_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
@@ -229,6 +229,18 @@ def build_steps(args, output_dir):
             if args.expected_menu_hint_input:
                 source_cmd.extend(["--expected-menu-hint-input", args.expected_menu_hint_input])
             add("composition-source", source_cmd)
+    if args.require_package_hardening:
+        hardening_cmd = [py, SCRIPT_DIR / "check_package_hardening_evidence.py", args.package_hardening_evidence,
+                         "--expected-source-revision", args.source_revision,
+                         "--package-root", args.root,
+                         "--msi", args.msi,
+                         "--json", output_dir / "package-hardening.json"]
+        if args.source_root:
+            source_tree = git_output(["rev-parse", "HEAD^{tree}"], args.source_root)
+            hardening_cmd.extend(["--expected-source-tree", source_tree])
+        if args.expected_msi_sha256:
+            hardening_cmd.extend(["--expected-msi-sha256", args.expected_msi_sha256])
+        add("package-hardening", hardening_cmd)
     if args.source_root:
         add("version", [py, SCRIPT_DIR / "check_release_version.py", args.release_version,
                         "--root", args.source_root, "--package-root", args.root,
@@ -342,6 +354,21 @@ def verify(args):
         raise ValueError("expected Welcome successor pins require --composition-manifest")
     if args.expected_overlay_checker_revision in {"a2ff112f7c7046b1724127734b4ec2ac06cb5518", "69f2387435b2b0c764256d812196d655132ec087"} and not all(welcome_values):
         raise ValueError("successor-aware overlay a2ff112f/69f23874 requires all three independent --expected-welcome-successor pins")
+    if args.expected_msi_sha256:
+        args.expected_msi_sha256 = args.expected_msi_sha256.lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", args.expected_msi_sha256):
+            raise ValueError("--expected-msi-sha256 must be exactly 64 lowercase hexadecimal characters")
+    if args.package_hardening_evidence or args.msi or args.expected_msi_sha256 or args.require_package_hardening:
+        if not args.require_package_hardening:
+            raise ValueError("package-hardening inputs require --require-package-hardening")
+        if not args.package_hardening_evidence or not args.package_hardening_evidence.is_file():
+            raise ValueError("--require-package-hardening requires an existing --package-hardening-evidence JSON")
+        if not args.msi or not args.msi.is_file():
+            raise ValueError("--require-package-hardening requires an existing --msi artifact")
+        if not args.expected_msi_sha256:
+            raise ValueError("--require-package-hardening requires --expected-msi-sha256 for external artifact binding")
+        if not args.source_root:
+            raise ValueError("--require-package-hardening requires --source-root so the exact runtime source tree can be bound")
     if args.require_complete:
         missing = []
         if not args.zip:
@@ -390,6 +417,8 @@ def verify(args):
             missing.append("--expected-welcome-successor-tree")
         if not args.expected_welcome_successor_blob:
             missing.append("--expected-welcome-successor-blob")
+        if not args.require_package_hardening:
+            missing.append("--require-package-hardening")
         if missing:
             raise ValueError("--require-complete final acceptance requires: " + ", ".join(missing))
     requested_skip = set(args.skip or ())
@@ -445,6 +474,8 @@ def verify(args):
             reason = "requires --composition-manifest"
         elif name == "composition-source" and not (args.composition_manifest and args.source_root and args.expected_usability_input):
             reason = "requires --composition-manifest, --source-root and --expected-usability-input"
+        elif name == "package-hardening" and not args.require_package_hardening:
+            reason = "requires --require-package-hardening, evidence JSON, MSI identity and --source-root"
         elif name in (args.skip or ()):
             reason = "skipped by --skip"
         elif name in {"audit-archive", "manifest-archive", "manifest-compare"} and not args.zip:
@@ -485,6 +516,10 @@ def verify(args):
         "expected_welcome_successor_revision": args.expected_welcome_successor_revision,
         "expected_welcome_successor_tree": args.expected_welcome_successor_tree,
         "expected_welcome_successor_blob": args.expected_welcome_successor_blob,
+        "package_hardening_required": bool(args.require_package_hardening),
+        "package_hardening_evidence": str(args.package_hardening_evidence.resolve()) if args.package_hardening_evidence else None,
+        "msi": str(args.msi.resolve()) if args.msi else None,
+        "expected_msi_sha256": args.expected_msi_sha256,
         "complete_required": bool(args.require_complete),
         "incomplete_skipped_count": incomplete,
         "passed_count": len(passed),
@@ -554,6 +589,14 @@ def main():
                         help="independently Linux-reviewed exact Welcome successor tree")
     parser.add_argument("--expected-welcome-successor-blob",
                         help="independently Linux-reviewed exact Welcome welcome.rs blob")
+    parser.add_argument("--require-package-hardening", action="store_true",
+                        help="require package-only hardening evidence, normalized PE timestamps, deterministic rebuild accounting, MSI and changelog binding")
+    parser.add_argument("--package-hardening-evidence", type=Path,
+                        help="producer/QA package hardening evidence JSON using docs/handoff/091-package-hardening-evidence.template.json")
+    parser.add_argument("--msi", type=Path,
+                        help="exact MSI installer artifact accompanying the portable package")
+    parser.add_argument("--expected-msi-sha256",
+                        help="externally supplied exact SHA-256 for --msi")
     parser.add_argument("--expected-usability-r3", help=argparse.SUPPRESS)
     parser.add_argument("--require-complete", action="store_true",
                         help="final acceptance mode: require every consolidated verification input and fail if any step is skipped")

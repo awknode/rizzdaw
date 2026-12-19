@@ -176,7 +176,57 @@ python3 -B docs/handoff/verify_release_candidate.py \
 
 Acceptance requires `verify_release_candidate: passed` with zero failed and zero incomplete skipped steps. This covers archive integrity/layout, manifests/checksums, notices, version/assets/README provenance, dependency inventories, composition manifest/source validation, smoke, compatibility and upgrade/rollback. It does not close native Windows interactive, physical hardware, real-GPU, signing or owner authorization gates.
 
-## 7. Remaining native/interactive combined-gate rows
+**Scope note:** the exact `f2958f1e...` run above is now the accepted unhardened baseline. Owner direction in PR #9 comment `7859800957` greenlights package-only PE/MSI/changelog/preflight hardening and explicitly requires no new rehearsal. A hardened successor artifact is therefore required before publication, but existing source/runtime evidence may be reused when the successor preserves package-only scope.
+
+## 7. Package-only hardening successor
+
+Use `docs/handoff/091-package-hardening-evidence.template.json` as the producer/QA evidence schema. The hardened successor must record exact runtime source commit/tree, package-only provenance, normalized COFF timestamps for `studio.exe`, `rizzdaw.exe` and `rizzdaw-cli.exe`, at least two clean deterministic rebuild outputs that match the packaged executables byte-for-byte, exact MSI byte/hash identity and metadata evidence, the copied root changelog hash/content clauses, and producer preflight validation. No production runtime-source delta or new rehearsal matrix is claimed by this gate.
+
+The consolidated verifier now exposes this as step `package-hardening` and final `--require-complete` mode requires it:
+
+```bash
+python3 -B docs/handoff/verify_release_candidate.py \
+  <HARDENED_EXTRACTED_ROOT> \
+  --zip <HARDENED_PORTABLE_ZIP> \
+  --output-dir <EMPTY_VERIFIER_OUT> \
+  --release-version 0.9.1 \
+  --source-revision <EXACT_RUNTIME_SOURCE_COMMIT> \
+  --source-root <SOURCE_ROOT> \
+  --run-smoke \
+  --old-cli <OLD_CLI> \
+  --upgrade-project <UPGRADE_PROJECT> \
+  --strict-warnings \
+  --expected-zip-sha256 <HARDENED_ZIP_SHA256> \
+  --readme-variant release \
+  --root-inventory <ROOT_INVENTORY_JSON> \
+  --rune-inventory <RUNE_INVENTORY_JSON> \
+  --git-source-review <GIT_SOURCE_REVIEW_JSON> \
+  --composition-manifest <HARDENED_COMPOSITION_MANIFEST_JSON> \
+  --expected-usability-input f92979da49343cd9c739439d4b2fa7e89d178b4a \
+  --expected-template-location-input 8cd1af7040e671a802582be50a733aaf2be85d4e \
+  --expected-template-location-tree 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
+  --expected-device-memory-input 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 \
+  --expected-device-memory-tree b2fc5196e8254eb93bf22278658a84febe1ee598 \
+  --expected-menu-hint-input 4c64746d148d4c53938509aa19226f5394ba756c \
+  --expected-menu-hint-tree e442fe27362400b12a24d6fe49dea1a48f9453a9 \
+  --expected-overlay-checker-revision 69f2387435b2b0c764256d812196d655132ec087 \
+  --expected-welcome-successor-revision <EXACT_WELCOME_SUCCESSOR_COMMIT> \
+  --expected-welcome-successor-tree <EXACT_WELCOME_SUCCESSOR_TREE> \
+  --expected-welcome-successor-blob <EXACT_WELCOME_BLOB> \
+  --require-package-hardening \
+  --package-hardening-evidence <PACKAGE_HARDENING_EVIDENCE_JSON> \
+  --msi <HARDENED_MSI> \
+  --expected-msi-sha256 <HARDENED_MSI_SHA256> \
+  --require-complete
+```
+
+The standalone header diagnostic remains available as:
+
+```bash
+python3 -B docs/handoff/inspect_pe_reproducibility.py <EXTRACTED_ROOT>/studio.exe <EXTRACTED_ROOT>/rizzdaw.exe <EXTRACTED_ROOT>/rizzdaw-cli.exe --require-normalized --json <OUT>/pe-normalization.json
+```
+
+## 8. Remaining native/interactive combined-gate rows
 
 Windows QA/integrator must separately execute on the exact final artifact/source:
 

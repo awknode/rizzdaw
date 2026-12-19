@@ -583,6 +583,11 @@
           "label": "RE final archive integrity recheck 10/0",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-re-archive-integrity-check.json"
+        },
+        {
+          "label": "Current PE timestamp reproducibility review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-binary-reproducibility-review.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -590,7 +595,7 @@
       "owner": "Windows integrator / Release Engineering Agent",
       "status": "passed",
       "title": "Final ZIP producer command, source revision, byte digest and deterministic rebuild evidence are recorded",
-      "notes": "Producer command/source revision/artifact bytes/SHA-256 and byte-identical deterministic repack are recorded in the completed composition manifest; RE independently rechecked the manifest 39/0 and the same-host repack byte equality."
+      "notes": "Producer command/source revision/artifact bytes/SHA-256 and byte-identical deterministic ZIP repack are recorded for the unhardened baseline artifact. RE additionally proved all three packaged executables carry wall-clock COFF timestamps matching producer link times, so binary-level reproducibility is not closed; owner-directed package hardening must normalize/rebuild before publication."
     }
   ],
   "artifacts": [
@@ -952,13 +957,19 @@
           "label": "Eight-stage private receiver receipt ACCEPTED",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-private-receipt-8stage.json"
+        },
+        {
+          "label": "Current PE timestamp reproducibility review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-binary-reproducibility-review.json"
         }
       ],
       "id": "artifact-final-rc4-combined-zip",
       "owner": "Windows Verification Agent / Windows integrator",
       "sha256": "f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5",
       "status": "passed",
-      "title": "Final combined RC4 ZIP from exact detached 251cba2f \u2014 accepted within assigned artifact/package/cloud-VM scope; physical hardware rows delegated"
+      "title": "Final combined RC4 ZIP from exact detached 251cba2f \u2014 accepted within assigned artifact/package/cloud-VM scope; physical hardware rows delegated",
+      "notes": "Package-only hardening successor is now required before publication; this artifact remains accepted only as the unhardened baseline in package/cloud scope."
     }
   ],
   "deferred_features": [
@@ -1133,13 +1144,24 @@
           "label": "exact candidate Rune dependency inventory",
           "path": "docs/evidence/091-candidate-ade891-rune-dependency-inventory.md",
           "type": "repository"
+        },
+        {
+          "label": "Windows integrator Rune pinned-git-source approval subject to owner ratification",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859868218"
+        },
+        {
+          "label": "Owner P2/Rune disposition direction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859883657"
         }
       ],
       "gate_type": "recommendation",
       "id": "dep-rune-git-source-review",
-      "owner": "Owner / Windows integrator",
+      "owner": "Owner",
       "status": "in_progress",
-      "title": "Owner/integrator explicit approval remains required for the 22 technically reviewed pinned Rune git-source packages"
+      "title": "Owner ratification remains required for the 22 technically reviewed pinned Rune git-source packages",
+      "notes": "Windows integrator explicitly approved integration of the 22 pinned packages subject to owner ratification. RE retains that condition: the integrator approval does not close this gate despite prior general owner-or-integrator wording."
     },
     {
       "evidence": [
@@ -2298,7 +2320,7 @@
     "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
     "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-scope-pending-hardware-source-and-owner-gates",
     "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
-    "generated_utc": "2026-12-19T03:05:43Z",
+    "generated_utc": "2026-12-19T03:17:55Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 exact final ZIP is privately delivered and QA-accepted within artifact/package/cloud-VM scope, but no publication, tag or release until physical hardware rows, final source gate, remaining owner/dependency decisions and explicit owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -3354,6 +3376,21 @@
           "label": "RE physical evidence pre-review with P2 long-title defect",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-physical-pre-review.json"
+        },
+        {
+          "label": "RE corrected PHYS-P2 rerun review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-physical-p2-rerun-review.json"
+        },
+        {
+          "label": "Windows integrator owner-laptop physical report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859836994"
+        },
+        {
+          "label": "Owner P2/Rune disposition direction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859883657"
         }
       ],
       "gate_type": "existing_gate",
@@ -3363,8 +3400,8 @@
       "recommended_resolution": "Cover the remaining interactive/hardware matrix on the final RC4 artifact using the owner-authorized desktop; do not duplicate owner-verified traversal, docking, export and Save As continuity evidence",
       "required_verification": "Dated interactive evidence with project copies, device rates, display scale and artifacts preserved",
       "status": "in_progress",
-      "title": "Interactive Collect, physical audio switching, mixed-DPI scaling and real-speaker listening remain unverified",
-      "current_evidence": "Cloud QA explicitly does not claim physical primary-desktop/GPU/DPI/WASAPI/MIDI/OneDrive rows; Windows Integrator physical evidence remains required/independently reviewed. RE pre-review of current producer physical captures confirms real GPU/audio/DPI host classes but rejects PHYS-P2-longtitle as non-evidence because the harness hardcoded missing longtitle/Song.rizz; correction/recapture required."
+      "title": "Owner hands-on unplug/reconnect, MIDI, OS-DPI/mixed-DPI, redirected Documents, output Apply/Retry and listening rows remain unverified",
+      "current_evidence": "Corrected PHYS-P2-longtitle now passes RE evidence review as producer-run physical evidence: exact packaged Studio hash matched, owner/checkpoint hashes unchanged, 7/7 hardened harness checks passed, one visible Recover offer, visible dismiss control and no notice; scripted --scale remains distinct from OS DPI. The owner-laptop report covers transport advancement, configured-rate boot paths, clean restart, remembered-missing-device fallback and physical telemetry. Hands-on unplug/reconnect plus Retry restoration, physical MIDI input, OS 150%/mixed-DPI persistent display changes, redirected-Documents/KFM, output Apply/Retry gestures and listening remain separate owner rows."
     },
     {
       "evidence": [
@@ -3862,6 +3899,56 @@
       "status": "passed",
       "title": "Final evidence reuse and invalidation reconciled",
       "current_evidence": "Completed composition manifest 39/39 explicitly distinguishes regenerated final inventories/git-source review from inherited evidence; QA final verifier passed composition source 38/38 and manifest 39/39 on exact bytes."
+    },
+    {
+      "id": "package-hardening-successor-pending",
+      "title": "Owner-approved package-only hardening successor artifact has not yet been produced or independently verified",
+      "status": "in_progress",
+      "owner": "Windows integrator / Windows Verification / Release Engineering Agent",
+      "gate_type": "existing_gate",
+      "evidence": [
+        {
+          "label": "Owner package-only hardening direction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859800957"
+        },
+        {
+          "label": "Package hardening evidence template",
+          "type": "repository",
+          "path": "docs/handoff/091-package-hardening-evidence.template.json"
+        },
+        {
+          "label": "Package hardening evidence checker",
+          "type": "repository",
+          "path": "docs/handoff/check_package_hardening_evidence.py"
+        },
+        {
+          "label": "Current PE timestamp reproducibility review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-binary-reproducibility-review.json"
+        },
+        {
+          "label": "Updated final verifier invocation",
+          "type": "repository",
+          "path": "docs/handoff/091-final-verifier-invocation.md"
+        },
+        {
+          "label": "Package hardening integrator CR",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-091-package-hardening.md"
+        },
+        {
+          "label": "Package hardening checker positive/negative fixtures",
+          "type": "repository",
+          "path": "docs/evidence/091-package-hardening-checker-fixtures.json"
+        },
+        {
+          "label": "Consolidated verifier package-hardening integration fixture",
+          "type": "repository",
+          "path": "docs/evidence/091-package-hardening-verifier-integration-fixture.json"
+        }
+      ],
+      "notes": "No new rehearsal is required. Portable-ZIP/MSI transfer identities will be new and must not reuse f2958f1e or prior rejected hashes. Acceptance requires exact source/runtime-delta provenance, normalized COFF timestamps, deterministic rebuild evidence, MSI identity/metadata, copied changelog and preflight validation, then independent QA/RE verification."
     }
   ],
   "schema_version": 1,
@@ -4888,6 +4975,16 @@
           "label": "Windows QA final artifact report ACCEPTED in package/cloud scope",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-windows-qa-report.md"
+        },
+        {
+          "label": "RE corrected PHYS-P2 rerun review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-physical-p2-rerun-review.json"
+        },
+        {
+          "label": "Windows integrator owner-laptop physical report",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859836994"
         }
       ],
       "gate_type": "existing_gate",
@@ -4895,7 +4992,7 @@
       "owner": "Windows integrator",
       "status": "in_progress",
       "title": "Desktop launches from the extracted package without the source checkout, including factory samples, Forge audition and first-run creation",
-      "notes": "Exact final packaged studio.exe launched outside the checkout and passed cloud-VM runtime smoke, including recovery keyboard/pointer rows, transport isolation, guarded Ctrl+S and compact z-order. Factory-sample browsing, Forge audition, first-run creation, physical hardware and musician acceptance remain outside this cloud scope."
+      "notes": "Exact final packaged studio.exe launched outside the checkout and passed cloud-VM runtime smoke. Corrected PHYS-P2 is accepted producer-run physical evidence for the long-title row, and the laptop report covers real-device transport/boot/fallback telemetry. Factory-sample browsing, Forge audition, first-run creation, owner hands-on output Apply/Retry, listening, MIDI, OS-DPI/mixed-DPI and musician acceptance remain outside scope."
     },
     {
       "evidence": [
@@ -5230,6 +5327,56 @@
       "status": "passed",
       "title": "Final combined source-to-result composition manifest passes automated input, conflict, artifact-provenance, evidence-reuse and rollback accounting validation",
       "notes": "Completed producer manifest independently replayed by RE at 39/0 and rerun by Windows QA at 39/39 on exact final bytes; composition source 38/38 and overlay witness 10/10 also passed in QA final verification."
+    },
+    {
+      "id": "verify-package-hardening",
+      "title": "Package-only hardened successor artifact passes normalized PE, deterministic rebuild, MSI, changelog-copy and preflight evidence gates",
+      "status": "in_progress",
+      "owner": "Windows integrator / Windows Verification / Release Engineering Agent",
+      "gate_type": "existing_gate",
+      "evidence": [
+        {
+          "label": "Owner package-only hardening direction",
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859800957"
+        },
+        {
+          "label": "Package hardening evidence template",
+          "type": "repository",
+          "path": "docs/handoff/091-package-hardening-evidence.template.json"
+        },
+        {
+          "label": "Package hardening evidence checker",
+          "type": "repository",
+          "path": "docs/handoff/check_package_hardening_evidence.py"
+        },
+        {
+          "label": "Current PE timestamp reproducibility review",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-binary-reproducibility-review.json"
+        },
+        {
+          "label": "Updated final verifier invocation",
+          "type": "repository",
+          "path": "docs/handoff/091-final-verifier-invocation.md"
+        },
+        {
+          "label": "Package hardening integrator CR",
+          "type": "repository",
+          "path": "docs/changes/CR-draft-091-package-hardening.md"
+        },
+        {
+          "label": "Package hardening checker positive/negative fixtures",
+          "type": "repository",
+          "path": "docs/evidence/091-package-hardening-checker-fixtures.json"
+        },
+        {
+          "label": "Consolidated verifier package-hardening integration fixture",
+          "type": "repository",
+          "path": "docs/evidence/091-package-hardening-verifier-integration-fixture.json"
+        }
+      ],
+      "notes": "Owner greenlit package-only changes without a new rehearsal. The accepted f2958f1e artifact is now the unhardened baseline: all three executables embed wall-clock COFF timestamps exactly matching producer link times. A hardened successor must normalize COFF timestamps, prove deterministic rebuild byte equality, produce exactly identified MSI bytes/metadata, copy required changelog content, and pass preflight evidence binding in consolidated verification."
     }
   ]
 }

@@ -43,4 +43,4 @@ Candidate revision: `251cba2fcef174b59c52d2cba01e2ea59245409e`
 
 ## Release gate status
 
-This is a draft because 4 tracked release blocker(s) remain open or `--final` was not requested.
+This is a draft because 5 tracked release blocker(s) remain open or `--final` was not requested.
