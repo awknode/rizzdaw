@@ -3686,7 +3686,7 @@ pub struct PeakIndicatorVectorReport {
     pub full_scale_status_text: String,
     pub invalid_negative_rejected: bool,
     pub invalid_nonfinite_rejected: bool,
-    pub invalid_input_preserved_status: PeakIndicatorStatus,
+    pub invalid_input_preserved_state: bool,
     pub unavailable_after_mark: bool,
     pub unavailable_positions_zero: bool,
     pub current_left_position: f32,
@@ -3696,6 +3696,7 @@ pub struct PeakIndicatorVectorReport {
     pub reset_focus_order: u8,
     pub reset_enabled_after_observe: bool,
     pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
     pub measurement_contract: &'static str,
 }
 
@@ -3788,7 +3789,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         ));
     }
 
-    let before_invalid = meter.status();
+    let before_invalid = meter;
     let invalid_negative = OutputLevelMeasurement {
         left_peak: -0.1,
         right_peak: 0.5,
@@ -3799,8 +3800,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     };
     let invalid_negative_rejected = meter.observe(invalid_negative).is_err();
     let invalid_nonfinite_rejected = meter.observe(invalid_nonfinite).is_err();
-    if !invalid_negative_rejected || !invalid_nonfinite_rejected || meter.status() != before_invalid
-    {
+    let invalid_input_preserved_state = meter == before_invalid;
+    if !invalid_negative_rejected || !invalid_nonfinite_rejected || !invalid_input_preserved_state {
         return Err("invalid peak input handling mismatch".into());
     }
 
@@ -3890,7 +3891,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         full_scale_status_text: full_scale_view.status_text.clone(),
         invalid_negative_rejected,
         invalid_nonfinite_rejected,
-        invalid_input_preserved_status: before_invalid,
+        invalid_input_preserved_state,
         unavailable_after_mark,
         unavailable_positions_zero,
         current_left_position,
@@ -3900,6 +3901,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         reset_focus_order: initial_compact.reset.focus_order,
         reset_enabled_after_observe: quiet_view.reset.enabled,
         compact_hit_geometry_valid,
+        expanded_hit_geometry_valid,
         measurement_contract: "linear host-measured output peak magnitudes; read-only presentation; no resonance threshold, gain change, audio callback or patch inference",
     })
 }

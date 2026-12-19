@@ -292,9 +292,9 @@ pub struct PeakResetView {
     pub accessibility_help: &'static str,
 }
 
-/// Complete read-only measured-output presentation. `meter_left`,
-/// `meter_right` and `meter_held` are canonical positions on the shared
-/// -60..+18 dB display scale, not linear sample amplitudes.
+/// Complete read-only measured-output presentation. Current and held
+/// channel positions are canonical x positions on the shared -60..+18 dB
+/// display scale, not linear sample amplitudes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PeakIndicatorView {
     pub frame: PeakIndicatorFrame,
