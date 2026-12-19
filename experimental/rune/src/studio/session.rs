@@ -130,6 +130,9 @@ impl Studio {
             self.notice = "Finish or discard the automation pass first".into();
             return;
         }
+        if self.page != page {
+            crate::typing::cancel(self);
+        }
         self.page = page;
         self.pending = self.pending.max(1);
         if page == Page::Arrange || page == Page::Edit {
@@ -143,6 +146,7 @@ impl Studio {
         self.song.ctl.undo_stack().is_dirty() || self.song.ctl.plugin_changes_pending()
     }
     pub fn request(&mut self, action: Transition, tx: &mut Tx) {
+        crate::typing::cancel(self);
         if self.take_pending() {
             return;
         }
@@ -265,6 +269,7 @@ impl Studio {
 }
 
 pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
+    crate::typing::cancel(s);
     if s.take_pending() || s.output.busy() {
         return CloseResponse::Defer;
     }
@@ -280,6 +285,7 @@ pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
     }
 }
 pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
+    crate::typing::cancel(s);
     if s.take_pending() || s.output.busy() {
         return QuitResponse::Defer;
     }

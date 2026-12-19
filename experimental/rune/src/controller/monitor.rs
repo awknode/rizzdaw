@@ -169,6 +169,16 @@ impl Output {
 }
 
 impl super::DocumentController {
+    /// Accept a worker-prepared voice only on the device it was prepared for.
+    pub fn install_monitor(&mut self, instrument: Voice, rate: u32) -> Result<()> {
+        self.audio.ensure_ready()?;
+        ensure!(
+            rate == self.render_rate(),
+            "Audio device rate changed · play again"
+        );
+        self.audio.monitor.install(instrument)
+    }
+
     /// Producer side only. Preparation runs outside the audio owner, with
     /// the negotiated device rate. Input is stamped at the next block edge.
     pub fn arm_monitor(&mut self, patch: &str) -> Result<()> {

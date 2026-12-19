@@ -22,6 +22,8 @@ mod recents;
 mod templates;
 #[path = "../studio/tour.rs"]
 mod tour;
+#[path = "../studio/typing.rs"]
+mod typing;
 #[path = "../studio/welcome.rs"]
 mod welcome;
 use link::AppPaths;
@@ -124,6 +126,7 @@ pub struct Studio {
     mix: mix::State,
     fx: fx::State,
     forge: forge::State,
+    typing: typing::State,
     page: Page,
     prompt: Option<Transition>,
     allow_close: bool,
@@ -325,6 +328,7 @@ impl Studio {
             mix: Default::default(),
             fx: Default::default(),
             forge: Default::default(),
+            typing: Default::default(),
             page: Page::Arrange,
             prompt: None,
             allow_close: false,
@@ -457,6 +461,7 @@ impl Studio {
     }
 
     fn stop_transport(&mut self) {
+        typing::cancel(self);
         self.run(|c| {
             c.stop()?;
             c.seek(0)
@@ -467,6 +472,7 @@ impl Studio {
 
     fn play_stop(&mut self) {
         if self.playing {
+            typing::cancel(self);
             self.run(Controller::stop);
         } else {
             self.run(Controller::play);
@@ -502,6 +508,9 @@ impl Studio {
     }
 
     fn select_clip(&mut self, track: usize, clip: usize) {
+        if track != self.track {
+            typing::cancel(self);
+        }
         self.edit.group.clear();
         if let Some(c) = self.song.doc().tracks()[track].clips().get(clip) {
             self.anchor = c.start().get();
@@ -538,6 +547,9 @@ impl Studio {
 
     /// A vertical move keeps musical time even across gaps and empty returns.
     fn select_track(&mut self, track: usize) {
+        if track != self.track {
+            typing::cancel(self);
+        }
         self.edit.group.clear();
         self.track = track;
         self.clip = self.song.doc().tracks()[track]
@@ -626,6 +638,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
     finished |= forge::poll(s, tx);
+    finished |= typing::poll(s, tx);
     if !cfg!(test) {
         float::restore_floats(s, tx);
     }
@@ -660,6 +673,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     }
     let info = s.song.ctl.telemetry();
     if info.device_lost || info.status.fault_reset {
+        typing::cancel(s);
         automation::cancel(s);
         s.frame = None;
         s.lost = true;
@@ -893,6 +907,8 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         s.notice.clone()
     } else if s.record.active() {
         "Take active  /  Record → Stop, then commit or cancel".into()
+    } else if let Some(keys) = typing::status(s) {
+        keys
     } else if s.song.ctl.offline_inserts() > 0 {
         format!(
             "{} offline inserts   /   Tools → Plugins to scan and activate",
@@ -1049,6 +1065,9 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
 }
 
 pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if typing::down(s, event, tx) {
+        return true;
+    }
     if tx.text_focused()
         || s.prompt.is_some()
         || s.commands.is_open()
@@ -1371,6 +1390,12 @@ fn main() -> anyhow::Result<()> {
     // necessary because focused controls otherwise consume Space before AppSpec::on_key.
     let mut app = app
         .on_key_capture(studio_key_capture)
+        .on_key_up_capture(typing::up)
+        .on_focus(|s, focused, _| {
+            if !focused {
+                typing::cancel(s);
+            }
+        })
         .settle_ready(std::time::Duration::from_secs(10), |s: &Studio| {
             !s.browser.work_active()
                 && !s.song.ctl.browser_import_active()
