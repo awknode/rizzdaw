@@ -13,6 +13,7 @@ pub mod embedding;
 pub mod envelope;
 pub mod filter;
 pub mod lfo;
+pub mod matrix;
 pub mod modulation;
 pub mod oscillator;
 pub mod peak;

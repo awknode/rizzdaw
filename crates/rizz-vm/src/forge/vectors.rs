@@ -4309,8 +4309,10 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     })
 }
 
+mod matrix_evidence;
 mod topology;
 
+pub use matrix_evidence::{MatrixSectionVectorReport, validate_matrix_section_vectors};
 pub use topology::{
     StaleApplyFixtureReport, TopologyInteractionVector, TopologyRouteWitness, TopologyStageReport,
     TopologyVectorInput, TopologyVectorKind, TopologyVectorOpening, TopologyVectorReport,
