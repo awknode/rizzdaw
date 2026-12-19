@@ -40,7 +40,9 @@ fn is_arrow_key(key_code: int16) -> bool {
 }
 
 fn keyboard_step_units(key_code: int16, modifiers: int16) -> Option<f64> {
-    let host_reserved = KeyModifier_::kControlKey as int16 | KeyModifier_::kCommandKey as int16;
+    let host_reserved = KeyModifier_::kControlKey as int16
+        | KeyModifier_::kCommandKey as int16
+        | KeyModifier_::kAlternateKey as int16;
     if modifiers & host_reserved != 0 {
         return None;
     }
@@ -787,8 +789,12 @@ impl EditorView {
         LogicalPoint::new(x as f32 / scale, y as f32 / scale)
     }
 
-    fn handle_native_event(&self, event: NativeInputEvent) {
+    pub(crate) fn handle_native_event(&self, event: NativeInputEvent) {
         const SHIFT_MASK: u32 = 1;
+        const X11_CONTROL_MASK: u32 = 4;
+        const X11_ALT_MASK: u32 = 8;
+        const X11_COMMAND_MASK: u32 = 64;
+        const HOST_RESERVED_MASK: u32 = X11_CONTROL_MASK | X11_ALT_MASK | X11_COMMAND_MASK;
         const LEFT_BUTTON: u32 = 1;
         const WHEEL_UP: u32 = 4;
         const WHEEL_DOWN: u32 = 5;
@@ -799,6 +805,9 @@ impl EditorView {
                 state: modifiers,
                 ..
             } if button == WHEEL_UP || button == WHEEL_DOWN => {
+                if modifiers & HOST_RESERVED_MASK != 0 {
+                    return;
+                }
                 let units = if button == WHEEL_UP { 1. } else { -1. };
                 let result = self.step_focused_scalar(units, modifiers & SHIFT_MASK != 0);
                 if result == kResultOk {
@@ -809,8 +818,11 @@ impl EditorView {
                 x,
                 y,
                 button: LEFT_BUTTON,
-                ..
+                state: modifiers,
             } => {
+                if modifiers & HOST_RESERVED_MASK != 0 {
+                    return;
+                }
                 let point = self.logical_point(x, y);
                 let hit_control = {
                     let state = self.state.lock().unwrap();
@@ -840,6 +852,9 @@ impl EditorView {
                 }
             }
             NativeInputEvent::Motion { x, y, state } => {
+                if state & HOST_RESERVED_MASK != 0 {
+                    return;
+                }
                 let Some(drag) = self.state.lock().unwrap().pointer_drag else {
                     return;
                 };
@@ -1062,6 +1077,19 @@ impl IPlugViewTrait for EditorView {
     unsafe fn onKeyDown(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
         if self.ui_thread_error() {
             return kResultFalse;
+        }
+        if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
+            let cancelling_drag = {
+                let mut state = self.state.lock().unwrap();
+                state.pointer_drag.take().is_some()
+            };
+            if !cancelling_drag {
+                return kResultFalse;
+            }
+            self.release_pointer_capture();
+            let result = self.finish_gesture(true, false);
+            self.refresh_visual();
+            return result;
         }
         let Some(units) = keyboard_step_units(key_code, modifiers) else {
             return kResultFalse;
