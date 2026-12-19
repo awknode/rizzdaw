@@ -4607,6 +4607,11 @@ fn two_instance_factory_modified_sessions_recall_independent_patches_and_audio()
                 .iter()
                 .all(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
         );
+        assert_eq!(
+            edit_b.setParamNormalized(ID_OSC2_LEVEL, 0.73),
+            kResultOk,
+            "host automation must be able to modify the independent factory patch"
+        );
 
         assert_eq!(
             plugin_a.host_select_factory_preset("Wobble 1/8T"),
@@ -4651,6 +4656,7 @@ fn two_instance_factory_modified_sessions_recall_independent_patches_and_audio()
         );
         assert_eq!(restored_edit_a.getParamNormalized(ID_OSC1_POS), 0.66);
         assert_eq!(restored_edit_b.getParamNormalized(ID_FILTER1_CUTOFF), 0.35);
+        assert_eq!(restored_edit_b.getParamNormalized(ID_OSC2_LEVEL), 0.73);
         assert_ne!(
             restored_edit_a.getParamNormalized(ID_OSC1_POS),
             restored_edit_b.getParamNormalized(ID_OSC1_POS),
