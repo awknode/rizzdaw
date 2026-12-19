@@ -32,7 +32,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | X | `580653f93fdc9de493ab85232f58f433eead8946` [accepted native CLI + engine](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7866967540); QA-RACK-19 closed |
 | K | `f106200ec50caa468a342c19d235254f2d3a4a95` Studio matrix consumer (historical CLI guard `ddf803fa` remains rejected) |
 | N | `e0045cf365cb2fd4ed608a96919b8f95aba7fe9c` sequencer / telemetry and pre-guard control |
-| S | `7336051e0a9ec8ea336675f841c773e2e9dce5b5` original bound Studio editor |
+| S | `a56491f070ad63ed9fc12adecdc405de525edd3c` Studio musician-flow through Stop; reversible Wobble successor `5274671122469ab3bfa12470dd8ba075cc4316fb` |
 | W | `6196e56ed10f8f8e0c94943e51b98c876b12ab3f` canonical live engine control |
 | J | `7e906e2c376feab2eaf8c0fb170e50782b5d11fe` WI-CHOICE-22 Studio pointer fix |
 | A | `790a4be3f1523a3abbb592c3f2eba4d774eb5b34` Lab through Lantern Sound |
@@ -67,12 +67,12 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-FLOW-43 | ACTIVE | G | [Native build delegation](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7870200168). Check native search, palette, Ballast on Audio 1, undo, Add track and version exit. | Linux + Integrator |
+| QA-NOTES-46 | ACTIVE | S | [Shared native build](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7870439090). Check Shift-selection, reverse marquee, Ctrl+C/X/V/D, one Undo per batch, and duplicate_then_delete_restores_sixteen_bars_across_tracks. Compare single vs grouped selections. | Linux |
+| QA-STOP-44 | READY | S | Reuse QA-NOTES-46 build. Compare first Stop click with menu closed/open, immediate play and independent audition. Record press target and transport telemetry through fade; distinguish preview from playhead. | Linux |
 | QA-DENSE-48 | READY | P | Native Plugin `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b`: overflow one instance, compare peer bits and suspend/resume both. | Plugin |
-| QA-NOTES-46 | READY | R | Use successor `9d80817f81b166c3c27978e7840ab9d0ad29af58` in Studio. Check Shift-selection, reverse marquee, Ctrl+C/X/V/D, one Undo per batch, and duplicate_then_delete_restores_sixteen_bars_across_tracks. Compare single vs grouped selections. | Linux |
+| QA-PERFORM-49 | READY | S | Use successor `5274671122469ab3bfa12470dd8ba075cc4316fb`: non-mapped patch → Try Wobble 1/8T → rate controls → Cancel. Verify same document, draft protection, keyboard focus and explicit Apply. | Linux |
 | QA-ENV-47 | READY | Z | Verify Plugin `96733e5bf85fcc6df038bb315d533e9e9950e41f` native ENV2/3 scoped reset, exact entry, recall, compact focus and 14 host IDs. | Plugin |
 | QA-CURVES-34 | READY | J+I | Verify ENV1 and filter pointer choices, drag cancellation, independent tracks, exact entry and Apply/reload. | Integrator |
-| QA-STOP-44 | READY | L | Compare first Stop click during playback with menu closed/open, immediate play, and independent audition. Record press target and transport telemetry through fade; distinguish preview from playhead. | Linux |
 | QA-NAME-45 | READY | L | Real native Save As: type preview_song.rizz once and inspect exact returned path, saved file and reopen. Check Cancel, existing files, repeated text and extensionless names. Preserve originals. | Linux |
 | QA-LIFT-42 | READY | P+A | Use the native VST3 loader on `8dfa64becb4b65a5ab81d770f275d03ff6f7ae93` Prism and Prism Lift recipe JSON. Check D3 at 24/115/127, slot 5 via and recall; report any conversion needed. | Plugin |
 | QA-SWITCH-20 | READY | U | Alternate instrument tracks during preview preparation with distinct edits. Invalidate one via removal; verify no stale audio or incorrect history using native handlers. | Integrator |
@@ -128,9 +128,9 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-SPAN-91 | ACTIVE | R | Trace 16→17→16 bar bounds and group selection after duplicate/delete. Verify single and multi-track copies, Undo and Redo on successor `9d80817f81b166c3c27978e7840ab9d0ad29af58`. | QA |
-| LX-STOP-92 | READY | G | Trace first-click Stop through menu dismissal, preview and transport independently. Verify pending preview cancellation without discarding Forge drafts. | QA |
-| LX-PERFORM-93 | READY | D | Reconcile Perform prompt with actual Wobble preset names and filters. Add a directly reachable qualifying preset with non-destructive dismissal. | Integrator |
+| LX-PERFORM-93 | ACTIVE | S | Verify non-destructive Perform entry on `5274671122469ab3bfa12470dd8ba075cc4316fb` with the actual Wobble and Bass mappings; reconcile Studio consumer and QA. | Integrator |
+| LX-DIALOG-94 | READY | G | Trace Linux portal Save As results and exact path adoption; verify requested extension, repeated stems, cancellation and preservation of legitimate filenames. | QA |
+| LX-CLIPBOARD-95 | READY | R | Check cross-clip note paste across different snap grids, repeated duplication and off-grid pickups; prove untouched source and atomic refusal on a short target. | Integrator |
 | LX-TOUCH-84 | READY | Q | Test Lift at `8dfa64becb4b65a5ab81d770f275d03ff6f7ae93` in a two-hand chord phrase. Check voice balance, transient peaks, first release and mono loss. | Interface |
 | LX-GRID-13 | BLOCKED | W+A | Matched first difference at sample 69 on all local profiles vs `ec05bd0aaca17876370079456e74d524b1160d39`. Pin retained; paired intermediate signals needed for root attribution. | Plugin |
 | LX-COST-76 | READY | Q | Compare held notes, pedal tails and true idle under short callbacks; isolate voice-retirement work without changing DSP. | Plugin |
@@ -140,6 +140,8 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [QA-FLOW-43](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7870463796) G: MSVC 12/12 headless and two CLI version exits with zero profile writes. Real OS input and dialogs still open. LX-SPAN-91 corrected grouped copies losing selection; LX-STOP-92 covered exposed Stop and pending autoplay. [Newer musician-flow sources](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870478670) await execution.
 
 - [WI-ENV-24](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870185201), [WI-MACRO-23](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870301824), [PL-ENV-30](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7870287959) delivered. B is the IF-PAIR receipt parent, not an approved audition consumer pin. RE 74–78 model evidence includes the [309-note fixture](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7870207914); [76–78](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7870256364) leave actual chooser, overlap and bounds cases to 82–84. R and its arrangement successor await runtime verification.
 
