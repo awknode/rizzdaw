@@ -52,17 +52,20 @@ layout size separately. Use representative client sizes, not exact window border
   respin. A trap, crash, data loss or inaccessible essential action still blocks.
   Reuse applicable exact-build rows; no repeat extreme runs for unrelated changes.
 - [ ] **Linux**: review exact product diff over `0b602fac`, publish independent
-  Welcome commit/tree/blob pins. Run the source witness below and review **RE**'s
+  successor commit/tree, Welcome and Studio capture blobs. Run the source witness below and review **RE**'s
   single full-source `cargo check --locked --bin studio` receipt in `experimental/rune`.
   **RE**: align the evidence validator and fixtures to this rubric; reconcile manifest,
   composition source and Welcome rubric against the same pins; report differences
   before assembly. Linux consolidates all four reports into one correction list.
 
-Use checker `a2ff112f7c7046b1724127734b4ec2ac06cb5518`, tree
-`d82f2f405281bfd86d349be7a034ceb6bd344b83`, from the handoff branch, run in
+Use checker `69f2387435b2b0c764256d812196d655132ec087`, tree
+`32480559592ff84c92ef9e467b5648cffcf70f4d`, from the handoff branch, run in
 the source repository. Supply reviewed pins separately from candidate identity:
 
 ```sh
+REVIEWED_COMMIT=251cba2fcef174b59c52d2cba01e2ea59245409e
+REVIEWED_TREE=1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44
+REVIEWED_WELCOME_BLOB=a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef
 python3 -B "$CHECKER" "$COMMIT" "$TREE" --r4-inputs \
   --location-successor 8cd1af7040e671a802582be50a733aaf2be85d4e 8cd9f861c55ae9e2667fac20f4e3eba49dfaa607 \
   --device-memory 36107ba33b7e951001ed7ed9beaadc98f4b5d6d3 b2fc5196e8254eb93bf22278658a84febe1ee598 \
@@ -71,8 +74,13 @@ python3 -B "$CHECKER" "$COMMIT" "$TREE" --r4-inputs \
 ```
 
 All ancestors true, zero mismatches. Reviewed `25c230bd` session/settings test
-unions and packaging effects retained. A necessary change beyond `welcome.rs`
-requires explicit delta review and corresponding witness update before use.
+unions and packaging effects retained. The [Space interception finding](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857355886)
+requires [one reviewed exception](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7857369566):
+`experimental/rune/src/bin/studio.rs` (`cea568419f8a4470cc833ae913b558ad2909cefb`)
+exempts visible recovery offers from global transport capture. Verify actual Space activation of focused Recover and
+dismiss, no transport leakage, and normal transport outside recovery. Retain
+applicable layout and Enter evidence. Any other path or blob change requires
+explicit delta review and corresponding witness update before use.
 
 ## B. One exact private candidate
 
