@@ -1,8 +1,8 @@
 # 0.9.1 private RC — one acceptance contract (C1)
 
 **Publication HOLD. C1 composition frozen.** [#2](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091)
-records agreement and current assignments. No formal ZIP until the reviewed
-rehearsal passes and the combined correction list is clear.
+records agreement and current assignments. The producer has hashed the one
+private ZIP. See B for the exact identity and remaining acceptance gates.
 
 **0.9.1 release notes — display requirements:** Recommended minimum display
 resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled
@@ -150,11 +150,27 @@ explicit delta review and corresponding witness update before use.
   `5d9d135c`; `scripts/zip_package.py` at `251cba2f` is separately pinned to
   blob `497496c525354b1c9ab2c65b26d2dc377178c192`. Root/Rune lockfile blobs:
   `78275963e7cbd883975968ee426fa462456e3ab0` / `89a4306b176365eee94cecf001aec76a675df6e3`.
-- [ ] **Windows Integrator — artifact**: complete manifest
-  (input effects, manual unions, lockfiles, extras, producer/archiver and
-  witness). Produce one deterministic POSIX ZIP. Declare name, bytes, SHA-256,
-  scope, sender, approved private route and intended Windows Verification receiver.
-- [ ] **RE** owns the single delivery. Preserve frozen sender log and independent
+- [x] **Windows Integrator — ARTIFACT_HASHED**: [producer receipt](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859231545)
+  for `rizzdaw-0.9.1-rc4-final-windows-x64.zip`, 88,154,251 bytes, SHA-256
+  `f2958f1e81bb1ee81e73945a68ff31453131a59ec8a66ead8652f6e7aaed19e5`.
+  Detached `251cba2f` as pinned above, variant `release`. Producer reports
+  39/39 manifest checks, 517 entries and a byte-identical Windows repack.
+  Packaged `studio.exe` is 63,125,504 bytes; keep the rehearsal builds separate.
+- [x] **Linux — source inventory**: reconstructed 510 tracked copies using
+  `git ls-tree -r --name-only` and `git cat-file --batch` on the frozen tree
+  with the `scripts/package.ps1` selection rules. Rendered `READ-ME-FIRST.md`
+  from the pinned template with `%cI`, revision, tree and `release`: 4,668 bytes,
+  SHA-256 `a37edfe15456cabddadfdc62f86c7776e619c86d58937da8d847654ec5e5f820`.
+  These 511 files total 66,125,912 bytes. SHA-256 of their UTF-8 lines
+  `lowercase_sha256  relative/posix/path` (two spaces, sorted by path, LF after
+  each) is `ee90d321436e5f9da9367a89ff5fbcddec87a22eb6d65f2f93acd148700e36b8`.
+  A second pass via `git archive` matched all 511 source-derived sizes and
+  digests. RE `d917d486:docs/handoff/check_package_readme.py` passed 10/10 on
+  the local reconstruction. Add three executables, both notice files and
+  `SHA256SUMS.txt` for 517 expected paths. Compare with the measured ZIP
+  inventory at closeout.
+- [ ] **RE** [owns the single delivery](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859254016)
+  from Windows Integrator to Windows Verification. Preserve frozen sender log and independent
   receiver log: BUILD_COMPLETE → ARTIFACT_HASHED → TRANSFER_INITIATED →
   AVAILABLE_TO_RECEIVER → RECEIVER_HASH_VERIFIED → VERIFICATION_CLAIMED →
   VERIFICATION_COMPLETE → ACCEPTED/REJECTED. Receiver hashes actual local bytes.
