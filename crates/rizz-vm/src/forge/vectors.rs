@@ -5090,6 +5090,9 @@ pub struct DraftCompareVectorReport {
     pub edit_during_compare_exits: bool,
     pub newer_edit_preserved: bool,
     pub cross_target_rejected: bool,
+    pub topology_route_change_count: usize,
+    pub topology_preset_identity_changed: bool,
+    pub topology_scalar_change_count: usize,
     pub compare_revision_after_round_trip: u64,
 }
 
@@ -5154,6 +5157,24 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
     let other = Draft::new(other_target, opening.clone())?;
     let cross_target_rejected = compare.sync(&other).is_err();
 
+    let mut topology_draft = Draft::new(target, opening)?;
+    topology_draft.select(&Preset {
+        name: "Custom".into(),
+        patch: json!({
+            "version":1,
+            "preset":"Other",
+            "set":{"osc1.pos":0.75},
+            "route":[{"slot":2,"source":"env2","dest":"osc1.level","depth":-0.2}]
+        }),
+        mappings: Vec::new(),
+    })?;
+    let mut topology_compare = DraftCompare::new();
+    assert_compare(
+        topology_compare.begin(&topology_draft)?,
+        "enter topology compare",
+    )?;
+    let topology_view = topology_compare.view(&topology_draft)?;
+
     let report = DraftCompareVectorReport {
         clean_compare_rejected,
         compare_entered,
@@ -5179,6 +5200,9 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         edit_during_compare_exits,
         newer_edit_preserved,
         cross_target_rejected,
+        topology_route_change_count: topology_view.route_change_count,
+        topology_preset_identity_changed: topology_view.preset_identity_changed,
+        topology_scalar_change_count: topology_view.scalar_change_count,
         compare_revision_after_round_trip: compare.compare_revision(),
     };
     if !report.clean_compare_rejected
@@ -5202,6 +5226,9 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
         || !report.edit_during_compare_exits
         || !report.newer_edit_preserved
         || !report.cross_target_rejected
+        || report.topology_route_change_count != 2
+        || !report.topology_preset_identity_changed
+        || report.topology_scalar_change_count == 0
     {
         return Err(format!(
             "draft compare vector semantic mismatch: {}",
