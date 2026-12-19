@@ -357,6 +357,12 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         } else {
             "forge-bar"
         })
+        // Overflowing pages (two matrix rows at 1080p, tall cohesive
+        // sections) scroll inside forge-viewport: the tabs and the
+        // audition/cancel/apply actions must never scroll away with the
+        // content. The panel fill keeps rows scrolling beneath invisible.
+        .sticky_top(0.)
+        .fill(t.panel)
         .on_mount(move |_: &mut Studio, tx| tx.focus(initial, true))
         .child(spacer())
         .child(audition_button)
@@ -2416,6 +2422,245 @@ mod tests {
         assert_eq!(expected_compact, expected, "same rows survive compaction");
         let seen_compact = walk(&mut rt, &expected_compact);
         assert_eq!(seen_compact, expected_compact, "compact docked ring order");
+        Ok(())
+    }
+
+    #[test]
+    fn docked_matrix_overflow_keeps_tabs_and_apply_visible_at_1080p() -> anyhow::Result<()> {
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        let preset = presets::ALL.iter().find(|p| p.has_macros()).unwrap();
+        assert!(select_for_editor(&mut s, track, preset.name));
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        // The acceptance geometry: 1920x1080.
+        let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.frame(0.5);
+        reach(&mut rt, "forge-tab-Matrix");
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        // Two occupied rows overflow the docked panel at this height.
+        reach(&mut rt, "forge-matrix-add");
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        // Dirty the draft so Apply is enabled and part of the bar.
+        reach(&mut rt, "forge-matrix-add");
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+
+        let viewport = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("forge-viewport"))
+            .map(|e| e.rect)
+            .expect("matrix overflow must wrap the editor in the scroll viewport");
+        println!("viewport rect {viewport:?}");
+
+        // Navigate deep into the matrix: reveals scroll the content down to
+        // the lowest rows, which is exactly where an unpinned bar leaves.
+        reach(&mut rt, "forge-matrix-add");
+        settle(&mut rt);
+
+        // The bar must be actively stuck, not merely coincidentally visible:
+        // a positive sticky shift proves the content really scrolled under it.
+        let bar = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k == "forge-bar" || k == "forge-browser-bar")
+            })
+            .expect("the action bar stays mounted");
+        assert!(
+            bar.stuck_xy[1] > 1.0,
+            "the bar must stick while matrix content scrolls beneath: stuck_xy {:?}",
+            bar.stuck_xy
+        );
+
+        for key in ["forge-apply", "forge-tab-Matrix", "forge-tab-Sound"] {
+            let info = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{key} must stay mounted"));
+            let [x, y, w, h] = info.rect;
+            let [vx, vy, vw, vh] = viewport;
+            let visible_x = x + w > vx && x < vx + vw;
+            let visible_y = y + h > vy && y < vy + vh;
+            assert!(
+                visible_x && visible_y,
+                "{key} must stay visible inside the docked viewport: rect {x},{y},{w},{h} vs viewport {vx},{vy},{vw},{vh}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn choice_step_direction_order_and_end_behavior_are_canonical() -> anyhow::Result<()> {
+        // BABA2-07: choice stepping must follow the canonical descriptor
+        // order in both directions and clamp at the ends — never wrap — in
+        // every section, because the scalar conversion the keyboard, wheel
+        // and chevron gestures share clamps positions to the wire range.
+        use rune::Key;
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        s.switch(crate::Page::Devices);
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.click("forge-edit");
+        rt.frame(0.016);
+
+        let mut value = |rt: &mut Runtime<Studio>, key: &str| {
+            let mut out = None;
+            rt.update(|s, _| {
+                out = s
+                    .forge
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .draft
+                    .value(key)
+                    .and_then(|v| v.as_str().map(str::to_owned));
+            });
+            out
+        };
+        let group = |rt: &mut Runtime<Studio>, g: usize| {
+            rt.update(|s, _| s.forge.controls.group = g);
+            rt.frame(0.016);
+        };
+        let step = |rt: &mut Runtime<Studio>, key: &str, forward: bool| {
+            let zone = if forward { "forward" } else { "back" };
+            rt.click(&format!("forge-deep-{key}-{zone}"));
+            rt.frame(0.016);
+        };
+
+        // Canonical item orders, straight from the descriptor catalog: the
+        // oracle is never derived from the implementation under test.
+        fn items_for(key: &str) -> &'static [&'static str] {
+            match key {
+                "filter1.mode" => &[
+                    "off", "low", "band", "high", "notch", "peak", "ladder", "comb", "formant",
+                ],
+                _ => &[
+                    "sine",
+                    "triangle",
+                    "saw-up",
+                    "saw-down",
+                    "square",
+                    "pulse",
+                    "hold",
+                    "smooth-random",
+                    "steps",
+                ],
+            }
+        }
+        let cases: [(usize, &str, &[&str]); 2] = [
+            (
+                3,
+                "filter1.mode",
+                &[
+                    "off", "low", "band", "high", "notch", "peak", "ladder", "comb", "formant",
+                ],
+            ),
+            (
+                8,
+                "lfo1.shape",
+                &[
+                    "sine",
+                    "triangle",
+                    "saw-up",
+                    "saw-down",
+                    "square",
+                    "pulse",
+                    "hold",
+                    "smooth-random",
+                    "steps",
+                ],
+            ),
+        ];
+        for (g, key, items) in cases {
+            group(&mut rt, g);
+            // Walk forward through the whole list plus extra presses: every
+            // step must produce the next canonical item, and the walk must
+            // stop at the final item instead of wrapping to the first.
+            let start = value(&mut rt, key).expect("choice must read back");
+            let start_index = items
+                .iter()
+                .position(|&i| i == start)
+                .unwrap_or_else(|| panic!("{key} value {start} must be a canonical item"));
+            for press in 1..=(items.len() + 2) {
+                step(&mut rt, key, true);
+                let now = value(&mut rt, key).unwrap();
+                let expected = items[(start_index + press).min(items.len() - 1)];
+                assert_eq!(
+                    now, expected,
+                    "{key} forward press {press} from {start}: canonical order clamps at the end"
+                );
+            }
+            // Backward the same way: reverse canonical order, clamped low.
+            let top = value(&mut rt, key).unwrap();
+            let top_index = items.iter().position(|&i| i == top).unwrap();
+            for press in 1..=(items.len() + 2) {
+                step(&mut rt, key, false);
+                let now = value(&mut rt, key).unwrap();
+                let expected = items[top_index.saturating_sub(press)];
+                assert_eq!(
+                    now, expected,
+                    "{key} backward press {press}: canonical reverse order clamps at the start"
+                );
+            }
+        }
+
+        // Keyboard direction agrees with the chevrons: Up steps forward
+        // through the canonical order, Down backward. The pointer press that
+        // focuses the lane itself advances once, which the oracle accounts
+        // for by reading after the click.
+        group(&mut rt, 3);
+        rt.click("forge-deep-filter1.mode-value");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let focused = value(&mut rt, "filter1.mode").unwrap();
+        let index = items_for("filter1.mode")
+            .iter()
+            .position(|&i| i == focused)
+            .unwrap();
+        key(&mut rt, Key::Up);
+        rt.frame(0.016);
+        let after_up = value(&mut rt, "filter1.mode").unwrap();
+        assert_eq!(
+            after_up,
+            items_for("filter1.mode")[(index + 1).min(8)],
+            "Up steps forward through the canonical order"
+        );
+        key(&mut rt, Key::Down);
+        rt.frame(0.016);
+        assert_eq!(
+            value(&mut rt, "filter1.mode").unwrap(),
+            focused,
+            "Down steps back to the pre-Up value"
+        );
         Ok(())
     }
 

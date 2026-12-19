@@ -49,7 +49,6 @@ pub(super) fn choice_lane(
     // ring edits are indistinguishable in the draft.
     let chevron_label = text_out.label.clone();
     let chevron = |glyph: &'static str, delta: f64, zone: &str| {
-        let lane_key = elem_key.clone();
         el().key(format!("{elem_key}-{zone}"))
             .padding(4.)
             .label(match delta {
@@ -57,7 +56,11 @@ pub(super) fn choice_lane(
                 _ => format!("Step {} forward", chevron_label),
             })
             .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-                super::dock::focus(s, tx, lane_key.clone());
+                // Same keyboard seating as the lane body: a chevron click is
+                // a choice edit on this lane, so the anchor must follow.
+                if let Some(cursor) = cursor {
+                    cursor.move_by(s, tx, 0);
+                }
                 step_control(s, target, key, delta);
                 tx.instant();
             })
@@ -113,11 +116,14 @@ fn finish_lane(
     let Some(cursor) = cursor else {
         return face.disabled(true);
     };
-    let press_key = elem_key.clone();
     let face = face
         .focus_ring(2., 1., t.text)
         .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-            super::dock::focus(s, tx, press_key.clone());
+            // The press must seat the keyboard exactly like a wheel edit:
+            // moving the roving anchor here makes the lane focusable on the
+            // very next render, so arrows edit the lane just clicked rather
+            // than falling on a stale neighbour or nowhere at all.
+            cursor.move_by(s, tx, 0);
             step_control(s, target, key, 1.);
             tx.instant();
         })
