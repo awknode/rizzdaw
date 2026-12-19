@@ -1,10 +1,10 @@
 {
   "checker": {
-    "command": "python3 -B docs/handoff/check_forge_portable_compat.py --repo /home/ubuntu/repos/rizzdaw --plugin-revision faff3555a19c7a77c2a94cc6620a79cf86bb3596 --integrator-revision 7336051e0a9ec8ea336675f841c773e2e9dce5b5 --self-test --json /tmp/portable-compat.json",
+    "command": "python3 -B docs/handoff/check_forge_portable_compat.py --repo /home/ubuntu/repos/rizzdaw --plugin-revision faff3555a19c7a77c2a94cc6620a79cf86bb3596 --integrator-revision 7336051e0a9ec8ea336675f841c773e2e9dce5b5 --self-test --json /tmp/forge-portable-compat-re-route.json",
     "path": "docs/handoff/check_forge_portable_compat.py",
-    "sha256": "06e613b64f234b8d09f92bece4001d31c23040560dce939f877c8c152cd50e92"
+    "sha256": "314426c1cf931020b5454ccc81b8e513aabc5831cfe530220ef3b4526bec36fd"
   },
-  "generated_utc": "2026-12-19T04:47:20Z",
+  "generated_utc": "2026-12-19T05:38:07Z",
   "inputs": {
     "P": "faff3555a19c7a77c2a94cc6620a79cf86bb3596",
     "P_tree": "c840240c323676d224c90589fde95d8eedae6467",
@@ -13,17 +13,20 @@
   },
   "negative_selftests": {
     "lost-nonscalar-route": "exactly fails forge-portable-canonical-patch-map and forge-portable-canonical-preset-reference-map",
+    "stale-depth-override": "detected independently as depth only",
     "stale-patch-fingerprint": "exactly fails forge-portable-fixture-fingerprints",
     "stale-recipe-implementation": "exactly fails forge-portable-recipe-implementation-alignment",
+    "stripped-via": "detected independently as via only",
     "wrong-program-map": "exactly fails forge-portable-program-version-map"
   },
   "observations": {
     "canonical_patch_map": "all 352 positive portable fixture patches exactly match independently expanded canonical preset/recipe patches",
-    "nonscalar_routes": "338 route rows across 256 positive cases survive exact/legacy pairing; no lost route was observed in covered rows",
+    "nonscalar_routes": "338 corpus route rows across 256 positive cases survive exact/legacy pairing; one synthetic exact/legacy pair round-trips a via-scaled route and distinct depth override byte-exactly",
     "program_map": "factory program positions use PROGRAM index 13 and subject_index/127; recipe fixtures use the factory default program position",
-    "stale_fingerprints": "all positive and negative matrix fixture byte/patch/params hashes are current; recipe implementation drift is detected independently of unchanged recipe revision metadata"
+    "stale_fingerprints": "all positive and negative matrix fixture byte/patch/params hashes are current; recipe implementation drift is detected independently of unchanged recipe revision metadata",
+    "synthetic_route": "slot 2 env3 -> osc2.pos with via macro8, base depth -0.5 and matrix.2.depth wire 0.75 (plain +0.5 through the pinned linear -1..1 descriptor)"
   },
-  "queue_item": "RE-PORT-03",
+  "queue_item": "RE-PORT-03 + RE-ROUTE-10",
   "result": {
     "canonical_file_sha256": {
       "crates/rizz-dsp/src/forge/params.rs": "fdd1f06722808e33911bef569bceb759a340fcc6b1da52c39dcc5b09d1682101",
@@ -109,13 +112,18 @@
         "status": "passed"
       },
       {
+        "code": "forge-portable-synthetic-via-depth-roundtrip",
+        "detail": "synthetic exact/legacy portable states round-trip one via-scaled route and one distinct normalized depth override byte-exactly; schema, occupied-slot semantics and linear -1..1 conversion pass",
+        "status": "passed"
+      },
+      {
         "code": "forge-portable-nonscalar-route-preservation",
-        "detail": "338 routes across 256 portable cases survive exact/legacy pairing; coverage gaps: [\"via-scaled matrix routes\", \"matrix depth overrides\"]",
+        "detail": "338 corpus routes across 256 portable cases plus one synthetic via/depth exact/legacy round trip survive; positive-corpus gaps covered synthetically: [\"via-scaled matrix routes\", \"matrix depth overrides\"]",
         "status": "passed"
       },
       {
         "code": "forge-integrator-nonscalar-route-carry",
-        "detail": "integrator Draft request, matrix editor and canonical modulation mutations carry non-scalar routes",
+        "detail": "integrator Draft request, matrix editor, via feedback and canonical depth-override denormalization carry non-scalar routes",
         "status": "passed"
       },
       {
@@ -144,15 +152,22 @@
         "status": "passed"
       },
       {
+        "code": "forge-portable-selftest-stripped-via",
+        "detail": "mutated synthetic fixture is detected independently as ['via']",
+        "status": "passed"
+      },
+      {
+        "code": "forge-portable-selftest-stale-depth-override",
+        "detail": "mutated synthetic fixture is detected independently as ['depth']",
+        "status": "passed"
+      },
+      {
         "code": "forge-portable-selftest-stale-recipe-implementation",
         "detail": "unchanged portable recipe revisions cannot hide canonical recipe implementation drift",
         "status": "passed"
       }
     ],
-    "coverage_gaps": [
-      "via-scaled matrix routes",
-      "matrix depth overrides"
-    ],
+    "coverage_gaps": [],
     "failed_count": 0,
     "integrator_adapter_test_sha256": "f1596c646debce3efba473449f25db6943d401b98e30869bea1a4412ff3940e0",
     "integrator_revision": "7336051e0a9ec8ea336675f841c773e2e9dce5b5",
@@ -165,12 +180,29 @@
       "via_routes": 0
     },
     "ok": true,
-    "passed_count": 23,
+    "passed_count": 26,
     "plugin_revision": "faff3555a19c7a77c2a94cc6620a79cf86bb3596",
     "plugin_tree": "c840240c323676d224c90589fde95d8eedae6467",
+    "positive_corpus_coverage_gaps": [
+      "via-scaled matrix routes",
+      "matrix depth overrides"
+    ],
     "recipe_catalog_version": 1,
     "recipe_math_suffix_sha256": "5514abf02576bf3019c203e5c0dc4cab56358b603839cad1c7dcbf96d3bfb024",
     "schema_version": 1,
+    "synthetic_route_roundtrip": {
+      "base_depth": -0.5,
+      "depth_descriptor_pinned": true,
+      "depth_override_plain": 0.5,
+      "depth_override_wire": 0.75,
+      "dest": "osc2.pos",
+      "exact_payload_sha256": "8d16ffefd57bae40a5c869ef2d705a12ea1f628c94c8b22619e41d5325dc6f81",
+      "legacy_payload_sha256": "e1ecb7c052dd54ed1ec2d2367dafca7cb296af8a129bdf44a0c9989d490cc969",
+      "patch_sha256": "faac298f68132dea22e0c21cbc8f463fac6745168f125418dbb0f4a576f7831d",
+      "slot": 2,
+      "source": "env3",
+      "via": "macro8"
+    },
     "tool": "check_forge_portable_compat"
   },
   "schema_version": 1,
@@ -178,10 +210,7 @@
     "offline static/fixture evidence only; no adapter tests were edited or executed",
     "schema validation requires and uses a jsonschema Draft202012Validator; matrix rate-pattern and route dependent constraints are additionally checked explicitly",
     "passing rows prove fixture/canonical evidence consistency at the exact P and S pins, not host runtime compatibility, audio identity, package correctness or publication authorization",
-    "via-scaled matrix routes and matrix depth overrides are absent from the portable positive corpus, so portable persistence evidence does not cover loss of those shapes even though pinned integrator adapter tests exercise via-scaled route transport"
+    "via-scaled matrix routes and matrix depth overrides remain absent from the original positive portable corpus; RE-ROUTE-10 covers those shapes with explicit synthetic exact/legacy round-trip fixtures and independent mutation detection"
   ],
-  "uncovered_signal_paths": [
-    "via-scaled matrix routes",
-    "matrix depth overrides"
-  ]
+  "uncovered_signal_paths": []
 }

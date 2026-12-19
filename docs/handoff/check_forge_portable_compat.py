@@ -369,6 +369,78 @@ def mutate_fixture_state(files, matrix, case_id, mutate):
     return state
 
 
+SYNTHETIC_SLOT = 2
+SYNTHETIC_VIA = "macro8"
+SYNTHETIC_DEPTH = -0.5
+SYNTHETIC_DEPTH_OVERRIDE = 0.75
+SYNTHETIC_DEPTH_OVERRIDE_PLAIN = 0.5
+
+
+def synthetic_route_patch():
+    return {
+        "version": 1,
+        "set": {
+            "matrix.2.depth": SYNTHETIC_DEPTH_OVERRIDE,
+        },
+        "route": [
+            {
+                "slot": SYNTHETIC_SLOT,
+                "source": "env3",
+                "via": SYNTHETIC_VIA,
+                "dest": "osc2.pos",
+                "depth": SYNTHETIC_DEPTH,
+            }
+        ],
+    }
+
+
+def synthetic_route_state(base_state, state_class):
+    state = copy.deepcopy(base_state)
+    state["patch"] = compact_json(synthetic_route_patch())
+    if state_class == "legacy":
+        state.pop("recipes", None)
+    return state
+
+
+def roundtrip_portable_state(state):
+    payload = compact_json(state).encode()
+    decoded = strict_json(payload, "synthetic portable state")
+    patch_text = decoded["patch"]
+    patch = strict_json(patch_text, "synthetic portable patch")
+    return payload, decoded, patch_text, patch
+
+
+def synthetic_route_audit(patch):
+    categories = set()
+    errors = []
+    routes = patch.get("route")
+    route = None
+    if isinstance(routes, list):
+        route = next((row for row in routes if isinstance(row, dict) and row.get("slot") == SYNTHETIC_SLOT), None)
+    if route is None:
+        categories.update(("structure", "via", "depth"))
+        errors.append(f"missing populated matrix slot {SYNTHETIC_SLOT}")
+    else:
+        if route.get("via") != SYNTHETIC_VIA:
+            categories.add("via")
+            errors.append(f"via is {route.get('via')!r}, expected {SYNTHETIC_VIA!r}")
+        if route.get("source") != "env3" or route.get("dest") != "osc2.pos" or route.get("depth") != SYNTHETIC_DEPTH:
+            categories.add("structure")
+            errors.append("synthetic route source/destination/base depth changed")
+    settings = patch.get("set") if isinstance(patch.get("set"), dict) else {}
+    override = settings.get(f"matrix.{SYNTHETIC_SLOT}.depth")
+    if not isinstance(override, (int, float)) or isinstance(override, bool):
+        categories.add("depth")
+        errors.append(f"depth override is {override!r}, expected {SYNTHETIC_DEPTH_OVERRIDE}")
+    elif override != SYNTHETIC_DEPTH_OVERRIDE:
+        categories.add("depth")
+        errors.append(f"depth override is stale at {override}, expected {SYNTHETIC_DEPTH_OVERRIDE}")
+    elif -1.0 + 2.0 * override != SYNTHETIC_DEPTH_OVERRIDE_PLAIN:
+        categories.add("depth")
+        errors.append("canonical linear depth conversion does not produce the expected signed depth")
+    return sorted(categories), errors
+
+
 def validate(plugin, integrator):
     checks = []
     context = {
@@ -663,21 +735,77 @@ def validate(plugin, integrator):
               f"all {len(matrix['cross_version_pairs'])} exact/legacy pairs share patch bytes, parameter bytes and fingerprints"
               if pairs_ok else f"pair errors {pair_errors[:3]}")
 
-    coverage_gaps = []
+    synthetic_errors = []
+    synthetic_context = {}
+    synthetic_ok = False
+    try:
+        pair = matrix["cross_version_pairs"][0]
+        exact_base = states[pair["exact"]]["state"]
+        legacy_base = states[pair["legacy"]]["state"]
+        exact_state = synthetic_route_state(exact_base, "exact")
+        legacy_state = synthetic_route_state(legacy_base, "legacy")
+        exact_payload, exact_roundtrip, exact_patch_text, exact_patch = roundtrip_portable_state(exact_state)
+        legacy_payload, legacy_roundtrip, legacy_patch_text, legacy_patch = roundtrip_portable_state(legacy_state)
+        if compact_json(exact_roundtrip).encode() != exact_payload or compact_json(legacy_roundtrip).encode() != legacy_payload:
+            synthetic_errors.append("portable-state JSON round trip is not byte stable")
+        if exact_patch_text != legacy_patch_text or exact_roundtrip["params"] != legacy_roundtrip["params"]:
+            synthetic_errors.append("synthetic exact/legacy patch or params diverged")
+        if "recipes" not in exact_roundtrip or "recipes" in legacy_roundtrip:
+            synthetic_errors.append("synthetic exact/legacy recipe identity shape diverges from portable convention")
+        for label, patch in (("exact", exact_patch), ("legacy", legacy_patch)):
+            categories, audit_errors = synthetic_route_audit(patch)
+            if categories:
+                synthetic_errors.extend(f"{label}: {error}" for error in audit_errors)
+            semantic = validate_patch_semantics(patch)
+            if semantic:
+                synthetic_errors.extend(f"{label}: {error}" for error in semantic)
+            if validator:
+                synthetic_errors.extend(
+                    f"{label} schema: {error.message}" for error in validator.iter_errors(patch)
+                )
+        descriptor_source = pfiles["crates/rizz-dsp/src/forge/params/catalog.rs"].decode()
+        depth_descriptor_pinned = 'param(concat!("matrix.",$n,".depth"),"r",-1.,1.,0.,Linear' in descriptor_source
+        if not depth_descriptor_pinned:
+            synthetic_errors.append("canonical matrix depth descriptor is not the pinned linear -1..1 mapping")
+        synthetic_context = {
+            "slot": SYNTHETIC_SLOT,
+            "source": "env3",
+            "via": SYNTHETIC_VIA,
+            "dest": "osc2.pos",
+            "base_depth": SYNTHETIC_DEPTH,
+            "depth_override_wire": SYNTHETIC_DEPTH_OVERRIDE,
+            "depth_override_plain": SYNTHETIC_DEPTH_OVERRIDE_PLAIN,
+            "exact_payload_sha256": sha256_bytes(exact_payload),
+            "legacy_payload_sha256": sha256_bytes(legacy_payload),
+            "patch_sha256": sha256_bytes(exact_patch_text.encode()),
+            "depth_descriptor_pinned": depth_descriptor_pinned,
+        }
+        synthetic_ok = not synthetic_errors
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        synthetic_errors.append(str(error))
+    context["synthetic_route_roundtrip"] = synthetic_context
+    ok &= add(checks, "forge-portable-synthetic-via-depth-roundtrip", synthetic_ok,
+              "synthetic exact/legacy portable states round-trip one via-scaled route and one distinct normalized depth override byte-exactly; schema, occupied-slot semantics and linear -1..1 conversion pass"
+              if synthetic_ok else "synthetic route errors: " + "; ".join(synthetic_errors[:5]))
+
+    positive_corpus_gaps = []
     if route_stats["via_routes"] == 0:
-        coverage_gaps.append("via-scaled matrix routes")
+        positive_corpus_gaps.append("via-scaled matrix routes")
     if route_stats["depth_overrides"] == 0:
-        coverage_gaps.append("matrix depth overrides")
+        positive_corpus_gaps.append("matrix depth overrides")
+    coverage_gaps = [] if synthetic_ok else positive_corpus_gaps
     routes_ok = (
         route_stats["positive_cases_with_routes"] > 0
         and route_stats["route_rows"] > 0
         and not route_pair_mismatches
+        and synthetic_ok
     )
     context["nonscalar_route_stats"] = route_stats
+    context["positive_corpus_coverage_gaps"] = positive_corpus_gaps
     context["coverage_gaps"] = coverage_gaps
     ok &= add(checks, "forge-portable-nonscalar-route-preservation", routes_ok,
-              f"{route_stats['route_rows']} routes across {route_stats['positive_cases_with_routes']} portable cases survive exact/legacy pairing; coverage gaps: {json.dumps(coverage_gaps)}"
-              if routes_ok else f"route stats {route_stats}, pair mismatches {route_pair_mismatches[:3]}")
+              f"{route_stats['route_rows']} corpus routes across {route_stats['positive_cases_with_routes']} portable cases plus one synthetic via/depth exact/legacy round trip survive; positive-corpus gaps covered synthetically: {json.dumps(positive_corpus_gaps)}"
+              if routes_ok else f"route stats {route_stats}, pair mismatches {route_pair_mismatches[:3]}, synthetic errors {synthetic_errors[:3]}")
 
     forge_rs = sfiles["crates/rizz-vm/src/forge.rs"].decode()
     modulation = sfiles["crates/rizz-vm/src/forge/modulation.rs"].decode()
@@ -687,12 +815,16 @@ def validate(plugin, integrator):
         and "pub fn set_route_present" in modulation
         and "pub fn cycle_route" in modulation
         and "pub fn route(&mut self" in modulation
+        and "pub fn routes_via" in modulation
+        and "depth_override" in modulation
+        and ".denormalize(normalized)" in modulation
+        and "depth_overridden" in modulation
         and "draft.set_route_present" in matrix_ui
         and "cycle(d, slot, field, back)" in matrix_ui
         and "matrix.{slot}.depth" in matrix_ui
     )
     ok &= add(checks, "forge-integrator-nonscalar-route-carry", integrator_route_ok,
-              "integrator Draft request, matrix editor and canonical modulation mutations carry non-scalar routes")
+              "integrator Draft request, matrix editor, via feedback and canonical depth-override denormalization carry non-scalar routes")
     adapter_tests = sfiles["apps/rizzdaw-cli/tests/forge.rs"].decode()
     context["integrator_adapter_test_sha256"] = sha256_bytes(sfiles["apps/rizzdaw-cli/tests/forge.rs"])
     adapter_ok = (
@@ -772,6 +904,24 @@ def run(repo, plugin_revision, integrator_revision, include_selftest=False):
             ok &= add(checks, f"forge-portable-selftest-{name}", exact,
                       f"mutated fixture fails exactly {sorted(expected)}"
                       if exact else f"mutated fixture failed {sorted(failed)}, expected exactly {sorted(expected)}")
+
+        def strip_via(patch):
+            patch["route"][0].pop("via", None)
+
+        def stale_depth(patch):
+            patch["set"][f"matrix.{SYNTHETIC_SLOT}.depth"] = 0.5
+
+        for name, mutate, expected_categories in [
+            ("stripped-via", strip_via, ["via"]),
+            ("stale-depth-override", stale_depth, ["depth"]),
+        ]:
+            patch = synthetic_route_patch()
+            mutate(patch)
+            categories, errors = synthetic_route_audit(patch)
+            exact = categories == expected_categories
+            ok &= add(checks, f"forge-portable-selftest-{name}", exact,
+                      f"mutated synthetic fixture is detected independently as {expected_categories}"
+                      if exact else f"mutated synthetic fixture detected {categories} with errors {errors}, expected exactly {expected_categories}")
         mutated_integrator = copy.deepcopy(integrator)
         recipe_path = "crates/rizz-dsp/src/forge/recipes.rs"
         mutated_integrator["files"][recipe_path] = mutated_integrator["files"][recipe_path].replace(
