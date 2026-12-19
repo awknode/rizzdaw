@@ -111,3 +111,20 @@ and previous experimental riff audio matched exactly. Fixed-gain A/B: −19.99 a
 −20.00 LUFS. **Keep isolated**: verify additional PPQ conversion conventions,
 position loss/reacquisition, host recall and paired callback cost. A corrected
 edge does not establish a listening preference or authorize changing saved sound.
+
+## Pulse-width triage
+
+`python3 -B "$lab" motion "$D/frames" "$D/motion.json"` reuses the four
+`*-source.f32` recipe frames from `forge_pulse_frames.rs`, their independent
+static integration oracle, and the existing 16-frame FIR. It evaluates one
+coherent 137-bin carrier in 8192 samples, two motion speeds and two width spans
+plus static controls. Reference convergence is the difference between 128×
+and 256× projected spectra in the time domain. All eight static cases also
+compare the 256× projection with direct harmonic integration.
+
+In the 16 moving cases, the 4× model beat 2× and 2× beat direct sampling on
+unit-energy waveform error. The worst 128×/256× reference gap was 0.0404%.
+The largest modeled peak rose from 1.685 to 1.933. This is a full-band source
+model, not a comparison against the consumer mipmaps. Residual includes FIR
+ripple and altered legal harmonics. Next measure the actual oscillator and
+whole-node cost before deciding whether a latency-bearing option is worthwhile.

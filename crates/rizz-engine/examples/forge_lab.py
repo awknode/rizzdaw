@@ -191,6 +191,9 @@ def main():
     b.add_argument('--backend', choices=['live','score'], default='live')
     t = sub.add_parser('clock', help='Under build_slot: reproduce, correct and audition grid timing')
     t.add_argument('out', type=Path)
+    m = sub.add_parser('motion', help='Study moving pulse width on captured recipe frames')
+    m.add_argument('frames', type=Path)
+    m.add_argument('out', type=Path)
     r = sub.add_parser('render', help='Render selected factory programs; keep measurements by default')
     r.add_argument('worker', type=Path)
     r.add_argument('out', type=Path)
@@ -214,6 +217,10 @@ def main():
     elif args.cmd == 'clock':
         from forge_lab_clock import run
         run(args.out)
+    elif args.cmd == 'motion':
+        script = HERE.parents[1] / 'rizz-dsp/examples/forge_pulse_motion.py'
+        sp.run([sys.executable,'-B',script,args.frames,args.out], check=True,
+               env=dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1'))
     elif args.cmd == 'render':
         render(args)
     elif args.cmd == 'compare':
