@@ -18371,6 +18371,119 @@ fn sustain_reused_note_id_channel_overlap_comparison() -> bool {
     }
 }
 
+fn cross_channel_identical_pitch_host_events() -> Vec<Event> {
+    let mut events = Vec::new();
+    for lane in 0..31u8 {
+        events.push(note_on_id_channel(
+            i32::from(lane) + 1,
+            i16::from(90 + lane),
+            i32::from(lane) + 1,
+            0.5,
+            0,
+        ));
+    }
+    events.extend([
+        note_on_id_channel(32, 60, 70, 0.5, 0),
+        note_on_id_channel(33, 60, 70, 0.7, 1),
+        note_off_id_channel(35, 60, 70, 0),
+        note_off_id_channel(36, 60, 70, 1),
+        note_on_id_channel(38, 60, 71, 0.8, 0),
+        note_off_id_channel(40, 60, -1, 0),
+        note_off_id_channel(42, 60, -1, 1),
+    ]);
+    events
+}
+
+fn cross_channel_identical_pitch_live_events() -> Vec<LiveEvent> {
+    let mut events = Vec::new();
+    for lane in 0..31u8 {
+        events.push(LiveEvent {
+            sample: u32::from(lane) + 1,
+            gate: LiveGate::NoteOn {
+                lane,
+                key: 90 + lane,
+                velocity: 0.5,
+            },
+        });
+    }
+    events.extend([
+        LiveEvent {
+            sample: 32,
+            gate: LiveGate::NoteOn {
+                lane: 31,
+                key: 60,
+                velocity: 0.5,
+            },
+        },
+        LiveEvent {
+            sample: 33,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+        LiveEvent {
+            sample: 33,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 0.7,
+            },
+        },
+        LiveEvent {
+            sample: 38,
+            gate: LiveGate::NoteOff { lane: 1 },
+        },
+        LiveEvent {
+            sample: 38,
+            gate: LiveGate::NoteOn {
+                lane: 1,
+                key: 60,
+                velocity: 0.8,
+            },
+        },
+        LiveEvent {
+            sample: 50,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+        LiveEvent {
+            sample: 50,
+            gate: LiveGate::NoteOff { lane: 1 },
+        },
+        LiveEvent {
+            sample: 50,
+            gate: LiveGate::NoteOff { lane: 31 },
+        },
+    ]);
+    events
+}
+
+fn cross_channel_identical_pitch_sustain_steal_comparison() -> bool {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 128);
+        let notes = ComWrapper::new(Events(cross_channel_identical_pitch_host_events()))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        static SUSTAIN_POINTS: [(i32, f64); 2] = [(0, 1.), (50, 0.)];
+        let sustain = changes(ID_SUSTAIN, &SUSTAIN_POINTS);
+        let plugin = process_with(&p, notes.as_ptr(), sustain.as_ptr(), 128);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let events = cross_channel_identical_pitch_live_events();
+        let direct = direct_live_blocks(&[(0, &events)], 128);
+        stereo_bits(&plugin) == stereo_bits(&direct)
+    }
+}
+
+#[test]
+fn vst3_cross_channel_identical_pitch_sustain_steal_and_untagged_match_shared_runtime() {
+    assert!(
+        cross_channel_identical_pitch_sustain_steal_comparison(),
+        "identical pitches/explicit IDs across channels must stay independent through sustain, steals and untagged releases"
+    );
+}
+
 #[test]
 fn vst3_reused_note_id_sustain_channel_overlap_matches_shared_runtime_bit_exactly() {
     assert!(

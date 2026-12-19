@@ -380,6 +380,9 @@ Implemented and covered by the embedded host harness:
   piecewise-linear normalized interpolation, exact generation-retirement slot
   counts, block-scoped transport-validity flags and continuous/seek/loopback
   positions treated as distinct cases;
+- bit-exact host-to-shared-runtime comparison for identical pitch and explicit
+  note ID overlap across channels through sustain, oldest-lane steals and
+  untagged releases;
 - block-size-independent rendering across uniform 32-1024 sample blocks and
   irregular changing block sizes;
 - pitch bend through the shared voice path;
