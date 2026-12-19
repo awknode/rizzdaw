@@ -2204,12 +2204,21 @@ fn forge_playable_touch_capture_compact() {
 }
 
 fn keybed_key_event(key: egui::Key, pressed: bool, repeat: bool) -> egui::Event {
+    keybed_key_event_modifiers(key, pressed, repeat, egui::Modifiers::NONE)
+}
+
+fn keybed_key_event_modifiers(
+    key: egui::Key,
+    pressed: bool,
+    repeat: bool,
+    modifiers: egui::Modifiers,
+) -> egui::Event {
     egui::Event::Key {
         key,
         physical_key: Some(key),
         pressed,
         repeat,
-        modifiers: egui::Modifiers::NONE,
+        modifiers,
     }
 }
 
@@ -3339,6 +3348,175 @@ fn playable_keybed_physical_keys_capture_velocity_ignore_repeat_and_release_on_l
     );
     assert_eq!(h.state().0.keybed.held_count(), 0);
     assert_eq!(h.state().1.patch(), &opening_patch);
+}
+
+#[test]
+fn playable_keybed_typing_repeat_and_modifier_conflicts_are_suppressed() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    assert_eq!(h.state().0.keybed.octave(), 4);
+    assert_eq!(h.state().0.keybed.velocity(), 100);
+
+    h.event(keybed_key_event(egui::Key::X, true, false));
+    h.run_steps(2);
+    assert_eq!(h.state().0.keybed.octave(), 5);
+    for _ in 0..3 {
+        h.event(keybed_key_event(egui::Key::X, true, true));
+    }
+    h.event(keybed_key_event(egui::Key::X, false, false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state().0.keybed.octave(),
+        5,
+        "octave key repeat must not keep shifting"
+    );
+
+    h.event(keybed_key_event(egui::Key::V, true, false));
+    h.run_steps(2);
+    assert_eq!(h.state().0.keybed.velocity(), 101);
+    for _ in 0..3 {
+        h.event(keybed_key_event(egui::Key::V, true, true));
+    }
+    h.event(keybed_key_event(egui::Key::V, false, false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state().0.keybed.velocity(),
+        101,
+        "velocity key repeat must not keep stepping"
+    );
+    assert!(h.state_mut().0.take_keybed_intents().is_empty());
+
+    for (key, modifiers) in [
+        (egui::Key::A, egui::Modifiers::CTRL),
+        (egui::Key::X, egui::Modifiers::ALT),
+        (egui::Key::V, egui::Modifiers::CTRL),
+        (egui::Key::Space, egui::Modifiers::ALT),
+    ] {
+        h.event(keybed_key_event_modifiers(key, true, false, modifiers));
+        h.run_steps(1);
+        h.event(keybed_key_event_modifiers(key, false, false, modifiers));
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "Ctrl/Alt-conflicting performance presses must not emit keybed intents"
+    );
+    assert_eq!(h.state().0.keybed.octave(), 5);
+    assert_eq!(h.state().0.keybed.velocity(), 101);
+    assert!(!h.state().0.keybed.pedal());
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+
+    h.event(keybed_key_event(egui::Key::A, true, false));
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let [KeybedIntent::NoteOn { token, .. }] = opening.as_slice() else {
+        panic!("unmodified physical key should still open after conflict rejection: {opening:?}");
+    };
+    h.event(keybed_key_event_modifiers(
+        egui::Key::A,
+        false,
+        false,
+        egui::Modifiers::CTRL,
+    ));
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token: *token }],
+        "a modifier chord must not trap the release of an already-held key"
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
+fn playable_keybed_full_typing_row_maps_physical_keys() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let cases = [
+        (egui::Key::A, 60),
+        (egui::Key::W, 61),
+        (egui::Key::S, 62),
+        (egui::Key::E, 63),
+        (egui::Key::D, 64),
+        (egui::Key::F, 65),
+        (egui::Key::T, 66),
+        (egui::Key::G, 67),
+        (egui::Key::Y, 68),
+        (egui::Key::H, 69),
+        (egui::Key::U, 70),
+        (egui::Key::J, 71),
+        (egui::Key::K, 72),
+        (egui::Key::O, 73),
+        (egui::Key::L, 74),
+        (egui::Key::P, 75),
+        (egui::Key::Semicolon, 76),
+    ];
+    for (key, expected_note) in cases {
+        h.event(keybed_key_event(key, true, false));
+        h.run_steps(1);
+        let opening = h.state_mut().0.take_keybed_intents();
+        let [
+            KeybedIntent::NoteOn {
+                token,
+                key: note,
+                velocity: 100,
+                ..
+            },
+        ] = opening.as_slice()
+        else {
+            panic!("physical {key:?} should open exactly one note: {opening:?}");
+        };
+        assert_eq!(
+            *note, expected_note,
+            "physical {key:?} mapped to the wrong key"
+        );
+        h.event(keybed_key_event(key, false, false));
+        h.run_steps(1);
+        assert_eq!(
+            h.state_mut().0.take_keybed_intents(),
+            vec![KeybedIntent::NoteOff { token: *token }],
+            "physical {key:?} release must retire its exact token"
+        );
+    }
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+}
+
+#[test]
+fn playable_keybed_window_blur_releases_physical_hold_exactly_once() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    h.event(keybed_key_event(egui::Key::A, true, false));
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let [KeybedIntent::NoteOn { token, key: 60, .. }] = opening.as_slice() else {
+        panic!("unexpected physical opening before blur: {opening:?}");
+    };
+
+    h.input_mut().focused = false;
+    h.event(egui::Event::WindowFocused(false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token: *token }],
+        "window blur must retire the active physical hold exactly once"
+    );
+    assert_eq!(h.state().0.keybed.held_count(), 0);
+
+    h.run_steps(2);
+    assert!(h.state_mut().0.take_keybed_intents().is_empty());
+    h.input_mut().focused = true;
+    h.event(egui::Event::WindowFocused(true));
+    h.run_steps(3);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "focus return must not replay or duplicate blur cleanup"
+    );
 }
 
 #[test]
