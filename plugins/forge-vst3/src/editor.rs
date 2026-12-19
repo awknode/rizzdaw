@@ -1962,6 +1962,13 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn test_pointer_capture_active(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.pointer_drag.is_some() || state.pointer_grabbed
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_browser_state(&self) -> (bool, String, usize, usize) {
         let state = self.state.lock().unwrap();
         (
@@ -2216,8 +2223,10 @@ impl IPlugViewTrait for EditorView {
         state.attached = false;
         state.parent = 0;
         state.native = None;
-        state.frame = None;
-        state.run_loop = None;
+        // IPlugFrame remains owned by setFrame until the host explicitly
+        // clears it. Detachment must not discard it: hosts may reattach the
+        // same view without calling setFrame again, and run-loop callbacks
+        // must be registered afresh for that new parent.
         state.hit_regions = std::array::from_fn(|_| None);
         state.env_hit_regions = std::array::from_fn(|_| None);
         state.env_retrigger_bounds = LogicalRect::new(0., 0., 0., 0.);

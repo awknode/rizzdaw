@@ -382,6 +382,13 @@ plugin keys remain host-mediated. Pointer capture
 is limited to an active left-button drag and is released on commit, cancel,
 focus loss, explicit capture loss or teardown. Pointer deltas are converted
 from physical pixels back to logical points before calling Interface reducers.
+Resizing the native parent does not implicitly cancel an active captured drag.
+Detachment drops the native child, drag state and queued native input, releases
+capture, unregisters run-loop callbacks and closes an open host gesture without
+writing either baseline or current value back. The `IPlugFrame` reference itself
+remains valid until the host explicitly clears it with `setFrame(null)`, so
+reattachment to a new parent must re-register native input and timer callbacks
+without requiring another `setFrame` call.
 
 ## Harness plan
 

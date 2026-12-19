@@ -3066,6 +3066,200 @@ fn editor_native_parent_resize_detach_reopen_and_ui_thread_confinement() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lifecycle_resize_detach_reattach_and_queued_input_are_bounded() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let frame = ComWrapper::new(RecordingPlugFrame::default());
+        let frame_ptr = frame.to_com_ptr::<IPlugFrame>().unwrap();
+        assert_eq!(view_ptr.setFrame(frame_ptr.as_ptr()), kResultOk);
+        let parent_a = native_test_parent();
+        let parent_b = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent_a.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(frame.registered_events.borrow().len(), 1);
+        assert_eq!(frame.registered_timers.borrow().len(), 1);
+        let first_child = view.native_handle();
+        assert_ne!(first_child, 0);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let scale = rizz_vm::forge::embedding::FALLBACK_SCALE_FACTOR;
+
+        let control_center = |width: i32, height: i32| {
+            let logical_width = width as f32 / scale;
+            let logical_height = height as f32 / scale;
+            let center =
+                editor::scalar_control_bounds(2, 7, logical_width, logical_height).center();
+            (
+                (center.x * scale).round() as i32,
+                (center.y * scale).round() as i32,
+            )
+        };
+        let (x, y) = control_center(1280, 720);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_pointer_capture_active());
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y + 36,
+            state: 0,
+        });
+        assert_ne!(plugin.value(index), 0.5);
+
+        let mut resized = ViewRect {
+            left: 0,
+            top: 0,
+            right: 800,
+            bottom: 500,
+        };
+        assert_eq!(view_ptr.onSize(&mut resized), kResultOk);
+        assert_eq!(parent_a.child_size(first_child), Some((800, 500)));
+        assert!(
+            view.test_pointer_capture_active(),
+            "resize while dragging must not strand or implicitly cancel capture"
+        );
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y + 54,
+            state: 0,
+        });
+        let resized_value = plugin.value(index);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x,
+            y: y + 54,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(plugin.value(index), resized_value);
+        assert!(!view.test_pointer_capture_active());
+        let events = recorder.0.borrow();
+        assert_eq!(events.first().map(|event| event.0), Some(0));
+        assert_eq!(events.last().map(|event| event.0), Some(2));
+        assert_eq!(events.iter().filter(|event| event.0 == 0).count(), 1);
+        assert_eq!(events.iter().filter(|event| event.0 == 2).count(), 1);
+        assert!(events.iter().any(|event| event.0 == 1));
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        let (x, y) = control_center(800, 500);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y + 36,
+            state: 0,
+        });
+        let detached_value = plugin.value(index);
+        assert_ne!(detached_value, resized_value);
+        let events_before_detach = recorder.0.borrow().len();
+        assert!(view.test_pointer_capture_active());
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert!(!parent_a.has_child(first_child));
+        assert!(
+            !view.test_pointer_capture_active(),
+            "detach must release pointer capture instead of leaving it stuck"
+        );
+        assert_eq!(frame.unregistered_events.borrow().len(), 1);
+        assert_eq!(frame.unregistered_timers.borrow().len(), 1);
+        let events_after_detach = recorder.0.borrow().len();
+        assert_eq!(
+            events_after_detach,
+            events_before_detach + 1,
+            "detach may only close the open host gesture, not write values"
+        );
+        assert_eq!(recorder.0.borrow().last().map(|event| event.0), Some(2));
+
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y + 90,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x,
+            y: y + 90,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(plugin.value(index), detached_value);
+        assert_eq!(
+            recorder.0.borrow().len(),
+            events_after_detach,
+            "queued input belonging to the detached native view must not write late"
+        );
+
+        assert_eq!(
+            view_ptr.attached(parent_b.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let second_child = view.native_handle();
+        assert_ne!(second_child, 0);
+        assert!(parent_b.has_child(second_child));
+        assert_eq!(parent_b.child_size(second_child), Some((800, 500)));
+        assert_eq!(
+            frame.registered_events.borrow().len(),
+            2,
+            "reattach must re-register input using the still-live host frame"
+        );
+        assert_eq!(
+            frame.registered_timers.borrow().len(),
+            2,
+            "reattach must re-register the visual timer using the still-live host frame"
+        );
+        assert_eq!(frame.unregistered_events.borrow().len(), 1);
+        assert_eq!(frame.unregistered_timers.borrow().len(), 1);
+
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.5), kResultOk);
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x,
+            y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x,
+            y: y + 24,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x,
+            y: y + 24,
+            button: 1,
+            state: 0,
+        });
+        let events = recorder.0.borrow();
+        assert_eq!(events.first().map(|event| event.0), Some(0));
+        assert_eq!(events.last().map(|event| event.0), Some(2));
+        assert!(events.iter().any(|event| event.0 == 1));
+        drop(events);
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert!(!parent_b.has_child(second_child));
+        assert_eq!(frame.unregistered_events.borrow().len(), 2);
+        assert_eq!(frame.unregistered_timers.borrow().len(), 2);
+        assert_eq!(view_ptr.setFrame(null_mut()), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
 #[test]
 fn editor_native_parent_destroyed_before_view_drop_does_not_crash_host() {
     unsafe {
