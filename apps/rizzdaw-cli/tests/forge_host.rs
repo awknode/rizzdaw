@@ -176,6 +176,110 @@ fn conversion_preserves_rack_or_refuses_before_printing() {
 }
 
 #[test]
+fn mapped_forge_rack_round_trips_dormant_and_requires_reprint_when_enabled() {
+    use rizz_engine::{
+        forge_node::lanes::{RACK_KEY, RackInputs},
+        mix::MusicRack,
+    };
+    let temp = Staging::new(&std::env::temp_dir()).unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .current_dir(temp.path())
+            .args(["new-song", "Mapped", "--bars", "1"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let source = temp.path().join("Mapped/Song.rizz");
+    let song = open_project(&source, &NoCodec).unwrap();
+    let bass = song
+        .document
+        .tracks()
+        .iter()
+        .find(|t| t.name() == "Bass")
+        .unwrap();
+    let id = bass.id();
+    let slot = NativeInstrumentSlot {
+        id: DeviceId::new(),
+        enabled: true,
+        patch_json: json!({"version":1,"set":{"osc1.level":0.75}}).to_string(),
+    };
+    let target = "forge.osc1.level";
+    let fields = json!({
+        (MusicRack::KEY): {"version":1,"name":"Forge","bypass":true,"instrument":true,
+            "labels":["Level","","","","","","",""],"macros":[0.25,0,0,0,0,0,0,0],
+            "chains":[{"name":"Voice","mute":false,"gain_db":0,"pan":0,"tone":"Silk",
+                "keys":[0,127],"velocities":[1,127],"transpose":0,"swing":0,"beats":1,"stages":[]}]},
+        (RACK_KEY): {"version":1,"mappings":[{"macro":1,"target":target,"start":0.0,"end":1.0}]}
+    });
+    let with_fields = |track: &rizz_core::Track, data: &serde_json::Value| {
+        track
+            .clone()
+            .with_passthrough(Passthrough::from_json(data.to_string()))
+    };
+    let doc = (*song.document)
+        .clone()
+        .with_tracks(vec![Arc::new(with_fields(bass, &fields))]);
+    let factory = DspProcessorFactory::new();
+    let host = ProjectForge::new(&source, &NoCodec, &factory);
+    host.plan_conversion(&doc, id, &slot, 48000).unwrap();
+    let live = host.convert(&doc, id, slot.clone(), 48000).unwrap();
+    let path = source.with_file_name("Mapped.rizz");
+    save_atomic(
+        &path,
+        &live,
+        &Default::default(),
+        &host,
+        &SaveOptions::default(),
+    )
+    .unwrap();
+    let reopened = ProjectForge::new(&path, &NoCodec, &factory);
+    let loaded = open_project(&path, &reopened).unwrap();
+    let owner = loaded.document.track(id).unwrap();
+    assert_eq!(owner.native_instrument(), Some(&slot));
+    let kept: serde_json::Value =
+        serde_json::from_str(owner.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(kept[MusicRack::KEY], fields[MusicRack::KEY]);
+    assert_eq!(kept[RACK_KEY], fields[RACK_KEY]);
+    let patch = reopened
+        .verify(&loaded.document, owner, &slot)
+        .unwrap()
+        .unwrap();
+    assert!(!patch.rack.unwrap().drives(target));
+
+    let mut malformed = kept.clone();
+    malformed[RACK_KEY]["mappings"][0]["macro"] = json!(0);
+    let error = reopened
+        .bind(&with_fields(owner, &malformed), &slot)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("mappings[0].macro"), "{error}");
+
+    // Even dormant mappings are keyed. Re-enabling a valid one on an existing
+    // instrument is legal, but neither edit can reuse the bypassed print.
+    let mut remapped = kept.clone();
+    remapped[RACK_KEY]["mappings"][0]["end"] = json!(0.5);
+    let mut enabled = kept;
+    enabled[MusicRack::KEY]["bypass"] = json!(false);
+    for (data, drives) in [(remapped, false), (enabled, true)] {
+        let changed = with_fields(owner, &data);
+        reopened.bind(&changed, &slot).unwrap();
+        assert_eq!(
+            RackInputs::read(&changed).unwrap().unwrap().drives(target),
+            drives
+        );
+        let stale = (*loaded.document)
+            .clone()
+            .with_tracks(vec![Arc::new(changed)]);
+        let error = reopened
+            .verify(&stale, stale.track(id).unwrap(), &slot)
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "Stale Forge render key");
+    }
+}
+
+#[test]
 fn moved_print_plays_live_and_modified_backing_cannot_replace_the_project() {
     let temp = Staging::new(&std::env::temp_dir()).unwrap();
     let root = temp.path();
