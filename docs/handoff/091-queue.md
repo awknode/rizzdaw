@@ -42,6 +42,7 @@ pin. Never import another lane's full tree. Use detached copies for verification
 | C | `251cba2fcef174b59c52d2cba01e2ea59245409e` original extracted C1 only |
 | A | `01f23916aa565aaf9b3a638cf04c7ca3c6aa2051` Linux lab examples only; use exact stock parents for controls |
 | H | `90ef89386a87b0a97e6e721167d9a602522b248b` isolated two-file pedal delta only |
+| J | `b2d7f21d4bb81731b7752a34169112737673a508` [Plugin sustain adoption](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7861597872), exact engine + lifetime test diff matched H |
 
 ### Windows Integrator · #8
 
@@ -79,6 +80,7 @@ case at the next boundary. One result batch per new question; mark absent hardwa
 | QA-KEY-12 | COMPLETED | N | [Compensated rebind on Windows](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861395779) passed. | Linux |
 | QA-VST-08 | COMPLETED | B | [Native input, automation, independent recall, teardown and pluginval 5/10 passed](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861494668). Replaces QA-VST-13. GDI and native text entry follow-ups remain. | Plugin |
 | QA-STUDIO-07 | ACTIVE | T | Independent native user-input journey on real instrument including Apply/Cancel, undo/redo and reload; return capture and defects. | Integrator |
+| QA-PEDAL-15 | READY | J | Native focused VST3 lifetime tests: compare reused ID under pedal and held retrigger, overlap on a second channel and panic. Confirm release samples and pre-fix failure evidence. | Plugin + Linux |
 | QA-NOTES-14 | READY | N | Edit notes across repeated loop passes and tempo changes; switch track while holding a preview, undo/redo, reload and verify no wrong-track event or orphan note. Use the real app path and distinguish simulated input. | Linux + Integrator |
 | QA-REF-11 | READY | W+S | [Portable score and live engine references](https://github.com/mojomast/rizzdaw/blob/84a4d662947d0e2b6dc6fddcbfd26cb9c09f41a2/docs/evidence/forge-lab.md#shared-host-input): compare programs 0 and 32 at 48 kHz on Windows. Report local first differing frame if present; separate cross-platform fingerprints from local parity. | Linux + Plugin |
 | QA-SESSION-05 | READY | N | Windows session fixtures: same-name projects in separate folders, moved media and stale save target; verify relink stays local, original preserved, reopen chosen sibling. | RE |
@@ -97,9 +99,9 @@ Option A and legacy state. No new parameter IDs; flag unexposed controls to Inte
 | PL-GDI-11 | READY | B | [Win32 visual findings](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7861494668): honor text baseline, ensure compact overlay intercepts covered controls, check 720×532 and 1280×720. Supply native comparison points. | QA + Interface |
 | PL-SEARCH-10 | READY | B | Native Windows browser text input, search-only key capture and focus release. Verify typing, Backspace, Escape and host shortcut return without changing parameter IDs. | QA + Interface |
 | PL-STATE-03 | COMPLETED | P | [Reversed restore, independent values and PCM](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7861540876) at `40c21506`; Linux matched VM and test-only diff. | RE + QA |
-| PL-PEDAL-04 | ACTIVE | P+H | Review explicit-ID reuse via VST3 events, sustain, held-ID retrigger, channel overlap, panic and legacy trace. Compare isolated delta; return adoption decision, no wholesale DSP import. | Linux |
+| PL-PEDAL-04 | COMPLETED | P+H | [Adopted isolated sustain predicate at J](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7861597872) after reproducing the lane and VST3 fault. | Linux |
 | PL-CLOCK-12 | READY | B | Replay valid → missing PPQ for several playing blocks → recovered PPQ through existing VST3 context fixtures. Include stopped/restart and seek. Capture historical onset and output hashes; no timing change. | Linux |
-| PL-ROTARY-05 | READY | P+V | Adapter modifier continuity, reserved Delete, host capture loss and fine entry with shared vectors; no retroactive rescaling or unbalanced end. | Interface |
+| PL-ROTARY-05 | ACTIVE | P+V | Adapter modifier continuity, reserved Delete, host capture loss and fine entry with shared vectors; no retroactive rescaling or unbalanced end. | Interface |
 | PL-PORT-06 | READY | P+S | Use existing Studio patch JSON as input to Plugin import/export fixtures, including routes and patterns. Verify semantic round trip, stable program ID and no mutation on invalid input. | Integrator + RE |
 | PL-ENV-07 | READY | P+E | Bind supported ADSR lanes, display canonical curve and prove per-instance restore without new automation IDs. | QA |
 | PL-HOST-08 | BLOCKED | P | When an additional approved host is available, verify resize, automation playback and session reopening; report host/version and observed lifecycle. | QA |
@@ -155,10 +157,11 @@ renders private. Voice-tail change remains deferred. No shared branch integratio
 | LX-CLOCK-03 | COMPLETED | W+A | [Eight paired traces](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7860914716) confirmed equivalent-grid PCM divergence. Preserve legacy. | Plugin |
 | LX-KEY-04 | COMPLETED | N | [Source replacement](probes/key_rebind.rs) passed: no queued stale detector pulse, correct mute/tap semantics and restored alignment across three buffers. | QA |
 | LX-LAB-12 | COMPLETED | W | [Initial Forge Lab delivery](https://github.com/mojomast/rizzdaw/blob/84a4d662947d0e2b6dc6fddcbfd26cb9c09f41a2/docs/evidence/forge-lab.md): 128 presets, 32 paired engine cases, private player and incremental comparison. Includes LX-STAGE-11 and first grid experiment. | Both hosts + QA |
-| LX-PW-05 | ACTIVE | A | Compare moving widths with static controls across rich frames; measure legal harmonics, alias residual, gain, phase, headroom and whole-node cost. Reject silent substitution. | Plugin |
+| LX-PW-05 | COMPLETED | A | [Rich-frame reference + held-instrument cost](https://github.com/mojomast/rizzdaw/blob/fa6f54e8bffc919b0dc67191e790da7339083ff1/docs/evidence/forge-lab.md#whole-instrument-stress-and-pulse-width). Reject adaptive rule for live use; no oscillator adoption. | Plugin |
 | LX-NOTE-06 | READY | P+H | Stress dense pedal release, re-ID, steal and panic at block boundaries with allocation guard. Compare lane retirement and render identity at 1/8/32 voices. | Plugin |
 | LX-MOD-07 | READY | W | Check interrupted 200→2000 Hz ramps with a fresh voice halfway, envelope timing and state transfer; verify plain units and frame accuracy. | Interface |
-| LX-LISTEN-08 | READY | A | Extend legato A/B to real factory articulation and rapid retargets, including velocity routes; measure level, transient and CPU changes, retain private examples. | Plugin + owner |
+| LX-LISTEN-08 | ACTIVE | A | Extend legato A/B to real factory articulation and rapid retargets, including velocity routes; measure level, transient and CPU changes, retain private examples. | Plugin + owner |
+| LX-PRISM-14 | READY | W | Prototype a private expressive patch using velocity-scaled motion via the existing matrix: sustained center with an accent-dependent harmonic answer. Compare repeated soft/hard notes, mono fold-down, peak, recall and an unmodulated control. | Interface + owner |
 | LX-ARR-10 | READY | N | Test duplicate arrangement region with automation and note endings at loop boundaries. Verify command undo and reopened event positions, and reject hanging voices. | QA |
 | LX-GRID-13 | READY | W+A | Follow the corrected 44.1 kHz tie with adversarial equivalent host conversions, PPQ loss/reacquisition and paired callback timing on the same song. Check validity behavior and legacy recall before migration. | Plugin |
 | LX-ROLL-09 | FALLBACK | M | Piano-roll snap/drag and preview regression fixture: duplicate pitch, loop wrap, cancel, single undo and focus loss. Isolate any fix for QA. | QA |
