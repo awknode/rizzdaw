@@ -2441,6 +2441,38 @@ fn oscillator_unison_stepper_keyboard_exact_reset_and_accesskit_actions() {
 }
 
 #[test]
+fn oscillator_unison_stepper_click_zones_do_not_edit_value_text() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let label = "Unison · osc1.unison";
+    let rect = h.get_by_label(label).rect();
+    let click = |h: &mut Harness<'_, (Editor, Draft)>, pos: egui::Pos2| {
+        h.input_mut().events.extend([
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        h.run_steps(3);
+    };
+    click(&mut h, rect.center());
+    assert!(h.state().1.patch()["set"].get("osc1.unison").is_none());
+    click(&mut h, pos2(rect.center().x, rect.top() + 24.));
+    assert_eq!(h.state().1.patch()["set"]["osc1.unison"], json!(2));
+    click(&mut h, pos2(rect.center().x, rect.bottom() - 4.));
+    assert_eq!(h.state().1.patch()["set"]["osc1.unison"], json!(1));
+}
+
+#[test]
 fn oscillator_sections_expose_independent_state_frames_and_pitch_labels() {
     use crate::vm::forge::analysis::Frames;
     use rizz_dsp::forge::recipes;

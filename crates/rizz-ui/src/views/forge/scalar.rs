@@ -458,11 +458,12 @@ pub fn integer_stepper(
                 && let Some(pos) = response.interact_pointer_pos()
                 && body_rect.contains(pos)
             {
-                step_delta += if pos.y < body_rect.center().y {
-                    1.
-                } else {
-                    -1.
-                };
+                let zone = (body_rect.height() * 0.28).min(24.);
+                if pos.y <= body_rect.top() + zone {
+                    step_delta += 1.;
+                } else if pos.y >= body_rect.bottom() - zone {
+                    step_delta -= 1.;
+                }
             }
         }
 
