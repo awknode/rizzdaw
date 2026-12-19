@@ -607,8 +607,8 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
             }
             list.push(Sep);
             list.extend([
-                item("menu-zoom-in", "Zoom in", "Ctrl++", true),
-                item("menu-zoom-out", "Zoom out", "Ctrl+−", true),
+                item("menu-zoom-in", "Zoom in", "Ctrl++", s.zoom < 256),
+                item("menu-zoom-out", "Zoom out", "Ctrl+−", s.zoom > 1),
                 item("menu-zoom-fit", "Fit song", "Ctrl+0", true),
                 Sep,
                 check("menu-follow", "Follow playhead", "", s.follow),
@@ -835,7 +835,7 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
                 match page {
                     Page::Mixer => super::bottom::select(s, super::layout::BottomTab::Mixer),
                     Page::Devices => super::bottom::select(s, super::layout::BottomTab::Devices),
-                    Page::Browser => s.toggle_browser(),
+                    Page::Browser => s.toggle_browser(tx),
                     _ => s.switch(page),
                 }
             } else {

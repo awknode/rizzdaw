@@ -86,6 +86,39 @@ pub(super) fn pending(s: &Studio) -> bool {
     s.song.ctl.forge_edit_active() || s.forge.editor.as_ref().is_some_and(editor::Editor::dirty)
 }
 
+/// Adding a track changes the document revision and selects the new track.
+/// Don't invalidate a draft, including text that hasn't reached the patch yet.
+pub(super) fn can_add_track(s: &mut Studio) -> bool {
+    let controls = &s.forge.controls;
+    let reason = if s.song.ctl.forge_edit_active() {
+        "Wait for the Forge print to finish before adding a track"
+    } else if editing(s)
+        && (controls.entry.is_some()
+            || controls.transaction.is_some()
+            || controls.env_drag.is_some()
+            || controls.filter_drag.is_some())
+    {
+        "Finish or cancel the Forge control edit before adding a track"
+    } else if pending(s) {
+        "Apply or cancel the Forge draft before adding a track"
+    } else {
+        return true;
+    };
+    if editing(s) {
+        reveal(s);
+    }
+    s.notice = reason.into();
+    false
+}
+
+/// Called only after a guarded, synchronous addition actually succeeded.
+pub(super) fn track_added(s: &mut Studio) {
+    s.forge = State {
+        open: s.forge.open,
+        ..Default::default()
+    };
+}
+
 pub(super) fn reveal(s: &mut Studio) {
     s.forge.open = true;
     s.switch(crate::Page::Devices);

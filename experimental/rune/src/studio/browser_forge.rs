@@ -6,10 +6,10 @@ use rizz_dsp::forge::presets::{self, Preset};
 use rizz_vm::browser::catalog::{Filter, Sample};
 #[cfg(test)]
 use rizzdaw_rune::controller::browser_index;
-use rizzdaw_rune::controller::forge::ForgeEdit;
+use rizzdaw_rune::controller::forge::{ForgeEdit, read_forge_slot};
 use std::sync::OnceLock;
 
-use super::Studio;
+use super::{Page, Studio};
 
 /// The shared catalogue snapshot of the factory library. Indices into this
 /// table are indices into `presets::ALL`; construction order is the factory
@@ -202,6 +202,46 @@ pub fn audition_key(preset: &Preset, filter: &str) -> u8 {
     60.clamp(low, high)
 }
 
+/// An empty lane is a first-use target only if it has no instrument. Leave
+/// opaque or malformed slots to the same verification path as live ones.
+pub(super) fn needs_notes(s: &Studio, lane: usize) -> bool {
+    !super::forge::editing(s)
+        && s.song.doc().tracks().get(lane).is_some_and(|track| {
+            track.clips().is_empty() && matches!(read_forge_slot(track), Ok(None))
+        })
+}
+
+/// Creating a MIDI clip publishes a separate undo step, and converting it
+/// immediately would replace the editable roll with a silent print. Instead
+/// open the real note editor on the requested lane before any document edit.
+fn prompt_for_notes(s: &mut Studio, lane: usize, preset: &str) {
+    let track = &s.song.doc().tracks()[lane];
+    let name: String = track.name().chars().take(18).collect();
+    let external = track
+        .devices()
+        .iter()
+        .any(|device| matches!(device.kind(), rizz_core::DeviceKind::Clap { .. }));
+    match s.song.ctl.track_locked(track.id()) {
+        Err(error) => s.notice = error.to_string(),
+        Ok(true) => s.notice = format!("Unlock {name} before adding MIDI for {preset}"),
+        Ok(false) if rizz_engine::freeze::is_frozen(track) => {
+            s.notice = format!("Unfreeze {name} before adding MIDI for {preset}");
+        }
+        Ok(false) if external => {
+            s.notice = format!("For {preset}, choose a track without external plugins");
+        }
+        Ok(false) => {
+            s.switch(Page::Notes);
+            if s.page == Page::Notes {
+                s.select_track(lane);
+                s.notice = format!(
+                    "{name} is empty. Click + MIDI at end, draw notes, then double-click {preset} in the Browser."
+                );
+            }
+        }
+    }
+}
+
 /// Apply a factory preset to an existing Forge instrument, or convert the
 /// target track's synth-pattern clips when it does not have one yet.
 pub fn apply(s: &mut Studio, preset: &'static str, lane: usize) {
@@ -211,6 +251,14 @@ pub fn apply(s: &mut Studio, preset: &'static str, lane: usize) {
     };
     let track = track.id();
     if super::forge::select_for_editor(s, track, preset) {
+        return;
+    }
+    if s.song.ctl.forge_edit_active() {
+        s.notice = "Wait for the current Forge print to finish".into();
+        return;
+    }
+    if needs_notes(s, lane) && presets::find(preset).is_some() {
+        prompt_for_notes(s, lane, preset);
         return;
     }
     s.run(|ctl| {

@@ -483,10 +483,12 @@ impl Palette {
                     self.control("zoom-out", "Zoom out", 87., false, |s| {
                         s.zoom_at(false, None)
                     })
+                    .disabled(s.zoom == 1)
                     .absolute(w - 320. * u, 4. * u),
                 )
                 .child(
                     self.control("zoom-in", "Zoom in", 80., false, |s| s.zoom_at(true, None))
+                        .disabled(s.zoom == 256)
                         .absolute(w - 228. * u, 4. * u),
                 )
                 .child(

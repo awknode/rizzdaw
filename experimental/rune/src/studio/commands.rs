@@ -106,7 +106,7 @@ const COMMANDS: &[(&str, &str, Action)] = &[
         "Ctrl+6 / Alt+2",
         Show(Page::Drums),
     ),
-    ("Toggle browser", "Ctrl+7", Run(|s, _| s.toggle_browser())),
+    ("Toggle browser", "Ctrl+7", Run(Studio::toggle_browser)),
     (
         "Toggle follow playhead",
         "",
@@ -433,6 +433,93 @@ mod tests {
         rt.frame(0.016);
         assert!(rt.state.page == Page::Arrange);
         assert_eq!(rt.state.song.doc(), &original);
+        Ok(())
+    }
+
+    #[test]
+    fn text_focus_keeps_window_shortcuts_out_of_browser_and_palette() -> anyhow::Result<()> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut s = Studio::new(crate::Score::load(&path, true)?);
+        s.layout.browser_open = true;
+        s.layout.float_browser = false;
+        let mut rt = rune::AppSpec {
+            on_key: Some(crate::studio_key),
+            ..rune::AppSpec::without_init("Studio", (1920., 1080.), crate::view)
+        }
+        .with_state(s)
+        .on_key_capture(crate::studio_key_capture)
+        .modifier_keys()
+        .headless_runtime((1920., 1080.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.settle_all();
+        rt.click("browser-search");
+        let initial_loop = rt.state.song.doc().loop_enabled();
+        let selected = rt.state.edit.group.clone();
+        // Probe both entry points directly: Runtime::key alone may let Rune's
+        // field consume the event before it reaches the window fallback.
+        let check = |rt: &mut Runtime<Studio>| {
+            rt.update(|s, tx| {
+                assert!(tx.text_focused());
+                for key in [
+                    Key::Text("l".into()),
+                    Key::Command('a'),
+                    Key::Text(" ".into()),
+                    Key::Delete,
+                ] {
+                    let event = KeyEvent::from(key);
+                    assert!(!crate::studio_key_capture(s, &event, tx));
+                    assert!(!crate::studio_key(s, &event, tx));
+                }
+            });
+        };
+        check(&mut rt);
+        for c in "loop".chars() {
+            let ev = KeyEvent::from(Key::Text(c.to_string()));
+            rt.key(ev.clone());
+            rt.key_up(ev);
+        }
+        let select_all = KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods {
+                ctrl: true,
+                cmd: true,
+                ..Default::default()
+            },
+        };
+        rt.key(select_all.clone());
+        rt.key_up(select_all);
+        for c in "lead".chars() {
+            let ev = KeyEvent::from(Key::Text(c.to_string()));
+            rt.key(ev.clone());
+            rt.key_up(ev);
+        }
+        rt.frame(0.016);
+        assert_eq!(crate::browser::search_text(&rt.state), "lead");
+        rt.update(|_, tx| tx.focus("arrangement", true));
+        rt.frame(0.016);
+        let open_palette = KeyEvent::from(Key::Command('k'));
+        rt.key(open_palette.clone());
+        rt.key_up(open_palette);
+        for c in "lead one".chars() {
+            let event = KeyEvent::from(Key::Text(c.to_string()));
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        }
+        check(&mut rt);
+        assert_eq!(rt.state.commands.query.text, "lead one");
+        assert_eq!(rt.state.song.doc().loop_enabled(), initial_loop);
+        assert_eq!(rt.state.edit.group, selected);
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("arrangement", true));
+        rt.frame(0.016);
+        rt.update(|s, tx| {
+            assert!(!tx.text_focused());
+            assert!(crate::studio_key(s, &KeyEvent::from(Key::Command('a')), tx));
+        });
+        assert!(!rt.state.edit.group.is_empty());
         Ok(())
     }
 

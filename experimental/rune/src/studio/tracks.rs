@@ -114,10 +114,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         });
         panel = panel.child(
             p.control(&format!("tracks-add-{i}"), title, 96., false, move |s| {
+                if !crate::forge::can_add_track(s) {
+                    return;
+                }
                 add(s);
                 if s.notice.is_empty()
                     && let Some(id) = s.song.doc().tracks().get(count).map(|t| t.id())
                 {
+                    crate::forge::track_added(s);
                     choose(s, id);
                 }
             })

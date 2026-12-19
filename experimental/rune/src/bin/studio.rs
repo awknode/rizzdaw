@@ -478,7 +478,7 @@ impl Studio {
         self.switch(page);
     }
 
-    fn toggle_browser(&mut self) {
+    fn toggle_browser(&mut self, tx: &mut Tx) {
         if self.page == Page::Browser {
             self.switch(Page::Arrange);
             return;
@@ -487,6 +487,9 @@ impl Studio {
         self.layout.mark();
         if self.layout.browser_open && self.page != Page::Arrange {
             self.switch(Page::Arrange);
+        }
+        if self.layout.browser_open && !self.layout.float_browser && self.page == Page::Arrange {
+            tx.focus_when_shown("browser-search", true);
         }
     }
 
@@ -603,7 +606,9 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
         stem
     };
     let dirty = s.song.ctl.undo_stack().is_dirty() || s.song.ctl.plugin_changes_pending();
-    let title = if dirty {
+    let title = if s.welcome.is_some() {
+        "RizzDAW".to_string()
+    } else if dirty {
         format!("{name} • — RizzDAW")
     } else {
         format!("{name} — RizzDAW")
@@ -800,7 +805,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         })
         .on_key_preview(|s: &mut Studio, ev, tx| {
             s.link.local();
-            if ev.key == rune::Key::Command('d') && ev.mods.alt {
+            if !tx.text_focused() && ev.key == rune::Key::Command('d') && ev.mods.alt {
                 link::disconnect(s);
                 return true;
             }
@@ -976,6 +981,11 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    // Rune can offer a key to the window before the editor. Decline here
+    // as well as in capture so the field can handle text and clipboard keys.
+    if tx.text_focused() || s.commands.is_open() {
+        return false;
+    }
     if menus::keyboard(s, event, tx) {
         return true;
     }
@@ -997,12 +1007,7 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
             return true;
         }
     }
-    if s.prompt.is_some()
-        || s.commands.is_open()
-        || s.link.open
-        || s.dock.modal()
-        || s.menus.is_open()
-    {
+    if s.prompt.is_some() || s.link.open || s.dock.modal() || s.menus.is_open() {
         return false;
     }
     match &event.key {
@@ -1023,7 +1028,7 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
         rune::Key::Command('4') => s.switch(Page::Edit),
         rune::Key::Command('5') => s.switch(Page::Notes),
         rune::Key::Command('6') => s.switch(Page::Drums),
-        rune::Key::Command('7') => s.toggle_browser(),
+        rune::Key::Command('7') => s.toggle_browser(tx),
         rune::Key::Command('9') => s.switch(Page::Routing),
         rune::Key::Text(k) if event.mods.alt && k == "3" => s.switch(Page::Sampler),
         rune::Key::Text(k) if event.mods.alt && k == "5" => s.switch(Page::Routing),
@@ -1059,9 +1064,15 @@ pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mu
 }
 
 fn main() -> anyhow::Result<()> {
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new(rizz_plugin::scan::SCAN_SUBCOMMAND))
+    let first_arg = std::env::args_os().nth(1);
+    if first_arg
+        .as_deref()
+        .is_some_and(|arg| arg == "--version" || arg == "-V")
     {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if first_arg.as_deref() == Some(std::ffi::OsStr::new(rizz_plugin::scan::SCAN_SUBCOMMAND)) {
         let (plugin, out) = rizz_plugin::scan::parse_child_args(std::env::args_os().skip(2))
             .ok_or_else(|| anyhow::anyhow!("Expected --one <module> --out <report>"))?;
         std::process::exit(rizz_plugin::scan::run_child(

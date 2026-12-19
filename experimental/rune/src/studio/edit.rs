@@ -319,8 +319,12 @@ impl Studio {
                 });
             }
             "track-add" => {
+                if !crate::forge::can_add_track(self) {
+                    return;
+                }
                 self.run(|c| c.add_track(&format!("Audio {}", count + 1)).map(drop));
                 if self.song.doc().tracks().len() > count {
+                    crate::forge::track_added(self);
                     self.select_track(count);
                     self.first = (count + 1).saturating_sub(self.visible_rows.get());
                 }
