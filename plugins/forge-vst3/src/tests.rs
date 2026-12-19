@@ -18188,6 +18188,312 @@ fn sustain_retrigger_release_matches_shared_runtime_bit_exactly() {
     );
 }
 
+type Stereo = (Vec<f32>, Vec<f32>);
+
+static MATCHED_PRESSURE_POINTS: &[(i32, f64)] = &[(4, 0.25), (80, 0.9), (180, 0.5)];
+static MATCHED_SUSTAIN_POINTS: &[(i32, f64)] = &[(0, 1.), (32, 0.)];
+
+fn matched_live_host_events() -> Vec<Event> {
+    vec![
+        note_on_id_channel(1, 60, 11, 1., 0),
+        note_on_id_channel(3, 60, 12, 0.7, 0),
+        note_off_id_channel(5, 60, 11, 0),
+        note_on_id_channel(7, 60, 21, 0.8, 1),
+        note_off_id_channel(9, 60, 21, 1),
+        note_on_id_channel(12, 60, 11, 0.55, 0),
+        note_off_id_channel(14, 60, 99, 0),
+        note_off_id_channel(16, 60, 12, 0),
+        note_on_id_channel(20, 60, 11, 0.65, 0),
+        note_off_id_channel(24, 60, 11, 0),
+        note_on_id_channel(34, 60, 13, 0.9, 0),
+        note_off_id_channel(240, 60, 13, 0),
+    ]
+}
+
+fn matched_forge_live_events() -> Vec<LiveEvent> {
+    vec![
+        LiveEvent {
+            sample: 1,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 1.,
+            },
+        },
+        LiveEvent {
+            sample: 3,
+            gate: LiveGate::NoteOn {
+                lane: 1,
+                key: 60,
+                velocity: 0.7,
+            },
+        },
+        LiveEvent {
+            sample: 7,
+            gate: LiveGate::NoteOn {
+                lane: 2,
+                key: 60,
+                velocity: 0.8,
+            },
+        },
+        LiveEvent {
+            sample: 12,
+            gate: LiveGate::NoteOn {
+                lane: 3,
+                key: 60,
+                velocity: 0.55,
+            },
+        },
+        LiveEvent {
+            sample: 20,
+            gate: LiveGate::NoteOff { lane: 3 },
+        },
+        LiveEvent {
+            sample: 20,
+            gate: LiveGate::NoteOn {
+                lane: 3,
+                key: 60,
+                velocity: 0.65,
+            },
+        },
+        LiveEvent {
+            sample: 32,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+        LiveEvent {
+            sample: 32,
+            gate: LiveGate::NoteOff { lane: 1 },
+        },
+        LiveEvent {
+            sample: 32,
+            gate: LiveGate::NoteOff { lane: 2 },
+        },
+        LiveEvent {
+            sample: 32,
+            gate: LiveGate::NoteOff { lane: 3 },
+        },
+        LiveEvent {
+            sample: 34,
+            gate: LiveGate::NoteOn {
+                lane: 0,
+                key: 60,
+                velocity: 0.9,
+            },
+        },
+        LiveEvent {
+            sample: 240,
+            gate: LiveGate::NoteOff { lane: 0 },
+        },
+    ]
+}
+
+fn render_matched_live_schedule() -> (Stereo, Stereo) {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 512);
+        let events = ComWrapper::new(Events(matched_live_host_events()))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let automation = changes_many(&[
+            (ID_PRESSURE, MATCHED_PRESSURE_POINTS),
+            (ID_SUSTAIN, MATCHED_SUSTAIN_POINTS),
+        ]);
+        let plugin = process_with(&p, events.as_ptr(), automation.as_ptr(), 512);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let mut banks = RecipeBanks::default();
+        let patch = banks.bind(&factory_patch()).unwrap();
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        let positions: Vec<_> = (0..512).collect();
+        let live_events = matched_forge_live_events();
+        let mut automation_block = AutomationBlock::new();
+        automation_block.initial = patch_parameters(&factory_patch());
+        for &(offset, value) in MATCHED_PRESSURE_POINTS {
+            automation_block.push(PRESSURE, offset, value, 512);
+        }
+        for &(offset, value) in MATCHED_SUSTAIN_POINTS {
+            automation_block.push(SUSTAIN, offset, value, 512);
+        }
+        let mut hook = ControlHook::new(&automation_block);
+        let mut left = vec![0.; 512];
+        let mut right = vec![0.; 512];
+        node.render_live(&positions, &live_events, &mut left, &mut right, &mut hook);
+        (plugin, (left, right))
+    }
+}
+
+fn stereo_window_fingerprint(stereo: &(Vec<f32>, Vec<f32>), start: usize, end: usize) -> String {
+    stereo_fingerprint(&stereo.0[start..end], &stereo.1[start..end])
+}
+
+fn overflow_peer_evidence() -> (String, String, bool) {
+    unsafe {
+        let stressed = instance();
+        let peer = instance();
+        let stressed_processor = stressed.cast::<IAudioProcessor>().unwrap();
+        let peer_processor = peer.cast::<IAudioProcessor>().unwrap();
+        prepare(&stressed, &stressed_processor, 256);
+        prepare(&peer, &peer_processor, 256);
+        let note = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let stressed_start = process(&stressed_processor, note.as_ptr(), 256);
+        let peer_start = process(&peer_processor, note.as_ptr(), 256);
+        let oversize = ComWrapper::new(Events(
+            (0..300)
+                .map(|index| note_off_id(1 + index % 128, 64, 1_000 + index))
+                .collect(),
+        ))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        let stressed_overflow = process(&stressed_processor, oversize.as_ptr(), 256);
+        let peer_during_overflow = process(&peer_processor, null_mut(), 256);
+        for (component, processor) in [(&stressed, &stressed_processor), (&peer, &peer_processor)] {
+            assert_eq!(processor.setProcessing(0), kResultOk);
+            assert_eq!(component.setActive(0), kResultOk);
+            assert_eq!(component.terminate(), kResultOk);
+        }
+
+        let mut stressed_left = stressed_start.0.clone();
+        stressed_left.extend_from_slice(&stressed_overflow.0);
+        let mut stressed_right = stressed_start.1.clone();
+        stressed_right.extend_from_slice(&stressed_overflow.1);
+        let mut peer_left = peer_start.0.clone();
+        peer_left.extend_from_slice(&peer_during_overflow.0);
+        let mut peer_right = peer_start.1.clone();
+        peer_right.extend_from_slice(&peer_during_overflow.1);
+        let peer_matches_shared = stereo_bits(&(peer_left.clone(), peer_right.clone()))
+            == stereo_bits(&direct_forge(512));
+        (
+            stereo_fingerprint(&stressed_left, &stressed_right),
+            stereo_fingerprint(&peer_left, &peer_right),
+            peer_matches_shared,
+        )
+    }
+}
+
+#[test]
+fn matched_live_schedule_ids_pressure_sustain_and_peer_fingerprints() {
+    let (plugin, direct) = render_matched_live_schedule();
+    assert_eq!(
+        stereo_bits(&plugin),
+        stereo_bits(&direct),
+        "explicit host note IDs, channel overlap, pressure and sustain must map to the documented forge_live lanes bit-exactly"
+    );
+    assert!(
+        plugin
+            .0
+            .iter()
+            .chain(&plugin.1)
+            .any(|sample| sample.abs() > 0.001),
+        "matched live schedule must render audible output"
+    );
+    let plugin_fingerprint = stereo_fingerprint(&plugin.0, &plugin.1);
+    let direct_fingerprint = stereo_fingerprint(&direct.0, &direct.1);
+    assert_eq!(plugin_fingerprint, direct_fingerprint);
+    let final_release_early = stereo_window_fingerprint(&plugin, 240, 320);
+    let final_release_tail = stereo_window_fingerprint(&plugin, 320, 512);
+    let (overflow_fingerprint, peer_fingerprint, peer_matches_shared) = overflow_peer_evidence();
+    assert!(
+        peer_matches_shared,
+        "overflow on one instance must leave the peer bit-identical to the shared runtime"
+    );
+
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "name": "forge_host_to_forge_live_matched_schedule",
+        "sample_rate": 48000,
+        "frames": 512,
+        "preset": "Wobble 1/8T",
+        "source_commit": git_text(&["rev-parse", "HEAD"]),
+        "working_tree_dirty": git_text(&["status", "--porcelain"]) != "unknown"
+            && !git_text(&["status", "--porcelain"]).is_empty(),
+        "build_profile": build_profile(),
+        "comparison": "bitwise stereo f32/FNV-1a64 of little-endian f32 bits",
+        "host_parameter_ids": {
+            "performance.pressure": format!("0x{ID_PRESSURE:08x}"),
+            "performance.sustain": format!("0x{ID_SUSTAIN:08x}"),
+        },
+        "host_event_schedule": [
+            {"sample": 1, "type": "note_on", "channel": 0, "pitch": 60, "note_id": 11, "velocity": 1.0},
+            {"sample": 3, "type": "note_on", "channel": 0, "pitch": 60, "note_id": 12, "velocity": 0.7},
+            {"sample": 5, "type": "note_off", "channel": 0, "pitch": 60, "note_id": 11},
+            {"sample": 7, "type": "note_on", "channel": 1, "pitch": 60, "note_id": 21, "velocity": 0.8},
+            {"sample": 9, "type": "note_off", "channel": 1, "pitch": 60, "note_id": 21},
+            {"sample": 12, "type": "note_on", "channel": 0, "pitch": 60, "note_id": 11, "velocity": 0.55},
+            {"sample": 14, "type": "note_off", "channel": 0, "pitch": 60, "note_id": 99, "matched_lane": null},
+            {"sample": 16, "type": "note_off", "channel": 0, "pitch": 60, "note_id": 12},
+            {"sample": 20, "type": "note_on", "channel": 0, "pitch": 60, "note_id": 11, "velocity": 0.65},
+            {"sample": 24, "type": "note_off", "channel": 0, "pitch": 60, "note_id": 11},
+            {"sample": 34, "type": "note_on", "channel": 0, "pitch": 60, "note_id": 13, "velocity": 0.9},
+            {"sample": 240, "type": "note_off", "channel": 0, "pitch": 60, "note_id": 13}
+        ],
+        "host_automation_schedule": {
+            "performance.pressure": MATCHED_PRESSURE_POINTS,
+            "performance.sustain": MATCHED_SUSTAIN_POINTS,
+        },
+        "matched_forge_live_schedule": matched_forge_live_events().iter().map(|event| {
+            match event.gate {
+                LiveGate::NoteOn { lane, key, velocity } => serde_json::json!({
+                    "sample": event.sample,
+                    "gate": "note_on",
+                    "lane": lane,
+                    "key": key,
+                    "velocity": velocity,
+                }),
+                LiveGate::NoteOff { lane } => serde_json::json!({
+                    "sample": event.sample,
+                    "gate": "note_off",
+                    "lane": lane,
+                }),
+                LiveGate::Panic => serde_json::json!({
+                    "sample": event.sample,
+                    "gate": "panic",
+                }),
+            }
+        }).collect::<Vec<_>>(),
+        "identity_rules": {
+            "positive_note_ids": "exact within the same channel+pitch key",
+            "vst3_plugin_user_range": "-10000..=-1000 exact within the same channel+pitch key",
+            "other_negative_or_minus_one": "historical same-key wildcard fallback",
+            "unknown_or_mismatched_release": "no-op",
+            "sustained_release": "release deferred; exact retrigger allocates a distinct lane rather than cutting the sustained tail"
+        },
+        "fingerprints": {
+            "matched_plugin_stereo_fnv1a64": plugin_fingerprint,
+            "matched_forge_live_stereo_fnv1a64": direct_fingerprint,
+            "overflow_conservative_panic_stereo_fnv1a64": overflow_fingerprint,
+            "overflow_peer_stereo_fnv1a64": peer_fingerprint,
+        },
+        "release_fingerprints": {
+            "final_noteoff_240_320_fnv1a64": final_release_early,
+            "final_noteoff_320_512_fnv1a64": final_release_tail,
+            "window_basis": "actual plugin stereo output; direct forge_live output is bit-identical over the complete schedule",
+        },
+        "overflow": {
+            "capacity": MAX_HOST_EVENTS,
+            "fixture_input_events": 300,
+            "policy": "first 255 host events plus end-of-block panic; conservative, allocation-free and never pitch-inferred",
+            "peer_isolation_bit_exact": peer_matches_shared,
+        },
+        "passed": true,
+        "max_abs_difference": 0.0,
+    });
+    let path = current_target_dir()
+        .join(match build_profile() {
+            "release" => "forge-live-schedule-report.json",
+            _ => "forge-live-schedule-report-debug.json",
+        })
+        .to_string_lossy()
+        .into_owned();
+    std::fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    eprintln!("wrote {path}");
+}
+
 #[test]
 fn audition_exact_tokens_overlap_and_release_without_host_events() {
     let rig = plugin_rig(512);

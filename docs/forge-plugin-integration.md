@@ -299,6 +299,47 @@ further transport-loop edge cases, with release-performance evidence.
 A parity failure is release blocking unless it is explicitly classified as a
 host-boundary representation difference and the conversion is tested.
 
+### Matched host-to-live schedule evidence
+
+The executable `matched_live_schedule_ids_pressure_sustain_and_peer_fingerprints`
+fixture is the canonical host→`forge_live` identity example for Studio and
+Linux consumers. At 48 kHz it sends channel-pressure points `(4, 0.25)`,
+`(80, 0.9)` and `(180, 0.5)` through host ID `0x46470102`, sustain points
+`(0, 1.0)` and `(32, 0.0)` through host ID `0x46470104`, and the following
+exact note schedule at pitch 60. Positive host note IDs are exact within the
+same channel+pitch key; the VST3 plug-in user range `-10000..=-1000` is exact
+in the same way, while `-1` and other negative non-user values keep the
+historical same-key wildcard fallback.
+
+| Host input | Matched `forge_live` result |
+| --- | --- |
+| sample 1 channel 0 note-on ID 11 velocity 1.0 | lane 0 note-on |
+| sample 3 channel 0 note-on ID 12 velocity 0.7 | lane 1 note-on |
+| sample 5 channel 0 note-off ID 11 | deferred by sustain, no immediate gate |
+| sample 7 channel 1 note-on ID 21 velocity 0.8 | lane 2 note-on |
+| sample 9 channel 1 note-off ID 21 | deferred by sustain, no immediate gate |
+| sample 12 channel 0 note-on ID 11 velocity 0.55 | lane 3 note-on; sustained lane 0 is not cut |
+| sample 14 channel 0 note-off unknown ID 99 | no gate |
+| sample 16 channel 0 note-off ID 12 | deferred by sustain, no immediate gate |
+| sample 20 channel 0 note-on ID 11 velocity 0.65 | lane 3 note-off then note-on at the same sample |
+| sample 24 channel 0 note-off ID 11 | deferred by sustain, no immediate gate |
+| sample 32 sustain off | lane 0/1/2/3 note-offs in lane order |
+| sample 34 channel 0 note-on ID 13 velocity 0.9 | lane 0 note-on |
+| sample 240 channel 0 note-off ID 13 | lane 0 note-off |
+
+The fixture compares actual VST3 output bit-for-bit with canonical `ForgeNode`
+live rendering driven by those lane gates and writes exact machine-readable
+schedules plus current stereo FNV-1a64 fingerprints to
+`plugins/forge-vst3/target/forge-live-schedule-report.json` in release tests
+(or `forge-live-schedule-report-debug.json` in debug tests). It also records
+windowed final-note release hashes for samples 240..320 and 320..512. Its
+overflow row uses 300 input events against capacity 256, records the
+conservative first-255-plus-end-of-block-panic output hash, and proves the
+simultaneous peer instance remains bit-identical to the shared runtime.
+Fingerprints are current evidence inputs for Studio/Linux comparison, not
+immutable DSP invariants; they must be regenerated whenever canonical Forge
+sound or the adapter boundary legitimately changes.
+
 ## Current milestone status
 
 Implemented and covered by the embedded host harness:
