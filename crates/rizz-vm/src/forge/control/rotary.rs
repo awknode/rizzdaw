@@ -47,10 +47,22 @@ const _: () = assert!(ROTARY_CONTROL_MINIMUM_SIZE.width < ROTARY_CONTROL_COMPACT
 
 /// Canonical concise caption for production rotary scalar controls. Keys are
 /// deliberately enumerated so hosts cannot invent inconsistent captions for
-/// the shared oscillator/filter/voice surface.
+/// the shared instrument surface. Step-sequencer lanes and matrix slots are
+/// intentionally outside this rotary component.
 pub fn rotary_control_caption(key: &str) -> Option<&'static str> {
     if key == "glide.time" {
         return Some("Glide time");
+    }
+    match key {
+        "macro1" => return Some("Macro 1"),
+        "macro2" => return Some("Macro 2"),
+        "macro3" => return Some("Macro 3"),
+        "macro4" => return Some("Macro 4"),
+        "macro5" => return Some("Macro 5"),
+        "macro6" => return Some("Macro 6"),
+        "macro7" => return Some("Macro 7"),
+        "macro8" => return Some("Macro 8"),
+        _ => {}
     }
     if let Some(suffix) = key
         .strip_prefix("osc1.")
@@ -77,6 +89,38 @@ pub fn rotary_control_caption(key: &str) -> Option<&'static str> {
             "resonance" => Some("Resonance"),
             "drive" => Some("Drive"),
             "vowel" => Some("Vowel"),
+            _ => None,
+        };
+    }
+    if let Some(suffix) = key
+        .strip_prefix("env1.")
+        .or_else(|| key.strip_prefix("env2."))
+        .or_else(|| key.strip_prefix("env3."))
+    {
+        return match suffix {
+            "attack" => Some("Attack"),
+            "decay" => Some("Decay"),
+            "sustain" => Some("Sustain"),
+            "release" => Some("Release"),
+            "attack_curve" => Some("Attack bend"),
+            "decay_curve" => Some("Decay bend"),
+            "release_curve" => Some("Release bend"),
+            _ => None,
+        };
+    }
+    if let Some(suffix) = key
+        .strip_prefix("lfo1.")
+        .or_else(|| key.strip_prefix("lfo2."))
+        .or_else(|| key.strip_prefix("lfo3."))
+        .or_else(|| key.strip_prefix("lfo4."))
+    {
+        return match suffix {
+            "rate" => Some("Free rate"),
+            "fine" => Some("Fine"),
+            "phase" => Some("Phase"),
+            "width" => Some("Width"),
+            "delay" => Some("Delay"),
+            "fade" => Some("Fade"),
             _ => None,
         };
     }
@@ -689,24 +733,37 @@ mod tests {
     }
 
     #[test]
-    fn production_rotary_captions_cover_oscillator_filter_and_voice_continuous_keys() {
+    fn production_rotary_captions_cover_primary_continuous_keys() {
         for descriptor in rizz_dsp::forge::params::DESCRIPTORS.iter() {
-            let production_prefix = descriptor.key.starts_with("osc1.")
-                || descriptor.key.starts_with("osc2.")
-                || descriptor.key.starts_with("filter1.")
-                || descriptor.key.starts_with("filter2.")
-                || descriptor.key == "glide.time";
-            if production_prefix && matches!(descriptor.taper, Taper::Linear | Taper::Log) {
+            let key = descriptor.key;
+            let production_key = key.starts_with("osc1.")
+                || key.starts_with("osc2.")
+                || key.starts_with("filter1.")
+                || key.starts_with("filter2.")
+                || key.starts_with("env1.")
+                || key.starts_with("env2.")
+                || key.starts_with("env3.")
+                || (key.starts_with("lfo") && !key.contains(".step."))
+                || key.starts_with("macro")
+                || key == "glide.time";
+            if production_key && matches!(descriptor.taper, Taper::Linear | Taper::Log) {
                 assert!(
-                    rotary_control_caption(descriptor.key).is_some(),
-                    "missing caption for {}",
-                    descriptor.key
+                    rotary_control_caption(key).is_some(),
+                    "missing caption for {key}"
                 );
             }
         }
         for key in ROTARY_HOST_BACKED_KEYS {
             assert!(rotary_control_caption(key).is_some(), "missing {key}");
         }
+        assert_eq!(rotary_control_caption("macro8"), Some("Macro 8"));
+        assert_eq!(
+            rotary_control_caption("env2.release_curve"),
+            Some("Release bend")
+        );
+        assert_eq!(rotary_control_caption("lfo4.rate"), Some("Free rate"));
+        assert_eq!(rotary_control_caption("lfo1.step.1.value"), None);
+        assert_eq!(rotary_control_caption("matrix.1.depth"), None);
     }
 
     #[test]
@@ -732,15 +789,23 @@ mod tests {
         assert!((d.plain("filter1.cutoff").unwrap() - 4000.).abs() < 1e-6);
         assert!(rotary_control_begin(&d, "filter1.mode").is_none());
         let envelope_snapshot = ScalarSnapshot::bind(&d, "env1.attack").unwrap();
-        assert!(
-            rotary_control_view(
-                bounds,
-                &envelope_snapshot,
-                false,
-                ScalarGestureVisualState::Idle,
-            )
-            .is_err()
+        let envelope = rotary_control_view(
+            bounds,
+            &envelope_snapshot,
+            false,
+            ScalarGestureVisualState::Idle,
+        )
+        .unwrap();
+        assert_eq!(envelope.text.caption, "Attack");
+        assert_eq!(envelope.accessibility.label, "Attack · env1.attack");
+
+        let mut macro_transaction = rotary_control_begin(&d, "macro1").unwrap();
+        assert!(rotary_control_type(&mut macro_transaction, &mut d, "0.75").unwrap());
+        assert_eq!(
+            macro_transaction.commit(&mut d).unwrap(),
+            super::super::ScalarGestureEnd::Commit { changed: true }
         );
+        assert_eq!(d.value("macro1"), Some(json!(0.75)));
     }
 
     #[test]

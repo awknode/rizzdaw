@@ -90,11 +90,7 @@ pub struct Editor {
 }
 
 fn production_rotary_control(key: &str) -> bool {
-    key.starts_with("osc1.")
-        || key.starts_with("osc2.")
-        || key.starts_with("filter1.")
-        || key.starts_with("filter2.")
-        || key == "glide.time"
+    forge_control::rotary_control_caption(key).is_some()
 }
 
 impl Editor {

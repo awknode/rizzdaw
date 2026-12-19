@@ -956,6 +956,58 @@ fn production_rotary_controls_cover_oscillator_and_voice_scalars() {
     assert_eq!(h.state().1.plain("glide.time"), Some(0.25));
 }
 
+#[test]
+fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+    for label in [
+        "Free rate · lfo1.rate",
+        "Phase · lfo1.phase",
+        "Attack · env1.attack",
+        "Decay · env1.decay",
+        "Release bend · env1.release_curve",
+    ] {
+        assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
+    }
+
+    let decay_before = h.state().1.plain("env1.decay").unwrap();
+    h.get_by_label("Decay · env1.decay").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.state().1.plain("env1.decay").unwrap() > decay_before);
+
+    let rate_before = h.state().1.plain("lfo1.rate").unwrap();
+    h.get_by_label("Free rate · lfo1.rate").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.state().1.plain("lfo1.rate").unwrap() > rate_before);
+
+    h.state_mut().0.page = Page::Instrument;
+    h.run_steps(5);
+    h.get_by_label("Macro 1 · macro1").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch()["set"]["macro1"], json!(0.01));
+}
+
 fn playable_harness(size: egui::Vec2) -> Harness<'static, (Editor, Draft)> {
     Harness::builder()
         .with_size(size)
