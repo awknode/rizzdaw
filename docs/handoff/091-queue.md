@@ -12,13 +12,13 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 |---|---|
 | U | `1422144e4304af85f890e97ca8edafc51b34de18` playable Studio, track switch and stale audition |
 | F | `876a0d09c7c2278dffa0e8f53c49e2d13cc4ce82` Plugin through matrix caption fix |
-| P | `dfa641f5dd64ba32c721dcf7adfdcc7f135746b3` [PL-UNITS-15 + caption correction](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7867608070); exact I VM, seven-control native acceptance outstanding |
-| H | `3581ba0926ecc1287d49d732d005d1894cfc5c4a` [historical entry implementation](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7867119236); rejected e0da27f3 retired |
+| P | `dfa641f5dd64ba32c721dcf7adfdcc7f135746b3` PL-VOICE-26 receipt base; percent parsing superseded by H |
+| H | `21e6bbcc2468f09e5c55914d6c53e2a0c56e676f` [accepted unit matrix and seven typed edits](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867842235), I VM |
 | D | `22050bfbfb8ad2a1f000582f21da6be69e88c13b` [PL-KEY-21](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7867237699) native OS keyboard state and explicit host flags |
 | V | `9fda784ea8fe9050d9c14fcdf4638c916a87642f` historical IF-MACRO-09 receipt base only. Superseded for consumption. |
 | E | `0bd33652eb9f4c9449b6d8c09b479675eab87898` [corrected IF-VOICE-08](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867279821), VM `adff5fab8bbd34a0586ed6e8996c138c78afed0c` |
 | G | `fa963a085edcd804928088be4083a8a0b1bd5a86` Reedlight and sample-accurate pressure worker |
-| Q | `00e2baedba935d325d8263e6882283c9568c3660` phrase worker and bass fold study |
+| Q | `a5048ffe32d82e83d9149a7f08ed623b6dac8d06` Low Tide, gate-counting score worker and two pressure recipes |
 | T | `8bd5097a4735f4d2995a71c119b67d812aaa8df8` first playable test lineage |
 | R | `0a0fb07e880c4768fb991839e367569b99c3c2f3` rack reduction and arrangement duplicate tests |
 | L | `ac6dc72d36d6b96960cb0f28da7011120b21aae7` [Studio picker](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867199708), I VM verified |
@@ -64,7 +64,7 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | QA-RUNE-30 | ACTIVE | L | Use Studio browser to find a sound, step past a filter boundary and cancel; exercise focus and history on two real tracks. | Integrator |
-| QA-UNITS-31 | READY | P+I | Preserve in-flight native successor work. Seven typed edits, exact gesture counts, unit parse failures with sentinel unchanged and clipped error caption. Check ID 02 = filter2.cutoff, 04 = osc2.pos; dB on level only. | Plugin |
+| QA-PRESS-32 | READY | H+Q | Native test host: load Breath, send channel pressure on held chord and after release. Confirm controls reach the intended slot and compare reset/recall with an unpressed control. | Plugin + Linux |
 | QA-MOVE-26 | READY | N | Drag clips between tracks with overlapping automation, inspect destination FX, undo and reopen; check original lane offsets. | Linux |
 | QA-MIDI-27 | READY | N | MIDI file with running status and mixed velocity-zero note-offs: import, transpose selection, export, compare timestamps and orphan keys. | Linux |
 | QA-SWITCH-20 | READY | U | Alternate instrument tracks during preview preparation with distinct edits. Invalidate one via removal; verify no stale audio or incorrect history using native handlers. | Integrator |
@@ -80,7 +80,7 @@ Own `task/forge-plugin`, VST3 host adapters, native editor and host fixtures. Pr
 |---|---|---|---|---|
 | PL-VOICE-26 | ACTIVE | P+E | Supersedes PL-VOICE-23. Bind voice/glide and modulated zero-base eligibility with explicit sounding-note edit boundary, balanced cancellation and instance recall. | QA |
 | PL-GRID-25 | READY | D | Export first differing stereo words and table identities from a passing local historical PPQ fixture for [Linux discrepancy](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7867423860). Preserve original hashes. | Linux |
-| PL-WIRE-20 | READY | P+Y | Take Y through replacement and state recall, inspect actual via and depth, then reject damaged routes without replacing the edited instance. | RE + Integrator |
+| PL-WIRE-20 | READY | H+Y | Take Y through replacement and state recall, inspect actual via and depth, then reject damaged routes without replacing the edited instance. | RE + Integrator |
 | PL-TOUCH-16 | READY | F | Complete a musical edit while resizing across layout thresholds. Verify capture and balanced end on view loss, no wrong destination after reflow. | QA |
 | PL-RECALL-17 | READY | F | During sustained playback load an edited route-bearing preset. Prove no stale route writes or stranded note on stop, same-history restart on clean instance. | Linux + QA |
 | PL-TAB-18 | READY | F | Restore the last reachable instrument section and scroll position on view recreation per instance; clamp after resize, never serialize UI into the patch. | QA |
@@ -123,19 +123,17 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-DUAL-36 | ACTIVE | G | Split pressure and velocity into independent acoustic gestures on the Reedlight pair; verify fast release and no second attack at pressure pickup. | Both hosts |
-| LX-PAN-37 | READY | G | Compare high/low stereo image with fixed inversions in the pressure phrase, target width retained without bass cancellation in mono. | Interface |
-| LX-TEMPO-38 | READY | G | Evaluate identical offbeat pressure accents at slow, original and fast tempo; compare tick and envelope alignment and cutoff movement. | Plugin |
-| LX-ROOM-39 | READY | G | Add synchronous mono audition to the existing comparison player with explicit gain reset on blind reveal, current-position and loop tests. | Owner |
-| LX-BREATH-40 | READY | G | Play a repeated phrase with expression lifted during release. Isolate release-only modulation from new note tails and show whether a second chord can alter the first. | Both hosts |
-| LX-STRIKE-41 | READY | G | Test velocity mapping with changing register on the same pressure lane. Quantify first-attack separation versus same-velocity color variation. | Interface |
-| LX-TRANSIENT-42 | READY | G | Calibrate attack width and transient drift on the pressure phrase at four rates and odd-sized blocks. Keep exact note boundaries and first audible frame separate. | QA |
+| LX-STEMS-44 | ACTIVE | Q+L+H | Replay Low Tide on both archived engine pins. Exact 127/511 samples, gates, tail state, and input substitution controls. | Both hosts |
+| LX-PRESSURE-45 | READY | Q+H | Compare a per-sample pressure curve with sparse timestamped host events. Locate audible or measurable deviation and the true adapter semantics. | Plugin |
+| LX-CHOKE-46 | READY | Q | Stress Breath at the voice limit with sustained chords and a new attack. Quantify steals and time to quiet with a fast-release control. | Both hosts |
+| LX-LOOP-47 | READY | Q | Seek into an active chord and render a second loop. Distinguish phase reset, note chase and stale key state from expected fade. | QA |
+| LX-PRINT-48 | READY | R+X | Verify macro edit render-key behavior against a fresh mapped print. Separate harmless invalidation from a reactivated stale print. | RE |
 | LX-GRID-13 | BLOCKED | W+A | Local control and candidate match but historical Plugin identity disagrees in both, awaiting passing-platform samples from PL-GRID-25. | Plugin |
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
 
-- [QA control](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7867648941) accepts PL-KEY-21 on D only. PL-ENTRY-14 is incomplete there. PL-UNITS-15 and PL-CAPTION-24 delivered on `dfa641f5`, awaiting native evidence. LX-DAMP-35 rejected automatic resonance edits at `6bc2ec2d` after transposition and attack checks.
+- [QA-UNITS-31](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867806725) closed PL-UNITS-15 and PL-ENTRY-14 at H (64/64, 7/7, 166 native tests). GDI 0→11 remains an observation. LX-DAMP-35 rejected automatic resonance edits. LX-DUAL-36 through LX-TIDE-43 delivered at Q: two optional pressure instruments, five repeatable stems and a mono listening switch.
 
 - [QA-METER-28](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867473024) closes LX-METER-16 and LX-ARR-10 (49/49 native); [QA-LOOP-18](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867454032) accepted in offline scope. RE-UNITS-23 and RE-PRINT-24 delivered [together](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7867468677). LX-SUSTAIN-29 and LX-FOCUS-31 delivered at `46ebbd01`; LX-PRESS-32, LX-CHORD-33 and LX-VOWEL-34 at G (static vowel endpoints only).
 
