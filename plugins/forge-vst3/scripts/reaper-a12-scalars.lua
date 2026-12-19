@@ -174,6 +174,7 @@ local function loop()
     postrelease_logged = true
     log('postrelease frame=' .. tostring(frames))
     log_state('postrelease_state', frames)
+    log('postrelease_complete frame=' .. tostring(frames))
   end
 
   if contention_started and not final_saved and exists(finaltoken) then

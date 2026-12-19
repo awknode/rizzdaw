@@ -401,7 +401,7 @@ def main():
         contested = wait_param(proc, log_path, 1, 2, 0.4, 8.0)
         trace.append({"event": "host_contention_value_observed_after_release", "time": time.time(), "value": contested})
         postrelease_token.write_text("ready\n")
-        a11.wait_for_log(proc, log_path, r"^postrelease frame=", 4)
+        a11.wait_for_log(proc, log_path, r"^postrelease_complete frame=", 4)
         postrelease_text = log_path.read_text(errors="replace")
         postrelease_state = parse_state(postrelease_text, "postrelease_state")
         postrelease_contested = postrelease_state.get((1, 2))
@@ -511,6 +511,14 @@ def main():
         abs(final_readback.get((1, index), 999.0) - (0.4 if index == 2 else input_targets.get(index, expected))) <= TOLERANCE
         for _, index, expected in CONTROL_ORDER
     )
+    input_lane2_readback_correct = all(
+        abs(input_readback.get((2, index), 999.0) - ready_state.get((2, index), -999.0)) <= TOLERANCE
+        for _, index, _ in CONTROL_ORDER
+    )
+    final_lane2_readback_correct = all(
+        abs(final_readback.get((2, index), 999.0) - ready_state.get((2, index), -999.0)) <= TOLERANCE
+        for _, index, _ in CONTROL_ORDER
+    )
 
     comparisons = {
         "input_reopened_params_equal": input_params == input_reopened_params,
@@ -526,6 +534,8 @@ def main():
         "independent_instance_stable": independent_instance_stable,
         "input_reopened_scalar_readback_correct": input_readback_correct,
         "final_reopened_scalar_readback_correct": final_readback_correct,
+        "input_reopened_lane2_readback_correct": input_lane2_readback_correct,
+        "final_reopened_lane2_readback_correct": final_lane2_readback_correct,
     }
 
     passed = all(
@@ -540,6 +550,8 @@ def main():
             comparisons["independent_instance_stable"],
             comparisons["input_reopened_scalar_readback_correct"],
             comparisons["final_reopened_scalar_readback_correct"],
+            comparisons["input_reopened_lane2_readback_correct"],
+            comparisons["final_reopened_lane2_readback_correct"],
             visual["input_changed_from_initial"],
             visual["compact_expanded_changed"],
             visual["contention_changed_from_input"],
