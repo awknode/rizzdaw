@@ -296,6 +296,9 @@ impl Editor {
     }
 
     fn draft_compare_chrome(&mut self, ui: &mut Ui, draft: &mut Draft) {
+        if !draft.dirty() && !self.draft_compare.comparing() {
+            return;
+        }
         let view = match self.draft_compare.view(draft) {
             Ok(view) => view,
             Err(error) => {
