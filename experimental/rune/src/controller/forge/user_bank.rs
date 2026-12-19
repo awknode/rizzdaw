@@ -1,0 +1,478 @@
+//! Read-only snapshots of a folder of Forge portable session JSON files.
+//! The browser holds a validated entry, never a mutable row index or a name
+//! to resolve against the factory. Applying it needs no bank file access.
+
+use super::*;
+use rizz_dsp::forge::params::{DESCRIPTORS, DESTINATIONS, V1};
+use rizz_engine::forge_live::{self, RecipeStateClass};
+use rizz_engine::forge_patch::RecipeBanks;
+use std::{collections::BTreeMap, fs, io::Read};
+
+const MAX_ENTRIES: usize = 1024;
+const MAX_FILES: usize = 256;
+const MAX_BYTES: u64 = 192 * 1024; // forge_live::decode_session_state
+
+#[derive(Clone, Debug)]
+pub struct UserPreset {
+    path: PathBuf,
+    name: String,
+    recipe_state: RecipeStateClass,
+    patch: Arc<str>,
+}
+
+impl UserPreset {
+    /// Embedded preset identity, or the file stem for an unlabeled patch.
+    /// A file stem is for display only; never invent a factory reference.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Display Legacy as compatibility input, not proof of recipe parity.
+    pub fn recipe_state(&self) -> RecipeStateClass {
+        self.recipe_state
+    }
+
+    /// Validated Studio patch with the session's seven host bases folded in.
+    pub fn patch_json(&self) -> &str {
+        &self.patch
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct UserBank {
+    presets: Vec<UserPreset>,
+    issues: Vec<String>,
+}
+
+impl UserBank {
+    /// Poll with `try_recv`. Folder-level errors reject the entire scan: a
+    /// truncated directory could hide a conflicting identity. Invalid files
+    /// and all members of duplicate groups are excluded and listed in issues.
+    pub fn scan(folder: PathBuf) -> std::io::Result<mpsc::Receiver<Result<Self, String>>> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("rune-forge-user-bank".into())
+            .spawn(move || {
+                let result = Self::load(&folder)
+                    .map_err(|e| format!("Forge bank {}: {e:#}", folder.display()));
+                let _ = tx.send(result);
+            })?;
+        Ok(rx)
+    }
+
+    pub fn presets(&self) -> &[UserPreset] {
+        &self.presets
+    }
+
+    pub fn issues(&self) -> &[String] {
+        &self.issues
+    }
+
+    fn load(folder: &Path) -> Result<Self> {
+        let mut paths = Vec::new();
+        for (index, entry) in fs::read_dir(folder)?.enumerate() {
+            ensure!(
+                index < MAX_ENTRIES,
+                "Choose a folder with at most {MAX_ENTRIES} entries"
+            );
+            let path = entry?.path();
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                ensure!(
+                    paths.len() < MAX_FILES,
+                    "Split the bank into folders of at most {MAX_FILES} JSON files"
+                );
+                paths.push(path);
+            }
+        }
+        paths.sort();
+        let mut bank = Self::default();
+        let mut names = BTreeMap::<String, Vec<UserPreset>>::new();
+        let mut tables = RecipeBanks::default();
+        for path in paths {
+            match read_preset(&path, &mut tables) {
+                Ok(preset) => names
+                    .entry(preset.name.to_lowercase())
+                    .or_default()
+                    .push(preset),
+                Err(error) => bank.issues.push(format!("{}: {error:#}", path.display())),
+            }
+        }
+        for group in names.into_values() {
+            if group.len() == 1 {
+                bank.presets.extend(group);
+            } else {
+                for preset in group {
+                    bank.issues.push(format!(
+                        "{}: duplicate Forge identity {:?}. Give each preset a unique name and rescan.",
+                        preset.path.display(), preset.name
+                    ));
+                }
+            }
+        }
+        Ok(bank)
+    }
+}
+
+fn read_preset(path: &Path, tables: &mut RecipeBanks) -> Result<UserPreset> {
+    let metadata = fs::symlink_metadata(path)?;
+    ensure!(
+        metadata.is_file(),
+        "Expected a regular JSON file, not a link or directory"
+    );
+    ensure!(metadata.len() <= MAX_BYTES, "Forge session exceeds 192 KiB");
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    let state = forge_live::decode_session_state(&bytes)
+        .context("Check the Forge session, parameters and recipe identities")?;
+    // The envelope decoder validates recipe identities, not every scalar or
+    // route. Bind the original string before Value can discard repeated keys
+    // or a host override can mask a malformed saved control.
+    tables.bind(&state.patch_json).map_err(anyhow::Error::msg)?;
+    let mut patch: Value = serde_json::from_str(&state.patch_json)?;
+    ensure!(patch["set"].is_object(), "Expected a Forge control map");
+    // Serde can decode a positional sequence as a struct. Studio edits
+    // matrix assignments by field name, so require the named wire shape.
+    ensure!(
+        patch.get("route").is_none_or(|rows| rows
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(Value::is_object))),
+        "Expected named Forge matrix assignments"
+    );
+    let name = patch["preset"]
+        .as_str()
+        .or_else(|| path.file_stem()?.to_str())
+        .context("Give the unlabeled patch a UTF-8 file name")?;
+    ensure!(
+        !name.is_empty()
+            && name.trim() == name
+            && !name.chars().any(char::is_control)
+            && !name.contains(['\u{2028}', '\u{2029}'])
+            && name.chars().count() <= 64,
+        "Use a nonblank Forge name of at most 64 characters without surrounding spaces or controls"
+    );
+    let name = name.to_owned();
+    let base = forge_live::patch_parameters(&state.patch_json);
+    // PROGRAM is a host selector, not a reason to reload the factory. The
+    // performance lanes are transient and cannot be embedded in a Studio slot.
+    ensure!(
+        state.params[forge_live::WHEEL..forge_live::PROGRAM]
+            == base[forge_live::WHEEL..forge_live::PROGRAM],
+        "Reset wheel, pressure, bend, pedal and note switches before exporting this preset"
+    );
+    for (i, descriptor) in DESCRIPTORS.iter().take(DESTINATIONS).enumerate() {
+        if state.params[i] != base[i] {
+            patch["set"][descriptor.key] = json!(state.params[i]);
+        }
+    }
+    let canonical = patch.to_string();
+    tables.bind(&canonical).map_err(anyhow::Error::msg)?;
+    Ok(UserPreset {
+        path: path.into(),
+        name,
+        recipe_state: state.recipe_state,
+        patch: canonical.into(),
+    })
+}
+
+/// Map the portable bases into the destination's actual manual controls.
+/// Keep existing routing, labels, automation and unmapped controls intact.
+/// An incompatible custom sweep must not silently clamp the imported sound.
+fn prepare_rack(doc: &Document, owner: TrackId, patch: &str) -> Result<Document> {
+    let track = doc.track(owner).context("Missing Forge track")?;
+    RackInputs::read(track).map_err(anyhow::Error::msg)?;
+    let Some(mut rack) = MusicRack::read(track).map_err(anyhow::Error::msg)? else {
+        return Ok(doc.clone());
+    };
+    if rack.bypass {
+        return Ok(doc.clone());
+    }
+    let params = forge_live::patch_parameters(patch);
+    let mut data = fields(track).map_err(anyhow::Error::msg)?;
+    // As in live::sync_glide, widen only an unautomated stock M7 when the
+    // portable glide exceeds the historic 250 ms sweep.
+    if rack == default_rack(rack.macros)
+        && data.get(RACK_KEY) == Some(&default_mappings(DEFAULT_GLIDE_END))
+        && params[6] * FULL_GLIDE_END > DEFAULT_GLIDE_END
+        && !rizz_engine::rack::macro_lanes::Lanes::read(track)
+            .map_err(anyhow::Error::msg)?
+            .lanes
+            .iter()
+            .any(|lane| lane.target == "rack.macro.7")
+    {
+        data.insert(RACK_KEY.into(), default_mappings(FULL_GLIDE_END));
+    }
+    // RackInputs already validated the map and unique destinations. One
+    // macro may own several destinations; their required values must agree.
+    let mappings = data
+        .get(RACK_KEY)
+        .and_then(|v| v["mappings"].as_array())
+        .context("Missing Forge mappings")?;
+    let mut assigned = [None; 8];
+    for mapping in mappings {
+        let number = mapping["macro"]
+            .as_u64()
+            .filter(|n| (1..=8).contains(n))
+            .context("Invalid macro number")? as usize;
+        let target = mapping["target"]
+            .as_str()
+            .and_then(|key| key.strip_prefix("forge."))
+            .context("Invalid rack target")?;
+        let index = usize::from(
+            V1::destination(target)
+                .context("Invalid Forge destination")?
+                .0,
+        );
+        let desc = &DESCRIPTORS[index];
+        let endpoint = |key: &str| {
+            mapping[key]
+                .as_f64()
+                .and_then(|v| desc.normalize(v))
+                .context("Invalid macro range")
+        };
+        let start = endpoint("start")?;
+        let end = endpoint("end")?;
+        let value = ((params[index] - start) / (end - start)) as f32;
+        ensure!(
+            (0.0..=1.0).contains(&value),
+            "{target} is outside macro {number}'s range. Widen the mapping or choose another track."
+        );
+        let previous = assigned[number - 1].replace(value);
+        ensure!(
+            previous.is_none_or(|prior| prior == value),
+            "Macro {number} needs conflicting values. Unlink its destinations or choose another track."
+        );
+        rack.macros[number - 1] = value;
+    }
+    data.insert(MusicRack::KEY.into(), serde_json::to_value(rack)?);
+    let updated = pack(track, data);
+    RackInputs::read(&updated).map_err(anyhow::Error::msg)?;
+    replace_track(doc, owner, updated)
+}
+
+impl DocumentController {
+    /// Apply the captured sound to the selected live MIDI track, or install
+    /// its first instrument on ordinary editable MIDI. No compatibility print
+    /// conversion, external preset reference, or intermediate history entry.
+    pub fn assign_user_preset(&mut self, track: TrackId, preset: &UserPreset) -> Result<()> {
+        self.ensure_forge_editable(track)?;
+        let doc = self.project();
+        let owner = doc.track(track).context("Select a MIDI track")?;
+        let (candidate, id) = if live::checked_marker(owner)? {
+            let slot = owner
+                .native_instrument()
+                .context("Unverified live Forge instrument")?;
+            ensure!(slot.enabled, "Enable Forge before choosing a user preset");
+            ((**doc).clone(), slot.id)
+        } else {
+            ensure!(!has_forge(owner), "Select editable MIDI, not a Forge print");
+            retained::check_assignment(owner)?;
+            let patch = serde_json::from_str(preset.patch_json())?;
+            (
+                install_default_rack(doc, track, initial_macro_values(&patch))?,
+                DeviceId::new(),
+            )
+        };
+        let edited = prepare_rack(&candidate, track, preset.patch_json())?;
+        let slot = NativeInstrumentSlot {
+            id,
+            enabled: true,
+            patch_json: preset.patch_json().into(),
+        };
+        self.commit_live_edit(
+            edited,
+            track,
+            slot,
+            format!("Assign user Forge preset {}", preset.name()),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizzdaw_cli::Staging;
+    use std::time::Duration;
+
+    fn session(name: &str, class: RecipeStateClass) -> Result<String> {
+        let patch = json!({"version":1,"preset":name,"set":{
+            "osc1.table":"Basic","osc1.pos":0.2,"filter1.resonance":0.42
+        },"route":[{"slot":3,"source":"velocity","dest":"osc1.pos","depth":0.2}]})
+        .to_string();
+        let mut params = forge_live::patch_parameters(&patch);
+        params[2] = 0.75;
+        params[6] = 0.5;
+        Ok(forge_live::encode_session_state(&patch, params, class)?)
+    }
+
+    fn scan(path: &Path) -> Result<UserBank> {
+        UserBank::scan(path.into())?
+            .recv_timeout(Duration::from_secs(20))?
+            .map_err(anyhow::Error::msg)
+    }
+
+    #[test]
+    fn scan_rejects_ambiguous_names_bad_recipes_and_masked_controls() -> Result<()> {
+        let dir = Staging::new(&std::env::temp_dir())?;
+        let folder = dir.path();
+        let exact = session("User reed", RecipeStateClass::Exact)?;
+        fs::write(folder.join("one.JSON"), &exact)?;
+        fs::write(
+            folder.join("two.json"),
+            session("Legacy reed", RecipeStateClass::Legacy)?,
+        )?;
+        for (file, name) in [("a", "Clash"), ("b", "clash"), ("blank", "  ")] {
+            fs::write(
+                folder.join(format!("{file}.json")),
+                session(name, RecipeStateClass::Exact)?,
+            )?;
+        }
+        let mut bad: Value = serde_json::from_str(&exact)?;
+        bad["recipes"]["osc2"]["revision"] = json!(0);
+        fs::write(folder.join("wrong-revision.json"), bad.to_string())?;
+        let mut bad: Value = serde_json::from_str(&exact)?;
+        bad["patch"] = json!(r#"{"version":1,"preset":"Bad","set":{"osc1.pos":2}}"#);
+        fs::write(folder.join("masked.json"), bad.to_string())?;
+        fs::write(folder.join("huge.json"), vec![0; MAX_BYTES as usize + 1])?;
+        fs::write(folder.join("not-a-session.txt"), "ignored")?;
+        let bank = scan(folder)?;
+        assert_eq!(bank.presets().len(), 2, "{:?}", bank.issues());
+        assert_eq!(bank.presets()[0].recipe_state(), RecipeStateClass::Legacy);
+        assert_eq!(bank.presets()[1].recipe_state(), RecipeStateClass::Exact);
+        assert_eq!(bank.issues().len(), 6);
+        assert_eq!(
+            bank.issues()
+                .iter()
+                .filter(|s| s.contains("duplicate Forge identity"))
+                .count(),
+            2
+        );
+        assert!(
+            bank.issues()
+                .iter()
+                .any(|s| s.contains("masked.json") && s.contains("osc1.pos"))
+        );
+        assert_eq!(fs::read_to_string(bank.presets()[1].path())?, exact);
+        Ok(())
+    }
+
+    #[test]
+    fn unnamed_sessions_use_the_stem_only_for_display_and_reject_held_controls() -> Result<()> {
+        let dir = Staging::new(&std::env::temp_dir())?;
+        let patch = r#"{"version":1,"set":{"osc1.pos":0.25}}"#;
+        let mut params = forge_live::patch_parameters(patch);
+        let session =
+            |values| forge_live::encode_session_state(patch, values, RecipeStateClass::Exact);
+        fs::write(dir.path().join("Ballast.json"), session(params)?)?;
+        params[forge_live::SUSTAIN] = 1.;
+        fs::write(dir.path().join("Pedal.json"), session(params)?)?;
+        let bank = scan(dir.path())?;
+        assert_eq!(bank.presets().len(), 1);
+        let preset = &bank.presets()[0];
+        assert_eq!(preset.name(), "Ballast");
+        assert_eq!(patch_preset(preset.patch_json()), None);
+        assert_eq!(patch_control(preset.patch_json(), "osc1.pos"), Some(0.25));
+        assert_eq!(bank.issues().len(), 1);
+        assert!(bank.issues()[0].contains("pedal"));
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_folder_is_not_published_as_a_partial_bank() -> Result<()> {
+        let dir = Staging::new(&std::env::temp_dir())?;
+        for i in 0..=MAX_FILES {
+            fs::write(dir.path().join(format!("{i}.json")), "{}")?;
+        }
+        assert!(
+            scan(dir.path())
+                .unwrap_err()
+                .to_string()
+                .contains("Split the bank")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn captured_sound_keeps_midi_slot_and_one_step_undo_after_bank_disappears() -> Result<()> {
+        let dir = Staging::new(&std::env::temp_dir())?;
+        let path = dir.path().join("reed.json");
+        fs::write(&path, session("User reed", RecipeStateClass::Exact)?)?;
+        let bank = scan(dir.path())?;
+        let sound = bank.presets().first().context("No captured sound")?;
+        fs::remove_file(&path)?;
+        let song = DocumentController::create(&dir.path().join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(song, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let clip = ctl.append_midi(track)?;
+        let empty = ctl
+            .project()
+            .track(track)
+            .unwrap()
+            .clip(clip)
+            .unwrap()
+            .clone();
+        ctl.add_note(&empty, 0, 67, 91)?;
+        let plain = ctl.project().clone();
+        ctl.assign_user_preset(track, sound)?;
+        assert!(live_midi(ctl.project().track(track).unwrap()));
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&plain, ctl.project()));
+
+        ctl.assign_live_preset(track, "Wobble 1/8T")?;
+        let before = ctl.project().clone();
+        let old = before.track(track).unwrap();
+        let depth = ctl.undo_stack().undo_len();
+        // A 20 Hz cutoff cannot be represented by the active 80–8000 Hz
+        // sweep. Do not clamp it or publish a partially changed rack.
+        let mut outside: Value = serde_json::from_str(&session("Low", RecipeStateClass::Exact)?)?;
+        outside["params"][0] = json!(0.0);
+        fs::write(&path, outside.to_string())?;
+        let other = scan(dir.path())?;
+        let low = other.presets().first().context("Missing low preset")?;
+        let error = ctl.assign_user_preset(track, low).unwrap_err();
+        assert!(error.to_string().contains("filter1.cutoff"), "{error}");
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert_eq!(ctl.undo_stack().undo_len(), depth);
+        fs::remove_file(&path)?;
+        ctl.assign_user_preset(track, sound)?;
+        let after = ctl.project().clone();
+        let updated = after.track(track).unwrap();
+        let slot = updated.native_instrument().unwrap();
+        assert_eq!(slot.id, old.native_instrument().unwrap().id);
+        assert!(Arc::ptr_eq(
+            updated.clip(clip).unwrap(),
+            old.clip(clip).unwrap()
+        ));
+        assert_eq!(after.media(), before.media());
+        assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+        let patch: Value = serde_json::from_str(&slot.patch_json)?;
+        assert_eq!(patch["preset"], "User reed");
+        assert_eq!(patch["set"]["osc1.pos"], 0.75);
+        assert_eq!(patch["set"]["filter1.resonance"], 0.42);
+        assert_eq!(patch["route"][0]["slot"], 3);
+        let rack = forge_rack(updated).map_err(anyhow::Error::msg)?.unwrap();
+        assert_eq!(rack.macros[2], 0.75);
+        assert_eq!(rack.macros[6], 0.5);
+        assert!(ctl.undo()? && Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()? && Arc::ptr_eq(&after, ctl.project()));
+        let saved = dir.path().join("Saved.rizz");
+        ctl.save_as(&saved)?;
+        let reopened = project::load(&saved)?;
+        let owner = reopened.document.track(track).unwrap();
+        assert_eq!(owner.native_instrument(), Some(slot));
+        assert_eq!(owner.clip(clip), old.clip(clip));
+        ctl.set_track_locked(track, true)?;
+        let locked = ctl.project().clone();
+        assert!(ctl.assign_user_preset(track, sound).is_err());
+        assert!(Arc::ptr_eq(&locked, ctl.project()));
+        Ok(())
+    }
+}

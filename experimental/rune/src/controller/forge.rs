@@ -8,6 +8,7 @@
 
 mod live;
 mod retained;
+pub mod user_bank;
 pub use rizz_engine::forge_score::live_midi;
 
 use super::*;

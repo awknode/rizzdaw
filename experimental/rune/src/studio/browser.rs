@@ -24,6 +24,9 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+#[path = "browser/user_presets.rs"]
+mod user_presets;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Files,
@@ -56,6 +59,7 @@ pub enum ImportDestination {
 }
 
 pub struct State {
+    user_presets: user_presets::State,
     core: BrowserLibrary,
     preview: BrowserPreview,
     search: TextEdit,
@@ -77,6 +81,7 @@ pub struct State {
 }
 
 pub fn open_forge(s: &mut Studio) {
+    s.browser.user_presets.open = false;
     s.browser.mode = Mode::Forge;
     s.browser.row_scroll.set(0.0);
     s.browser.polled_row = 0;
@@ -101,7 +106,8 @@ impl State {
     /// Whether browser-owned background metadata, decode, or preset rendering
     /// is still producing the visible state.
     pub fn work_active(&self) -> bool {
-        self.preview.is_busy()
+        self.user_presets.busy()
+            || self.preview.is_busy()
             || self.core.is_scanning()
             || matches!(self.core.list_status(), ListStatus::Loading)
     }
@@ -112,6 +118,7 @@ impl State {
         let query = core.preferences().query.clone();
         let volume = core.preferences().volume;
         let mut state = Self {
+            user_presets: Default::default(),
             core,
             preview,
             search: TextEdit::default(),
@@ -793,6 +800,7 @@ pub(super) fn stop_preview(s: &mut Studio) {
 
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let mut changed = s.browser.core.poll();
+    changed |= user_presets::poll(s, tx);
     let row_height = s.browser.row_height.get().max(1.0);
     let row = (s.browser.row_scroll.get() / row_height).floor() as isize;
     if row != s.browser.polled_row {
@@ -951,7 +959,13 @@ fn sidebar(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
                 .gap(4. * u)
                 .h(30. * u)
                 .child(mode_button(p, Mode::Forge, s.browser.mode, "Forge", 66.))
-                .child(p.label("factory presets", 10.5, 520., p.dim)),
+                .child(p.control(
+                    "browser-user-bank",
+                    "User presets…",
+                    128.,
+                    false,
+                    user_presets::open,
+                )),
         )
         .child(p.label("PLACES", 10.5, 760., p.dim).h(18. * u));
     for (index, path) in browser_index::system_locations().into_iter().enumerate() {
@@ -1896,6 +1910,9 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    if s.browser.user_presets.open {
+        return user_presets::view(s, p, w, h);
+    }
     let u = p.scale;
     let sidebar_w = 238. * u;
     let preview_w = (334. * u).min((w * 0.34).max(280. * u));
@@ -2810,6 +2827,78 @@ mod tests {
 
     fn isolated_runtime() -> anyhow::Result<(Runtime<Studio>, PathBuf)> {
         isolated_at((1280., 720.))
+    }
+
+    #[test]
+    fn user_bank_import_filter_and_apply_survive_a_removed_folder() -> anyhow::Result<()> {
+        use rizz_engine::forge_live::{self, RecipeStateClass};
+        use std::time::{Duration, Instant};
+        let (mut rt, root) = isolated_at((1920., 1080.))?;
+        let folder = root.join("My sounds");
+        std::fs::create_dir(&folder)?;
+        for name in ["Brass", "Reed"] {
+            let patch =
+                serde_json::json!({"version":1,"preset":name,"set":{"osc1.pos":0.2}}).to_string();
+            let session = forge_live::encode_session_state(
+                &patch,
+                forge_live::patch_parameters(&patch),
+                RecipeStateClass::Exact,
+            )?;
+            std::fs::write(folder.join(format!("{name}.json")), session)?;
+        }
+        let source = crate::Controller::create(&root.join("Bank Session.rizz"))?;
+        rt.state.song = crate::Score::load(&source, true)?;
+        let id = rt.state.song.ctl.add_forge_track("Wobble 1/8T")?;
+        rt.state.song.reindex();
+        let index = rt
+            .state
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .position(|t| t.id() == id)
+            .unwrap();
+        rt.state.select_track(index);
+        rt.state.switch(crate::Page::Browser);
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.click("browser-user-bank");
+        rt.frame(0.016);
+        rt.click("user-preset-path");
+        key(&mut rt, rune::Key::Text(folder.to_str().unwrap().into()));
+        rt.click("user-preset-import");
+        let start = Instant::now();
+        while rt.find("user-preset-apply-1").is_none() {
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "{}",
+                rt.state.notice
+            );
+            rt.frame(0.016);
+            std::thread::yield_now();
+        }
+        rt.click("user-preset-pin-1");
+        rt.click("user-preset-favourites");
+        rt.frame(0.016);
+        assert!(rt.find("user-preset-apply-0").is_none());
+        std::fs::remove_dir_all(&folder)?;
+        let before = rt.state.song.doc().clone();
+        rt.click("user-preset-apply-1");
+        rt.frame(0.016);
+        let track = rt.state.song.doc().track(id).unwrap();
+        let slot = track.native_instrument().unwrap();
+        assert_eq!(
+            rizzdaw_rune::controller::forge::patch_preset(&slot.patch_json).as_deref(),
+            Some("Reed"),
+            "{}",
+            rt.state.notice
+        );
+        assert_eq!(track.clips(), before.track(id).unwrap().clips());
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        drop(rt);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     fn isolated_at(size: (f32, f32)) -> anyhow::Result<(Runtime<Studio>, PathBuf)> {
