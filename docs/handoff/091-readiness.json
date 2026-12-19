@@ -2322,15 +2322,16 @@
     "baseline_revision": "745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8",
     "baseline_version": "0.9.0",
     "build_toolchain": [
-      "Rust 1.100.1 pinned by rust-toolchain.toml",
-      "Windows x64 MSVC for native release verification",
-      "Linux x86-64 GNU for platform-independent release-engineering checks",
-      "Python 3.12+ for smoke/compatibility checks"
+      "Rust/cargo 1.100.1 pinned by rust-toolchain.toml (exact producer evidence recorded)",
+      "Windows x64 MSVC Build Tools 2022 17.14.36623.8; producer toolset 14.44.35207 / cl 19.44.35219 / link 14.44.35219",
+      "Windows x64 MSVC cl 19.44.35230 on QA cloud verification host",
+      "Python 3.13.7 producer / Python 3.13.12 QA repack, both zlib 1.3.1",
+      "Linux x86-64 GNU for platform-independent release-engineering checks"
     ],
     "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
-    "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-scope-pending-hardware-source-and-owner-gates",
+    "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-and-native-source-scope-pending-residual-interactive-hardware-and-owner-gates",
     "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
-    "generated_utc": "2026-12-19T03:34:10Z",
+    "generated_utc": "2026-12-19T03:39:12Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 exact final ZIP is privately delivered and QA-accepted within artifact/package/cloud-VM scope, but no publication, tag or release until physical hardware rows, final source gate, remaining owner decisions and explicit owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -3326,6 +3327,11 @@
           "label": "owner QA \u00a77 receipt direction",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860109435"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -3436,6 +3442,11 @@
           "label": "Owner P2/Rune disposition direction",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7859883657"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -3727,6 +3738,16 @@
           "label": "RE physical evidence pre-review with P2 long-title defect",
           "type": "repository",
           "path": "docs/evidence/091-final-rc4-physical-pre-review.json"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-qa-section7-closeout-review.json"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -3737,7 +3758,7 @@
       "required_verification": "Native hardware-backed capture/tree_check, snapshot and keyboard evidence on the exact RC4 artifact, plus explicit owner acceptance if differences remain",
       "status": "in_progress",
       "title": "Real-GPU visual review and interactive keyboard/GUI acceptance remain required before publishing",
-      "current_evidence": "Cloud keyboard/z-order evidence passed, but real-GPU visual review and physical interactive acceptance remain open. RE pre-review of current producer physical captures confirms real GPU/audio/DPI host classes but rejects PHYS-P2-longtitle as non-evidence because the harness hardcoded missing longtitle/Song.rizz; correction/recapture required."
+      "current_evidence": "Cloud keyboard/z-order evidence passed and the exact native gate is complete within cloud scope with five owner-accepted WARP-only pixel diffs. Corrected PHYS-P2 is accepted producer-run evidence for the scripted long-title row, but real hardware-GPU visual parity and physical interactive keyboard/GUI acceptance remain open."
     },
     {
       "evidence": [
@@ -4681,13 +4702,24 @@
           "label": "machine-readable owner decision ingest",
           "path": "docs/evidence/091-owner-release-decisions.json",
           "type": "repository"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-qa-section7-closeout-review.json"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "verify-windows-full-gate",
       "owner": "Windows Verification Agent",
-      "status": "in_progress",
-      "title": "Full native Windows repository gate passes on the final exact RC4 candidate"
+      "status": "passed",
+      "title": "Full native Windows repository gate passed on the final exact RC4 candidate within accepted cloud-VM WARP-deviation scope",
+      "notes": "QA consolidated \u00a77 closeout passed exact detached 251cba2f: check.ps1 actual exit 1 solely from five owner-accepted WARP-only rizz-ui pixel diffs; fmt/perf/journeys/clippy/test-fault/deny/cleanroom passed, test counted 1,452 passed / 5 WARP-only failed / 25 ignored, locked persistence fault injection passed 88/88, and focused Rune Studio invalidation/close/quit tests passed 5/5. Physical hardware-GPU review remains separate."
     },
     {
       "evidence": [
@@ -4868,6 +4900,11 @@
           "label": "integrator interactive verification and delegation",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819684200"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -4892,6 +4929,11 @@
           "label": "36107ba3 integrator physical-hardware producer claims",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7852073263"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -4926,13 +4968,24 @@
           "label": "machine-readable owner decision ingest",
           "path": "docs/evidence/091-owner-release-decisions.json",
           "type": "repository"
+        },
+        {
+          "label": "QA consolidated \u00a77 closeout ingest",
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-qa-section7-closeout-review.json"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
       "id": "verify-windows-gpu-snapshots",
       "owner": "Windows integrator",
       "status": "in_progress",
-      "title": "WARP software-renderer differences are owner-accepted; one real-GPU visual review remains required before publishing"
+      "title": "WARP software-renderer differences are owner-accepted; one real-GPU visual review remains required before publishing",
+      "notes": "The five final-candidate cloud failures are retained explicitly as owner-accepted WARP/software-renderer pixel diffs (8-27 px). Real hardware-GPU visual review remains required before publication or must receive explicit owner disposition."
     },
     {
       "evidence": [
@@ -4980,6 +5033,11 @@
           "label": "Windows integrator owner-laptop physical report",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859836994"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
@@ -5066,6 +5124,11 @@
           "label": "Final release-notes gate correctly refuses open blockers",
           "type": "repository",
           "path": "docs/evidence/091-release-notes-final-gate.json"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "recommendation",
@@ -5269,6 +5332,11 @@
           "label": "owner QA \u00a77 receipt direction",
           "type": "reported",
           "url": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7860109435"
+        },
+        {
+          "label": "final C1 residual list machine-readable",
+          "type": "repository",
+          "path": "docs/evidence/091-final-residual-list.json"
         }
       ],
       "gate_type": "existing_gate",
