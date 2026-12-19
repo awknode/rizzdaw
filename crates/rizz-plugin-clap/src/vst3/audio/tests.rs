@@ -352,12 +352,16 @@ fn stereo_gain_chunk_offsets_normalized_feedback_and_lifetime() {
     assert_eq!(r, l.map(|x| x * -0.5));
     assert!(!controls.pending());
     use PluginParamChange::Value;
+    // The echoing probe also reports the no-change predecessor points required
+    // by the VST3 jump encoding.
     assert_eq!(
         controls.take_changes(),
         [
             Value(10, 0.5),
+            Value(10, 0.5),
             Value(10, 0.25),
             Value(20, 0.125),
+            Value(10, 1.),
             Value(10, 1.),
             Value(10, 0.)
         ]

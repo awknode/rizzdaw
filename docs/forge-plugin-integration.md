@@ -417,6 +417,16 @@ Implemented and covered by the embedded host harness:
   output is distinct from both a continuous-clock reference and an explicit
   gate retrigger reference, identifying the audible change as the transport
   clock discontinuity rather than a gate reset;
+- direct oscillator-level native-host steps: at 100 BPM the Studio rack macro
+  lane opens `forge.osc1.level` at tick 960 (sample 28,800) and closes it at
+  tick 1088 (sample 32,640). Native instrument parameter events are steps, so
+  the native VST3 host translates each interior edge with the VST3 jump
+  encoding: the previous value at the preceding sample followed by the new
+  value at the transition sample. A staged bundle across 1024-sample native
+  host chunks is bit-identical to direct shared Forge rendering of the
+  corresponding Studio lane on both the upward and downward edges. External
+  host-supplied VST3 automation queues remain piecewise-linear input; this
+  encoding is only the native host's step-event adaptation;
 - block-size-independent rendering across uniform 32-1024 sample blocks and
   irregular changing block sizes;
 - pitch bend through the shared voice path;

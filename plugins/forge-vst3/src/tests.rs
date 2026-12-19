@@ -1,10 +1,17 @@
 use super::*;
-use rizz_core::{ConstantTempoMap, DeviceId, TempoBpm, TrackId};
+use rizz_core::{
+    ConstantTempoMap, DeviceId, NativeInstrumentSlot, Passthrough, Rgb, TempoBpm, Track, TrackId,
+};
 use rizz_dsp::forge::{matrix::Source, recipes};
 use rizz_engine::{
     forge_live::ControlHook,
-    forge_node::{ForgeNode, LiveEvent, LiveGate, control_id},
+    forge_node::{
+        ForgeNode, LiveEvent, LiveGate, control_id,
+        lanes::{RACK_KEY, RackInputs},
+    },
     forge_patch::{RecipeBanks, table_references},
+    mix::MusicRack,
+    rack::macro_lanes,
 };
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -13657,6 +13664,37 @@ fn pressure_slur_direct_queues() -> Vec<(usize, &'static [(i32, f64)])> {
     ]
 }
 
+fn direct_pressure_slur_step_render(
+    patch: &str,
+    live: &[LiveEvent],
+    frames: usize,
+    queues: &[(usize, &[(i32, f64)])],
+) -> Stereo {
+    let expanded: Vec<_> = queues
+        .iter()
+        .map(|&(control, points)| {
+            let mut stepped = Vec::new();
+            let mut previous = None;
+            for &(at, value) in points {
+                if at > 0
+                    && let Some(previous_value) = previous
+                    && previous_value != value
+                {
+                    stepped.push((at - 1, previous_value));
+                }
+                stepped.push((at, value));
+                previous = Some(value);
+            }
+            (control, stepped)
+        })
+        .collect();
+    let expanded_refs: Vec<_> = expanded
+        .iter()
+        .map(|(control, points)| (*control, points.as_slice()))
+        .collect();
+    direct_pressure_slur_render(patch, live, frames, &expanded_refs)
+}
+
 fn direct_pressure_slur_render(
     patch: &str,
     live: &[LiveEvent],
@@ -13954,6 +13992,118 @@ fn manual_glide_reset_before_slur_matches_clean_instance() {
     );
 }
 
+fn step_macro_track() -> (String, Track) {
+    let fields = serde_json::json!({
+        (MusicRack::KEY): {
+            "version":1,"name":"Monitor","instrument":true,"bypass":false,
+            "labels":["A","B","C","D","Level","F","G","H"],"macros":[0,0,0,0,0,0,0,0],
+            "chains":[{"name":"Forge","mute":false,"gain_db":0,"pan":0,"tone":"Silk",
+                "keys":[0,127],"velocities":[1,127],"transpose":0,"swing":0,"beats":1,"stages":[]}]
+        },
+        (RACK_KEY): {"version":1,"mappings":[
+            {"macro":5,"target":"forge.osc1.level","start":0,"end":1}
+        ]},
+        (macro_lanes::KEY): {"version":1,"lanes":[{"target":"rack.macro.5","points":[
+            {"tick":0,"value":0,"shape":"step"},
+            {"tick":960,"value":0.5,"shape":"step"},
+            {"tick":1088,"value":0,"shape":"step"}
+        ]}]}
+    });
+    let patch = serde_json::json!({
+        "version":1,
+        "set":{"osc1.level":0,"osc2.level":0,"filter1.mode":"off",
+            "env1.sustain":1,"lfo1.global":true,"lfo1.sync":"1/32"},
+        "route":[{"slot":1,"source":"lfo1","dest":"osc1.level","depth":0}]
+    })
+    .to_string();
+    let track = Track::new(TrackId::new(), "Monitor", Rgb::new(1, 2, 3))
+        .with_native_instrument(Some(NativeInstrumentSlot {
+            id: DeviceId::new(),
+            enabled: true,
+            patch_json: patch.clone(),
+        }))
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    (patch, track)
+}
+
+fn direct_studio_step_render(raw: &str, track: &Track, frames: usize) -> Stereo {
+    let mut banks = RecipeBanks::default();
+    let mut patch = banks.bind(raw).unwrap();
+    patch.rack = RackInputs::read(track).unwrap();
+    let tempo = TempoBpm::new(100.).unwrap();
+    let map = ConstantTempoMap::new(tempo, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let positions: Vec<_> = (0..frames as i64).collect();
+    let events = vec![LiveEvent {
+        sample: 0,
+        gate: LiveGate::NoteOn {
+            lane: 0,
+            key: 69,
+            velocity: 1.,
+        },
+    }];
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    node.render_live(&positions, &events, &mut left, &mut right, &mut ());
+    (left, right)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_oscillator_level_steps_match_studio_lane() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    const FRAMES: usize = 34_000;
+    let (patch, track) = step_macro_track();
+    let state = native_vst3_state_envelope(&interchange_state_bytes(&patch));
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+    let instance = rizz_core::PluginInstanceId::new();
+    host.authorize_instrument(instance, FORGE_ID).unwrap();
+    assert_eq!(
+        host.restore_instance(FORGE_ID, "Forge", instance, Some(&state)),
+        rizz_plugin_clap::host_service::RestoreOutcome::Restored
+    );
+    let (mut processor, _) = host.checkout_processor(instance, 48_000, 1024).unwrap();
+
+    let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(8);
+    events.note(0, 1, 69, 127);
+    events.parameter(28_800, ID_OSC1_LEVEL, 0.5);
+    events.parameter(32_640, ID_OSC1_LEVEL, 0.);
+    let mut left = vec![0.; FRAMES];
+    let mut right = vec![0.; FRAMES];
+    let tempo = TempoBpm::new(100.).unwrap();
+    let map = ConstantTempoMap::new(tempo, 48000).unwrap();
+    let time = rizz_plugin_clap::PluginTransport::new(&map, 0, true, None);
+    processor.play_at(&mut left, &mut right, &events, time);
+    drop(processor);
+    host.poll();
+    assert!(!host.is_active(instance));
+    host.remove_instance(instance);
+
+    let plugin = (left, right);
+    let studio = direct_studio_step_render(&patch, &track, FRAMES);
+    assert_eq!(
+        stereo_bits(&plugin),
+        stereo_bits(&studio),
+        "native host oscillator-level steps diverged from the corresponding Studio lane"
+    );
+    assert!(
+        plugin
+            .0
+            .iter()
+            .chain(&plugin.1)
+            .any(|sample| sample.abs() > 0.001),
+        "native oscillator-level step comparison must render audible output"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn rizzdaw_native_host_pressure_bend_manual_glide_slur_matches_shared_runtime() {
@@ -14005,7 +14155,7 @@ fn rizzdaw_native_host_pressure_bend_manual_glide_slur_matches_shared_runtime() 
     let plugin = (left.to_vec(), right.to_vec());
     let live = pressure_slur_live_events();
     let queues = pressure_slur_direct_queues();
-    let direct = direct_pressure_slur_render(&patch, &live, FRAMES, &queues);
+    let direct = direct_pressure_slur_step_render(&patch, &live, FRAMES, &queues);
     assert_eq!(
         stereo_bits(&plugin),
         stereo_bits(&direct),
