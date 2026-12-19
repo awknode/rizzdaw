@@ -84,10 +84,13 @@ def run(out):
     legacy, trial, fixed = results.values()
     def audio(r):
         return r['onset'], r['hash'], r['cutoff_hash']
-    if not (len(fixed) == 8 and fixed.keys() == trial.keys() == legacy.keys()
+    if not (len(fixed) == 10 and fixed.keys() == trial.keys() == legacy.keys()
             and trial['tie_95']['onset'] == '367' and legacy['tie_zero']['onset'] == '368'
             and audio(legacy['tie_zero']) == audio(fixed['tie_zero']) == audio(fixed['tie_95'])
-            and all(fixed[k] == trial[k] for k in trial if k != 'tie_95')
+            and trial['tie_106']['onset'] == '367'
+            and audio(legacy['tie_106']) == audio(fixed['tie_106']) == audio(fixed['tie_zero'])
+            and all(audio(rows['reacquired']) == audio(rows['explicit']) for rows in results.values())
+            and all(fixed[k] == trial[k] for k in trial if k not in ('tie_95','tie_106'))
             and fixed['slow']['onset'] == '24000' and legacy['slow']['onset'] == '48000'):
         raise ValueError('Unexpected trace change')
     from forge_clock_match import match
@@ -108,5 +111,5 @@ def run(out):
     manifest = out/'pairs.json'
     manifest.write_text(json.dumps(dict(pairs=pairs, inputs=info), indent=2))
     build(manifest, out/'review.html')
-    print('Equivalent grid restored, other seven traces unchanged; A/B cases:',
+    print('Both equivalent grids restored, other eight traces unchanged; A/B cases:',
           [p['metrics']['changed_frames'] for p in pairs])

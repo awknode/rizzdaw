@@ -11,11 +11,13 @@ fn main() {
     for (name, hz, at, tempo, beat) in [
         ("tie_zero", 44100, 367, 120., 16. / 960.),
         ("tie_95", 44100, 367, 120., 16. / 960.),
+        ("tie_106", 44100, 367, 120., 16. / 960.),
         ("steady", 48000, 24000, 120., 1.),
         ("slow", 48000, 24000, 60., 1.),
         ("seek", 48000, 24000, 120., 4.),
         ("explicit", 48000, 48000, 60., 2.),
         ("tempo_only", 48000, 48000, 60., 2.),
+        ("reacquired", 48000, 48000, 60., 2.),
         ("invalid_ppq", 48000, 48000, 60., 2.),
     ] {
         let mut patch = Patch::wobble();
@@ -30,10 +32,15 @@ fn main() {
         match name {
             "tie_zero" => node.set_live_transport(120., 0, 0.),
             "tie_95" => node.set_live_transport(120., 95, 95. * 120. / (60. * 44100.)),
+            "tie_106" => node.set_live_transport(120., 106, 106. * (120. / (60. * 44100.))),
             _ => {
                 node.set_live_transport(120., 24000, 1.);
                 match name {
                     "tempo_only" => node.set_live_tempo(tempo),
+                    "reacquired" => {
+                        node.set_live_tempo(tempo);
+                        node.set_live_transport(tempo, at, beat);
+                    }
                     "invalid_ppq" => node.set_live_transport(tempo, at, f64::NAN),
                     _ => node.set_live_transport(tempo, at, beat),
                 }

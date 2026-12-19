@@ -8,7 +8,10 @@ pub(super) fn resolve(sample: i64, quarters: f64, bpm: f64, rate: u32) -> GridAn
     // Recover an integral tick-zero sample only when a forward conversion
     // reproduces the host PPQ exactly. Do not quantize nearby fractional grids.
     if offset.abs() < (1_u64 << 50) as f64
-        && offset * bpm / scale == quarters
+        && (offset * bpm / scale == quarters
+            || offset * (bpm / scale) == quarters
+            || offset / (scale / bpm) == quarters
+            || offset / f64::from(rate) * (bpm / 60.) == quarters)
         && let Some(zero) = sample.checked_sub(offset as i64)
     {
         return GridAnchor {
@@ -25,6 +28,25 @@ pub(super) fn resolve(sample: i64, quarters: f64, bpm: f64, rate: u32) -> GridAn
 #[cfg(test)]
 mod tests {
     use super::resolve;
+
+    #[test]
+    fn equivalent_host_conversions_at_tie_origins() {
+        for rate in [44_100, 88_200] {
+            let scale = 60. * f64::from(rate);
+            for sample in -367_i64..=367 {
+                let s = sample as f64;
+                for q in [
+                    s * 120. / scale,
+                    s * (120. / scale),
+                    s / (scale / 120.),
+                    s / f64::from(rate) * 2.,
+                ] {
+                    let grid = resolve(sample, q, 120., rate);
+                    assert_eq!((grid.sample, grid.tick), (0, 0.));
+                }
+            }
+        }
+    }
 
     #[test]
     fn signed_shifted_and_fractional_grids() {

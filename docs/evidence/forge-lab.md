@@ -92,6 +92,60 @@ readback verified 64 distinct rate/program/mode keys. `hashes.csv` SHA-256
 This is the Linux ABI test host and a Studio score reference; packaged plug-in
 loading, native Studio project binding and external host scheduling are separate.
 
+## Whole-instrument stress and pulse width
+
+At `2412f54c`, run `python3 -B "$slot" --quick python3 -B "$lab" stress "$D/stress"`
+and separately `python3 -B "$slot" --quick python3 -B "$lab" osc "$D/osc"`.
+Both stage just the probes over `6196e56e`, with `rizz-engine` and `rizz-dsp`
+optimized at level 3 in the dev profile. Measurements are Linux VPS observations.
+
+* 128/128 original recipes rendered a 48 kHz broken Dm9 → Bbmaj7–C → D phrase
+  with pedal, velocity, bends, cutoff automation and 120→96→120 BPM. Highest
+  sample peak 0.31236 (Tilt Table). Sixteen tails continued beyond the score;
+  all drained within 229376 extra frames. The additional eight dense factory
+  chords peaked at 0.54895. No sample overs in those scored passages.
+* Eight program roots × seven fixtures matched 127/511-frame scored PCM in
+  56/56 pairs. Derivatives add four-way unison and velocity → table position;
+  the dense four-voice limit forces steals. The pedal fixture uses separate IDs.
+  478000 guarded calls including extra tail renders, no allocations or invalid
+  samples. Tail extensions check drain and finiteness only. Hash of `stress.csv`:
+  `e69594b52165bf3127ef97e098e5ecaa4169c51c82276e873f389889e485a849`.
+* Edited cascades exceeded ±1 in 2/8 at 0.85 resonance and 8/8 at 1.0.
+  Pogo Post derivative peaked at 4.39054 (+12.85 dBFS). Float overs are a risk
+  downstream. Show actual output level while editing; retain factory gain.
+
+For held chords with two real oscillators per voice, each test used 512 warmup
+frames then 112 guarded callbacks. Twenty distributed cells cover four rates,
+1/4/8/16/32 voices and all seven block sizes; width, stack and motion vary by
+cell, so compare modes **within** each cell. 15 static hook controls reproduced
+stock. All 20 adaptive results exactly matched their selected mode.
+
+| Mode | Median paired p50 thread cost | Thread / wall budget misses per 2240 | Max post-warmup peak |
+|---|---:|---:|---:|
+| Stock | 1.000× | 224 / 224 | 0.7061 |
+| Fixed 2× | 1.892× | 487 / 508 | 0.7405 |
+| Fixed 4× | 3.408× | 673 / 677 | 0.7696 |
+| Adaptive once at preparation | 1.850× | 564 / 577 | 0.7405 |
+
+**Reject this adaptive rule for live use.** Choosing 4× for extreme width at
+≤48 kHz ignores simultaneous notes and unison. Fixed 2× was cheaper there.
+The FIR uses 65/129 taps, 16 host frames of lookahead and 64 KiB of stereo
+ring samples for 32 slots, plus prepared motion and metadata. This offline
+probe knows subsequent width and held pitch. Live seeks, note edges, changes
+of quality, latency reporting and state migration would require separate work.
+`osc.csv` SHA-256 `6520fe8dc3dd98fd228abe2f8a5e4a39168b6a05736c14cb3be25b8ca57e6e88`.
+
+### Additional host arithmetic
+
+`python3 -B "$slot" --quick python3 -B "$lab" clock "$D/grid2"`: two tests passed.
+At 44.1 kHz, multiplying frame 106 by a precomputed PPQ increment also yields
+onset 367 in the earlier trial. Accepting exact round-trips through four host
+conversions restored onset 368 and identical PCM and cutoff for 0/95/106.
+Eight other traces remained unchanged, including a tempo-only update followed
+by a valid anchor before the next render. Musical changed frames 0 / 207031.
+This checks immediate recovery; a gap spanning actual playback and historical
+session policy still need coverage. The experimental clock stays isolated.
+
 ## Private listening
 
 `python3 -B "$lab" gallery "$D/live" "$D/FactoryRoom"` checks all 128 original

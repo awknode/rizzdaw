@@ -34,7 +34,7 @@ def main(out):
         (out / (label + '.csv')).write_bytes(raw)
         rows = list(csv.DictReader(io.StringIO(raw.decode())))
         data = {r['case']: r for r in rows}
-        if len(rows) != 8 or len(data) != 8:
+        if len(rows) != 10 or len(data) != 10:
             raise ValueError('Missing or duplicate case')
         results.append(data)
     a, b = results
