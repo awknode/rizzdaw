@@ -535,6 +535,28 @@ pub fn rotary_playable_flow_layout(
     })
 }
 
+/// Resolve the canonical playable surface with the shared compact/expanded
+/// sizing policy. Expanded controls are selected only when they remain in one
+/// row and fit the host's logical width and height; otherwise the compact
+/// surface is used. Centering and scrolling remain host-owned.
+pub fn rotary_playable_flow_layout_auto(
+    available_width: f32,
+    available_height: f32,
+) -> Result<RotaryPlayableFlowLayout, String> {
+    if !available_height.is_finite() || available_height <= 0. {
+        return Err("Forge playable rotary flow requires finite positive height".into());
+    }
+    let expanded = rotary_playable_flow_layout(available_width, false)?;
+    let use_expanded = expanded.flow.rows == 1
+        && expanded.required_width <= available_width
+        && expanded.required_height <= available_height;
+    if use_expanded {
+        Ok(expanded)
+    } else {
+        rotary_playable_flow_layout(available_width, true)
+    }
+}
+
 /// Construct the complete logical view for one continuous production rotary
 /// scalar control. `snapshot` must bind a canonical linear/log control whose
 /// key has a shared production caption. Hosts rebind the snapshot after
@@ -951,6 +973,15 @@ mod tests {
         assert_eq!(expanded.flow.rows, 1);
         assert_eq!(expanded.required_width, 580.);
         assert_eq!(expanded.required_height, 122.);
+
+        let automatic_wide = rotary_playable_flow_layout_auto(600., 448.).unwrap();
+        assert!(!automatic_wide.flow.compact);
+        assert_eq!(automatic_wide.flow.rows, 1);
+        let automatic_short = rotary_playable_flow_layout_auto(600., 110.).unwrap();
+        assert!(automatic_short.flow.compact);
+        let automatic_narrow = rotary_playable_flow_layout_auto(300., 448.).unwrap();
+        assert!(automatic_narrow.flow.compact);
+        assert!(rotary_playable_flow_layout_auto(300., 0.).is_err());
         assert!(rotary_playable_flow_layout(0., true).is_err());
     }
 

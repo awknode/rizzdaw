@@ -496,8 +496,10 @@ impl Editor {
 
     fn playable_page(&mut self, ui: &mut Ui, draft: &mut Draft) {
         card(ui, "PLAYABLE CONTROLS", |ui| {
-            let compact = ui.available_width() < 640.;
-            let surface = forge_control::rotary_playable_flow_layout(ui.available_width(), compact);
+            let surface = forge_control::rotary_playable_flow_layout_auto(
+                ui.available_width(),
+                ui.clip_rect().height(),
+            );
             let Ok(surface) = surface else {
                 ui.colored_label(theme::WARNING, "Unavailable playable-control layout");
                 return;
