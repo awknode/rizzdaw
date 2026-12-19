@@ -44,7 +44,7 @@ fn step_choice(s: &mut Studio, target: Target, n: usize, suffix: &'static str, d
     edit(s, target, move |draft| {
         let width = 280.;
         let height = lfo_section_required_height(true);
-        let view = lfo_section_view(draft, n, width, height).map_err(|e| e)?;
+        let view = lfo_section_view(draft, n, width, height)?;
         let lane = match suffix {
             "shape" => &view.shape,
             "sync" => &view.sync,
@@ -117,6 +117,7 @@ fn choice(
     // invariant-disabled options — generic stepping would land on
     // combinations whole-patch validation rejects.
     let elem_key = format!("forge-deep-{key}");
+    let id = ChoiceId { target, n, suffix };
     let face = row()
         .center_y()
         .gap(4.)
@@ -127,7 +128,7 @@ fn choice(
         .help(format!(
             "{help} Page Up/Down selects a control. Arrows step the choice."
         ))
-        .child(text("‹").font(LABEL).color(t.accent))
+        .child(chevron(id, &elem_key, "‹", -1., "back", t))
         .child(
             text(value_text)
                 .font(rizzdaw_rune::design::NUMBER)
@@ -135,16 +136,46 @@ fn choice(
                 .max_lines(1)
                 .key(format!("{elem_key}-value")),
         )
-        .child(text("›").font(LABEL).color(t.accent));
-    finish_choice(face, elem_key, target, n, suffix, cursor, t, dock)
+        .child(chevron(id, &elem_key, "›", 1., "forward", t));
+    finish_choice(face, elem_key, id, cursor, t, dock)
+}
+
+/// One choice lane's identity: the instrument target plus the modulator
+/// index and choice suffix the invariant-aware stepping path resolves.
+#[derive(Clone, Copy)]
+struct ChoiceId {
+    target: Target,
+    n: usize,
+    suffix: &'static str,
+}
+
+/// The chevrons are real hit zones stepping backwards or forwards through
+/// the same invariant-aware path as the keyboard, so pointer and ring edits
+/// are indistinguishable in the draft.
+fn chevron(
+    id: ChoiceId,
+    elem_key: &str,
+    glyph: &'static str,
+    delta: f64,
+    zone: &str,
+    t: Tokens,
+) -> El {
+    let lane_key = elem_key.to_string();
+    rune::el()
+        .key(format!("{elem_key}-{zone}"))
+        .padding(4.)
+        .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+            super::dock::focus(s, tx, lane_key.clone());
+            step_choice(s, id.target, id.n, id.suffix, delta);
+            tx.instant();
+        })
+        .child(text(glyph).font(LABEL).color(t.accent))
 }
 
 fn finish_choice(
     face: El,
     elem_key: String,
-    target: Target,
-    n: usize,
-    suffix: &'static str,
+    id: ChoiceId,
     cursor: Option<Cursor>,
     t: Tokens,
     dock: &Dock,
@@ -153,9 +184,33 @@ fn finish_choice(
     let Some(cursor) = cursor else {
         return face.disabled(true);
     };
+    let press_key = elem_key.clone();
     let face = face
         .focus_ring(2., 1., t.text)
-        .on_step(move |s: &mut Studio, delta, _| step_choice(s, target, n, suffix, delta as f64))
+        .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+            super::dock::focus(s, tx, press_key.clone());
+            step_choice(s, id.target, id.n, id.suffix, 1.);
+            tx.instant();
+        })
+        .on_wheel(move |s: &mut Studio, wheel, tx| {
+            if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
+                return true;
+            }
+            let ticks = -wheel
+                .ticks
+                .unwrap_or_else(|| wheel.unrouted_dy.unwrap_or(wheel.dy) / 40.);
+            if !ticks.is_finite() || ticks == 0. {
+                return false;
+            }
+            // Wheel input need not start with a pointer down. Keep subsequent
+            // keyboard edits and the reflow anchor on the lane just edited.
+            cursor.move_by(s, tx, 0);
+            step_choice(s, id.target, id.n, id.suffix, f64::from(ticks));
+            true
+        })
+        .on_step(move |s: &mut Studio, delta, _| {
+            step_choice(s, id.target, id.n, id.suffix, delta as f64)
+        })
         .on_key_preview(move |s: &mut Studio, ev, tx| {
             if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
                 return false;
@@ -163,8 +218,10 @@ fn finish_choice(
             match ev.key {
                 rune::Key::PageUp => cursor.move_by(s, tx, -1),
                 rune::Key::PageDown => cursor.move_by(s, tx, 1),
-                rune::Key::Left | rune::Key::Down => step_choice(s, target, n, suffix, -1.),
-                rune::Key::Right | rune::Key::Up => step_choice(s, target, n, suffix, 1.),
+                rune::Key::Left | rune::Key::Down => {
+                    step_choice(s, id.target, id.n, id.suffix, -1.)
+                }
+                rune::Key::Right | rune::Key::Up => step_choice(s, id.target, id.n, id.suffix, 1.),
                 _ => return false,
             }
             true
@@ -177,7 +234,7 @@ fn finish_choice(
         }
     });
     dock.bind(face, elem_key, move |s, gesture, tx| match gesture {
-        Gesture::Step(delta) => step_choice(s, target, n, suffix, f64::from(delta)),
+        Gesture::Step(delta) => step_choice(s, id.target, id.n, id.suffix, f64::from(delta)),
         Gesture::Page(delta) => cursor.move_by(s, tx, delta),
         _ => (),
     })
@@ -259,22 +316,22 @@ fn preview_strip(view: &LfoSectionView, t: Tokens) -> El {
                 .size(width, height)
                 .a11y_hidden(),
         );
-    if view.preview.kind == LfoPreviewKind::RatePattern {
-        if let Some(pattern) = &view.preview.pattern {
-            let mut labels = row().gap(4.);
-            for step in pattern.steps.iter().take(16) {
-                labels = labels.child(
-                    text(format!("{}·{}", step.length, step.rate))
-                        .font(CAPTION)
-                        .color(t.secondary),
-                );
-            }
-            out = out.child(
-                el().size(width, height)
-                    .a11y_hidden()
-                    .child(col().padding(2.).child(el().h(height - 16.)).child(labels)),
+    if view.preview.kind == LfoPreviewKind::RatePattern
+        && let Some(pattern) = &view.preview.pattern
+    {
+        let mut labels = row().gap(4.);
+        for step in pattern.steps.iter().take(16) {
+            labels = labels.child(
+                text(format!("{}·{}", step.length, step.rate))
+                    .font(CAPTION)
+                    .color(t.secondary),
             );
         }
+        out = out.child(
+            el().size(width, height)
+                .a11y_hidden()
+                .child(col().padding(2.).child(el().h(height - 16.)).child(labels)),
+        );
     }
     out
 }
@@ -307,11 +364,15 @@ pub(super) fn view(
     let target = draft.target();
     let cursor = |focus_order: usize| {
         let index = focus_order - 1;
-        enabled.then(|| Cursor {
-            section,
-            index,
-            selected: state.anchor == index,
-        })
+        if enabled {
+            Some(Cursor {
+                section,
+                index,
+                selected: state.anchor == index,
+            })
+        } else {
+            None
+        }
     };
     let mut body = col()
         .size(w, height)

@@ -2370,6 +2370,187 @@ mod tests {
         Ok(())
     }
 
+    /// Pointer regression: cohesive choice and toggle lanes mutate through
+    /// the same canonical step path as the keyboard — chevron hit zones step
+    /// backwards and forwards, a lane press advances once, the wheel steps —
+    /// while every edit stays draft-only until Apply and Cancel restores.
+    #[test]
+    fn pointer_steps_choice_and_toggle_lanes_docked() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        enable_both_history_actions(&mut s, track)?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let original_patch = s.song.doc().tracks()[0]
+            .native_instrument()
+            .unwrap()
+            .patch_json
+            .clone();
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.016);
+        rt.frame(0.5);
+        // Section group 3 is the canonical filter-response page.
+        rt.update(|s, _| s.forge.controls.group = 3);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let plain = |rt: &Runtime<Studio>, key: &str| {
+            rt.state
+                .forge
+                .editor
+                .as_ref()
+                .and_then(|e| e.draft.value(key))
+        };
+        let committed = |rt: &Runtime<Studio>| {
+            rt.state.song.doc().tracks()[0]
+                .native_instrument()
+                .unwrap()
+                .patch_json
+                .clone()
+        };
+
+        // Multi-choice lane: the forward chevron steps exactly one choice
+        // and anchors the dock ring on the lane, so follow-up keyboard
+        // edits land where the pointer acted.
+        let mode0 = plain(&rt, "filter1.mode").expect("mode lane in draft");
+        reach(&mut rt, "forge-deep-filter1.mode");
+        rt.click("forge-deep-filter1.mode-forward");
+        rt.frame(0.016);
+        let mode1 = plain(&rt, "filter1.mode").unwrap();
+        assert_ne!(mode1, mode0, "forward chevron must step the choice");
+        assert_eq!(
+            active_control(&rt),
+            "forge-deep-filter1.mode",
+            "pointer press must anchor the dock ring on the lane"
+        );
+        // The back chevron reverses exactly that one step — had the press
+        // double-fired through the lane's own handler the value would
+        // differ from the original.
+        rt.click("forge-deep-filter1.mode-back");
+        rt.frame(0.016);
+        assert_eq!(
+            plain(&rt, "filter1.mode").unwrap(),
+            mode0,
+            "back chevron must reverse exactly one step"
+        );
+        // A press on the lane itself advances once, matching matrix lanes.
+        rt.click("forge-deep-filter1.mode");
+        rt.frame(0.016);
+        assert_ne!(
+            plain(&rt, "filter1.mode").unwrap(),
+            mode0,
+            "lane press must advance the choice"
+        );
+        rt.click("forge-deep-filter1.mode-back");
+        rt.frame(0.016);
+        assert_eq!(plain(&rt, "filter1.mode").unwrap(), mode0);
+
+        // The wheel steps through the same canonical path: upward ticks
+        // advance, downward ticks reverse.
+        let (x, y) = rt.find("forge-deep-filter1.mode").unwrap();
+        rt.wheel_event(rune::WheelEvent::new(0., -40.).at(x, y));
+        rt.frame(0.016);
+        let wheeled = plain(&rt, "filter1.mode").unwrap();
+        assert_ne!(wheeled, mode0, "wheel up must step the choice");
+        rt.wheel_event(rune::WheelEvent::new(0., 40.).at(x, y));
+        rt.frame(0.016);
+        assert_eq!(
+            plain(&rt, "filter1.mode").unwrap(),
+            mode0,
+            "wheel down must reverse the step"
+        );
+
+        // Boolean lane: canonical stepping clamps at both ends exactly like
+        // the keyboard arrows, so the forward zone turns feedback on and
+        // the back zone turns it off — one press, one step, never a double.
+        let negative0 = plain(&rt, "filter1.negative").expect("toggle lane in draft");
+        reach(&mut rt, "forge-deep-filter1.negative");
+        rt.click("forge-deep-filter1.negative-forward");
+        rt.frame(0.016);
+        let negative1 = plain(&rt, "filter1.negative").unwrap();
+        assert_ne!(negative1, negative0, "forward zone must step the boolean");
+        assert_eq!(active_control(&rt), "forge-deep-filter1.negative");
+        rt.click("forge-deep-filter1.negative-forward");
+        rt.frame(0.016);
+        assert_eq!(
+            plain(&rt, "filter1.negative").unwrap(),
+            negative1,
+            "boolean stepping clamps at the end like the keyboard arrows"
+        );
+        rt.click("forge-deep-filter1.negative-back");
+        rt.frame(0.016);
+        assert_eq!(
+            plain(&rt, "filter1.negative").unwrap(),
+            negative0,
+            "back zone must reverse the boolean step"
+        );
+
+        // Every pointer edit so far is draft-only: neither the document
+        // revision nor the printed patch moved.
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        assert_eq!(
+            committed(&rt),
+            original_patch,
+            "no print may reach the document"
+        );
+
+        // ENV retrigger is a second multi-choice lane, two group steps
+        // along the canonical pager (Filter1 -> Filter2 -> Envelope1);
+        // stepping it through the hit zones must behave identically.
+        reach(&mut rt, "forge-deep-next-group");
+        key(&mut rt, rune::Key::Enter);
+        reach(&mut rt, "forge-deep-next-group");
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let retr0 = plain(&rt, "env1.retrigger").expect("retrigger lane in draft");
+        reach(&mut rt, "forge-deep-env1.retrigger");
+        rt.click("forge-deep-env1.retrigger-forward");
+        rt.frame(0.016);
+        assert_ne!(
+            plain(&rt, "env1.retrigger").unwrap(),
+            retr0,
+            "retrigger forward chevron must step"
+        );
+        rt.click("forge-deep-env1.retrigger-back");
+        rt.frame(0.016);
+        assert_eq!(plain(&rt, "env1.retrigger").unwrap(), retr0);
+
+        // Cancel is transactional across every pointer edit: with a live
+        // retrigger step still uncommitted, cancelling discards it and the
+        // reopened draft matches the printed patch byte-for-byte.
+        rt.click("forge-deep-env1.retrigger-forward");
+        rt.frame(0.016);
+        assert_ne!(plain(&rt, "env1.retrigger").unwrap(), retr0);
+        reach(&mut rt, "forge-cancel");
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        assert_eq!(
+            committed(&rt),
+            original_patch,
+            "cancel must restore the patch"
+        );
+        assert!(rt.find("forge-edit").is_some(), "cancel closes the session");
+        let _ = track;
+        Ok(())
+    }
+
     #[test]
     fn osc1_section_waveform_edits_cancel_reopen() -> anyhow::Result<()> {
         let folder = Folder(

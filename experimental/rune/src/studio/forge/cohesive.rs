@@ -10,7 +10,7 @@ use super::edit;
 use rizz_vm::forge::Target;
 use rizz_vm::forge::control::ScalarControl;
 use rizzdaw_rune::design::{LABEL, NUMBER, Tokens};
-use rune::{El, row, text};
+use rune::{El, el, row, text};
 
 /// One canonical step of a discrete or boolean control through the shared
 /// scalar conversion, so stepping feel matches every other host exactly.
@@ -43,6 +43,26 @@ pub(super) fn choice_lane(
     dock: &Dock,
 ) -> El {
     let elem_key = format!("forge-deep-{key}");
+    // The chevrons are real hit zones: mouse musicians step backwards and
+    // forwards directly, while a press anywhere else on the lane advances
+    // one step — the same canonical gesture as the keyboard, so pointer and
+    // ring edits are indistinguishable in the draft.
+    let chevron_label = text_out.label.clone();
+    let chevron = |glyph: &'static str, delta: f64, zone: &str| {
+        let lane_key = elem_key.clone();
+        el().key(format!("{elem_key}-{zone}"))
+            .padding(4.)
+            .label(match delta {
+                d if d < 0. => format!("Step {} back", chevron_label),
+                _ => format!("Step {} forward", chevron_label),
+            })
+            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                super::dock::focus(s, tx, lane_key.clone());
+                step_control(s, target, key, delta);
+                tx.instant();
+            })
+            .child(text(glyph).font(LABEL).color(t.accent))
+    };
     let face = row()
         .center_y()
         .gap(4.)
@@ -54,7 +74,7 @@ pub(super) fn choice_lane(
             "{} Page Up/Down selects a control. Arrows step the choice.",
             text_out.help
         ))
-        .child(text("‹").font(LABEL).color(t.accent))
+        .child(chevron("‹", -1., "back"))
         .child(
             text(text_out.value_text)
                 .font(NUMBER)
@@ -62,7 +82,7 @@ pub(super) fn choice_lane(
                 .max_lines(1)
                 .key(format!("{elem_key}-value")),
         )
-        .child(text("›").font(LABEL).color(t.accent));
+        .child(chevron("›", 1., "forward"));
     finish_lane(face, elem_key, target, key, cursor, t, dock)
 }
 
@@ -93,8 +113,30 @@ fn finish_lane(
     let Some(cursor) = cursor else {
         return face.disabled(true);
     };
+    let press_key = elem_key.clone();
     let face = face
         .focus_ring(2., 1., t.text)
+        .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+            super::dock::focus(s, tx, press_key.clone());
+            step_control(s, target, key, 1.);
+            tx.instant();
+        })
+        .on_wheel(move |s: &mut Studio, wheel, tx| {
+            if wheel.cancelled || wheel.momentum || wheel.mods.cmd || wheel.mods.alt {
+                return true;
+            }
+            let ticks = -wheel
+                .ticks
+                .unwrap_or_else(|| wheel.unrouted_dy.unwrap_or(wheel.dy) / 40.);
+            if !ticks.is_finite() || ticks == 0. {
+                return false;
+            }
+            // Wheel input need not start with a pointer down. Keep subsequent
+            // keyboard edits and the reflow anchor on the lane just edited.
+            cursor.move_by(s, tx, 0);
+            step_control(s, target, key, f64::from(ticks));
+            true
+        })
         .on_step(move |s: &mut Studio, delta, _| step_control(s, target, key, delta as f64))
         .on_key_preview(move |s: &mut Studio, ev, tx| {
             if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo {
