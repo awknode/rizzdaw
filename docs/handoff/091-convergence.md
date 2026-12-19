@@ -95,10 +95,24 @@ layout size separately. Use representative client sizes, not exact window border
 - [x] **RE external pins**: Linux replayed 36 Welcome fixtures at `bb059728`.
   The CLI with both expected pins accepted synthetic `251cba2f` evidence,
   rejected `9f932476` and `fadfa7ee` substitutions and refused a lone pin.
-- [ ] **RE runtime**: reconcile the [v3 evidence](https://github.com/mojomast/rizzdaw/blob/bb0597288fdd7ef7aa453153aa8d2f232967517f/docs/handoff/091-welcome-recovery-evidence.template.json)
-  using `--expected-candidate-revision` and `--expected-candidate-tree` from the
-  reviewed pins below. Check executable identities. Keep inherited results attributed
-  separately. Linux consolidates the four reports before assembly.
+- [x] **RE runtime**: [concurrence `d917d486`](https://github.com/mojomast/rizzdaw/blob/d917d486fe5af91d120bc02bdc929d09de3d94ed/docs/evidence/091-rehearsal-251cba-re-source-concurrence.json).
+  RE independently measured the producer executable, inspected the six-test log
+  and four captures, and passed 8/8 with both external pins. `rows.json` is
+  interaction metadata; dimensions come from the v3 rows. Linux compared the
+  exact overlay, 38 source checks and 8 runtime checks with RE, all matching.
+  [Proceed once](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7859029124)
+  with private production from this detached source.
+
+RE's six referenced evidence SHA-256 digests reproduce directly for four reports
+and with Windows CRLF for the two original JSON inputs. For `git show d917d486:docs/evidence/…`
+the LF digests are:
+
+| File | SHA-256 (Git LF) | SHA-256 (original CRLF) |
+|---|---|---|
+| `091-rehearsal-251cba-producer-v3-evidence.json` | `5797f6f1d80666dd27646a5ba4922fb9882eb1d3effc17bec4c8dc978a192dc3` | `e51a70a1898953d6aadb835a374b2ecb7378c1eed20a28e76abcad8498435aae` |
+| `091-rehearsal-251cba-preartifact-composition-manifest.json` | `94cef1a9bf899955155e03aabcb593439420b7a9d5f000e90dec03220ca35fd1` | `6b3a47f4ac26b544bb306148da8f20b233b7ecd350467c4e4bb5c139a253cfae` |
+
+Always hash ZIP and executable bytes exactly as received.
 
 Use checker `69f2387435b2b0c764256d812196d655132ec087`, tree
 `32480559592ff84c92ef9e467b5648cffcf70f4d`, from the handoff branch, run in
@@ -128,12 +142,15 @@ explicit delta review and corresponding witness update before use.
 
 - [x] **Windows Integrator — source freeze**: [producer report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7858879280)
   identifies the detached reviewed commit/tree above, `composition-manifest-251c.json`
-  and 35/37 preliminary manifest checks. Archive identity and repack are pending.
+  and 35/37 preliminary manifest checks. Linux replayed the full source pins
+  with `d917d486:docs/handoff/check_composition_manifest.py`; all 37 outcomes
+  matched RE, including expected failures `artifact-identity` and
+  `deterministic-repack` until actual artifact bytes are supplied.
   Linux confirmed `scripts/package.ps1` and `scripts/package-readme.md` match
   `5d9d135c`; `scripts/zip_package.py` at `251cba2f` is separately pinned to
   blob `497496c525354b1c9ab2c65b26d2dc377178c192`. Root/Rune lockfile blobs:
   `78275963e7cbd883975968ee426fa462456e3ab0` / `89a4306b176365eee94cecf001aec76a675df6e3`.
-- [ ] **Windows Integrator — artifact**: after RE concurrence complete manifest
+- [ ] **Windows Integrator — artifact**: complete manifest
   (input effects, manual unions, lockfiles, extras, producer/archiver and
   witness). Produce one deterministic POSIX ZIP. Declare name, bytes, SHA-256,
   scope, sender, approved private route and intended Windows Verification receiver.
