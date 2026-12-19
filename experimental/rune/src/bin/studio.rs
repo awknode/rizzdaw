@@ -1277,6 +1277,17 @@ fn main() -> anyhow::Result<()> {
                 s.layout.bottom_tab = layout::BottomTab::Devices;
                 s.layout.bottom_open = true;
             }),
+            ("forge-matrix-docked", |s| {
+                forge::open_first_editor_matrix(s);
+                // Same direct layout writes as forge-editor-docked; the
+                // overflow geometry is the point of the scene: two matrix
+                // rows at docked heights must keep tabs and Apply pinned.
+                if s.page != Page::Arrange {
+                    s.switch(Page::Arrange);
+                }
+                s.layout.bottom_tab = layout::BottomTab::Devices;
+                s.layout.bottom_open = true;
+            }),
             ("forge-editor-docked", |s| {
                 forge::open_first_editor(s);
                 // Direct layout writes: bottom::select zooms when the tab is
