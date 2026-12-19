@@ -516,29 +516,29 @@ pub fn rotary_control(
                 ui.memory_mut(|memory| memory.request_focus(id));
             }
         }
-        if response.dragged() && !drag_cancelled {
-            if let (Some(transaction), Some(delta)) = (active.as_mut(), response.total_drag_delta())
-            {
-                let modifiers = ui.input(|input| rotary_modifiers(input.modifiers));
-                let mut drag = ui
-                    .data_mut(|data| data.get_temp(drag_state_key))
-                    .unwrap_or_else(|| rotary_control_drag_begin(transaction, modifiers));
-                match rotary_control_drag_input(
-                    &mut drag,
-                    transaction,
-                    draft,
-                    delta.x,
-                    delta.y,
-                    modifiers,
-                ) {
-                    Ok(true) => change = ScalarChange::Changed,
-                    Ok(false) => change = ScalarChange::Unchanged,
-                    Err(message) => {
-                        error = Some(active_transaction_error(active, draft, message));
-                    }
+        if response.dragged()
+            && !drag_cancelled
+            && let (Some(transaction), Some(delta)) = (active.as_mut(), response.total_drag_delta())
+        {
+            let modifiers = ui.input(|input| rotary_modifiers(input.modifiers));
+            let mut drag = ui
+                .data_mut(|data| data.get_temp(drag_state_key))
+                .unwrap_or_else(|| rotary_control_drag_begin(transaction, modifiers));
+            match rotary_control_drag_input(
+                &mut drag,
+                transaction,
+                draft,
+                delta.x,
+                delta.y,
+                modifiers,
+            ) {
+                Ok(true) => change = ScalarChange::Changed,
+                Ok(false) => change = ScalarChange::Unchanged,
+                Err(message) => {
+                    error = Some(active_transaction_error(active, draft, message));
                 }
-                ui.data_mut(|data| data.insert_temp(drag_state_key, drag));
             }
+            ui.data_mut(|data| data.insert_temp(drag_state_key, drag));
         }
         let escape = ui.input(|input| input.key_pressed(Key::Escape));
         if escape && active.is_some() {

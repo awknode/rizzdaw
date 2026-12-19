@@ -371,6 +371,36 @@ fn narrow_editor_accessible_controls_and_cancel() {
     assert_eq!(h.state().1.patch(), &before);
 }
 
+#[test]
+fn compact_cancel_restores_simple_scalar_edit() {
+    let mut d = fixture();
+    let before = d.patch().clone();
+    d.set_plain("osc1.pos", 0.53).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(420., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d, action): &mut (Editor, Draft, Option<Action>)| {
+                if let Some(a) = e.show(ui, d, Inputs::default()) {
+                    *action = Some(a);
+                }
+            },
+            (Editor::default(), d, None),
+        );
+    h.run_steps(3);
+    for label in ["Custom preset name", "Save custom preset"] {
+        let rect = h.get_by_label(label).rect();
+        assert!(
+            rect.left() >= 0. && rect.right() <= 420.,
+            "{label} compact rect {rect:?}"
+        );
+    }
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert_eq!(h.state().2, Some(Action::Cancel));
+    assert_eq!(h.state().1.patch(), &before);
+}
+
 fn bank(d: &Draft) -> Vec<Preset> {
     (1..=128)
         .map(|n| {
@@ -1382,12 +1412,16 @@ fn save_custom_preset_returns_validated_candidate_without_mutating_draft() {
     h.run_steps(2);
     h.event(egui::Event::Text("  My Bass  ".into()));
     h.run_steps(3);
+    assert_eq!(h.state().0.save_name, "  My Bass  ", "typed custom name");
     h.get_by_label("Save custom preset").click();
     h.run_steps(3);
 
-    let Some(Action::SavePreset(preset)) = h.state().2.clone() else {
-        panic!("expected SavePreset action, got {:?}", h.state().2);
-    };
+    let preset = h
+        .state()
+        .0
+        .save_preset_request
+        .clone()
+        .unwrap_or_else(|| panic!("expected save preset request"));
     assert_eq!(preset.name, "My Bass");
     assert_eq!(preset.patch["preset"], json!("My Bass"));
     assert_eq!(preset.patch["set"]["osc1.pos"], before["set"]["osc1.pos"]);

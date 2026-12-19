@@ -194,9 +194,11 @@ impl eframe::App for App {
                     Ok(message) => message,
                     Err(error) => format!("Apply rejected before host mutation: {error}"),
                 },
-                Action::SavePreset(preset) => self.save_custom_preset(preset),
                 Action::Cancel => "Cancelled · native slot unchanged".into(),
             };
+        }
+        if let Some(preset) = self.editor.take_save_preset_request() {
+            self.notice = self.save_custom_preset(preset);
         }
         self.sync_mappings();
     }

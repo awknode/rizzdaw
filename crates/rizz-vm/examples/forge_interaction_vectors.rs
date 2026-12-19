@@ -63,6 +63,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let factory_browser = match vectors::validate_factory_browser_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let session_workflow = match vectors::validate_session_workflow(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -71,12 +85,16 @@ fn main() {
             "topology_vector_count": topology_reports.len(),
             "rotary_control_count": rotary.controls.len(),
             "accessibility_control_count": accessibility.controls.len(),
+            "factory_browser_row_count": factory_browser.compact.row_count,
+            "session_workflow_reopen_revision": session_workflow.reopened_revision,
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
             "stale_apply": stale_apply,
             "rotary": rotary,
             "accessibility": accessibility,
+            "factory_browser": factory_browser,
+            "session_workflow": session_workflow,
         }))
         .expect("serialize vector reports")
     );

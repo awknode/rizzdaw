@@ -2,7 +2,11 @@
 use crate::vm::forge::{
     Mapping, WOBBLE_RATES,
     analysis::LfoShape,
-    browser::{PresetBrowseKey, PresetBrowser, custom_preset_from_draft, new_custom_preset_name},
+    browser::{
+        FactoryBrowserItem, PresetBrowseKey, PresetBrowser, custom_preset_from_draft,
+        factory_browser_frame, factory_browser_view, new_custom_preset_name,
+        scoped_factory_metadata_query,
+    },
     control as forge_control,
     envelope::{EnvelopeDrag, EnvelopeHandle},
     filter::FilterDrag,
@@ -83,6 +87,7 @@ pub struct Editor {
     error: Option<String>,
     browser: PresetBrowser,
     save_name: String,
+    save_preset_request: Option<crate::vm::forge::Preset>,
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
@@ -95,6 +100,15 @@ fn production_rotary_control(key: &str) -> bool {
 }
 
 impl Editor {
+    /// Drain a validated custom-preset capture requested by the reference UI.
+    /// This is intentionally outside `Action`: hosts own library insertion,
+    /// persistence and document publication, so treating it as a document edit
+    /// would force consumers to handle a non-document action in exhaustive
+    /// `Apply`/`Cancel` routing.
+    pub fn take_save_preset_request(&mut self) -> Option<crate::vm::forge::Preset> {
+        self.save_preset_request.take()
+    }
+
     pub fn show(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) -> Option<Action> {
         let mut action = None;
         ui.push_id(("Forge", draft.target()), |ui| {
@@ -134,13 +148,24 @@ impl Editor {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.strong(draft.name());
-                ui.colored_label(
-                    theme::TEXT_DIM,
-                    if draft.dirty() {
-                        "Local changes"
-                    } else {
-                        "Saved patch"
-                    },
+                let factory_state = draft.factory_modification();
+                let factory_color = if factory_state
+                    == crate::vm::forge::FactoryModification::Modified
+                {
+                    LILAC
+                } else {
+                    theme::TEXT_DIM
+                };
+                describe(
+                    ui.colored_label(factory_color, factory_state.visual_caption()),
+                    factory_state.visual_caption(),
+                    &draft.factory_accessibility_status(),
+                );
+                let edit_state = draft.edit_state();
+                describe(
+                    ui.colored_label(theme::TEXT_DIM, edit_state.visual_caption()),
+                    edit_state.visual_caption(),
+                    &draft.accessibility_status(),
                 );
                 if let Some(key) = draft.last_touched() {
                     ui.colored_label(LILAC, format!("Automation · {key}"));
@@ -164,7 +189,7 @@ impl Editor {
                 .id_salt(("forge-page", self.page))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.page {
-                    Page::Instrument => self.instrument_page(ui, draft, inputs, &mut action),
+                    Page::Instrument => self.instrument_page(ui, draft, inputs),
                     Page::Playable => self.playable_page(ui, draft),
                     Page::Oscillators | Page::Filter => self.sound_page(ui, draft),
                     Page::Mod => self.modulation(ui, draft),
@@ -347,18 +372,22 @@ impl Editor {
         });
     }
 
-    fn instrument_page(
-        &mut self,
-        ui: &mut Ui,
-        draft: &mut Draft,
-        inputs: Inputs<'_>,
-        action: &mut Option<Action>,
-    ) {
+    fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let narrow = ui.available_width() < 540.;
                 let wide = ui.available_width() >= 900.;
                 let mut query_text = self.browser.query().to_owned();
+                let picker_width = if narrow {
+                    240.
+                } else if wide {
+                    360.
+                } else {
+                    300.
+                };
+                let browser_frame = factory_browser_frame(picker_width, 240.).ok();
+                let browser_view = browser_frame
+                    .map(|frame| factory_browser_view(&self.browser, inputs.presets, draft, frame));
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut query_text)
                         .desired_width(if narrow { 112. } else { 192. })
@@ -374,7 +403,10 @@ impl Editor {
                 describe(
                     search,
                     "Find preset",
-                    "Filter by name or metadata. Factory presets accept bank:, genre:, character: and key: terms; quote scoped values for exact metadata. Arrow Down/Up previews matches; Enter previews the current match.",
+                    browser_view
+                        .as_ref()
+                        .map(|view| view.search_help.as_str())
+                        .unwrap_or("Filter presets by name or exact factory metadata."),
                 );
                 let matches: Vec<_> = self
                     .browser
@@ -404,39 +436,49 @@ impl Editor {
                     }
                     let title = draft.name();
                     let picker = egui::ComboBox::from_id_salt(("preset picker", self.browser.query()))
-                        .width(if narrow {
-                            166.
-                        } else if wide {
-                            360.
-                        } else {
-                            270.
-                        })
+                        .width(picker_width)
                         .height(240.)
                         .selected_text(title)
                         .show_ui(ui, |ui| {
-                            for (row, preset) in matches.iter().enumerate() {
-                                let summary = factory_preset_summary(&preset.name);
-                                let help = match &summary {
-                                    Some(summary) => format!(
-                                        "Replace the local draft with {}. Factory metadata: {summary}.",
-                                        preset.name
-                                    ),
-                                    None => format!(
-                                        "Replace the local draft with {}.",
-                                        preset.name
-                                    ),
-                                };
-                                let row_text = preset_row_text(&preset.name, summary.as_deref());
-                                let choice = describe(
-                                    ui.selectable_label(preset.name == draft.name(), row_text),
-                                    &preset.name,
-                                    &help,
-                                );
-                                if choice.clicked() {
-                                    self.error = self
-                                        .browser
-                                        .choose_match(draft, inputs.presets, row)
-                                        .err();
+                            if let Some(view) = &browser_view {
+                                for item in &view.items {
+                                    match item {
+                                        FactoryBrowserItem::Group(group) => {
+                                            describe(
+                                                ui.colored_label(
+                                                    theme::TEXT_DIM,
+                                                    RichText::new(&group.title).small().strong(),
+                                                ),
+                                                &group.accessibility_label,
+                                                "Factory preset hierarchy group.",
+                                            );
+                                        }
+                                        FactoryBrowserItem::Row(row) => {
+                                            let row_text = preset_row_text(
+                                                &row.name,
+                                                row.metadata_summary.as_deref(),
+                                            );
+                                            let choice = describe(
+                                                ui.selectable_label(row.selected, row_text),
+                                                &row.accessibility_label,
+                                                &row.accessibility_help,
+                                            );
+                                            if row.cursor {
+                                                ui.painter().rect_stroke(
+                                                    choice.rect.expand2(vec2(2., 1.)),
+                                                    3.,
+                                                    Stroke::new(1., AQUA.gamma_multiply(0.65)),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            }
+                                            if choice.clicked() {
+                                                self.error = self
+                                                    .browser
+                                                    .choose_match(draft, inputs.presets, row.match_index)
+                                                    .err();
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         })
@@ -446,16 +488,13 @@ impl Editor {
                         "Choose preset",
                         "Replace the local draft with a preset.",
                     );
-                    let status = self.browser.status(matches.len(), inputs.presets.len());
-                    let count = if let Some(position) = status.cursor_position {
-                        format!(
-                            "{position} of {} · {} total",
-                            status.match_count, status.total_count
-                        )
-                    } else {
-                        format!("{} / {}", status.match_count, status.total_count)
-                    };
-                    ui.colored_label(theme::TEXT_DIM, count);
+                    if let Some(view) = &browser_view {
+                        describe(
+                            ui.colored_label(theme::TEXT_DIM, &view.status_text),
+                            "Preset browser status",
+                            &view.status_accessibility,
+                        );
+                    }
                     if let Some(factory) = rizz_dsp::forge::presets::find(draft.name()) {
                         let mut filter_query = None;
                         for (field, value) in [
@@ -472,7 +511,7 @@ impl Editor {
                                     ),
                                 );
                                 if button.clicked() {
-                                    filter_query = Some(scoped_metadata_query(field, value));
+                                    filter_query = Some(scoped_factory_metadata_query(field, value));
                                 }
                             });
                         }
@@ -483,45 +522,48 @@ impl Editor {
                     }
                 }
                 ui.separator();
-                ui.label("Save as");
-                let name_edit = egui::TextEdit::singleline(&mut self.save_name)
-                    .desired_width(if narrow { 104. } else { 148. })
-                    .hint_text("Custom preset");
-                let name_response = ui.add(name_edit);
-                describe(
-                    name_response,
-                    "Custom preset name",
-                    "Capture the current local draft as a new custom preset candidate. Names are trimmed, limited to 64 characters, cannot contain line breaks, and cannot replace factory or existing library presets.",
-                );
-                let validation = new_custom_preset_name(&self.save_name, inputs.presets);
-                let valid = validation.is_ok();
-                let save_help = match &validation {
-                    Ok(name) => format!(
-                        "Capture the current local draft as custom preset {name}. The host owns library persistence and document publication."
-                    ),
-                    Err(error) => error.clone(),
-                };
-                let save = describe(
-                    ui.add_enabled(valid, egui::Button::new("Save preset")),
-                    "Save custom preset",
-                    &save_help,
-                );
-                if save.clicked()
-                    && let Ok(ref name) = validation
-                {
-                    match custom_preset_from_draft(
-                        &name,
-                        draft,
-                        draft.mappings(inputs.mappings),
-                        inputs.presets,
-                    ) {
-                        Ok(preset) => {
-                            *action = Some(Action::SavePreset(preset));
-                            self.error = None;
+                ui.end_row();
+                ui.horizontal(|ui| {
+                    ui.label("Save as");
+                    let name_edit = egui::TextEdit::singleline(&mut self.save_name)
+                        .desired_width(if narrow { 104. } else { 148. })
+                        .hint_text("Custom preset");
+                    let name_response = ui.add(name_edit);
+                    describe(
+                        name_response,
+                        "Custom preset name",
+                        "Capture the current local draft as a new custom preset candidate. Names are trimmed, limited to 64 characters, cannot contain line breaks, and cannot replace factory or existing library presets.",
+                    );
+                    let validation = new_custom_preset_name(&self.save_name, inputs.presets);
+                    let save_help = match &validation {
+                        Ok(name) => format!(
+                            "Capture the current local draft as custom preset {name}. The host owns library persistence and document publication."
+                        ),
+                        Err(error) => error.clone(),
+                    };
+                    let save = describe(
+                        ui.add_enabled(validation.is_ok(), egui::Button::new("Save preset")),
+                        "Save custom preset",
+                        &save_help,
+                    );
+                    if save.clicked()
+                        && let Ok(ref name) = validation
+                    {
+                        match custom_preset_from_draft(
+                            name,
+                            draft,
+                            draft.mappings(inputs.mappings),
+                            inputs.presets,
+                        ) {
+                            Ok(preset) => {
+                                self.save_preset_request = Some(preset);
+                                self.error = None;
+                            }
+                            Err(error) => self.error = Some(error),
                         }
-                        Err(error) => self.error = Some(error),
                     }
-                }
+                });
+                let validation = new_custom_preset_name(&self.save_name, inputs.presets);
                 if !self.save_name.trim().is_empty()
                     && let Err(error) = validation
                 {
@@ -885,18 +927,6 @@ fn preset_row_text(name: &str, summary: Option<&str>) -> egui::text::LayoutJob {
         );
     }
     job
-}
-
-fn scoped_metadata_query(field: &str, value: &str) -> String {
-    format!("{field}:\"{value}\"")
-}
-
-fn factory_preset_summary(name: &str) -> Option<String> {
-    let preset = rizz_dsp::forge::presets::find(name)?;
-    Some(format!(
-        "{} · {} · {}",
-        preset.bank, preset.genre, preset.character
-    ))
 }
 
 fn preset_browse_key(ui: &Ui) -> isize {

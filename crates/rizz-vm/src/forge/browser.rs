@@ -5,7 +5,9 @@
 //! and whether a preview is auditioned. All operations are UI/control-thread
 //! patch-draft operations; this is not an audio parameter stream.
 
-use super::{Draft, Preset, validate};
+use super::control::LogicalRect;
+use super::{Draft, FactoryModification, ForgeEditState, Preset, validate};
+use serde::Serialize;
 use serde_json::json;
 
 /// Keyboard action applied to the currently filtered preset list.
@@ -101,6 +103,313 @@ pub fn custom_preset_from_draft(
         patch,
         mappings: mappings.to_vec(),
     })
+}
+
+/// Canonical immutable-factory metadata summary displayed with a factory row.
+/// Custom presets return `None`; hosts must not invent substitute metadata.
+pub fn factory_preset_metadata_summary(name: &str) -> Option<String> {
+    let preset = rizz_dsp::forge::presets::find(name)?;
+    Some(format!(
+        "{} · {} · {}",
+        preset.bank, preset.genre, preset.character
+    ))
+}
+
+/// Canonical exact scoped metadata query. Values come from immutable factory
+/// metadata, so quote the value rather than accepting loose full-text matches.
+pub fn scoped_factory_metadata_query(field: &str, value: &str) -> String {
+    format!("{field}:\"{value}\"")
+}
+
+/// Compact preset browser uses shorter rows. The width threshold is in
+/// logical points before host display scaling.
+pub const FACTORY_BROWSER_COMPACT_WIDTH: f32 = 420.;
+/// Narrowest embedded browser surface supported by the shared contract.
+pub const FACTORY_BROWSER_MINIMUM_WIDTH: f32 = 240.;
+/// Smallest total browser height including search, one row and status.
+pub const FACTORY_BROWSER_MINIMUM_HEIGHT: f32 = 96.;
+pub const FACTORY_BROWSER_SEARCH_HEIGHT: f32 = 28.;
+pub const FACTORY_BROWSER_STATUS_HEIGHT: f32 = 20.;
+pub const FACTORY_BROWSER_GROUP_HEIGHT: f32 = 20.;
+pub const FACTORY_BROWSER_COMPACT_ROW_HEIGHT: f32 = 26.;
+pub const FACTORY_BROWSER_ROW_HEIGHT: f32 = 30.;
+pub const FACTORY_BROWSER_SPACING: f32 = 4.;
+
+/// Total browser chrome geometry in logical points before host scale. Row and
+/// group rectangles in [`FactoryBrowserView`] use list-content coordinates:
+/// hosts translate them by their scroll offset and clip them to `list_bounds`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserFrame {
+    pub width: f32,
+    pub height: f32,
+    pub compact: bool,
+    pub search_bounds: LogicalRect,
+    pub list_bounds: LogicalRect,
+    pub status_bounds: LogicalRect,
+    pub row_height: f32,
+}
+
+/// Validate the deterministic compact/expanded browser chrome for a host
+/// viewport. Width and height are logical points before host display scale.
+pub fn factory_browser_frame(width: f32, height: f32) -> Result<FactoryBrowserFrame, String> {
+    if !width.is_finite() || !height.is_finite() {
+        return Err("Forge preset browser geometry must be finite".into());
+    }
+    if width < FACTORY_BROWSER_MINIMUM_WIDTH {
+        return Err(format!(
+            "Forge preset browser width must be at least {FACTORY_BROWSER_MINIMUM_WIDTH} logical points"
+        ));
+    }
+    if height < FACTORY_BROWSER_MINIMUM_HEIGHT {
+        return Err(format!(
+            "Forge preset browser height must be at least {FACTORY_BROWSER_MINIMUM_HEIGHT} logical points"
+        ));
+    }
+    let compact = width < FACTORY_BROWSER_COMPACT_WIDTH;
+    let row_height = if compact {
+        FACTORY_BROWSER_COMPACT_ROW_HEIGHT
+    } else {
+        FACTORY_BROWSER_ROW_HEIGHT
+    };
+    let list_y = FACTORY_BROWSER_SEARCH_HEIGHT + FACTORY_BROWSER_SPACING;
+    let list_height = height - list_y - FACTORY_BROWSER_STATUS_HEIGHT - FACTORY_BROWSER_SPACING;
+    Ok(FactoryBrowserFrame {
+        width,
+        height,
+        compact,
+        search_bounds: LogicalRect::new(0., 0., width, FACTORY_BROWSER_SEARCH_HEIGHT),
+        list_bounds: LogicalRect::new(0., list_y, width, list_height),
+        status_bounds: LogicalRect::new(
+            0.,
+            height - FACTORY_BROWSER_STATUS_HEIGHT,
+            width,
+            FACTORY_BROWSER_STATUS_HEIGHT,
+        ),
+        row_height,
+    })
+}
+
+/// A non-focusable hierarchy header inserted when the filtered match order
+/// enters a factory bank or the custom-preset group. Headers never consume
+/// keyboard focus or match indices.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserGroupView {
+    pub title: String,
+    pub bounds: LogicalRect,
+    pub row_count: usize,
+    pub accessibility_label: String,
+}
+
+/// Paint/hit/accessibility state for one filtered preset row. `match_index`
+/// is the only activation index: pass it back to `choose_match` after checking
+/// that the browser query and library snapshot are unchanged. `focus_order`
+/// starts after search (`0`) and follows filtered match order.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserRowView {
+    pub match_index: usize,
+    pub library_index: usize,
+    pub focus_order: usize,
+    pub name: String,
+    pub hierarchy: String,
+    pub metadata_summary: Option<String>,
+    pub selected: bool,
+    pub cursor: bool,
+    pub factory: bool,
+    pub bounds: LogicalRect,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+}
+
+/// One visual item in canonical paint/focus order. Group headers are not
+/// focusable; row `focus_order` is the authoritative focus sequence.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum FactoryBrowserItem {
+    Group(FactoryBrowserGroupView),
+    Row(FactoryBrowserRowView),
+}
+
+/// Reusable host-neutral browser presentation contract. It contains no host
+/// parameter IDs, pixels, platform handles, scroll position or focus objects.
+/// Search has focus order zero; row focus order follows filtered match order.
+/// Row activation is explicit selection through `choose_match`; keyboard
+/// preview remains the separate `preview_move`/`preview_key` semantic.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactoryBrowserView {
+    pub frame: FactoryBrowserFrame,
+    pub query: String,
+    pub search_label: String,
+    pub search_help: String,
+    pub empty_text: String,
+    pub status_text: String,
+    pub status_accessibility: String,
+    pub list_content_height: f32,
+    pub groups: Vec<FactoryBrowserGroupView>,
+    pub rows: Vec<FactoryBrowserRowView>,
+    pub items: Vec<FactoryBrowserItem>,
+}
+
+fn browser_group_title(preset: &Preset) -> (String, bool) {
+    if let Some(factory) = rizz_dsp::forge::presets::find(&preset.name) {
+        (factory.bank.to_owned(), true)
+    } else {
+        ("Custom".to_owned(), false)
+    }
+}
+
+/// Build deterministic factory/custom row hierarchy and geometry from the
+/// current browser query, cursor and editor draft. This function is pure
+/// presentation construction: it never mutates the draft or browser.
+pub fn factory_browser_view(
+    browser: &PresetBrowser,
+    presets: &[Preset],
+    draft: &Draft,
+    frame: FactoryBrowserFrame,
+) -> FactoryBrowserView {
+    let matches = browser.matching_indices(presets);
+    let status = browser.status(matches.len(), presets.len());
+    let status_text = if let Some(position) = status.cursor_position {
+        format!(
+            "{position} of {} · {} total",
+            status.match_count, status.total_count
+        )
+    } else {
+        format!("{} / {}", status.match_count, status.total_count)
+    };
+    let status_accessibility = if let Some(position) = status.cursor_position {
+        format!(
+            "{position} of {} matching presets, {} presets total",
+            status.match_count, status.total_count
+        )
+    } else {
+        format!(
+            "{} matching presets, {} presets total",
+            status.match_count, status.total_count
+        )
+    };
+
+    let mut groups = Vec::<FactoryBrowserGroupView>::new();
+    let mut rows = Vec::with_capacity(matches.len());
+    let mut y = 0.;
+    let mut active_group: Option<(String, usize)> = None;
+    for (match_index, library_index) in matches.iter().copied().enumerate() {
+        let preset = &presets[library_index];
+        let (group_title, factory) = browser_group_title(preset);
+        if active_group.as_ref().map(|(title, _)| title) != Some(&group_title) {
+            groups.push(FactoryBrowserGroupView {
+                accessibility_label: format!("{group_title} presets"),
+                title: group_title.clone(),
+                bounds: LogicalRect::new(0., y, frame.width, FACTORY_BROWSER_GROUP_HEIGHT),
+                row_count: 0,
+            });
+            active_group = Some((group_title.clone(), groups.len() - 1));
+            y += FACTORY_BROWSER_GROUP_HEIGHT + FACTORY_BROWSER_SPACING;
+        }
+        if let Some((_, group_index)) = active_group {
+            groups[group_index].row_count += 1;
+        }
+
+        let metadata_summary = factory
+            .then(|| factory_preset_metadata_summary(&preset.name))
+            .flatten();
+        let selected = preset.name == draft.name();
+        let cursor = browser.cursor() == Some(match_index);
+        let mut help = format!("Replace the local draft with {}.", preset.name);
+        if let Some(summary) = &metadata_summary {
+            help.push_str(&format!(" Factory metadata: {summary}."));
+        }
+        if selected {
+            help.push_str(" This is the current sound.");
+        }
+        if cursor {
+            help.push_str(" Keyboard cursor.");
+        }
+        rows.push(FactoryBrowserRowView {
+            match_index,
+            library_index,
+            focus_order: match_index + 1,
+            name: preset.name.clone(),
+            hierarchy: format!("{group_title} / {}", preset.name),
+            metadata_summary,
+            selected,
+            cursor,
+            factory,
+            bounds: LogicalRect::new(0., y, frame.width, frame.row_height),
+            accessibility_label: preset.name.clone(),
+            accessibility_help: help,
+        });
+        y += frame.row_height + FACTORY_BROWSER_SPACING;
+    }
+    let list_content_height = if rows.is_empty() {
+        0.
+    } else {
+        (y - FACTORY_BROWSER_SPACING).max(0.)
+    };
+
+    let mut items = groups
+        .iter()
+        .cloned()
+        .map(FactoryBrowserItem::Group)
+        .chain(rows.iter().cloned().map(FactoryBrowserItem::Row))
+        .collect::<Vec<_>>();
+    items.sort_by_key(|item| {
+        let bounds = match item {
+            FactoryBrowserItem::Group(group) => group.bounds,
+            FactoryBrowserItem::Row(row) => row.bounds,
+        };
+        (bounds.y * 1000.) as i32
+    });
+
+    FactoryBrowserView {
+        frame,
+        query: browser.query().to_owned(),
+        search_label: "Find preset".into(),
+        search_help: concat!(
+            "Filter presets by name or exact factory metadata. Plain text matches loosely; ",
+            "use bank, genre, character or tag scopes such as bank:\"Bass\" for exact metadata."
+        )
+        .into(),
+        empty_text: "No presets match".into(),
+        status_text,
+        status_accessibility,
+        list_content_height,
+        groups,
+        rows,
+        items,
+    }
+}
+
+/// Reusable session status combining immutable-factory modification state and
+/// local unapplied-edit state. Hosts can show `compact_text` in constrained
+/// chrome and expose `accessibility_text` as the full spoken status.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FactorySessionStatus {
+    pub name: String,
+    pub factory_modification: FactoryModification,
+    pub edit_state: ForgeEditState,
+    pub compact_text: String,
+    pub accessibility_text: String,
+}
+
+pub fn factory_session_status(draft: &Draft) -> FactorySessionStatus {
+    let factory_modification = draft.factory_modification();
+    let edit_state = draft.edit_state();
+    FactorySessionStatus {
+        name: draft.name().to_owned(),
+        factory_modification,
+        edit_state,
+        compact_text: format!(
+            "{} · {} · {}",
+            draft.name(),
+            factory_modification.visual_caption(),
+            edit_state.visual_caption()
+        ),
+        accessibility_text: format!(
+            "{} · {} · {}",
+            draft.name(),
+            factory_modification.accessibility_caption(),
+            edit_state.accessibility_caption()
+        ),
+    }
 }
 
 /// Count and cursor state suitable for visual and accessible status text.
