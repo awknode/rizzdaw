@@ -877,7 +877,7 @@ pub fn rotary_control(
             });
         let exact_press_key = id.with("exact-press-origin");
         if let Some(pos) = primary_press_in(ui, response.rect)
-            && response.is_pointer_button_down_on()
+            && (response.is_pointer_button_down_on() || response.clicked())
         {
             ui.memory_mut(|memory| memory.request_focus(id));
             ui.data_mut(|data| {

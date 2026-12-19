@@ -3413,6 +3413,51 @@ fn covered_rotary_pointer_press_does_not_steal_focus() {
 }
 
 #[test]
+fn quick_command_click_batched_in_one_frame_opens_exact_entry() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(240., 180.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (d, rect): &mut (Draft, Option<egui::Rect>)| {
+                let mut active = None;
+                if let Some(outcome) =
+                    super::scalar::rotary_control(ui, d, "macro1", 64., &mut active)
+                {
+                    *rect = Some(outcome.response.rect);
+                }
+            },
+            (d, None),
+        );
+    h.run_steps(3);
+    let pos = h.state().1.expect("rotary rect").center();
+    h.input_mut().events.extend([
+        egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+    ]);
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    h.event(egui::Event::Text("0.62".into()));
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().0.patch()["set"]["macro1"], json!(0.62));
+}
+
+#[test]
 fn shared_scalar_slider_pointer_interaction_focuses_rail_for_keys() {
     let d = fixture();
     let mut h = Harness::builder()
