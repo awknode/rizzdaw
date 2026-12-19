@@ -1,0 +1,52 @@
+# Lantern Sound | Forge
+
+Play `Lantern Sound.mp3` or the stereo float WAV. Extract the folder before
+opening `Lantern Sound.rizz`. Keep `Stems` beside it. Each of the seven
+aligned audio tracks is editable. Track gain compensates for the engine's
+center pan law. The stems themselves already include the mix balance.
+
+| Time | Bar | Musical cue |
+| --- | --- | --- |
+| 0:00 | 1 | Embers: Beacon chimes over an opening chord, then the bass enters. |
+| 0:09.6 | 5 | Crossing: Arcwire states the A–C–D–E call over the syncopated bass. |
+| 0:28.8 | 13 | Undertow: drop the drums, move the answer down and open the voicings. |
+| 0:43.2 | 19 | Lift: reverse the call, tighten the rhythm, climb through A7. |
+| 0:52.8 | 23 | Lanterns: high A, doubled flicks, stronger chord velocities. |
+| 1:07.2 | 29 | Shore: stretch the opening call and settle on D with a ninth. |
+
+`Lantern Sound.mid` is a type 1 score for note editing. Its seven note
+tracks use the same order as the stems. Load the corresponding Forge
+recipes separately; MIDI does not carry their sound or mix. The exact
+performance is in `Score`: each score JSON contains `[end_tick, notes]`,
+each note `[on_tick, off_tick, key, velocity, lane]`, at 960 PPQ and 100 BPM.
+Keep notes in chronological order; no overlapping notes on one lane.
+`mix.json` specifies active RMS target, stereo balance and pre-pan peak cap.
+The thirty-third bar gives the releases space to finish. No pressure lane,
+external samples, new oscillator mode or experimental engine is required.
+
+## Reproduce or edit
+
+Use a complete checkout of the `task/forge-dsp-warp` revision in `Revision.txt`
+and the stock engine commit `6196e56ed10f8f8e0c94943e51b98c876b12ab3f` in its Git
+history. Requirements: repository Rust toolchain and cached dependencies,
+Python with NumPy/SciPy and ffmpeg with libmp3lame. From the checkout on
+the Lab host, use a **fresh output folder per run**:
+
+```bash
+export PYTHONPATH="$PWD/crates/rizz-engine/examples"
+export SONG="/absolute/path/to/extracted/folder"
+export WORK="/absolute/path/to/fresh/work/folder"
+mkdir -p "$WORK"
+slot() { python3 -B ../nl1/docs/next-level/build_slot.py --quick "$@"; }
+slot python3 -B -c 'import os; from forge_lab_build import build,Path; build(Path(os.environ["WORK"])/"worker",phrase=True,song=True)'
+slot python3 -B "$PYTHONPATH/forge_lab_lantern.py" "$WORK/worker" "$SONG/Score" "$WORK/mix"
+python3 -B "$PYTHONPATH/forge_lab_midi.py" "$SONG/Score" "$WORK/mix/Lantern Sound.mid"
+slot cargo run --locked --offline -p rizz-engine --example lab -- "$WORK/mix/Stems" "$WORK/mix/Lantern Sound.rizz"
+slot ffmpeg -n -i "$WORK/mix/Lantern Sound.wav" -c:a libmp3lame -b:a 320k -compression_level 0 -ar 48000 -ac 2 "$WORK/mix/Lantern Sound.mp3"
+```
+
+Passing an absent score directory generates the original score instead.
+The worker expands only the fixture duration bound to 126,720 ticks. It
+uses the archived engine's ordinary `render` path. Fresh project IDs and
+timestamps change on export. Use the lossless mix and stem hashes for audio
+comparisons on equivalent builds; timing measurements vary by system.
