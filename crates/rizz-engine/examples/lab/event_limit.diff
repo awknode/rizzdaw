@@ -1,0 +1,31 @@
+--- a/plugins/forge-vst3/src/processor.rs
++++ b/plugins/forge-vst3/src/processor.rs
+@@ -54,2 +54,12 @@
+-        for index in 0..list.getEventCount().min(MAX_HOST_EVENTS as i32) {
++        // We cannot know which held keys have releases in an unread suffix.
++        // Reserve the last slot on overflow for a bounded, pedal-independent
++        // reset after the accepted prefix (stable order at equal offsets).
++        let count = list.getEventCount();
++        let overflow = count > MAX_HOST_EVENTS as i32;
++        let limit = if overflow {
++            MAX_HOST_EVENTS as i32 - 1
++        } else {
++            count
++        };
++        for index in 0..limit {
+             let mut event: Event = std::mem::zeroed();
+@@ -108,5 +118,14 @@
+                 _ => {}
+             }
+         }
++        if overflow {
++            render.dropped_events = render.dropped_events.saturating_add((count - limit) as u64);
++            push_adapter(
++                render,
++                AdapterEvent::Panic {
++                    sample: (frames - 1) as u32,
++                },
++            );
++        }
+     }
+ }
