@@ -136,7 +136,7 @@ pub(super) fn reference(
 
 /// Match project admission, accounting for not-yet-published WAVs at their
 /// encoded length. Never waive a source check for an import or a loaded file.
-pub(super) fn check_sources(
+pub(in crate::controller) fn check_sources(
     doc: &Document,
     source: &Path,
     fresh: Option<MediaId>,

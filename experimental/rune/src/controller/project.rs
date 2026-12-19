@@ -118,17 +118,7 @@ pub(super) fn snapshot_limit(doc: &Document, rate: u32) -> Result<u64> {
 /// Check existing files before committing an edit that could preclude reopen.
 pub(super) fn admission(doc: &Document, rate: u32, source: &Path) -> Result<u64> {
     let limit = snapshot_limit(doc, rate)?;
-    super::drums::pending(doc)?.publish()?;
-    for existing in doc.media().values() {
-        let original = match resolve_verified_media(existing, Some(source))? {
-            MediaLocation::Absolute(p) | MediaLocation::Relative(p) => p,
-            MediaLocation::Missing => bail!("Existing audio source missing"),
-        };
-        ensure!(
-            original.metadata()?.len() <= limit,
-            "Existing source would exceed the new snapshot limit"
-        );
-    }
+    super::drums::check_sources(doc, source, None, limit)?;
     Ok(limit)
 }
 
@@ -192,6 +182,9 @@ pub(super) fn publish(
     fs::create_dir(&stage).context("creating copy staging directory")?;
     let file = stage.join("verified.rizz");
     let result = (|| -> Result<()> {
+        // Only a durable snapshot needs its generated siblings. Ordinary
+        // admission checks (import, print, new MIDI) must stay read-only.
+        super::drums::pending(doc)?.publish()?;
         let codec = Builtins;
         let processors = rizz_engine::DspProcessorFactory::new();
         let forge = rizzdaw_cli::forge::ProjectForge::new(source, &codec, &processors);

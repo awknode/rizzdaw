@@ -3,7 +3,7 @@
 //! a file boundary need ordinary WAV siblings for older readers.
 
 mod prints;
-pub(super) use prints::pending;
+pub(super) use prints::{check_sources, pending};
 
 use std::sync::Arc;
 
@@ -551,6 +551,10 @@ mod tests {
             assert_eq!(ctl.project().media().len(), 1);
         }
         assert_eq!(wave_count(&song)?, 0, "editing does not publish WAVs");
+        // Other instruments and imports also use admission. They must not
+        // accidentally turn an intermediate beat into a permanent sibling.
+        project::admission(ctl.project(), ctl.render_rate(), ctl.source())?;
+        assert_eq!(wave_count(&song)?, 0);
         let first = ctl.append_drum_variation(beat)?;
         let budget = ctl.import_remaining;
         let second = ctl.append_drum_variation(beat)?;
