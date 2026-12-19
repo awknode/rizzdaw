@@ -16,6 +16,25 @@ fn logical_rect(origin: egui::Pos2, logical: crate::vm::forge::control::LogicalR
     )
 }
 
+fn describe_wrapped(
+    response: egui::Response,
+    label: &str,
+    help: &str,
+    width: f32,
+) -> egui::Response {
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        node.set_label(label);
+        node.set_description(help);
+    });
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    response.on_hover_ui(|ui| {
+        ui.set_max_width(width);
+        ui.label(help);
+    })
+}
+
 fn status_color(status: PeakIndicatorStatus) -> egui::Color32 {
     match status {
         PeakIndicatorStatus::Unavailable => theme::TEXT_DIM,
@@ -162,10 +181,11 @@ impl Editor {
                         view.reset.enabled,
                         egui::Button::new(RichText::new(view.reset.label).size(11.)),
                     );
-                    describe(
+                    describe_wrapped(
                         response,
                         view.reset.accessibility_label,
                         view.reset.accessibility_help,
+                        260.,
                     )
                 },
             )

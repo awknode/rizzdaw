@@ -36,7 +36,12 @@ fn forge_editor_pages_1280x720() {
         .with_context_setup(theme::install)
         .renderer(renderer)
         .build_ui_state(
-            move |ui, (editor, draft): &mut (Editor, Draft)| {
+            move |ui,
+                  (editor, draft, measurement): &mut (
+                Editor,
+                Draft,
+                Option<OutputLevelMeasurement>,
+            )| {
                 editor.show_with_output_levels(
                     ui,
                     draft,
@@ -45,11 +50,33 @@ fn forge_editor_pages_1280x720() {
                         waveform: &waveform,
                         mappings: &maps,
                     },
-                    OutputLevelMeasurement::new(0.5, 0.25).ok(),
+                    *measurement,
                 );
             },
-            (editor, draft),
+            (editor, draft, OutputLevelMeasurement::new(0.5, 0.25).ok()),
         );
+    h.state_mut().2 = OutputLevelMeasurement::new(1.412_537_5, 0.25).ok();
+    h.run_steps(2);
+    h.state_mut().2 = OutputLevelMeasurement::new(0.25, 0.2).ok();
+    h.run_steps(4);
+    let frame = h.render().expect("Forge over-range peak snapshot");
+    frame
+        .save(folder.join("instrument-peak-over-1280x720.png"))
+        .unwrap();
+    h.get_by_label("Reset held measured output peak").click();
+    h.run_steps(4);
+    let frame = h.render().expect("Forge reset peak snapshot");
+    frame
+        .save(folder.join("instrument-peak-reset-1280x720.png"))
+        .unwrap();
+    h.state_mut().2 = None;
+    h.run_steps(4);
+    let frame = h.render().expect("Forge unavailable peak snapshot");
+    frame
+        .save(folder.join("instrument-peak-unavailable-1280x720.png"))
+        .unwrap();
+    h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();
+    h.run_steps(4);
     for (page, file) in [
         (Page::Instrument, "instrument"),
         (Page::Playable, "playable"),
@@ -92,8 +119,6 @@ fn forge_editor_pages_1280x720() {
             .save(folder.join(format!("{file}-1280x720.png")))
             .unwrap();
     }
-    h.state_mut().0.page = Page::Instrument;
-    h.run_steps(4);
     h.get_by_label("Choose preset").click();
     h.run_steps(8);
     let frame = h.render().expect("Forge preset browser snapshot");
@@ -195,7 +220,8 @@ fn peak_indicator_measured_hold_over_reset_and_full_scale_are_read_only() {
     assert!(help.contains("held peak +3.0 dBFS"));
     assert!(help.contains("does not alter audio"));
 
-    h.get_by_label("Reset held measured output peak").click();
+    h.get_by_label("Reset held measured output peak").focus();
+    h.key_press(egui::Key::Enter);
     h.run_steps(3);
     h.get_by_label("Measured output peak indicator, within full scale");
 
