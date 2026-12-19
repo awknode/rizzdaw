@@ -90,17 +90,27 @@ impl Recents {
     /// Record an open or save. Pinned entries keep their pin; the entry moves
     /// to the front of its section. Unpinned entries beyond the cap drop off.
     pub fn record(&mut self, path: &Path) {
-        if is_internal_path(path) || !is_project_file(path) {
+        self.record_open(path, None);
+    }
+
+    pub fn relocate(&mut self, missing: &Path, chosen: &Path) {
+        self.record_open(chosen, Some(missing));
+    }
+
+    fn record_open(&mut self, path: &Path, missing: Option<&Path>) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        if is_internal_path(&path) || !is_project_file(&path) {
             return;
         }
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let k = key(&path);
-        let pinned = self
-            .entries
-            .iter()
-            .find(|e| key(&e.path) == k)
-            .is_some_and(|e| e.pinned);
-        self.entries.retain(|e| key(&e.path) != k);
+        let stale = missing.map(key);
+        let mut pinned = false;
+        self.entries.retain(|e| {
+            let existing = key(&e.path);
+            let replace = existing == k || Some(&existing) == stale.as_ref();
+            pinned |= replace && e.pinned;
+            !replace
+        });
         let entry = RecentEntry {
             path,
             last_used_utc: now_stamp(),
@@ -162,7 +172,24 @@ mod tests {
     use super::*;
 
     fn p(name: &str) -> PathBuf {
-        PathBuf::from(format!("C:\\Songs\\{name}.rizz"))
+        let root = if cfg!(windows) { "C:/Songs" } else { "/Songs" };
+        Path::new(root).join(format!("{name}.rizz"))
+    }
+
+    #[test]
+    fn relocation_preserves_pin_and_rejects_transient_replacements() {
+        let mut r = Recents::default();
+        let old = p("Missing");
+        let new = p("Found");
+        r.record(&old);
+        r.set_pinned(&old, true);
+        r.record(&new);
+        r.relocate(&old, &std::env::temp_dir().join("transient.rizz"));
+        assert_eq!(r.entries[0].path, old);
+        r.relocate(&old, &new);
+        assert_eq!(r.entries.len(), 1);
+        assert_eq!(r.entries[0].path, new);
+        assert!(r.entries[0].pinned);
     }
 
     #[test]
@@ -179,13 +206,13 @@ mod tests {
     fn rejects_internal_paths() {
         let mut r = Recents::default();
         for bad in [
-            "C:\\Songs\\Rune Backup 2026.rizz",
-            "C:\\Songs\\Song.rizz.rune_ab12_34_cd.rizz",
-            "C:\\Songs\\.rune-save-x.rizz",
-            "C:\\Songs\\autosave-1.rizz",
-            "C:\\Songs\\notes.txt",
+            p("Rune Backup 2026"),
+            p("Song.rizz.rune_ab12_34_cd"),
+            p(".rune-save-x"),
+            p("autosave-1"),
+            p("notes").with_extension("txt"),
         ] {
-            r.record(Path::new(bad));
+            r.record(&bad);
         }
         assert!(r.entries.is_empty(), "{:?}", r.entries);
     }

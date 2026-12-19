@@ -607,8 +607,8 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
             }
             list.push(Sep);
             list.extend([
-                item("menu-zoom-in", "Zoom in", "Ctrl++", true),
-                item("menu-zoom-out", "Zoom out", "Ctrl+−", true),
+                item("menu-zoom-in", "Zoom in", "Ctrl++", s.zoom < 256),
+                item("menu-zoom-out", "Zoom out", "Ctrl+−", s.zoom > 1),
                 item("menu-zoom-fit", "Fit song", "Ctrl+0", true),
                 Sep,
                 check("menu-follow", "Follow playhead", "", s.follow),
@@ -835,7 +835,7 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
                 match page {
                     Page::Mixer => super::bottom::select(s, super::layout::BottomTab::Mixer),
                     Page::Devices => super::bottom::select(s, super::layout::BottomTab::Devices),
-                    Page::Browser => s.toggle_browser(),
+                    Page::Browser => s.toggle_browser(tx),
                     _ => s.switch(page),
                 }
             } else {
@@ -1421,6 +1421,16 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .hover_passes_below()
         .press_on_down()
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            // The popup wins hits inside its own bounds. An exposed Stop
+            // button, however, must not cost a separate dismissal click.
+            let [left, top, right, bottom] = super::art::stop_bounds(w, u);
+            if tx.press_point().is_some_and(|p| {
+                (left..right).contains(&p.window_x) && (top..bottom).contains(&p.window_y)
+            }) {
+                dismiss(s, tx, false);
+                s.stop_transport();
+                return;
+            }
             let hit = tx.press_point().and_then(|point| {
                 trigger_rects(u).into_iter().find_map(|(m, rect)| {
                     (point.window_x >= rect[0]

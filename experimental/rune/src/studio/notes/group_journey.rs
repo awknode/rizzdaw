@@ -1,0 +1,303 @@
+use super::tests::{cell_key, key, studio_runtime};
+use super::{Controller, Studio, batch, current, selected_note_index, viewport, visible_rows};
+use rune::{Mods, PhysicalInput, Runtime};
+use std::sync::Arc;
+
+fn selected_pair() -> anyhow::Result<Runtime<Studio>> {
+    let mut rt = studio_runtime()?;
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    rt.click(&cell_key(&rt.state, 64, 240));
+    rt.frame(0.016);
+    rt.physical_input(PhysicalInput::Modifiers(Mods {
+        shift: true,
+        ..Default::default()
+    }));
+    rt.frame(0.016);
+    rt.click(&cell_key(&rt.state, 66, 720));
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    rt.frame(0.016);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_pair_selected(&rt.state);
+    Ok(rt)
+}
+
+// The two attacks open Lantern call. Check membership against the live clip,
+// so a selection still pointing at a previous snapshot cannot pass.
+fn assert_pair_selected(s: &Studio) {
+    let primary = selected_note_index(s, current(s).unwrap());
+    assert_eq!(s.notes.batch.count(), 2);
+    assert!((0..2).all(|i| s.notes.batch.contains(primary, i)));
+}
+
+fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
+    Controller::midi_grid(current(s).unwrap())
+        .expect("MIDI clip")
+        .notes
+        .iter()
+        .map(|n| (n.key, n.start, n.duration, n.velocity))
+        .collect()
+}
+
+#[test]
+fn change_grid_then_soft_and_full_snap_keep_only_selected_attacks() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = published(&rt.state);
+    rt.click("notes-grid-320");
+    rt.frame(0.016);
+    assert_eq!(published(&rt.state), original, "changing grid moved notes");
+    assert_pair_selected(&rt.state);
+    let unsnapped = rt.state.song.doc().clone();
+    rt.click("notes-snap-50");
+    rt.frame(0.016);
+    let notes = published(&rt.state);
+    assert_eq!(notes[..2], [(64, 280, 360, 87), (66, 680, 194, 96)]);
+    assert_eq!(notes[2..], original[2..]);
+    assert_pair_selected(&rt.state);
+    let half = rt.state.song.doc().clone();
+    rt.update(|_, tx| tx.focus("notes-toolbar", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Right);
+    assert_eq!(
+        rt.state.notes.toolbar_cursor.as_deref(),
+        Some("notes-snap-100")
+    );
+    key(&mut rt, rune::Key::Enter);
+    let notes = published(&rt.state);
+    assert_eq!(notes[..2], [(64, 320, 360, 87), (66, 640, 194, 96)]);
+    assert_eq!(notes[2..], original[2..]);
+    assert_pair_selected(&rt.state);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&half, rt.state.song.doc()));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&unsnapped, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn note_group_toolbar_edits_keep_the_pair_until_remove_and_undo() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = published(&rt.state);
+    // No re-selection between clicks. Lengthen before shortening: the second
+    // attack is shorter than one grid step and must retain its own length.
+    for (control, pair) in [
+        ("notes-edit-5", [(65, 240, 360, 87), (67, 720, 194, 96)]),
+        ("notes-edit-5", [(66, 240, 360, 87), (68, 720, 194, 96)]),
+        ("notes-edit-4", [(65, 240, 360, 87), (67, 720, 194, 96)]),
+        ("notes-edit-1", [(65, 480, 360, 87), (67, 960, 194, 96)]),
+        ("notes-edit-3", [(65, 480, 600, 87), (67, 960, 434, 96)]),
+        ("notes-edit-0", [(65, 240, 600, 87), (67, 720, 434, 96)]),
+        ("notes-edit-2", [(65, 240, 360, 87), (67, 720, 194, 96)]),
+        (
+            "notes-velocity-10",
+            [(65, 240, 360, 97), (67, 720, 194, 106)],
+        ),
+    ] {
+        rt.click(control);
+        rt.frame(0.016);
+        let notes = published(&rt.state);
+        assert_eq!(notes[..2], pair, "{control}: {}", rt.state.notice);
+        assert_eq!(notes[2..], original[2..], "{control} changed other notes");
+        assert_pair_selected(&rt.state);
+    }
+
+    let edited = rt.state.song.doc().clone();
+    rt.click("notes-remove");
+    rt.frame(0.016);
+    assert_eq!(published(&rt.state), original[2..]);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&edited, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn note_group_drag_first_attack_one_step_commits_once_on_release() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    let original = published(&rt.state);
+    let from = rt.find(&cell_key(&rt.state, 64, 240)).unwrap();
+    let to = rt.find(&cell_key(&rt.state, 64, 480)).unwrap();
+    rt.pointer_down(from.0, from.1);
+    rt.frame(0.016);
+    rt.pointer_move(to.0, to.1);
+    rt.frame(0.016);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    rt.pointer_up(to.0, to.1);
+    rt.frame(0.016);
+
+    let notes = published(&rt.state);
+    assert_eq!(notes[..2], [(64, 480, 360, 87), (66, 960, 194, 96)]);
+    assert_eq!(notes[2..], original[2..]);
+    assert_pair_selected(&rt.state);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn full_width_group_drag_and_shift_resize_each_undo_once() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = published(&rt.state);
+    // Forty steps exceeds the former one-bar gesture limit. Then stretch
+    // from the same attack, keeping both notes' different lengths intact.
+    for (shift, from, to, pair) in [
+        (
+            false,
+            240,
+            9840,
+            [(64, 9840, 360, 87), (66, 10320, 194, 96)],
+        ),
+        (
+            true,
+            9840,
+            10320,
+            [(64, 9840, 840, 87), (66, 10320, 674, 96)],
+        ),
+    ] {
+        let before = rt.state.song.doc().clone();
+        rt.physical_input(PhysicalInput::Modifiers(Mods {
+            shift,
+            ..Default::default()
+        }));
+        rt.frame(0.016);
+        let (x, y) = rt.find(&cell_key(&rt.state, 64, from)).unwrap();
+        let (end_x, _) = rt.find(&cell_key(&rt.state, 64, to)).unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(end_x, y);
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.pointer_up(end_x, y);
+        rt.frame(0.016);
+        let edited = published(&rt.state);
+        assert_eq!(edited[..2], pair);
+        assert_eq!(edited[2..], original[2..]);
+        assert_pair_selected(&rt.state);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert!(rt.state.song.ctl.redo()?);
+        rt.frame(0.016);
+        assert_pair_selected(&rt.state);
+    }
+    Ok(())
+}
+
+#[test]
+fn viewport_marquee_scroll_paste_snap_and_drag_offscreen_group() -> anyhow::Result<()> {
+    let mut rt = studio_runtime()?;
+    rt.frame(0.);
+    let window = |s: &Studio| {
+        let clip = current(s).unwrap();
+        let grid = Controller::midi_grid(clip).unwrap();
+        let vp = viewport(s, clip, &grid);
+        (vp.bar, vp.zoom, vp.low)
+    };
+    let shift = |rt: &mut Runtime<Studio>, shift| {
+        rt.physical_input(PhysicalInput::Modifiers(Mods {
+            shift,
+            ..Default::default()
+        }));
+        rt.frame(0.016);
+    };
+    let click = |rt: &mut Runtime<Studio>, name: &str| {
+        rt.click(name);
+        rt.frame(0.016);
+    };
+    assert_eq!(window(&rt.state), (0, 4, 60));
+    assert_eq!(visible_rows(&rt.state), 36);
+    // A phrase across the first bar line in the second and third octaves.
+    // The existing lower notes inside this time range must be excluded.
+    for (pitch, tick) in [(72, 3600), (94, 6240)] {
+        rt.click(&cell_key(&rt.state, pitch, tick));
+        rt.frame(0.016);
+    }
+    let original = published(&rt.state);
+    let n = original.len();
+    assert_eq!(
+        original[n - 2..],
+        [(72, 3600, 240, 96), (94, 6240, 240, 96)]
+    );
+    let before = rt.state.song.doc().clone();
+    let from = rt.find(&cell_key(&rt.state, 72, 3360)).unwrap();
+    let to = rt.find(&cell_key(&rt.state, 95, 6480)).unwrap();
+    shift(&mut rt, true);
+    rt.pointer_down(from.0, from.1);
+    rt.frame(0.016);
+    rt.pointer_move(to.0, to.1);
+    rt.frame(0.016);
+    rt.pointer_up(to.0, to.1);
+    shift(&mut rt, false);
+    for name in [
+        "notes-zoom-in",
+        "notes-next-bar",
+        "notes-next-bar",
+        "notes-up",
+        "notes-up",
+    ] {
+        click(&mut rt, name);
+    }
+    assert_eq!(window(&rt.state), (2, 2, 84));
+    assert_eq!(
+        batch::indices(&rt.state, current(&rt.state).unwrap()),
+        [n - 2, n - 1]
+    );
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Command('c'));
+    shift(&mut rt, true);
+    rt.click(&cell_key(&rt.state, 100, 8400));
+    shift(&mut rt, false);
+    key(&mut rt, rune::Key::Command('v'));
+    assert_eq!(
+        window(&rt.state),
+        (2, 2, 72),
+        "minimal reveal preserves zoom"
+    );
+    assert_eq!(
+        published(&rt.state)[n..],
+        [(72, 8400, 240, 96), (94, 11040, 240, 96)]
+    );
+    let pasted = rt.state.song.doc().clone();
+    click(&mut rt, "notes-up");
+    click(&mut rt, "notes-zoom-in");
+    click(&mut rt, "notes-grid-320");
+    let unsnapped = rt.state.song.doc().clone();
+    click(&mut rt, "notes-snap-50");
+    assert_eq!(
+        published(&rt.state)[n..],
+        [(72, 8360, 240, 96), (94, 11120, 240, 96)]
+    );
+    let halfway = rt.state.song.doc().clone();
+    click(&mut rt, "notes-snap-100");
+    assert_eq!(
+        published(&rt.state)[n..],
+        [(72, 8320, 240, 96), (94, 11200, 240, 96)]
+    );
+    assert_eq!(window(&rt.state), (2, 1, 84));
+    let snapped = rt.state.song.doc().clone();
+
+    // Drag the visible secondary from the final column into the next bar.
+    // Revealing the old primary instead would jump down an octave and back.
+    let (x, y) = rt.find(&cell_key(&rt.state, 94, 11200)).unwrap();
+    let (prev_x, _) = rt.find(&cell_key(&rt.state, 94, 10880)).unwrap();
+    // Just beyond the last column, still inside the window's right margin.
+    let end_x = x + (x - prev_x) * 0.6;
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.pointer_move(end_x, y);
+    rt.frame(0.016);
+    assert!(Arc::ptr_eq(&snapped, rt.state.song.doc()));
+    rt.pointer_up(end_x, y);
+    rt.frame(0.016);
+    let moved = published(&rt.state);
+    assert_eq!(moved[..n], original);
+    assert_eq!(moved[n..], [(72, 8640, 240, 96), (94, 11520, 240, 96)]);
+    assert_eq!(window(&rt.state), (3, 1, 84));
+    let clip = current(&rt.state).unwrap();
+    assert_eq!(selected_note_index(&rt.state, clip), Some(n + 1));
+    assert_eq!(batch::indices(&rt.state, clip), [n, n + 1]);
+    for expected in [snapped, halfway, unsnapped, pasted, before] {
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&expected, rt.state.song.doc()));
+    }
+    Ok(())
+}

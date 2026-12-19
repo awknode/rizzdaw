@@ -202,7 +202,65 @@ const STEPS: [(&str, i64); 5] = [
     ("Tick", 1),
 ];
 
+pub(super) enum LoopAction {
+    Back,
+    Forward,
+    Jump,
+}
+
 impl Studio {
+    pub(super) fn rehearse(&mut self, action: LoopAction) {
+        if self.record.active() {
+            self.notice = "Commit or cancel the current take first".into();
+            return;
+        }
+        if self.automation.active() {
+            self.notice = "Finish or discard the automation pass first".into();
+            return;
+        }
+        let doc = self.song.doc();
+        let Some((start, end)) = doc.loop_range() else {
+            self.notice = "No loop range · set a loop first".into();
+            return;
+        };
+        let (start, end) = (start.get(), end.get());
+        let Some(width) = end.checked_sub(start).filter(|&n| n > 0 && start >= 0) else {
+            self.notice = "Invalid loop range · set a new loop first".into();
+            return;
+        };
+        // Score::end is rounded up to a bar for display. Only clips count here.
+        let Some(last_tick) = doc
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips())
+            .map(|clip| clip.end().get())
+            .max()
+        else {
+            self.notice = "Add a clip to the arrangement first".into();
+            return;
+        };
+        let shifted = match action {
+            LoopAction::Jump => {
+                if start > last_tick {
+                    self.notice = "Loop start is beyond the last clip".into();
+                    return;
+                }
+                return self.seek(start);
+            }
+            _ if !doc.loop_enabled() => {
+                self.notice = "Enable the loop before moving it".into();
+                return;
+            }
+            LoopAction::Back => start.checked_sub(width).map(|left| (left, start)),
+            LoopAction::Forward => end.checked_add(width).map(|right| (end, right)),
+        };
+        let Some(range) = shifted.filter(|&(a, b)| a >= 0 && b <= last_tick) else {
+            self.notice = "The full loop must fit between zero and the last clip end".into();
+            return;
+        };
+        self.run(|ctl| ctl.set_loop(Some(range), true));
+    }
+
     pub fn selected(&self) -> Option<&Clip> {
         self.song
             .doc()
@@ -319,8 +377,12 @@ impl Studio {
                 });
             }
             "track-add" => {
+                if !crate::forge::can_add_track(self) {
+                    return;
+                }
                 self.run(|c| c.add_track(&format!("Audio {}", count + 1)).map(drop));
                 if self.song.doc().tracks().len() > count {
+                    crate::forge::track_added(self);
                     self.select_track(count);
                     self.first = (count + 1).saturating_sub(self.visible_rows.get());
                 }
@@ -333,6 +395,7 @@ impl Studio {
             return;
         };
         let mut select = None;
+        let mut duplicates = Vec::new();
         if cmd == "paste" {
             let contents = self.edit.clipboard.clone();
             self.run(|c| {
@@ -392,7 +455,8 @@ impl Studio {
                     Ok(())
                 }
                 "duplicate" => {
-                    select = Some(c.duplicate_selection(&ids)?);
+                    duplicates = c.duplicate_selection_ids(&ids)?;
+                    select = duplicates.first().copied();
                     Ok(())
                 }
                 "split" => {
@@ -434,6 +498,11 @@ impl Studio {
                 .position(|c| c.id() == id)
         {
             self.select_clip(self.track, index);
+            // Select the whole copy after reindexing. Otherwise Delete removes
+            // just its first member, leaving the other tracks extended.
+            if duplicates.len() > 1 {
+                self.edit.group.extend(duplicates);
+            }
         }
     }
 }
@@ -606,6 +675,50 @@ pub fn transport(s: &Studio, p: &Palette) -> El {
             .label("Toggle loop")
             .absolute(78. * u, 0.),
         )
+}
+
+#[test]
+fn duplicate_then_delete_restores_sixteen_bars_across_tracks() -> anyhow::Result<()> {
+    use rizz_core::time::TICKS_PER_BAR as BAR;
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = Folder(std::env::temp_dir().join(format!("span-{}", rizz_core::ClipId::new())));
+    std::fs::create_dir(&dir.0)?;
+    let path = super::Controller::create(&dir.0.join("Span.rizz"))?;
+    let mut score = super::score::Score::load(&path, true)?;
+    let a = score.doc().tracks()[0].id();
+    let b = score.ctl.add_track("Bass")?;
+    let left = score.ctl.append_midi(a)?;
+    let right = score.ctl.append_midi(b)?;
+    for clip in [left, right] {
+        score.ctl.move_clip(clip, 15 * BAR)?;
+    }
+    score.reindex();
+    let mut studio = Studio::new(score);
+    for grouped in [false, true] {
+        studio.select_clip(0, 0);
+        if grouped {
+            studio.edit.group = BTreeSet::from([left, right]);
+        }
+        assert_eq!(studio.song.end, (16 * BAR) as f32);
+        studio.apply_action("duplicate");
+        assert_eq!(studio.song.end, (17 * BAR) as f32, "{}", studio.notice);
+        assert_eq!(studio.selected().unwrap().start().get(), 16 * BAR);
+        studio.apply_action("delete");
+        assert_eq!(studio.song.end, (16 * BAR) as f32, "{}", studio.notice);
+        assert_eq!(studio.song.clips, 2);
+        assert_eq!(studio.song.doc().tracks()[0].clips()[0].id(), left);
+        assert_eq!(studio.song.doc().tracks()[1].clips()[0].id(), right);
+        studio.run(|ctl| ctl.undo().map(drop));
+        assert_eq!(studio.song.end, (17 * BAR) as f32);
+        studio.run(|ctl| ctl.redo().map(drop));
+        assert_eq!(studio.song.end, (16 * BAR) as f32);
+    }
+    Ok(())
 }
 
 #[test]

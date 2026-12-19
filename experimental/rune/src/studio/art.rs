@@ -34,6 +34,12 @@ pub struct Palette {
     style: Style,
 }
 
+/// Shared by the header and the non-modal menu's outside-press handler.
+pub(super) fn stop_bounds(w: f32, u: f32) -> [f32; 4] {
+    let x = if w < 1000. * u { 251. } else { 601. };
+    [x * u, 44. * u, (x + 58.) * u, 72. * u]
+}
+
 fn tint(track: &Track) -> Color {
     let rgb = track.color();
     Color::srgb_u8(rgb.r, rgb.g, rgb.b)
@@ -387,11 +393,8 @@ impl Palette {
                     .absolute(390. * u, 50. * u),
                 );
         }
-        let (play_x, stop_x, pos_x) = if narrow {
-            (180., 251., 321.)
-        } else {
-            (530., 601., 671.)
-        };
+        let (play_x, pos_x) = if narrow { (180., 321.) } else { (530., 671.) };
+        let [stop_x, stop_y, _, _] = stop_bounds(w, u);
         head = head
             .child(
                 self.control(
@@ -404,13 +407,9 @@ impl Palette {
                 .absolute(play_x * u, 44. * u),
             )
             .child(
-                self.control("stop", "Stop", 58., false, |s| {
-                    s.run(|c| {
-                        c.stop()?;
-                        c.seek(0)
-                    })
-                })
-                .absolute(stop_x * u, 44. * u),
+                self.control("stop", "Stop", 58., false, Studio::stop_transport)
+                    .press_on_down()
+                    .absolute(stop_x, stop_y),
             );
         if !narrow || w >= 620. * u {
             head = head.child(
@@ -483,10 +482,12 @@ impl Palette {
                     self.control("zoom-out", "Zoom out", 87., false, |s| {
                         s.zoom_at(false, None)
                     })
+                    .disabled(s.zoom == 1)
                     .absolute(w - 320. * u, 4. * u),
                 )
                 .child(
                     self.control("zoom-in", "Zoom in", 80., false, |s| s.zoom_at(true, None))
+                        .disabled(s.zoom == 256)
                         .absolute(w - 228. * u, 4. * u),
                 )
                 .child(

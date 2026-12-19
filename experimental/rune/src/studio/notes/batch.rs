@@ -1,0 +1,285 @@
+//! Pattern-local selection and clipboard. Only copied note values cross clips;
+//! every index and insertion point belongs to an exact immutable snapshot.
+use super::{
+    Arc, Clip, Controller, State, Studio, Tx, Weak, current, reveal_note, select,
+    selected_note_index, viewport,
+};
+use rizzdaw_rune::controller::{MidiNote, MidiTransform};
+use rune::{Key, KeyEvent};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub(super) struct Batch {
+    others: BTreeSet<usize>,
+    at: Option<(Weak<Clip>, i64)>,
+    clipboard: Vec<MidiNote>,
+}
+
+impl Batch {
+    pub(super) fn clear(&mut self) {
+        self.others.clear();
+        self.at = None;
+    }
+
+    pub(super) fn multiple(&self) -> bool {
+        !self.others.is_empty()
+    }
+
+    pub(super) fn count(&self) -> usize {
+        1 + self.others.len()
+    }
+
+    pub(super) fn contains(&self, primary: Option<usize>, index: usize) -> bool {
+        primary.is_some_and(|i| i == index || self.others.contains(&index))
+    }
+
+    pub(super) fn insertion(&self, clip: &Arc<Clip>) -> Option<i64> {
+        let (weak, at) = self.at.as_ref()?;
+        Arc::ptr_eq(&weak.upgrade()?, clip).then_some(*at)
+    }
+}
+
+pub(super) fn reset_clip(s: &mut Studio) {
+    let clipboard = std::mem::take(&mut s.notes.batch.clipboard);
+    s.notes = State::default();
+    s.notes.batch.clipboard = clipboard;
+}
+
+pub(super) fn indices(s: &Studio, source: &Arc<Clip>) -> Vec<usize> {
+    let Some(primary) = selected_note_index(s, source) else {
+        return vec![];
+    };
+    let mut all = s.notes.batch.others.clone();
+    all.insert(primary);
+    all.into_iter().collect()
+}
+
+// Group moves preserve intervals: never clamp one attack to fit an edge.
+// The controller also checks stationary collisions and document permissions.
+pub(super) fn enabled(notes: &[MidiNote], group: &[usize], end: i64, delta: MidiTransform) -> bool {
+    if delta.velocity != 0 {
+        return group.iter().any(|&i| {
+            let v = i16::from(notes[i].velocity);
+            (v + delta.velocity).clamp(1, 127) != v
+        });
+    }
+    group.iter().all(|&i| {
+        let n = notes[i];
+        let start = n.start + delta.ticks;
+        let length = n.duration + delta.length;
+        start >= 0
+            && length >= 1
+            && start + length <= end
+            && (0..=127).contains(&(i16::from(n.key) + delta.semitones))
+    })
+}
+
+pub(super) fn transform(
+    s: &mut Studio,
+    source: &Arc<Clip>,
+    group: &[usize],
+    focus: usize,
+    delta: MidiTransform,
+) {
+    if group.len() < 2 || indices(s, source) != group || group.binary_search(&focus).is_err() {
+        return;
+    }
+    // Follow the attack under the pointer, even if the previous primary is
+    // several screens away. A rejected drag leaves focus and selection intact.
+    super::edit(s, source, Some(focus), |ctl| {
+        ctl.transform_notes(source, group, delta)
+    });
+    if s.notice.is_empty()
+        && current(s)
+            .is_some_and(|c| c.id() == source.id() && selected_note_index(s, c) == Some(focus))
+    {
+        s.notes
+            .batch
+            .others
+            .extend(group.iter().copied().filter(|&i| i != focus));
+    }
+}
+
+// Grid changes and timing edits publish a fresh clip without reordering notes.
+// Keep the whole selection, so changing resolution never narrows the next edit.
+pub(super) fn edit_selection(
+    s: &mut Studio,
+    source: &Arc<Clip>,
+    command: impl FnOnce(&mut Controller, &[usize]) -> anyhow::Result<()>,
+) {
+    if current(s).is_none_or(|c| !Arc::ptr_eq(c, source)) {
+        return;
+    }
+    let group = indices(s, source);
+    let primary = selected_note_index(s, source);
+    s.run(|ctl| command(ctl, &group));
+    // Rebind without scrolling back to an offscreen primary. Neither the
+    // resolution nor a velocity stroke should move the user's viewport.
+    if s.notice.is_empty()
+        && let Some(primary) = primary
+        && let Some(clip) = current(s).filter(|c| c.id() == source.id())
+    {
+        s.notes.selected = Some((Arc::downgrade(clip), primary));
+    }
+}
+
+pub(super) fn snap(s: &mut Studio, source: &Arc<Clip>, strength: u8) {
+    if selected_note_index(s, source).is_none() {
+        return;
+    }
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    edit_selection(s, source, |ctl, group| {
+        ctl.quantize_notes(source, group, strength)
+    });
+}
+
+fn replace(s: &mut Studio, mut next: impl Iterator<Item = usize>) {
+    if let Some(first) = next.next() {
+        select(s, first);
+        s.notes.batch.others.extend(next);
+    } else {
+        s.notes.batch.clear();
+        s.notes.selected = None;
+    }
+}
+
+pub(super) fn toggle(s: &mut Studio, source: &Arc<Clip>, index: usize) {
+    let mut group = indices(s, source);
+    if let Ok(position) = group.binary_search(&index) {
+        group.remove(position);
+        replace(s, group.into_iter());
+    } else {
+        replace(s, std::iter::once(index).chain(group));
+    }
+}
+
+pub(super) fn anchor(s: &mut Studio, source: &Arc<Clip>, tick: i64) {
+    s.notes.selected = None;
+    s.notes.batch.clear();
+    s.notes.batch.at = Some((Arc::downgrade(source), tick));
+    s.notice = format!("Paste at tick {tick} · Ctrl+V");
+}
+
+pub(super) fn marquee(
+    s: &mut Studio,
+    source: &Arc<Clip>,
+    ticks: std::ops::Range<i64>,
+    a: u8,
+    b: u8,
+) {
+    let Ok(grid) = Controller::midi_grid(source) else {
+        return;
+    };
+    let keys = a.min(b)..=a.max(b);
+    replace(
+        s,
+        grid.notes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| (ticks.contains(&n.start) && keys.contains(&n.key)).then_some(i)),
+    );
+}
+
+pub(super) fn remove(s: &mut Studio, source: &Arc<Clip>) {
+    let group = indices(s, source);
+    if !group.is_empty() {
+        s.run(|ctl| ctl.remove_notes(source, &group));
+        if s.notice.is_empty() {
+            s.notes.selected = None;
+            s.notes.batch.clear();
+        }
+    }
+}
+
+// Advance by a whole number of grid steps, preserving the pickup's original
+// sub-step timing. Only a deliberate paste anchor snaps the first onset.
+fn after(notes: &[MidiNote], step: i64) -> Option<i64> {
+    let start = notes.iter().map(|n| n.start).min()?;
+    let end = notes.iter().map(|n| n.start + n.duration).max()?;
+    Some(start + ((end - start + step - 1) / step) * step)
+}
+
+fn paste(s: &mut Studio, source: &Arc<Clip>, notes: &[MidiNote], at: i64) {
+    if notes.is_empty() {
+        s.notice = "Copy notes first · Ctrl+C".into();
+        return;
+    }
+    let mut inserted = 0..0;
+    s.run(|ctl| {
+        inserted = ctl.paste_notes(source, notes, at)?;
+        Ok(())
+    });
+    if s.notice.is_empty()
+        && let Some(clip) = current(s).filter(|c| c.id() == source.id()).cloned()
+    {
+        replace(s, inserted);
+        if let Some(first) = notes.iter().min_by_key(|n| n.start) {
+            reveal_note(s, &clip, at, first.key);
+        }
+    }
+}
+
+pub(super) fn shortcut(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if tx.text_focused() || event.mods.alt || event.mods.shift {
+        return false;
+    }
+    let command = match event.key {
+        Key::Command(c @ ('a' | 'c' | 'x' | 'v' | 'd')) => c,
+        Key::Delete | Key::Backspace if !event.mods.cmd && !event.mods.ctrl && !event.mods.logo => {
+            '\x7f'
+        }
+        _ => return false,
+    };
+    let Some(source) = current(s).cloned() else {
+        return false;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return false;
+    };
+    let group = indices(s, &source);
+    if group.is_empty() && !matches!(command, 'a' | 'v') {
+        return false;
+    }
+    tx.instant();
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return true;
+    }
+    let notes: Vec<_> = group.iter().map(|&i| grid.notes[i]).collect();
+    match command {
+        'a' => replace(s, 0..grid.notes.len()),
+        'c' => {
+            s.notice = format!(
+                "Copied {} notes · Shift-click an empty cell to place",
+                notes.len()
+            );
+            s.notes.batch.clipboard = notes;
+        }
+        'x' => {
+            remove(s, &source);
+            if s.notice.is_empty() {
+                s.notes.batch.clipboard = notes;
+            }
+        }
+        'd' => {
+            if let Some(at) = after(&notes, grid.step) {
+                paste(s, &source, &notes, at);
+            }
+        }
+        'v' => {
+            let at = s
+                .notes
+                .batch
+                .insertion(&source)
+                .or_else(|| after(&notes, grid.step))
+                .unwrap_or_else(|| viewport(s, &source, &grid).start());
+            let copied = s.notes.batch.clipboard.clone();
+            paste(s, &source, &copied, at);
+        }
+        _ => remove(s, &source),
+    }
+    true
+}

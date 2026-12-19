@@ -139,6 +139,56 @@ fn open_playable(rt: &mut Runtime<Studio>) {
     assert!(rt.find("forge-play-filter1.cutoff").is_some());
 }
 
+#[test]
+fn perform_empty_offers_a_reversible_factory_draft() -> anyhow::Result<()> {
+    let name = rizz_dsp::forge::presets::ALL
+        .iter()
+        .find(|p| !p.has_macros())
+        .unwrap()
+        .name;
+    let (_cleanup, source) = forge_project("try-wobble", &[name])?;
+    let mut rt = runtime(&source)?;
+    show_devices(&mut rt);
+    let original = rt.state.song.doc().clone();
+    rt.click("forge-edit");
+    rt.frame(0.016);
+    rt.click("forge-tab-Perform");
+    rt.frame(0.016);
+    rt.click("forge-try-wobble");
+    rt.frame(0.016);
+    assert!(rt.find("forge-rate-1/8T").is_some());
+    assert!(rt.state.forge.editor.as_ref().unwrap().dirty());
+    assert!(std::sync::Arc::ptr_eq(&original, rt.state.song.doc()));
+    rt.click("forge-cancel");
+    rt.frame(0.016);
+    assert!(rt.state.forge.editor.is_none());
+    assert!(std::sync::Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn add_track_closes_clean_forge_but_preserves_a_dirty_draft() -> anyhow::Result<()> {
+    let (_cleanup, source) = forge_project("add-track", &[rizz_dsp::forge::presets::ALL[0].name])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    let count = rt.state.song.doc().tracks().len();
+    key(&mut rt, rune::Key::Up);
+    let revision = rt.state.song.ctl.document_revision();
+    rt.state.apply_action("track-add");
+    assert_eq!(rt.state.song.doc().tracks().len(), count);
+    assert_eq!(rt.state.song.ctl.document_revision(), revision);
+    let editor = rt.state.forge.editor.as_ref().unwrap();
+    assert!(editor.dirty() && editor.current(&rt.state));
+
+    let mut clean = runtime(&source)?;
+    open_playable(&mut clean);
+    clean.state.apply_action("track-add");
+    assert_eq!(clean.state.song.doc().tracks().len(), count + 1);
+    assert_eq!(clean.state.track, count);
+    assert!(clean.state.forge.editor.is_none() && clean.state.forge.picker.is_none());
+    Ok(())
+}
+
 /// The milestone chain: select a Forge track, open the playable surface,
 /// edit bound state, audition, Cancel without document history, Apply as one
 /// undoable operation, Undo and Redo, save and reopen with the sound intact.

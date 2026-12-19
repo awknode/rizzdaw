@@ -1,5 +1,5 @@
 //! Studio command search. Keep text focus in the field while browsing results.
-use super::{Page, Palette, Studio, session};
+use super::{Page, Palette, Studio, edit::LoopAction, session};
 use rune::{El, Key, TextEdit, TextStyle, Tx, el, text_input};
 
 #[derive(Default)]
@@ -106,7 +106,7 @@ const COMMANDS: &[(&str, &str, Action)] = &[
         "Ctrl+6 / Alt+2",
         Show(Page::Drums),
     ),
-    ("Toggle browser", "Ctrl+7", Run(|s, _| s.toggle_browser())),
+    ("Toggle browser", "Ctrl+7", Run(Studio::toggle_browser)),
     (
         "Toggle follow playhead",
         "",
@@ -133,6 +133,10 @@ const COMMANDS: &[(&str, &str, Action)] = &[
         Run(|s, _| super::comp::toggle_auto(s)),
     ),
     ("Import MIDI file", "", Run(super::notes::import)),
+    ("Add 1-bar MIDI clip", "", Run(|s, _| add_pattern(s, 1))),
+    ("Add 4-bar MIDI clip", "", Run(|s, _| add_pattern(s, 4))),
+    ("Add 8-bar MIDI clip", "", Run(|s, _| add_pattern(s, 8))),
+    ("Add 16-bar MIDI clip", "", Run(|s, _| add_pattern(s, 16))),
     ("Export MIDI file", "", Run(super::notes::export)),
     (
         "Toggle bottom panel",
@@ -199,6 +203,21 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Split clip at playhead", "S", Edit("split")),
     ("Toggle loop", "L", Edit("loop")),
     ("Loop selected clip", "", Edit("loop-clip")),
+    (
+        "Move loop back by one length",
+        "",
+        Run(|s, _| s.rehearse(LoopAction::Back)),
+    ),
+    (
+        "Move loop forward by one length",
+        "",
+        Run(|s, _| s.rehearse(LoopAction::Forward)),
+    ),
+    (
+        "Jump to loop start",
+        "",
+        Run(|s, _| s.rehearse(LoopAction::Jump)),
+    ),
     ("Loop 1 bar", "", Edit("loop-1")),
     ("Loop 2 bars", "", Edit("loop-2")),
     ("Loop 4 bars", "", Edit("loop-4")),
@@ -263,6 +282,32 @@ fn execute(s: &mut Studio, tx: &mut Tx, id: usize) {
             s.apply_action(action);
         }
         Run(f) => f(s, tx),
+    }
+}
+
+fn add_pattern(s: &mut Studio, bars: i64) {
+    if !super::forge::can_add_track(s) {
+        return;
+    }
+    let Some(track) = s.song.doc().tracks().get(s.track).map(|track| track.id()) else {
+        s.notice = "Choose a track for the new MIDI phrase".into();
+        return;
+    };
+    let mut created = None;
+    s.run(|ctl| {
+        created = Some(ctl.append_midi_bars(track, bars)?);
+        Ok(())
+    });
+    if let Some(id) = created
+        && let Some(index) = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|track| track.clips().iter().position(|clip| clip.id() == id))
+    {
+        s.select_clip(s.track, index);
+        s.switch(Page::Notes);
+        s.notice = format!("Created {bars}-bar MIDI phrase");
     }
 }
 
@@ -380,6 +425,173 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 }
 
 #[cfg(test)]
+mod rehearse_tests {
+    use super::*;
+    use rizz_core::Ticks;
+    use rune::{Env, Runtime};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn session() -> anyhow::Result<(Folder, Runtime<Studio>)> {
+        let dir = Folder(std::env::temp_dir().join(format!("loop-{}", rizz_core::ClipId::new())));
+        std::fs::create_dir(&dir.0)?;
+        let path = crate::Controller::create(&dir.0.join("Rehearse.rizz"))?;
+        let mut score = crate::Score::load(&path, true)?;
+        let first = score.doc().tracks()[0].id();
+        let second = score.ctl.add_track("Bass")?;
+        let a = score.ctl.append_midi(first)?;
+        let b = score.ctl.append_midi(second)?;
+        score.ctl.move_clip(b, 118)?; // ends at 3958; the displayed timeline ends at 7680
+        score.reindex();
+        let mut s = Studio::new(score);
+        s.edit.group.extend([a, b]);
+        Ok((
+            dir,
+            Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.)),
+        ))
+    }
+
+    fn command(rt: &mut Runtime<Studio>, query: &str) {
+        rt.update(|s, tx| {
+            open(s);
+            s.commands.query.text = query.into();
+            let ids = s.commands.results();
+            assert_eq!(ids.len(), 1, "{query}");
+            execute(s, tx, ids[0]);
+            assert!(!s.commands.is_open());
+        });
+    }
+
+    #[test]
+    fn multi_bar_phrase_survives_reopen_and_remains_editable() -> anyhow::Result<()> {
+        let (_dir, mut rt) = session()?;
+        rt.state.track = 0;
+        command(&mut rt, "add 4-bar midi");
+        let track = rt.state.song.doc().tracks()[0].id();
+        let phrase = rt
+            .state
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .clips()
+            .last()
+            .unwrap()
+            .clone();
+        let id = phrase.id();
+        assert_eq!(crate::Controller::midi_grid(&phrase)?.bars, 4);
+        let ctl = &mut rt.state.song.ctl;
+        let fresh =
+            |c: &crate::Controller| c.project().track(track).unwrap().clip(id).unwrap().clone();
+        ctl.add_note(&phrase, 3791, 52, 83)?;
+        ctl.add_note(&fresh(ctl), 4097, 76, 111)?;
+        ctl.quantize_notes(&fresh(ctl), &[0, 1], 50)?;
+        let mut reopened = crate::Controller::open(ctl.save_copy()?, true)?;
+        let before = fresh(&reopened);
+        let notes = crate::Controller::midi_grid(&before)?.notes;
+        assert_eq!((notes[0].start, notes[1].start), (3816, 4088));
+        assert_eq!((notes[0].velocity, notes[1].velocity), (83, 111));
+        assert_eq!((notes[0].duration, notes[1].duration), (240, 240));
+        reopened.transform_notes(
+            &before,
+            &[0, 1],
+            rizzdaw_rune::controller::MidiTransform {
+                semitones: 2,
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(
+            crate::Controller::midi_grid(&fresh(&reopened))?.notes[1].key,
+            78
+        );
+        assert!(reopened.undo()?);
+        assert!(Arc::ptr_eq(&before, &fresh(&reopened)));
+        Ok(())
+    }
+
+    #[test]
+    fn exact_off_grid_moves_preserve_content_and_undo_one_at_a_time() -> anyhow::Result<()> {
+        let (_dir, mut rt) = session()?;
+        rt.state.song.ctl.set_loop(Some((0, 1979)), true)?;
+        let before = rt.state.song.doc().clone();
+        let group = rt.state.edit.group.clone();
+        command(&mut rt, "loop forward");
+        let moved = rt.state.song.doc().clone();
+        assert_eq!(moved.loop_range(), Some((Ticks(1979), Ticks(3958))));
+        assert!(moved.loop_enabled());
+        assert_eq!(moved.tracks(), before.tracks());
+        assert_eq!(rt.state.edit.group, group);
+        command(&mut rt, "loop back");
+        assert_eq!(rt.state.song.doc(), &before);
+        command(&mut rt, "undo");
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &moved));
+        command(&mut rt, "undo");
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_commands_leave_history_and_transport_alone() -> anyhow::Result<()> {
+        let (_dir, mut rt) = session()?;
+        for (range, enabled, query, notice) in [
+            (None, false, "loop start", "No loop range"),
+            (None, false, "loop forward", "No loop range"),
+            (Some((200, 300)), false, "loop back", "Enable"),
+            (Some((3959, 4200)), true, "loop start", "beyond"),
+            (Some((1978, 3957)), true, "loop back", "fit"), // would start at -1
+            (Some((1, 1980)), true, "loop forward", "fit"), // would end at 3959
+        ] {
+            rt.state.song.ctl.set_loop(range, enabled)?;
+            let before = rt.state.song.doc().clone();
+            let revision = rt.state.song.ctl.document_revision();
+            let transport = (rt.state.position, rt.state.playing);
+            rt.state.pending = 0;
+            rt.state.notice.clear();
+            command(&mut rt, query);
+            assert!(rt.state.notice.contains(notice), "{}", rt.state.notice);
+            assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
+            assert_eq!(rt.state.song.ctl.document_revision(), revision);
+            assert_eq!((rt.state.position, rt.state.playing), transport);
+            assert_eq!(rt.state.pending, 0, "unexpected transport or edit request");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn jump_seeks_a_stored_loop_without_enabling_or_playing() -> anyhow::Result<()> {
+        let (_dir, mut rt) = session()?;
+        rt.state.song.ctl.set_loop(Some((719, 1823)), false)?;
+        let before = rt.state.song.doc().clone();
+        command(&mut rt, "loop start");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frame = rt.state.song.ctl.telemetry();
+            assert!(!frame.status.playing);
+            if frame.position_ticks == 719 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "seek failed: {}",
+                rt.state.notice
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rune::{Env, KeyEvent, Runtime};
@@ -433,6 +645,93 @@ mod tests {
         rt.frame(0.016);
         assert!(rt.state.page == Page::Arrange);
         assert_eq!(rt.state.song.doc(), &original);
+        Ok(())
+    }
+
+    #[test]
+    fn text_focus_keeps_window_shortcuts_out_of_browser_and_palette() -> anyhow::Result<()> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut s = Studio::new(crate::Score::load(&path, true)?);
+        s.layout.browser_open = true;
+        s.layout.float_browser = false;
+        let mut rt = rune::AppSpec {
+            on_key: Some(crate::studio_key),
+            ..rune::AppSpec::without_init("Studio", (1920., 1080.), crate::view)
+        }
+        .with_state(s)
+        .on_key_capture(crate::studio_key_capture)
+        .modifier_keys()
+        .headless_runtime((1920., 1080.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.settle_all();
+        rt.click("browser-search");
+        let initial_loop = rt.state.song.doc().loop_enabled();
+        let selected = rt.state.edit.group.clone();
+        // Probe both entry points directly: Runtime::key alone may let Rune's
+        // field consume the event before it reaches the window fallback.
+        let check = |rt: &mut Runtime<Studio>| {
+            rt.update(|s, tx| {
+                assert!(tx.text_focused());
+                for key in [
+                    Key::Text("l".into()),
+                    Key::Command('a'),
+                    Key::Text(" ".into()),
+                    Key::Delete,
+                ] {
+                    let event = KeyEvent::from(key);
+                    assert!(!crate::studio_key_capture(s, &event, tx));
+                    assert!(!crate::studio_key(s, &event, tx));
+                }
+            });
+        };
+        check(&mut rt);
+        for c in "loop".chars() {
+            let ev = KeyEvent::from(Key::Text(c.to_string()));
+            rt.key(ev.clone());
+            rt.key_up(ev);
+        }
+        let select_all = KeyEvent {
+            key: Key::Command('a'),
+            mods: rune::Mods {
+                ctrl: true,
+                cmd: true,
+                ..Default::default()
+            },
+        };
+        rt.key(select_all.clone());
+        rt.key_up(select_all);
+        for c in "lead".chars() {
+            let ev = KeyEvent::from(Key::Text(c.to_string()));
+            rt.key(ev.clone());
+            rt.key_up(ev);
+        }
+        rt.frame(0.016);
+        assert_eq!(crate::browser::search_text(&rt.state), "lead");
+        rt.update(|_, tx| tx.focus("arrangement", true));
+        rt.frame(0.016);
+        let open_palette = KeyEvent::from(Key::Command('k'));
+        rt.key(open_palette.clone());
+        rt.key_up(open_palette);
+        for c in "lead one".chars() {
+            let event = KeyEvent::from(Key::Text(c.to_string()));
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        }
+        check(&mut rt);
+        assert_eq!(rt.state.commands.query.text, "lead one");
+        assert_eq!(rt.state.song.doc().loop_enabled(), initial_loop);
+        assert_eq!(rt.state.edit.group, selected);
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("arrangement", true));
+        rt.frame(0.016);
+        rt.update(|s, tx| {
+            assert!(!tx.text_focused());
+            assert!(crate::studio_key(s, &KeyEvent::from(Key::Command('a')), tx));
+        });
+        assert!(!rt.state.edit.group.is_empty());
         Ok(())
     }
 

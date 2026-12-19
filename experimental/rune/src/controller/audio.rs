@@ -35,6 +35,7 @@ type Prepared = (EngineConfig, EngineHandle, RetireQueue);
 
 struct Renderer {
     engine: Option<Engine>,
+    monitor: super::monitor::Output,
     prepared: mpsc::Sender<Result<Prepared>>,
     position_ticks: Arc<AtomicI64>,
 }
@@ -68,6 +69,7 @@ impl AudioRenderer for Renderer {
     fn process(&mut self, out: &mut [&mut [f32]], frames: usize) {
         if let Some(engine) = &mut self.engine {
             engine.process_block(out, frames);
+            self.monitor.mix(out, frames);
             // A submitted tempo may still be queued or skipped. Publish the
             // head using the installed map, borrowing the plan only in place.
             if let Some(plan) = engine.active_plan() {
@@ -83,6 +85,7 @@ impl AudioRenderer for Renderer {
 pub(super) struct Audio {
     // Drop the stream/engine before the producer, plan pin and retire collector.
     io: Option<AudioIo>,
+    pub(super) monitor: super::monitor::Control,
     prepared: mpsc::Receiver<Result<Prepared>>,
     lost: bool,
     pub(super) handle: EngineHandle,
@@ -145,7 +148,9 @@ impl Audio {
     ) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         let position_ticks = Arc::new(AtomicI64::new(0));
+        let (monitor, monitor_output) = super::monitor::channel();
         let renderer = Box::new(Renderer {
+            monitor: monitor_output,
             engine: None,
             prepared: tx,
             position_ticks: position_ticks.clone(),
@@ -187,6 +192,7 @@ impl Audio {
         handle.submit_plan(plan.clone())?;
         Ok(Self {
             io: Some(io),
+            monitor,
             prepared: rx,
             lost: false,
             handle,

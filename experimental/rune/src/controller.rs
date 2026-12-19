@@ -19,8 +19,9 @@ pub mod ideas;
 mod ingest;
 mod macro_lanes;
 mod mix;
+pub mod monitor;
 mod notes;
-pub use notes::Grid;
+pub use notes::{Grid, MidiTransform, Note as MidiNote};
 pub mod plugins;
 mod project;
 pub mod record;
@@ -246,6 +247,7 @@ impl DocumentController {
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        self.audio.monitor.silence();
         self.audio.send(TransportCmd::Stop)
     }
 

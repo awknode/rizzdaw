@@ -1,5 +1,11 @@
 //! Native synth patterns live on the clip, never on the shared media or in
 //! the legacy extension map. All work here is on the document thread.
+#[cfg(test)]
+#[path = "notes/group_tests.rs"]
+mod group_tests;
+#[cfg(test)]
+#[path = "notes/quantize_tests.rs"]
+mod quantize_tests;
 mod smf;
 
 use super::{DocumentController, project};
@@ -12,11 +18,27 @@ use rizz_engine::{
 };
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use serde_json::{Value, json};
-use std::{fs, io::Write, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Write,
+    sync::Arc,
+};
 
 const PATTERN: &str = "org.rizzdaw.pattern";
 const MAX_BYTES: usize = 1024 * 1024;
+const MAX_BARS: i64 = 16;
+const MAX_NOTES: usize = 4096;
 const STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
+
+/// Relative changes per selected note. Both start and length use pattern ticks.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct MidiTransform {
+    pub ticks: i64,
+    pub semitones: i16,
+    pub length: i64,
+    pub velocity: i16,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Note {
@@ -26,12 +48,35 @@ pub struct Note {
     pub velocity: u8,
 }
 
+impl Note {
+    fn fits(self, length: i64) -> bool {
+        (0..length).contains(&self.start)
+            && (1..=length - self.start).contains(&self.duration)
+            && self.key <= 127
+            && (1..=127).contains(&self.velocity)
+    }
+}
+
 pub struct Grid {
     pub bars: i64,
     pub step: i64,
     pub tone: &'static str,
     pub notes: Vec<Note>,
     fields: Value,
+}
+
+impl Grid {
+    fn selection_mask(&self, indices: &[usize]) -> Result<Vec<bool>> {
+        ensure!(!indices.is_empty(), "No notes selected");
+        ensure!(indices.len() <= self.notes.len(), "Too many notes selected");
+        let mut mask = vec![false; self.notes.len()];
+        for &index in indices {
+            let selected = mask.get_mut(index).context("Note not found")?;
+            ensure!(!*selected, "Repeated note in selection");
+            *selected = true;
+        }
+        Ok(mask)
+    }
 }
 
 fn unlocked(fields: &Value) -> Result<()> {
@@ -63,37 +108,29 @@ fn decode(fields: Value) -> Option<Grid> {
         || recipe["instrument"] != "synth"
         || midi.as_object()?.len() != 7
         || midi["version"].as_u64()? != 1
-        || !(1..=16).contains(&bars)
+        || !(1..=MAX_BARS).contains(&bars)
         || midi["root"].as_u64()? >= 12
         || !STEPS.contains(&step)
         || !matches!(
             midi["scale"].as_str()?,
             "Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic"
         )
-        || rows.len() > 4096
+        || rows.len() > MAX_NOTES
     {
         return None;
     }
     let mut notes = Vec::with_capacity(rows.len());
     for row in rows {
-        let start = row["start"].as_i64()?;
-        let duration = row["duration"].as_i64()?;
-        let key = row["key"].as_u64()?;
-        let velocity = row["velocity"].as_u64()?;
-        if row.as_object()?.len() != 4
-            || !(0..bars * BAR).contains(&start)
-            || !(1..=bars * BAR - start).contains(&duration)
-            || key > 127
-            || !(1..=127).contains(&velocity)
-        {
+        let note = Note {
+            start: row["start"].as_i64()?,
+            duration: row["duration"].as_i64()?,
+            key: row["key"].as_u64()?.try_into().ok()?,
+            velocity: row["velocity"].as_u64()?.try_into().ok()?,
+        };
+        if row.as_object()?.len() != 4 || !note.fits(bars * BAR) {
             return None;
         }
-        notes.push(Note {
-            start,
-            duration,
-            key: key as u8,
-            velocity: velocity as u8,
-        });
+        notes.push(note);
     }
     Some(Grid {
         bars,
@@ -196,7 +233,7 @@ impl DocumentController {
         self.change_midi(source, "Add note", |grid| {
             let length = grid.bars * BAR;
             ensure!(
-                grid.notes.len() < 4096
+                grid.notes.len() < MAX_NOTES
                     && (0..length).contains(&start)
                     && key <= 127
                     && (1..=127).contains(&velocity),
@@ -217,6 +254,132 @@ impl DocumentController {
             ensure!(index < grid.notes.len(), "Note not found");
             grid.notes.remove(index);
             Ok(true)
+        })
+    }
+
+    fn ensure_midi_batch_ready(&self) -> Result<()> {
+        ensure!(
+            self.extensions.newer_schema.is_none(),
+            "Newer project is read-only"
+        );
+        ensure!(
+            !self.history.in_gesture() && !self.plugin_changes_pending(),
+            "Finish pending edits first"
+        );
+        Ok(())
+    }
+
+    /// Append in clipboard order with the earliest attack at clip tick `at`.
+    /// The returned indices address the new clip snapshot.
+    pub fn paste_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        notes: &[Note],
+        at: i64,
+    ) -> Result<std::ops::Range<usize>> {
+        self.ensure_midi_batch_ready()?;
+        let mut inserted = 0..0;
+        self.change_midi(source, "Paste notes", |grid| {
+            let first = grid.notes.len();
+            ensure!(
+                notes.len() <= MAX_NOTES - first,
+                "Too many notes for pattern"
+            );
+            let earliest = notes
+                .iter()
+                .map(|n| n.start)
+                .min()
+                .context("No notes to paste")?;
+            let length = grid.bars * BAR;
+            ensure!((0..length).contains(&at), "Paste outside pattern");
+            // The clipboard may come from a longer pattern. Bound both tick
+            // coordinates before shifting so even malformed inputs cannot overflow.
+            ensure!(
+                notes.iter().all(|n| n.fits(MAX_BARS * BAR)),
+                "Invalid clipboard note"
+            );
+            // Only pre-existing attacks block a paste. Keep doubles in the phrase.
+            let existing: HashSet<_> = grid.notes.iter().map(|n| (n.start, n.key)).collect();
+            for mut note in notes.iter().copied() {
+                note.start = at + (note.start - earliest);
+                ensure!(note.fits(length), "Paste outside pattern");
+                ensure!(
+                    !existing.contains(&(note.start, note.key)),
+                    "A note already starts here at this pitch"
+                );
+                grid.notes.push(note);
+            }
+            inserted = first..grid.notes.len();
+            Ok(true)
+        })?;
+        Ok(inserted)
+    }
+
+    /// Remove distinct indices from the original snapshot in one undo step.
+    pub fn remove_notes(&mut self, source: &Arc<Clip>, indices: &[usize]) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        self.change_midi(source, "Remove notes", |grid| {
+            let remove = grid.selection_mask(indices)?;
+            let mut index = 0;
+            grid.notes.retain(|_| {
+                let keep = !remove[index];
+                index += 1;
+                keep
+            });
+            Ok(true)
+        })
+    }
+
+    /// Transform distinct snapshot indices in one undo step, preserving note order.
+    /// Velocity clamps to 1–127; invalid timing or pitch rejects the whole edit.
+    pub fn transform_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        delta: MidiTransform,
+    ) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        self.change_midi(source, "Transform notes", |grid| {
+            let selected = grid.selection_mask(indices)?;
+            // Only stationary attacks block a move. Doubles within the selection
+            // move together, and length/velocity edits may leave doubles in place.
+            let mut blocked = HashSet::new();
+            if delta.ticks != 0 || delta.semitones != 0 {
+                for (note, moving) in grid.notes.iter().zip(selected) {
+                    if !moving {
+                        blocked.insert((note.start, note.key));
+                    }
+                }
+            }
+            let length = grid.bars * BAR;
+            let mut changed = false;
+            for &index in indices {
+                let note = &mut grid.notes[index];
+                let before = *note;
+                note.start = note
+                    .start
+                    .checked_add(delta.ticks)
+                    .context("Move outside pattern")?;
+                note.duration = note
+                    .duration
+                    .checked_add(delta.length)
+                    .context("Invalid note length")?;
+                let key = i32::from(note.key) + i32::from(delta.semitones);
+                ensure!(
+                    (0..=127).contains(&key),
+                    "Transpose would exceed MIDI pitch range"
+                );
+                note.key = key as u8;
+                note.velocity =
+                    (i32::from(note.velocity) + i32::from(delta.velocity)).clamp(1, 127) as u8;
+                ensure!(note.fits(length), "Note outside pattern or invalid length");
+                ensure!(
+                    !blocked.contains(&(note.start, note.key)),
+                    "A note already starts here at this pitch"
+                );
+                changed |= *note != before;
+            }
+            Ok(changed)
         })
     }
 
@@ -311,6 +474,42 @@ impl DocumentController {
         })
     }
 
+    /// Move selected attacks 1–100% toward the nearest grid tick (ties later).
+    /// Preserve durations and reject the batch if distinct same-key attacks merge.
+    pub fn quantize_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        strength: u8,
+    ) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        ensure!(
+            (1..=100).contains(&strength),
+            "Quantize strength must be 1–100%"
+        );
+        self.change_midi(source, "Quantize notes", |grid| {
+            let selected = grid.selection_mask(indices)?;
+            let length = grid.bars * BAR;
+            let step = grid.step;
+            let mut origins = HashMap::with_capacity(grid.notes.len());
+            let mut changed = false;
+            for (note, moving) in grid.notes.iter_mut().zip(selected) {
+                let start = note.start;
+                if moving {
+                    let delta = (start + step / 2) / step * step - start;
+                    let distance = (delta.abs() * i64::from(strength) + 50) / 100;
+                    note.start += delta.signum() * distance;
+                    ensure!(note.fits(length), "Quantized note outside pattern");
+                    changed |= note.start != start;
+                }
+                // A shared destination is legal only for an existing double.
+                let origin = origins.entry((note.start, note.key)).or_insert(start);
+                ensure!(*origin == start, "A note already starts here at this pitch");
+            }
+            Ok(changed)
+        })
+    }
+
     pub fn quantize_midi(&mut self, source: &Arc<Clip>) -> Result<()> {
         self.change_midi(source, "Quantize pattern", |grid| {
             let length = grid.bars * BAR;
@@ -329,22 +528,27 @@ impl DocumentController {
     /// Append one bar. Even empty synth clips need real, resolvable media.
     /// Use a new silent PCM file so fallback never plays unrelated audio.
     pub fn append_midi(&mut self, id: TrackId) -> Result<ClipId> {
-        self.append_phrase(id, None)
+        self.append_midi_bars(id, 1)
+    }
+
+    /// New MIDI clips have explicit musical length, independent of how long
+    /// the last note rings. Changing the default must never trim an older take.
+    pub fn append_midi_bars(&mut self, id: TrackId, bars: i64) -> Result<ClipId> {
+        ensure!((1..=MAX_BARS).contains(&bars), "Choose 1–16 bars");
+        self.append_phrase(id, None, bars)
     }
 
     pub fn import_midi(&mut self, id: TrackId, path: &std::path::Path) -> Result<ClipId> {
-        self.append_phrase(id, Some(path))
+        self.append_phrase(id, Some(path), 1)
     }
 
-    fn append_phrase(&mut self, id: TrackId, path: Option<&std::path::Path>) -> Result<ClipId> {
-        ensure!(
-            self.extensions.newer_schema.is_none(),
-            "Newer project is read-only"
-        );
-        ensure!(
-            !self.history.in_gesture() && !self.plugin_changes_pending(),
-            "Finish pending edits first"
-        );
+    fn append_phrase(
+        &mut self,
+        id: TrackId,
+        path: Option<&std::path::Path>,
+        empty_bars: i64,
+    ) -> Result<ClipId> {
+        self.ensure_midi_batch_ready()?;
         ensure!(!self.track_locked(id)?, "Unlock the track first");
         self.audio.ensure_ready()?;
         let track = self.project().track(id).context("Select a track")?;
@@ -353,7 +557,7 @@ impl DocumentController {
             let (bars, notes) = smf::load(path)?;
             (bars, notes, "Import MIDI")
         } else {
-            (1, vec![], "Create MIDI clip")
+            (empty_bars, vec![], "Create MIDI clip")
         };
         let length = bars * BAR;
         let end = track
@@ -445,7 +649,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    struct Folder(PathBuf);
+    pub(super) struct Folder(pub(super) PathBuf);
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
@@ -530,6 +734,142 @@ mod tests {
         assert!(ctl.undo()?);
         assert!(ctl.undo()?);
         assert!(ctl.project().media().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn paste_and_group_removal_preserve_order_and_undo_as_batches() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("notes-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Paste.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let id = ctl.append_midi(track)?;
+        let clip = |c: &DocumentController| c.project().tracks()[0].clip(id).unwrap().clone();
+        ctl.add_note(&clip(&ctl), 3400, 60, 91)?;
+        let before = clip(&ctl);
+        // Later bar from another clip, unsorted, with a doubled attack and a chord.
+        let early = Note {
+            start: 4000,
+            duration: 117,
+            key: 60,
+            velocity: 1,
+        };
+        let late = Note {
+            start: 4200,
+            duration: 140,
+            key: 70,
+            velocity: 127,
+        };
+        let chord = Note { key: 67, ..early };
+        let notes = [late, early, early, chord];
+        assert_eq!(ctl.paste_notes(&before, &notes, 3500)?, 1..5);
+        let pasted = clip(&ctl);
+        let expected = [
+            Note {
+                start: 3400,
+                duration: 240,
+                key: 60,
+                velocity: 91,
+            },
+            Note {
+                start: 3700,
+                ..late
+            },
+            Note {
+                start: 3500,
+                ..early
+            },
+            Note {
+                start: 3500,
+                ..early
+            },
+            Note {
+                start: 3500,
+                ..chord
+            },
+        ];
+        assert_eq!(DocumentController::midi_grid(&pasted)?.notes, expected);
+        assert!(ctl.paste_notes(&before, &notes, 0).is_err());
+        assert!(ctl.remove_notes(&before, &[0]).is_err());
+        ctl.remove_notes(&pasted, &[3, 1])?;
+        assert_eq!(
+            DocumentController::midi_grid(&clip(&ctl))?.notes,
+            [expected[0], expected[2], expected[4]]
+        );
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&pasted, &clip(&ctl)));
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, &clip(&ctl)));
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_note_batches_leave_snapshot_and_redo_intact() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("notes-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Reject.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let id = ctl.append_midi(track)?;
+        let clip = |c: &DocumentController| c.project().tracks()[0].clip(id).unwrap().clone();
+        let a = Note {
+            start: 100,
+            duration: 100,
+            key: 60,
+            velocity: 80,
+        };
+        let b = Note {
+            start: 500,
+            key: 62,
+            ..a
+        };
+        ctl.paste_notes(&clip(&ctl), &[a, b], 100)?;
+        let source = clip(&ctl);
+        ctl.set_track_locked(track, true)?;
+        assert!(ctl.remove_notes(&source, &[0, 1]).is_err());
+        assert!(ctl.paste_notes(&source, &[a], 0).is_err());
+        assert!(ctl.undo()?);
+        let before = ctl.project().clone();
+        for indices in [&[][..], &[0, 0], &[1, usize::MAX], &[0, 1, 2]] {
+            assert!(ctl.remove_notes(&source, indices).is_err());
+        }
+        assert!(ctl.paste_notes(&source, &[], 0).is_err());
+        assert!(ctl.paste_notes(&source, &vec![a; 4095], 0).is_err());
+        for at in [i64::MIN, -1, 3341, 3840, i64::MAX] {
+            assert!(ctl.paste_notes(&source, &[a, b], at).is_err());
+        }
+        // Only the second shifted attack collides, even with a different length.
+        let collision = Note {
+            start: 300,
+            duration: 1,
+            ..b
+        };
+        assert!(ctl.paste_notes(&source, &[a, collision], 300).is_err());
+        for bad in [
+            Note { start: -1, ..b },
+            Note {
+                start: i64::MIN,
+                ..b
+            },
+            Note {
+                start: i64::MAX,
+                ..b
+            },
+            Note {
+                duration: i64::MAX,
+                ..b
+            },
+            Note { duration: 0, ..b },
+            Note { key: 128, ..b },
+            Note { velocity: 0, ..b },
+            Note { velocity: 128, ..b },
+        ] {
+            assert!(ctl.paste_notes(&source, &[a, bad], 0).is_err());
+        }
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()?);
+        assert!(ctl.track_locked(track)?);
         Ok(())
     }
 

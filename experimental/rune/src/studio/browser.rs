@@ -787,6 +787,10 @@ fn browser_execute(s: &mut Studio, tx: &mut Tx, key: &str, target: &ctxmenu::Tar
     }
 }
 
+pub(super) fn stop_preview(s: &mut Studio) {
+    s.browser.preview.stop();
+}
+
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let mut changed = s.browser.core.poll();
     let row_height = s.browser.row_height.get().max(1.0);
@@ -1654,13 +1658,25 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
             .absolute(152. * u, destination_y + 20. * u),
         );
     if let Some(preset) = s.browser.selected_forge {
-        let target = s
-            .song
-            .doc()
-            .tracks()
-            .get(s.track)
+        let track = s.song.doc().tracks().get(s.track);
+        let target_id = track.map(|track| track.id());
+        let target = track
             .map(|track| track.name().chars().take(18).collect::<String>())
             .unwrap_or_else(|| "No track".into());
+        let needs_notes = super::browser_forge::needs_notes(s, s.track);
+        let (action, label, hint) = if needs_notes {
+            (
+                "Open Notes",
+                format!("Open Notes on {target} to add MIDI for {preset}"),
+                "Empty track: add MIDI notes, then apply the preset.",
+            )
+        } else {
+            (
+                "Apply to track",
+                format!("Apply Forge preset {preset} to the selected track"),
+                "Use a synth pattern or an existing Forge instrument.",
+            )
+        };
         panel = panel.child(
             el().size(inner + 16. * u, 82. * u)
                 .absolute(8. * u, destination_y - 4. * u)
@@ -1670,29 +1686,24 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                         .absolute(4. * u, 0.),
                 )
                 .child(
-                    p.control(
-                        "browser-apply-preset",
-                        "Apply to track",
-                        116.,
-                        false,
-                        move |s| super::browser_forge::apply(s, preset, s.track),
-                    )
-                    .label(format!("Apply Forge preset {preset} to the selected track"))
+                    p.control("browser-apply-preset", action, 116., false, move |s| {
+                        if s.song.doc().tracks().get(s.track).map(|t| t.id()) != target_id
+                            || super::browser_forge::needs_notes(s, s.track) != needs_notes
+                        {
+                            s.notice =
+                                "Forge target changed. Check the track and try again.".into();
+                            return;
+                        }
+                        super::browser_forge::apply(s, preset, s.track);
+                    })
+                    .label(label)
                     .absolute(4. * u, 22. * u),
                 )
                 .child(
                     p.label(format!("Target: {}", short(&target, 20)), 10.5, 520., p.dim)
                         .absolute(128. * u, 30. * u),
                 )
-                .child(
-                    p.label(
-                        "Synth-pattern clips are required for first conversion",
-                        9.5,
-                        480.,
-                        p.dim,
-                    )
-                    .absolute(4. * u, 58. * u),
-                ),
+                .child(p.label(hint, 9.5, 480., p.dim).absolute(4. * u, 58. * u)),
         );
     }
     if let Some(error) = s.browser.preview.playback_error() {
@@ -1703,7 +1714,7 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                 560.,
                 p.accent,
             )
-            .absolute(12. * u, destination_y + 58. * u),
+            .absolute(12. * u, destination_y + 78. * u),
         );
     }
     panel
@@ -1787,10 +1798,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .fill(p.bg)
             .radius(4. * u)
             .focus_ring(1., 1., p.accent)
-            .on_edit(|s: &mut Studio| {
-                reset_row_position(s);
-                &mut s.browser.search
-            })
+            .on_edit(|s: &mut Studio| &mut s.browser.search)
+            .on_input_change(|s: &mut Studio, _| reset_row_position(s))
             .absolute(list_x, 48. * u),
     );
     let filter_y = 90. * u;
@@ -2195,10 +2204,8 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .fill(p.bg)
             .radius(4. * u)
             .focus_ring(1., 1., p.accent)
-            .on_edit(|s: &mut Studio| {
-                reset_row_position(s);
-                &mut s.browser.search
-            })
+            .on_edit(|s: &mut Studio| &mut s.browser.search)
+            .on_input_change(|s: &mut Studio, _| reset_row_position(s))
             .absolute(8. * u, 60. * u),
     );
     // Two compact filter rows.
@@ -2618,6 +2625,11 @@ fn compact_row_view(
 }
 
 #[cfg(test)]
+pub(super) fn search_text(s: &Studio) -> &str {
+    &s.browser.search.text
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
@@ -2816,6 +2828,98 @@ mod tests {
             rt.state.notice
         );
         assert!(matches!(rt.state.page, crate::Page::Arrange));
+        Ok(())
+    }
+
+    #[test]
+    fn forge_empty_track_opens_notes_then_converts_in_one_undo_step() -> anyhow::Result<()> {
+        use rizzdaw_rune::controller::forge::{ForgeEditPoll, patch_preset};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        struct Folder(PathBuf);
+        impl Drop for Folder {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = Folder(std::env::temp_dir().join(format!(
+            "rune-browser-forge-{}",
+            rizz_core::ProjectId::new()
+        )));
+        std::fs::create_dir(&dir.0)?;
+        let source = crate::Controller::create(&dir.0.join("Song.rizz"))?;
+        let mut studio = Studio::new(crate::Score::load(&source, true)?);
+        studio.browser = State::new(&dir.0);
+        studio.browser.mode = Mode::Forge;
+        studio.browser.search.text = "Ballast".into();
+        studio.page = crate::Page::Browser;
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        let original = rt.state.song.doc().clone();
+        rt.frame(0.);
+        rt.click("browser-row-0");
+        rt.frame(0.016);
+        rt.click("browser-apply-preset");
+        rt.frame(0.016);
+        assert!(rt.state.page == crate::Page::Notes);
+        assert_eq!(rt.state.browser.selected_forge, Some("Ballast"));
+        for step in ["Audio 1", "+ MIDI at end", "Ballast"] {
+            assert!(rt.state.notice.contains(step), "{}", rt.state.notice);
+        }
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        assert!(!rt.state.song.ctl.forge_edit_active());
+        assert!(!rt.state.song.ctl.undo_stack().is_dirty());
+
+        rt.click("notes-new");
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        rt.state.song.ctl.add_note(&clip, 0, 36, 96)?;
+        let pattern = rt.state.song.doc().clone();
+        rt.state.switch(crate::Page::Browser);
+        rt.invalidate();
+        rt.frame(0.016);
+        rt.click("browser-apply-preset");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match rt.state.song.ctl.poll_forge_edit() {
+                ForgeEditPoll::Running if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                ForgeEditPoll::Finished(result) => {
+                    result.map_err(anyhow::Error::msg)?;
+                    break;
+                }
+                _ => anyhow::bail!("Missing or timed out Forge job: {}", rt.state.notice),
+            }
+        }
+        let slot = rt.state.song.doc().tracks()[0].native_instrument().unwrap();
+        assert_eq!(patch_preset(&slot.patch_json).as_deref(), Some("Ballast"));
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&pattern, rt.state.song.doc()));
+        Ok(())
+    }
+
+    #[test]
+    fn forge_empty_drop_targets_only_the_requested_unlocked_lane() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        let s = &mut rt.state;
+        let id = s.song.ctl.add_track("Bass")?;
+        let lane = s.song.doc().tracks().len() - 1;
+        assert_eq!(s.song.doc().tracks()[lane].id(), id);
+        s.select_track(0);
+        s.switch(crate::Page::Arrange);
+        s.song.ctl.set_track_locked(id, true)?;
+        crate::browser_forge::apply_drop(s, "Ballast", Some(lane));
+        assert!(s.notice.contains("Unlock Bass"));
+        assert!(s.page == crate::Page::Arrange);
+        assert_eq!(s.track, 0);
+        s.song.ctl.set_track_locked(id, false)?;
+        let before = s.song.doc().clone();
+        crate::browser_forge::apply_drop(s, "Ballast", Some(lane));
+        assert!(s.page == crate::Page::Notes);
+        assert_eq!(s.track, lane);
+        assert!(s.notice.contains("Bass"));
+        assert!(!s.song.ctl.forge_edit_active());
+        assert!(std::sync::Arc::ptr_eq(&before, s.song.doc()));
         Ok(())
     }
 
