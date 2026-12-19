@@ -3444,11 +3444,15 @@ fn note_on(offset: i32, pitch: i16, velocity: f32) -> Event {
 }
 
 fn note_on_id(offset: i32, pitch: i16, note_id: i32, velocity: f32) -> Event {
+    note_on_id_channel(offset, pitch, note_id, velocity, 0)
+}
+
+fn note_on_id_channel(offset: i32, pitch: i16, note_id: i32, velocity: f32, channel: i16) -> Event {
     let mut event: Event = unsafe { zeroed() };
     event.r#type = Event_::EventTypes_::kNoteOnEvent as u16;
     event.sampleOffset = offset;
     event.__field0.noteOn = NoteOnEvent {
-        channel: 0,
+        channel,
         pitch,
         velocity,
         noteId: note_id,
@@ -3463,11 +3467,15 @@ fn note_off(offset: i32, pitch: i16) -> Event {
 }
 
 fn note_off_id(offset: i32, pitch: i16, note_id: i32) -> Event {
+    note_off_id_channel(offset, pitch, note_id, 0)
+}
+
+fn note_off_id_channel(offset: i32, pitch: i16, note_id: i32, channel: i16) -> Event {
     let mut event: Event = unsafe { zeroed() };
     event.r#type = Event_::EventTypes_::kNoteOffEvent as u16;
     event.sampleOffset = offset;
     event.__field0.noteOff = NoteOffEvent {
-        channel: 0,
+        channel,
         pitch,
         velocity: 0.,
         noteId: note_id,
@@ -10221,10 +10229,35 @@ fn adapter_on(sample: u32, pitch: u8, note_id: i32, velocity: f32) -> AdapterEve
     }
 }
 
+fn adapter_on_channel(
+    sample: u32,
+    channel: u8,
+    pitch: u8,
+    note_id: i32,
+    velocity: f32,
+) -> AdapterEvent {
+    AdapterEvent::NoteOn {
+        sample,
+        channel,
+        pitch,
+        note_id,
+        velocity,
+    }
+}
+
 fn adapter_off(sample: u32, pitch: u8, note_id: i32) -> AdapterEvent {
     AdapterEvent::NoteOff {
         sample,
         channel: 0,
+        pitch,
+        note_id,
+    }
+}
+
+fn adapter_off_channel(sample: u32, channel: u8, pitch: u8, note_id: i32) -> AdapterEvent {
+    AdapterEvent::NoteOff {
+        sample,
+        channel,
         pitch,
         note_id,
     }
@@ -10346,6 +10379,155 @@ fn golden_lane_trace_choke_retires_oldest_lane_once() {
         ]
     );
     assert_eq!(render.lanes.lane_key[0], 64);
+}
+
+#[test]
+fn golden_lane_trace_released_note_id_reuse_preserves_pedal_tail() {
+    for (old, new) in [(3, 4), (-1, -1), (3, 3)] {
+        let (trace, _) = lane_trace(vec![
+            AdapterEvent::Sustain {
+                sample: 1,
+                on: true,
+            },
+            adapter_on(2, 60, old, 0.6),
+            adapter_off(3, 60, old),
+            adapter_on(4, 60, new, 0.8),
+            AdapterEvent::Sustain {
+                sample: 20,
+                on: false,
+            },
+            adapter_off(24, 60, new),
+        ]);
+        assert_eq!(
+            trace,
+            vec![
+                LiveEvent {
+                    sample: 2,
+                    gate: LiveGate::NoteOn {
+                        lane: 0,
+                        key: 60,
+                        velocity: 0.6,
+                    },
+                },
+                LiveEvent {
+                    sample: 4,
+                    gate: LiveGate::NoteOn {
+                        lane: 1,
+                        key: 60,
+                        velocity: 0.8,
+                    },
+                },
+                LiveEvent {
+                    sample: 20,
+                    gate: LiveGate::NoteOff { lane: 0 },
+                },
+                LiveEvent {
+                    sample: 24,
+                    gate: LiveGate::NoteOff { lane: 1 },
+                },
+            ],
+            "released explicit ID reuse must not steal the pedal tail for IDs {old}/{new}"
+        );
+    }
+}
+
+#[test]
+fn golden_lane_trace_released_id_reuse_keeps_channel_overlap_and_held_id_distinct() {
+    let (trace, _) = lane_trace(vec![
+        AdapterEvent::Sustain {
+            sample: 1,
+            on: true,
+        },
+        adapter_on_channel(2, 0, 60, 3, 0.6),
+        adapter_off_channel(3, 0, 60, 3),
+        adapter_on_channel(4, 0, 60, 3, 0.8),
+        adapter_on_channel(6, 1, 60, 4, 0.7),
+        AdapterEvent::Sustain {
+            sample: 20,
+            on: false,
+        },
+        adapter_off_channel(24, 0, 60, 3),
+        adapter_off_channel(26, 1, 60, 4),
+        adapter_off_channel(29, 0, 60, 4),
+    ]);
+    assert_eq!(
+        trace,
+        vec![
+            LiveEvent {
+                sample: 2,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 0.6,
+                },
+            },
+            LiveEvent {
+                sample: 4,
+                gate: LiveGate::NoteOn {
+                    lane: 1,
+                    key: 60,
+                    velocity: 0.8,
+                },
+            },
+            LiveEvent {
+                sample: 6,
+                gate: LiveGate::NoteOn {
+                    lane: 2,
+                    key: 60,
+                    velocity: 0.7,
+                },
+            },
+            LiveEvent {
+                sample: 20,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+            LiveEvent {
+                sample: 24,
+                gate: LiveGate::NoteOff { lane: 1 },
+            },
+            LiveEvent {
+                sample: 26,
+                gate: LiveGate::NoteOff { lane: 2 },
+            },
+        ],
+        "channel overlap must remain independent and a mismatched-channel note-off must be ignored"
+    );
+
+    let (held, _) = lane_trace(vec![
+        adapter_on(1, 60, 7, 0.6),
+        adapter_on(2, 60, 7, 0.8),
+        adapter_off(3, 60, 7),
+    ]);
+    assert_eq!(
+        held,
+        vec![
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 0.6,
+                },
+            },
+            LiveEvent {
+                sample: 2,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+            LiveEvent {
+                sample: 2,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 0.8,
+                },
+            },
+            LiveEvent {
+                sample: 3,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+        ],
+        "retriggering a still-held explicit ID must keep the pre-existing same-lane behavior"
+    );
 }
 
 #[test]
@@ -10643,6 +10825,80 @@ fn render_sustain_retrigger_comparison() -> bool {
         let direct = direct_live_blocks(&[(0, &first_events), (256, &second_events)], 256);
         stereo_bits(&plugin) == stereo_bits(&direct)
     }
+}
+
+fn sustain_reused_note_id_channel_overlap_comparison() -> bool {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 64);
+        let notes = ComWrapper::new(Events(vec![
+            note_on_id_channel(1, 60, 3, 1., 0),
+            note_off_id_channel(3, 60, 3, 0),
+            note_on_id_channel(4, 60, 3, 0.8, 0),
+            note_on_id_channel(6, 60, 4, 0.7, 1),
+            note_off_id_channel(24, 60, 3, 0),
+            note_off_id_channel(26, 60, 4, 1),
+            note_off_id_channel(29, 60, 4, 0),
+        ]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+        static SUSTAIN_POINTS: [(i32, f64); 2] = [(0, 1.), (20, 0.)];
+        let sustain = changes(ID_SUSTAIN, &SUSTAIN_POINTS);
+        let plugin = process_with(&p, notes.as_ptr(), sustain.as_ptr(), 64);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let events = [
+            LiveEvent {
+                sample: 1,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: 1.,
+                },
+            },
+            LiveEvent {
+                sample: 4,
+                gate: LiveGate::NoteOn {
+                    lane: 1,
+                    key: 60,
+                    velocity: 0.8,
+                },
+            },
+            LiveEvent {
+                sample: 6,
+                gate: LiveGate::NoteOn {
+                    lane: 2,
+                    key: 60,
+                    velocity: 0.7,
+                },
+            },
+            LiveEvent {
+                sample: 20,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+            LiveEvent {
+                sample: 24,
+                gate: LiveGate::NoteOff { lane: 1 },
+            },
+            LiveEvent {
+                sample: 26,
+                gate: LiveGate::NoteOff { lane: 2 },
+            },
+        ];
+        let direct = direct_live_blocks(&[(0, &events)], 64);
+        stereo_bits(&plugin) == stereo_bits(&direct)
+    }
+}
+
+#[test]
+fn vst3_reused_note_id_sustain_channel_overlap_matches_shared_runtime_bit_exactly() {
+    assert!(
+        sustain_reused_note_id_channel_overlap_comparison(),
+        "reusing a released explicit VST3 note ID must preserve the sustained tail, channel overlap and held-note lifecycle"
+    );
 }
 
 #[test]

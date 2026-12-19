@@ -367,7 +367,11 @@ impl Lanes {
         if note_id >= 0 {
             return (0..32)
                 .find(|&lane| {
-                    self.lane_key[lane] == key as u16 && self.lane_note_id[lane] == note_id
+                    // A key-up transfers ownership to the pedal. A new key
+                    // can reuse the host ID while that lane is still audible.
+                    self.lane_key[lane] == key as u16
+                        && self.lane_note_id[lane] == note_id
+                        && !self.sustained[lane]
                 })
                 .map_or(u8::MAX, |lane| lane as u8);
         }
