@@ -1347,6 +1347,7 @@ fn accessibility_vectors_cover_fallback_labels_focus_order_and_typed_entries() {
     assert_eq!(last.next_focus_key, "filter1.cutoff");
     assert_eq!(last.typed_readout, "250.0 ms");
     assert!(report.rotary_surface.tab_order.contains("wrap"));
+    assert!(report.rotary_surface.tab_order.contains("Escape leaves"));
     for control in &report.rotary_surface.controls {
         assert!(control.invalid_rejected, "{}", control.key);
         assert!(control.invalid_retry_committed, "{}", control.key);

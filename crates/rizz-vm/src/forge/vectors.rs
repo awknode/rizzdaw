@@ -3073,7 +3073,7 @@ fn validate_rotary_accessibility_surface(
     }
     Ok(RotaryAccessibilitySurfaceVector {
         ordered_keys: keys.to_vec(),
-        tab_order: "ROTARY_HOST_BACKED_KEYS ascending; reverse traversal uses the reverse order; both directions wrap at the ends",
+        tab_order: "ROTARY_HOST_BACKED_KEYS ascending; reverse traversal uses the reverse order; both directions wrap at the ends; Escape leaves the surface when no edit is active",
         controls,
     })
 }
