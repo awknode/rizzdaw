@@ -240,8 +240,10 @@ footer{padding:0 4px}#info{color:var(--mint)}
   </div></div>
 </section>
 <section class="card deck stack" aria-label="Listen">
-  <div class="row"><span class="tag">Loop monitor</span>
-    <label class="group">Volume <input id="volume" type="range" min="-48" max="0" value="-12"><span id="level">−12 dB</span></label></div>
+  <div class="row"><div class="group"><span class="tag">Loop monitor</span>
+    <button id="mono" aria-pressed="false" aria-keyshortcuts="M" aria-describedby="fold">Mono</button>
+    <small id="fold" role="status">Stereo · Mono averages (L + R) / 2</small></div>
+    <label class="group">Volume <input id="volume" type="range" min="-48" max="0" value="-12" autocomplete="off"><span id="level">−12 dB</span></label></div>
   <div class="transport"><button id="play">▶ Play</button><button id="a">A</button><button id="b">B</button><button id="x" disabled>X</button></div>
   <div class="row"><span class="clock" id="time"></span><small id="span"></small></div>
   <div class="ruler" id="ruler"><div class="strip"><input id="head" type="range" min="0" step="any" aria-label="Playhead in seconds"></div></div>
@@ -250,12 +252,12 @@ footer{padding:0 4px}#info{color:var(--mint)}
     <div class="group"><label>End (s) <input id="end" type="number" min="0" step="0.001"></label><button id="out">Set out</button></div>
     <button id="reset">Full loop</button>
   </div>
-  <div class="row"><small id="info" role="status">Start quietly.</small><small><kbd>Space</kbd> play / stop · <kbd>A</kbd> <kbd>B</kbd> <kbd>X</kbd> switch</small></div>
+  <div class="row"><small id="info" role="status">Start quietly.</small><small><kbd>Space</kbd> play / stop · <kbd>A</kbd> <kbd>B</kbd> <kbd>X</kbd> switch · <kbd>M</kbd> mono</small></div>
 </section>
 <div class="grid">
   <section class="card stack">
     <div class="row"><h2>Blind ABX</h2><span id="score"></span></div>
-    <p class="hint">X is a random copy of A or B. Switch as often as you like, then make your call. Changing source ends the trial.</p>
+    <p class="hint">X is a random copy of A or B. Your guess reveals X without switching audio or changing volume. Changing source ends the trial.</p>
     <button id="trial">Start trial</button>
     <div class="group"><button id="guessA" disabled>X is A</button><button id="guessB" disabled>X is B</button></div>
     <p id="verdict" class="gold" role="status"></p>
@@ -288,6 +290,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 let pair, mode, record, duration, lo, hi, cursor, dragging = false;
 let ctx, decoded, playing, pending = false, epoch = 0;
 let choice = 'a', answer = null, heardX = false;
+let mono = false;
 
 // Only completed trials enter the notebook. An in-progress assignment never
 // becomes part of a DOM label, meter, persistent record or downloaded file.
@@ -352,10 +355,13 @@ function fade(param, to, t) {
   }
   param.linearRampToValueAtTime(to, t + .006);
 }
-function choose(id) {
-  if (id === 'x' && !answer) return;
+function markChoice(id) {
   choice = id;
   for (const side of ['a','b','x']) pressed(side, side === id);
+}
+function choose(id) {
+  if (id === 'x' && !answer) return;
+  markChoice(id);
   if (!playing) return;
   const t = ctx.currentTime;
   playing.buses.forEach((bus,i) => fade(bus.gain, i === selected() ? 1 : 0, t));
@@ -363,6 +369,15 @@ function choose(id) {
   updateGuesses();
 }
 for (const id of ['a','b','x']) $(id).onclick = () => choose(id);
+$('mono').onclick = () => {
+  mono = !mono;
+  pressed('mono', mono);
+  $('fold').textContent = mono ? 'Mono · (L + R) / 2 · no gain boost' : 'Stereo · Mono averages (L + R) / 2';
+  if (!playing) return; // play() also reads the latest setting after decode.
+  const t = ctx.currentTime;
+  fade(playing.stereo.gain, mono ? 0 : 1, t);
+  fade(playing.fold.gain, mono ? 1 : 0, t);
+};
 $('volume').oninput = () => {
   $('level').textContent = `${$('volume').value} dB`;
   if (playing) fade(playing.main.gain, db(), ctx.currentTime);
@@ -419,8 +434,19 @@ async function play() {
         b.sampleRate !== ctx.sampleRate || Math.abs(b.duration - duration) > 1 / b.sampleRate)) {
       throw Error('Unexpected decoded channel count, rate or length');
     }
-    const main = ctx.createGain();
+    // Web Audio 'speakers' downmixes stereo to (L + R) / 2 and duplicates
+    // mono into both main channels. Crossfade the paths before the single
+    // volume control, with no makeup gain or second playback clock.
+    const stereo = ctx.createGain(), fold = ctx.createGain(), main = ctx.createGain();
+    fold.channelCountMode = main.channelCountMode = 'explicit';
+    fold.channelInterpretation = main.channelInterpretation = 'speakers';
+    fold.channelCount = 1;
+    main.channelCount = 2;
+    stereo.gain.value = mono ? 0 : 1;
+    fold.gain.value = mono ? 1 : 0;
     main.gain.value = 0;
+    stereo.connect(main);
+    fold.connect(main);
     main.connect(ctx.destination);
     const buses = [], voices = [];
     buffers.forEach((source,i) => {
@@ -428,7 +454,9 @@ async function play() {
       voice.buffer = passage(source);
       voice.loop = true;
       bus.gain.value = i === selected() ? 1 : 0;
-      voice.connect(bus).connect(main);
+      voice.connect(bus);
+      bus.connect(stereo);
+      bus.connect(fold);
       buses.push(bus);
       voices.push(voice);
     });
@@ -437,7 +465,7 @@ async function play() {
     const start = ctx.currentTime + .025;
     main.gain.setValueAtTime(0, start);
     main.gain.linearRampToValueAtTime(db(), start + .006);
-    playing = {main, buses, voices:[]};
+    playing = {main, stereo, fold, buses, voices:[]};
     for (const voice of voices) {
       voice.start(start, offset);
       playing.voices.push(voice);
@@ -528,10 +556,14 @@ function showTrial(text) {
   updateGuesses();
   showMetrics(false);
 }
-function endTrial(text) {
+function endTrial(text, reveal = false) {
+  // Reveal is label-only. Restore X's actual reference, or leave A/B as
+  // selected. Never restart a fade or restore an earlier, louder monitor gain.
+  const reference = choice === 'x' ? answer : choice;
   answer = null;
   heardX = false;
-  choose('a');
+  if (reveal) markChoice(reference);
+  else choose('a');
   showTrial(text);
 }
 $('trial').onclick = () => {
@@ -544,7 +576,7 @@ function guess(side) {
   if (!answer || !heardX) return;
   record.trials.push({start:lo, end:hi, guess:side, answer});
   save();
-  endTrial(`${side === answer ? 'Correct' : 'Incorrect'} · X was ${answer.toUpperCase()}.`);
+  endTrial(`${side === answer ? 'Correct' : 'Incorrect'} · X was ${answer.toUpperCase()}.`, true);
 }
 $('guessA').onclick = () => guess('a');
 $('guessB').onclick = () => guess('b');
@@ -593,6 +625,7 @@ document.addEventListener('keydown', event => {
       event.target.matches('input,select,textarea')) return;
   const key = event.key.toLowerCase();
   if (['a','b','x'].includes(key)) choose(key);
+  else if (key === 'm') $('mono').click();
   else if (key === ' ' && !event.target.matches('button')) {
     event.preventDefault();
     $('play').click();
