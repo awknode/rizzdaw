@@ -1784,6 +1784,18 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
         click(button);
         let (_, search, _) = view.test_browser_geometry();
         click(search);
+        recorder.0.borrow_mut().clear();
+        for key_code in [
+            VirtualKeyCodes_::KEY_LEFT as int16,
+            VirtualKeyCodes_::KEY_RIGHT as int16,
+        ] {
+            assert_eq!(view_ptr.onKeyDown(0, key_code, 0), kResultOk);
+            assert_eq!(view_ptr.onKeyUp(0, key_code, 0), kResultOk);
+        }
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "left/right search keys must not fall through to rotary automation"
+        );
         for character in "wobble".chars() {
             assert_eq!(
                 view_ptr.onKeyDown(character as u32 as char16, 0, 0),

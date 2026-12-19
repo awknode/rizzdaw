@@ -1223,7 +1223,9 @@ impl EditorView {
         const XK_RETURN: u32 = 0xff0d;
         const XK_ESCAPE: u32 = 0xff1b;
         const XK_DELETE: u32 = 0xffff;
+        const XK_LEFT: u32 = 0xff51;
         const XK_UP: u32 = 0xff52;
+        const XK_RIGHT: u32 = 0xff53;
         const XK_DOWN: u32 = 0xff54;
         const XK_KP_ENTER: u32 = 0xff8d;
         let key_code = match keysym {
@@ -1232,7 +1234,9 @@ impl EditorView {
             XK_KP_ENTER => VirtualKeyCodes_::KEY_ENTER as int16,
             XK_ESCAPE => VirtualKeyCodes_::KEY_ESCAPE as int16,
             XK_DELETE => VirtualKeyCodes_::KEY_DELETE as int16,
+            XK_LEFT => VirtualKeyCodes_::KEY_LEFT as int16,
             XK_UP => VirtualKeyCodes_::KEY_UP as int16,
+            XK_RIGHT => VirtualKeyCodes_::KEY_RIGHT as int16,
             XK_DOWN => VirtualKeyCodes_::KEY_DOWN as int16,
             _ => 0,
         };
@@ -1291,6 +1295,10 @@ impl EditorView {
             } else if key_code == VirtualKeyCodes_::KEY_DELETE as int16 {
                 state.browser.clear();
                 state.browser_scroll = 0.;
+                (true, None)
+            } else if key_code == VirtualKeyCodes_::KEY_LEFT as int16
+                || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
+            {
                 (true, None)
             } else if key_code == VirtualKeyCodes_::KEY_UP as int16
                 || key_code == VirtualKeyCodes_::KEY_DOWN as int16
