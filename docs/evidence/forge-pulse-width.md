@@ -208,6 +208,33 @@ on pitch sweeps. Compare the 16-partial half fade with the quarter fade on
 glides before adoption. This model excludes aliasing from motion, CPU cost,
 and interpolation errors. It predicts equal sample storage, 328 KiB per frame.
 
+### Pitch glide tradeoff
+
+`OPENBLAS_NUM_THREADS=1 python3 -B crates/rizz-dsp/examples/forge_pulse_glide.py NEW_FRAMES`
+models phase-continuous sweeps from 205 to 2,432 Hz and back at 48 kHz,
+with 1 or 7 excursions per 16,384 frames. Same four recipe frames and three
+static widths. Project the complete waveform including sidebands at 128×;
+on the phased frame at extreme width, a 256× cross-check differed by less
+than 0.000004% RMS at both speeds. The table model uses 2,048-point cubic
+reads. To isolate the change caused by the moving crossfade, evaluate the
+current and previous weights at the same carrier phase and take the largest
+absolute difference over all frames and cases. This is a transition metric,
+not a click detector or a listening verdict.
+
+| Same 41 levels | Median error slow / fast | Largest weight-induced step slow / fast |
+|---|---:|---:|
+| Quarter-octave | 11.168 / 11.183% | 0.00064 / 0.00438 |
+| Exact 1–16, full fade | 7.637 / 7.671% | 0.00067 / 0.00471 |
+| Exact 1–16, half fade | 6.254 / 6.289% | 0.00126 / 0.00882 |
+| Exact 1–16, quarter fade | 5.343 / 5.438% | 0.00238 / 0.01666 |
+| Exact 1–20, quarter fade | 4.996 / 5.181% | 0.00250 / 0.01749 |
+
+Prefer 1–16 full fade for the first Rust trial: fast-sweep median error is
+31% lower at a 7.5% larger worst step. Keep the half fade as a comparison;
+the shortest transitions trade better harmonic retention for a much steeper
+change. These are numerical models with constant width and time-varying
+pitch, not evidence for continuously moving pulse width.
+
 ## Independent checkpoint recommendations
 
 - **Voice tail:** take `13571c6b9c706aad78ac80aa008b446c4233a173` alone first.
