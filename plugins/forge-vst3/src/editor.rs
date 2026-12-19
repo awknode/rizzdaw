@@ -97,6 +97,7 @@ struct PointerDrag {
 struct EditorViewState {
     attached: bool,
     consumed_arrow_keys: [Option<ConsumedArrowKey>; 4],
+    escape_key_consumed: bool,
     parent: usize,
     native: Option<Rc<NativeWindow>>,
     #[cfg(test)]
@@ -200,6 +201,7 @@ impl EditorView {
             state: Mutex::new(EditorViewState {
                 attached: false,
                 consumed_arrow_keys: [None; 4],
+                escape_key_consumed: false,
                 parent: 0,
                 native: None,
                 #[cfg(test)]
@@ -1087,9 +1089,10 @@ impl IPlugViewTrait for EditorView {
                 return kResultFalse;
             }
             self.release_pointer_capture();
-            let result = self.finish_gesture(true, false);
+            let _ = self.finish_gesture(true, false);
+            self.state.lock().unwrap().escape_key_consumed = true;
             self.refresh_visual();
-            return result;
+            return kResultOk;
         }
         let Some(units) = keyboard_step_units(key_code, modifiers) else {
             return kResultFalse;
@@ -1111,7 +1114,17 @@ impl IPlugViewTrait for EditorView {
     }
 
     unsafe fn onKeyUp(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
-        if !self.on_ui_thread() || !is_arrow_key(key_code) {
+        if !self.on_ui_thread() {
+            return kResultFalse;
+        }
+        if key_code == VirtualKeyCodes_::KEY_ESCAPE as int16 {
+            let consumed = {
+                let mut state = self.state.lock().unwrap();
+                std::mem::replace(&mut state.escape_key_consumed, false)
+            };
+            return if consumed { kResultOk } else { kResultFalse };
+        }
+        if !is_arrow_key(key_code) {
             return kResultFalse;
         }
         let Some(index) = arrow_key_index(key_code) else {
@@ -1162,6 +1175,7 @@ impl IPlugViewTrait for EditorView {
             state.focused = focused != 0;
             if focused == 0 {
                 state.consumed_arrow_keys = [None; 4];
+                state.escape_key_consumed = false;
                 state.pointer_drag.take().is_some()
             } else {
                 false

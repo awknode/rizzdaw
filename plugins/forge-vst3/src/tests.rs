@@ -1446,6 +1446,15 @@ fn editor_native_modified_pointer_is_rejected_and_escape_cancels_drag() {
             view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
             kResultOk
         );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultFalse,
+            "Escape is host input again once no native drag is active"
+        );
         assert_eq!(plugin.value(index), 0.50);
         let events = recorder.0.borrow();
         let kinds = events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>();
