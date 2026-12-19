@@ -80,7 +80,7 @@ fn forge_editor_pages_1280x720() {
     h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();
     h.run_steps(4);
     for (page, file) in [
-        (Page::Instrument, "instrument"),
+        (Page::Oscillators, "instrument"),
         (Page::Playable, "playable"),
         (Page::Oscillators, "oscillators"),
         (Page::Filter, "filter"),
@@ -6287,6 +6287,60 @@ fn filter_section_surfaces_mode_peak_feedback_and_scalar_controls() {
     );
     let cutoff = h.get_by_label("Cutoff · filter1.cutoff").rect();
     assert!((cutoff.width() - 76.).abs() < 1., "{cutoff:?}");
+}
+
+#[test]
+fn playable_keybed_scrolled_controls_do_not_cover_fixed_navigation() {
+    let mut h = playable_harness(vec2(1280., 260.));
+    h.run_steps(4);
+    let hover = pos2(300., 230.);
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(hover),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0., -160.),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(8);
+
+    let pedal = h.get_by_label("Keybed pedal").rect();
+    let oscillators = h.get_by_label("Oscillators").rect();
+    assert!(
+        pedal.intersects(oscillators),
+        "test setup should overlap the scrolled pedal control with fixed navigation"
+    );
+    let overlap = pedal.intersect(oscillators);
+    let click = overlap.center();
+    h.input_mut().events.extend([
+        egui::Event::PointerMoved(click),
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: click,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(4);
+
+    assert!(
+        !h.state().0.keybed.pedal(),
+        "clipped keybed control must not toggle through fixed navigation"
+    );
+    assert_eq!(
+        h.state().0.page,
+        Page::Oscillators,
+        "the fixed Oscillators tab should receive the click instead"
+    );
 }
 
 #[test]

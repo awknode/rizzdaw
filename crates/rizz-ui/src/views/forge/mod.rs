@@ -1093,7 +1093,7 @@ impl Editor {
                 .id_salt(("forge-keybed-control", control.focus_order)),
         );
         let mut control_ui = control_ui;
-        control_ui.set_clip_rect(rect);
+        control_ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         control_ui.spacing_mut().item_spacing.y = 1.;
         (rect, control_ui)
     }
