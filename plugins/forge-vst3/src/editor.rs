@@ -1734,8 +1734,13 @@ impl Linux::ITimerHandlerTrait for EditorView {
             state.native.clone()
         };
         if let Some(native) = native {
+            let mut exposure_repainted = false;
             for event in native.poll_events() {
+                exposure_repainted |= matches!(event, NativeInputEvent::Expose);
                 self.handle_native_event(event);
+            }
+            if exposure_repainted {
+                return;
             }
         }
         self.process_visual_timer();
