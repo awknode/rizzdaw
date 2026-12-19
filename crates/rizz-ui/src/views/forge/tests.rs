@@ -18,7 +18,7 @@ fn forge_editor_pages_1280x720() {
     let folder = std::path::PathBuf::from(path);
     assert!(folder.is_absolute());
     std::fs::create_dir(&folder).expect("choose a fresh capture directory");
-    let mut editor = Editor::default();
+    let mut editor = Editor::default().with_audition_touch(true);
     let draft = fixture();
     let maps = mappings();
     let presets = bank(&draft);
@@ -1874,7 +1874,7 @@ fn playable_harness(size: egui::Vec2) -> Harness<'static, (Editor, Draft)> {
             (
                 Editor {
                     page: Page::Playable,
-                    ..Editor::default()
+                    ..Editor::default().with_audition_touch(true)
                 },
                 fixture(),
             ),
@@ -2013,6 +2013,36 @@ fn forge_playable_touch_capture_compact() {
     frame
         .save(folder.join("playable-touch-420x520.png"))
         .unwrap();
+}
+
+#[test]
+fn playable_audition_touch_is_hidden_until_host_opts_in() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Playable,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Audition hold C4").count(), 0);
+    assert_eq!(
+        h.query_all_by_label("Compare soft and hard audition velocity at C4")
+            .count(),
+        0
+    );
+
+    let mut enabled = playable_harness(vec2(1280., 720.));
+    enabled.run_steps(3);
+    assert_eq!(enabled.query_all_by_label("Audition hold C4").count(), 1);
 }
 
 #[test]

@@ -105,6 +105,7 @@ pub struct Editor {
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
     output_peaks: crate::vm::forge::peak::OutputPeakMeter,
+    audition_touch_enabled: bool,
     audition_touch: AuditionTouch,
     audition_intents: Vec<AuditionIntent>,
     audition_pointer_holds: HashMap<egui::Id, AuditionHoldToken>,
@@ -134,6 +135,15 @@ impl Editor {
     /// `Apply`/`Cancel` routing.
     pub fn take_save_preset_request(&mut self) -> Option<crate::vm::forge::Preset> {
         self.save_preset_request.take()
+    }
+
+    /// Opt in to rendering audition-touch controls. Hosts must only enable
+    /// this when they drain [`Self::take_audition_intents`] and route the
+    /// requests to real Forge voice playback; the default hides the controls
+    /// so an embedded host cannot expose a silently inert Hold or Compare.
+    pub fn with_audition_touch(mut self, enabled: bool) -> Self {
+        self.audition_touch_enabled = enabled;
+        self
     }
 
     /// Drain host-consumable note audition intents in emission order. These
@@ -752,7 +762,11 @@ impl Editor {
     }
 
     fn playable_page(&mut self, ui: &mut Ui, draft: &mut Draft) {
-        self.audition_touch_card(ui);
+        if self.audition_touch_enabled {
+            self.audition_touch_card(ui);
+        } else {
+            self.audition_host_blur();
+        }
         card(ui, "PLAYABLE CONTROLS", |ui| {
             if let Some(id) = self.pending_playable_focus.take() {
                 ui.ctx().memory_mut(|memory| memory.request_focus(id));

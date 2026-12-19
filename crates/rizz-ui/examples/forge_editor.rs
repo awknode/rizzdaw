@@ -88,7 +88,9 @@ impl App {
         let revision = 1;
         let session = SlotEditor::open(&track, revision)?;
         Ok(Self {
-            editor: Editor::default().with_custom_preset_capture(true),
+            editor: Editor::default()
+                .with_custom_preset_capture(true)
+                .with_audition_touch(true),
             mappings: initial_mappings,
             session,
             track,
