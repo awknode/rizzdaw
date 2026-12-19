@@ -271,6 +271,36 @@ in a temporary archive of `b2d7f21d4bb81731b7752a34169112737673a508` and run
 This covers same-ID sustain across channels, panic during steal and interrupted
 cutoff with independent late-voice state.
 
+### Fixed-rate motion and clock compatibility
+
+Run `forge_lab_focus.py WORKER OUT` with the tempo-aware phrase worker. For
+a held note and a continuously moving sine target the matrix repeatedly
+interpolates 1/n of the remaining distance (n = 240 at 48 kHz). The recipe
+uses the magnitude and argument of `n − (n−1) exp(−jω)` as a depth multiplier
+and phase lead. The saved 48 kHz setting is reused at the other three rates.
+This is a patch design for one calibrated sine frequency, never a blanket
+change for automation, stepped waveforms, clipped targets or existing patches.
+
+At 48 kHz, 4/32/80 Hz amplitude errors were −0.068/−3.024/−8.627 dB relative
+to the intended 0.15 sideband/carrier ratio and phase lag was 7.13/44.97/67.96°.
+The compensated upper sideband measured within 0.016 dB and 0.18° across the
+twelve cases. The 80 Hz phrase changed from −19.75 to −17.38 dBTP before
+matching. The attack changes too: this comparison is not a transparent fix.
+
+LX-GRID-13: `clock` now checks Plugin `44b09733` history as well as local
+legacy vs corrected transitions. **Historical gate failed on this Linux build.**
+The 64-frame PPQ gap and uninterrupted controls both produced `3694b8e65d2b4125`
+instead of `c0bb2db72299d9c5`. An archived VST3 test with observation-only PCM
+logging reproduced the same failed assertion; all 640 channel words for each
+control matched the local Lab. Restart and seek also missed historical hashes.
+Default/optimized and legacy/corrected samples agreed in all four cases, onset
+17. Six alternating pairs × 32 replays gave corrected/legacy median paired p50
+thread ratios 1.1353 (gap), 1.1372 (continuous), 1.1344 (restart), 1.1279 (seek).
+7,680 measured short callbacks, zero CPU deadline misses, two elapsed misses. The
+retained observations were replayed to check summary generation and historical
+refusal. Retain legacy handling and original hashes pending first divergent
+sample and generated table comparison on a passing system.
+
 ### Additional host arithmetic
 
 `python3 -B "$slot" --quick python3 -B "$lab" clock "$D/grid2"`: two tests passed.

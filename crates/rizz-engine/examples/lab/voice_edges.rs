@@ -158,6 +158,42 @@ fn lx_note_06_same_id_is_pedal_owned_on_one_channel_and_held_on_another() {
 }
 
 #[test]
+fn lx_sustain_29_two_pedal_generations_end_after_their_own_release() {
+    for overlap in [false, true] {
+        let mut f = Fixture::new(32);
+        let events = |attack: bool| {
+            (0..16)
+                .map(|i| {
+                    let make = if attack { on } else { off };
+                    make(i as u32, i % 4, i32::from(i))
+                })
+                .collect::<Vec<_>>()
+        };
+        for generation in 1..=2 {
+            f.block::<127>(&events(true), &[(SUSTAIN, 0, 1.)]);
+            assert_eq!(f.gates.len(), 16);
+            f.block::<127>(&events(false), &[]);
+            assert!(f.gates.is_empty());
+            assert!(f.node.has_pending_tail());
+            if generation == 2 || !overlap {
+                f.block::<64>(&[], &[(SUSTAIN, 63, 0.)]);
+                assert_eq!(f.gates.len(), if overlap { 32 } else { 16 });
+                assert!(
+                    f.gates
+                        .iter()
+                        .all(|event| matches!(event, Gate::Release(_)))
+                );
+                assert!(f.node.has_pending_tail());
+                f.block::<64>(&[], &[]);
+                assert!(!f.node.has_pending_tail());
+                let silence = f.block::<64>(&[], &[]);
+                assert_eq!(silence, [[0.; 64]; 2]);
+            }
+        }
+    }
+}
+
+#[test]
 fn lx_note_06_boundary_steal_stale_off_and_panic_during_the_crossfade() {
     for limit in [1, 8, 32] {
         let mut f = Fixture::new(limit);

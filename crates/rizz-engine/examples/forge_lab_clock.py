@@ -6,12 +6,133 @@ import json
 import os
 from pathlib import Path
 import shutil
+from statistics import median
+import struct
 import subprocess as sp
 import tarfile
 import tempfile
 
 from forge_clock_listen import CLOCK
 from forge_lab_build import BASE, HERE, digest, git
+
+
+# LX-GRID-13. Expected stereo fingerprints from the Plugin tests, not from
+# the Lab binaries under comparison. Only the direct engine path runs here.
+PLUGIN = '44b09733b3876116c8040f48f740a809afed0ac5'
+HISTORY = {'gap': (5, 'c0bb2db72299d9c5'), 'all_valid': (5, 'c0bb2db72299d9c5'),
+           'restart': (6, 'ee10f4a5719eaba5'), 'seek': (4, 'd2d2dff9d4ea5b81')}
+PROBE = 'clock_sequence'
+DEV_CMD = ['cargo', 'build', '--locked', '--offline', '-p', 'rizz-engine', '--example', PROBE]
+PROBE_CMD = DEV_CMD + ['--config', 'profile.dev.package.rizz-engine.opt-level=2',
+                       '--config', 'profile.dev.package.rizz-dsp.opt-level=2']
+
+
+def cost(values):
+    ordered = sorted(values)
+    if not ordered or ordered[0] <= 0:
+        raise ValueError('Missing callback timing')
+    def percentile(p):
+        return ordered[(len(ordered)*p + 99)//100 - 1]
+    return dict(p50_ns=percentile(50), p95_ns=percentile(95), p99_ns=percentile(99),
+                worst_ns=ordered[-1], callbacks=len(ordered),
+                late=sum(ns*48000 > 64*10**9 for ns in ordered))
+
+
+def inspect(data):
+    cases = data['cases']
+    if (data['hz'] != 48000 or data['block'] != 64 or data['warmup'] != 4
+            or data['repeats'] != 32 or cases.keys() != HISTORY.keys()):
+        raise ValueError('Unexpected clock matrix')
+    timings = {}
+    for name, (blocks, _) in HISTORY.items():
+        row = cases[name]
+        timings[name] = row.pop('thread_wall_ns')
+        bits = row['stereo_bits']
+        if (len(row['steps']) != blocks or len(timings[name]) != blocks*data['repeats']
+                or len(bits) != 2*64*blocks or row['first'] != 17
+                or row['allocations'] or row['invalid']):
+            raise ValueError(f'Clock callback contract mismatch: {name}')
+        # Independently re-read the planar little-endian floats, as in
+        # Plugin stereo_fingerprint. Preserve the actual bits in each raw file.
+        h = 0xcbf29ce484222325
+        for byte in struct.pack(f'<{len(bits)}I', *bits):
+            h = ((h ^ byte)*0x100000001b3) & 0xffffffffffffffff
+        if f'{h:016x}' != row['fnv64']:
+            raise ValueError(f'Inconsistent stereo fingerprint: {name}')
+    return timings
+
+
+def profiles(out, dev, opt):
+    # Historical pins come from the default Plugin test profile. Check them
+    # on the ordinary unoptimized Lab build. Compare the exact output bits of
+    # both consumers *within* each profile, including the opt-2 cost workers.
+    if dev['recipe_blake3'] != opt['recipe_blake3']:
+        raise ValueError('Clock recipe differs across profiles')
+    delta = dict(recipe_blake3=dev['recipe_blake3'], dev_tables=dev['table_blake3'],
+                 opt2_tables=opt['table_blake3'], cases={})
+    failures = []
+    for name, (blocks, expected) in HISTORY.items():
+        a, b = dev['cases'][name], opt['cases'][name]
+        if a['steps'] != b['steps']:
+            raise ValueError('Clock schedules differ across profiles')
+        x, y = a['stereo_bits'], b['stereo_bits']
+        frames = blocks*64
+        changed = [i for i in range(frames) if x[i] != y[i] or x[i+frames] != y[i+frames]]
+        first = changed[0] if changed else None
+        delta['cases'][name] = dict(plugin=expected, dev=a['fnv64'], opt2=b['fnv64'],
+                                    first_changed=first, changed_frames=len(changed))
+        if a['fnv64'] != expected:
+            failures.append(name)
+    delta['history_failures'] = failures
+    (out/'profiles.json').write_text(json.dumps(delta, indent=2))
+    return delta
+
+
+def paired(out, workers, inputs, dev):
+    labels = ('legacy', 'corrected')
+    if len(set(inputs['workers'].values())) != 2:
+        raise ValueError('Indistinguishable clock binaries')
+    runs = []
+    reference = None
+    totals = {label: {name: [] for name in HISTORY} for label in labels}
+    # Alternate order after both builds. Each worker warms and replays the
+    # same short sequences; setup, patch binding and hashing are not timed.
+    for i in range(6):
+        order = labels[::-1] if i % 2 else labels
+        pair = dict(order=order)
+        for label in order:
+            raw = sp.check_output([workers[label]])
+            (out/f'{i}-{label}.json').write_bytes(raw)
+            data = json.loads(raw)
+            pair[label] = {}
+            for name, samples in inspect(data).items():
+                totals[label][name].extend(samples)
+                thread, wall = zip(*samples, strict=True)
+                pair[label][name] = dict(thread=cost(thread), wall=cost(wall))
+            if reference is None:
+                reference = data
+            elif data != reference:
+                raise ValueError('Clock recipe, schedules or outputs differ')
+        runs.append(pair)
+    comparison = profiles(out, dev, reference)
+    summary = {}
+    for name in HISTORY:
+        summary[name] = {}
+        for column, clock in enumerate(('thread', 'wall')):
+            ratios = [r['corrected'][name][clock]['p50_ns'] / r['legacy'][name][clock]['p50_ns']
+                      for r in runs]
+            pooled = {label: cost(v[column] for v in totals[label][name]) for label in labels}
+            summary[name][clock] = dict(**pooled, median_paired_p50_ratio=median(ratios))
+        print(name, comparison['cases'][name], 'paired p50 thread ratio',
+              round(summary[name]['thread']['median_paired_p50_ratio'], 4))
+    for row in reference['cases'].values():
+        del row['stereo_bits']
+    report = dict(inputs=inputs, profiles=comparison, shared=reference, pairs=runs, summary=summary)
+    (out/'report.json').write_text(json.dumps(report, indent=2, allow_nan=False))
+    # Preserve timing results even when the historical consumer identity gate
+    # fails. A local baseline/candidate match cannot authorize a new pin.
+    if comparison['history_failures']:
+        raise ValueError(f"Plugin history mismatch: {comparison['history_failures']}; see profiles.json")
 
 
 def correct(src):
@@ -66,6 +187,15 @@ def run(out):
         examples = ['forge_clock_edges', 'forge_clock_listen']
         for name in examples:
             shutil.copyfile(HERE / (name+'.rs'), directory / (name+'.rs'))
+        probe = directory / (PROBE+'.rs')
+        shutil.copyfile(HERE/'lab'/probe.name, probe)
+        inputs = dict(plugin_contract=PLUGIN, base=BASE, experiment=CLOCK, delta=info['delta'],
+                      correction=info['correction'], fixture=digest(probe), lock=digest(src/'Cargo.lock'),
+                      rustc=sp.check_output(['rustc', '-vV'], text=True), cmd=PROBE_CMD, workers={},
+                      history_cmd=DEV_CMD, history_workers={})
+        workers = {}
+        dev = None
+        (out/'grid13').mkdir()
         for label in ('legacy', 'anchored', 'corrected'):
             if label == 'anchored':
                 sp.run(['git','apply','-'], input=delta, cwd=src, check=True)
@@ -79,8 +209,27 @@ def run(out):
             (out/(label+'.csv')).write_bytes(raw)
             results[label] = {r['case']:r for r in csv.DictReader(io.StringIO(raw.decode()))}
             sp.run([listen, out/label], check=True)
+            if label in ('legacy', 'corrected'):
+                sp.run(DEV_CMD, cwd=src, check=True)
+                exe = target/'debug/examples'/PROBE
+                inputs['history_workers'][label] = digest(exe)
+                raw = sp.check_output([exe])
+                (out/'grid13'/f'dev-{label}.json').write_bytes(raw)
+                observation = json.loads(raw)
+                inspect(observation)
+                if dev is None:
+                    dev = observation
+                elif dev != observation:
+                    raise ValueError('Default-profile legacy and corrected outputs differ')
+                sp.run(PROBE_CMD, cwd=src, check=True)
+                workers[label] = src / (PROBE+'-'+label)
+                shutil.copy2(exe, workers[label])
+                inputs['workers'][label] = digest(workers[label])
         sp.run(['cargo','test','--locked','--offline','-p','rizz-engine','--lib',
                 'segment_grid::tests','--','--test-threads=1'], cwd=src, check=True)
+        inputs['node'] = info['node']
+        paired(out/'grid13', workers, inputs, dev)
+        info['grid13_report'] = digest(out/'grid13/report.json')
     legacy, trial, fixed = results.values()
     def audio(r):
         return r['onset'], r['hash'], r['cutoff_hash']
