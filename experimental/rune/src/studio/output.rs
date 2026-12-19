@@ -1,18 +1,47 @@
 use super::{Palette, Studio};
 use rizz_core::{ConstantTempoMap, TimeMap};
 use rizzdaw_rune::controller::export::{WavDepth, WavRange};
-use rune::{El, FileDialogOptions, Tx, el};
+use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, el, text_input};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread::JoinHandle,
 };
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Product {
+    #[default]
+    Mix,
+    Stems,
+    Delivery,
+}
+
+struct Destination {
+    path: TextEdit,
+    doc: std::sync::Weak<rizz_core::Document>,
+    rate: u32,
+    depth: WavDepth,
+    range: WavRange,
+    selection: (usize, usize),
+}
+
+impl Destination {
+    fn current(&self, s: &Studio) -> bool {
+        self.doc.ptr_eq(&Arc::downgrade(s.song.doc()))
+            && self.rate == s.song.ctl.render_rate()
+            && self.depth == s.output.depth
+            && Some(self.range) == range(s)
+            && (!matches!(self.range, WavRange::Ticks(..)) || self.selection == (s.track, s.clip))
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     job: Option<JoinHandle<anyhow::Result<PathBuf>>>,
     choosing: bool,
-    stems: bool,
+    product: Product,
+    manual: Option<Destination>,
+    message: String,
     depth: WavDepth,
     region: usize,
     last: Option<PathBuf>,
@@ -50,20 +79,75 @@ fn ready(s: &mut Studio) -> bool {
     true
 }
 
-fn choose(s: &mut Studio, tx: &mut Tx, stems: bool) {
+fn report(s: &mut Studio, message: impl Into<String>) {
+    s.output.message = message.into();
+    s.notice.clone_from(&s.output.message);
+}
+
+pub fn cancel_path(s: &mut Studio) -> bool {
+    if s.output.manual.take().is_none() {
+        return false;
+    }
+    report(s, "Export cancelled · no files written");
+    true
+}
+
+fn confirm_path(s: &mut Studio) {
     if !ready(s) {
         return;
     }
+    let Some(entry) = &s.output.manual else {
+        return;
+    };
+    if !entry.current(s) {
+        s.output.manual = None;
+        report(s, "Mix or range changed · choose the destination again");
+        return;
+    }
+    let path = PathBuf::from(&entry.path.text);
+    if !path.is_absolute() || entry.path.text.contains(['\0', '\n', '\r']) {
+        report(
+            s,
+            "Enter a full local path, including the drive or leading /",
+        );
+        return;
+    }
+    let folder = if s.output.product == Product::Mix {
+        path.parent()
+    } else {
+        Some(path.as_path())
+    };
+    if !folder.is_some_and(Path::is_dir) {
+        report(
+            s,
+            "Folder not found or inaccessible · choose an existing writable folder",
+        );
+        return;
+    }
+    start(s, &path, entry.range, entry.depth);
+}
+
+fn choose(s: &mut Studio, tx: &mut Tx, product: Product, manual: bool) {
+    if !ready(s) {
+        if !s.notice.is_empty() {
+            s.output.message.clone_from(&s.notice);
+        }
+        return;
+    }
     let Some(requested) = range(s) else {
-        s.notice = "Select a clip to define the render range".into();
+        report(s, "Select a clip to define the render range");
         return;
     };
     if let Err(e) = requested.bounds(s.song.doc()) {
-        s.notice = format!("Export: {e}");
+        report(s, format!("Export: {e}"));
         return;
     }
+    let stems = product != Product::Mix;
     if stems && (s.song.ctl.offline_inserts() > 0 || s.song.ctl.plugins_active()) {
-        s.notice = "Bounce stems requires native devices only · remove external slots first".into();
+        report(
+            s,
+            "Bounce stems requires native devices only · remove external slots first",
+        );
         return;
     }
     let depth = s.output.depth;
@@ -76,44 +160,81 @@ fn choose(s: &mut Studio, tx: &mut Tx, stems: bool) {
         directory: s.song.ctl.source().parent().map(PathBuf::from),
         ..Default::default()
     };
+    let suggestion = options
+        .directory
+        .as_ref()
+        .and_then(|dir| {
+            let dir = std::path::absolute(dir).ok()?;
+            let path = if stems { dir } else { dir.join("Rune Mix.wav") };
+            path.into_os_string()
+                .into_string()
+                .ok()
+                .filter(|p| !p.contains(['\n', '\r']))
+        })
+        .unwrap_or_default();
+    let mut path = TextEdit::new(&suggestion);
+    path.set_selection(0, suggestion.len());
+    let entry = Destination {
+        path,
+        doc,
+        rate,
+        depth,
+        range: requested,
+        selection,
+    };
+    s.output.product = product;
+    s.output.message.clear();
+    if manual {
+        s.output.manual = Some(entry);
+        tx.instant();
+        return;
+    }
     s.output.choosing = true;
-    s.output.stems = stems;
     let reply = move |s: &mut Studio, answer: rune::FileDialogResult, _: &mut Tx| {
-        if session != s.session_id || !s.output.choosing || stems != s.output.stems {
+        if session != s.session_id || !s.output.choosing || product != s.output.product {
             return;
         }
         s.output.choosing = false;
         if s.prompt.is_some() {
             return;
         }
-        let path = match answer {
-            Ok(Some(path)) => path,
-            Ok(None) => return,
-            Err(e) => {
-                s.notice = format!("Export: {e}");
-                return;
-            }
-        };
+        if matches!(answer, Ok(None)) {
+            report(
+                s,
+                "Export cancelled · if no dialog appeared, use Enter path below",
+            );
+            return;
+        }
         if !ready(s) {
             return;
         }
         // A native dialog can outlive edits and selection changes. Never
         // silently render a different mix than the preview at the click.
-        if !doc.ptr_eq(&Arc::downgrade(s.song.doc()))
-            || rate != s.song.ctl.render_rate()
-            || depth != s.output.depth
-            || range(s) != Some(requested)
-            || (matches!(requested, WavRange::Ticks(..)) && selection != (s.track, s.clip))
-        {
-            s.notice = "Mix or range changed · retry WAV export".into();
+        if !entry.current(s) {
+            report(s, "Mix or range changed · retry WAV export");
             return;
         }
-        start(s, &path, requested, depth);
+        match answer {
+            Ok(Some(path)) => start(s, &path, requested, depth),
+            Ok(None) => (),
+            Err(e) => {
+                s.output.manual = Some(entry);
+                report(
+                    s,
+                    format!("Chooser unavailable · enter a path below and confirm · {e}"),
+                );
+            }
+        }
     };
     if stems {
         tx.open_folder(
             FileDialogOptions {
-                title: "Bounce stems into a new subfolder here".into(),
+                title: if product == Product::Delivery {
+                    "Save mix and stems in a new subfolder here"
+                } else {
+                    "Bounce stems into a new subfolder here"
+                }
+                .into(),
                 ..options
             },
             reply,
@@ -132,27 +253,32 @@ fn choose(s: &mut Studio, tx: &mut Tx, stems: bool) {
 }
 
 fn start(s: &mut Studio, path: &Path, range: WavRange, depth: WavDepth) {
-    if !s.output.stems && (s.song.ctl.offline_inserts() > 0 || s.song.ctl.plugins_active()) {
-        s.notice = match s.song.ctl.export_wav_to(path, range, depth) {
+    if s.output.product == Product::Mix
+        && (s.song.ctl.offline_inserts() > 0 || s.song.ctl.plugins_active())
+    {
+        let message = match s.song.ctl.export_wav_to(path, range, depth) {
             Ok(path) => {
                 s.output.last = Some(path);
+                s.output.manual = None;
                 "Rendered WAV with external inserts".into()
             }
             Err(e) => format!("Export failed: {e:#}"),
         };
+        report(s, message);
         return;
     }
-    let job = if s.output.stems {
-        s.song.ctl.export_stems_async_to(path, range, depth)
-    } else {
-        s.song.ctl.export_wav_async_to(path, range, depth)
+    let job = match s.output.product {
+        Product::Delivery => s.song.ctl.export_delivery_async_to(path, range, depth),
+        Product::Stems => s.song.ctl.export_stems_async_to(path, range, depth),
+        Product::Mix => s.song.ctl.export_wav_async_to(path, range, depth),
     };
     match job {
         Ok(job) => {
             s.output.job = Some(job);
-            s.notice.clear();
+            s.output.manual = None;
+            report(s, "Rendering snapshot…");
         }
-        Err(e) => s.notice = e.to_string(),
+        Err(e) => report(s, format!("Export failed: {e:#}")),
     }
 }
 
@@ -167,7 +293,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let Some(job) = s.output.job.take() else {
         return false;
     };
-    s.notice = match job.join() {
+    let message = match job.join() {
         Ok(Ok(path)) => {
             let name = path
                 .file_name()
@@ -177,9 +303,10 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
             s.output.last = Some(path);
             format!("Rendered  {name}")
         }
-        Ok(Err(e)) => format!("Export failed: {e:#}"),
+        Ok(Err(e)) => format!("Export failed · check folder access and free space: {e:#}"),
         Err(_) => "Export worker failed".into(),
     };
+    report(s, message);
     true
 }
 
@@ -285,47 +412,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(32. * u, 218. * u),
         )
         .child(
-            p.control(
-                "render",
-                if !s.output.stems && s.output.busy() {
-                    "Rendering…"
-                } else if !s.output.stems && s.output.choosing {
-                    "Choose file…"
-                } else {
-                    "Render WAV"
-                },
-                142.,
-                true,
-                |_| {},
-            )
-            .on_press(|s: &mut Studio, tx: &mut Tx| choose(s, tx, false))
-            .absolute(32. * u, 264. * u),
-        )
-        .child(
-            p.control(
-                "bounce-stems",
-                if s.output.stems && s.output.busy() {
-                    "Bouncing…"
-                } else if s.output.stems && s.output.choosing {
-                    "Choose folder…"
-                } else {
-                    "Bounce stems"
-                },
-                142.,
-                true,
-                |_| {},
-            )
-            .on_press(|s: &mut Studio, tx: &mut Tx| choose(s, tx, true))
-            .absolute(182. * u, 264. * u),
-        )
-        .child(
             p.label(
                 "Stems · Native devices only. Post-fader with pan, ducking and mute/solo routing.",
                 13.,
                 500.,
                 p.dim,
             )
-            .absolute(32. * u, 320. * u),
+            .absolute(32. * u, 396. * u),
         )
         .child(
             p.label(
@@ -334,8 +427,93 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 500.,
                 p.dim,
             )
-            .absolute(32. * u, 342. * u),
+            .absolute(32. * u, 418. * u),
         );
+    let available = (w - 64. * u).max(0.);
+    if !s.output.message.is_empty() {
+        panel = panel.child(
+            p.label(s.output.message.clone(), 14., 650., p.accent)
+                .key("export-status")
+                .w(available)
+                .max_lines(2)
+                .absolute(32. * u, 346. * u),
+        );
+    }
+    if let Some(entry) = &s.output.manual {
+        let (hint, action) = match s.output.product {
+            Product::Mix => ("New WAV file · full path", "Render WAV"),
+            Product::Stems => ("Existing folder · creates a new stem set", "Bounce stems"),
+            Product::Delivery => (
+                "Existing folder · creates Master.wav and aligned stems in a new subfolder",
+                "Mix + stems",
+            ),
+        };
+        let width = (available - 260. * u).clamp(80. * u, 680. * u);
+        return panel
+            .child(
+                p.label(hint, 14., 600., p.accent)
+                    .absolute(32. * u, 258. * u),
+            )
+            .child(
+                text_input(&entry.path, TextStyle::new(14. * u, 500.))
+                    .key("export-path")
+                    .label(hint)
+                    .single_line()
+                    .size(width, 34. * u)
+                    .padding(6. * u)
+                    .fill(p.bg)
+                    .color(p.accent)
+                    .border(1., p.accent)
+                    .on_mount(|_: &mut Studio, tx| tx.focus("export-path", false))
+                    .on_edit_opt(|s: &mut Studio| s.output.manual.as_mut().map(|e| &mut e.path))
+                    .on_submit(|s: &mut Studio, _| confirm_path(s))
+                    .absolute(32. * u, 289. * u),
+            )
+            .child(
+                p.control("confirm-export", action, 142., true, confirm_path)
+                    .absolute(42. * u + width, 290. * u),
+            )
+            .child(
+                p.control("cancel-export", "Cancel", 92., false, |s| {
+                    cancel_path(s);
+                })
+                .absolute(194. * u + width, 290. * u),
+            );
+    }
+    for (i, (product, key, title)) in [
+        (Product::Mix, "render", "Render WAV"),
+        (Product::Stems, "bounce-stems", "Bounce stems"),
+        (Product::Delivery, "deliver", "Mix + stems"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = (32. + 150. * i as f32) * u;
+        let blocked = s.output.busy() || s.output.choosing;
+        let label = if blocked && product == s.output.product {
+            if s.output.busy() {
+                "Rendering…"
+            } else {
+                "Choosing…"
+            }
+        } else {
+            title
+        };
+        panel = panel
+            .child(
+                p.control(key, label, 142., true, |_| {})
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| choose(s, tx, product, false))
+                    .disabled(blocked)
+                    .absolute(x, 264. * u),
+            )
+            .child(
+                p.control(&format!("{key}-path"), "Enter path…", 142., false, |_| {})
+                    .label(format!("{title} · enter path without a file chooser"))
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| choose(s, tx, product, true))
+                    .disabled(blocked)
+                    .absolute(x, 304. * u),
+            );
+    }
     if let Some(last) = &s.output.last {
         let path = last.clone();
         panel = panel.child(
@@ -345,7 +523,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         s.notice = format!("Show export: {e}");
                     }
                 })
-                .absolute(332. * u, 264. * u),
+                .absolute(482. * u, 264. * u),
         );
     }
     panel
@@ -365,6 +543,116 @@ mod tests {
         let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
         rt.frame(0.);
         Ok(rt)
+    }
+
+    #[test]
+    fn portal_free_paths_publish_audio_and_identical_delivery_passes() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        let folder =
+            std::env::temp_dir().join(format!("Rune Audio {}", rizz_core::ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        rt.state.song.ctl.set_loop(Some((0, 3840)), true)?;
+        rt.click("range-loop");
+        let source = rt.state.song.doc().clone();
+        let mut render = |key: &str, path: &Path| -> anyhow::Result<PathBuf> {
+            rt.click(key);
+            rt.frame(0.016);
+            rt.frame(0.016);
+            assert!(rt.file_dialog().is_none());
+            assert_eq!(rt.presented_focus_key(), Some("export-path"));
+            rt.key(rune::KeyEvent::from(rune::Key::Text(
+                path.to_str().unwrap().into(),
+            )));
+            rt.frame(0.016);
+            rt.click("confirm-export");
+            rt.frame(0.016);
+            assert!(rt.state.output.manual.is_none(), "{}", rt.state.notice);
+            rt.state
+                .output
+                .job
+                .take()
+                .expect("render worker")
+                .join()
+                .expect("worker panic")
+        };
+        let mix = render("render-path", &folder.join("My mix.wav"))?;
+        let stems = render("bounce-stems-path", &folder)?;
+        let set = render("deliver-path", &folder)?;
+        assert_ne!(set, stems);
+        assert_eq!(std::fs::read(&mix)?, std::fs::read(set.join("Master.wav"))?);
+        assert_eq!(std::fs::read_dir(&set)?.count(), 5);
+        let audible = |path: &Path| -> anyhow::Result<bool> {
+            let mut wav = hound::WavReader::open(path)?;
+            assert_eq!(wav.duration(), 96_000);
+            assert_eq!(wav.spec().channels, 2);
+            let mut peak = 0.0_f32;
+            for sample in wav.samples::<f32>() {
+                let x = sample?;
+                assert!(x.is_finite());
+                peak = peak.max(x.abs());
+            }
+            Ok(peak > 0.001)
+        };
+        assert!(audible(&mix)?);
+        let mut active = 0;
+        for entry in std::fs::read_dir(&stems)? {
+            let stem = entry?;
+            assert_eq!(
+                std::fs::read(stem.path())?,
+                std::fs::read(set.join(stem.file_name()))?
+            );
+            active += usize::from(audible(&stem.path())?);
+        }
+        assert!(active > 0);
+        assert!(Arc::ptr_eq(&source, rt.state.song.doc()));
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
+    #[test]
+    fn portal_failure_and_typed_retries_never_publish_without_consent() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        // A competing request makes Rune reject the second chooser through
+        // the same error callback as an unavailable desktop portal.
+        rt.update(|_, tx| tx.open_folder(Default::default(), |_: &mut Studio, _, _| {}));
+        rt.click("render");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.state.output.message.contains("Chooser unavailable"),
+            "{}",
+            rt.state.notice
+        );
+        assert!(rt.find("export-path").is_some());
+        assert!(!rt.state.output.busy());
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.016);
+        let target = std::env::temp_dir().join(format!("keep-{}.wav", rizz_core::ProjectId::new()));
+        std::fs::write(&target, b"original")?;
+        rt.state
+            .output
+            .manual
+            .as_mut()
+            .unwrap()
+            .path
+            .replace_text(target.to_str().unwrap());
+        rt.click("confirm-export");
+        rt.frame(0.016);
+        assert!(rt.state.output.message.contains("already exists"));
+        assert_eq!(std::fs::read(&target)?, b"original");
+        rt.click("depth-1");
+        rt.click("confirm-export");
+        rt.frame(0.016);
+        assert!(rt.state.output.message.contains("changed"));
+        assert!(!rt.state.output.busy());
+        rt.click("deliver-path");
+        rt.frame(0.016);
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.frame(0.016);
+        assert!(rt.state.page == Page::Output && rt.state.output.manual.is_none());
+        assert!(!rt.state.output.busy());
+        std::fs::remove_file(target)?;
+        Ok(())
     }
 
     #[test]

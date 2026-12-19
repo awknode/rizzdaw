@@ -858,6 +858,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 if s.prompt.take().is_some() {
                     return true;
                 }
+                if s.page == Page::Output && output::cancel_path(s) {
+                    tx.instant();
+                    return true;
+                }
                 if s.tour.is_some() {
                     tour::dismiss(s);
                     return true;

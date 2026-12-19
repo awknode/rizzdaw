@@ -23,6 +23,27 @@ impl DocumentController {
         range: WavRange,
         depth: WavDepth,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
+        self.export_set(parent, range, depth, false)
+    }
+
+    /// Publish the stereo master and aligned sources together, from one
+    /// immutable snapshot. A failed pass leaves no partial delivery.
+    pub fn export_delivery_async_to(
+        &self,
+        parent: &Path,
+        range: WavRange,
+        depth: WavDepth,
+    ) -> Result<JoinHandle<Result<PathBuf>>> {
+        self.export_set(parent, range, depth, true)
+    }
+
+    fn export_set(
+        &self,
+        parent: &Path,
+        range: WavRange,
+        depth: WavDepth,
+        master: bool,
+    ) -> Result<JoinHandle<Result<PathBuf>>> {
         ensure!(
             !self.plugins_active() && self.offline_inserts() == 0,
             "Bounce stems requires native devices only · remove external slots first"
@@ -38,13 +59,16 @@ impl DocumentController {
             if !track.clips().is_empty()
                 && Patch::read(track).map_err(anyhow::Error::msg)?.role == Role::Track
             {
-                tracks.push((track.id(), file_name(index + 1, track.name())));
+                tracks.push((Some(track.id()), file_name(index + 1, track.name())));
             }
         }
         ensure!(
             !tracks.is_empty(),
             "Add clips to a source track before bouncing stems"
         );
+        if master {
+            tracks.push((None, "Master.wav".into()));
+        }
         ensure!(
             frames.end <= MAX_PASS_FRAMES / tracks.len(),
             "Stems exceed 512M frames including pre-roll · choose an earlier end or fewer tracks"
@@ -59,7 +83,7 @@ impl DocumentController {
                             .with_context(|| format!("creating {name}"))?;
                         let mut out = BufWriter::new(file);
                         snapshot
-                            .write_pass(&mut out, frames.clone(), depth, None, Some(id))
+                            .write_pass(&mut out, frames.clone(), depth, None, id)
                             .with_context(|| format!("bouncing {name}"))?;
                         out.flush()?;
                         out.get_ref().sync_all()?;

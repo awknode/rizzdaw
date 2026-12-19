@@ -81,6 +81,31 @@ fn short(name: &str) -> String {
     title
 }
 
+#[cfg(test)]
+#[test]
+fn rename_accepts_the_first_keystroke_without_a_second_click() -> anyhow::Result<()> {
+    use rune::{Env, Key, KeyEvent, Runtime};
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    let mut s = Studio::new(crate::Score::load(&source, true)?);
+    s.switch(crate::Page::Tracks);
+    let mut rt = Runtime::new(s, crate::view, (1920., 1080.), Env::new(true, 1.));
+    rt.frame(0.016);
+    rt.click("tracks-rename");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.presented_focus_key(), Some("tracks-name"));
+    rt.key(KeyEvent::from(Key::Text("Harbor".into())));
+    rt.frame(0.016);
+    rt.key(KeyEvent::from(Key::Enter));
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.song.doc().tracks()[rt.state.track].name(),
+        "Harbor"
+    );
+    Ok(())
+}
+
 fn tint(rgb: Rgb) -> Color {
     Color::srgb_u8(rgb.r, rgb.g, rgb.b)
 }
@@ -271,7 +296,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .key("tracks-name")
                     .label("Track name")
                     .single_line()
-                    .autofocus()
+                    .on_mount(|_: &mut Studio, tx| tx.focus("tracks-name", false))
                     .max_len(256)
                     .size(275. * u, 34. * u)
                     .padding(6. * u)
