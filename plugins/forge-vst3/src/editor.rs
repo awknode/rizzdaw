@@ -796,19 +796,20 @@ impl EditorView {
         let mut browser_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut browser_content_height = 0.;
         let mut browser_row_hits = Vec::new();
+        let mut browser_commands = Vec::new();
         if browser_open
             && let Some((origin, frame)) = factory_browser_panel(logical_width, logical_height)
         {
             let panel = LogicalRect::new(origin.x, origin.y, frame.width, frame.height);
             browser_panel_bounds = panel;
-            push_logical_fill_rect(&mut commands, panel, 0x001b_222a, scale);
-            Self::push_rect_outline(&mut commands, panel, 0x0039_434e, scale);
+            push_logical_fill_rect(&mut browser_commands, panel, 0x001b_222a, scale);
+            Self::push_rect_outline(&mut browser_commands, panel, 0x0039_434e, scale);
             let view = factory_browser_view(&browser, factory_library(), &session_draft, frame);
             browser_search_bounds = logical_offset_rect(frame.search_bounds, origin);
             browser_list_bounds = logical_offset_rect(frame.list_bounds, origin);
-            push_logical_fill_rect(&mut commands, browser_search_bounds, 0x0010_1418, scale);
+            push_logical_fill_rect(&mut browser_commands, browser_search_bounds, 0x0010_1418, scale);
             Self::push_rect_outline(
-                &mut commands,
+                &mut browser_commands,
                 browser_search_bounds,
                 if browser_search_focused {
                     0x0075_c7aa
@@ -823,7 +824,7 @@ impl EditorView {
                 view.query.as_str()
             };
             push_left_text(
-                &mut commands,
+                &mut browser_commands,
                 &clipped_text(query_text, frame.width - 18., 10.),
                 LogicalPoint::new(browser_search_bounds.x + 8., browser_search_bounds.y + 7.),
                 10.,
@@ -845,7 +846,7 @@ impl EditorView {
                     LogicalPoint::new(cursor_x, browser_search_bounds.bottom() - 5.),
                     scale,
                 );
-                commands.push(PaintCommand::Line {
+                browser_commands.push(PaintCommand::Line {
                     x1,
                     y1,
                     x2,
@@ -855,7 +856,7 @@ impl EditorView {
                 });
             }
             browser_content_height = view.list_content_height;
-            push_logical_fill_rect(&mut commands, browser_list_bounds, 0x0012_171d, scale);
+            push_logical_fill_rect(&mut browser_commands, browser_list_bounds, 0x0012_171d, scale);
             for item in &view.items {
                 let (item_bounds, group, row) = match item {
                     FactoryBrowserItem::Group(group) => (group.bounds, Some(group), None),
@@ -879,7 +880,7 @@ impl EditorView {
                 }
                 if let Some(group) = group {
                     push_left_text(
-                        &mut commands,
+                        &mut browser_commands,
                         &group.title,
                         LogicalPoint::new(translated.x + 8., translated.y + 5.),
                         8.,
@@ -889,16 +890,16 @@ impl EditorView {
                 }
                 if let Some(row) = row {
                     if row.selected {
-                        push_logical_fill_rect(&mut commands, translated, 0x0027_313a, scale);
+                        push_logical_fill_rect(&mut browser_commands, translated, 0x0027_313a, scale);
                     } else if row.cursor {
-                        push_logical_fill_rect(&mut commands, translated, 0x0020_2931, scale);
+                        push_logical_fill_rect(&mut browser_commands, translated, 0x0020_2931, scale);
                     }
                     let row_text = row.metadata_summary.as_ref().map_or_else(
                         || row.name.clone(),
                         |summary| format!("{}  {}", row.name, summary),
                     );
                     push_left_text(
-                        &mut commands,
+                        &mut browser_commands,
                         &clipped_text(&row_text, translated.width - 16., 9.5),
                         LogicalPoint::new(translated.x + 8., translated.y + 6.),
                         9.5,
@@ -916,9 +917,9 @@ impl EditorView {
                 }
             }
             let status_bounds = logical_offset_rect(frame.status_bounds, origin);
-            push_logical_fill_rect(&mut commands, status_bounds, 0x0017_2027, scale);
+            push_logical_fill_rect(&mut browser_commands, status_bounds, 0x0017_2027, scale);
             push_left_text(
-                &mut commands,
+                &mut browser_commands,
                 &clipped_text(&view.status_text, frame.width - 16., 8.5),
                 LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 5.),
                 8.5,
@@ -977,6 +978,7 @@ impl EditorView {
             revisions[index] = *revision;
             values[index] = snapshot.control().normalized();
         }
+        commands.extend(browser_commands);
         Some(PaintedVisualScene {
             commands,
             hit_regions,

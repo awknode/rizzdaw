@@ -1705,6 +1705,26 @@ fn editor_native_factory_browser_selects_rows_and_tracks_modified_state() {
         assert_eq!(query, "");
         assert_eq!(matches, 128);
         assert!(rows > 0);
+        let paint = view.last_paint_commands();
+        let panel_index = paint
+            .iter()
+            .position(|command| {
+                matches!(
+                    command,
+                    crate::native_view::PaintCommand::FillRect { color: 0x001b_222a, .. }
+                )
+            })
+            .expect("browser panel paint");
+        let rotary_index = paint
+            .iter()
+            .position(|command| {
+                matches!(command, crate::native_view::PaintCommand::FillArc { .. })
+            })
+            .expect("rotary paint");
+        assert!(
+            panel_index > rotary_index,
+            "the browser overlay must paint above rotary controls at overlapping geometry"
+        );
 
         let (_, _, first_row) = view.test_browser_geometry();
         let (first_match, first_center) = first_row.expect("initial factory row");
