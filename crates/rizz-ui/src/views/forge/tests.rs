@@ -385,7 +385,7 @@ fn compact_cancel_restores_simple_scalar_edit() {
                     *action = Some(a);
                 }
             },
-            (Editor::default(), d, None),
+            (Editor::default().with_custom_preset_capture(true), d, None),
         );
     h.run_steps(3);
     for label in ["Custom preset name", "Save custom preset"] {
@@ -1380,6 +1380,23 @@ fn keyboard_preset_browsing_previews_and_cancel_restores_opening_sound() {
 }
 
 #[test]
+fn custom_preset_capture_is_hidden_until_host_opts_in() {
+    let draft = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(900., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Custom preset name").count(), 0);
+    assert_eq!(h.query_all_by_label("Save custom preset").count(), 0);
+}
+
+#[test]
 fn save_custom_preset_returns_validated_candidate_without_mutating_draft() {
     let mut draft = fixture();
     draft.set_plain("osc1.pos", 0.625).unwrap();
@@ -1405,7 +1422,11 @@ fn save_custom_preset_returns_validated_candidate_without_mutating_draft() {
                     *action = Some(next);
                 }
             },
-            (Editor::default(), draft, None),
+            (
+                Editor::default().with_custom_preset_capture(true),
+                draft,
+                None,
+            ),
         );
     h.run_steps(4);
     h.get_by_label("Custom preset name").click();
@@ -1452,7 +1473,11 @@ fn custom_preset_name_conflicts_disable_host_save_request() {
                     *action = Some(next);
                 }
             },
-            (Editor::default(), draft, None),
+            (
+                Editor::default().with_custom_preset_capture(true),
+                draft,
+                None,
+            ),
         );
     h.run_steps(4);
     h.get_by_label("Custom preset name").click();

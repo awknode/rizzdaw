@@ -88,6 +88,7 @@ pub struct Editor {
     browser: PresetBrowser,
     save_name: String,
     save_preset_request: Option<crate::vm::forge::Preset>,
+    custom_preset_capture: bool,
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
@@ -100,6 +101,15 @@ fn production_rotary_control(key: &str) -> bool {
 }
 
 impl Editor {
+    /// Opt in to rendering custom-preset capture controls. Hosts must only
+    /// enable this when they drain [`Self::take_save_preset_request`] and own
+    /// library persistence; the default hides the controls so an embedded host
+    /// cannot expose a silently inert Save button.
+    pub fn with_custom_preset_capture(mut self, enabled: bool) -> Self {
+        self.custom_preset_capture = enabled;
+        self
+    }
+
     /// Drain a validated custom-preset capture requested by the reference UI.
     /// This is intentionally outside `Action`: hosts own library insertion,
     /// persistence and document publication, so treating it as a document edit
@@ -521,53 +531,55 @@ impl Editor {
                         }
                     }
                 }
-                ui.separator();
-                ui.end_row();
-                ui.horizontal(|ui| {
-                    ui.label("Save as");
-                    let name_edit = egui::TextEdit::singleline(&mut self.save_name)
-                        .desired_width(if narrow { 104. } else { 148. })
-                        .hint_text("Custom preset");
-                    let name_response = ui.add(name_edit);
-                    describe(
-                        name_response,
-                        "Custom preset name",
-                        "Capture the current local draft as a new custom preset candidate. Names are trimmed, limited to 64 characters, cannot contain line breaks, and cannot replace factory or existing library presets.",
-                    );
-                    let validation = new_custom_preset_name(&self.save_name, inputs.presets);
-                    let save_help = match &validation {
-                        Ok(name) => format!(
-                            "Capture the current local draft as custom preset {name}. The host owns library persistence and document publication."
-                        ),
-                        Err(error) => error.clone(),
-                    };
-                    let save = describe(
-                        ui.add_enabled(validation.is_ok(), egui::Button::new("Save preset")),
-                        "Save custom preset",
-                        &save_help,
-                    );
-                    if save.clicked()
-                        && let Ok(ref name) = validation
-                    {
-                        match custom_preset_from_draft(
-                            name,
-                            draft,
-                            draft.mappings(inputs.mappings),
-                            inputs.presets,
-                        ) {
-                            Ok(preset) => {
-                                self.save_preset_request = Some(preset);
-                                self.error = None;
+                if self.custom_preset_capture {
+                    ui.separator();
+                    ui.end_row();
+                    ui.horizontal(|ui| {
+                        ui.label("Save as");
+                        let name_edit = egui::TextEdit::singleline(&mut self.save_name)
+                            .desired_width(if narrow { 104. } else { 148. })
+                            .hint_text("Custom preset");
+                        let name_response = ui.add(name_edit);
+                        describe(
+                            name_response,
+                            "Custom preset name",
+                            "Capture the current local draft as a new custom preset candidate. Names are trimmed, limited to 64 characters, cannot contain line breaks, and cannot replace factory or existing library presets.",
+                        );
+                        let validation = new_custom_preset_name(&self.save_name, inputs.presets);
+                        let save_help = match &validation {
+                            Ok(name) => format!(
+                                "Capture the current local draft as custom preset {name}. The host owns library persistence and document publication."
+                            ),
+                            Err(error) => error.clone(),
+                        };
+                        let save = describe(
+                            ui.add_enabled(validation.is_ok(), egui::Button::new("Save preset")),
+                            "Save custom preset",
+                            &save_help,
+                        );
+                        if save.clicked()
+                            && let Ok(ref name) = validation
+                        {
+                            match custom_preset_from_draft(
+                                name,
+                                draft,
+                                draft.mappings(inputs.mappings),
+                                inputs.presets,
+                            ) {
+                                Ok(preset) => {
+                                    self.save_preset_request = Some(preset);
+                                    self.error = None;
+                                }
+                                Err(error) => self.error = Some(error),
                             }
-                            Err(error) => self.error = Some(error),
                         }
+                    });
+                    let validation = new_custom_preset_name(&self.save_name, inputs.presets);
+                    if !self.save_name.trim().is_empty()
+                        && let Err(error) = validation
+                    {
+                        ui.colored_label(theme::WARNING, error);
                     }
-                });
-                let validation = new_custom_preset_name(&self.save_name, inputs.presets);
-                if !self.save_name.trim().is_empty()
-                    && let Err(error) = validation
-                {
-                    ui.colored_label(theme::WARNING, error);
                 }
             });
         });
