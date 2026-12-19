@@ -174,6 +174,7 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, enabled: bool, 
         let mut tile_el = tile(
             draft,
             d,
+            &lane.caption,
             t,
             size.width,
             size.height,

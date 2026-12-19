@@ -358,9 +358,31 @@ fn knob(
     })
 }
 
+/// Display caption for contexts the shared contract does not cover: the
+/// section header already carries the group identity, so the prefix is
+/// redundant — `osc1.warp.amount` reads "Warp amount". Sentence case with
+/// separators as spaces, matching the contract caption style.
+pub(super) fn concise_caption(key: &str) -> String {
+    let suffix = key.split_once('.').map(|(_, rest)| rest).unwrap_or(key);
+    let mut out = String::with_capacity(suffix.len());
+    for (i, word) in suffix.replace('.', " ").split('_').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let mut chars = word.chars();
+        match chars.next() {
+            Some(first) if out.is_empty() => out.extend(first.to_uppercase().chain(chars)),
+            Some(first) => out.extend([first].into_iter().chain(chars)),
+            None => (),
+        }
+    }
+    out
+}
+
 pub(super) fn tile(
     draft: &Draft,
     d: &'static Descriptor,
+    caption: &str,
     t: Tokens,
     w: f32,
     h: f32,
@@ -387,7 +409,7 @@ pub(super) fn tile(
     let caption = row()
         .center_y()
         .gap(3.)
-        .child(text(d.key).font(CAPTION).color(t.secondary).max_lines(1));
+        .child(text(caption).font(CAPTION).color(t.secondary).max_lines(1));
     let caption = if sources.is_empty() {
         caption
     } else {
@@ -692,8 +714,18 @@ pub(super) fn view(
                 .filter(|(key, _)| *key == d.key)
                 .map(|(_, edit)| edit);
             strip = strip.child(
-                tile(draft, d, t, width, height, cursor, entry, dock)
-                    .key(format!("forge-tile-{}", d.key)),
+                tile(
+                    draft,
+                    d,
+                    &concise_caption(d.key),
+                    t,
+                    width,
+                    height,
+                    cursor,
+                    entry,
+                    dock,
+                )
+                .key(format!("forge-tile-{}", d.key)),
             );
         }
         body = body.child(strip);
@@ -763,5 +795,19 @@ mod tests {
         assert!(apply_scalar(&mut draft, "lfo1.origin", ScalarGesture::SetPosition(1.)).is_err());
         assert_eq!(draft.value("lfo1.origin"), Some(json!("transport")));
         assert_eq!(draft.target(), target);
+    }
+
+    #[test]
+    fn concise_caption_drops_the_section_prefix() {
+        // The section header carries group identity, so tile captions drop
+        // the redundant prefix and read in contract sentence case.
+        assert_eq!(concise_caption("osc1.warp.amount"), "Warp amount");
+        assert_eq!(concise_caption("env1.attack_curve"), "Attack curve");
+        assert_eq!(concise_caption("filter1.drive"), "Drive");
+        assert_eq!(concise_caption("lfo1.rate"), "Rate");
+        assert!(
+            concise_caption("osc1.warp.amount").len() < "osc1.warp.amount".len(),
+            "the concise form must be narrower than the raw key"
+        );
     }
 }

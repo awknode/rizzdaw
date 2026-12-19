@@ -285,6 +285,7 @@ pub(super) fn view(
         tile(
             draft,
             d,
+            &cv.caption,
             t,
             cv.bounds.width,
             cv.bounds.height,
