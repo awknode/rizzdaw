@@ -11,42 +11,82 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
+def base_row(row_id, scenario, width, height, zoom, offers, notice, layout=None):
+    row = {
+        "id": row_id,
+        "scenario": scenario,
+        "physical_width": width,
+        "physical_height": height,
+        "os_dpi_percent": 100,
+        "logical_client_width": width,
+        "logical_client_height": height,
+        "zoom_percent": zoom,
+        "layout_width": layout[0] if layout else width,
+        "layout_height": layout[1] if layout else height,
+        "offers": offers,
+        "notice": notice,
+        "result": "pass",
+        "no_overlap": True,
+        "keyboard_tested": True,
+        "pointer_tested": True,
+        "focus_tested": True,
+        "scrolling_tested": True,
+        "session_only_dismissal": True,
+        "no_background_activation": True,
+        "capture": f"{row_id}-capture",
+    }
+    if scenario == "P1":
+        row.update({
+            "full_interaction": True,
+            "recover_visible": True,
+            "dismiss_visible": True,
+            "all_rows_reachable": True,
+        })
+    elif scenario == "P2":
+        row.update({
+            "long_title": True,
+            "readable_controls": True,
+            "clear_dismiss_target": True,
+            "focus_return": True,
+            "recover_visible": True,
+            "dismiss_visible": True,
+        })
+    elif scenario == "C":
+        row.update({
+            "essential_actions_visible": True,
+            "notice_visible": True,
+            "recover_visible": True,
+            "dismiss_visible": True,
+        })
+    elif scenario == "K":
+        row.update({
+            "readable_controls": True,
+            "recover_visible": True,
+            "dismiss_visible": True,
+            "navigation_to_last_offer": True,
+            "all_rows_reachable": True,
+        })
+    elif scenario == "E":
+        row.update({
+            "recover_reachable": True,
+            "dismiss_reachable": True,
+            "reasonable_navigation_or_scrolling": True,
+            "recover_visible": True,
+            "dismiss_visible": True,
+            "all_rows_reachable": True,
+            "navigation_method": "wheel then Tab/Enter",
+        })
+    return row
+
+
 def valid_evidence():
-    rows = []
-    for notice in (True, False):
-        for zoom in (100, 125, 150):
-            for count in (1, 4):
-                rows.append({
-                    "id": f"compact-{zoom}-{count}-{'notice' if notice else 'plain'}",
-                    "viewport_width": 1024,
-                    "viewport_height": 640,
-                    "zoom_percent": zoom,
-                    "recovery_rows": count,
-                    "notice": notice,
-                    "result": "pass",
-                    "no_overlap": True,
-                    "recover_visible": True,
-                    "dismiss_visible": True,
-                    "all_rows_reachable": True,
-                    "capture": "capture-reference",
-                })
-    for notice in (True, False):
-        for zoom in (100, 125):
-            for count in (1, 4):
-                rows.append({
-                    "id": f"standard-{zoom}-{count}-{'notice' if notice else 'plain'}",
-                    "viewport_width": 1280,
-                    "viewport_height": 800,
-                    "zoom_percent": zoom,
-                    "recovery_rows": count,
-                    "notice": notice,
-                    "result": "pass",
-                    "no_overlap": True,
-                    "recover_visible": True,
-                    "dismiss_visible": True,
-                    "all_rows_reachable": True,
-                    "capture": "capture-reference",
-                })
+    rows = [
+        base_row("p1", "P1", 1920, 1080, 100, 4, True),
+        base_row("p2", "P2", 2560, 1440, 100, 1, False),
+        base_row("c", "C", 1600, 900, 100, 1, True),
+        base_row("k", "K", 1280, 720, 100, 4, False),
+        base_row("e", "E", 1024, 640, 150, 4, True, layout=(683, 427)),
+    ]
     return {
         "candidate_revision": "1" * 40,
         "candidate_tree": "2" * 40,
@@ -60,14 +100,18 @@ def valid_evidence():
             "notice_states": [False, True],
             "scales": [1.0, 1.25, 1.5],
             "compact_heights": [640],
+            "dimension_scaling_covered": True,
             "reachability_asserted": True,
         }],
         "runtime_rows": rows,
         "restore_proof": {
-            "row_id": "compact-100-1-notice",
+            "row_id": "p1",
             "clicked_recover": True,
             "restored_newest_autosave": True,
+            "correct_project_selected": True,
             "original_unchanged": True,
+            "guarded_save_preserved": True,
+            "explicit_save_as_preserved": True,
             "result": "pass",
             "evidence": "restore-reference",
         },
@@ -78,6 +122,10 @@ def check(evidence):
     return module.check(evidence)[1]
 
 
+def row(evidence, scenario):
+    return next(item for item in evidence["runtime_rows"] if item["scenario"] == scenario)
+
+
 def expect(name, condition):
     if not condition:
         raise AssertionError(name)
@@ -86,7 +134,7 @@ def expect(name, condition):
 
 def main():
     valid = valid_evidence()
-    expect("valid-complete-evidence-accepted", check(valid))
+    expect("valid-amended-c1-evidence-accepted", check(valid))
 
     rejected = copy.deepcopy(valid)
     rejected["candidate_revision"] = module.REJECTED_7D8
@@ -100,37 +148,83 @@ def main():
     rejected0b60["candidate_revision"] = module.REJECTED_0B60
     expect("rejected-0b602fac-revision-fails", not check(rejected0b60))
 
-    missing_row = copy.deepcopy(valid)
-    missing_row["runtime_rows"] = [row for row in missing_row["runtime_rows"] if row["id"] != "compact-150-4-notice"]
-    expect("missing-compact-150-four-row-fails", not check(missing_row))
+    missing_e = copy.deepcopy(valid)
+    missing_e["runtime_rows"] = [item for item in missing_e["runtime_rows"] if item["scenario"] != "E"]
+    expect("missing-e-scenario-fails", not check(missing_e))
 
-    overlap = copy.deepcopy(valid)
-    overlap["runtime_rows"][0]["no_overlap"] = False
-    expect("overlap-row-fails", not check(overlap))
+    duplicate_e = copy.deepcopy(valid)
+    duplicate_e["runtime_rows"].append(copy.deepcopy(row(duplicate_e, "E")))
+    expect("duplicate-e-scenario-fails", not check(duplicate_e))
 
-    unreachable = copy.deepcopy(valid)
-    for row in unreachable["runtime_rows"]:
-        if row["id"] == "compact-125-4-notice":
-            row["all_rows_reachable"] = False
-    expect("unreachable-four-row-fails", not check(unreachable))
+    e_unreachable = copy.deepcopy(valid)
+    row(e_unreachable, "E")["recover_reachable"] = False
+    expect("e-unreachable-recover-fails", not check(e_unreachable))
 
-    alternate_name = copy.deepcopy(valid)
-    alternate_name["geometry_tests"][0]["name"] = "recovery_card_never_crosses_the_strip_at_any_zoom"
-    expect("implementor-geometry-test-name-accepted", check(alternate_name))
+    e_no_method = copy.deepcopy(valid)
+    row(e_no_method, "E")["navigation_method"] = ""
+    expect("e-missing-navigation-method-fails", not check(e_no_method))
 
-    hidden_dismiss = copy.deepcopy(valid)
-    hidden_dismiss["runtime_rows"][0]["dismiss_visible"] = False
-    expect("hidden-dismiss-row-fails", not check(hidden_dismiss))
+    e_wrong_layout = copy.deepcopy(valid)
+    row(e_wrong_layout, "E")["layout_width"] = 1024
+    expect("e-unscaled-layout-fails", not check(e_wrong_layout))
 
-    missing_geometry = copy.deepcopy(valid)
-    missing_geometry["geometry_tests"][0]["counts"] = [1, 4]
-    expect("incomplete-geometry-counts-fail", not check(missing_geometry))
+    p1_incomplete = copy.deepcopy(valid)
+    row(p1_incomplete, "P1")["full_interaction"] = False
+    expect("p1-missing-full-interaction-fails", not check(p1_incomplete))
+
+    p2_focus = copy.deepcopy(valid)
+    row(p2_focus, "P2")["focus_return"] = False
+    expect("p2-missing-focus-return-fails", not check(p2_focus))
+
+    c_wrong_size = copy.deepcopy(valid)
+    row(c_wrong_size, "C")["logical_client_width"] = 1599
+    expect("c-wrong-logical-size-fails", not check(c_wrong_size))
+
+    k_no_navigation = copy.deepcopy(valid)
+    row(k_no_navigation, "K")["navigation_to_last_offer"] = False
+    expect("k-missing-last-offer-navigation-fails", not check(k_no_navigation))
 
     no_restore = copy.deepcopy(valid)
     no_restore["restore_proof"]["clicked_recover"] = False
     expect("missing-recover-click-fails", not check(no_restore))
 
-    print("welcome-recovery-successor fixtures: 11 passed")
+    wrong_restore_row = copy.deepcopy(valid)
+    wrong_restore_row["restore_proof"]["row_id"] = "e"
+    expect("restore-not-bound-to-p1-fails", not check(wrong_restore_row))
+
+    wrong_project = copy.deepcopy(valid)
+    wrong_project["restore_proof"]["correct_project_selected"] = False
+    expect("wrong-project-restore-fails", not check(wrong_project))
+
+    save_regression = copy.deepcopy(valid)
+    save_regression["restore_proof"]["guarded_save_preserved"] = False
+    expect("guarded-save-regression-fails", not check(save_regression))
+
+    overlap = copy.deepcopy(valid)
+    row(overlap, "P1")["no_overlap"] = False
+    expect("overlap-row-fails", not check(overlap))
+
+    blocking = copy.deepcopy(valid)
+    row(blocking, "K")["blocking_defects"] = ["trap"]
+    expect("blocking-defect-fails", not check(blocking))
+
+    missing_metadata = copy.deepcopy(valid)
+    del row(missing_metadata, "C")["os_dpi_percent"]
+    expect("missing-os-dpi-metadata-fails", not check(missing_metadata))
+
+    missing_geometry = copy.deepcopy(valid)
+    missing_geometry["geometry_tests"][0]["counts"] = [1, 4]
+    expect("incomplete-geometry-counts-fail", not check(missing_geometry))
+
+    missing_dimension_scaling = copy.deepcopy(valid)
+    missing_dimension_scaling["geometry_tests"][0]["dimension_scaling_covered"] = False
+    expect("missing-dimension-scaling-fails", not check(missing_dimension_scaling))
+
+    alternate_name = copy.deepcopy(valid)
+    alternate_name["geometry_tests"][0]["name"] = "recovery_card_never_crosses_the_strip_at_any_zoom"
+    expect("implementor-geometry-test-name-accepted", check(alternate_name))
+
+    print("welcome-recovery-successor fixtures: 23 passed")
     return 0
 
 
