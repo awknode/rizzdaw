@@ -79,6 +79,83 @@ fn step_lane_caption(key: &str) -> Option<&'static str> {
     None
 }
 
+/// Host-owned mutable continuity state for one pointer drag. It re-anchors
+/// cumulative host travel when fine mode changes or after host-reserved
+/// modifier noise so skipped/retroactive travel cannot jump the scalar.
+/// Cancellation and external-state validation still belong to
+/// `ScalarTransaction`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotaryControlDrag {
+    anchor_position: f64,
+    anchor_dx: f32,
+    anchor_dy: f32,
+    fine: bool,
+    suspended: bool,
+}
+
+impl RotaryControlDrag {
+    fn reanchor(
+        &mut self,
+        transaction: &ScalarTransaction,
+        cumulative_dx: f32,
+        cumulative_dy: f32,
+        fine: bool,
+    ) {
+        self.anchor_position = transaction.control().normalized();
+        self.anchor_dx = cumulative_dx;
+        self.anchor_dy = cumulative_dy;
+        self.fine = fine;
+    }
+}
+
+/// Begin host-neutral drag continuity state at the transaction baseline.
+/// Hosts keep the state beside the active transaction for the duration of one
+/// pointer capture and discard both when the gesture ends.
+pub fn rotary_control_drag_begin(
+    transaction: &ScalarTransaction,
+    modifiers: RotaryInputModifiers,
+) -> RotaryControlDrag {
+    RotaryControlDrag {
+        anchor_position: transaction.baseline_normalized(),
+        anchor_dx: 0.,
+        anchor_dy: 0.,
+        fine: modifiers.fine,
+        suspended: modifiers.host_reserved,
+    }
+}
+
+/// Apply cumulative pointer travel with canonical dynamic-fine and host-
+/// reserved-modifier continuity. While a host-reserved chord is held, input is
+/// ignored. The first unreserved update re-anchors cumulative travel at the
+/// last accepted scalar position, then subsequent movement applies normally.
+/// Toggling Shift re-anchors without mutating so fine mode never applies
+/// retroactively to travel already accumulated in coarse mode.
+pub fn rotary_control_drag_input(
+    state: &mut RotaryControlDrag,
+    transaction: &mut ScalarTransaction,
+    draft: &mut Draft,
+    cumulative_dx: f32,
+    cumulative_dy: f32,
+    modifiers: RotaryInputModifiers,
+) -> Result<bool, String> {
+    require_continuous(transaction, "rotary_control_drag_input")?;
+    if modifiers.host_reserved {
+        state.suspended = true;
+        return Ok(false);
+    }
+    if state.suspended || state.fine != modifiers.fine {
+        state.reanchor(transaction, cumulative_dx, cumulative_dy, modifiers.fine);
+        state.suspended = false;
+    }
+    let delta = knob_position_delta(
+        cumulative_dx - state.anchor_dx,
+        cumulative_dy - state.anchor_dy,
+        modifiers.fine,
+    )
+    .ok_or("Unsupported Forge gesture")?;
+    transaction.change(draft, Gesture::SetPosition(state.anchor_position + delta))
+}
+
 /// Host-independent modifier classification for rotary keyboard and pointer
 /// input. Shift is the shared fine-adjust modifier; Control, Alt/Option and
 /// Command/Super remain host-reserved. Hosts may use a reserved primary click
@@ -1057,6 +1134,52 @@ mod tests {
         ));
         assert!(d.patch()["set"].get("matrix.1.depth").is_none());
         assert!((d.plain("matrix.1.depth").unwrap() - 0.32).abs() < 1e-9);
+    }
+
+    #[test]
+    fn drag_input_reanchors_fine_and_host_reserved_travel_without_jumps() {
+        let mut d = draft();
+        let mut transaction = osc1_position_begin(&d).unwrap();
+        let plain = rotary_input_modifiers(false, false, false, false);
+        let fine = rotary_input_modifiers(true, false, false, false);
+        let reserved = rotary_input_modifiers(false, true, false, false);
+        let mut drag = rotary_control_drag_begin(&transaction, plain);
+        let position = |d: &Draft| d.value(OSC1_POSITION_KEY).unwrap().as_f64().unwrap();
+
+        assert!(
+            rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 18., 0., plain).unwrap()
+        );
+        assert!((position(&d) - 0.6).abs() < 1e-9);
+
+        assert!(
+            !rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 18., 0., fine).unwrap()
+        );
+        assert!((position(&d) - 0.6).abs() < 1e-9);
+        assert!(
+            rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 36., 0., fine).unwrap()
+        );
+        assert!((position(&d) - 0.61).abs() < 1e-9);
+
+        assert!(
+            !rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 72., 0., reserved)
+                .unwrap()
+        );
+        assert!((position(&d) - 0.61).abs() < 1e-9);
+        assert!(
+            !rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 72., 0., plain)
+                .unwrap()
+        );
+        assert!((position(&d) - 0.61).abs() < 1e-9);
+        assert!(
+            rotary_control_drag_input(&mut drag, &mut transaction, &mut d, 90., 0., plain).unwrap()
+        );
+        assert!((position(&d) - 0.71).abs() < 1e-9);
+
+        assert!(matches!(
+            transaction.cancel(&mut d).unwrap(),
+            super::super::ScalarGestureEnd::Cancel { restored: true }
+        ));
+        assert!((position(&d) - 0.5).abs() < 1e-9);
     }
 
     #[test]

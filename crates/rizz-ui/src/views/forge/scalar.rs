@@ -7,9 +7,9 @@ use crate::vm::forge::{
     Draft,
     control::{
         self, Gesture, LogicalPoint, LogicalRect, ROTARY_CONTROL_MINIMUM_SIZE, Role, ScalarControl,
-        ScalarGestureVisualState, ScalarSnapshot, rotary_control_begin, rotary_control_drag,
-        rotary_control_layout, rotary_control_reset, rotary_control_step, rotary_control_type,
-        rotary_control_view, rotary_input_modifiers,
+        ScalarGestureVisualState, ScalarSnapshot, rotary_control_begin, rotary_control_drag_begin,
+        rotary_control_drag_input, rotary_control_layout, rotary_control_reset,
+        rotary_control_step, rotary_control_type, rotary_control_view, rotary_input_modifiers,
     },
     modulation::ModulationTravel,
 };
@@ -498,24 +498,46 @@ pub fn rotary_control(
             .unwrap_or(false);
         let host_pointer_modified =
             ui.input(|input| rotary_modifiers(input.modifiers).host_reserved);
-        if response.drag_started() && !drag_cancelled && !host_pointer_modified {
-            *active = rotary_control_begin(draft, key);
-            ui.memory_mut(|memory| memory.request_focus(id));
-        }
-        if response.dragged() && !drag_cancelled && !host_pointer_modified {
-            if active.is_none() {
+        let drag_state_key = id.with("rotary-drag-continuity");
+        if response.drag_started() {
+            if host_pointer_modified {
+                ui.data_mut(|data| data.insert_persisted(cancel_key, true));
+            } else if !drag_cancelled {
                 *active = rotary_control_begin(draft, key);
+                if let Some(transaction) = active.as_ref() {
+                    let modifiers = ui.input(|input| rotary_modifiers(input.modifiers));
+                    ui.data_mut(|data| {
+                        data.insert_temp(
+                            drag_state_key,
+                            rotary_control_drag_begin(transaction, modifiers),
+                        )
+                    });
+                }
+                ui.memory_mut(|memory| memory.request_focus(id));
             }
+        }
+        if response.dragged() && !drag_cancelled {
             if let (Some(transaction), Some(delta)) = (active.as_mut(), response.total_drag_delta())
             {
-                let fine = ui.input(|input| input.modifiers.shift);
-                match rotary_control_drag(transaction, draft, delta.x, delta.y, fine) {
+                let modifiers = ui.input(|input| rotary_modifiers(input.modifiers));
+                let mut drag = ui
+                    .data_mut(|data| data.get_temp(drag_state_key))
+                    .unwrap_or_else(|| rotary_control_drag_begin(transaction, modifiers));
+                match rotary_control_drag_input(
+                    &mut drag,
+                    transaction,
+                    draft,
+                    delta.x,
+                    delta.y,
+                    modifiers,
+                ) {
                     Ok(true) => change = ScalarChange::Changed,
                     Ok(false) => change = ScalarChange::Unchanged,
                     Err(message) => {
                         error = Some(active_transaction_error(active, draft, message));
                     }
                 }
+                ui.data_mut(|data| data.insert_temp(drag_state_key, drag));
             }
         }
         let escape = ui.input(|input| input.key_pressed(Key::Escape));
@@ -535,7 +557,10 @@ pub fn rotary_control(
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         if response.drag_stopped() {
-            ui.data_mut(|data| data.remove::<bool>(cancel_key));
+            ui.data_mut(|data| {
+                data.remove::<bool>(cancel_key);
+                data.remove::<control::RotaryControlDrag>(drag_state_key);
+            });
             if let Some(transaction) = active.take() {
                 match transaction.commit(draft) {
                     Ok(control::ScalarGestureEnd::Commit { changed: true }) => {

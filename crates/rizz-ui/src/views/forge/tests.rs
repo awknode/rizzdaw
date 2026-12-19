@@ -2269,6 +2269,48 @@ fn osc1_position_control_command_click_with_pointer_noise_opens_exact_entry() {
 }
 
 #[test]
+fn osc1_position_control_fine_toggle_mid_drag_does_not_jump() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let rect = h.get_by_label("Position · osc1.pos").rect();
+    let start = pos2(rect.center().x, rect.top() + 44.);
+    h.event(egui::Event::PointerMoved(start));
+    h.event(egui::Event::PointerButton {
+        pos: start,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+    h.event(egui::Event::PointerMoved(start + vec2(18., 0.)));
+    h.run_steps(2);
+    let coarse = h.state().1.plain("osc1.pos").unwrap();
+    assert!((coarse - 0.6).abs() < 1e-5, "coarse: {coarse}");
+
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    h.run_steps(1);
+    h.event(egui::Event::PointerMoved(start + vec2(36., 0.)));
+    h.run_steps(2);
+    let fine = h.state().1.plain("osc1.pos").unwrap();
+    assert!(fine >= coarse, "{coarse} -> {fine}");
+    assert!((fine - 0.61).abs() < 1e-5, "fine: {fine}");
+
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(1);
+    h.event(egui::Event::PointerMoved(start + vec2(72., 0.)));
+    h.run_steps(2);
+    let resumed = h.state().1.plain("osc1.pos").unwrap();
+    assert!((resumed - 0.81).abs() < 1e-5, "resumed: {resumed}");
+    h.event(egui::Event::PointerButton {
+        pos: start + vec2(72., 0.),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(3);
+}
+
+#[test]
 fn osc1_position_control_accesskit_actions_edit_canonical_value() {
     let mut h = oscillator_detail_harness();
     h.run_steps(4);
