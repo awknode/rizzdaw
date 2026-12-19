@@ -1,5 +1,8 @@
 //! Native synth patterns live on the clip, never on the shared media or in
 //! the legacy extension map. All work here is on the document thread.
+#[cfg(test)]
+#[path = "notes/group_tests.rs"]
+mod group_tests;
 mod smf;
 
 use super::{DocumentController, project};
@@ -19,6 +22,15 @@ const MAX_BYTES: usize = 1024 * 1024;
 const MAX_BARS: i64 = 16;
 const MAX_NOTES: usize = 4096;
 const STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
+
+/// Relative changes per selected note. Both start and length use pattern ticks.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct MidiTransform {
+    pub ticks: i64,
+    pub semitones: i16,
+    pub length: i64,
+    pub velocity: i16,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Note {
@@ -43,6 +55,20 @@ pub struct Grid {
     pub tone: &'static str,
     pub notes: Vec<Note>,
     fields: Value,
+}
+
+impl Grid {
+    fn selection_mask(&self, indices: &[usize]) -> Result<Vec<bool>> {
+        ensure!(!indices.is_empty(), "No notes selected");
+        ensure!(indices.len() <= self.notes.len(), "Too many notes selected");
+        let mut mask = vec![false; self.notes.len()];
+        for &index in indices {
+            let selected = mask.get_mut(index).context("Note not found")?;
+            ensure!(!*selected, "Repeated note in selection");
+            *selected = true;
+        }
+        Ok(mask)
+    }
 }
 
 fn unlocked(fields: &Value) -> Result<()> {
@@ -285,14 +311,7 @@ impl DocumentController {
     pub fn remove_notes(&mut self, source: &Arc<Clip>, indices: &[usize]) -> Result<()> {
         self.ensure_midi_batch_ready()?;
         self.change_midi(source, "Remove notes", |grid| {
-            ensure!(!indices.is_empty(), "No notes selected");
-            ensure!(indices.len() <= grid.notes.len(), "Too many notes selected");
-            let mut remove = vec![false; grid.notes.len()];
-            for &index in indices {
-                let selected = remove.get_mut(index).context("Note not found")?;
-                ensure!(!*selected, "Repeated note in selection");
-                *selected = true;
-            }
+            let remove = grid.selection_mask(indices)?;
             let mut index = 0;
             grid.notes.retain(|_| {
                 let keep = !remove[index];
@@ -300,6 +319,59 @@ impl DocumentController {
                 keep
             });
             Ok(true)
+        })
+    }
+
+    /// Transform distinct snapshot indices in one undo step, preserving note order.
+    /// Velocity clamps to 1–127; invalid timing or pitch rejects the whole edit.
+    pub fn transform_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        delta: MidiTransform,
+    ) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        self.change_midi(source, "Transform notes", |grid| {
+            let selected = grid.selection_mask(indices)?;
+            // Only stationary attacks block a move. Doubles within the selection
+            // move together, and length/velocity edits may leave doubles in place.
+            let mut blocked = HashSet::new();
+            if delta.ticks != 0 || delta.semitones != 0 {
+                for (note, moving) in grid.notes.iter().zip(selected) {
+                    if !moving {
+                        blocked.insert((note.start, note.key));
+                    }
+                }
+            }
+            let length = grid.bars * BAR;
+            let mut changed = false;
+            for &index in indices {
+                let note = &mut grid.notes[index];
+                let before = *note;
+                note.start = note
+                    .start
+                    .checked_add(delta.ticks)
+                    .context("Move outside pattern")?;
+                note.duration = note
+                    .duration
+                    .checked_add(delta.length)
+                    .context("Invalid note length")?;
+                let key = i32::from(note.key) + i32::from(delta.semitones);
+                ensure!(
+                    (0..=127).contains(&key),
+                    "Transpose would exceed MIDI pitch range"
+                );
+                note.key = key as u8;
+                note.velocity =
+                    (i32::from(note.velocity) + i32::from(delta.velocity)).clamp(1, 127) as u8;
+                ensure!(note.fits(length), "Note outside pattern or invalid length");
+                ensure!(
+                    !blocked.contains(&(note.start, note.key)),
+                    "A note already starts here at this pitch"
+                );
+                changed |= *note != before;
+            }
+            Ok(changed)
         })
     }
 

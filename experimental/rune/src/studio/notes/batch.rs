@@ -3,7 +3,7 @@
 use super::{
     Arc, BAR, Clip, Controller, State, Studio, Tx, Weak, current, select, selected_note_index,
 };
-use rizzdaw_rune::controller::MidiNote;
+use rizzdaw_rune::controller::{MidiNote, MidiTransform};
 use rune::{Key, KeyEvent};
 use std::collections::BTreeSet;
 
@@ -44,13 +44,59 @@ pub(super) fn reset_clip(s: &mut Studio) {
     s.notes.batch.clipboard = clipboard;
 }
 
-fn indices(s: &Studio, source: &Arc<Clip>) -> Vec<usize> {
+pub(super) fn indices(s: &Studio, source: &Arc<Clip>) -> Vec<usize> {
     let Some(primary) = selected_note_index(s, source) else {
         return vec![];
     };
     let mut all = s.notes.batch.others.clone();
     all.insert(primary);
     all.into_iter().collect()
+}
+
+// Group moves preserve intervals: never clamp one attack to fit an edge.
+// The controller also checks stationary collisions and document permissions.
+pub(super) fn enabled(notes: &[MidiNote], group: &[usize], end: i64, delta: MidiTransform) -> bool {
+    if delta.velocity != 0 {
+        return group.iter().any(|&i| {
+            let v = i16::from(notes[i].velocity);
+            (v + delta.velocity).clamp(1, 127) != v
+        });
+    }
+    group.iter().all(|&i| {
+        let n = notes[i];
+        let start = n.start + delta.ticks;
+        let length = n.duration + delta.length;
+        start >= 0
+            && length >= 1
+            && start + length <= end
+            && (0..=127).contains(&(i16::from(n.key) + delta.semitones))
+    })
+}
+
+pub(super) fn transform(s: &mut Studio, source: &Arc<Clip>, group: &[usize], delta: MidiTransform) {
+    if group.len() < 2
+        || current(s).is_none_or(|c| !Arc::ptr_eq(c, source))
+        || indices(s, source) != group
+    {
+        return;
+    }
+    let Some(primary) = selected_note_index(s, source) else {
+        return;
+    };
+    super::edit(s, source, Some(primary), |ctl| {
+        ctl.transform_notes(source, group, delta)
+    });
+    // edit() follows the primary to its new immutable clip. Only restore the
+    // other indices if that same order-preserving publication succeeded.
+    if s.notice.is_empty()
+        && current(s)
+            .is_some_and(|c| c.id() == source.id() && selected_note_index(s, c) == Some(primary))
+    {
+        s.notes
+            .batch
+            .others
+            .extend(group.iter().copied().filter(|&i| i != primary));
+    }
 }
 
 fn replace(s: &mut Studio, mut next: impl Iterator<Item = usize>) {

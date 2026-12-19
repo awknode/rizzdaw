@@ -1,12 +1,16 @@
 //! One source bar at a time. The view never owns a mutable copy of the roll.
 use super::{Controller, Page, Palette, Studio};
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
+use rizzdaw_rune::controller::{MidiNote, MidiTransform};
 use rune::{El, FileDialogOptions, Tx, el};
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
 
 #[path = "notes/batch.rs"]
 mod batch;
+#[cfg(test)]
+#[path = "notes/group_journey.rs"]
+mod group_journey;
 
 /// Progressive layout tiers for small panels, mirroring the mixer strip
 /// philosophy: positions always derive from the panel bounds, and lower-value
@@ -42,9 +46,8 @@ pub struct State {
 struct Drag {
     source: Weak<Clip>,
     index: usize,
-    start: i64,
-    duration: i64,
-    key: u8,
+    group: Vec<usize>,
+    delta: MidiTransform,
 }
 
 /// A drag-create on empty cells: press in empty space, sweep right or left to
@@ -386,6 +389,48 @@ const EDIT_ACTIONS: [(i64, i64, i8); 8] = [
     (0, 0, 12),
 ];
 
+fn edit_delta((shift, resize, pitch): (i64, i64, i8), step: i64) -> MidiTransform {
+    MidiTransform {
+        ticks: shift * step,
+        length: resize * step,
+        semitones: pitch.into(),
+        velocity: 0,
+    }
+}
+
+// Keep the existing single-note edge clamping. A group uses the exact same
+// delta on every note, so a short pickup cannot silently change the rhythm.
+fn apply_delta(
+    s: &mut Studio,
+    source: &Arc<Clip>,
+    i: usize,
+    n: MidiNote,
+    end: i64,
+    delta: MidiTransform,
+) {
+    if s.notes.batch.multiple() && s.notes.batch.contains(selected_note_index(s, source), i) {
+        let group = batch::indices(s, source);
+        batch::transform(s, source, &group, delta);
+        return;
+    }
+    edit(s, source, Some(i), |ctl| {
+        if delta.velocity != 0 {
+            let velocity = (i16::from(n.velocity) + delta.velocity).clamp(1, 127) as u8;
+            ctl.set_note_velocity(source, i, velocity)
+        } else if delta.length != 0 {
+            ctl.resize_note(
+                source,
+                i,
+                (n.duration + delta.length).clamp(1, end - n.start),
+            )
+        } else {
+            let start = (n.start + delta.ticks).clamp(0, end - n.duration);
+            let key = (i16::from(n.key) + delta.semitones).clamp(0, 127) as u8;
+            ctl.move_note(source, i, start, key)
+        }
+    });
+}
+
 /// The ordered `(key, enabled)` map of every toolbar control for the current
 /// state, or an empty vector when no track is selected. Mirrors the
 /// construction sites exactly; the consistency test enforces that. Groups the
@@ -468,38 +513,36 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             items.push((format!("notes-new-velocity-{delta}"), v != velocity));
         }
     }
-    if let Some(i) = selected.filter(|_| !s.notes.batch.multiple())
+    if let Some(i) = selected
         && let Some(&n) = grid.notes.get(i)
     {
+        let group = batch::indices(s, &clip);
         if !tiers.narrow && !tiers.cramped {
             items.push(("notes-fine".to_owned(), true));
         }
         let step = if s.notes.fine { 1 } else { grid.step };
         if !tiers.cramped && !tiers.slim {
-            for (j, (shift_unit, resize_unit, pitch)) in EDIT_ACTIONS.into_iter().enumerate() {
-                let shift = if shift_unit != 0 {
-                    shift_unit * step
+            for (j, action) in EDIT_ACTIONS.into_iter().enumerate() {
+                let delta = edit_delta(action, step);
+                let end = grid.bars * BAR;
+                let enabled = if group.len() == 1 && delta.length != 0 {
+                    (n.duration + delta.length).clamp(1, end - n.start) != n.duration
                 } else {
-                    0
+                    batch::enabled(&grid.notes, &group, end, delta)
                 };
-                let resize = if resize_unit != 0 {
-                    resize_unit * step
-                } else {
-                    0
-                };
-                let start = n.start + shift;
-                let duration = (n.duration + resize).clamp(1, grid.bars * BAR - n.start);
-                let key = n.key.checked_add_signed(pitch).filter(|&k| k < 128);
-                let enabled = key.is_some()
-                    && (0..=grid.bars * BAR - n.duration).contains(&start)
-                    && (resize == 0 || duration != n.duration);
                 items.push((format!("notes-edit-{j}"), enabled));
             }
         }
         if !tiers.narrow && !tiers.cramped {
             for delta in VELOCITY_DELTAS {
-                let v = n.velocity.saturating_add_signed(delta).clamp(1, 127);
-                items.push((format!("notes-velocity-{delta}"), v != n.velocity));
+                let change = MidiTransform {
+                    velocity: delta.into(),
+                    ..Default::default()
+                };
+                items.push((
+                    format!("notes-velocity-{delta}"),
+                    batch::enabled(&grid.notes, &group, grid.bars * BAR, change),
+                ));
             }
         }
     }
@@ -699,7 +742,7 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
         let Ok(j) = rest.parse::<usize>() else {
             return true;
         };
-        let Some(&(shift_unit, resize_unit, pitch)) = EDIT_ACTIONS.get(j) else {
+        let Some(&action) = EDIT_ACTIONS.get(j) else {
             return true;
         };
         let Some(i) = selected else {
@@ -709,29 +752,7 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
             return true;
         };
         let step = if s.notes.fine { 1 } else { grid.step };
-        let shift = if shift_unit != 0 {
-            shift_unit.signum() * step
-        } else {
-            0
-        };
-        let resize = if resize_unit != 0 {
-            resize_unit.signum() * step
-        } else {
-            0
-        };
-        let start = n.start + shift;
-        let duration = (n.duration + resize).clamp(1, grid.bars * BAR - n.start);
-        let Some(key) = n.key.checked_add_signed(pitch).filter(|&k| k < 128) else {
-            return true;
-        };
-        let source = clip.clone();
-        edit(s, &source, Some(i), |ctl| {
-            if resize != 0 {
-                ctl.resize_note(&source, i, duration)
-            } else {
-                ctl.move_note(&source, i, start, key)
-            }
-        });
+        apply_delta(s, &clip, i, n, grid.bars * BAR, edit_delta(action, step));
         return true;
     }
     if let Some(rest) = key.strip_prefix("notes-velocity-") {
@@ -744,11 +765,17 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
         let Some(&n) = grid.notes.get(i) else {
             return true;
         };
-        let v = n.velocity.saturating_add_signed(delta).clamp(1, 127);
-        let source = clip.clone();
-        edit(s, &source, Some(i), |ctl| {
-            ctl.set_note_velocity(&source, i, v)
-        });
+        apply_delta(
+            s,
+            &clip,
+            i,
+            n,
+            grid.bars * BAR,
+            MidiTransform {
+                velocity: delta.into(),
+                ..Default::default()
+            },
+        );
         return true;
     }
     // Bar/octave navigation: notes-prev-bar, notes-next-bar, notes-down, notes-up.
@@ -1085,11 +1112,32 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let mut attacks = Vec::new();
     let base = bar * BAR;
     let velocity = s.notes.new_velocity.unwrap_or(96);
-    let ghost = s
+    let mut preview_cells = vec![false; hits.len()];
+    if let Some(drag) = s
         .notes
         .drag
         .as_ref()
-        .filter(|drag| drag.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip)));
+        .filter(|drag| drag.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip)))
+    {
+        // Bin the whole moving phrase once per frame, including notes entering
+        // the viewport. Neither preview nor cancellation touches the score.
+        for &i in &drag.group {
+            let n = grid.notes[i];
+            let row = i16::from(n.key) + drag.delta.semitones - i16::from(low);
+            if !(0..12).contains(&row) {
+                continue;
+            }
+            let start = n.start + drag.delta.ticks - base;
+            let end = start + n.duration + drag.delta.length;
+            if end <= start || end <= 0 || start >= BAR {
+                continue;
+            }
+            let from = start.max(0) / grid.step;
+            let to = (end.min(BAR) - 1) / grid.step;
+            let offset = i64::from(row) * cols;
+            preview_cells[(offset + from) as usize..=(offset + to) as usize].fill(true);
+        }
+    }
     let create = s.notes.create.as_ref().filter(|c| c.matches(clip, bar));
     // Bin attacks only for hit testing. Never snap an imported onset, change
     // note order, or split a note that sustains across a bar line.
@@ -1174,15 +1222,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let hit = hits[slot];
             let tick = base + col * grid.step;
             let active = hit.is_some_and(|i| s.notes.batch.contains(selected, i));
-            let preview = (ghost.is_some_and(|drag| {
-                drag.key == key
-                    && drag.start < tick + grid.step
-                    && drag.start + drag.duration > tick
-            })) || create.is_some_and(|c| {
-                let last = c.marquee_to.unwrap_or(c.key);
-                (c.key.min(last)..=c.key.max(last)).contains(&key)
-                    && (c.span.0..=c.span.1).contains(&(col as usize))
-            });
+            let preview = preview_cells[slot]
+                || create.is_some_and(|c| {
+                    let last = c.marquee_to.unwrap_or(c.key);
+                    (c.key.min(last)..=c.key.max(last)).contains(&key)
+                        && (c.span.0..=c.span.1).contains(&(col as usize))
+                });
             let fill = if preview {
                 p.dim.mix(p.accent, 0.75)
             } else if active {
@@ -1355,9 +1400,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             s.notes.drag = Some(Drag {
                                 source: Arc::downgrade(&source),
                                 index: i,
-                                start: n.start,
-                                duration: n.duration,
-                                key,
+                                group: if s.notes.batch.contains(selected_note_index(s, &source), i)
+                                {
+                                    batch::indices(s, &source)
+                                } else {
+                                    vec![i]
+                                },
+                                delta: MidiTransform::default(),
                             });
                         }
                         let Some(mut drag) = s.notes.drag.take().filter(|drag| {
@@ -1372,23 +1421,37 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         // Move relative to the original attack, preserving any
                         // off-grid offset. Only commit once the pointer lifts.
                         let delta = (d.dx / cell_w).round().clamp(-32., 32.) as i64 * step;
+                        let grouped = drag.group.len() > 1;
                         if d.press_mods().shift {
-                            drag.duration = (n.duration + delta).clamp(1, length - n.start);
+                            drag.delta.length = if grouped {
+                                delta
+                            } else {
+                                delta.clamp(1 - n.duration, length - n.start - n.duration)
+                            };
                         } else {
-                            drag.start = (n.start + delta).clamp(0, length - n.duration);
-                            drag.key = key
-                                .saturating_add_signed((-d.dy / row_h).round() as i8)
-                                .min(127);
+                            let pitch = (-d.dy / row_h).round().clamp(-128., 128.) as i16;
+                            drag.delta.ticks = if grouped {
+                                delta
+                            } else {
+                                delta.clamp(-n.start, length - n.duration - n.start)
+                            };
+                            drag.delta.semitones = if grouped {
+                                pitch
+                            } else {
+                                pitch.clamp(-i16::from(key), 127 - i16::from(key))
+                            };
                         }
                         if d.phase == rune::Phase::Up {
-                            if drag.duration != n.duration {
-                                edit(s, &source, Some(i), |ctl| {
-                                    ctl.resize_note(&source, i, drag.duration)
-                                });
-                            } else if (drag.start, drag.key) != (n.start, key) {
-                                edit(s, &source, Some(i), |ctl| {
-                                    ctl.move_note(&source, i, drag.start, drag.key)
-                                });
+                            let change = drag.delta;
+                            if (change.ticks, change.length, change.semitones) == (0, 0, 0) {
+                                return;
+                            }
+                            if grouped {
+                                batch::transform(s, &source, &drag.group, change);
+                            } else if !s.notes.batch.multiple()
+                                || !s.notes.batch.contains(selected_note_index(s, &source), i)
+                            {
+                                apply_delta(s, &source, i, n, length, change);
                             }
                         } else {
                             s.notes.drag = Some(drag);
@@ -1566,29 +1629,29 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
     }
-    if selected.is_some() && s.notes.batch.multiple() && !cramped {
-        panel = panel.child(
-            p.label(format!("{} notes selected", s.notes.batch.count()), 13., 650., p.accent)
-                .absolute(172. * u, y - 30. * u),
-        ).child(
-            p.label(if tiers.slim { "Ctrl+C / X / V / D" } else {
-                "Ctrl+C Copy   ·   Ctrl+X Cut   ·   Ctrl+V Paste   ·   Ctrl+D Duplicate   ·   Shift-click empty cell to place paste"
-            }, 12., 550., p.dim).absolute(16. * u, y + 6. * u),
-        );
-    } else if let Some(i) = selected
+    if let Some(i) = selected
         && let Some(&n) = grid.notes.get(i)
         && !cramped
     {
+        let end = grid.bars * BAR;
+        let enabled = |key: &str| items.iter().any(|(name, on)| name == key && *on);
         panel = panel.child(
             p.label(
-                format!(
-                    "#{}    ·    {}    ·    Tick {}    ·    Length {}    ·    Velocity {}",
-                    i + 1,
-                    pitch(n.key),
-                    n.start,
-                    n.duration,
-                    n.velocity
-                ),
+                if s.notes.batch.multiple() {
+                    format!(
+                        "{} notes selected   ·   Ctrl+C / X / V / D",
+                        s.notes.batch.count()
+                    )
+                } else {
+                    format!(
+                        "#{}    ·    {}    ·    Tick {}    ·    Length {}    ·    Velocity {}",
+                        i + 1,
+                        pitch(n.key),
+                        n.start,
+                        n.duration,
+                        n.velocity
+                    )
+                },
                 13.,
                 650.,
                 p.accent,
@@ -1610,38 +1673,28 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
         if !tiers.slim {
-            for (j, (name, shift, resize, pitch)) in [
-                ("Move ‹", -step, 0, 0i8),
-                ("Move ›", step, 0, 0),
-                ("Length −", 0, -step, 0),
-                ("Length +", 0, step, 0),
-                ("Pitch −1", 0, 0, -1),
-                ("Pitch +1", 0, 0, 1),
-                ("Oct −", 0, 0, -12),
-                ("Oct +", 0, 0, 12),
+            for (j, name) in [
+                "Move ‹",
+                "Move ›",
+                "Length −",
+                "Length +",
+                "Pitch −1",
+                "Pitch +1",
+                "Oct −",
+                "Oct +",
             ]
             .into_iter()
             .enumerate()
             {
                 let source = clip.clone();
-                let start = n.start + shift;
-                let duration = (n.duration + resize).clamp(1, grid.bars * BAR - n.start);
-                let key = n.key.checked_add_signed(pitch).filter(|&k| k < 128);
-                let enabled = key.is_some()
-                    && (0..=grid.bars * BAR - n.duration).contains(&start)
-                    && (resize == 0 || duration != n.duration);
+                let change = edit_delta(EDIT_ACTIONS[j], step);
                 let edit_key = format!("notes-edit-{j}");
+                let enabled = enabled(&edit_key);
                 toolbar = toolbar.child(
                     toolbar_wire(
                         p.control(&edit_key, name, 72., false, move |s| {
-                            if enabled && let Some(key) = key {
-                                edit(s, &source, Some(i), |ctl| {
-                                    if resize != 0 {
-                                        ctl.resize_note(&source, i, duration)
-                                    } else {
-                                        ctl.move_note(&source, i, start, key)
-                                    }
-                                });
+                            if enabled && selected_note_index(s, &source) == Some(i) {
+                                apply_delta(s, &source, i, n, end, change);
                             }
                         })
                         .disabled(!enabled),
@@ -1658,19 +1711,23 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.label("Velocity", 12., 600., p.dim)
                     .absolute(w - 406. * u, y + 6. * u),
             );
-            for (j, delta) in [-10i8, -1, 1, 10].into_iter().enumerate() {
-                let v = n.velocity.saturating_add_signed(delta).clamp(1, 127);
+            for (j, delta) in VELOCITY_DELTAS.into_iter().enumerate() {
+                let change = MidiTransform {
+                    velocity: delta.into(),
+                    ..Default::default()
+                };
                 let source = clip.clone();
                 let vel_key = format!("notes-velocity-{delta}");
+                let enabled = enabled(&vel_key);
                 toolbar = toolbar.child(
                     toolbar_wire(
                         p.control(&vel_key, &format!("{delta:+}"), 50., false, move |s| {
-                            edit(s, &source, Some(i), |ctl| {
-                                ctl.set_note_velocity(&source, i, v)
-                            });
+                            if enabled && selected_note_index(s, &source) == Some(i) {
+                                apply_delta(s, &source, i, n, end, change);
+                            }
                         })
                         .label(format!("Selected velocity {delta:+}"))
-                        .disabled(v == n.velocity),
+                        .disabled(!enabled),
                         &vel_key,
                         cursor_key.as_deref() == Some(vel_key.as_str()),
                         p.accent,
@@ -1747,7 +1804,7 @@ mod tests {
     use rune::{Cx, Env, Runtime};
     use std::path::Path;
 
-    fn studio_runtime() -> anyhow::Result<Runtime<Studio>> {
+    pub(super) fn studio_runtime() -> anyhow::Result<Runtime<Studio>> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/night-market/Night Market.rizz.json");
         let song = crate::Score::load(&path, true)?;
@@ -1762,7 +1819,7 @@ mod tests {
         ))
     }
 
-    fn cell_key(s: &Studio, key: u8, tick: i64) -> String {
+    pub(super) fn cell_key(s: &Studio, key: u8, tick: i64) -> String {
         let id = s.song.doc().tracks()[s.track].clips()[s.clip].id();
         format!("notes-cell-{id}-{key}-{tick}")
     }

@@ -20,7 +20,7 @@ mod ingest;
 mod macro_lanes;
 mod mix;
 mod notes;
-pub use notes::Note as MidiNote;
+pub use notes::{MidiTransform, Note as MidiNote};
 pub mod plugins;
 mod project;
 pub mod record;

@@ -1,0 +1,148 @@
+use super::*;
+use std::path::PathBuf;
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn note(start: i64, duration: i64, key: u8, velocity: u8) -> Note {
+    Note {
+        start,
+        duration,
+        key,
+        velocity,
+    }
+}
+
+fn clip(ctl: &DocumentController, id: ClipId) -> Arc<Clip> {
+    ctl.project().tracks()[0].clip(id).unwrap().clone()
+}
+
+const CHORD: &[usize] = &[3, 0, 2];
+
+fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
+    let dir = std::env::temp_dir().join(format!("group-{}", ClipId::new()));
+    fs::create_dir(&dir)?;
+    let folder = Folder(dir);
+    let path = DocumentController::create(&folder.0.join("Chord.rizz"))?;
+    let mut ctl = DocumentController::open(path, true)?;
+    let id = ctl.append_midi(ctl.project().tracks()[0].id())?;
+    let notes = [
+        note(287, 180, 67, 122),
+        note(720, 480, 60, 85), // Independent of the rolled chord.
+        note(240, 360, 60, 4),
+        note(263, 240, 64, 90),
+    ];
+    assert_eq!(ctl.paste_notes(&clip(&ctl, id), &notes, 240)?, 0..4);
+    Ok((folder, ctl, id))
+}
+
+#[test]
+fn rolled_chord_keeps_its_timing_and_order_in_one_undo_step() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    let before = clip(&ctl, id);
+    let up = MidiTransform {
+        ticks: 240,
+        semitones: 2,
+        length: 60,
+        velocity: 10,
+    };
+    ctl.transform_notes(&before, CHORD, up)?;
+    let raised = clip(&ctl, id);
+    assert_eq!(
+        DocumentController::midi_grid(&raised)?.notes,
+        [
+            note(527, 240, 69, 127),
+            note(720, 480, 60, 85),
+            note(480, 420, 62, 14),
+            note(503, 300, 66, 100),
+        ]
+    );
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, &clip(&ctl, id)));
+    assert!(ctl.redo()?);
+    assert!(Arc::ptr_eq(&raised, &clip(&ctl, id)));
+
+    let down = MidiTransform {
+        ticks: -257,
+        semitones: -5,
+        length: -90,
+        velocity: -20,
+    };
+    ctl.transform_notes(&raised, CHORD, down)?;
+    assert_eq!(
+        DocumentController::midi_grid(&clip(&ctl, id))?.notes,
+        [
+            note(270, 150, 64, 107),
+            note(720, 480, 60, 85),
+            note(223, 330, 57, 1),
+            note(246, 210, 61, 80),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn rejected_transforms_preserve_the_exact_clip_and_redo() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    let source = clip(&ctl, id);
+    ctl.set_note_velocity(&source, 0, 99)?;
+    let stale = clip(&ctl, id);
+    assert!(ctl.undo()?);
+    let before = ctl.project().clone();
+    let zero = MidiTransform::default();
+    let step = MidiTransform { ticks: 240, ..zero };
+    assert!(ctl.transform_notes(&stale, CHORD, step).is_err());
+    for indices in [&[][..], &[0, 3, 0], &[2, usize::MAX]] {
+        assert!(ctl.transform_notes(&source, indices, step).is_err());
+    }
+    // Only the last selected attack collides with the unselected C at 720.
+    for ticks in [480, -241, 3241, i64::MIN, i64::MAX] {
+        let delta = MidiTransform { ticks, ..zero };
+        assert!(
+            ctl.transform_notes(&source, CHORD, delta).is_err(),
+            "ticks {ticks}"
+        );
+    }
+    for length in [-180, 3241, i64::MIN, i64::MAX] {
+        let delta = MidiTransform { length, ..zero };
+        assert!(
+            ctl.transform_notes(&source, CHORD, delta).is_err(),
+            "length {length}"
+        );
+    }
+    for semitones in [-61, 61, i16::MIN, i16::MAX] {
+        let delta = MidiTransform { semitones, ..zero };
+        assert!(
+            ctl.transform_notes(&source, CHORD, delta).is_err(),
+            "semitones {semitones}"
+        );
+    }
+    assert!(Arc::ptr_eq(&source, &clip(&ctl, id)));
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert!(ctl.redo()?);
+    assert!(Arc::ptr_eq(&stale, &clip(&ctl, id)));
+    Ok(())
+}
+
+#[test]
+fn extreme_velocity_deltas_clamp_without_overflow() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    for (velocity, expected) in [(i16::MAX, 127), (i16::MIN, 1)] {
+        let delta = MidiTransform {
+            velocity,
+            ..Default::default()
+        };
+        ctl.transform_notes(&clip(&ctl, id), CHORD, delta)?;
+        let notes = DocumentController::midi_grid(&clip(&ctl, id))?.notes;
+        assert_eq!(
+            notes.iter().map(|n| n.velocity).collect::<Vec<_>>(),
+            [expected, 85, expected, expected]
+        );
+    }
+    Ok(())
+}
