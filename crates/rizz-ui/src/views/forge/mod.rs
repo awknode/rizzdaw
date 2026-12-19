@@ -1293,7 +1293,10 @@ impl Editor {
                         continue;
                     }
                     if pressed {
-                        match key {
+                        // Performance keys share one positional layout. Using
+                        // logical letters here would make AZERTY Z collide
+                        // with the physical-W piano key.
+                        match performance_key {
                             egui::Key::Z => {
                                 self.keybed.octave_down();
                             }

@@ -2957,6 +2957,59 @@ fn playable_keybed_piano_keys_use_physical_layout_position() {
 }
 
 #[test]
+fn playable_keybed_layout_controls_use_physical_positions_without_piano_collision() {
+    use crate::vm::forge::keybed::KeybedIntent;
+
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    let positioned = |logical, physical, pressed| egui::Event::Key {
+        key: logical,
+        physical_key: Some(physical),
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+
+    // On AZERTY the logical Z keycap occupies the physical W piano position.
+    // It is a piano key, not the positional octave-down control.
+    h.input_mut()
+        .events
+        .push(positioned(egui::Key::Z, egui::Key::W, true));
+    h.run_steps(2);
+    let opening = h.state_mut().0.take_keybed_intents();
+    let KeybedIntent::NoteOn {
+        token,
+        key: 61,
+        velocity: 100,
+        ..
+    } = opening[0]
+    else {
+        panic!("physical W should remain a piano key on AZERTY: {opening:?}");
+    };
+    assert_eq!(h.state().0.keybed.octave(), 4);
+    h.input_mut()
+        .events
+        .push(positioned(egui::Key::Z, egui::Key::W, false));
+    h.run_steps(2);
+    assert_eq!(
+        h.state_mut().0.take_keybed_intents(),
+        vec![KeybedIntent::NoteOff { token }]
+    );
+
+    // The physical Z position performs octave-down even though AZERTY labels
+    // that key W.
+    h.input_mut()
+        .events
+        .push(positioned(egui::Key::W, egui::Key::Z, true));
+    h.run_steps(2);
+    assert_eq!(h.state().0.keybed.octave(), 3);
+    assert!(
+        h.state_mut().0.take_keybed_intents().is_empty(),
+        "octave-down must not emit a note"
+    );
+}
+
+#[test]
 fn playable_keybed_controls_precede_audition_controls_in_tab_order() {
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
