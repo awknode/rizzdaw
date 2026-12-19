@@ -3162,3 +3162,26 @@ fn draft_compare_rebinds_same_instrument_after_apply_revision() {
     assert_eq!(view.scalar_change_count, 1);
     assert_eq!(view.changes[0].key, "filter1.cutoff");
 }
+
+#[test]
+fn portable_bank_vectors_cover_identity_duplicates_provenance_and_favourites() {
+    let report = vectors::validate_portable_bank_vectors().unwrap();
+    assert_eq!(report.factory_entry_count, 128);
+    assert_eq!(report.duplicate.duplicate_count, 3);
+    assert_eq!(
+        report.duplicate.labels,
+        [
+            "Rain Chain · preset 1 of 3",
+            "Rain Chain · preset 2 of 3",
+            "Rain Chain · preset 3 of 3"
+        ]
+    );
+    assert_eq!(report.provenance_case_count, 7);
+    assert!(report.favorite_search_matches);
+    assert_eq!(
+        report.missing_favorite_keys,
+        ["rizz://forge-preset/portable%2Froadcase/missing"]
+    );
+    assert!(report.duplicate_json_key_rejected);
+    assert!(report.invalid_patch_rejected);
+}

@@ -5,6 +5,7 @@ use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, RATE_PATTERNS, Taper, V1}
 use serde::Serialize;
 use serde_json::{Value, json};
 pub mod analysis;
+pub mod bank;
 pub mod browser;
 pub mod compare;
 pub mod control;

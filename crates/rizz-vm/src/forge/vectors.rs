@@ -7,6 +7,11 @@
 //! editor drafts: focus routing, native event delivery, document ownership,
 //! undo and publication remain host responsibilities.
 
+use super::bank::{
+    PortableBank, PortableBankEntryInput, PortableBankSet, PortableEntryKind, PortablePatch,
+    PortablePatchProvenance, PortableReferenceTarget, portable_entry_identity_key,
+    portable_entry_matches_text, portable_sound_semantically_equal,
+};
 use super::browser::{
     factory_browser_frame, factory_browser_view, factory_session_status,
     scoped_factory_metadata_query,
@@ -6339,6 +6344,416 @@ pub fn validate_macro_strip_vectors(target: Target) -> Result<MacroStripVectorRe
         || report.reset_macro_normalized != 0.
     {
         return Err("macro strip vector semantic mismatch".into());
+    }
+    Ok(report)
+}
+
+/// Duplicate-label evidence for one portable-bank display-name group.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortableBankDuplicateVectorReport {
+    pub name: String,
+    pub labels: Vec<String>,
+    pub identity_keys: Vec<String>,
+    pub duplicate_ordinals: Vec<Option<usize>>,
+    pub duplicate_count: usize,
+    pub accessibility_labels: Vec<String>,
+}
+
+/// One serialized embedded-patch provenance classification case.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortableBankProvenanceCaseReport {
+    pub id: &'static str,
+    pub kind: &'static str,
+    pub visual_caption: String,
+    pub accessibility_caption: String,
+    pub exact: Option<bool>,
+    pub target: Option<String>,
+    pub candidates: Option<usize>,
+}
+
+/// Machine evidence for portable bank identity, duplicate display labels,
+/// explicit missing versus embedded custom provenance and favourite/search
+/// labels. This is shared presentation semantics only; hosts own importer,
+/// browser, persistence and activation behavior.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortableBankVectorReport {
+    pub contract: &'static str,
+    pub factory_entry_count: usize,
+    pub factory_fingerprint_len: usize,
+    pub factory_fingerprint_repeatable: bool,
+    pub custom_fingerprint_len: usize,
+    pub duplicate: PortableBankDuplicateVectorReport,
+    pub favorite_identity_key: String,
+    pub favorite_label: String,
+    pub favorite_search_matches: bool,
+    pub favorite_accessibility_mentions: bool,
+    pub missing_favorite_keys: Vec<String>,
+    pub modified_factory_kind: PortableEntryKind,
+    pub custom_kind: PortableEntryKind,
+    pub metadata_summary_present: bool,
+    pub provenance_case_count: usize,
+    pub provenance_cases: Vec<PortableBankProvenanceCaseReport>,
+    pub duplicate_entry_key_rejected: bool,
+    pub duplicate_bank_key_rejected: bool,
+    pub duplicate_json_key_rejected: bool,
+    pub invalid_patch_rejected: bool,
+    pub invalid_provenance_rejected: bool,
+    pub implicit_default_digest_differs: bool,
+}
+
+fn portable_vector_patch(
+    factory_name: &str,
+    token: Option<&str>,
+    cutoff_delta: f64,
+) -> Result<PortablePatch, String> {
+    let factory = rizz_dsp::forge::presets::find(factory_name)
+        .ok_or_else(|| format!("portable bank vector missing factory {factory_name}"))?;
+    let mut patch: Value = serde_json::from_str(&factory.patch_json())
+        .map_err(|error| format!("portable bank vector factory decode: {error}"))?;
+    if cutoff_delta != 0. {
+        let current = patch["set"]["filter1.cutoff"]
+            .as_f64()
+            .ok_or("portable bank vector missing cutoff")?;
+        patch["set"]["filter1.cutoff"] = json!((current + cutoff_delta).clamp(0., 1.));
+    }
+    match token {
+        Some(token) => patch["preset"] = json!(token),
+        None => {
+            patch
+                .as_object_mut()
+                .and_then(|object| object.remove("preset"));
+        }
+    }
+    PortablePatch::from_patch(patch).map_err(|error| format!("portable bank vector patch: {error}"))
+}
+
+fn portable_entry(key: &str, name: &str, patch: PortablePatch) -> PortableBankEntryInput {
+    PortableBankEntryInput {
+        key: key.into(),
+        name: name.into(),
+        patch,
+        mappings: vec![],
+    }
+}
+
+fn retoken(patch: &PortablePatch, token: &str) -> Result<PortablePatch, String> {
+    let mut value = patch.patch().clone();
+    value["preset"] = json!(token);
+    PortablePatch::from_patch(value).map_err(|error| format!("portable bank retoken: {error}"))
+}
+
+fn strip_one_default_key(patch: &PortablePatch) -> Result<PortablePatch, String> {
+    let keys = patch.patch()["set"]
+        .as_object()
+        .map(|object| object.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    for key in keys {
+        let mut value = patch.patch().clone();
+        if value["set"].as_object_mut().is_some_and(|object| {
+            object.remove(&key);
+            true
+        }) && let Ok(candidate) = PortablePatch::from_patch(value)
+            && portable_sound_semantically_equal(&candidate, patch)
+        {
+            return Ok(candidate);
+        }
+    }
+    Err("portable bank vector could not strip an implicit default key".into())
+}
+
+fn provenance_case(
+    id: &'static str,
+    provenance: &PortablePatchProvenance,
+) -> PortableBankProvenanceCaseReport {
+    let (exact, target, candidates) = match provenance {
+        PortablePatchProvenance::Referenced { target, exact } => {
+            let target = match target {
+                PortableReferenceTarget::Factory { index, label } => {
+                    format!("factory:{index}:{label}")
+                }
+                PortableReferenceTarget::BankEntry {
+                    bank_key,
+                    entry_key,
+                    label,
+                } => format!("bank:{bank_key}/{entry_key}:{label}"),
+            };
+            (Some(*exact), Some(target), None)
+        }
+        PortablePatchProvenance::AmbiguousReference { candidates, .. } => {
+            (None, None, Some(*candidates))
+        }
+        _ => (None, None, None),
+    };
+    PortableBankProvenanceCaseReport {
+        id,
+        kind: provenance.kind(),
+        visual_caption: provenance.visual_caption(),
+        accessibility_caption: provenance.accessibility_caption(),
+        exact,
+        target,
+        candidates,
+    }
+}
+
+/// Validate portable bank identity and provenance vectors. The fixture uses
+/// canonical factory expansion and validated portable patch decoding; it does
+/// not parse or define any host preset-container format.
+pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, String> {
+    let factory_bank = PortableBank::factory().map_err(|error| format!("factory bank: {error}"))?;
+    let factory_repeat =
+        PortableBank::factory().map_err(|error| format!("factory bank repeat: {error}"))?;
+
+    let alpha_patch = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.01)?;
+    let beta_patch = portable_vector_patch("Deep Diction", None, 0.)?;
+    let gamma_patch = portable_vector_patch("Deep Diction", None, 0.015)?;
+    let delta_patch = portable_vector_patch("Crosswalk", Some("Ghost Lead"), 0.)?;
+    let custom_bank = PortableBank::new(
+        "portable/roadcase",
+        "Roadcase",
+        vec![
+            portable_entry("alpha", "Rain Chain", alpha_patch),
+            portable_entry("beta", "Rain Chain", beta_patch.clone()),
+            portable_entry("gamma", "Favourite Bass", gamma_patch.clone()),
+            portable_entry("delta", "Missing Origin", delta_patch),
+        ],
+    )
+    .map_err(|error| format!("custom portable bank: {error}"))?;
+
+    let favorite_key = portable_entry_identity_key("portable/roadcase", "gamma");
+    let missing_favorite = portable_entry_identity_key("portable/roadcase", "missing");
+    let set = PortableBankSet::new(
+        vec![factory_bank.clone(), custom_bank.clone()],
+        &[favorite_key.clone(), missing_favorite.clone()],
+    )
+    .map_err(|error| format!("portable bank set: {error}"))?;
+
+    let rain_rows = set
+        .entries
+        .iter()
+        .filter(|entry| entry.name == "Rain Chain")
+        .collect::<Vec<_>>();
+    let duplicate = PortableBankDuplicateVectorReport {
+        name: "Rain Chain".into(),
+        labels: rain_rows
+            .iter()
+            .map(|entry| entry.display_label.clone())
+            .collect(),
+        identity_keys: rain_rows
+            .iter()
+            .map(|entry| entry.identity_key.clone())
+            .collect(),
+        duplicate_ordinals: rain_rows
+            .iter()
+            .map(|entry| entry.duplicate_name_ordinal)
+            .collect(),
+        duplicate_count: rain_rows
+            .first()
+            .map_or(0, |entry| entry.duplicate_name_count),
+        accessibility_labels: rain_rows
+            .iter()
+            .map(|entry| entry.accessibility_label.clone())
+            .collect(),
+    };
+    let gamma = set
+        .entries
+        .iter()
+        .find(|entry| entry.entry_key == "gamma")
+        .ok_or("portable bank vector missing gamma")?;
+    let alpha = set
+        .entries
+        .iter()
+        .find(|entry| entry.entry_key == "alpha")
+        .ok_or("portable bank vector missing alpha")?;
+    let beta_row = set
+        .entries
+        .iter()
+        .find(|entry| entry.entry_key == "beta")
+        .ok_or("portable bank vector missing beta")?;
+    let rain_factory = set
+        .entries
+        .iter()
+        .find(|entry| {
+            entry.name == "Rain Chain" && matches!(entry.kind, PortableEntryKind::Factory { .. })
+        })
+        .ok_or("portable bank vector missing factory Rain Chain")?;
+
+    let embedded = set.classify_embedded_patch(&beta_patch);
+    let bank_exact = set.classify_embedded_patch(&retoken(&gamma_patch, "Favourite Bass")?);
+    let stripped_gamma = strip_one_default_key(&gamma_patch)?;
+    let implicit_exact_patch = retoken(&stripped_gamma, "Favourite Bass")?;
+    let implicit_exact = set.classify_embedded_patch(&implicit_exact_patch);
+    let factory_exact_patch = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.)?;
+    let factory_exact = set.classify_embedded_patch(&factory_exact_patch);
+    let ambiguous_patch = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.04)?;
+    let ambiguous = set.classify_embedded_patch(&ambiguous_patch);
+    let missing_patch = portable_vector_patch("Crosswalk", Some("Ghost Lead"), 0.)?;
+    let missing = set.classify_embedded_patch(&missing_patch);
+    let modified_factory_patch = portable_vector_patch("Deep Diction", Some("Deep Diction"), 0.02)?;
+    let modified_factory = set.classify_embedded_patch(&modified_factory_patch);
+    let provenance_cases = [
+        ("embedded-custom-no-token", &embedded),
+        ("bank-entry-exact", &bank_exact),
+        ("bank-entry-implicit-default-exact", &implicit_exact),
+        ("factory-exact-duplicate-names", &factory_exact),
+        ("ambiguous-duplicate-reference", &ambiguous),
+        ("missing-reference-embedded-sound", &missing),
+        ("modified-factory-reference", &modified_factory),
+    ]
+    .into_iter()
+    .map(|(id, provenance)| provenance_case(id, provenance))
+    .collect::<Vec<_>>();
+
+    let duplicate_entry_key_rejected = PortableBank::new(
+        "bad",
+        "Bad",
+        vec![
+            portable_entry("same", "One", beta_patch.clone()),
+            portable_entry("same", "Two", gamma_patch.clone()),
+        ],
+    )
+    .is_err();
+    let duplicate_bank_key_rejected = PortableBankSet::new(
+        vec![
+            PortableBank::new("same", "One", vec![]).unwrap(),
+            PortableBank::new("same", "Two", vec![]).unwrap(),
+        ],
+        &[],
+    )
+    .is_err();
+    let duplicate_json_key_rejected =
+        PortablePatch::decode_json(br#"{"version":1,"set":{},"s\u0065t":{},"route":[]}"#).is_err();
+    let invalid_patch_rejected =
+        PortablePatch::decode_json(br#"{"version":1,"set":{"unknown.control":0.5}}"#).is_err();
+    let invalid_provenance = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.)
+        .and_then(|patch| {
+            let mut value = patch.patch().clone();
+            value["preset"] = json!("bad\nname");
+            PortablePatch::from_patch(value)
+        })
+        .is_err();
+
+    let report = PortableBankVectorReport {
+        contract: "portable patches are self-contained; hosts supply durable bank and entry keys while the shared contract fingerprints ordered bank content, never uses display names as identity, disambiguates duplicate labels deterministically, preserves missing favourites as missing, and distinguishes embedded custom, exact/modified references, ambiguous duplicate references and missing references without claiming the embedded sound is unavailable",
+        factory_entry_count: factory_bank.entry_count(),
+        factory_fingerprint_len: factory_bank.fingerprint.len(),
+        factory_fingerprint_repeatable: factory_bank.fingerprint == factory_repeat.fingerprint,
+        custom_fingerprint_len: custom_bank.fingerprint.len(),
+        duplicate,
+        favorite_identity_key: gamma.identity_key.clone(),
+        favorite_label: gamma.favorite_label.clone(),
+        favorite_search_matches: portable_entry_matches_text(gamma, "favourite bass")
+            && portable_entry_matches_text(gamma, "favorite roadcase"),
+        favorite_accessibility_mentions: gamma.accessibility_label.contains("favourite"),
+        missing_favorite_keys: set.missing_favorite_keys.clone(),
+        modified_factory_kind: alpha.kind,
+        custom_kind: beta_row.kind,
+        metadata_summary_present: rain_factory.metadata_summary.is_some(),
+        provenance_case_count: provenance_cases.len(),
+        provenance_cases,
+        duplicate_entry_key_rejected,
+        duplicate_bank_key_rejected,
+        duplicate_json_key_rejected,
+        invalid_patch_rejected,
+        invalid_provenance_rejected: invalid_provenance,
+        implicit_default_digest_differs: implicit_exact_patch.sound_digest()
+            != gamma_patch.sound_digest(),
+    };
+
+    let case = |id: &str| {
+        report
+            .provenance_cases
+            .iter()
+            .find(|case| case.id == id)
+            .ok_or_else(|| format!("portable bank vector missing provenance case {id}"))
+    };
+    let embedded = case("embedded-custom-no-token")?;
+    let bank_exact = case("bank-entry-exact")?;
+    let implicit_exact = case("bank-entry-implicit-default-exact")?;
+    let factory_exact = case("factory-exact-duplicate-names")?;
+    let ambiguous = case("ambiguous-duplicate-reference")?;
+    let missing = case("missing-reference-embedded-sound")?;
+    let modified = case("modified-factory-reference")?;
+    if report.factory_entry_count != 128
+        || !report.factory_fingerprint_repeatable
+        || report.factory_fingerprint_len != 48
+        || report.custom_fingerprint_len != 48
+        || report.duplicate.duplicate_count != 3
+        || report.duplicate.labels
+            != [
+                "Rain Chain · preset 1 of 3",
+                "Rain Chain · preset 2 of 3",
+                "Rain Chain · preset 3 of 3",
+            ]
+        || report.duplicate.duplicate_ordinals != [Some(1), Some(2), Some(3)]
+        || report
+            .duplicate
+            .identity_keys
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != 3
+        || !report.duplicate.accessibility_labels[0]
+            .contains("preset 1 of 3 with this display name")
+        || report.favorite_identity_key != "rizz://forge-preset/portable%2Froadcase/gamma"
+        || report.favorite_label != "Favourite · Favourite Bass · Roadcase"
+        || !report.favorite_search_matches
+        || !report.favorite_accessibility_mentions
+        || report.missing_favorite_keys
+            != ["rizz://forge-preset/portable%2Froadcase/missing".to_owned()]
+        || report.modified_factory_kind
+            != (PortableEntryKind::ModifiedFactory {
+                index: rizz_dsp::forge::presets::ALL
+                    .iter()
+                    .position(|preset| preset.name == "Rain Chain")
+                    .unwrap_or(usize::MAX),
+            })
+        || report.custom_kind != PortableEntryKind::Custom
+        || !report.metadata_summary_present
+        || report.provenance_case_count != 7
+        || embedded.kind != "embedded_custom"
+        || embedded.visual_caption != "Embedded custom"
+        || !embedded
+            .accessibility_caption
+            .contains("Embedded custom sound")
+        || bank_exact.kind != "referenced"
+        || bank_exact.exact != Some(true)
+        || !bank_exact.target.as_deref().is_some_and(|target| {
+            target.contains("portable/roadcase/gamma") && target.contains("Favourite Bass")
+        })
+        || implicit_exact.kind != "referenced"
+        || implicit_exact.exact != Some(true)
+        || !report.implicit_default_digest_differs
+        || factory_exact.kind != "referenced"
+        || factory_exact.exact != Some(true)
+        || !factory_exact
+            .target
+            .as_deref()
+            .is_some_and(|target| target.starts_with("factory:") && target.contains("Rain Chain"))
+        || ambiguous.kind != "ambiguous_reference"
+        || ambiguous.candidates != Some(3)
+        || !ambiguous
+            .accessibility_caption
+            .contains("embedded sound remains available")
+        || missing.kind != "missing_reference"
+        || missing.visual_caption != "Missing preset reference"
+        || !missing
+            .accessibility_caption
+            .contains("embedded sound remains available")
+        || modified.kind != "referenced"
+        || modified.exact != Some(false)
+        || !modified
+            .accessibility_caption
+            .contains("embedded sound differs")
+        || !report.duplicate_entry_key_rejected
+        || !report.duplicate_bank_key_rejected
+        || !report.duplicate_json_key_rejected
+        || !report.invalid_patch_rejected
+        || !report.invalid_provenance_rejected
+    {
+        return Err(format!(
+            "portable bank vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
     }
     Ok(report)
 }
