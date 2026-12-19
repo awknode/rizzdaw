@@ -14,7 +14,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 |---|---|
 | U | `1422144e4304af85f890e97ca8edafc51b34de18` playable Studio, track switch and stale audition |
 | F | `6fabb945c3eec84633e748f14f521bc725bd1d6c` Plugin through sustained recall |
-| P | `22bf75838e2dc08783460e7187386d930b88085a` Plugin overflow successor of voice parent `e9de5f80ccf21a6c4beb7ad55b7fd4114c5f0728`, VM E |
+| P | `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b` two-instance overflow isolation and suspend/resume |
 | H | `21e6bbcc2468f09e5c55914d6c53e2a0c56e676f` [accepted unit matrix and seven typed edits](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7867842235), I VM |
 | D | `ae1b8d5b9344c6d1e9f9d18054b76aca1bdde0e5` Studio through WI-MACRO-23 |
 | V | `f49435cf138d9658cee2a1ddb4f365d26c106d48` IF-ENV receipt; macro reference correction `4eb25b59c26982518d16247269ec4757517a7eaf` has identical consumer VM `64b2648a685d7b5a399e64d9a305eb22cbb7ad71` |
@@ -36,7 +36,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | W | `6196e56ed10f8f8e0c94943e51b98c876b12ab3f` canonical live engine control |
 | J | `7e906e2c376feab2eaf8c0fb170e50782b5d11fe` WI-CHOICE-22 Studio pointer fix |
 | A | `790a4be3f1523a3abbb592c3f2eba4d774eb5b34` Lab through Lantern Sound |
-| M | `c25af0a077c43aa63b4f1d87abb117c097a25ade` MIDI editor |
+| M | `ac62804e054022e12840a991de84394ce5791663` musician workflow through group movement and length, pitch and velocity edits |
 | C | `251cba2fcef174b59c52d2cba01e2ea59245409e` frozen, read-only |
 
 ### Windows Integrator · #8
@@ -47,6 +47,7 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 |---|---|---|---|---|
 | WI-ROLL-05 | ACTIVE | D | Scroll/zoom a four-bar, three-octave viewport, preserve snap, drag/resize and velocity across bar boundaries. Verify through bar 16; [coordinate with batch edits](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870335543). | QA |
 | WI-BROWSER-32 | READY | K+G | Resolve [browser-dock sibling shift](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7870868571). Check caret, focus and preset identity through search and row changes with diagnostics enabled. | QA |
+| WI-GROUP-34 | READY | M+K | Adapt isolated group gestures to the playable lineage. Use viewport pitch range, absolute ticks and per-cell ghost spans. Move off-grid chords across bars without changing the pickup. | QA |
 | WI-COMPARE-33 | BLOCKED | K+B | Await corrected IF-PAIR notice. Mount draft comparison, check edit revision, explicit restore, cancel and undo. | QA |
 | WI-KEYBED-25 | READY | D+W | Real held notes via on-screen keys and QWERTY down/up. Use prepared voices, suppress repeat and text conflicts; release on blur, close and track change. Use final corrected Interface implementation only for shared consumption. | QA |
 | WI-VOICE-21 | READY | L+E | Supersedes WI-VOICE-20. Mount voice mode/limit and glide including modulated zero-base eligibility. Edit a draft, cancel and apply, protect audition and verify recalled state. | QA |
@@ -68,9 +69,10 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-RING-50 | ACTIVE | K | Independently replay failed QA-MATRIX ring only: chained source/via/destination/depth/remove wide and compact. | Integrator |
+| QA-DENSE-48 | ACTIVE | P | [Native Plugin](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7871207622) `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b`: overflow one instance, compare peer bits and suspend/resume both. | Plugin |
+| QA-RING-50 | READY | K | Independently replay failed QA-MATRIX ring only: chained source/via/destination/depth/remove wide and compact. | Integrator |
+| QA-GROUP-52 | READY | M | Night Market Shift-select, group drag and Shift-resize, toolbar pitch, length and velocity. Verify selection retained, single undo and no mutation outside bounds. | Linux |
 | QA-RESIZE-51 | READY | F | Native Win32 Plugin `c424f2c85dd69b81582d2810c32708794eb4753f`: resize during drag, verify destination, balanced end and view-loss cancellation. | Plugin |
-| QA-DENSE-48 | READY | P | Native Plugin `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b`: overflow one instance, compare peer bits and suspend/resume both. | Plugin |
 | QA-PERFORM-49 | READY | S | Use successor `5274671122469ab3bfa12470dd8ba075cc4316fb`: non-mapped patch → Try Wobble 1/8T → rate controls → Cancel. Verify same document, draft protection, keyboard focus and explicit Apply. | Linux |
 | QA-ENV-47 | READY | Z | Verify Plugin `96733e5bf85fcc6df038bb315d533e9e9950e41f` native ENV2/3 scoped reset, exact entry, recall, compact focus and 14 host IDs. | Plugin |
 | QA-CURVES-34 | READY | J+I | Verify ENV1 and filter pointer choices, drag cancellation, independent tracks, exact entry and Apply/reload. | Integrator |
@@ -102,7 +104,7 @@ Own `task/forge-shared-ui`, shared VM and reference harness. Ship compact/expand
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-PAIR-15 | ACTIVE | B | [Validate correction](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732) `f4c2548be756f888f2532307c010384d799b907e` for compare/restore. Publish exact replacement and regression checks. | Both hosts |
+| IF-PAIR-15 | ACTIVE | B | [Validate correction](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732) `535310dd3dc3d0841e90a678c73fd5733d298d9c` for compare/restore. Hold both a6b9b7a6 and f4c2548b. Publish exact replacement and regression checks. | Both hosts |
 | IF-KEYBED-17 | BLOCKED | B | Reserved next after IF-PAIR validation. Play keyboard: black/white key geometry, octave/velocity, multi-pointer and physical key ownership, cancellation and held visuals. Provide compact vectors to both consumers. | Both hosts |
 | IF-TYPING-18 | READY | B | Physical key mapping, octave shifting and repeat suppression. Keep held pitch through octave change; verify blur and Ctrl/Alt conflicts. | Both hosts |
 | IF-REPLACE-19 | READY | B | Distinguish applied custom patch, clean factory load and dirty draft for replacement confirmation. Check missing origin, same preset and cancel with focus return. | Both hosts |
@@ -117,11 +119,13 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-PEDAL-79 | ACTIVE | O+W | Derive input port disconnect/reconnect traces with sustain down, matching keys on two channels and re-press after reconnect. Require exact release ownership and no residual notes. | Integrator |
+| RE-BUILD-91 | ACTIVE | M | [Reuse Linux target](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871211824). Run controller::notes:: and Studio notes:: including group_tests and group_journey; report exact build/test failures. | Linux |
 | RE-C1-07 | BLOCKED | C | New owner dispositions or genuine residual QA evidence only. Reconcile delta with existing gate, retain private notes restrictions. | Linux |
-| RE-GROUP-86 | READY | G | Off-grid selected chord with repeated attacks, unselected sibling, boundary collisions and interval-preserving delta. Verify derived MIDI independently. | Linux |
-| RE-FOLDERS-87 | READY | G | Move a project plus relative media and missing peaks sidecars; reopen with same digest. Test stale absolute shadow and missing-media refusal. | QA |
-| RE-TYPE-88 | READY | B | Provide audition event vectors for lost focus, octave changes during held notes, shortcuts and overlapping holds. Compare exact token releases. | Interface |
+| RE-KEYLOSS-92 | READY | B | Musical typing: suppress key repeat and shortcuts, lose focus after octave shift, release exact original tokens including overlapping holds once. | Interface |
+| RE-MOVE-93 | READY | M | Apply RE-GROUP rolled-chord example to actual controller, compare order, save/reopen, inverse edit and undo. Include deliberate unison doubles. | Linux |
+| RE-LINK-94 | READY | M | Actual controller: reject edits while linked, frozen and locked. Verify exact source, redo and serialized sibling, then unlink and retry. | Linux |
+| RE-TAIL-95 | READY | M | Real controller export/reimport a chord ending at last tick, earlier overlapping release and a rest. Verify note lengths and fresh project timebase. | QA |
+| RE-LOCATION-96 | READY | G | Reopen moved project with obsolete absolute shadow and regenerated peaks. Compare actual media digests and explicit missing-media behavior. | QA |
 | RE-CAP-89 | READY | R | Exercise actual controller at 4096 notes with non-overloaded schedule. Reject an extra note atomically with original and redo intact. | Linux |
 | RE-LANES-90 | READY | R | Multi-channel same-key import then note-only export/reopen. Compare actual controller pairing and velocities against order fixture. | QA |
 | RE-FX-80 | FALLBACK | O+N | Check EQ and reverb order and bypass across independent track duplication and reopen. Include a curved automation lane bound to one instance only. | QA |
@@ -144,6 +148,8 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | LX-ROLL-09 | FALLBACK | M | Isolate piano-roll collision and drag cancellation via the source fixture, including single undo and focus return. | QA |
 
 ### Reconciliation · retained results
+
+- [79, 86–88](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871151201): 21 fixture checks; text bursts differ from held musical keys. [LX-GROUP-96](https://github.com/mojomast/rizzdaw/commit/ac62804e054022e12840a991de84394ce5791663) delivered; Linux controller/Studio and Windows gesture verification delegated. Adapt both marquee and moving-note preview bounds when porting to viewport.
 
 - [RE-REOPEN-85](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7871125725) cross-grid paste, save-copy and reopen exact; Perform factory draft 1/1. [QA verdict](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7871122863) accepted S. [IF-KEYBED claim reserved](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7871105961) until correction validated; not started.
 
