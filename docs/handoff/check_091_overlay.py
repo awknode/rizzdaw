@@ -3,6 +3,7 @@
 
 See 091-convergence.md. Requires the input objects locally and a separately
 reviewed Welcome successor commit, tree and blob. Never infer them from HEAD.
+The recovery-only Space capture exception is pinned here independently.
 This is independent of manifest validation, package receipt and native QA.
 """
 import argparse
@@ -45,6 +46,11 @@ REJECTED = ('7d8cb2f991aa178436334d2e64a0b902f4e5b7e7',
             '0b602facfc7cc86e0bc7fb0724dc89d666761d3b')
 STUDIO = 'experimental/rune/src/studio/'
 WELCOME = STUDIO + 'welcome.rs'
+CAPTURE = 'experimental/rune/src/bin/studio.rs'
+KEYBOARD_PARENT = 'd016680dbc27507b2fc535183ab2cf9ff8db0713'
+KEYBOARD_WELCOME = 'a0ab6b3b1ecb77cdc818f4c6d2e0a299f0ef58ef'
+CAPTURE_BASE = '6be89bb23f6ffe66b69d5728f6874e2ec80bf61f'
+CAPTURE_BLOB = 'cea568419f8a4470cc833ae913b558ad2909cefb'
 # Independently reviewed conflict unions at 25c230bd. The first two retain
 # both test suites; Welcome is a starting point only, never an admissible tip.
 MANUAL = {STUDIO + 'session.rs': '33135c51fe44d3428e5e1342a29f9624640d07b6',
@@ -187,9 +193,16 @@ def reviewed_welcome(commit, tree, blob):
     last = REJECTED[-1]
     if git('merge-base', last, commit).decode().strip() != last:
         raise ValueError('Welcome successor must retain the reviewed chain')
-    tip = entries(commit)
-    if differences(entries(last), tip) != [WELCOME] or tip.get(WELCOME) != b'100644 blob ' + blob.encode():
-        raise ValueError('expected only the reviewed Welcome blob and regular mode')
+    if git('merge-base', KEYBOARD_PARENT, commit).decode().strip() != KEYBOARD_PARENT:
+        raise ValueError('missing reviewed keyboard activation parent')
+    base, parent, tip = entries(last), entries(KEYBOARD_PARENT), entries(commit)
+    if differences(base, parent) != [WELCOME] or differences(parent, tip) != [CAPTURE]:
+        raise ValueError('expected only Welcome then the reviewed Space capture exception')
+    if blob != KEYBOARD_WELCOME or tip.get(WELCOME) != b'100644 blob ' + blob.encode():
+        raise ValueError('unexpected Welcome blob or mode')
+    if (parent.get(CAPTURE) != b'100644 blob ' + CAPTURE_BASE.encode() or
+            tip.get(CAPTURE) != b'100644 blob ' + CAPTURE_BLOB.encode()):
+        raise ValueError('unexpected Space capture blob or mode')
     def product(pin):
         return git('show', f'{pin}:{WELCOME}').partition(b'#[cfg(test)]')[0].strip()
     if product(commit) in {product(pin) for pin in (UNION, *REJECTED)}:
@@ -223,6 +236,8 @@ def main():
         features = with_menu_hints(features, *args.menu_hints)
         welcome = reviewed_welcome(*args.welcome_successor)
         reference, contributors = reviewed_union(features)
+        if reference.get(CAPTURE) != b'100644 blob ' + CAPTURE_BASE.encode():
+            raise ValueError('unreviewed pre-guard Studio union')
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     inputs = {'rc3': RC3, 'notices': NOTICES, **R4_INPUTS, 'location-successor': LOCATION,
@@ -233,6 +248,8 @@ def main():
         ancestry[name] = git('merge-base', pin, args.commit).decode().strip() == pin
     reference[WELCOME] = welcome
     contributors[WELCOME].append('welcome-successor')
+    reference[CAPTURE] = b'100644 blob ' + CAPTURE_BLOB.encode()
+    contributors[CAPTURE].append('welcome-successor')
     delta = differences(reference, entries(args.commit))
     rejected = [args.commit] if args.commit in REJECTED else []
     ok = all(ancestry.values()) and not delta and not rejected
@@ -240,6 +257,8 @@ def main():
                           scope='source-only', reference_entries=len(reference),
                           location_successor=args.location_successor,
                           welcome_successor=args.welcome_successor, manual_union=MANUAL,
+                          recovery_capture=dict(path=CAPTURE, parent=KEYBOARD_PARENT,
+                                                before=CAPTURE_BASE, after=CAPTURE_BLOB),
                           device_memory=args.device_memory,
                           menu_hints=args.menu_hints, rejected_inputs=rejected,
                           overlap_blobs={k: reference[k].decode() for k, v in contributors.items() if len(v) > 1},
