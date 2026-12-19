@@ -9115,6 +9115,107 @@ fn two_instance_session_reopen_reverse_order_partitions_match_same_history_pcm()
     }
 }
 
+fn assert_canonical_reset_fade(actual: &(Vec<u32>, Vec<u32>), expected: &(Vec<u32>, Vec<u32>)) {
+    const RESET_FRAMES: usize = 48; // 48 kHz / 1000, the canonical one-ms reset fade.
+    for channel in 0..2 {
+        let actual = if channel == 0 { &actual.0 } else { &actual.1 };
+        let expected = if channel == 0 {
+            &expected.0
+        } else {
+            &expected.1
+        };
+        assert_eq!(actual.len(), expected.len());
+        assert!(actual.len() > RESET_FRAMES);
+        for frame in 0..RESET_FRAMES {
+            let incoming = f32::from_bits(expected[frame]);
+            let predicted = if frame + 1 == RESET_FRAMES {
+                incoming
+            } else {
+                (f64::from(incoming) * ((frame + 1) as f64 / RESET_FRAMES as f64)) as f32
+            };
+            assert_eq!(
+                actual[frame],
+                predicted.to_bits(),
+                "channel {channel} frame {frame} must be the canonical zero-based reset fade"
+            );
+        }
+        assert_eq!(
+            actual[RESET_FRAMES..],
+            expected[RESET_FRAMES..],
+            "channel {channel} must be bit-exact after the bounded reset transition"
+        );
+    }
+}
+
+#[test]
+fn warm_reverse_restore_after_deactivation_uses_canonical_reset_transition() {
+    unsafe {
+        let clean_source = plugin_rig(64);
+        let clean_state = save_state_bytes(&clean_source.component);
+        clean_source.shutdown();
+
+        let edited_source = plugin_rig(64);
+        let edited_edit = edited_source
+            .plugin
+            .to_com_ptr::<IEditController>()
+            .unwrap();
+        assert_eq!(
+            edited_edit.setParamNormalized(ID_FILTER1_CUTOFF, 0.35),
+            kResultOk
+        );
+        assert_eq!(edited_edit.setParamNormalized(ID_OSC1_POS, 0.72), kResultOk);
+        assert_eq!(
+            edited_edit.setParamNormalized(ID_OSC2_LEVEL, 0.73),
+            kResultOk
+        );
+        let edited_state = save_state_bytes(&edited_source.component);
+        edited_source.shutdown();
+
+        let fresh_clean = instance();
+        assert_eq!(restore_state_bytes(&fresh_clean, &clean_state), kResultOk);
+        let fresh_clean_processor = fresh_clean.cast::<IAudioProcessor>().unwrap();
+        prepare(&fresh_clean, &fresh_clean_processor, 64);
+        let expected_clean = process_note_partitioned_bits(&fresh_clean_processor, &[64, 64]);
+        terminate_instance(&fresh_clean);
+
+        let fresh_edited = instance();
+        assert_eq!(restore_state_bytes(&fresh_edited, &edited_state), kResultOk);
+        let fresh_edited_processor = fresh_edited.cast::<IAudioProcessor>().unwrap();
+        prepare(&fresh_edited, &fresh_edited_processor, 64);
+        let expected_edited = process_note_partitioned_bits(&fresh_edited_processor, &[64, 64]);
+        terminate_instance(&fresh_edited);
+
+        let warm_clean = instance();
+        let warm_clean_processor = warm_clean.cast::<IAudioProcessor>().unwrap();
+        prepare(&warm_clean, &warm_clean_processor, 64);
+        process_note_partitioned_bits(&warm_clean_processor, &[64, 64]);
+        assert_eq!(warm_clean_processor.setProcessing(0), kResultOk);
+        assert_eq!(warm_clean.setActive(0), kResultOk);
+        assert_eq!(restore_state_bytes(&warm_clean, &edited_state), kResultOk);
+        prepare(&warm_clean, &warm_clean_processor, 64);
+        assert_canonical_reset_fade(
+            &process_note_partitioned_bits(&warm_clean_processor, &[64, 64]),
+            &expected_edited,
+        );
+        terminate_instance(&warm_clean);
+
+        let warm_edited = instance();
+        assert_eq!(restore_state_bytes(&warm_edited, &edited_state), kResultOk);
+        let warm_edited_processor = warm_edited.cast::<IAudioProcessor>().unwrap();
+        prepare(&warm_edited, &warm_edited_processor, 64);
+        process_note_partitioned_bits(&warm_edited_processor, &[64, 64]);
+        assert_eq!(warm_edited_processor.setProcessing(0), kResultOk);
+        assert_eq!(warm_edited.setActive(0), kResultOk);
+        assert_eq!(restore_state_bytes(&warm_edited, &clean_state), kResultOk);
+        prepare(&warm_edited, &warm_edited_processor, 64);
+        assert_canonical_reset_fade(
+            &process_note_partitioned_bits(&warm_edited_processor, &[64, 64]),
+            &expected_clean,
+        );
+        terminate_instance(&warm_edited);
+    }
+}
+
 #[test]
 fn two_instance_factory_modified_sessions_recall_independent_patches_and_audio() {
     unsafe {
