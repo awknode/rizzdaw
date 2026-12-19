@@ -14,6 +14,15 @@ Candidate revision: `251cba2fcef174b59c52d2cba01e2ea59245409e`
 - Packaged Studio runtime smoke passed recovery keyboard row 0 and non-first row 1, dismiss and transport isolation, pointer Recover click-through, guarded Ctrl+S, background inertness, compact z-order and long-title sanity in the assigned cloud-VM scope.
   Evidence: Windows QA runtime smoke section (`docs/evidence/091-final-rc4-windows-qa-report.md`).
 
+## Display, startup and behavior notes
+
+- Recommended minimum display resolution: **1920×1080** for standalone RizzDAW. Smaller or heavily scaled workspaces may require scrolling or collapsed panels.
+  Evidence: [Owner C1 convergence wording](https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md); Windows QA final artifact report (`docs/evidence/091-final-rc4-windows-qa-report.md`).
+- The retained package template describes the packaged Night Market demo. First run opens the Welcome screen; Night Market is a bundled demo choice rather than the first-run startup surface itself.
+  Evidence: [Owner C1 convergence wording](https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md); Package README validation (`docs/evidence/091-final-rc4-static-preflight/package-readme.json`); Windows QA final artifact report (`docs/evidence/091-final-rc4-windows-qa-report.md`).
+- F12 opens the diagnostics overlay; second-F12 toggle behavior is inherited unchanged.
+  Evidence: [Owner C1 convergence wording](https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md).
+
 ## Dependency and license review
 
 - Bundled asset notices for Inter 4.1, JetBrains Mono 2.304 and Lucide 0.468.0 are present with their required license texts in the exact final artifact.
@@ -29,6 +38,8 @@ Candidate revision: `251cba2fcef174b59c52d2cba01e2ea59245409e`
   Evidence: Delegated QA scope (`docs/evidence/091-final-rc4-windows-qa-report.md`); RE physical evidence pre-review (`docs/evidence/091-final-rc4-physical-pre-review.json`).
 - Windows 10/11 x64 is the intended packaged target. Linux is tested from source but is not a packaged verified 0.9.1 target; macOS is unsupported.
   Evidence: Supported-platform readiness declaration (`docs/handoff/091-readiness.json`).
+- Upgrade/rollback verification is CLI/project-format evidence using the released 0.9.0 CLI, exact final packaged CLI and `sample-v1.rizz`. It does not cover installer or shell integration, GUI recovery, hardware, user-data migration, or rollback of application state; physical rollback limitations remain part of the pending hardware acceptance rows.
+  Evidence: Windows final verifier output (`docs/evidence/091-final-rc4-windows-release-verification.json`); RE final acceptance scope (`docs/evidence/091-final-rc4-re-receipt-reconciliation.json`); [Owner C1 convergence wording](https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md).
 
 ## Release gate status
 

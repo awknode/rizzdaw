@@ -50,6 +50,56 @@
       ]
     },
     {
+      "title": "Display, startup and behavior notes",
+      "items": [
+        {
+          "summary": "Recommended minimum display resolution: **1920\u00d71080** for standalone RizzDAW. Smaller or heavily scaled workspaces may require scrolling or collapsed panels.",
+          "evidence": [
+            {
+              "type": "reported",
+              "url": "https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md",
+              "label": "Owner C1 convergence wording"
+            },
+            {
+              "type": "repository",
+              "path": "docs/evidence/091-final-rc4-windows-qa-report.md",
+              "label": "Windows QA final artifact report"
+            }
+          ]
+        },
+        {
+          "summary": "The retained package template describes the packaged Night Market demo. First run opens the Welcome screen; Night Market is a bundled demo choice rather than the first-run startup surface itself.",
+          "evidence": [
+            {
+              "type": "reported",
+              "url": "https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md",
+              "label": "Owner C1 convergence wording"
+            },
+            {
+              "type": "repository",
+              "path": "docs/evidence/091-final-rc4-static-preflight/package-readme.json",
+              "label": "Package README validation"
+            },
+            {
+              "type": "repository",
+              "path": "docs/evidence/091-final-rc4-windows-qa-report.md",
+              "label": "Windows QA final artifact report"
+            }
+          ]
+        },
+        {
+          "summary": "F12 opens the diagnostics overlay; second-F12 toggle behavior is inherited unchanged.",
+          "evidence": [
+            {
+              "type": "reported",
+              "url": "https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md",
+              "label": "Owner C1 convergence wording"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "title": "Dependency and license review",
       "items": [
         {
@@ -118,6 +168,26 @@
           "type": "repository",
           "path": "docs/handoff/091-readiness.json",
           "label": "Supported-platform readiness declaration"
+        }
+      ]
+    },
+    {
+      "summary": "Upgrade/rollback verification is CLI/project-format evidence using the released 0.9.0 CLI, exact final packaged CLI and `sample-v1.rizz`. It does not cover installer or shell integration, GUI recovery, hardware, user-data migration, or rollback of application state; physical rollback limitations remain part of the pending hardware acceptance rows.",
+      "evidence": [
+        {
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-windows-release-verification.json",
+          "label": "Windows final verifier output"
+        },
+        {
+          "type": "repository",
+          "path": "docs/evidence/091-final-rc4-re-receipt-reconciliation.json",
+          "label": "RE final acceptance scope"
+        },
+        {
+          "type": "reported",
+          "url": "https://github.com/mojomast/rizzdaw/blob/a2d06e44cd6e6743453a12c1b4f8d24fe3405066/docs/handoff/091-convergence.md",
+          "label": "Owner C1 convergence wording"
         }
       ]
     }

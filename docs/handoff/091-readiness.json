@@ -2298,7 +2298,7 @@
     "candidate_source_revision": "251cba2fcef174b59c52d2cba01e2ea59245409e",
     "candidate_stage": "publication-hold-final-combined-rc4-qa-accepted-package-cloud-scope-pending-hardware-source-and-owner-gates",
     "candidate_tree": "1e81d53f5ae4398d7b81d581a60cf6c8e9cc7b44",
-    "generated_utc": "2026-12-19T03:24:00Z",
+    "generated_utc": "2026-12-19T03:05:43Z",
     "intended_frontend": "Rune \u2014 selected for respin candidate ade89114; legacy rizzdaw binary is still packaged beside Studio pending final acceptance",
     "publication_hold": "active \u2014 exact final ZIP is privately delivered and QA-accepted within artifact/package/cloud-VM scope, but no publication, tag or release until physical hardware rows, final source gate, remaining owner/dependency decisions and explicit owner authorization are complete",
     "rc4_notice_input_revision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
@@ -4969,6 +4969,11 @@
           "label": "Draft release notes validation",
           "type": "repository",
           "path": "docs/evidence/091-release-notes-draft-validation.json"
+        },
+        {
+          "label": "Final release-notes gate correctly refuses open blockers",
+          "type": "repository",
+          "path": "docs/evidence/091-release-notes-final-gate.json"
         }
       ],
       "gate_type": "recommendation",
@@ -4976,7 +4981,7 @@
       "owner": "Release Engineering Agent",
       "status": "in_progress",
       "title": "Release notes and known limitations are generated only from evidence-cited structured input; final output is refused while blockers remain open",
-      "notes": "Evidence-gated draft notes now exist and validate 5 items plus 3 known limitations. Final notes remain refused while tracked blockers are open."
+      "notes": "Evidence-gated draft notes now exist and validate 8 items plus 4 known limitations, including owner display wording, first-run Welcome versus Night Market wording, inherited second-F12 behavior, MPL source availability and upgrade/rollback limits. Final notes remain refused while tracked blockers are open."
     },
     {
       "evidence": [
