@@ -1567,7 +1567,41 @@ impl Editor {
                             );
                             editor.keybed_pedal_focused =
                                 response.ctx.memory(|memory| memory.has_focus(response.id));
-                            if response.clicked() {
+                            let (fresh_activation, repeated_activation, accesskit_clicked) =
+                                control_ui.input(|input| {
+                                    let mut fresh = false;
+                                    let mut repeated = false;
+                                    for event in &input.events {
+                                        if let egui::Event::Key {
+                                            key: egui::Key::Space | egui::Key::Enter,
+                                            pressed: true,
+                                            repeat,
+                                            ..
+                                        } = event
+                                        {
+                                            if *repeat {
+                                                repeated = true;
+                                            } else {
+                                                fresh = true;
+                                            }
+                                        }
+                                    }
+                                    (
+                                        fresh,
+                                        repeated,
+                                        input.has_accesskit_action_request(
+                                            response.id,
+                                            egui::accesskit::Action::Click,
+                                        ),
+                                    )
+                                });
+                            let pointer_clicked = response.clicked_by(egui::PointerButton::Primary);
+                            let keyboard_clicked =
+                                response.clicked() && !pointer_clicked && !accesskit_clicked;
+                            if pointer_clicked
+                                || accesskit_clicked
+                                || (keyboard_clicked && (fresh_activation || !repeated_activation))
+                            {
                                 let intents = editor.keybed.set_pedal(!editor.keybed.pedal());
                                 editor.queue_keybed_intents(intents);
                             }

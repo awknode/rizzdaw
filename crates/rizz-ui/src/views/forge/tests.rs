@@ -3071,6 +3071,43 @@ fn playable_keybed_focused_pedal_space_activates_instead_of_dead_key() {
 }
 
 #[test]
+fn playable_keybed_focused_pedal_keyboard_repeat_does_not_toggle() {
+    let mut h = playable_harness(vec2(1280., 720.));
+    h.run_steps(4);
+    h.get_by_label("Keybed pedal").focus();
+    h.run_steps(2);
+
+    for key in [egui::Key::Space, egui::Key::Enter] {
+        assert!(!h.state().0.keybed.pedal());
+        h.event(keybed_key_event(key, true, false));
+        h.run_steps(2);
+        assert!(
+            h.state().0.keybed.pedal(),
+            "initial focused {key:?} activation should toggle the pedal down"
+        );
+        for _ in 0..3 {
+            h.event(keybed_key_event(key, true, true));
+            h.run_steps(2);
+            assert!(
+                h.state().0.keybed.pedal(),
+                "held {key:?} repeat must not toggle the pedal again"
+            );
+        }
+        h.event(keybed_key_event(key, false, false));
+        h.run_steps(2);
+        assert!(h.state().0.keybed.pedal());
+
+        h.event(keybed_key_event(key, true, false));
+        h.event(keybed_key_event(key, false, false));
+        h.run_steps(3);
+        assert!(
+            !h.state().0.keybed.pedal(),
+            "a fresh {key:?} activation should still toggle the pedal back up"
+        );
+    }
+}
+
+#[test]
 fn playable_keybed_space_pedal_sustains_retrigger_and_releases_exactly() {
     use crate::vm::forge::keybed::{KeybedHoldState, KeybedIntent};
 
