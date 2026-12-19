@@ -433,6 +433,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         bar,
         rows,
     };
+    // The focusable grid is mounted after the toolbar. Its hit rectangle
+    // must cover only the step rows, or it intercepts clicks on Variation.
+    let grid_top = 136. * u;
     let mut grid = el()
         .key("drum-steps")
         .role("grid")
@@ -446,8 +449,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .focusable(true)
         .focus_ring(2., -2., p.accent)
         .on_key(move |s: &mut Studio, event, tx| grid_key(s, event, tx, context))
-        .size(w, h)
-        .absolute(0., 0.);
+        .size(w, rows as f32 * height)
+        .absolute(0., grid_top);
     for col in 0..16 {
         let x = left + col as f32 * pitch;
         let down = col % 4 == 0;
@@ -464,7 +467,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         for row in 0..rows {
             let pad_index = bank * 4 + row;
             let pad = &rack.pads[pad_index];
-            let y = 136. * u + row as f32 * height;
+            let y = row as f32 * height;
             let color = if rack.audible(pad_index) {
                 p.accent
             } else {
@@ -913,6 +916,7 @@ mod tests {
         assert_eq!(rt.state.song.clips, 1);
         rt.click("drum-variation");
         rt.frame(0.016);
+        assert_eq!(rt.state.song.clips, 2, "Append: {}", rt.state.notice);
         let variation = rt.state.selected().expect("variation selected").id();
         assert_ne!(beat, variation);
         assert_eq!((rt.state.anchor, rt.state.song.clips), (3840, 2));

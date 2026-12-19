@@ -30,7 +30,7 @@ pub enum Page {
 pub enum Transition {
     Open(PathBuf),
     Relocate { missing: PathBuf, chosen: PathBuf },
-    New(PathBuf),
+    New(PathBuf, Option<&'static str>),
     Close,
     Quit,
 }
@@ -199,11 +199,11 @@ impl Studio {
         if self.take_pending() {
             return;
         }
-        let (path, relocating) = match action {
-            Transition::Open(path) => (path, None),
-            Transition::Relocate { missing, chosen } => (chosen, Some(missing)),
-            Transition::New(path) => match Controller::create(&path) {
-                Ok(path) => (path, None),
+        let (path, relocating, template) = match action {
+            Transition::Open(path) => (path, None, None),
+            Transition::Relocate { missing, chosen } => (chosen, Some(missing), None),
+            Transition::New(path, template) => match Controller::create(&path) {
+                Ok(path) => (path, None, template),
                 Err(e) => {
                     self.notice = format!("New: {e:#}");
                     return;
@@ -235,13 +235,12 @@ impl Studio {
                     self.layout.startup,
                     self.layout.default_template.clone(),
                 );
-                let pending_template = self.pending_template.take();
                 *self = Studio::new(song);
                 self.layout.recents = recents;
                 self.layout.tour_done = tour_done;
                 self.layout.startup = startup;
                 self.layout.default_template = default_template;
-                self.pending_template = pending_template;
+                self.pending_template = template.and_then(crate::templates::by_id);
                 self.settings.reduced = reduced;
                 self.settings.hide_overview = hide;
                 // The constructor adopts the verified save target at every
@@ -430,6 +429,13 @@ pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
 }
 
 fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
+    // A template belongs to this one New request. A failed chooser, cancelled
+    // dirty prompt or blocked transition must never apply it to a later Open.
+    let template = if intent == SaveIntent::New {
+        s.pending_template.take().map(|spec| spec.id)
+    } else {
+        None
+    };
     super::link::before_chooser(s);
     let options = save_options(s.song.ctl.source(), intent);
     let session_id = s.session_id;
@@ -443,12 +449,7 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
         }
         let path = match answer {
             Ok(Some(path)) => path,
-            Ok(None) => {
-                if intent == SaveIntent::New {
-                    s.pending_template = None;
-                }
-                return;
-            }
+            Ok(None) => return,
             // Linux without an XDG portal: only New can use the normal blank
             // startup directory. Save As must never guess a destination.
             #[cfg(target_os = "linux")]
@@ -466,7 +467,7 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
                     path.file_stem().unwrap_or_default().to_string_lossy(),
                     rizz_core::ProjectId::new()
                 ));
-                s.request(Transition::New(unique.clone()), tx);
+                s.request(Transition::New(unique.clone(), template), tx);
                 if s.session_id != session_id && s.notice.is_empty() {
                     s.notice = format!("File chooser unavailable · created {}", unique.display());
                 }
@@ -482,7 +483,7 @@ fn choose_project(s: &mut Studio, tx: &mut Tx, intent: SaveIntent) {
             return;
         };
         if intent == SaveIntent::New {
-            s.request(Transition::New(path), tx);
+            s.request(Transition::New(path, template), tx);
             return;
         }
         match s.song.ctl.save_as_verified(&path) {
@@ -710,7 +711,7 @@ mod tests {
                     .size(80., 30.)
                     .absolute(0., 40.)
                     .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                        s.proceed(Transition::New(new_for_button.clone()), tx);
+                        s.proceed(Transition::New(new_for_button.clone(), None), tx);
                     }),
             )
     }
@@ -735,6 +736,39 @@ mod tests {
                     s.proceed(Transition::Open(json.clone()), tx);
                 },
             ))
+    }
+
+    #[test]
+    fn cancelled_template_cannot_rewrite_the_next_opened_project() -> anyhow::Result<()> {
+        let root = isolated_root("cancel-template");
+        std::fs::create_dir_all(&root)?;
+        let source = Controller::create(&root.join("source.rizz"))?;
+        let other = Controller::create(&root.join("other.rizz"))?;
+        let before = std::fs::read(&other)?;
+        let mut studio = Studio::new(Score::load(&source, true)?);
+        let track = studio.song.doc().tracks()[0].id();
+        studio.run(|ctl| ctl.rename_track(track, "Unsaved").map(drop));
+        studio.pending_template = crate::templates::by_id("electronic");
+        let mut rt = Runtime::new(studio, transition_view, (200., 80.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.update(|s, tx| save_dialog(s, tx, true));
+        let unused = root.join("abandoned.rizz");
+        rt.resolve_file_dialog(Some(unused.clone())).unwrap();
+        rt.frame(0.016);
+        assert!(matches!(
+            rt.state.prompt,
+            Some(Transition::New(_, Some("electronic")))
+        ));
+        rt.state.prompt = None;
+        assert!(rt.state.dirty());
+        assert!(!unused.exists());
+        rt.update(|s, tx| s.proceed(Transition::Open(other.clone()), tx));
+        assert_eq!(rt.state.song.doc().tracks().len(), 1);
+        assert_eq!(rt.state.song.doc().tracks()[0].name(), "Audio 1");
+        assert_eq!(std::fs::read(other)?, before);
+        drop(rt);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     /// Opening and creating projects replace the whole Studio state. Theme
