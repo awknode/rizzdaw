@@ -903,9 +903,19 @@ impl EditorView {
         if let Some(focus_rect) = paint.focus_rect {
             Self::push_rect_outline(commands, focus_rect, 0x0075_c7aa, scale);
         }
+        // The minimal native backends rasterize one platform font rather than
+        // the logical font size. Clip dense compact captions against the rotary
+        // body before centering so neighbouring controls cannot visually touch.
+        let text_width = (paint.body.radius * 3.2).max(40.);
+        let caption = clipped_text(
+            &text.caption,
+            text_width,
+            text.caption_font_size.max(12.),
+        );
+        let value = clipped_text(&text.value, text_width, text.value_font_size.max(12.));
         Self::push_centered_text(
             commands,
-            &text.caption,
+            &caption,
             text.caption_position,
             text.caption_font_size,
             0x009a_a8b2,
@@ -913,7 +923,7 @@ impl EditorView {
         );
         Self::push_centered_text(
             commands,
-            &text.value,
+            &value,
             text.value_position,
             text.value_font_size,
             0x00f2_f6f4,
@@ -1082,14 +1092,6 @@ impl EditorView {
             LogicalPoint::new(choice_bounds.x + 6., choice_bounds.y + 4.),
             8.5,
             0x00e5_f0ea,
-            scale,
-        );
-        push_left_text(
-            commands,
-            &clipped_text(&view.retrigger_text, choice_bounds.width - 12., 7.),
-            LogicalPoint::new(choice_bounds.x + 6., choice_bounds.y + 15.),
-            7.,
-            0x0072_7f89,
             scale,
         );
         Some(())

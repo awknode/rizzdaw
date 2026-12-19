@@ -102,7 +102,8 @@ mod windows {
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_BACK,
+        GetAsyncKeyState, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
+        VK_BACK,
         VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN,
         VK_MENU, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_UP,
     };
@@ -337,6 +338,31 @@ mod windows {
         state
     }
 
+    const WPARAM_MK_SHIFT: usize = 4;
+    const WPARAM_MK_CONTROL: usize = 8;
+
+    fn pointer_modifiers(wparam: usize) -> u32 {
+        // Mouse and wheel messages carry synchronized Shift/Control state in
+        // WPARAM. Use those message bits rather than thread-local key state;
+        // Alt/Win have no mouse-message bits and remain host-reserved noise
+        // read asynchronously for hit-time classification only.
+        let down = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) < 0 };
+        let mut state = 0;
+        if wparam & WPARAM_MK_SHIFT != 0 {
+            state |= 1;
+        }
+        if wparam & WPARAM_MK_CONTROL != 0 {
+            state |= 4;
+        }
+        if down(VK_MENU) {
+            state |= 8;
+        }
+        if down(VK_LWIN) || down(VK_RWIN) {
+            state |= 64;
+        }
+        state
+    }
+
     fn signed_x(lparam: isize) -> i32 {
         i32::from((lparam & 0xffff) as u16 as i16)
     }
@@ -447,7 +473,7 @@ mod windows {
                         x: signed_x(lparam),
                         y: signed_y(lparam),
                         button: 1,
-                        state: modifiers(),
+                        state: pointer_modifiers(wparam),
                     },
                 );
                 0
@@ -459,7 +485,7 @@ mod windows {
                         x: signed_x(lparam),
                         y: signed_y(lparam),
                         button: 1,
-                        state: modifiers(),
+                        state: pointer_modifiers(wparam),
                     },
                 );
                 0
@@ -470,7 +496,7 @@ mod windows {
                     super::NativeInputEvent::Motion {
                         x: signed_x(lparam),
                         y: signed_y(lparam),
-                        state: modifiers(),
+                        state: pointer_modifiers(wparam),
                     },
                 );
                 0
@@ -522,7 +548,7 @@ mod windows {
                 0
             }
             WM_MOUSEWHEEL => {
-                if modifiers() & (4 | 8 | 64) != 0 {
+                if pointer_modifiers(wparam) & (4 | 8 | 64) != 0 {
                     let parent = unsafe { GetParent(hwnd) };
                     return if parent.is_null() {
                         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
@@ -538,7 +564,7 @@ mod windows {
                         x,
                         y,
                         delta: f32::from(delta) / WHEEL_DELTA as f32,
-                        state: modifiers(),
+                        state: pointer_modifiers(wparam),
                     },
                 );
                 0

@@ -2756,6 +2756,19 @@ fn editor_env1_section_renders_canonical_curve_and_binds_native_lane_input() {
             serde_json::json!("legato"),
             "native retrigger choice input must cycle the DSP-backed canonical choice"
         );
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: compact_retrigger.x.round() as i32,
+            y: compact_retrigger.y.round() as i32,
+            button: 1,
+            state: 1,
+        });
+        let reversed: serde_json::Value =
+            serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(
+            reversed["set"]["env1.retrigger"],
+            serde_json::json!("restart"),
+            "Shift+click must reverse-cycle the retrigger choice"
+        );
 
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
