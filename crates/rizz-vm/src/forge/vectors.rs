@@ -741,6 +741,12 @@ fn rotary_typed_entry(key: &str) -> Option<&'static str> {
         "osc1.level" => Some("0.75"),
         "osc2.level" => Some("0.5"),
         "glide.time" => Some("250 ms"),
+        "macro1" => Some("0.75"),
+        "env1.decay" => Some("0.5"),
+        "env1.attack_curve" => Some("25"),
+        "lfo1.rate" => Some("2.5"),
+        "lfo1.phase" => Some("90"),
+        "lfo1.step.1.value" => Some("0.25"),
         _ => None,
     }
 }
@@ -782,6 +788,24 @@ pub struct RotaryControlVector {
     pub superseded_readout: String,
 }
 
+/// Matrix-depth rotary evidence for the virtual implicit route representation.
+/// This is the one continuous control whose opening canonical value can exist
+/// without an explicit `set` entry, so cancellation representation matters to
+/// every consumer rather than only to the reference harness.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RotaryMatrixDepthVector {
+    pub key: &'static str,
+    pub caption: &'static str,
+    pub opening_route_depth: f64,
+    pub typed_input: &'static str,
+    pub typed_changed: bool,
+    pub explicit_representation_while_typed: bool,
+    pub cancel_restored: bool,
+    pub implicit_representation_restored: bool,
+    pub restored_depth: f64,
+    pub restored_readout: String,
+}
+
 /// Seven independent overlapping transactions over the same canonical draft.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RotarySimultaneousGestureVector {
@@ -817,10 +841,24 @@ pub struct RotaryFlowVector {
 pub struct RotaryVectorReport {
     pub host_backed_keys: Vec<&'static str>,
     pub controls: Vec<RotaryControlVector>,
+    /// Additional representative continuous coverage beyond the seven host-
+    /// backed playable keys. This is evidence for the generalized production
+    /// rotary family; it is not a list of host automation parameters.
+    pub extended_reference_controls: Vec<RotaryControlVector>,
+    pub matrix_depth_cancellation: RotaryMatrixDepthVector,
     pub simultaneous: RotarySimultaneousGestureVector,
     pub independent_instances: RotaryIndependentGestureVector,
     pub flow: RotaryFlowVector,
 }
+
+const ROTARY_EXTENDED_REFERENCE_KEYS: &[&str] = &[
+    "macro1",
+    "env1.decay",
+    "env1.attack_curve",
+    "lfo1.rate",
+    "lfo1.phase",
+    "lfo1.step.1.value",
+];
 
 fn fresh_vector_draft(target: Target) -> Result<Draft, String> {
     Draft::new(target, json!({"version":1,"set":{}}))
@@ -999,6 +1037,55 @@ fn validate_one_rotary_control(
     })
 }
 
+fn validate_matrix_depth_rotary_cancellation(
+    target: Target,
+) -> Result<RotaryMatrixDepthVector, String> {
+    let key = "matrix.1.depth";
+    let opening_route_depth = 0.32;
+    let mut draft = Draft::new(
+        target,
+        json!({
+            "version":1,
+            "set":{},
+            "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":opening_route_depth}],
+        }),
+    )?;
+    if draft.patch()["set"].get(key).is_some() {
+        return Err("matrix depth vector unexpectedly starts explicit".into());
+    }
+    let mut transaction =
+        rotary_control_begin(&draft, key).ok_or("missing matrix depth rotary transaction")?;
+    let typed_input = "-0.25";
+    let typed_changed = rotary_control_type(&mut transaction, &mut draft, typed_input)?;
+    let explicit_representation_while_typed = draft.patch()["set"].get(key).is_some();
+    let end = transaction.cancel(&mut draft)?;
+    let cancel_restored = matches!(end, ScalarGestureEnd::Cancel { restored: true });
+    let implicit_representation_restored = draft.patch()["set"].get(key).is_none();
+    let restored_depth = draft
+        .plain(key)
+        .ok_or("missing restored matrix depth value")?;
+    if !typed_changed
+        || !explicit_representation_while_typed
+        || !cancel_restored
+        || !implicit_representation_restored
+        || (restored_depth - opening_route_depth).abs() > VECTOR_EPSILON
+    {
+        return Err("matrix depth cancellation representation mismatch".into());
+    }
+    Ok(RotaryMatrixDepthVector {
+        key,
+        caption: rotary_control_caption(key).ok_or("missing matrix depth caption")?,
+        opening_route_depth,
+        typed_input,
+        typed_changed,
+        explicit_representation_while_typed,
+        cancel_restored,
+        implicit_representation_restored,
+        restored_depth,
+        restored_readout: rotary_readout(&draft, key)?,
+    })
+}
+
 fn validate_simultaneous_rotary_gestures(
     target: Target,
 ) -> Result<RotarySimultaneousGestureVector, String> {
@@ -1126,12 +1213,18 @@ pub fn validate_rotary_control_vectors(target: Target) -> Result<RotaryVectorRep
         .iter()
         .map(|key| validate_one_rotary_control(target, key))
         .collect::<Result<Vec<_>, _>>()?;
+    let extended_reference_controls = ROTARY_EXTENDED_REFERENCE_KEYS
+        .iter()
+        .map(|key| validate_one_rotary_control(target, key))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(RotaryVectorReport {
         host_backed_keys: ROTARY_HOST_BACKED_KEYS.to_vec(),
+        matrix_depth_cancellation: validate_matrix_depth_rotary_cancellation(target)?,
         simultaneous: validate_simultaneous_rotary_gestures(target)?,
         independent_instances: validate_independent_rotary_instances(target)?,
         flow: validate_rotary_flow()?,
         controls,
+        extended_reference_controls,
     })
 }
 

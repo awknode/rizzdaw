@@ -777,11 +777,12 @@ fn paired_scalar_vectors_replay_to_canonical_expectations() {
 }
 
 #[test]
-fn rotary_vectors_cover_seven_host_backed_controls_and_responsive_flow() {
+fn rotary_vectors_cover_host_backed_extended_controls_and_responsive_flow() {
     let report = vectors::validate_rotary_control_vectors(target())
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.host_backed_keys.len(), 7);
     assert_eq!(report.controls.len(), 7);
+    assert_eq!(report.extended_reference_controls.len(), 6);
     assert_eq!(
         report
             .controls
@@ -798,7 +799,11 @@ fn rotary_vectors_cover_seven_host_backed_controls_and_responsive_flow() {
             "glide.time",
         ]
     );
-    for control in &report.controls {
+    for control in report
+        .controls
+        .iter()
+        .chain(&report.extended_reference_controls)
+    {
         assert!(!control.caption.is_empty());
         assert!(control.accessibility_label.starts_with(control.caption));
         assert!(!control.accessibility_help.is_empty());
@@ -822,6 +827,27 @@ fn rotary_vectors_cover_seven_host_backed_controls_and_responsive_flow() {
         .unwrap();
     assert_eq!(glide.caption, "Glide time");
     assert!(glide.typed_readout.contains("ms"));
+    let step = report
+        .extended_reference_controls
+        .iter()
+        .find(|control| control.key == "lfo1.step.1.value")
+        .unwrap();
+    assert_eq!(step.caption, "Step 1");
+    assert_eq!(step.typed_input, "0.25");
+    let bend = report
+        .extended_reference_controls
+        .iter()
+        .find(|control| control.key == "env1.attack_curve")
+        .unwrap();
+    assert_eq!(bend.caption, "Attack bend");
+    assert!(bend.typed_changed);
+    assert!(report.matrix_depth_cancellation.cancel_restored);
+    assert!(
+        report
+            .matrix_depth_cancellation
+            .implicit_representation_restored
+    );
+    assert_eq!(report.matrix_depth_cancellation.restored_readout, "0.320");
 
     assert_eq!(report.simultaneous.keys.len(), 7);
     assert!(
