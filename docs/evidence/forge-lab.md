@@ -79,7 +79,27 @@ the workers independently in PowerShell, set `$env:CARGO_TARGET_DIR` to a fresh
 private target per backend, `$env:CARGO_BUILD_JOBS='4'`, use `python -B` on
 `forge_lab.py build` directly and run the same render/compare arguments.
 
+### VST3 host verification
+
+`python3 -B "$slot" --quick python3 -B "$lab" host "$D/host"` temporarily adds
+the test-side probe to Plugin `630d955f0d999c67b92d5f5dedbbf86232911b1c`.
+Through the in-process COM factory, select via PROGRAM, serialize, terminate,
+instantiate, restore, activate and process. Playback supplies tempo, absolute
+project sample and PPQ per block. All 32 realtime and 32 offline outputs matched
+the Studio reference exactly with zero guarded process allocations. Independent
+readback verified 64 distinct rate/program/mode keys. `hashes.csv` SHA-256
+`6b8a47f1bd9f6c147e5f8f9a1d5ef7a9961f400d5791181e2d328344d359ce2d`.
+This is the Linux ABI test host and a Studio score reference; packaged plug-in
+loading, native Studio project binding and external host scheduling are separate.
+
 ## Private listening
+
+`python3 -B "$lab" gallery "$D/live" "$D/FactoryRoom"` checks all 128 original
+PCM hashes before producing 48 kHz PCM24 listening copies. A shared loudness
+target respects the most transient preset's peak margin. An 80 ms fade is applied
+only at preview end. Measured −24.36 to −24.18 LUFS, true peak at most −3 dBTP.
+Extract the folder intact. `Explore.html` provides bank filtering, search, repeat,
+favorites, notes and local JSON export. Keep named previews separate from ABX trials.
 
 `python3 -B "$lab" listen pairs.json review.html` embeds 48 kHz stereo originals
 and optional fixed-gain copies. Keep both the HTML and source WAVs private.
