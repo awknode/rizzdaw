@@ -1691,6 +1691,44 @@ fn scalar_exact_host_echo_does_not_invalidate_cumulative_drag() {
 }
 
 #[test]
+fn scalar_delayed_host_echo_does_not_invalidate_cumulative_drag() {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.drag_osc1_position(0., -10., true), kResultOk);
+        let first = plugin.value(index);
+        assert_eq!(scalar.drag_osc1_position(0., -20., true), kResultOk);
+        let second = plugin.value(index);
+        assert_ne!(first.to_bits(), second.to_bits());
+        let revision_before_echo = plugin.param_revisions[index].load(SeqCst);
+        assert_eq!(plugin.editor_gestures_active[index].load(SeqCst), 1);
+        assert!(plugin.is_tracked_editor_echo(index, first));
+
+        let first_points = Box::leak(Box::new([(0, first)]));
+        flush_zero_frame_param(&processor, ID_OSC1_POS, first_points);
+        assert_eq!(
+            plugin.param_revisions[index].load(SeqCst),
+            revision_before_echo,
+            "a delayed echo of an earlier editor-published drag value must not supersede the newer drag"
+        );
+        assert_eq!(plugin.value(index).to_bits(), second.to_bits());
+        assert_eq!(scalar.drag_osc1_position(0., -30., true), kResultOk);
+        assert_eq!(scalar.commit(), kResultOk);
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn scalar_different_host_automation_still_invalidates_cumulative_drag() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
@@ -1916,7 +1954,7 @@ fn scalar_reconcile_retry_exhaustion_leaves_latest_host_value_in_bank_snapshot_a
         let mut probe = |stage: &'static str| {
             if stage == "perform_after_write_before_validate" && !injected_initial {
                 injected_initial = true;
-                flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.3)]);
+                flush_zero_frame_param(&processor, ID_OSC1_POS, &[(0, 0.35)]);
             }
             if stage == "reconcile_after_mirror_before_write" && reconcile_reads < 4 {
                 if reconcile_reads > 0 {

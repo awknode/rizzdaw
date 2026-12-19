@@ -276,6 +276,7 @@ impl IAudioProcessorTrait for Plugin {
             render.automation.reset(params);
             let program_change =
                 unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, 0) };
+            self.filter_editor_echoes(&mut render.automation, params);
             self.note_host_automation(&render.automation, 0, params);
             flush_automation_params(params, &render.automation, 0);
             self.finish_host_automation(&render.automation);
@@ -308,6 +309,7 @@ impl IAudioProcessorTrait for Plugin {
         }
         let program_change =
             unsafe { parse_automation(data.inputParameterChanges, &mut render.automation, frames) };
+        self.filter_editor_echoes(&mut render.automation, params);
         self.note_host_automation(&render.automation, frames, params);
         flush_automation_params(params, &render.automation, frames);
         self.finish_host_automation(&render.automation);

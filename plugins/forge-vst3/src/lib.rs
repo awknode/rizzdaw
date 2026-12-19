@@ -60,6 +60,8 @@ const ID_PROGRAM_CHANGE: ParamID = 0x4647_0107;
 
 const PROGRAM_LIST_ID: ProgramListID = 0;
 
+const TRACKED_EDITOR_ECHOES: usize = 8;
+
 const PARAM_IDS: [ParamID; PARAM_COUNT] = [
     ID_FILTER1_CUTOFF,
     ID_FILTER2_CUTOFF,
@@ -122,6 +124,15 @@ struct Plugin {
     host_values: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_active: Arc<[AtomicU64; PARAM_COUNT]>,
+    // Bounded per-parameter rings of values most recently published by editor
+    // gestures. They let the audio lane recognize delayed host echoes of older
+    // drag points without allocation or locks; differing host values remain
+    // authoritative. Rings are honored only while a gesture for that parameter
+    // is active, so post-gesture host automation is never suppressed.
+    editor_echo_values: Arc<[[AtomicU64; TRACKED_EDITOR_ECHOES]; PARAM_COUNT]>,
+    editor_echo_sequences: Arc<[[AtomicU64; TRACKED_EDITOR_ECHOES]; PARAM_COUNT]>,
+    editor_echo_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gestures_active: Arc<[AtomicU64; PARAM_COUNT]>,
     // Bitset of host automation lanes that were accepted as authoritative
     // writes for the process call currently being annotated. Exact echoes of
     // editor-published values do not enter the bitset or invalidate gestures.
@@ -157,6 +168,10 @@ struct HostGestureChannel {
     host_values: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
     host_write_active: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_echo_values: Arc<[[AtomicU64; TRACKED_EDITOR_ECHOES]; PARAM_COUNT]>,
+    editor_echo_sequences: Arc<[[AtomicU64; TRACKED_EDITOR_ECHOES]; PARAM_COUNT]>,
+    editor_echo_write_sequences: Arc<[AtomicU64; PARAM_COUNT]>,
+    editor_gestures_active: Arc<[AtomicU64; PARAM_COUNT]>,
 }
 
 impl HostGestureChannel {
@@ -165,9 +180,13 @@ impl HostGestureChannel {
             return kInvalidArgument;
         }
         let handler = self.component_handler.lock().unwrap().clone();
-        handler.as_ref().map_or(kResultFalse, |handler| unsafe {
+        let result = handler.as_ref().map_or(kResultFalse, |handler| unsafe {
             handler.beginEdit(PARAM_IDS[index])
-        })
+        });
+        if result == kResultOk {
+            self.editor_gestures_active[index].fetch_add(1, SeqCst);
+        }
+        result
     }
 
     fn perform_edit(&self, index: usize, value: f64) -> tresult {
@@ -187,6 +206,10 @@ impl HostGestureChannel {
         if index >= PARAM_COUNT || !(0.0..=1.0).contains(&value) || index == PROGRAM {
             return kInvalidArgument;
         }
+        let sequence = self.editor_echo_write_sequences[index].fetch_add(1, SeqCst) + 1;
+        let slot = ((sequence - 1) as usize) % TRACKED_EDITOR_ECHOES;
+        self.editor_echo_values[index][slot].store(value.to_bits(), SeqCst);
+        self.editor_echo_sequences[index][slot].store(sequence, SeqCst);
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
             handler.performEdit(PARAM_IDS[index], value)
@@ -197,6 +220,8 @@ impl HostGestureChannel {
         if index >= PARAM_COUNT {
             return kInvalidArgument;
         }
+        let _ = self.editor_gestures_active[index]
+            .try_update(SeqCst, SeqCst, |active| Some(active.saturating_sub(1)));
         let handler = self.component_handler.lock().unwrap().clone();
         handler.as_ref().map_or(kResultFalse, |handler| unsafe {
             handler.endEdit(PARAM_IDS[index])
@@ -449,6 +474,14 @@ impl Plugin {
             program_request.clone(),
             program_shutdown.clone(),
         );
+        let editor_echo_values = Arc::new(std::array::from_fn(|_| {
+            std::array::from_fn(|_| AtomicU64::new(0))
+        }));
+        let editor_echo_sequences = Arc::new(std::array::from_fn(|_| {
+            std::array::from_fn(|_| AtomicU64::new(0))
+        }));
+        let editor_echo_write_sequences = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+        let editor_gestures_active = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
         Self {
             control,
             component_handler,
@@ -456,6 +489,10 @@ impl Plugin {
             host_values,
             host_write_sequences,
             host_write_active,
+            editor_echo_values,
+            editor_echo_sequences,
+            editor_echo_write_sequences,
+            editor_gestures_active,
             automation_revision_mask: AtomicU32::new(0),
             scalar_adapters: Mutex::new(Vec::new()),
             exchange,
@@ -511,7 +548,30 @@ impl Plugin {
             host_values: self.host_values.clone(),
             host_write_sequences: self.host_write_sequences.clone(),
             host_write_active: self.host_write_active.clone(),
+            editor_echo_values: self.editor_echo_values.clone(),
+            editor_echo_sequences: self.editor_echo_sequences.clone(),
+            editor_echo_write_sequences: self.editor_echo_write_sequences.clone(),
+            editor_gestures_active: self.editor_gestures_active.clone(),
         }
+    }
+
+    fn is_tracked_editor_echo(&self, index: usize, value: f64) -> bool {
+        if index >= PARAM_COUNT || self.editor_gestures_active[index].load(SeqCst) == 0 {
+            return false;
+        }
+        let newest_before = self.editor_echo_write_sequences[index].load(SeqCst);
+        if newest_before == 0 {
+            return false;
+        }
+        let bits = value.to_bits();
+        let matched = (0..TRACKED_EDITOR_ECHOES).any(|slot| {
+            let sequence = self.editor_echo_sequences[index][slot].load(SeqCst);
+            sequence != 0
+                && sequence <= newest_before
+                && newest_before - sequence < TRACKED_EDITOR_ECHOES as u64
+                && self.editor_echo_values[index][slot].load(SeqCst) == bits
+        });
+        matched && self.editor_echo_write_sequences[index].load(SeqCst) == newest_before
     }
 
     fn begin_host_value_write(&self, index: usize, value: f64) {
@@ -526,6 +586,33 @@ impl Plugin {
         self.host_write_active[index].fetch_sub(1, SeqCst);
     }
 
+    fn filter_editor_echoes(
+        &self,
+        automation: &mut AutomationBlock,
+        params: &[AtomicU64; PARAM_COUNT],
+    ) {
+        // Echo suppression applies only to editor-backed scalar parameters.
+        // Performance/program commands are momentary even when their value is
+        // unchanged (for example a zero-valued panic), so their queues must
+        // always reach the shared runtime.
+        for index in 0..7 {
+            let count = automation.count[index];
+            if count == 0 {
+                continue;
+            }
+            // Filter only a queue consisting entirely of editor echoes. A
+            // mixed queue is genuine host automation with an incidental echo
+            // point; removing part of it would corrupt sample-accurate ramps.
+            let has_non_echo = automation.points[index][..count].iter().any(|point| {
+                params[index].load(Relaxed) != point.1.to_bits()
+                    && !self.is_tracked_editor_echo(index, point.1)
+            });
+            if !has_non_echo {
+                automation.count[index] = 0;
+            }
+        }
+    }
+
     fn note_host_automation(
         &self,
         automation: &AutomationBlock,
@@ -536,7 +623,9 @@ impl Plugin {
         for (index, count) in automation.count.iter().enumerate() {
             if *count > 0 {
                 let value = automation.final_value(index, frames);
-                if params[index].load(Relaxed) != value.to_bits() {
+                if params[index].load(Relaxed) != value.to_bits()
+                    && !self.is_tracked_editor_echo(index, value)
+                {
                     mask |= 1 << index;
                     self.begin_host_value_write(index, value);
                 }
