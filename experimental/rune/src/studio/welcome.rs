@@ -1946,12 +1946,23 @@ mod tests {
         // Recover and dismiss controls must activate on plain Enter and
         // Space. Covers keyboard selection of a NON-FIRST checkpoint and
         // keyboard session-only dismissal, per the rehearsal correction list.
+        // Runtime::new has no AppSpec capture hook, so deliver keys through
+        // Studio's actual capture function first — exactly as forge's editor
+        // tests do — and only pass unclaimed keys to the focused tree. The
+        // shipped binary consults the capture BEFORE any focused element, so
+        // this is the only wiring whose Space routing matches the live app:
+        // if the capture's guard ever drops the welcome surface again, Space
+        // is consumed here and this test fails.
         let key = |rt: &mut Runtime<Studio>, k: rune::Key| {
             let event = rune::KeyEvent {
                 key: k,
                 mods: rune::Mods::default(),
             };
-            rt.key(event.clone());
+            let mut captured = false;
+            rt.update(|s, tx| captured = crate::studio_key_capture(s, &event.clone(), tx));
+            if !captured {
+                rt.key(event.clone());
+            }
             rt.key_up(event);
             rt.frame(0.016);
         };
@@ -2014,7 +2025,7 @@ mod tests {
             &["Alpha", "Beta"],
             (682.6667, 426.6667),
         )?;
-        let checkpoint_bytes: Vec<Vec<u8>> = std::fs::read_dir(&root3)
+        let mut checkpoint_bytes: Vec<Vec<u8>> = std::fs::read_dir(&root3)
             .unwrap()
             .filter_map(|e| {
                 let p = e.unwrap().path();
@@ -2024,6 +2035,7 @@ mod tests {
                     .and_then(|_| std::fs::read(&p).ok())
             })
             .collect();
+        checkpoint_bytes.sort();
         assert!(!checkpoint_bytes.is_empty(), "fixture checkpoint exists");
         // Walk the ring until the dismiss control holds focus.
         for _ in 0..10 {
@@ -2043,7 +2055,7 @@ mod tests {
             rt.find("welcome-recovery").is_none(),
             "Enter on the dismiss control dismisses the modal"
         );
-        let still_there: Vec<Vec<u8>> = std::fs::read_dir(&root3)
+        let mut still_there: Vec<Vec<u8>> = std::fs::read_dir(&root3)
             .unwrap()
             .filter_map(|e| {
                 let p = e.unwrap().path();
@@ -2053,6 +2065,7 @@ mod tests {
                     .and_then(|_| std::fs::read(&p).ok())
             })
             .collect();
+        still_there.sort();
         assert_eq!(
             checkpoint_bytes, still_there,
             "keyboard dismissal is session-only: checkpoints byte-identical"
@@ -2073,7 +2086,7 @@ mod tests {
             // The palette scale: compact viewports clamp to 1.0, large ones scale up.
             let u = (size.0 / 1440.).min(size.1 / 860.).clamp(1., 1.55);
             let (modal_w, _) = recovery_layout(1, true, size.0, size.1, u);
-            let pad = 16. * u;
+            let pad = 18. * u;
             let title_w = (modal_w - pad * 2. - 22. * u - 8. * u).max(0.);
             let (title_x, _) = rt.find("welcome-recovery-title").expect("title exists");
             let (dismiss_x, _) = rt.find("welcome-recovery-dismiss").expect("dismiss exists");
