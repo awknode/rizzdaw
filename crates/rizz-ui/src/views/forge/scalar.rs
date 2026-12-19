@@ -429,22 +429,29 @@ pub fn integer_stepper(
                 ui.ctx().request_repaint();
             }
         }
-        if response.clicked() {
+        let step_direction = |pos: egui::Pos2| {
+            if !body_rect.contains(pos) {
+                0.
+            } else {
+                let zone = (body_rect.height() * 0.28).min(24.);
+                if pos.y <= body_rect.top() + zone {
+                    1.
+                } else if pos.y >= body_rect.bottom() - zone {
+                    -1.
+                } else {
+                    0.
+                }
+            }
+        };
+        let click_pos = response.interact_pointer_pos();
+        if response.clicked() || response.double_clicked() {
             ui.memory_mut(|memory| memory.request_focus(id));
             if command_click {
                 let plain = control.value().as_u64().unwrap_or_default() as f64;
                 begin_exact_entry(ui, id, plain, 3);
                 ui.ctx().request_repaint();
-            } else if !host_modified
-                && let Some(pos) = response.interact_pointer_pos()
-                && body_rect.contains(pos)
-            {
-                let zone = (body_rect.height() * 0.28).min(24.);
-                if pos.y <= body_rect.top() + zone {
-                    step_delta += 1.;
-                } else if pos.y >= body_rect.bottom() - zone {
-                    step_delta -= 1.;
-                }
+            } else if !host_modified && let Some(pos) = click_pos {
+                step_delta += step_direction(pos);
             }
         }
 
@@ -458,7 +465,9 @@ pub fn integer_stepper(
                 })
                 .collect()
         });
-        if !host_modified && (response.double_clicked() || (response.has_focus() && reset_key)) {
+        let double_click_reset =
+            response.double_clicked() && click_pos.is_none_or(|pos| step_direction(pos) == 0.);
+        if !host_modified && (double_click_reset || (response.has_focus() && reset_key)) {
             match scalar_one_shot(draft, key, |transaction, draft| {
                 transaction.change(draft, Gesture::Reset)
             }) {
