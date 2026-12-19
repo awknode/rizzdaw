@@ -617,10 +617,18 @@ impl Plugin {
             if count == 0 {
                 continue;
             }
+            // Time-varying queues are authoritative automation even when every
+            // endpoint happens to appear in the active echo ring: membership
+            // alone cannot distinguish a host ramp from delayed drag echoes.
+            let points = &automation.points[index][..count];
+            let time_varying = count > 1 && points.iter().any(|point| point.0 != points[0].0);
+            if time_varying {
+                continue;
+            }
             // Filter only a queue consisting entirely of editor echoes. A
             // mixed queue is genuine host automation with an incidental echo
             // point; removing part of it would corrupt sample-accurate ramps.
-            let has_non_echo = automation.points[index][..count].iter().any(|point| {
+            let has_non_echo = points.iter().any(|point| {
                 params[index].load(Relaxed) != point.1.to_bits()
                     && !self.is_tracked_editor_echo(index, point.1)
             });

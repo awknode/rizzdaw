@@ -1843,6 +1843,61 @@ fn scalar_prior_gesture_history_does_not_filter_active_multipoint_ramp() {
 }
 
 #[test]
+fn scalar_active_reverse_time_ramp_is_authoritative_and_sample_accurate() {
+    static REVERSE_RAMP: [(i32, f64); 2] = [(0, 0.50), (63, 0.40)];
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let component = plugin.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        let processor = plugin.to_com_ptr::<IAudioProcessor>().unwrap();
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        prepare(&component, &processor, 64);
+        let index = param_index(ID_OSC1_POS).unwrap();
+
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.40), kResultOk);
+        assert_eq!(scalar.change_position(0.50), kResultOk);
+        assert_eq!(scalar.change_position(0.62), kResultOk);
+        let revision_before_host = plugin.param_revisions[index].load(SeqCst);
+
+        let notes = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let automation = changes(ID_OSC1_POS, &REVERSE_RAMP);
+        let rendered = process_with(&processor, notes.as_ptr(), automation.as_ptr(), 64);
+        assert!(
+            plugin.param_revisions[index].load(SeqCst) > revision_before_host,
+            "a time-varying host ramp must be authoritative even when all values are in the active echo ring"
+        );
+        assert_eq!(plugin.value(index), 0.40);
+        let direct = direct_forge_automated_control(64, index, 0.62, &REVERSE_RAMP);
+        assert_eq!(
+            stereo_bits(&rendered),
+            stereo_bits(&direct),
+            "the accepted reverse ramp must drive midpoint PCM/control values sample-accurately"
+        );
+        let constant = direct_forge_automated_control(64, index, 0.62, &[]);
+        assert_ne!(
+            stereo_bits(&rendered),
+            stereo_bits(&constant),
+            "the render must not remain at the pre-ramp editor value"
+        );
+        assert_eq!(scalar.change_position(0.55), kResultFalse);
+        assert_eq!(scalar.commit(), kResultFalse);
+        assert_eq!(plugin.value(index), 0.40);
+        drop(scalar);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(component.setActive(0), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn scalar_inactive_prior_echo_value_is_authoritative_host_input() {
     unsafe {
         let plugin = ComWrapper::new(Plugin::new());
