@@ -486,6 +486,78 @@ mod tests {
     }
 
     #[test]
+    fn midi_take_commit_failure_is_lossless_and_retryable() -> anyhow::Result<()> {
+        let (_folder, s) = studio("retry")?;
+        let mut rt = harness(s);
+        let mut writer = None;
+        rt.update(|s, _| writer = Some(s.midiin.input.inject("Test rig")));
+        rt.frame(0.016);
+        let mut writer = writer.unwrap();
+
+        // Commit a first take: it occupies the recording position.
+        rt.click("midi-record");
+        rt.frame(0.016);
+        write(&mut rt, &mut writer, &[0x90, 60, 85]);
+        write(&mut rt, &mut writer, &[0x80, 60, 0]);
+        rt.click("midi-stop");
+        rt.frame(0.016);
+        rt.click("midi-commit");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let mut clips = 0;
+        rt.update(|s, _| clips = s.song.doc().tracks()[0].clips().len());
+        assert_eq!(clips, 1, "first take committed");
+
+        // Back on the Record page a second take at the same position must
+        // fail its commit — the range is occupied — without losing the take.
+        rt.update(|s, _| s.switch(crate::Page::Record));
+        rt.frame(0.016);
+        assert!(
+            rt.find("midi-record").is_some(),
+            "record control available for the second take"
+        );
+        rt.click("midi-record");
+        rt.frame(0.016);
+        write(&mut rt, &mut writer, &[0x90, 64, 90]);
+        write(&mut rt, &mut writer, &[0x80, 64, 0]);
+        rt.click("midi-stop");
+        rt.frame(0.016);
+        rt.click("midi-commit");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.update(|s, _| clips = s.song.doc().tracks()[0].clips().len());
+        assert_eq!(clips, 1, "overlapping commit must not land");
+        assert!(
+            rt.find("midi-commit").is_some(),
+            "the failed take is restored, offering commit again"
+        );
+
+        // Clearing the overlap (one undo of the first take) makes the very
+        // same pending take committable — nothing about it was lost.
+        rt.update(|s, _| {
+            s.run(|ctl| ctl.undo().map(|_| ()));
+        });
+        rt.frame(0.016);
+        rt.click("midi-commit");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let mut grid_notes = 0;
+        rt.update(|s, _| {
+            let track = &s.song.doc().tracks()[0];
+            clips = track.clips().len();
+            grid_notes = track
+                .clips()
+                .first()
+                .and_then(|c| crate::Controller::midi_grid(c).ok())
+                .map(|g| g.notes.len())
+                .unwrap_or(0);
+        });
+        assert_eq!(clips, 1, "the retried commit lands");
+        assert_eq!(grid_notes, 1, "the retried take keeps its note");
+        Ok(())
+    }
+
+    #[test]
     fn midi_overflow_panic_reselection_and_disconnect_lifecycle() -> anyhow::Result<()> {
         let (_folder, s) = studio("lifecycle")?;
         let mut rt = harness(s);

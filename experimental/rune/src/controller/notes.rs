@@ -337,39 +337,84 @@ impl DocumentController {
     }
 
     /// Commit one recorded MIDI take at its exact arrangement position.
-    /// Placement refuses overlap: clipping a performance silently would be
-    /// worse than asking the musician to move the playhead. One undo step.
+    /// Placement refuses overlap with recorded clips: clipping a performance
+    /// silently would be worse than asking the musician to move the playhead.
+    /// Empty starter clips inside the take range are absorbed instead — they
+    /// carry no music, so blocking the recording would be pure friction.
+    ///
+    /// The editor's recipe contract caps a pattern at sixteen bars, so a
+    /// longer take splits into contiguous readable pieces in this one undo
+    /// step; notes straddling a seam fragment with their sounding span
+    /// preserved. Every rejection happens before any mutation, so a failed
+    /// commit leaves the pending take retryable.
     pub fn record_midi(&mut self, id: TrackId, start: i64, notes: Vec<Note>) -> Result<ClipId> {
         ensure!(!notes.is_empty(), "No notes played");
         ensure!(start >= 0, "Invalid take position");
         ensure!(notes.len() <= 4096, "Take exceeds the pattern note ceiling");
+        let mut end_tick = 0i64;
         for note in &notes {
             ensure!(
-                note.key <= 127 && note.duration >= 1,
+                note.start >= 0
+                    && note.duration >= 1
+                    && note.key <= 127
+                    && (1..=127).contains(&note.velocity),
                 "Invalid recorded note"
             );
+            end_tick = end_tick.max(
+                note.start
+                    .checked_add(note.duration)
+                    .context("Take too long")?,
+            );
         }
-        let end_tick = notes
-            .iter()
-            .map(|n| n.start + n.duration)
-            .max()
-            .unwrap_or(0);
-        let bars = (end_tick + BAR - 1) / BAR;
+        let bars = end_tick.checked_add(BAR - 1).context("Take too long")? / BAR;
         ensure!(
             (1..=128).contains(&bars),
             "Take exceeds the 128-bar recording bound"
         );
-        let length = bars * BAR;
+        let length = bars.checked_mul(BAR).context("Take too long")?;
         let track = self.project().track(id).context("Select a track")?;
         let end = start.checked_add(length).context("Track too long")?;
-        ensure!(
-            track
-                .clips()
-                .iter()
-                .all(|c| c.end().get() <= start || c.start().get() >= end),
-            "A clip already occupies the take range"
-        );
-        self.place_phrase(id, start, bars, notes, "Record MIDI")
+        // Overlapping clips decide the commit's fate by content, not shape:
+        // anything holding notes blocks the placement, while empty starters
+        // — the four-bar sketching clip a new idea begins with — fold into
+        // the commit, since removing them loses no music.
+        let mut absorb = Vec::new();
+        for clip in track.clips() {
+            if clip.end().get() <= start || clip.start().get() >= end {
+                continue;
+            }
+            let empty = DocumentController::midi_grid(clip)
+                .map(|grid| grid.notes.is_empty())
+                .unwrap_or(false);
+            ensure!(empty, "A clip already occupies the take range");
+            absorb.push(clip.id());
+        }
+        // Split the take at sixteen-bar seams relative to its own start.
+        // Each piece re-anchors its fragments, so every committed clip
+        // satisfies the recipe contract the editor decodes.
+        let pieces = (bars + 15) / 16;
+        let mut placement = Vec::new();
+        for piece in 0..pieces {
+            let lo = piece * 16 * BAR;
+            let piece_bars = (bars - piece * 16).min(16);
+            let hi = lo + piece_bars * BAR;
+            let mut fragments = Vec::new();
+            for note in &notes {
+                let note_end = note.start + note.duration;
+                if note.start < hi && note_end > lo {
+                    let from = note.start.max(lo);
+                    let to = note_end.min(hi);
+                    fragments.push(Note {
+                        start: from - lo,
+                        duration: to - from,
+                        key: note.key,
+                        velocity: note.velocity,
+                    });
+                }
+            }
+            placement.push((start + lo, piece_bars, fragments));
+        }
+        self.place_phrases(id, placement, absorb, "Record MIDI")
     }
 
     fn append_phrase(&mut self, id: TrackId, path: Option<&std::path::Path>) -> Result<ClipId> {
@@ -398,6 +443,21 @@ impl DocumentController {
         notes: Vec<Note>,
         label: &str,
     ) -> Result<ClipId> {
+        self.place_phrases(id, vec![(start, bars, notes)], Vec::new(), label)
+    }
+
+    /// Place pattern clips as one undo step, absorbing any empty starters in
+    /// `absorb`. Every piece validates, budgets and snapshots before the
+    /// single history push, and a failure anywhere removes every file and
+    /// cache entry the attempt created — the commit is atomic or nothing
+    /// happened at all.
+    fn place_phrases(
+        &mut self,
+        id: TrackId,
+        pieces: Vec<(i64, i64, Vec<Note>)>,
+        absorb: Vec<ClipId>,
+        label: &str,
+    ) -> Result<ClipId> {
         ensure!(
             self.extensions.newer_schema.is_none(),
             "Newer project is read-only"
@@ -410,79 +470,131 @@ impl DocumentController {
         self.audio.ensure_ready()?;
         let track = self.project().track(id).context("Select a track")?;
         editable(track)?;
-        let length = bars * BAR;
-        ensure!(
-            start.checked_add(length).is_some_and(|n| self
-                .audio
-                .map
-                .ticks_to_samples(Ticks(n))
-                .get()
-                < i64::MAX / 2),
-            "Track too long"
-        );
         let rate = self.audio.map.sample_rate();
-        let frames = u32::try_from(self.audio.map.ticks_to_samples(Ticks(length)).get())?;
-        let cost = u64::from(frames) * 4;
+
+        // Validate every piece's geometry and accumulate the resident cost
+        // before the first file exists: rejection here mutates nothing.
+        let mut cost = 0u64;
+        for (start, bars, _) in &pieces {
+            let length = bars.checked_mul(BAR).context("Track too long")?;
+            ensure!(
+                start.checked_add(length).is_some_and(|n| self
+                    .audio
+                    .map
+                    .ticks_to_samples(Ticks(n))
+                    .get()
+                    < i64::MAX / 2),
+                "Track too long"
+            );
+            let frames = u64::try_from(self.audio.map.ticks_to_samples(Ticks(length)).get())?;
+            cost = cost
+                .checked_add(frames * 4)
+                .context("Recording too large")?;
+        }
         ensure!(
             cost <= 64 << 20 && cost * 2 + 44 <= self.import_remaining,
             "Insufficient resident audio budget"
         );
-        let mid = MediaId::new();
-        let name = format!("Pattern-{mid}.wav");
-        let path = self.source.with_file_name(&name);
-        let mut file = fs::File::create_new(&path)?;
+
+        // Write the silent pattern media and build the clips. A failure
+        // mid-way cleans up everything this attempt already created.
+        let mut created: Vec<(MediaId, std::path::PathBuf)> = Vec::new();
+        let built = (|| -> Result<Vec<(rizz_core::MediaRef, Clip)>> {
+            let mut out = Vec::new();
+            for (start, bars, notes) in pieces {
+                let length = bars * BAR;
+                let frames = u32::try_from(self.audio.map.ticks_to_samples(Ticks(length)).get())?;
+                let mid = MediaId::new();
+                let name = format!("Pattern-{mid}.wav");
+                let path = self.source.with_file_name(&name);
+                let mut file = fs::File::create_new(&path)?;
+                created.push((mid, path.clone()));
+                let bytes = frames * 2;
+                file.write_all(b"RIFF")?;
+                file.write_all(&(36 + bytes).to_le_bytes())?;
+                file.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x01\0")?;
+                file.write_all(&rate.to_le_bytes())?;
+                file.write_all(&(rate * 2).to_le_bytes())?;
+                file.write_all(b"\x02\0\x10\0data")?;
+                file.write_all(&bytes.to_le_bytes())?;
+                file.set_len(44 + u64::from(bytes))?;
+                file.sync_all()?;
+                drop(file);
+                let options = ImportOptions {
+                    media_id: Some(mid),
+                    ..Default::default()
+                };
+                let media = rizz_media::import_blocking(&path, &options)?
+                    .media_ref()?
+                    .with_path_relative(Some(name));
+                let cid = ClipId::new();
+                let mut data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+                    "version":1,"bars":bars,"root":0,"scale":"Chromatic","step":240,"tone":Tone::SILK,"notes":notes
+                }}});
+                data.sort_all_objects();
+                let clip = Clip::new(cid, mid, Ticks(start), Ticks(length))?
+                    .with_name("MIDI pattern")
+                    .with_passthrough(Passthrough::from_json(data.to_string()));
+                out.push((media, clip));
+            }
+            Ok(out)
+        })();
+        let built = match built {
+            Ok(built) => built,
+            Err(error) => {
+                for (mid, path) in created {
+                    self.audio.cache.evict(mid);
+                    let _ = fs::remove_file(path);
+                }
+                return Err(error);
+            }
+        };
+
+        // Assemble the document: absorbed starters leave, pieces land in one
+        // track rebuild, so the history entry is the whole commit.
         let result = (|| -> Result<ClipId> {
-            let bytes = frames * 2;
-            file.write_all(b"RIFF")?;
-            file.write_all(&(36 + bytes).to_le_bytes())?;
-            file.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x01\0")?;
-            file.write_all(&rate.to_le_bytes())?;
-            file.write_all(&(rate * 2).to_le_bytes())?;
-            file.write_all(b"\x02\0\x10\0data")?;
-            file.write_all(&bytes.to_le_bytes())?;
-            file.set_len(44 + u64::from(bytes))?;
-            file.sync_all()?;
-            drop(file);
-            let options = ImportOptions {
-                media_id: Some(mid),
-                ..Default::default()
-            };
-            let media = rizz_media::import_blocking(&path, &options)?
-                .media_ref()?
-                .with_path_relative(Some(name));
-            let cid = ClipId::new();
-            let mut data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
-                "version":1,"bars":bars,"root":0,"scale":"Chromatic","step":240,"tone":Tone::SILK,"notes":notes
-            }}});
-            data.sort_all_objects();
-            let clip = Clip::new(cid, mid, Ticks(start), Ticks(length))?
-                .with_name("MIDI pattern")
-                .with_passthrough(Passthrough::from_json(data.to_string()));
+            let first = built.first().map(|(_, clip)| clip.id());
             let mut tracks = self.project().tracks().to_vec();
             let track = tracks
                 .iter_mut()
                 .find(|t| t.id() == id)
                 .context("Track removed")?;
-            *track = Arc::new((**track).clone().with_clip(Arc::new(clip)));
-            let next = Arc::new(
-                (**self.project())
-                    .clone()
-                    .with_tracks(tracks)
-                    .with_media(Arc::new(media.clone())),
-            );
+            let mut clips: Vec<Arc<Clip>> = track
+                .clips()
+                .iter()
+                .filter(|c| !absorb.contains(&c.id()))
+                .cloned()
+                .collect();
+            for (_, clip) in &built {
+                clips.push(Arc::new(clip.clone()));
+            }
+            *track = Arc::new((**track).clone().with_clips(clips));
+            let mut next = Arc::new((**self.project()).clone().with_tracks(tracks));
+            for (media, _) in &built {
+                next = Arc::new((*next).clone().with_media(Arc::new(media.clone())));
+            }
             let limit = project::admission(&next, rate, self.source())?;
-            VerifiedSnapshot::capture(&path, &media, limit)?.import(ImportOptions {
-                engine_rate: Some(rate),
-                cache: Some(self.audio.cache.clone()),
-                ..options
-            })?;
+            for (media, _) in &built {
+                let name = media
+                    .path_relative()
+                    .context("Missing pattern path")?
+                    .to_string();
+                let path = self.source.with_file_name(&name);
+                VerifiedSnapshot::capture(&path, media, limit)?.import(ImportOptions {
+                    engine_rate: Some(rate),
+                    cache: Some(self.audio.cache.clone()),
+                    ..Default::default()
+                })?;
+            }
             self.publish_midi(next, label)?;
             self.import_remaining -= cost;
-            Ok(cid)
+            first.context("No pieces")
         })();
         if result.is_err() {
-            self.audio.cache.evict(mid);
-            let _ = fs::remove_file(path);
+            for (mid, path) in created {
+                self.audio.cache.evict(mid);
+                let _ = fs::remove_file(path);
+            }
         }
         result
     }
@@ -491,6 +603,7 @@ impl DocumentController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rizz_core::edit::TrimEdge;
     use std::path::PathBuf;
 
     struct Folder(PathBuf);
@@ -498,6 +611,175 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn record_midi_boundaries_are_readable_atomic_and_lossless() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("take-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let note = |start: i64, duration: i64| Note {
+            start,
+            duration,
+            key: 60,
+            velocity: 96,
+        };
+        let grids = |ctl: &DocumentController| -> Vec<(i64, i64, Vec<Note>)> {
+            let mut out: Vec<_> = ctl.project().tracks()[0]
+                .clips()
+                .iter()
+                .map(|c| {
+                    let grid = DocumentController::midi_grid(c)
+                        .expect("every committed clip must decode in the editor");
+                    (c.start().get(), grid.bars, grid.notes)
+                })
+                .collect();
+            out.sort_by_key(|&(start, _, _)| start);
+            out
+        };
+
+        // A sixteen-bar take roundtrips as one readable clip.
+        ctl.record_midi(track, 0, vec![note(0, 100), note(16 * BAR - 5, 5)])?;
+        let clips = grids(&ctl);
+        assert_eq!(clips.len(), 1, "sixteen bars need no split");
+        assert_eq!(clips[0].1, 16, "clip rounds to whole bars");
+        assert_eq!(clips[0].2.len(), 2, "both notes roundtrip");
+        assert!(ctl.undo()?, "single undo removes the commit");
+        assert!(ctl.project().tracks()[0].clips().is_empty());
+
+        // Seventeen bars must never become one unreadable clip: the take
+        // splits into contiguous editor-readable clips of sixteen plus one.
+        ctl.record_midi(track, 20 * BAR, vec![note(0, 100), note(16 * BAR, 5)])?;
+        let clips = grids(&ctl);
+        assert_eq!(clips.len(), 2, "seventeen bars split into two clips");
+        assert_eq!(clips[0].0, 20 * BAR);
+        assert_eq!(clips[0].1, 16, "first piece is a full sixteen bars");
+        assert_eq!(clips[1].0, 36 * BAR, "second piece is contiguous");
+        assert_eq!(clips[1].1, 1, "second piece carries the remaining bar");
+        assert_eq!(clips[0].2, vec![note(0, 100)]);
+        assert_eq!(
+            clips[1].2,
+            vec![note(0, 5)],
+            "the second piece re-anchors its notes to its own start"
+        );
+
+        // A note straddling the split boundary fragments across both pieces
+        // with the sounding span preserved exactly.
+        ctl.record_midi(track, 60 * BAR, vec![note(16 * BAR - 10, 20)])?;
+        let clips: Vec<_> = grids(&ctl);
+        let pair: Vec<_> = clips.iter().filter(|(s, _, _)| *s >= 60 * BAR).collect();
+        assert_eq!(pair.len(), 2);
+        assert_eq!(
+            pair[0].2,
+            vec![note(16 * BAR - 10, 10)],
+            "the first fragment ends at the boundary"
+        );
+        assert_eq!(
+            pair[1].2,
+            vec![note(0, 10)],
+            "the second fragment resumes at the boundary"
+        );
+
+        // One undo retracts a split commit atomically.
+        let occupied = ctl.project().tracks()[0].clips().len();
+        assert!(ctl.undo()?);
+        assert_eq!(
+            ctl.project().tracks()[0].clips().len(),
+            occupied - 2,
+            "one undo removes both pieces of the split"
+        );
+        ctl.record_midi(track, 60 * BAR, vec![note(16 * BAR - 10, 20)])?;
+
+        // The 128-bar lifecycle ceiling splits into eight readable clips
+        // with no arithmetic overflow at the far end of the timeline.
+        ctl.record_midi(track, 200 * BAR, vec![note(128 * BAR - 5, 5)])?;
+        let far: Vec<_> = grids(&ctl)
+            .into_iter()
+            .filter(|(s, _, _)| *s >= 200 * BAR)
+            .collect();
+        assert_eq!(far.len(), 8, "128 bars split into eight sixteen-bar clips");
+        assert!(far.iter().all(|(_, bars, _)| *bars == 16));
+        for (i, (start, _, _)) in far.iter().enumerate() {
+            assert_eq!(*start, (200 + 16 * i as i64) * BAR, "pieces are contiguous");
+        }
+        assert_eq!(far[7].2, vec![note(16 * BAR - 5, 5)]);
+        assert!(ctl.undo()?, "the 128-bar split is one undo step");
+        assert!(
+            ctl.project().tracks()[0]
+                .clips()
+                .iter()
+                .all(|c| c.start().get() < 200 * BAR)
+        );
+
+        // Contract violations reject before any mutation — retry-safe.
+        let stable = ctl.project().clone();
+        for bad in [note(-1, 5), note(0, 0), note(129 * BAR, 5)] {
+            assert!(ctl.record_midi(track, 400 * BAR, vec![bad]).is_err());
+        }
+        assert!(
+            ctl.record_midi(
+                track,
+                400 * BAR,
+                vec![Note {
+                    start: 0,
+                    duration: 5,
+                    key: 60,
+                    velocity: 0,
+                }]
+            )
+            .is_err()
+        );
+        assert!(
+            ctl.record_midi(
+                track,
+                400 * BAR,
+                vec![Note {
+                    start: 0,
+                    duration: 5,
+                    key: 60,
+                    velocity: 200,
+                }]
+            )
+            .is_err()
+        );
+        assert!(
+            Arc::ptr_eq(&stable, ctl.project()),
+            "rejected takes never mutate the document"
+        );
+
+        // A non-empty overlap still rejects, retry-safe.
+        assert!(
+            ctl.record_midi(track, 60 * BAR, vec![note(0, 100)])
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&stable, ctl.project()));
+
+        // An empty starter clip in the take range is absorbed atomically
+        // rather than blocking the recording.
+        let starter = ctl.append_midi(track)?;
+        // The coordinator scenario is a four-bar starter: extend the one-bar
+        // creation default, then park it in an empty region.
+        ctl.trim_clip(starter, TrimEdge::End, 3 * BAR)?;
+        let at = ctl.project().tracks()[0]
+            .clip(starter)
+            .unwrap()
+            .start()
+            .get();
+        ctl.move_clip(starter, 500 * BAR - at)?;
+        ctl.record_midi(track, 500 * BAR, vec![note(0, 100)])?;
+        let region: Vec<_> = ctl.project().tracks()[0]
+            .clips()
+            .iter()
+            .filter(|c| c.start().get() >= 500 * BAR && c.start().get() < 520 * BAR)
+            .collect();
+        assert_eq!(region.len(), 1, "the starter is replaced, not layered");
+        assert_eq!(
+            DocumentController::midi_grid(region[0])?.notes,
+            vec![note(0, 100)]
+        );
+        Ok(())
     }
 
     #[test]
