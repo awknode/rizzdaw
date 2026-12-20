@@ -63,7 +63,8 @@ use super::lfo::{
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
-    MacroBaseObservation, forge_macro_target_mapping, macro_base_description,
+    MacroBaseObservation, MacroTargetValueView, forge_macro_target_mapping,
+    forge_macro_target_mapping_with_value, macro_base_description,
 };
 use super::macro_strip::{
     MACRO_KEYS, MacroStripView, macro_strip_focus_order_valid, macro_strip_hit_geometry_valid,
@@ -8933,6 +8934,8 @@ pub struct MacroBaseVectorCaseReport {
     pub summary: String,
     pub state_text: String,
     pub target_summary: String,
+    pub target_values: Vec<MacroTargetValueView>,
+    pub target_value_summary: String,
     pub accessibility_description: String,
 }
 
@@ -8946,6 +8949,8 @@ pub struct MacroBaseVectorReport {
     pub invalid_manual_rejected: bool,
     pub invalid_automation_rejected: bool,
     pub invalid_endpoint_rejected: bool,
+    pub invalid_current_rejected: bool,
+    pub outside_span_current_rejected: bool,
 }
 
 fn macro_base_case(
@@ -8968,6 +8973,8 @@ fn macro_base_case(
         summary: view.summary,
         state_text: view.state_text,
         target_summary: view.target_summary,
+        target_values: view.target_values,
+        target_value_summary: view.target_value_summary,
         accessibility_description: view.accessibility_description,
     })
 }
@@ -8977,10 +8984,30 @@ fn macro_base_case(
 /// interface. Invalid observations are rejection vectors rather than clamped
 /// values.
 pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
-    let cutoff = forge_macro_target_mapping("forge.filter1.cutoff", 200., 8000.)
-        .map_err(|error| format!("macro base vector cutoff mapping: {error}"))?;
-    let drive = forge_macro_target_mapping("forge.filter1.drive", 0., 18.)
+    let cutoff45 =
+        forge_macro_target_mapping_with_value("forge.filter1.cutoff", 200., 8000., 1000.)
+            .map_err(|error| format!("macro base vector cutoff mapping: {error}"))?;
+    let cutoff625 =
+        forge_macro_target_mapping_with_value("forge.filter1.cutoff", 200., 8000., 2000.)
+            .map_err(|error| format!("macro base vector automated cutoff mapping: {error}"))?;
+    let drive45 = forge_macro_target_mapping_with_value("forge.filter1.drive", 0., 18., 8.1)
         .map_err(|error| format!("macro base vector drive mapping: {error}"))?;
+    let inverted45 =
+        forge_macro_target_mapping_with_value("forge.filter1.cutoff", 8000., 200., 1500.)
+            .map_err(|error| format!("macro base vector inverted mapping: {error}"))?;
+    let glide45 = forge_macro_target_mapping_with_value("forge.glide.time", 0.02, 1.5, 0.686)
+        .map_err(|error| format!("macro base vector glide mapping: {error}"))?;
+    let missing_current = forge_macro_target_mapping("forge.filter1.cutoff", 200., 8000.)
+        .map_err(|error| format!("macro base vector missing-current mapping: {error}"))?;
+    let many45 = vec![
+        cutoff45.clone(),
+        forge_macro_target_mapping_with_value("forge.filter2.cutoff", 8000., 200., 1500.)?,
+        forge_macro_target_mapping_with_value("forge.osc1.pos", 0.2, 0.8, 0.47)?,
+        forge_macro_target_mapping_with_value("forge.osc2.pos", 0.8, 0.2, 0.53)?,
+        forge_macro_target_mapping_with_value("forge.osc1.level", 0., 1., 0.45)?,
+        forge_macro_target_mapping_with_value("forge.osc2.level", 1., 0., 0.55)?,
+        glide45.clone(),
+    ];
     let observe = |automation, bypassed, mappings: Vec<_>| MacroBaseObservation {
         manual: 0.45,
         automation,
@@ -8993,7 +9020,7 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
             &observe(
                 MacroAutomationCursor::NoLane,
                 false,
-                vec![cutoff.clone(), drive.clone()],
+                vec![cutoff45.clone(), drive45.clone()],
             ),
         )?,
         macro_base_case(
@@ -9001,7 +9028,7 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
             &observe(
                 MacroAutomationCursor::Playing(0.625),
                 false,
-                vec![cutoff.clone()],
+                vec![cutoff625.clone()],
             ),
         )?,
         macro_base_case(
@@ -9009,7 +9036,7 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
             &observe(
                 MacroAutomationCursor::Stopped(0.625),
                 false,
-                vec![cutoff.clone()],
+                vec![cutoff625.clone()],
             ),
         )?,
         macro_base_case(
@@ -9017,7 +9044,7 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
             &observe(
                 MacroAutomationCursor::NoValueAtCursor,
                 false,
-                vec![cutoff.clone()],
+                vec![cutoff45.clone()],
             ),
         )?,
         macro_base_case(
@@ -9025,23 +9052,28 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
             &observe(
                 MacroAutomationCursor::Playing(0.625),
                 true,
-                vec![cutoff.clone()],
+                vec![cutoff625.clone()],
             ),
         )?,
         macro_base_case(
             "bypassed-manual-mapping",
-            &observe(MacroAutomationCursor::NoLane, true, vec![cutoff.clone()]),
+            &observe(MacroAutomationCursor::NoLane, true, vec![cutoff45.clone()]),
         )?,
         macro_base_case(
             "inverted-target-units",
-            &observe(
-                MacroAutomationCursor::NoLane,
-                false,
-                vec![
-                    forge_macro_target_mapping("forge.filter1.cutoff", 8000., 200.)
-                        .map_err(|error| format!("macro base vector inverted mapping: {error}"))?,
-                ],
-            ),
+            &observe(MacroAutomationCursor::NoLane, false, vec![inverted45]),
+        )?,
+        macro_base_case(
+            "glide-milliseconds-to-seconds",
+            &observe(MacroAutomationCursor::NoLane, false, vec![glide45]),
+        )?,
+        macro_base_case(
+            "many-targets-deterministic-order",
+            &observe(MacroAutomationCursor::NoLane, false, many45),
+        )?,
+        macro_base_case(
+            "missing-current-value-unavailable",
+            &observe(MacroAutomationCursor::NoLane, false, vec![missing_current]),
         )?,
         macro_base_case(
             "unmapped-manual",
@@ -9052,25 +9084,32 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
         manual: f64::NAN,
         automation: MacroAutomationCursor::NoLane,
         bypassed: false,
-        mappings: vec![cutoff.clone()],
+        mappings: vec![cutoff45.clone()],
     })
     .is_err();
     let invalid_automation_rejected = macro_base_description(&MacroBaseObservation {
         manual: 0.45,
         automation: MacroAutomationCursor::Playing(1.1),
         bypassed: false,
-        mappings: vec![cutoff.clone()],
+        mappings: vec![cutoff45.clone()],
     })
     .is_err();
     let invalid_endpoint_rejected =
         forge_macro_target_mapping("forge.filter1.cutoff", 200., 200.).is_err();
+    let invalid_current_rejected =
+        forge_macro_target_mapping_with_value("forge.filter1.cutoff", 200., 8000., f64::NAN)
+            .is_err();
+    let outside_span_current_rejected =
+        forge_macro_target_mapping_with_value("forge.filter1.cutoff", 200., 8000., 9000.).is_err();
     let report = MacroBaseVectorReport {
-        contract: "hosts supply stored manual base, automation cursor state, bypass state and physical target mappings; descriptions distinguish manual versus automated percentages, preserve target units and direction, mark stopped-cursor values as non-advancing, and never treat bypassed or unmapped macros as sound-active",
+        contract: "hosts supply stored manual base, automation cursor state, bypass state, physical target endpoint mappings and optional host-evaluated current target values; descriptions distinguish manual versus automated percentages, preserve target units and direction, present current mapped values without interpolating them in shared code, make unavailable values explicit, mark stopped-cursor values as non-advancing, and never treat bypassed or unmapped macros as sound-active",
         case_count: cases.len(),
         cases,
         invalid_manual_rejected,
         invalid_automation_rejected,
         invalid_endpoint_rejected,
+        invalid_current_rejected,
+        outside_span_current_rejected,
     };
     let case = |id: &str| {
         report
@@ -9086,15 +9125,31 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
     let bypassed_auto = case("bypassed-automated-mapping")?;
     let bypassed_manual = case("bypassed-manual-mapping")?;
     let inverted = case("inverted-target-units")?;
+    let glide = case("glide-milliseconds-to-seconds")?;
+    let many = case("many-targets-deterministic-order")?;
+    let missing = case("missing-current-value-unavailable")?;
     let unmapped = case("unmapped-manual")?;
-    if report.case_count != 8
+    let many_targets = many
+        .target_values
+        .iter()
+        .map(|value| value.target.as_str())
+        .collect::<Vec<_>>();
+    if report.case_count != 11
         || manual.value_text != "45.0%"
         || !manual.summary.contains("Manual 45.0%")
         || !manual.summary.contains("no automation lane")
         || !manual
             .target_summary
-            .contains("Cutoff 200.00 Hz → 8.000 kHz")
-        || !manual.target_summary.contains("Drive 0.00 dB → 18.00 dB")
+            .contains("Cutoff · filter1.cutoff 200.00 Hz → 8.000 kHz")
+        || !manual
+            .target_summary
+            .contains("Drive · filter1.drive 0.00 dB → 18.00 dB")
+        || manual.target_values.len() != 2
+        || manual.target_values[0].current_text != "1.000 kHz"
+        || manual.target_values[1].current_text != "8.10 dB"
+        || !manual
+            .target_value_summary
+            .contains("Cutoff · filter1.cutoff current 1.000 kHz within 200.00 Hz → 8.000 kHz")
         || !manual
             .accessibility_description
             .contains("Macro values are percentages")
@@ -9103,6 +9158,7 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
         || playing.automated != Some(0.625)
         || playing.input_value != 0.625
         || playing.input_source != MacroBaseInputSource::AutomationCursor
+        || playing.target_values[0].current_text != "2.000 kHz"
         || !playing
             .summary
             .contains("Automated 62.5% at the playing cursor")
@@ -9119,21 +9175,50 @@ pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
         || !bypassed_auto.summary.contains("Bypassed")
         || !bypassed_auto.summary.contains("dormant")
         || !bypassed_auto
+            .accessibility_description
+            .contains("Dormant mapped target values")
+        || !bypassed_auto
             .state_text
             .contains("neither the manual base nor automation")
         || bypassed_manual.drive_state != MacroBaseDriveState::Bypassed
+        || inverted.target_values[0].current_text != "1.500 kHz"
+        || !inverted.target_values[0].inverted
         || !inverted
             .target_summary
-            .contains("Cutoff 8.000 kHz → 200.00 Hz")
+            .contains("Cutoff · filter1.cutoff 8.000 kHz → 200.00 Hz")
         || inverted
             .target_summary
-            .contains("Cutoff 200.00 Hz → 8.000 kHz")
+            .contains("Cutoff · filter1.cutoff 200.00 Hz → 8.000 kHz")
+        || glide.target_values[0].current_text != "686.0 ms"
+        || !glide
+            .target_summary
+            .contains("Glide time · glide.time 20.0 ms → 1.50 s")
+        || many_targets
+            != [
+                "forge.filter1.cutoff",
+                "forge.filter2.cutoff",
+                "forge.osc1.pos",
+                "forge.osc2.pos",
+                "forge.osc1.level",
+                "forge.osc2.level",
+                "forge.glide.time",
+            ]
+        || many.target_values[2].current_text != "0.470"
+        || many.target_values[3].current_text != "0.530"
+        || many.target_values[6].current_text != "686.0 ms"
+        || missing.target_values[0].available
+        || missing.target_values[0].current_text != "unavailable"
+        || !missing
+            .accessibility_description
+            .contains("current unavailable")
         || unmapped.drive_state != MacroBaseDriveState::Unmapped
         || unmapped.active
         || !unmapped.state_text.contains("does not affect sound")
         || !report.invalid_manual_rejected
         || !report.invalid_automation_rejected
         || !report.invalid_endpoint_rejected
+        || !report.invalid_current_rejected
+        || !report.outside_span_current_rejected
     {
         return Err(format!(
             "macro base vector semantic mismatch: {}",

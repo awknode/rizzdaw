@@ -2978,9 +2978,9 @@ fn macro_strip_vectors_cover_destinations_endpoints_unmapped_and_reversible_edit
 }
 
 #[test]
-fn macro_base_vectors_cover_manual_automation_units_bypass_and_stopped_cursor() {
+fn macro_base_vectors_cover_manual_automation_units_values_bypass_and_stopped_cursor() {
     let report = vectors::validate_macro_base_vectors().unwrap();
-    assert_eq!(report.case_count, 8);
+    assert_eq!(report.case_count, 11);
     let case = |id: &str| report.cases.iter().find(|case| case.id == id).unwrap();
     let manual = case("manual-no-lane-with-units");
     assert_eq!(manual.value_text, "45.0%");
@@ -3006,7 +3006,29 @@ fn macro_base_vectors_cover_manual_automation_units_bypass_and_stopped_cursor() 
             .contains("neither the manual base nor automation")
     );
     let inverted = case("inverted-target-units");
-    assert!(inverted.target_summary.contains("8.000 kHz → 200.00 Hz"));
+    assert!(
+        inverted
+            .target_summary
+            .contains("filter1.cutoff 8.000 kHz → 200.00 Hz")
+    );
+    assert_eq!(inverted.target_values[0].current_text, "1.500 kHz");
+    assert!(inverted.target_values[0].inverted);
+    let glide = case("glide-milliseconds-to-seconds");
+    assert_eq!(glide.target_values[0].current_text, "686.0 ms");
+    assert!(glide.target_summary.contains("20.0 ms → 1.50 s"));
+    let many = case("many-targets-deterministic-order");
+    assert_eq!(many.target_values.len(), 7);
+    assert_eq!(many.target_values[0].target, "forge.filter1.cutoff");
+    assert_eq!(many.target_values[6].target, "forge.glide.time");
+    assert_eq!(many.target_values[2].current_text, "0.470");
+    let missing = case("missing-current-value-unavailable");
+    assert!(!missing.target_values[0].available);
+    assert_eq!(missing.target_values[0].current_text, "unavailable");
+    assert!(
+        missing
+            .accessibility_description
+            .contains("current unavailable")
+    );
     assert!(
         case("unmapped-manual")
             .state_text
@@ -3015,6 +3037,8 @@ fn macro_base_vectors_cover_manual_automation_units_bypass_and_stopped_cursor() 
     assert!(report.invalid_manual_rejected);
     assert!(report.invalid_automation_rejected);
     assert!(report.invalid_endpoint_rejected);
+    assert!(report.invalid_current_rejected);
+    assert!(report.outside_span_current_rejected);
 }
 
 #[test]

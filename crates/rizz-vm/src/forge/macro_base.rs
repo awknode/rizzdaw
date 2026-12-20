@@ -2,10 +2,11 @@
 //!
 //! A rack macro has a stored manual base. When a host automation lane exists,
 //! the value at the transport cursor can differ from that base. Hosts own the
-//! document, lane evaluation, transport, bypass state and publication; this
-//! module only formats the supplied observation consistently for native and
-//! plug-in control chrome/accessibility. It does not infer automation state or
-//! duplicate lane compilation, modulation or DSP.
+//! document, lane evaluation, transport, mapping curve, bypass state and
+//! publication; this module only formats the supplied observation consistently
+//! for native and plug-in control chrome/accessibility. It does not infer
+//! automation state, interpolate target values, or duplicate lane compilation,
+//! modulation or DSP.
 
 use rizz_dsp::forge::params::{Taper, V1};
 use serde::Serialize;
@@ -58,6 +59,10 @@ pub struct MacroTargetMapping {
     pub start: f64,
     pub end: f64,
     pub unit: String,
+    /// Host-evaluated physical value at the current macro input. `None` means
+    /// the host cannot know it; the shared contract must say unavailable rather
+    /// than inferring a value by interpolating the endpoints.
+    pub current: Option<f64>,
 }
 
 impl MacroTargetMapping {
@@ -83,16 +88,97 @@ impl MacroTargetMapping {
                 self.target
             ));
         }
+        if let Some(current) = self.current {
+            if !current.is_finite() {
+                return Err(format!(
+                    "{}: macro target current value must be finite",
+                    self.target
+                ));
+            }
+            let low = self.start.min(self.end);
+            let high = self.start.max(self.end);
+            let tolerance = 1e-12 * high.abs().max(low.abs()).max(1.);
+            if current < low - tolerance || current > high + tolerance {
+                return Err(format!(
+                    "{}: macro target current value must stay within the supplied endpoint span",
+                    self.target
+                ));
+            }
+            if let Some(descriptor) =
+                V1::get(self.target.strip_prefix("forge.").unwrap_or(&self.target))
+                && matches!(descriptor.taper, Taper::Linear | Taper::Log)
+                && descriptor.normalize(current).is_none()
+            {
+                return Err(format!(
+                    "{}: macro target current value is outside the canonical descriptor range",
+                    self.target
+                ));
+            }
+        }
         Ok(())
+    }
+
+    fn display_target(&self) -> &str {
+        self.target.strip_prefix("forge.").unwrap_or(&self.target)
     }
 
     pub fn summary(&self) -> String {
         format!(
-            "{} {} → {}",
+            "{} · {} {} → {}",
             self.caption,
+            self.display_target(),
             plain_unit_text(self.start, &self.unit),
             plain_unit_text(self.end, &self.unit)
         )
+    }
+
+    pub fn current_text(&self) -> String {
+        self.current
+            .map(|current| plain_unit_text(current, &self.unit))
+            .unwrap_or_else(|| "unavailable".into())
+    }
+
+    pub fn value_summary(&self) -> String {
+        format!(
+            "{} · {} current {} within {} → {}",
+            self.caption,
+            self.display_target(),
+            self.current_text(),
+            plain_unit_text(self.start, &self.unit),
+            plain_unit_text(self.end, &self.unit)
+        )
+    }
+}
+
+/// Machine-readable presentation of one host-supplied current target value.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroTargetValueView {
+    pub target: String,
+    pub caption: String,
+    pub start: f64,
+    pub end: f64,
+    pub unit: String,
+    pub inverted: bool,
+    pub current: Option<f64>,
+    pub available: bool,
+    pub current_text: String,
+    pub summary: String,
+}
+
+impl MacroTargetValueView {
+    pub fn new(mapping: &MacroTargetMapping) -> Self {
+        Self {
+            target: mapping.target.clone(),
+            caption: mapping.caption.clone(),
+            start: mapping.start,
+            end: mapping.end,
+            unit: mapping.unit.clone(),
+            inverted: mapping.end < mapping.start,
+            current: mapping.current,
+            available: mapping.current.is_some(),
+            current_text: mapping.current_text(),
+            summary: mapping.value_summary(),
+        }
     }
 }
 
@@ -121,7 +207,23 @@ pub fn forge_macro_target_mapping(
         start,
         end,
         unit: descriptor.unit.into(),
+        current: None,
     };
+    mapping.validate()?;
+    Ok(mapping)
+}
+
+/// Build a canonical Forge target mapping with the host-evaluated physical
+/// value at the current macro input. The value is host input evidence, not a
+/// shared interpolation of the endpoints.
+pub fn forge_macro_target_mapping_with_value(
+    target: &str,
+    start: f64,
+    end: f64,
+    current: f64,
+) -> Result<MacroTargetMapping, String> {
+    let mut mapping = forge_macro_target_mapping(target, start, end)?;
+    mapping.current = Some(current);
     mapping.validate()?;
     Ok(mapping)
 }
@@ -177,6 +279,8 @@ pub struct MacroBaseDescription {
     pub summary: String,
     pub state_text: String,
     pub target_summary: String,
+    pub target_values: Vec<MacroTargetValueView>,
+    pub target_value_summary: String,
     pub accessibility_description: String,
 }
 
@@ -297,13 +401,33 @@ pub fn macro_base_description(
         .map(MacroTargetMapping::summary)
         .collect::<Vec<_>>()
         .join("; ");
+    let target_values = observation
+        .mappings
+        .iter()
+        .map(MacroTargetValueView::new)
+        .collect::<Vec<_>>();
+    let target_value_summary = target_values
+        .iter()
+        .map(|value| value.summary.clone())
+        .collect::<Vec<_>>()
+        .join("; ");
     let target_sentence = if target_summary.is_empty() {
         "No mapped target units are available.".into()
     } else {
         format!("Mapped target ranges are {target_summary}.")
     };
-    let accessibility_description =
-        format!("{summary}. Macro values are percentages. {target_sentence} {state_text}.");
+    let target_value_sentence = if target_value_summary.is_empty() {
+        "No current mapped target values are available.".into()
+    } else if observation.bypassed {
+        format!(
+            "Dormant mapped target values at the current input would be {target_value_summary}."
+        )
+    } else {
+        format!("Mapped target values at the current input are {target_value_summary}.")
+    };
+    let accessibility_description = format!(
+        "{summary}. Macro values are percentages. {target_sentence} {target_value_sentence} {state_text}."
+    );
 
     Ok(MacroBaseDescription {
         manual: observation.manual,
@@ -321,6 +445,8 @@ pub fn macro_base_description(
         summary,
         state_text,
         target_summary,
+        target_values,
+        target_value_summary,
         accessibility_description,
     })
 }
@@ -409,6 +535,55 @@ mod tests {
         assert_eq!(view.input_source, MacroBaseInputSource::ManualBase);
         assert_eq!(view.value_text, "45.0%");
         assert!(view.summary.contains("no value at the cursor"));
+    }
+
+    #[test]
+    fn host_supplied_current_values_are_presented_without_shared_interpolation() {
+        let mut inverted = forge_macro_target_mapping("forge.filter1.cutoff", 8000., 200.).unwrap();
+        inverted.current = Some(1500.);
+        let view = macro_base_description(&MacroBaseObservation {
+            manual: 0.45,
+            automation: MacroAutomationCursor::NoLane,
+            bypassed: false,
+            mappings: vec![inverted],
+        })
+        .unwrap();
+        assert_eq!(view.target_values[0].current_text, "1.500 kHz");
+        assert!(view.target_values[0].inverted);
+        assert_eq!(
+            view.target_value_summary,
+            "Cutoff · filter1.cutoff current 1.500 kHz within 8.000 kHz → 200.00 Hz"
+        );
+
+        let missing = macro_base_description(&MacroBaseObservation {
+            manual: 0.45,
+            automation: MacroAutomationCursor::NoLane,
+            bypassed: false,
+            mappings: vec![mapping()],
+        })
+        .unwrap();
+        assert!(!missing.target_values[0].available);
+        assert_eq!(missing.target_values[0].current_text, "unavailable");
+        assert!(
+            missing
+                .accessibility_description
+                .contains("current unavailable")
+        );
+    }
+
+    #[test]
+    fn invalid_current_mapped_values_are_rejected() {
+        for current in [f64::NAN, f64::INFINITY, 199.9, 8000.1] {
+            assert!(
+                forge_macro_target_mapping_with_value("forge.filter1.cutoff", 200., 8000., current)
+                    .is_err(),
+                "current {current} accepted"
+            );
+        }
+        assert!(
+            forge_macro_target_mapping_with_value("forge.filter1.cutoff", 8000., 200., 1500.)
+                .is_ok()
+        );
     }
 
     #[test]
