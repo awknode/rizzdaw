@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "set": {
+    "osc1.table": "Night Gravel",
+    "osc1.pos": 0.36,
+    "osc1.level": 0.55,
+    "osc1.unison": 7,
+    "osc1.random": 0.72,
+    "osc1.detune": 0.94,
+    "osc1.spread": 0.47,
+    "osc1.blend": 0.82,
+    "osc2.level": 0.0,
+    "filter1.mode": "high",
+    "filter1.cutoff": 0.44,
+    "filter1.resonance": 0.1,
+    "env1.attack": 9e-05,
+    "env1.decay": 0.495,
+    "env1.sustain": 0.0,
+    "env1.release": 0.36,
+    "env2.attack": 0.0,
+    "env2.decay": 0.3,
+    "env2.sustain": 0.0,
+    "env2.release": 0.22
+  },
+  "route": [
+    {
+      "slot": 1,
+      "source": "env2",
+      "via": "velocity",
+      "dest": "filter1.cutoff",
+      "depth": 0.24
+    },
+    {
+      "slot": 2,
+      "source": "velocity",
+      "dest": "osc1.pos",
+      "depth": 0.48
+    }
+  ]
+}
