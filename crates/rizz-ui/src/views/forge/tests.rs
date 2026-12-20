@@ -1448,7 +1448,14 @@ fn mod_page_shows_live_source_destinations() {
             .count()
             > 0
     );
-    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
+    assert_eq!(
+        h.root()
+            .children_recursive()
+            .filter(|node| node.accesskit_node().label().as_deref()
+                == Some("lfo1 waveform preview"))
+            .count(),
+        1
+    );
 }
 
 fn mod_harness_with_editor(draft: Draft, editor: Editor) -> Harness<'static, (Editor, Draft)> {
@@ -1483,7 +1490,14 @@ fn lfo_section_synced_division_shows_labels_preview_and_inactive_scalars() {
             .count(),
         1
     );
-    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
+    assert_eq!(
+        h.root()
+            .children_recursive()
+            .filter(|node| node.accesskit_node().label().as_deref()
+                == Some("lfo1 waveform preview"))
+            .count(),
+        1
+    );
     let conversion = h
         .root()
         .children_recursive()
@@ -2156,7 +2170,14 @@ fn instrument_overview_modulation_card_is_visible_and_navigates() {
     h.get_by_label("Edit modulation").click();
     h.run_steps(3);
     assert_eq!(h.state().0.page, Page::Mod);
-    assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
+    assert_eq!(
+        h.root()
+            .children_recursive()
+            .filter(|node| node.accesskit_node().label().as_deref()
+                == Some("lfo1 waveform preview"))
+            .count(),
+        1
+    );
 }
 
 #[test]
