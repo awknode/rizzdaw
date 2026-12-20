@@ -30,6 +30,13 @@ pub struct MidiPlacement<'a> {
 }
 
 impl<'a> MidiPlacement<'a> {
+    /// A whole-tick translation exists only when the source begins exactly
+    /// on the recovered clock. Do not move a pasted attack by rounding a slip.
+    pub fn aligned_offset(&self) -> Option<i64> {
+        let tick = self.map.samples_to_ticks(Samples(self.src)).get();
+        (self.clock.frame(tick)? == self.src).then_some(tick)
+    }
+
     pub fn new(clip: &Clip, map: &'a ConstantTempoMap, native_rate: u32) -> Option<Self> {
         if native_rate == 0 {
             return None;
@@ -125,6 +132,8 @@ fn midi_tick_window_preserves_sub_tick_slips_across_rates() {
         (44_101, 1921..2880),
     ] {
         let slipped = clip.clone().with_source_offset(Samples(src)).unwrap();
+        let placement = MidiPlacement::new(&slipped, &map, 44_100).unwrap();
+        assert_eq!(placement.aligned_offset(), (src == 44_100).then_some(1920));
         assert_eq!(
             midi_tick_window(&slipped, &map, 44_100, 3840),
             Some(expected)

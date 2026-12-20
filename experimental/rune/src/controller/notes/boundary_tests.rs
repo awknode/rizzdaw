@@ -38,6 +38,117 @@ fn schedule(ctl: &DocumentController, id: TrackId) -> Result<Vec<CompiledNote>> 
 }
 
 #[test]
+fn across_clips_paste_owns_each_seam_and_rolls_back_late_failures() -> Result<()> {
+    let dir = Folder(std::env::temp_dir().join(format!("seams-{}", ClipId::new())));
+    fs::create_dir(&dir.0)?;
+    let path = DocumentController::create(&dir.0.join("Seams.rizz"))?;
+    let mut ctl = DocumentController::open(path, true)?;
+    let track = ctl.add_forge_track("Floor Pillow")?;
+    let a = ctl.project().track(track).unwrap().clips()[0].clone();
+    let b = ctl.append_midi(track)?;
+    let c = ctl.append_midi(track)?;
+    let get = |ctl: &DocumentController, id| {
+        ctl.project()
+            .track(track)
+            .unwrap()
+            .clip(id)
+            .unwrap()
+            .clone()
+    };
+    let point = |start, key, duration| Note {
+        start,
+        key,
+        duration,
+        velocity: 99,
+    };
+    // Deliberately unsorted: the first attack releases exactly at the seam;
+    // the doubled attack at the seam belongs to the next clip.
+    let notes = [
+        point(120 + BAR, 75, 60),
+        point(120, 72, 120),
+        point(0, 70, 120),
+        point(120, 72, 90),
+    ];
+    let at = END - 120;
+    ctl.trim_clip(c, TrimEdge::End, -120)?;
+    // The original note has one remaining tick when the source is slipped.
+    // Its scheduled attack, not its stored start, occupies the destination.
+    ctl.insert_note(&get(&ctl, c), 0, 75, 61, 100)?;
+    ctl.slip_clip(c, 60)?;
+    let slipped = ctl.project().clone();
+    assert!(
+        ctl.paste_notes_across(&a, &notes, at)
+            .unwrap_err()
+            .to_string()
+            .contains("already starts")
+    );
+    assert!(Arc::ptr_eq(&slipped, ctl.project()));
+    assert!(ctl.undo()? && ctl.undo()?);
+    ctl.slip_clip(c, 60)?;
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    assert!(ctl.paste_notes(&a, &notes, at).is_err());
+    assert!(
+        ctl.paste_notes_across(&a, &[point(0, 70, 121), notes[1]], at)
+            .is_err()
+    );
+    assert!(ctl.paste_notes_across(&a, &notes, i64::MAX).is_err());
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    // A gap in an otherwise silent part of the phrase still blocks the edit.
+    ctl.trim_clip(b, TrimEdge::End, -1)?;
+    let gap = ctl.project().clone();
+    assert!(
+        ctl.paste_notes_across(&a, &notes, at)
+            .unwrap_err()
+            .to_string()
+            .contains("Gap")
+    );
+    assert!(Arc::ptr_eq(&gap, ctl.project()));
+    assert!(ctl.undo()?);
+    ctl.insert_note(&get(&ctl, c), 60, 75, 20, 100)?;
+    let collision = ctl.project().clone();
+    assert!(
+        ctl.paste_notes_across(&a, &notes, at)
+            .unwrap_err()
+            .to_string()
+            .contains("already starts")
+    );
+    assert!(Arc::ptr_eq(&collision, ctl.project()));
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert_eq!(ctl.paste_notes_across(&a, &notes, at)?, (0..1, 3));
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    assert_eq!(
+        DocumentController::midi_grid(&get(&ctl, b))?.notes,
+        [point(0, 72, 120), point(0, 72, 90)]
+    );
+    assert_eq!(
+        DocumentController::midi_grid(&get(&ctl, c))?.notes,
+        [point(60, 75, 60)]
+    );
+    assert!(ctl.paste_notes_across(&a, &notes, at).is_err());
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert!(ctl.redo()?);
+    let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+    let score = schedule(&reopened, track)?;
+    assert_eq!(score.len(), 4);
+    for (tick, key, length) in [
+        (at, 70, 120),
+        (END, 72, 120),
+        (END, 72, 90),
+        (END + BAR, 75, 60),
+    ] {
+        assert!(
+            score
+                .iter()
+                .any(|n| n.key == key && n.start == tick * 25 && n.off == (tick + length) * 25)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn six_boundaries_distinguish_rejected_placements_from_trimmed_attacks() -> Result<()> {
     let dir = Folder(std::env::temp_dir().join(format!("edges-{}", ClipId::new())));
     fs::create_dir(&dir.0)?;

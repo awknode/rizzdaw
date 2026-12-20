@@ -163,7 +163,7 @@ pub(super) fn anchor(s: &mut Studio, source: &Arc<Clip>, tick: i64) {
     s.notes.selected = None;
     s.notes.batch.clear();
     s.notes.batch.at = Some((Arc::downgrade(source), tick));
-    s.notice = format!("Paste at tick {tick} · Ctrl+V");
+    s.notice = format!("Paste at tick {tick} · Ctrl+V here · Ctrl+Shift+V across adjacent clips");
 }
 
 pub(super) fn marquee(
@@ -222,6 +222,41 @@ fn paste(s: &mut Studio, source: &Arc<Clip>, notes: &[MidiNote], at: i64) {
         if let Some(first) = notes.iter().min_by_key(|n| n.start) {
             reveal_note(s, &clip, at, first.key);
         }
+    }
+}
+
+pub(super) fn paste_across(s: &mut Studio) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Some(at) = s.notes.batch.insertion(&source) else {
+        s.notice = "Shift-click an empty cell to place the phrase first".into();
+        return;
+    };
+    let copied = s.notes.batch.clipboard.clone();
+    let Some(first) = copied.iter().min_by_key(|n| n.start) else {
+        s.notice = "Copy notes first · Ctrl+C".into();
+        return;
+    };
+    let mut result = None;
+    s.run(|ctl| {
+        result = Some(ctl.paste_notes_across(&source, &copied, at)?);
+        Ok(())
+    });
+    if let Some((inserted, count)) = result
+        && let Some(clip) = current(s).filter(|c| c.id() == source.id()).cloned()
+    {
+        let local = inserted.len();
+        replace(s, inserted);
+        reveal_note(s, &clip, at, first.key);
+        s.notice = format!(
+            "Pasted {} notes · {count} clips · {local} selected here",
+            copied.len()
+        );
     }
 }
 

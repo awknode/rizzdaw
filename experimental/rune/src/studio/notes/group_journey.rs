@@ -40,6 +40,60 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn explicit_paste_across_keeps_clip_local_selection_and_one_undo() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    key(&mut rt, rune::Key::Command('c'));
+    let original = rt.state.song.doc().clone();
+    let source = current(&rt.state).unwrap().clone();
+    let index = rt.state.track;
+    let next = original.tracks()[index]
+        .clips()
+        .iter()
+        .find(|c| c.start() == source.end())
+        .unwrap();
+    let first = published(&rt.state).len();
+    let second = Controller::midi_grid(next)?.notes.len();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    batch::anchor(&mut rt.state, &source, 14_880);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Command('v'));
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    let event = rune::KeyEvent {
+        key: rune::Key::Command('v'),
+        mods: Mods {
+            cmd: true,
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.song.ctl.undo_stack().undo_len(),
+        depth + 1,
+        "{}",
+        rt.state.notice
+    );
+    assert_eq!(published(&rt.state)[first], (64, 14_880, 360, 87));
+    let destination = rt.state.song.doc().tracks()[index].clip(next.id()).unwrap();
+    let note = Controller::midi_grid(destination)?.notes[second];
+    assert_eq!(
+        (note.key, note.start, note.duration, note.velocity),
+        (66, 0, 194, 96)
+    );
+    assert_eq!(
+        batch::indices(&rt.state, current(&rt.state).unwrap()),
+        [first]
+    );
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn open_roll_select_all_and_transpose_without_a_grid_click() -> anyhow::Result<()> {
     use rune::{AppSpec, Env, Key, KeyEvent};
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

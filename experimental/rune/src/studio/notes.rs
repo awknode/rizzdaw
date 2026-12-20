@@ -562,6 +562,15 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if !mods.shift {
         return batch::shortcut(s, event, tx);
     }
+    if !tx.text_focused()
+        && !mods.alt
+        && (mods.ctrl || mods.cmd)
+        && matches!(event.key, rune::Key::Command('v' | 'V'))
+    {
+        batch::paste_across(s);
+        tx.instant();
+        return true;
+    }
     if tx.text_focused() || mods.cmd || mods.ctrl || mods.alt || mods.logo {
         return false;
     }
@@ -1876,7 +1885,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrows select, Enter seeks. Shift+Up/Down transposes the selection one semitone. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+D duplicates. Delete removes selection.",
+            "Piano roll for {}. Arrows select, Enter seeks. Shift+Up/Down transposes the selection one semitone. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(rows as usize)

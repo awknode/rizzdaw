@@ -8,6 +8,7 @@ mod group_tests;
 #[cfg(test)]
 #[path = "notes/quantize_tests.rs"]
 mod quantize_tests;
+mod seam;
 mod smf;
 
 use super::{DocumentController, project};
@@ -88,6 +89,18 @@ pub struct Grid {
 }
 
 impl Grid {
+    fn write(mut self, clip: &Clip) -> Result<Arc<Clip>> {
+        let midi = &mut self.fields[PATTERN]["midi"];
+        midi["step"] = json!(self.step);
+        midi["notes"] = json!(self.notes);
+        self.fields.sort_all_objects();
+        let raw = self.fields.to_string();
+        ensure!(raw.len() <= MAX_BYTES, "Pattern too large");
+        Ok(Arc::new(
+            clip.clone().with_passthrough(Passthrough::from_json(raw)),
+        ))
+    }
+
     /// Bound the write by both the pattern and the placement on the timeline.
     pub fn step_fits(&self, window: &std::ops::Range<i64>, tick: i64, duration: i64) -> bool {
         let end = (self.bars * BAR).min(window.end);
@@ -271,17 +284,7 @@ impl DocumentController {
         if !edit(&mut grid)? {
             return self.audio.ensure_ready();
         }
-        let midi = &mut grid.fields[PATTERN]["midi"];
-        midi["step"] = json!(grid.step);
-        midi["notes"] = json!(grid.notes);
-        grid.fields.sort_all_objects();
-        let raw = grid.fields.to_string();
-        ensure!(raw.len() <= MAX_BYTES, "Pattern too large");
-        *clip = Arc::new(
-            (**clip)
-                .clone()
-                .with_passthrough(Passthrough::from_json(raw)),
-        );
+        *clip = grid.write(clip)?;
         *track = Arc::new((**track).clone().with_clips(clips));
         self.publish_midi(Arc::new((**doc).clone().with_tracks(tracks)), label)
     }
