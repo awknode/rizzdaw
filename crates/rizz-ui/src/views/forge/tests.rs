@@ -8531,6 +8531,18 @@ fn filter_frequency_ruler_keyboard_cent_octave_and_accesskit_moves() {
     assert!(inspection_value.contains("nearest musical pitch"));
     assert!(inspection_value.contains("G5, 34.76 cents sharp"));
     assert!(inspection_value.contains("does not quantize the frequency"));
+    let ruler_help = h
+        .get_by_label(label)
+        .accesskit_node()
+        .description()
+        .unwrap_or_default();
+    assert!(ruler_help.contains("semitones"), "{ruler_help}");
+    assert!(ruler_help.contains("octaves"), "{ruler_help}");
+    assert!(ruler_help.contains("cents offset"), "{ruler_help}");
+    assert!(
+        ruler_help.contains("refuse endpoint overflow"),
+        "{ruler_help}"
+    );
     h.get_by_label(label).focus();
     h.run_steps(2);
     let initial = h.state().1.plain("filter1.cutoff").unwrap();
@@ -8555,7 +8567,31 @@ fn filter_frequency_ruler_keyboard_cent_octave_and_accesskit_moves() {
         "cent reversal result {initial} -> {returned}"
     );
 
-    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    let semitone = h.state().1.plain("filter1.cutoff").unwrap();
+    assert!(
+        (semitone / initial - 2_f64.powf(1. / 12.)).abs() < 1e-5,
+        "one semitone result {initial} -> {semitone}"
+    );
+    let semitone_value = h
+        .get_by_label(label)
+        .accesskit_node()
+        .value()
+        .expect("frequency ruler semitone inspection value");
+    assert!(
+        semitone_value.contains("34.76 cents sharp"),
+        "cents offset was not preserved: {semitone_value}"
+    );
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    let semitone_returned = h.state().1.plain("filter1.cutoff").unwrap();
+    assert!(
+        (semitone_returned / initial - 1.).abs() < 1e-5,
+        "semitone reversal result {initial} -> {semitone_returned}"
+    );
+
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowUp);
     h.run_steps(3);
     let octave = h.state().1.plain("filter1.cutoff").unwrap();
     assert!(
@@ -8576,6 +8612,63 @@ fn filter_frequency_ruler_keyboard_cent_octave_and_accesskit_moves() {
     assert!(
         (decremented / octave - 1.).abs() < 1e-5,
         "accesskit reversal {octave} -> {decremented}"
+    );
+}
+
+#[test]
+fn filter_frequency_ruler_keyboard_pitch_endpoint_refusal_is_nonmutating() {
+    let mut d = fixture();
+    d.set_plain("filter1.cutoff", 19_000.).unwrap();
+    let before = d.patch().clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(4);
+    let label = "Filter 1 cutoff frequency ruler landmark";
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    let revision = h.state().1.edit_revision();
+
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
+    assert_eq!(h.state().1.edit_revision(), revision);
+    let labels = h
+        .root()
+        .children_recursive()
+        .filter_map(|node| node.accesskit_node().label())
+        .collect::<Vec<_>>();
+    assert!(
+        labels.iter().any(|label| {
+            label.contains("pitch step by 1 semitone")
+                && label.contains("upper endpoint")
+                && label.contains("refusal is nonmutating")
+        }),
+        "endpoint refusal was not reported: {labels:?}; editor error {:?}",
+        h.state().0.error
+    );
+    assert!(
+        h.get_by_label(label).is_focused(),
+        "frequency ruler lost focus after endpoint refusal"
+    );
+
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert!(
+        (h.state().1.plain("filter1.cutoff").unwrap() / 19_000. - 0.5).abs() < 1e-5,
+        "octave step after refusal"
     );
 }
 

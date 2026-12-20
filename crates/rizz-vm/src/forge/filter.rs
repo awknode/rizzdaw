@@ -10,7 +10,7 @@
 use super::analysis::Response;
 use super::control::{
     ControlSection, Gesture, LogicalRect, Role, ScalarControl, ScalarGestureEnd, ScalarTransaction,
-    readout,
+    readout, wire,
 };
 use super::direct::{
     DirectScalar, restore_representation as restore_scalar_representation, write_wires,
@@ -109,6 +109,10 @@ pub const FILTER_RESPONSE_CONTROL_PAIR_SPACING: f32 = 16.;
 pub const FILTER_FREQUENCY_OCTAVE_STEP: f64 = 1.;
 /// Canonical fine-cent command size exposed by the editable frequency landmark.
 pub const FILTER_FREQUENCY_CENT_STEP: f64 = 1.;
+/// Canonical keyboard pitch-step size in semitones. The normalized axis is
+/// logarithmic, so exact semitone and octave steps preserve the starting
+/// cents offset instead of rounding the frequency to a musical pitch.
+pub const FILTER_FREQUENCY_SEMITONE_STEP: f64 = 1.;
 
 const FILTER_FREQUENCY_LANDMARKS: [(f64, bool); 10] = [
     (20., true),
@@ -861,6 +865,17 @@ pub fn filter_pair_interval_view(
     ))
 }
 
+/// Musical interval unit for strict keyboard pitch steps. Semitone and
+/// octave steps are exact normalized-axis moves; unlike continuous octave/cent
+/// moves they refuse endpoint overflow rather than clamping, because clamping
+/// would break the starting cents offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilterFrequencyPitchStepUnit {
+    Semitone,
+    Octave,
+}
+
 /// Editable cutoff landmark and fixed frequency ruler under the response
 /// preview. The landmark writes the same canonical cutoff wire as the rotary
 /// cutoff control; octave and fine-cent movement are semantic ratio edits,
@@ -877,8 +892,10 @@ pub struct FilterFrequencyRulerView {
     pub cutoff_text: String,
     pub inspection: FrequencyInspectionView,
     pub octave_step: f64,
+    pub semitone_step: f64,
     pub cent_step: f64,
     pub octave_normalized_step: f64,
+    pub semitone_normalized_step: f64,
     pub cent_normalized_step: f64,
     pub editable: bool,
     pub disabled_reason: Option<String>,
@@ -956,8 +973,10 @@ fn frequency_ruler_view(
         cutoff_text: cutoff_text.clone(),
         inspection: inspection.clone(),
         octave_step: FILTER_FREQUENCY_OCTAVE_STEP,
+        semitone_step: FILTER_FREQUENCY_SEMITONE_STEP,
         cent_step: FILTER_FREQUENCY_CENT_STEP,
         octave_normalized_step,
+        semitone_normalized_step: octave_normalized_step / 12.,
         cent_normalized_step: octave_normalized_step / 1200.,
         editable: direct_manipulation_enabled,
         disabled_reason,
@@ -967,7 +986,7 @@ fn frequency_ruler_view(
             cutoff_x * 100.,
             inspection.accessibility_text,
         ),
-        accessibility_help: "Drag horizontally across the logarithmic ruler to edit cutoff. Semantic octave commands multiply or divide frequency by two; fine-cent commands move one cent. Movement saturates exactly at the descriptor endpoints, and cancellation restores the opening value.".into(),
+        accessibility_help: "Drag horizontally across the logarithmic ruler to edit cutoff. Keyboard pitch steps move by semitones, shifted pitch steps move by octaves, and exact musical intervals preserve the starting cents offset. Fine-cent commands move one cent. Pitch steps refuse endpoint overflow instead of clamping; continuous movement saturates exactly at the descriptor endpoints, and cancellation restores the opening value.".into(),
         focus_order: 6,
     })
 }
@@ -1081,6 +1100,59 @@ impl FilterFrequencyEdit {
             return Err("Forge frequency cent move must be finite".into());
         }
         self.move_octaves(draft, cents / 1200.)
+    }
+
+    /// Move by a signed whole number of strict musical pitch steps in
+    /// normalized logarithmic axis space. Because the move is additive on the
+    /// canonical axis, exact semitone and octave intervals preserve the
+    /// starting cents offset and do not round through physical Hz. If the
+    /// resulting position would pass either descriptor endpoint, the step
+    /// rejects before mutation instead of clamping into a different cents
+    /// offset. A step that lands exactly on an endpoint is accepted.
+    pub fn step_pitch(
+        &mut self,
+        draft: &mut Draft,
+        unit: FilterFrequencyPitchStepUnit,
+        steps: i32,
+    ) -> Result<bool, String> {
+        self.transaction.validate(draft)?;
+        let control = self.transaction.control();
+        let descriptor = control.descriptor();
+        let octave_normalized_step =
+            2_f64.ln() / (f64::from(descriptor.max) / f64::from(descriptor.min)).ln();
+        let steps_per_octave = match unit {
+            FilterFrequencyPitchStepUnit::Semitone => 12.,
+            FilterFrequencyPitchStepUnit::Octave => 1.,
+        };
+        let delta = octave_normalized_step * f64::from(steps) / steps_per_octave;
+        let target = control.normalized() + delta;
+        if !(0. ..=1.).contains(&target) {
+            let upper = delta.is_sign_positive();
+            let endpoint_wire = wire(descriptor, if upper { 1. } else { 0. });
+            let endpoint_text = readout(descriptor, &endpoint_wire);
+            let endpoint = if upper { "upper" } else { "lower" };
+            let unit_text = match (unit, steps == 1 || steps == -1) {
+                (FilterFrequencyPitchStepUnit::Semitone, true) => "semitone",
+                (FilterFrequencyPitchStepUnit::Semitone, false) => "semitones",
+                (FilterFrequencyPitchStepUnit::Octave, true) => "octave",
+                (FilterFrequencyPitchStepUnit::Octave, false) => "octaves",
+            };
+            return Err(format!(
+                "Forge {} pitch step by {steps} {unit_text} would pass the {endpoint} endpoint at {endpoint_text}; refusal is nonmutating",
+                control.key()
+            ));
+        }
+        self.transaction.change(draft, Gesture::SetPosition(target))
+    }
+
+    /// Strict signed whole-semitone pitch step.
+    pub fn step_semitones(&mut self, draft: &mut Draft, steps: i32) -> Result<bool, String> {
+        self.step_pitch(draft, FilterFrequencyPitchStepUnit::Semitone, steps)
+    }
+
+    /// Strict signed whole-octave pitch step.
+    pub fn step_octaves(&mut self, draft: &mut Draft, steps: i32) -> Result<bool, String> {
+        self.step_pitch(draft, FilterFrequencyPitchStepUnit::Octave, steps)
     }
 
     /// Inspect the exact rollback state without mutating the draft. The state

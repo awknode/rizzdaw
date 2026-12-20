@@ -21,6 +21,13 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+#[derive(Clone, Copy)]
+enum FrequencyRulerKeyStep {
+    Cent,
+    Semitone,
+    Octave,
+}
+
 pub(super) type OscillatorSectionCache = (
     OscillatorSectionSettings,
     u32,
@@ -469,6 +476,7 @@ impl Editor {
                     response.id,
                     egui::EventFilter {
                         horizontal_arrows: true,
+                        vertical_arrows: true,
                         ..Default::default()
                     },
                 );
@@ -481,28 +489,48 @@ impl Editor {
                 - input.num_accesskit_action_requests(response.id, Action::Decrement) as i32
         });
         if response.has_focus() || accesskit_direction != 0 {
-            let (left, right, shift) = ui.input(|input| {
+            let (left, right, up, down, shift) = ui.input(|input| {
                 (
                     input.key_pressed(egui::Key::ArrowLeft),
                     input.key_pressed(egui::Key::ArrowRight),
+                    input.key_pressed(egui::Key::ArrowUp),
+                    input.key_pressed(egui::Key::ArrowDown),
                     input.modifiers.shift,
                 )
             });
-            let key_direction = if response.has_focus() {
-                right as i32 - left as i32
+            let (horizontal_direction, vertical_direction) = if response.has_focus() {
+                (right as i32 - left as i32, up as i32 - down as i32)
             } else {
-                0
+                (0, 0)
             };
-            for (direction, octave_move) in [(key_direction, shift), (accesskit_direction, false)] {
+            for (direction, step) in [
+                (
+                    horizontal_direction,
+                    if shift {
+                        FrequencyRulerKeyStep::Octave
+                    } else {
+                        FrequencyRulerKeyStep::Cent
+                    },
+                ),
+                (
+                    vertical_direction,
+                    if shift {
+                        FrequencyRulerKeyStep::Octave
+                    } else {
+                        FrequencyRulerKeyStep::Semitone
+                    },
+                ),
+                (accesskit_direction, FrequencyRulerKeyStep::Cent),
+            ] {
                 if direction != 0
                     && !host_reserved
                     && let Some(mut edit) =
                         crate::vm::forge::filter::FilterFrequencyEdit::begin(d, number)
                 {
-                    let result = if octave_move {
-                        edit.move_octaves(d, f64::from(direction))
-                    } else {
-                        edit.move_cents(d, f64::from(direction))
+                    let result = match step {
+                        FrequencyRulerKeyStep::Cent => edit.move_cents(d, f64::from(direction)),
+                        FrequencyRulerKeyStep::Semitone => edit.step_semitones(d, direction),
+                        FrequencyRulerKeyStep::Octave => edit.step_octaves(d, direction),
                     }
                     .and_then(|_| edit.commit(d));
                     if let Err(error) = result {

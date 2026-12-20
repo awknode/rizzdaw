@@ -423,7 +423,7 @@ impl Editor {
                     }
                 }
                 if let Some(error) = &self.error {
-                    ui.colored_label(theme::WARNING, error);
+                    describe(ui.colored_label(theme::WARNING, error), error, error);
                 }
             });
             if self.direct_drag.is_some() && !ui.input(|input| input.focused) {
