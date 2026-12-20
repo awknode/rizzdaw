@@ -218,10 +218,13 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
                 Ok(()) => {
                     s.typing.ready = true;
                     // Released while loading? Never play a late attack.
-                    let mut attacks: Vec<_> = (0..KEYS.len())
-                        .filter(|i| s.typing.held & (1 << i) != 0)
-                        .map(|i| note(i, true))
-                        .collect();
+                    let mut attacks = Vec::new();
+                    crate::midiin::replay_expression(s, &mut attacks);
+                    attacks.extend(
+                        (0..KEYS.len())
+                            .filter(|i| s.typing.held & (1 << i) != 0)
+                            .map(|i| note(i, true)),
+                    );
                     keybed::replay(s, &mut attacks);
                     crate::midiin::replay(s, &mut attacks);
                     send(s, &attacks);

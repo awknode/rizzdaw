@@ -30,6 +30,9 @@ pub struct State {
     // Only gates accepted for this monitor epoch, never the recorder's full
     // sounding set (which can span blur, Stop, or a change of instrument).
     gates: Vec<MonitorEvent>,
+    // Last accepted value for each instrument-wide control during preparation.
+    // Unlike a controller backlog this stays bounded even on a slow machine.
+    expression: [Option<MonitorEvent>; 3],
     connected_id: Option<String>,
     ports: Ports,
     selected: Option<usize>,
@@ -106,7 +109,14 @@ fn panic_input(s: &mut Studio) {
 
 pub(crate) fn reset_gates(s: &mut Studio) {
     s.midiin.gates.clear();
+    s.midiin.expression = [None; 3];
     s.midiin.input.clear_monitor_events();
+}
+
+pub(crate) fn replay_expression(s: &Studio, events: &mut Vec<MonitorEvent>) {
+    if monitoring(s) {
+        events.extend(s.midiin.expression.iter().flatten().copied());
+    }
 }
 
 pub(crate) fn replay(s: &Studio, events: &mut Vec<MonitorEvent>) {
@@ -176,6 +186,9 @@ fn route_input(s: &mut Studio, tx: &mut Tx) -> bool {
                 MonitorEvent::NoteOff { note_id, .. } => s.midiin.gates.retain(|gate| {
                     !matches!(gate, MonitorEvent::NoteOn { note_id: id, .. } if *id == note_id)
                 }),
+                MonitorEvent::Bend { .. } => s.midiin.expression[0] = Some(event),
+                MonitorEvent::Wheel { .. } => s.midiin.expression[1] = Some(event),
+                MonitorEvent::Pressure { .. } => s.midiin.expression[2] = Some(event),
                 _ => {}
             }
         }
@@ -660,6 +673,58 @@ mod tests {
         writer.receive(0, msg, std::time::Instant::now());
         rt.frame(0.016);
         rt.frame(0.016);
+    }
+
+    #[test]
+    fn cold_monitor_restores_last_expression_before_surviving_gates() -> anyhow::Result<()> {
+        use super::{MonitorEvent, replay, replay_expression, toggle_monitor};
+        let (_folder, mut studio) = studio("cold-expression")?;
+        let track = studio.song.ctl.add_forge_track("Ballast")?;
+        studio.song.reindex();
+        studio.select_track(
+            studio
+                .song
+                .doc()
+                .tracks()
+                .iter()
+                .position(|t| t.id() == track)
+                .unwrap(),
+        );
+        studio.switch(crate::Page::Record);
+        let mut writer = studio.midiin.input.inject("Keys");
+        toggle_monitor(&mut studio);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        for message in [
+            &[0xe0, 0, 96][..],
+            &[0xb0, 1, 5],
+            &[0xb1, 1, 127],
+            &[0xd0, 127],
+            &[0xb0, 121, 0],
+            &[0x90, 60, 96],
+        ] {
+            writer.receive(0, message, std::time::Instant::now());
+        }
+        rt.update(|s, tx| {
+            super::poll(s, tx);
+        });
+        let mut events = Vec::new();
+        replay_expression(&rt.state, &mut events);
+        replay(&rt.state, &mut events);
+        assert!(matches!(
+            events.as_slice(),
+            [
+                MonitorEvent::Bend { value: 0., .. },
+                MonitorEvent::Wheel { value: 1., .. },
+                MonitorEvent::Pressure { value: 0., .. },
+                MonitorEvent::NoteOn { pitch: 60, .. }
+            ]
+        ));
+        crate::typing::cancel(&mut rt.state);
+        events.clear();
+        replay_expression(&rt.state, &mut events);
+        replay(&rt.state, &mut events);
+        assert!(events.is_empty());
+        Ok(())
     }
 
     #[test]
