@@ -771,6 +771,55 @@ fn paste_preview_expires_after_undo_to_the_same_snapshot() -> anyhow::Result<()>
 }
 
 #[test]
+fn notes_escape_dismisses_draft_before_leaving_standalone_roll() -> anyhow::Result<()> {
+    use rune::{AppSpec, Env, Key};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/night-market/Night Market.rizz.json");
+    let mut studio = Studio::new(crate::Score::load(&path, true)?);
+    studio.switch(crate::Page::Notes);
+    let size = (1920., 1080.);
+    let mut rt = AppSpec {
+        on_key: Some(crate::studio_key),
+        ..AppSpec::without_init("Studio", size, crate::view)
+    }
+    .with_state(studio)
+    .on_key_capture(crate::studio_key_capture)
+    .headless_runtime(size, Env::new(true, 1.));
+    rt.frame(0.);
+    rt.click(&cell_key(&rt.state, 64, 240));
+    rt.frame(0.016);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    let original = rt.state.song.doc().clone();
+    let revision = rt.state.song.ctl.document_revision();
+    let primary = selected_note_index(&rt.state, current(&rt.state).unwrap());
+    assert!(primary.is_some());
+    for (shortcut, field) in [("i", "notes-ratchet-entry"), ("r", "notes-repeat-entry")] {
+        key(&mut rt, Key::Text(shortcut.into()));
+        rt.frame(0.016);
+        rt.update(|_, tx| assert!(tx.focus_within(field)));
+        rt.paste("zsxawd");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        assert!(rt.find(field).is_some());
+        key(&mut rt, Key::Escape);
+        rt.frame(0.016);
+        assert!(rt.state.page == crate::Page::Notes);
+        assert!(rt.find(field).is_none());
+        rt.update(|_, tx| assert!(tx.focus_within("notes-grid")));
+        assert_eq!(
+            selected_note_index(&rt.state, current(&rt.state).unwrap()),
+            primary
+        );
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    }
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.page == crate::Page::Arrange);
+    Ok(())
+}
+
+#[test]
 fn open_roll_select_all_and_transpose_without_a_grid_click() -> anyhow::Result<()> {
     use rune::{AppSpec, Env, Key, KeyEvent};
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

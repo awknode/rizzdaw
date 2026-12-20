@@ -159,6 +159,28 @@ pub(super) fn cancel(s: &mut Studio) {
     }
 }
 
+// The application previews Escape before the focused descendant. Require
+// that the draft owns focus so an unmounted editor cannot intercept it.
+pub(super) fn dismiss(s: &mut Studio, tx: &mut Tx) -> bool {
+    let Some(target) = &s.notes.length.target else {
+        return false;
+    };
+    let (field, back) = match target.command {
+        Command::Length(_) => ("notes-length-entry", "notes-toolbar"),
+        Command::Repeat => ("notes-repeat-entry", "notes-grid"),
+        Command::Ratchet => ("notes-ratchet-entry", "notes-grid"),
+        Command::Onsets => ("notes-onsets-entry", "notes-grid"),
+        Command::Move(_) => ("notes-apply-move", "notes-grid"),
+    };
+    if !tx.focus_within(field) {
+        return false;
+    }
+    cancel(s);
+    tx.focus(back, false);
+    tx.instant();
+    true
+}
+
 pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
     if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
         s.notice = "Finish the note gesture first".into();

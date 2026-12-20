@@ -946,6 +946,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     tour::dismiss(s);
                     return true;
                 }
+                if notes::dismiss_entry(s, tx) {
+                    return true;
+                }
                 s.switch(Page::Arrange);
                 tx.focus("arrangement", true);
                 return true;

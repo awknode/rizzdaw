@@ -373,6 +373,10 @@ fn select(s: &mut Studio, index: usize) {
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
 
+pub(super) fn dismiss_entry(s: &mut Studio, tx: &mut Tx) -> bool {
+    length::dismiss(s, tx)
+}
+
 // Only follow an index across a successful, order-preserving edit of its
 // exact source. Undo, clip replacement and stale callbacks invalidate it.
 fn edit(
