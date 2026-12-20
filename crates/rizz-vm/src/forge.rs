@@ -5,6 +5,7 @@ use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, RATE_PATTERNS, Taper, V1}
 use serde::Serialize;
 use serde_json::{Value, json};
 pub mod analysis;
+pub mod bank;
 pub mod browser;
 pub mod compare;
 pub mod control;
@@ -13,13 +14,16 @@ pub mod editor;
 pub mod embedding;
 pub mod envelope;
 pub mod filter;
+pub mod keybed;
 pub mod lfo;
+pub mod macro_base;
 pub mod macro_strip;
 pub mod matrix;
 pub mod modulation;
 pub mod oscillator;
 pub mod peak;
 pub mod performance;
+pub mod replacement;
 pub mod touch;
 pub mod vectors;
 pub mod voice;
@@ -467,7 +471,14 @@ impl Draft {
         let scalar_equal = DESCRIPTORS
             .iter()
             .all(|descriptor| self.value(descriptor.key) == factory_draft.value(descriptor.key));
-        scalar_equal && self.routes() == factory_draft.routes()
+        scalar_equal
+            && self.routes() == factory_draft.routes()
+            && RATE_PATTERNS.iter().all(|key| {
+                modulation::rate_pattern_values_equal(
+                    self.current["set"].get(key),
+                    factory_draft.current["set"].get(key),
+                )
+            })
     }
     /// Canonical Option A factory-modified state. This is a whole-patch
     /// semantic comparison, not a host-parameter-only comparison: matrix

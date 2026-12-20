@@ -9,6 +9,23 @@ use super::super::modulation::RouteField;
 use super::super::{Draft, Target, json};
 use serde::Serialize;
 
+/// Serialized witnesses for preset versus effective signed-depth presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixDepthPresentationVectorReport {
+    pub neutral_preset_depth_text: String,
+    pub neutral_effective_depth_text: String,
+    pub neutral_display_text: String,
+    pub neutral_effective_line_text: String,
+    pub neutral_preset_line_text: String,
+    pub neutral_accessibility_value: String,
+    pub overridden_preset_depth_text: String,
+    pub overridden_effective_depth_text: String,
+    pub overridden_display_text: String,
+    pub overridden_effective_line_text: String,
+    pub overridden_preset_line_text: String,
+    pub overridden_accessibility_value: String,
+}
+
 /// Machine-readable evidence for the cohesive modulation-matrix section.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MatrixSectionVectorReport {
@@ -21,6 +38,7 @@ pub struct MatrixSectionVectorReport {
     pub via_choice_count: usize,
     pub destination_choice_count: usize,
     pub exact_edit_values: [String; 4],
+    pub depth_presentation: MatrixDepthPresentationVectorReport,
     pub negative_depth_normalized: f64,
     pub removal_cleared_route_and_override: bool,
     pub cancel_restored_opening_patch: bool,
@@ -68,6 +86,7 @@ fn hit_geometry_valid(view: &MatrixSectionView) -> bool {
             row.via.bounds,
             row.destination.bounds,
             row.depth.bounds,
+            row.depth_detail_bounds,
             row.remove.bounds,
         ];
         if !inside(row.bounds, row.bounds)
@@ -158,7 +177,13 @@ pub fn validate_matrix_section_vectors(
         || first.via.value != "none"
         || first.destination.value != "filter1.cutoff"
         || first.depth.value_text != "0.000"
-        || first.depth.accessibility_label != "Depth · matrix.1.depth"
+        || first.depth.preset_depth_text != "+0.000"
+        || first.depth.effective_depth_text != "+0.000"
+        || first.depth.display_text != "+0.000 · same as preset"
+        || first.depth.effective_line_text != "effective +0.000"
+        || first.depth.preset_line_text != "same as preset"
+        || first.depth.accessibility_label != "Matrix slot 1 · Depth"
+        || first.depth.accessibility_value != "depth plus 0.000, same as preset depth"
     {
         return Err(format!("matrix neutral route mismatch: {first:?}"));
     }
@@ -186,6 +211,19 @@ pub fn validate_matrix_section_vectors(
     if exact_edit_values != ["lfo2", "macro1", "osc1.pos", "-0.250"] {
         return Err(format!(
             "matrix exact edit values mismatch: {exact_edit_values:?}"
+        ));
+    }
+    if edited_row.depth.preset_depth_text != "+0.000"
+        || edited_row.depth.effective_depth_text != "-0.250"
+        || edited_row.depth.display_text != "effective -0.250 · preset +0.000"
+        || edited_row.depth.effective_line_text != "effective -0.250"
+        || edited_row.depth.preset_line_text != "preset +0.000"
+        || edited_row.depth.accessibility_value
+            != "effective depth minus 0.250, preset depth plus 0.000"
+    {
+        return Err(format!(
+            "matrix depth presentation mismatch: {:?}",
+            edited_row.depth
         ));
     }
     let negative_depth_normalized = edited_row.depth.normalized;
@@ -343,6 +381,20 @@ pub fn validate_matrix_section_vectors(
         return Err("matrix unordered file slot/focus ordering mismatch".into());
     }
 
+    let depth_presentation = MatrixDepthPresentationVectorReport {
+        neutral_preset_depth_text: first.depth.preset_depth_text.clone(),
+        neutral_effective_depth_text: first.depth.effective_depth_text.clone(),
+        neutral_display_text: first.depth.display_text.clone(),
+        neutral_effective_line_text: first.depth.effective_line_text.clone(),
+        neutral_preset_line_text: first.depth.preset_line_text.clone(),
+        neutral_accessibility_value: first.depth.accessibility_value.clone(),
+        overridden_preset_depth_text: edited_row.depth.preset_depth_text.clone(),
+        overridden_effective_depth_text: edited_row.depth.effective_depth_text.clone(),
+        overridden_display_text: edited_row.depth.display_text.clone(),
+        overridden_effective_line_text: edited_row.depth.effective_line_text.clone(),
+        overridden_preset_line_text: edited_row.depth.preset_line_text.clone(),
+        overridden_accessibility_value: edited_row.depth.accessibility_value.clone(),
+    };
     Ok(MatrixSectionVectorReport {
         source_choice_count: first.source.choices.len(),
         via_choice_count: first.via.choices.len(),
@@ -353,6 +405,7 @@ pub fn validate_matrix_section_vectors(
         short_height_rejected,
         default_add_slot,
         exact_edit_values,
+        depth_presentation,
         negative_depth_normalized,
         removal_cleared_route_and_override,
         cancel_restored_opening_patch,

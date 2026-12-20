@@ -5083,6 +5083,30 @@ impl EditorView {
             );
             hit_regions[slot_index] = Some(rotary.layout);
 
+            let detail_bounds = scrolled(row.depth_detail_bounds);
+            if detail_bounds.width > 0. && detail_bounds.height > 0. {
+                let font_size = 6.5;
+                let line_step = 9.5;
+                let text_width = (detail_bounds.width - 4.).max(1.);
+                let top = detail_bounds.y + (detail_bounds.height - line_step * 2.).max(0.) * 0.5;
+                push_left_text(
+                    commands,
+                    &clipped_text(&row.depth.effective_line_text, text_width, font_size),
+                    LogicalPoint::new(detail_bounds.x + 2., top),
+                    font_size,
+                    0x00e5_f0ea,
+                    scale,
+                );
+                push_left_text(
+                    commands,
+                    &clipped_text(&row.depth.preset_line_text, text_width, font_size),
+                    LogicalPoint::new(detail_bounds.x + 2., top + line_step),
+                    font_size,
+                    0x0072_7f89,
+                    scale,
+                );
+            }
+
             let remove_control = matrix_remove_control_index(row.slot);
             mark_focus(row.remove.focus_order, remove_control, focus_sequence);
             let remove = scrolled(row.remove.bounds);

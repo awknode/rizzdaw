@@ -215,18 +215,27 @@ impl LfoShape {
     }
 
     /// Periodic waveform at 120 BPM through the canonical LFO, shortened to
-    /// eight cycles for fast rates so the plotted shape is not aliased. Delay
-    /// and fade are shown separately by [`Self::gate`]. A structural rate
-    /// pattern changes phase in ways this fixed musical preview does not own,
-    /// so it is hidden rather than approximated.
+    /// at most eight cycles for fast rates so the plotted shape is not
+    /// aliased. Step shapes use fewer cycles when needed to keep at least one
+    /// sample interval per programmed step. Delay and fade are shown
+    /// separately by [`Self::gate`]. A structural rate pattern changes phase
+    /// in ways this fixed musical preview does not own, so it is hidden
+    /// rather than approximated.
     pub fn waveform(&self, points: usize) -> Option<Vec<f32>> {
         if self.pattern_active || points < 2 {
             return None;
         }
         let period = self.params.rate.period_ticks(120.);
         let fine = self.params.fine.clamp(0.5, 2.);
-        let span = (Self::MAX_PREVIEW_CYCLES * period / fine)
-            .min(Self::PREVIEW_BARS * Self::TICKS_PER_BAR);
+        let cycles = if matches!(self.params.shape, Shape::Steps) {
+            let count = f64::from(self.params.count.clamp(2, 32));
+            ((points - 1) as f64 / count)
+                .floor()
+                .clamp(1., Self::MAX_PREVIEW_CYCLES)
+        } else {
+            Self::MAX_PREVIEW_CYCLES
+        };
+        let span = (cycles * period / fine).min(Self::PREVIEW_BARS * Self::TICKS_PER_BAR);
         let mut params = self.params.clone();
         params.delay_bars = 0.;
         params.fade_bars = 0.;

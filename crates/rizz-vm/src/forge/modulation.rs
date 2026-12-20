@@ -78,6 +78,61 @@ pub struct RouteFeedback<'a> {
     pub depth_overridden: bool,
 }
 
+/// Canonical compact signed depth text. Positive and zero depths carry an
+/// explicit plus sign so direction does not depend on color or position.
+pub fn modulation_depth_signed_text(depth: f64) -> String {
+    let depth = if depth == 0. { 0. } else { depth };
+    format!("{depth:+.3}")
+}
+
+fn modulation_depth_spoken_text(depth: f64) -> String {
+    let sign = if depth < 0. { "minus" } else { "plus" };
+    format!("{sign} {:.3}", depth.abs())
+}
+
+/// Canonical visual pairing of the effective depth with the preset/stored
+/// route depth. When no override exists the concise text says they are the
+/// same instead of implying that two independent values are active.
+pub fn modulation_depth_display_text(
+    preset_depth: f64,
+    effective_depth: f64,
+    overridden: bool,
+) -> String {
+    if overridden {
+        format!(
+            "effective {} · preset {}",
+            modulation_depth_signed_text(effective_depth),
+            modulation_depth_signed_text(preset_depth)
+        )
+    } else {
+        format!(
+            "{} · same as preset",
+            modulation_depth_signed_text(effective_depth)
+        )
+    }
+}
+
+/// Canonical spoken pairing for assistive technology. Signs are words because
+/// punctuation-only plus/minus output is inconsistent across screen readers.
+pub fn modulation_depth_accessibility_text(
+    preset_depth: f64,
+    effective_depth: f64,
+    overridden: bool,
+) -> String {
+    if overridden {
+        format!(
+            "effective depth {}, preset depth {}",
+            modulation_depth_spoken_text(effective_depth),
+            modulation_depth_spoken_text(preset_depth)
+        )
+    } else {
+        format!(
+            "depth {}, same as preset depth",
+            modulation_depth_spoken_text(effective_depth)
+        )
+    }
+}
+
 /// Conservative normalized modulation travel for one scalar destination.
 ///
 /// `low` and `high` are worst-case normalized positions reachable by summing
@@ -438,6 +493,24 @@ pub(super) fn check(p: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn rate_pattern_values_equal(left: Option<&Value>, right: Option<&Value>) -> bool {
+    let (Some(left), Some(right)) = (left, right) else {
+        return left.is_none() && right.is_none();
+    };
+    let (Ok(left), Ok(right)) = (
+        RatePatternEdit::from_value(left.clone()),
+        RatePatternEdit::from_value(right.clone()),
+    ) else {
+        return false;
+    };
+    left.mode() == right.mode()
+        && left.len() == right.len()
+        && (0..left.len()).all(|index| match (left.step(index), right.step(index)) {
+            (Some(left), Some(right)) => left.length == right.length && left.rate == right.rate,
+            _ => false,
+        })
 }
 
 impl Draft {

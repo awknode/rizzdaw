@@ -7,20 +7,26 @@
 //! editor drafts: focus routing, native event delivery, document ownership,
 //! undo and publication remain host responsibilities.
 
+use super::bank::{
+    PortableBank, PortableBankEntryInput, PortableBankSet, PortableEntryKind, PortablePatch,
+    PortablePatchProvenance, PortableReferenceTarget, portable_entry_identity_key,
+    portable_entry_matches_text, portable_sound_semantically_equal,
+};
 use super::browser::{
     factory_browser_frame, factory_browser_view, factory_session_status,
     scoped_factory_metadata_query,
 };
 use super::compare::{DraftCompare, DraftComparePhase};
 use super::control::{
-    ControlSection, DiscreteStepAccumulator, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
-    ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE, ROTARY_HOST_BACKED_KEYS, Role,
-    RotaryControlFlowLayout, RotaryControlLayout, RotaryPlayableFlowLayout, ScalarControl,
-    ScalarGestureEnd, ScalarSnapshot, ScalarTransaction, control_section, knob_position_delta,
-    rotary_control_begin, rotary_control_caption, rotary_control_drag, rotary_control_drag_begin,
-    rotary_control_drag_input, rotary_control_flow_layout, rotary_control_reset,
-    rotary_control_step, rotary_control_type, rotary_control_view, rotary_input_modifiers,
-    rotary_playable_flow_layout, rotary_playable_flow_layout_auto,
+    ControlSection, DiscreteStepAccumulator, Gesture, LogicalPoint, LogicalRect,
+    ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, ROTARY_CONTROL_MINIMUM_SIZE,
+    ROTARY_HOST_BACKED_KEYS, Role, RotaryControlFlowLayout, RotaryControlLayout,
+    RotaryPlayableFlowLayout, ScalarControl, ScalarGestureEnd, ScalarSnapshot, ScalarTransaction,
+    control_section, knob_position_delta, rotary_control_begin, rotary_control_caption,
+    rotary_control_drag, rotary_control_drag_begin, rotary_control_drag_input,
+    rotary_control_flow_layout, rotary_control_reset, rotary_control_step, rotary_control_type,
+    rotary_control_view, rotary_input_modifiers, rotary_playable_flow_layout,
+    rotary_playable_flow_layout_auto,
 };
 use super::editor::SlotEditor;
 use super::embedding::physical_to_logical_points;
@@ -32,9 +38,18 @@ use super::filter::{
     FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
     filter_response_required_height, filter1_response_view,
 };
+use super::keybed::{
+    Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedOwner, KeybedPhysicalKey,
+    KeybedPointerButton, keybed_focus_order_valid, keybed_frame, keybed_hit_geometry_valid,
+    keybed_hit_key, keybed_required_height, keybed_view,
+};
 use super::lfo::{
     LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
     lfo_section_required_height, lfo_section_view, lfo1_section_view,
+};
+use super::macro_base::{
+    MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
+    MacroBaseObservation, forge_macro_target_mapping, macro_base_description,
 };
 use super::macro_strip::{
     MACRO_KEYS, MacroStripView, macro_strip_focus_order_valid, macro_strip_hit_geometry_valid,
@@ -58,7 +73,8 @@ use super::touch::{
     audition_touch_required_height, audition_touch_view,
 };
 use super::voice::{
-    VoiceSectionView, voice_section_frame, voice_section_required_height, voice_section_view,
+    VoiceLaneInput, VoiceSectionView, voice_section_frame, voice_section_required_height,
+    voice_section_view,
 };
 use super::{Draft, Preset, Target, json};
 use rizz_core::{DeviceId, NativeInstrumentSlot, Rgb, Track};
@@ -4533,25 +4549,34 @@ pub struct PeakIndicatorVectorReport {
     pub narrow_width_rejected: bool,
     pub short_height_rejected: bool,
     pub initial_status: PeakIndicatorStatus,
+    pub initial_clipping: super::peak::ClippingHoldState,
+    pub initial_clipping_text: &'static str,
     pub initial_value_text: String,
     pub initial_reset_enabled: bool,
     pub quiet_status: PeakIndicatorStatus,
+    pub quiet_clipping: super::peak::ClippingHoldState,
+    pub quiet_clipping_text: &'static str,
     pub quiet_status_text: String,
     pub quiet_value_text: String,
     pub over_then_low_status: PeakIndicatorStatus,
+    pub over_then_low_clipping: super::peak::ClippingHoldState,
+    pub over_then_low_clipping_text: &'static str,
     pub over_then_low_value_text: String,
     pub over_latch_survives_lower_current: bool,
     pub reset_status: PeakIndicatorStatus,
+    pub reset_clipping: super::peak::ClippingHoldState,
     pub reset_status_text: String,
     pub reset_cleared_over_latch: bool,
     pub reset_does_not_hide_current_over: bool,
     pub reset_over_baseline_survives_quieter_input: bool,
     pub full_scale_status: PeakIndicatorStatus,
+    pub full_scale_clipping: super::peak::ClippingHoldState,
     pub full_scale_status_text: String,
     pub invalid_negative_rejected: bool,
     pub invalid_nonfinite_rejected: bool,
     pub invalid_input_preserved_state: bool,
     pub unavailable_after_mark: bool,
+    pub unavailable_clipping: super::peak::ClippingHoldState,
     pub unavailable_positions_zero: bool,
     pub current_left_position: f32,
     pub current_right_position: f32,
@@ -4600,6 +4625,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let quiet_status_text = quiet_view.status_text.clone();
     let quiet_value_text = quiet_view.value_text.clone();
     if quiet_status != PeakIndicatorStatus::WithinFullScale
+        || quiet_view.clipping != super::peak::ClippingHoldState::Idle
+        || quiet_view.clipping_text != "clip idle"
         || quiet_status_text != "held -6.0 dBFS · within full scale"
         || quiet_value_text != "now L -6.0 dBFS · R -12.0 dBFS · held -6.0 dBFS"
     {
@@ -4613,6 +4640,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let over_then_low = peak_indicator_view(&meter, 300., compact_height)?;
     let over_latch_survives_lower_current = over_then_low.status
         == PeakIndicatorStatus::OverFullScale
+        && over_then_low.clipping == super::peak::ClippingHoldState::Clipping
+        && over_then_low.clipping_text == "clip held"
         && over_then_low.value_text.contains("now L -12.0 dBFS")
         && over_then_low.value_text.contains("held +3.0 dBFS");
     if !over_latch_survives_lower_current {
@@ -4625,6 +4654,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     meter.reset_held();
     let reset_view = peak_indicator_view(&meter, 300., compact_height)?;
     let reset_cleared_over_latch = reset_view.status == PeakIndicatorStatus::WithinFullScale
+        && reset_view.clipping == super::peak::ClippingHoldState::Idle
         && reset_view.status_text == "held -12.0 dBFS · within full scale";
     if !reset_cleared_over_latch {
         return Err(format!(
@@ -4636,8 +4666,9 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let mut current_over = OutputPeakMeter::default();
     current_over.observe(OutputLevelMeasurement::new(1.412_537_5, 1.)?)?;
     current_over.reset_held();
-    let reset_does_not_hide_current_over =
-        current_over.status() == PeakIndicatorStatus::OverFullScale;
+    let reset_does_not_hide_current_over = current_over.status()
+        == PeakIndicatorStatus::OverFullScale
+        && current_over.clipping_hold_state() == super::peak::ClippingHoldState::Clipping;
     if !reset_does_not_hide_current_over {
         return Err("reset incorrectly hid a currently over-range measurement".into());
     }
@@ -4654,6 +4685,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     meter.observe(OutputLevelMeasurement::new(1., 1.)?)?;
     let full_scale_view = peak_indicator_view(&meter, 300., compact_height)?;
     if full_scale_view.status != PeakIndicatorStatus::AtFullScale
+        || full_scale_view.clipping != super::peak::ClippingHoldState::Idle
         || full_scale_view.status_text != "held +0.0 dBFS · at full scale"
     {
         return Err(format!(
@@ -4691,7 +4723,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
 
     meter.mark_unavailable();
     let unavailable_view = peak_indicator_view(&meter, 300., compact_height)?;
-    let unavailable_after_mark = unavailable_view.status == PeakIndicatorStatus::Unavailable;
+    let unavailable_after_mark = unavailable_view.status == PeakIndicatorStatus::Unavailable
+        && unavailable_view.clipping == super::peak::ClippingHoldState::Unavailable;
     let unavailable_positions_zero = unavailable_view.current_left_position == 0.
         && unavailable_view.current_right_position == 0.
         && unavailable_view.held_left_position == 0.
@@ -4703,6 +4736,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
 
     let display_bounds = [
         initial_compact.frame.title_bounds,
+        initial_compact.frame.clip_bounds,
         initial_compact.frame.status_bounds,
         initial_compact.frame.meter_bounds,
         initial_compact.frame.value_bounds,
@@ -4723,6 +4757,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         });
     let expanded_bounds = [
         initial_expanded.frame.title_bounds,
+        initial_expanded.frame.clip_bounds,
         initial_expanded.frame.status_bounds,
         initial_expanded.frame.meter_bounds,
         initial_expanded.frame.value_bounds,
@@ -4748,25 +4783,34 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         narrow_width_rejected,
         short_height_rejected,
         initial_status: initial_compact.status,
+        initial_clipping: initial_compact.clipping,
+        initial_clipping_text: initial_compact.clipping_text,
         initial_value_text: initial_compact.value_text.clone(),
         initial_reset_enabled: initial_compact.reset.enabled,
         quiet_status,
+        quiet_clipping: quiet_view.clipping,
+        quiet_clipping_text: quiet_view.clipping_text,
         quiet_status_text,
         quiet_value_text,
         over_then_low_status: over_then_low.status,
+        over_then_low_clipping: over_then_low.clipping,
+        over_then_low_clipping_text: over_then_low.clipping_text,
         over_then_low_value_text: over_then_low.value_text.clone(),
         over_latch_survives_lower_current,
         reset_status: reset_view.status,
+        reset_clipping: reset_view.clipping,
         reset_status_text: reset_view.status_text.clone(),
         reset_cleared_over_latch,
         reset_does_not_hide_current_over,
         reset_over_baseline_survives_quieter_input,
         full_scale_status: full_scale_view.status,
+        full_scale_clipping: full_scale_view.clipping,
         full_scale_status_text: full_scale_view.status_text.clone(),
         invalid_negative_rejected,
         invalid_nonfinite_rejected,
         invalid_input_preserved_state,
         unavailable_after_mark,
+        unavailable_clipping: unavailable_view.clipping,
         unavailable_positions_zero,
         current_left_position,
         current_right_position,
@@ -4776,14 +4820,18 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         reset_enabled_after_observe: quiet_view.reset.enabled,
         compact_hit_geometry_valid,
         expanded_hit_geometry_valid,
-        measurement_contract: "linear host-measured output peak magnitudes; read-only presentation; no resonance threshold, gain change, audio callback or patch inference",
+        measurement_contract: "linear host-measured output peak magnitudes; read-only presentation; clipping hold is a measured-presentation latch; no resonance threshold, gain change, audio callback or patch inference",
     })
 }
 
 mod matrix_evidence;
+mod replacement_evidence;
 mod topology;
 
 pub use matrix_evidence::{MatrixSectionVectorReport, validate_matrix_section_vectors};
+pub use replacement_evidence::{
+    ReplacementConfirmationVectorReport, validate_replacement_confirmation_vectors,
+};
 pub use topology::{
     StaleApplyFixtureReport, TopologyInteractionVector, TopologyRouteWitness, TopologyStageReport,
     TopologyVectorInput, TopologyVectorKind, TopologyVectorOpening, TopologyVectorReport,
@@ -4791,9 +4839,61 @@ pub use topology::{
     validate_topology_vector,
 };
 
+/// Canonical mutation-path input evidence for one voice lane/state combination.
+/// Inactive lanes must reject every input in `rejected_inputs`; active lanes
+/// accept the same modalities in `permitted_inputs`. Inspection and focus
+/// movement are deliberately outside this mutation-input matrix.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceLaneInputVector {
+    pub case: &'static str,
+    pub key: String,
+    pub enabled: bool,
+    pub visible_in_frame: bool,
+    pub frame_bounds_exact: bool,
+    pub focus_order: usize,
+    pub permitted_inputs: Vec<VoiceLaneInput>,
+    pub rejected_inputs: Vec<VoiceLaneInput>,
+    pub rejection_reason: Option<String>,
+}
+
+/// Canonical exact-entry evidence for the voice/glide controls. Inputs are
+/// applied through scalar transactions, while disabled-lane entry uses the
+/// shared voice input-permission contract rather than host event plumbing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VoiceExactEntryVectorReport {
+    pub seconds_input: &'static str,
+    pub seconds_plain: f64,
+    pub seconds_readout: String,
+    pub milliseconds_input: &'static str,
+    pub milliseconds_plain: f64,
+    pub milliseconds_readout: String,
+    pub localized_decimal_input: &'static str,
+    pub localized_decimal_plain: f64,
+    pub invalid_input: &'static str,
+    pub invalid_error: String,
+    pub invalid_rejected_nonmutating: bool,
+    pub retry_input: &'static str,
+    pub retry_committed: bool,
+    pub retry_plain: f64,
+    pub minimum_input: &'static str,
+    pub minimum_plain: f64,
+    pub maximum_input: &'static str,
+    pub maximum_plain: f64,
+    pub below_range_input: &'static str,
+    pub below_range_rejected_nonmutating: bool,
+    pub above_range_input: &'static str,
+    pub above_range_rejected_nonmutating: bool,
+    pub disabled_polyphony_input: &'static str,
+    pub disabled_polyphony_open_rejected: bool,
+    pub disabled_polyphony_commit_rejected: bool,
+    pub disabled_polyphony_rejection_reason: String,
+    pub disabled_polyphony_patch_unchanged: bool,
+}
+
 /// Canonical evidence for the cohesive Forge voice/polyphony/glide section.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VoiceSectionVectorReport {
+    pub exact_entry: VoiceExactEntryVectorReport,
     pub compact: VoiceSectionView,
     pub expanded: VoiceSectionView,
     pub narrow_width_rejected: bool,
@@ -4819,6 +4919,11 @@ pub struct VoiceSectionVectorReport {
     pub unrelated_sound_state_preserved: bool,
     pub compact_hit_geometry_valid: bool,
     pub expanded_hit_geometry_valid: bool,
+    pub compact_frame_lane_bounds_exact: bool,
+    pub expanded_frame_lane_bounds_exact: bool,
+    pub input_modalities: Vec<VoiceLaneInput>,
+    pub lane_input_vectors: Vec<VoiceLaneInputVector>,
+    pub inactive_input_contract: &'static str,
 }
 
 fn voice_hit_geometry_valid(view: &VoiceSectionView) -> bool {
@@ -4842,8 +4947,254 @@ fn voice_hit_geometry_valid(view: &VoiceSectionView) -> bool {
         })
 }
 
+fn voice_lane_frame_bounds(view: &VoiceSectionView, key: &str) -> Option<LogicalRect> {
+    view.frame
+        .items
+        .iter()
+        .find(|item| item.key == key)
+        .map(|item| item.bounds)
+}
+
+fn voice_frame_lane_bounds_exact(view: &VoiceSectionView) -> bool {
+    [
+        ("mode", view.mode.bounds),
+        ("polyphony", view.polyphony.bounds),
+        ("routing", view.routing.bounds),
+        ("glide.time", view.glide_time.bounds),
+        ("glide.trigger", view.glide_trigger.bounds),
+        ("glide.type", view.glide_type.bounds),
+    ]
+    .into_iter()
+    .all(|(key, bounds)| voice_lane_frame_bounds(view, key) == Some(bounds))
+}
+
+fn voice_lane_input_vector(
+    case: &'static str,
+    key: &str,
+    enabled: bool,
+    activity_text: &str,
+    bounds: LogicalRect,
+    focus_order: usize,
+    view: &VoiceSectionView,
+) -> VoiceLaneInputVector {
+    let mut permitted_inputs = Vec::new();
+    let mut rejected_inputs = Vec::new();
+    for input in VoiceLaneInput::ALL {
+        if enabled {
+            permitted_inputs.push(input);
+        } else {
+            rejected_inputs.push(input);
+        }
+    }
+    let visible_in_frame = bounds.width > 0.
+        && bounds.height > 0.
+        && bounds.x >= 0.
+        && bounds.y >= 0.
+        && bounds.right() <= view.frame.width + 0.01
+        && bounds.bottom() <= view.frame.required_height + 0.01;
+    VoiceLaneInputVector {
+        case,
+        key: key.into(),
+        enabled,
+        visible_in_frame,
+        frame_bounds_exact: voice_lane_frame_bounds(view, key) == Some(bounds),
+        focus_order,
+        permitted_inputs,
+        rejected_inputs,
+        rejection_reason: (!enabled)
+            .then(|| activity_text.to_owned())
+            .filter(|reason| !reason.is_empty()),
+    }
+}
+
+fn voice_lane_input_matrix_valid(vector: &VoiceLaneInputVector) -> bool {
+    let all = VoiceLaneInput::ALL.len();
+    vector.visible_in_frame
+        && vector.frame_bounds_exact
+        && if vector.enabled {
+            vector.permitted_inputs.len() == all && vector.rejected_inputs.is_empty()
+        } else {
+            vector.rejected_inputs.len() == all
+                && vector.permitted_inputs.is_empty()
+                && vector.rejection_reason.is_some()
+        }
+}
+
 fn commit_choice(draft: &mut Draft, key: &str, value: &str) -> Result<(), String> {
     draft.set(key, Value::String(value.into()))
+}
+
+fn commit_voice_glide_type(target: Target, text: &'static str) -> Result<(f64, String), String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let mut transaction = ScalarTransaction::begin(&draft, "glide.time")
+        .ok_or("missing voice exact-entry glide transaction")?;
+    transaction.change(&mut draft, Gesture::Type(text.into()))?;
+    transaction.commit(&mut draft)?;
+    let control = ScalarControl::bind(&draft, "glide.time")
+        .ok_or("missing voice exact-entry glide control")?;
+    Ok((
+        control
+            .plain()
+            .ok_or("voice exact-entry glide value is not physical seconds")?,
+        control.readout(),
+    ))
+}
+
+fn voice_glide_type_rejected_nonmutating(
+    target: Target,
+    text: &'static str,
+) -> Result<bool, String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let opening = draft.patch().clone();
+    let mut transaction = ScalarTransaction::begin(&draft, "glide.time")
+        .ok_or("missing voice range exact-entry transaction")?;
+    let rejected = transaction
+        .change(&mut draft, Gesture::Type(text.into()))
+        .is_err();
+    Ok(rejected && draft.patch() == &opening)
+}
+
+fn voice_polyphony_exact_entry_if_permitted(
+    draft: &mut Draft,
+    view: &VoiceSectionView,
+    text: &str,
+) -> Result<bool, String> {
+    if !view
+        .polyphony
+        .input_permitted(VoiceLaneInput::ExactEntryOpen)
+        || !view
+            .polyphony
+            .input_permitted(VoiceLaneInput::ExactEntryCommit)
+    {
+        return Ok(false);
+    }
+    let mut transaction = ScalarTransaction::begin(draft, "polyphony")
+        .ok_or("missing voice polyphony exact-entry transaction")?;
+    transaction.change(draft, Gesture::Type(text.into()))?;
+    Ok(matches!(
+        transaction.commit(draft)?,
+        ScalarGestureEnd::Commit { changed: true }
+    ))
+}
+
+fn validate_voice_exact_entry_vectors(
+    target: Target,
+) -> Result<VoiceExactEntryVectorReport, String> {
+    let seconds_input = "0.25 s";
+    let (seconds_plain, seconds_readout) = commit_voice_glide_type(target, seconds_input)?;
+    let milliseconds_input = "250 ms";
+    let (milliseconds_plain, milliseconds_readout) =
+        commit_voice_glide_type(target, milliseconds_input)?;
+    let localized_decimal_input = "0,25 s";
+    let (localized_decimal_plain, _) = commit_voice_glide_type(target, localized_decimal_input)?;
+
+    let invalid_input = "not a time";
+    let retry_input = "375 ms";
+    let mut retry_draft = fresh_vector_draft(target)?;
+    let retry_opening = retry_draft.patch().clone();
+    let mut retry_transaction = ScalarTransaction::begin(&retry_draft, "glide.time")
+        .ok_or("missing voice retry exact-entry transaction")?;
+    let invalid_error =
+        match retry_transaction.change(&mut retry_draft, Gesture::Type(invalid_input.into())) {
+            Ok(_) => return Err("voice exact-entry invalid input unexpectedly committed".into()),
+            Err(error) => error,
+        };
+    let invalid_rejected_nonmutating = retry_draft.patch() == &retry_opening;
+    retry_transaction.change(&mut retry_draft, Gesture::Type(retry_input.into()))?;
+    let retry_end = retry_transaction.commit(&mut retry_draft)?;
+    let retry_control = ScalarControl::bind(&retry_draft, "glide.time")
+        .ok_or("missing voice retry exact-entry control")?;
+    let retry_plain = retry_control
+        .plain()
+        .ok_or("voice retry exact-entry glide value is not physical seconds")?;
+    let retry_committed = matches!(retry_end, ScalarGestureEnd::Commit { changed: true });
+
+    let minimum_input = "0 s";
+    let (minimum_plain, _) = commit_voice_glide_type(target, minimum_input)?;
+    let maximum_input = "2 s";
+    let (maximum_plain, _) = commit_voice_glide_type(target, maximum_input)?;
+    let below_range_input = "-1 ms";
+    let below_range_rejected_nonmutating =
+        voice_glide_type_rejected_nonmutating(target, below_range_input)?;
+    let above_range_input = "2001 ms";
+    let above_range_rejected_nonmutating =
+        voice_glide_type_rejected_nonmutating(target, above_range_input)?;
+
+    let mut disabled_draft = fresh_vector_draft(target)?;
+    commit_choice(&mut disabled_draft, "mode", "mono")?;
+    let disabled_opening = disabled_draft.patch().clone();
+    let disabled_height = voice_section_required_height(640.)?;
+    let disabled_view = voice_section_view(&disabled_draft, 640., disabled_height)?;
+    let disabled_polyphony_input = "16";
+    let disabled_entry_committed = voice_polyphony_exact_entry_if_permitted(
+        &mut disabled_draft,
+        &disabled_view,
+        disabled_polyphony_input,
+    )?;
+    let disabled_polyphony_open_rejected = !disabled_view
+        .polyphony
+        .input_permitted(VoiceLaneInput::ExactEntryOpen);
+    let disabled_polyphony_commit_rejected = !disabled_view
+        .polyphony
+        .input_permitted(VoiceLaneInput::ExactEntryCommit);
+    let disabled_polyphony_rejection_reason = disabled_view
+        .polyphony
+        .input_rejection_reason(VoiceLaneInput::ExactEntryOpen)
+        .unwrap_or_default()
+        .to_owned();
+    let disabled_polyphony_patch_unchanged =
+        !disabled_entry_committed && disabled_draft.patch() == &disabled_opening;
+
+    let report = VoiceExactEntryVectorReport {
+        seconds_input,
+        seconds_plain,
+        seconds_readout,
+        milliseconds_input,
+        milliseconds_plain,
+        milliseconds_readout,
+        localized_decimal_input,
+        localized_decimal_plain,
+        invalid_input,
+        invalid_error,
+        invalid_rejected_nonmutating,
+        retry_input,
+        retry_committed,
+        retry_plain,
+        minimum_input,
+        minimum_plain,
+        maximum_input,
+        maximum_plain,
+        below_range_input,
+        below_range_rejected_nonmutating,
+        above_range_input,
+        above_range_rejected_nonmutating,
+        disabled_polyphony_input,
+        disabled_polyphony_open_rejected,
+        disabled_polyphony_commit_rejected,
+        disabled_polyphony_rejection_reason,
+        disabled_polyphony_patch_unchanged,
+    };
+    if (report.seconds_plain - 0.25).abs() > VECTOR_EPSILON
+        || (report.milliseconds_plain - 0.25).abs() > VECTOR_EPSILON
+        || report.seconds_readout != report.milliseconds_readout
+        || !report.seconds_readout.contains("ms")
+        || (report.localized_decimal_plain - 0.25).abs() > VECTOR_EPSILON
+        || report.invalid_error.is_empty()
+        || !report.invalid_rejected_nonmutating
+        || !report.retry_committed
+        || (report.retry_plain - 0.375).abs() > VECTOR_EPSILON
+        || report.minimum_plain.abs() > VECTOR_EPSILON
+        || (report.maximum_plain - 2.).abs() > VECTOR_EPSILON
+        || !report.below_range_rejected_nonmutating
+        || !report.above_range_rejected_nonmutating
+        || !report.disabled_polyphony_open_rejected
+        || !report.disabled_polyphony_commit_rejected
+        || report.disabled_polyphony_rejection_reason.is_empty()
+        || !report.disabled_polyphony_patch_unchanged
+    {
+        return Err("voice exact-entry vector semantic mismatch".into());
+    }
+    Ok(report)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -5298,6 +5649,473 @@ pub fn validate_draft_compare_vectors(target: Target) -> Result<DraftCompareVect
     Ok(report)
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct KeybedVectorReport {
+    pub compact_required_height: f32,
+    pub expanded_required_height: f32,
+    pub compact_white_key_count: usize,
+    pub compact_black_key_count: usize,
+    pub expanded_white_key_count: usize,
+    pub expanded_black_key_count: usize,
+    pub compact_hit_geometry_valid: bool,
+    pub expanded_hit_geometry_valid: bool,
+    pub compact_focus_order_valid: bool,
+    pub expanded_focus_order_valid: bool,
+    pub black_hit_priority_key: u8,
+    pub white_hit_key: u8,
+    pub view_ready: bool,
+    pub default_octave: i8,
+    pub default_velocity: u8,
+    pub octave_edges_clamped: bool,
+    pub velocity_edges_clamped: bool,
+    pub invalid_octave_rejected: bool,
+    pub invalid_velocity_rejected: bool,
+    pub invalid_key_rejected: bool,
+    pub overlap_tokens_distinct: bool,
+    pub secondary_press_ignored: bool,
+    pub secondary_release_ignored: bool,
+    pub first_release_exact: bool,
+    pub second_overlap_hold_retained: bool,
+    pub pointer_slide_order_exact: bool,
+    pub mixed_same_pitch_tokens_distinct: bool,
+    pub mixed_key_edge_transfer_order_exact: bool,
+    pub mixed_cancel_once_peer_retained: bool,
+    pub physical_note_key: u8,
+    pub physical_repeat_no_duplicate: bool,
+    pub physical_release_exact: bool,
+    pub held_state_accessible: bool,
+    pub held_velocity_captured: bool,
+    pub octave_shift_preserves_held_pitch: bool,
+    pub high_physical_rejected: bool,
+    pub cancel_exact_once: bool,
+    pub pedal_release_deferred_without_noteoff: bool,
+    pub sustained_state_accessible: bool,
+    pub pedal_control_accessible: bool,
+    pub retrigger_sustained_new_token_retained: bool,
+    pub pedal_up_releases_only_sustained_exactly: bool,
+    pub pedal_edge_transfer_sustains_without_cutoff: bool,
+    pub cancel_bypasses_pedal_exactly_once: bool,
+    pub blur_releases_sustained_without_ghosts: bool,
+    pub narrow_pedal_control_wraps_valid: bool,
+    pub blur_release_count: usize,
+    pub blur_releases_all_exactly_once: bool,
+    pub close_after_blur_empty: bool,
+}
+
+fn single_keybed_on(
+    intents: &[KeybedIntent],
+) -> Result<(KeybedHoldToken, KeybedOwner, u8, u8), String> {
+    match intents {
+        [
+            KeybedIntent::NoteOn {
+                token,
+                owner,
+                key,
+                velocity,
+            },
+        ] => Ok((*token, *owner, *key, *velocity)),
+        _ => Err("expected exactly one keybed note-on".into()),
+    }
+}
+
+fn single_keybed_off(intents: &[KeybedIntent]) -> Result<KeybedHoldToken, String> {
+    match intents {
+        [KeybedIntent::NoteOff { token }] => Ok(*token),
+        _ => Err("expected exactly one keybed note-off".into()),
+    }
+}
+
+/// Validate compact/expanded black/white key geometry, octave/velocity state,
+/// primary-only pointer ownership, overlapping multi-pointer and mixed
+/// physical/pointer holds, physical key ownership and exact release-on-loss
+/// semantics.
+pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
+    let compact_required_height = keybed_required_height(420., 4)?;
+    let expanded_required_height = keybed_required_height(640., 4)?;
+    let compact = keybed_frame(420., compact_required_height, 4)?;
+    let expanded = keybed_frame(640., expanded_required_height, 4)?;
+    let black = compact
+        .black_keys
+        .first()
+        .ok_or("compact keybed is missing black keys")?;
+    let black_hit_priority_key = keybed_hit_key(&compact, black.bounds.center())
+        .map(|hit| hit.key)
+        .ok_or("black key center did not hit")?;
+    let white = compact
+        .white_keys
+        .first()
+        .ok_or("compact keybed is missing white keys")?;
+    let white_point = LogicalPoint::new(
+        white.bounds.x + white.bounds.width * 0.35,
+        white.bounds.y + white.bounds.height * 0.9,
+    );
+    let white_hit_key = keybed_hit_key(&compact, white_point)
+        .map(|hit| hit.key)
+        .ok_or("white key point did not hit")?;
+    let initial = Keybed::default();
+    let initial_view = keybed_view(&initial, 420., compact_required_height)?;
+
+    let mut edge = Keybed::default();
+    edge.select_octave(-1)?;
+    let low_clamped = !edge.octave_down() && edge.octave() == -1;
+    edge.select_octave(9)?;
+    let high_clamped = !edge.octave_up() && edge.octave() == 9;
+    edge.select_velocity(1)?;
+    let low_velocity_clamped = !edge.step_velocity(-1) && edge.velocity() == 1;
+    edge.select_velocity(127)?;
+    let high_velocity_clamped = !edge.step_velocity(1) && edge.velocity() == 127;
+
+    let invalid_octave_rejected = edge.select_octave(10).is_err();
+    let invalid_velocity_rejected =
+        edge.select_velocity(0).is_err() && edge.select_velocity(128).is_err();
+    let invalid_key_rejected = edge.press(KeybedOwner::Pointer(77), 200).is_err();
+
+    let mut overlap = Keybed::default();
+    let on1 = overlap.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (token1, owner1, key1, velocity1) = single_keybed_on(&on1)?;
+    let on2 = overlap.pointer_down(22, 60, KeybedPointerButton::Primary)?;
+    let (token2, owner2, key2, velocity2) = single_keybed_on(&on2)?;
+    let overlap_tokens_distinct = token1 != token2
+        && owner1 == KeybedOwner::Pointer(11)
+        && owner2 == KeybedOwner::Pointer(22)
+        && key1 == 60
+        && key2 == 60
+        && velocity1 == 100
+        && velocity2 == 100;
+    let holds_before_secondary = overlap.held_count();
+    let secondary_press_ignored = overlap
+        .pointer_down(33, 62, KeybedPointerButton::Secondary)?
+        .is_empty()
+        && overlap.held_count() == holds_before_secondary;
+    let secondary_release_ignored = overlap
+        .pointer_up(11, KeybedPointerButton::Secondary)
+        .is_empty()
+        && overlap.is_held(token1);
+    let off1 = overlap.pointer_up(11, KeybedPointerButton::Primary);
+    let first_release_exact = single_keybed_off(&off1)? == token1 && !overlap.is_held(token1);
+    let second_overlap_hold_retained = overlap.is_held(token2) && overlap.held_count() == 1;
+
+    let slide_down = overlap.pointer_down(44, 60, KeybedPointerButton::Primary)?;
+    let (slide_token, _, _, _) = single_keybed_on(&slide_down)?;
+    let slide = overlap.pointer_move(44, 62)?;
+    let pointer_slide_order_exact = matches!(
+        slide.as_slice(),
+        [
+            KeybedIntent::NoteOff { token: off },
+            KeybedIntent::NoteOn {
+                token: on,
+                owner: KeybedOwner::Pointer(44),
+                key: 62,
+                ..
+            },
+        ] if *off == slide_token && *on != slide_token
+    );
+
+    let mut mixed = Keybed::default();
+    let mixed_pointer_on = mixed.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (mixed_pointer_token, mixed_pointer_owner, _, _) = single_keybed_on(&mixed_pointer_on)?;
+    let mixed_physical_on = mixed.press_physical(KeybedPhysicalKey::A)?;
+    let (mixed_physical_token, mixed_physical_owner, mixed_physical_key, _) =
+        single_keybed_on(&mixed_physical_on)?;
+    let mixed_same_pitch_tokens_distinct = mixed_pointer_owner == KeybedOwner::Pointer(11)
+        && mixed_physical_owner == KeybedOwner::Physical(KeybedPhysicalKey::A)
+        && mixed_pointer_token != mixed_physical_token
+        && mixed_physical_key == 60
+        && mixed.held_count() == 2;
+    let mixed_edge = mixed.pointer_move(11, 62)?;
+    let mut mixed_pointer_edge_token = None;
+    let mixed_key_edge_transfer_order_exact = match mixed_edge.as_slice() {
+        [
+            KeybedIntent::NoteOff { token: off },
+            KeybedIntent::NoteOn {
+                token: on,
+                owner: KeybedOwner::Pointer(11),
+                key: 62,
+                ..
+            },
+        ] if *off == mixed_pointer_token => {
+            mixed_pointer_edge_token = Some(*on);
+            *on != mixed_pointer_token && mixed.is_held(mixed_physical_token)
+        }
+        _ => false,
+    };
+    let mixed_cancel = mixed.pointer_cancel(11);
+    let mixed_cancel_once_peer_retained = mixed_pointer_edge_token.is_some_and(|edge_token| {
+        single_keybed_off(&mixed_cancel).is_ok_and(|off| off == edge_token)
+            && mixed.pointer_cancel(11).is_empty()
+            && !mixed.is_held(edge_token)
+            && mixed.is_held(mixed_physical_token)
+            && mixed.held_count() == 1
+    });
+
+    let mut physical = Keybed::default();
+    physical.select_velocity(48)?;
+    let physical_on = physical.press_physical(KeybedPhysicalKey::A)?;
+    let (physical_token, physical_owner, physical_note_key, physical_velocity) =
+        single_keybed_on(&physical_on)?;
+    let physical_repeat_no_duplicate =
+        physical.press_physical(KeybedPhysicalKey::A)?.is_empty() && physical.held_count() == 1;
+    let held_view = keybed_view(&physical, 420., compact_required_height)?;
+    let held_state_accessible = held_view
+        .white_keys
+        .iter()
+        .chain(&held_view.black_keys)
+        .any(|key| {
+            key.key == physical_note_key
+                && key.held
+                && key.accessibility_label.contains("held by physical A")
+                && key
+                    .accessibility_help
+                    .contains("exact primary-owner release")
+        })
+        && held_view.status_text.contains("physical A")
+        && held_view.accessibility_status.contains("physical A");
+    let octave_changed = physical.octave_up();
+    let octave_shift_preserves_held_pitch = octave_changed
+        && physical
+            .held_for_owner(physical_owner)
+            .is_some_and(|held| held.key == physical_note_key && held.velocity == 48);
+    let held_velocity_captured = physical_velocity == 48 && {
+        physical.select_velocity(127)?;
+        physical
+            .held_for_owner(physical_owner)
+            .is_some_and(|held| held.velocity == 48)
+    };
+    let physical_off = physical.release_physical(KeybedPhysicalKey::A);
+    let physical_release_exact = single_keybed_off(&physical_off)? == physical_token;
+    let high_physical_rejected = {
+        let mut high = Keybed::default();
+        high.select_octave(9)?;
+        high.press_physical(KeybedPhysicalKey::Semicolon).is_err()
+    };
+
+    let cancel_down = overlap.pointer_down(55, 65, KeybedPointerButton::Primary)?;
+    let (cancel_token, _, _, _) = single_keybed_on(&cancel_down)?;
+    let cancel = overlap.pointer_cancel(55);
+    let cancel_exact_once = single_keybed_off(&cancel)? == cancel_token
+        && overlap.pointer_cancel(55).is_empty()
+        && !overlap.is_held(cancel_token);
+
+    let narrow_required_height = keybed_required_height(280., 4)?;
+    let narrow = keybed_frame(280., narrow_required_height, 4)?;
+    let narrow_pedal = narrow
+        .controls
+        .iter()
+        .find(|control| control.kind == super::keybed::KeybedControlKind::Pedal)
+        .ok_or("narrow keybed is missing pedal control")?;
+    let narrow_pedal_control_wraps_valid = narrow_required_height == 208.
+        && narrow_pedal.bounds.y > 0.
+        && keybed_hit_geometry_valid(&narrow)
+        && keybed_focus_order_valid(&narrow);
+
+    let mut pedal = Keybed::default();
+    let pedal_open = pedal.set_pedal(true);
+    let pedal_down = pedal.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (pedal_token, _, _, _) = single_keybed_on(&pedal_down)?;
+    let pedal_key_up = pedal.pointer_up(11, KeybedPointerButton::Primary);
+    let pedal_release_deferred_without_noteoff = pedal_open.is_empty()
+        && pedal_key_up.is_empty()
+        && pedal.is_held(pedal_token)
+        && pedal.active_held_count() == 0
+        && pedal.sustained_count() == 1
+        && pedal
+            .held_for_owner(KeybedOwner::Pointer(11))
+            .is_some_and(|held| held.state == KeybedHoldState::Sustained);
+    let sustained_view = keybed_view(&pedal, 420., compact_required_height)?;
+    let sustained_state_accessible = sustained_view.white_keys.iter().any(|key| {
+        key.key == 60
+            && key.sustained
+            && !key.accessibility_label.contains("held by pointer 11")
+            && key.accessibility_label.contains("sustained by pointer 11")
+    }) && sustained_view.status_text.contains("1 sustained")
+        && sustained_view.pedal_control.active
+        && sustained_view.pedal_control.value_text == "Down";
+    let pedal_control_accessible = initial_view.pedal_control.focus_order == 3
+        && initial_view.pedal_control.accessibility_label == "Keybed pedal"
+        && initial_view.pedal_control.accessibility_value == "Up"
+        && initial_view
+            .pedal_control
+            .accessibility_help
+            .contains("sustain pedal");
+
+    let pedal_retrigger = pedal.pointer_down(11, 60, KeybedPointerButton::Primary)?;
+    let (retrigger_token, _, _, _) = single_keybed_on(&pedal_retrigger)?;
+    let retrigger_sustained_new_token_retained = retrigger_token != pedal_token
+        && pedal.is_held(pedal_token)
+        && pedal.is_held(retrigger_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 1;
+    let pedal_up = pedal.set_pedal(false);
+    let pedal_up_releases_only_sustained_exactly = matches!(
+        pedal_up.as_slice(),
+        [KeybedIntent::NoteOff { token }] if *token == pedal_token
+    ) && !pedal.is_held(pedal_token)
+        && pedal.is_held(retrigger_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 0;
+
+    let pedal_reopen = pedal.set_pedal(true);
+    let edge_transfer = pedal.pointer_move(11, 62)?;
+    let (edge_token, _, _, _) = single_keybed_on(&edge_transfer)?;
+    let edge_pedal_up = pedal.set_pedal(false);
+    let pedal_edge_transfer_sustains_without_cutoff = pedal_reopen.is_empty()
+        && edge_token != retrigger_token
+        && matches!(
+            edge_pedal_up.as_slice(),
+            [KeybedIntent::NoteOff { token }] if *token == retrigger_token
+        )
+        && !pedal.is_held(retrigger_token)
+        && pedal.is_held(edge_token)
+        && pedal.active_held_count() == 1
+        && pedal.sustained_count() == 0;
+
+    let pedal_cancel_open = pedal.set_pedal(true);
+    let pedal_cancel = pedal.pointer_cancel(11);
+    let cancel_bypasses_pedal_exactly_once = pedal_cancel_open.is_empty()
+        && single_keybed_off(&pedal_cancel)? == edge_token
+        && pedal.pointer_cancel(11).is_empty()
+        && !pedal.is_held(edge_token)
+        && pedal.held_count() == 0;
+
+    let mut pedal_loss = Keybed::default();
+    pedal_loss.set_pedal(true);
+    let loss_on = pedal_loss.press_physical(KeybedPhysicalKey::A)?;
+    let (loss_token, _, _, _) = single_keybed_on(&loss_on)?;
+    let loss_key_up = pedal_loss.release_physical(KeybedPhysicalKey::A);
+    let loss_blur = pedal_loss.blur();
+    let blur_releases_sustained_without_ghosts = loss_key_up.is_empty()
+        && matches!(
+            loss_blur.as_slice(),
+            [KeybedIntent::NoteOff { token }] if *token == loss_token
+        )
+        && !pedal_loss.pedal()
+        && pedal_loss.held_count() == 0
+        && pedal_loss.close().is_empty();
+
+    let blur_tokens_before: Vec<KeybedHoldToken> = overlap.holds().map(|held| held.token).collect();
+    let blur = overlap.blur();
+    let blur_releases: Vec<KeybedHoldToken> = blur
+        .iter()
+        .filter_map(|intent| match intent {
+            KeybedIntent::NoteOff { token } => Some(*token),
+            _ => None,
+        })
+        .collect();
+    let blur_releases_all_exactly_once = blur.len() == blur_tokens_before.len()
+        && blur_releases == blur_tokens_before
+        && overlap.held_count() == 0;
+    let close_after_blur_empty = overlap.close().is_empty();
+
+    let report = KeybedVectorReport {
+        compact_required_height,
+        expanded_required_height,
+        compact_white_key_count: compact.white_keys.len(),
+        compact_black_key_count: compact.black_keys.len(),
+        expanded_white_key_count: expanded.white_keys.len(),
+        expanded_black_key_count: expanded.black_keys.len(),
+        compact_hit_geometry_valid: keybed_hit_geometry_valid(&compact),
+        expanded_hit_geometry_valid: keybed_hit_geometry_valid(&expanded),
+        compact_focus_order_valid: keybed_focus_order_valid(&compact),
+        expanded_focus_order_valid: keybed_focus_order_valid(&expanded),
+        black_hit_priority_key,
+        white_hit_key,
+        view_ready: initial_view.status_text.contains("Ready")
+            && initial_view.octave_control.focus_order == 1
+            && initial_view.velocity_control.focus_order == 2
+            && initial_view.white_keys.len() == 8
+            && initial_view.black_keys.len() == 5,
+        default_octave: initial.octave(),
+        default_velocity: initial.velocity(),
+        octave_edges_clamped: low_clamped && high_clamped,
+        velocity_edges_clamped: low_velocity_clamped && high_velocity_clamped,
+        invalid_octave_rejected,
+        invalid_velocity_rejected,
+        invalid_key_rejected,
+        overlap_tokens_distinct,
+        secondary_press_ignored,
+        secondary_release_ignored,
+        first_release_exact,
+        second_overlap_hold_retained,
+        pointer_slide_order_exact,
+        mixed_same_pitch_tokens_distinct,
+        mixed_key_edge_transfer_order_exact,
+        mixed_cancel_once_peer_retained,
+        physical_note_key,
+        physical_repeat_no_duplicate,
+        physical_release_exact,
+        held_state_accessible,
+        held_velocity_captured,
+        octave_shift_preserves_held_pitch,
+        high_physical_rejected,
+        cancel_exact_once,
+        pedal_release_deferred_without_noteoff,
+        sustained_state_accessible,
+        pedal_control_accessible,
+        retrigger_sustained_new_token_retained,
+        pedal_up_releases_only_sustained_exactly,
+        pedal_edge_transfer_sustains_without_cutoff,
+        cancel_bypasses_pedal_exactly_once,
+        blur_releases_sustained_without_ghosts,
+        narrow_pedal_control_wraps_valid,
+        blur_release_count: blur.len(),
+        blur_releases_all_exactly_once,
+        close_after_blur_empty,
+    };
+    if compact.white_keys.len() != 8
+        || compact.black_keys.len() != 5
+        || expanded.white_keys.len() != 15
+        || expanded.black_keys.len() != 10
+        || black_hit_priority_key != black.key
+        || white_hit_key != white.key
+        || !report.compact_hit_geometry_valid
+        || !report.expanded_hit_geometry_valid
+        || !report.compact_focus_order_valid
+        || !report.expanded_focus_order_valid
+        || !report.view_ready
+        || report.default_octave != 4
+        || report.default_velocity != 100
+        || !report.octave_edges_clamped
+        || !report.velocity_edges_clamped
+        || !report.invalid_octave_rejected
+        || !report.invalid_velocity_rejected
+        || !report.invalid_key_rejected
+        || !report.overlap_tokens_distinct
+        || !report.secondary_press_ignored
+        || !report.secondary_release_ignored
+        || !report.first_release_exact
+        || !report.second_overlap_hold_retained
+        || !report.pointer_slide_order_exact
+        || !report.mixed_same_pitch_tokens_distinct
+        || !report.mixed_key_edge_transfer_order_exact
+        || !report.mixed_cancel_once_peer_retained
+        || report.physical_note_key != 60
+        || !report.physical_repeat_no_duplicate
+        || !report.physical_release_exact
+        || !report.held_state_accessible
+        || !report.held_velocity_captured
+        || !report.octave_shift_preserves_held_pitch
+        || !report.high_physical_rejected
+        || !report.cancel_exact_once
+        || !report.pedal_release_deferred_without_noteoff
+        || !report.sustained_state_accessible
+        || !report.pedal_control_accessible
+        || !report.retrigger_sustained_new_token_retained
+        || !report.pedal_up_releases_only_sustained_exactly
+        || !report.pedal_edge_transfer_sustains_without_cutoff
+        || !report.cancel_bypasses_pedal_exactly_once
+        || !report.blur_releases_sustained_without_ghosts
+        || !report.narrow_pedal_control_wraps_valid
+        || !report.blur_releases_all_exactly_once
+        || !report.close_after_blur_empty
+    {
+        return Err(format!(
+            "keybed vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
 fn assert_compare(value: bool, label: &str) -> Result<(), String> {
     value.then_some(()).ok_or_else(|| label.to_owned())
 }
@@ -5373,6 +6191,90 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
     let negative_only_glide_modulation_stays_inactive =
         !negative.glide_trigger.enabled && !negative.glide_type.enabled;
 
+    let lane_input_vectors = vec![
+        voice_lane_input_vector(
+            "default-polyphony-active",
+            "polyphony",
+            compact.polyphony.enabled,
+            &compact.polyphony.activity_text,
+            compact.polyphony.bounds,
+            compact.polyphony.focus_order,
+            &compact,
+        ),
+        voice_lane_input_vector(
+            "zero-glide-trigger-inactive",
+            "glide.trigger",
+            compact.glide_trigger.enabled,
+            &compact.glide_trigger.activity_text,
+            compact.glide_trigger.bounds,
+            compact.glide_trigger.focus_order,
+            &compact,
+        ),
+        voice_lane_input_vector(
+            "zero-glide-type-inactive",
+            "glide.type",
+            compact.glide_type.enabled,
+            &compact.glide_type.activity_text,
+            compact.glide_type.bounds,
+            compact.glide_type.focus_order,
+            &compact,
+        ),
+        voice_lane_input_vector(
+            "mono-polyphony-inactive",
+            "polyphony",
+            mono.polyphony.enabled,
+            &mono.polyphony.activity_text,
+            mono.polyphony.bounds,
+            mono.polyphony.focus_order,
+            &mono,
+        ),
+        voice_lane_input_vector(
+            "legato-polyphony-inactive",
+            "polyphony",
+            legato.polyphony.enabled,
+            &legato.polyphony.activity_text,
+            legato.polyphony.bounds,
+            legato.polyphony.focus_order,
+            &legato,
+        ),
+        voice_lane_input_vector(
+            "positive-zero-glide-trigger-active",
+            "glide.trigger",
+            modulated.glide_trigger.enabled,
+            &modulated.glide_trigger.activity_text,
+            modulated.glide_trigger.bounds,
+            modulated.glide_trigger.focus_order,
+            &modulated,
+        ),
+        voice_lane_input_vector(
+            "positive-zero-glide-type-active",
+            "glide.type",
+            modulated.glide_type.enabled,
+            &modulated.glide_type.activity_text,
+            modulated.glide_type.bounds,
+            modulated.glide_type.focus_order,
+            &modulated,
+        ),
+        voice_lane_input_vector(
+            "negative-zero-glide-trigger-inactive",
+            "glide.trigger",
+            negative.glide_trigger.enabled,
+            &negative.glide_trigger.activity_text,
+            negative.glide_trigger.bounds,
+            negative.glide_trigger.focus_order,
+            &negative,
+        ),
+        voice_lane_input_vector(
+            "negative-zero-glide-type-inactive",
+            "glide.type",
+            negative.glide_type.enabled,
+            &negative.glide_type.activity_text,
+            negative.glide_type.bounds,
+            negative.glide_type.focus_order,
+            &negative,
+        ),
+    ];
+
     commit_choice(&mut draft, "mode", "poly")?;
     let reset_glide_normalized = commit_scalar_reset(&mut draft, "glide.time")?;
 
@@ -5412,7 +6314,10 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
     let unrelated_sound_state_preserved =
         bass_to_lead_patch["set"]["osc1.level"] == opening_patch["set"]["osc1.level"];
 
+    let exact_entry = validate_voice_exact_entry_vectors(target)?;
+
     let report = VoiceSectionVectorReport {
+        exact_entry,
         compact_hit_geometry_valid: voice_hit_geometry_valid(&compact),
         expanded_hit_geometry_valid: voice_hit_geometry_valid(&expanded),
         narrow_width_rejected: voice_section_frame(279., compact_height).is_err(),
@@ -5436,11 +6341,23 @@ pub fn validate_voice_section_vectors(target: Target) -> Result<VoiceSectionVect
         bass_to_lead_changed_keys,
         unrelated_routes_preserved,
         unrelated_sound_state_preserved,
+        compact_frame_lane_bounds_exact: voice_frame_lane_bounds_exact(&compact),
+        expanded_frame_lane_bounds_exact: voice_frame_lane_bounds_exact(&expanded),
+        input_modalities: VoiceLaneInput::ALL.to_vec(),
+        lane_input_vectors,
+        inactive_input_contract: "inactive voice lanes remain visible and inspectable in canonical focus order, but every mutation-path input modality is closed: pointer press/drag, wheel, arrow/page stepping, exact entry open/commit, reset/double-click reset, accessibility value writes and host gesture routing",
         compact,
         expanded,
     };
     if !report.compact_hit_geometry_valid
         || !report.expanded_hit_geometry_valid
+        || !report.compact_frame_lane_bounds_exact
+        || !report.expanded_frame_lane_bounds_exact
+        || report.lane_input_vectors.len() != 9
+        || !report
+            .lane_input_vectors
+            .iter()
+            .all(voice_lane_input_matrix_valid)
         || !report.narrow_width_rejected
         || !report.short_height_rejected
         || !report.default_polyphony_enabled
@@ -5670,6 +6587,700 @@ pub fn validate_macro_strip_vectors(target: Target) -> Result<MacroStripVectorRe
         || report.reset_macro_normalized != 0.
     {
         return Err("macro strip vector semantic mismatch".into());
+    }
+    Ok(report)
+}
+
+/// Duplicate-label evidence for one portable-bank display-name group.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortableBankDuplicateVectorReport {
+    pub name: String,
+    pub labels: Vec<String>,
+    pub identity_keys: Vec<String>,
+    pub duplicate_ordinals: Vec<Option<usize>>,
+    pub duplicate_count: usize,
+    pub accessibility_labels: Vec<String>,
+}
+
+/// One serialized embedded-patch provenance classification case.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortableBankProvenanceCaseReport {
+    pub id: &'static str,
+    pub kind: &'static str,
+    pub visual_caption: String,
+    pub accessibility_caption: String,
+    pub exact: Option<bool>,
+    pub target: Option<String>,
+    pub candidates: Option<usize>,
+}
+
+/// Machine evidence for portable bank identity, duplicate display labels,
+/// explicit missing versus embedded custom provenance and favourite/search
+/// labels. This is shared presentation semantics only; hosts own importer,
+/// browser, persistence and activation behavior.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortableBankVectorReport {
+    pub contract: &'static str,
+    pub factory_entry_count: usize,
+    pub factory_fingerprint: String,
+    pub factory_fingerprint_len: usize,
+    pub factory_fingerprint_repeatable: bool,
+    pub custom_fingerprint: String,
+    pub custom_fingerprint_len: usize,
+    pub factory_rain_sound_digest: String,
+    pub favorite_sound_digest: String,
+    pub implicit_default_sound_digest: String,
+    pub duplicate: PortableBankDuplicateVectorReport,
+    pub favorite_identity_key: String,
+    pub favorite_label: String,
+    pub favorite_search_matches: bool,
+    pub favorite_accessibility_mentions: bool,
+    pub activation_view_identity_matches: bool,
+    pub activation_patch_digest_matches: bool,
+    pub factory_activation_mapping_count: usize,
+    pub stale_activation_missing: bool,
+    pub missing_favorite_keys: Vec<String>,
+    pub modified_factory_kind: PortableEntryKind,
+    pub custom_kind: PortableEntryKind,
+    pub metadata_summary_present: bool,
+    pub provenance_case_count: usize,
+    pub provenance_cases: Vec<PortableBankProvenanceCaseReport>,
+    pub duplicate_entry_key_rejected: bool,
+    pub duplicate_bank_key_rejected: bool,
+    pub duplicate_json_key_rejected: bool,
+    pub invalid_patch_rejected: bool,
+    pub invalid_provenance_rejected: bool,
+    pub implicit_default_digest_differs: bool,
+}
+
+fn portable_vector_patch(
+    factory_name: &str,
+    token: Option<&str>,
+    cutoff_delta: f64,
+) -> Result<PortablePatch, String> {
+    let factory = rizz_dsp::forge::presets::find(factory_name)
+        .ok_or_else(|| format!("portable bank vector missing factory {factory_name}"))?;
+    let mut patch: Value = serde_json::from_str(&factory.patch_json())
+        .map_err(|error| format!("portable bank vector factory decode: {error}"))?;
+    if cutoff_delta != 0. {
+        let current = patch["set"]["filter1.cutoff"]
+            .as_f64()
+            .ok_or("portable bank vector missing cutoff")?;
+        patch["set"]["filter1.cutoff"] = json!((current + cutoff_delta).clamp(0., 1.));
+    }
+    match token {
+        Some(token) => patch["preset"] = json!(token),
+        None => {
+            patch
+                .as_object_mut()
+                .and_then(|object| object.remove("preset"));
+        }
+    }
+    PortablePatch::from_patch(patch).map_err(|error| format!("portable bank vector patch: {error}"))
+}
+
+fn portable_entry(key: &str, name: &str, patch: PortablePatch) -> PortableBankEntryInput {
+    PortableBankEntryInput {
+        key: key.into(),
+        name: name.into(),
+        patch,
+        mappings: vec![],
+    }
+}
+
+fn retoken(patch: &PortablePatch, token: &str) -> Result<PortablePatch, String> {
+    let mut value = patch.patch().clone();
+    value["preset"] = json!(token);
+    PortablePatch::from_patch(value).map_err(|error| format!("portable bank retoken: {error}"))
+}
+
+fn strip_one_default_key(patch: &PortablePatch) -> Result<PortablePatch, String> {
+    let keys = patch.patch()["set"]
+        .as_object()
+        .map(|object| object.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    for key in keys {
+        let mut value = patch.patch().clone();
+        if value["set"].as_object_mut().is_some_and(|object| {
+            object.remove(&key);
+            true
+        }) && let Ok(candidate) = PortablePatch::from_patch(value)
+            && portable_sound_semantically_equal(&candidate, patch)
+        {
+            return Ok(candidate);
+        }
+    }
+    Err("portable bank vector could not strip an implicit default key".into())
+}
+
+fn explicit_default_integer(patch: &PortablePatch) -> Result<PortablePatch, String> {
+    let mut value = patch.patch().clone();
+    value["set"]["osc2.level"] = json!(0);
+    PortablePatch::from_patch(value)
+        .map_err(|error| format!("portable bank vector default integer patch: {error}"))
+}
+
+fn provenance_case(
+    id: &'static str,
+    provenance: &PortablePatchProvenance,
+) -> PortableBankProvenanceCaseReport {
+    let (exact, target, candidates) = match provenance {
+        PortablePatchProvenance::Referenced { target, exact } => {
+            let target = match target {
+                PortableReferenceTarget::Factory { index, label } => {
+                    format!("factory:{index}:{label}")
+                }
+                PortableReferenceTarget::BankEntry {
+                    bank_key,
+                    entry_key,
+                    label,
+                } => format!("bank:{bank_key}/{entry_key}:{label}"),
+            };
+            (Some(*exact), Some(target), None)
+        }
+        PortablePatchProvenance::AmbiguousReference { candidates, .. } => {
+            (None, None, Some(*candidates))
+        }
+        _ => (None, None, None),
+    };
+    PortableBankProvenanceCaseReport {
+        id,
+        kind: provenance.kind(),
+        visual_caption: provenance.visual_caption(),
+        accessibility_caption: provenance.accessibility_caption(),
+        exact,
+        target,
+        candidates,
+    }
+}
+
+/// Validate portable bank identity and provenance vectors. The fixture uses
+/// canonical factory expansion and validated portable patch decoding; it does
+/// not parse or define any host preset-container format.
+pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, String> {
+    let factory_bank = PortableBank::factory().map_err(|error| format!("factory bank: {error}"))?;
+    let factory_repeat =
+        PortableBank::factory().map_err(|error| format!("factory bank repeat: {error}"))?;
+
+    let alpha_patch = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.01)?;
+    let beta_patch = portable_vector_patch("Deep Diction", None, 0.)?;
+    let gamma_patch = portable_vector_patch("Deep Diction", None, 0.015)?;
+    let delta_patch = portable_vector_patch("Crosswalk", Some("Ghost Lead"), 0.)?;
+    let custom_bank = PortableBank::new(
+        "portable/roadcase",
+        "Roadcase",
+        vec![
+            portable_entry("alpha", "Rain Chain", alpha_patch),
+            portable_entry("beta", "Rain Chain", beta_patch.clone()),
+            portable_entry("gamma", "Favourite Bass", gamma_patch.clone()),
+            portable_entry("delta", "Missing Origin", delta_patch),
+        ],
+    )
+    .map_err(|error| format!("custom portable bank: {error}"))?;
+
+    let favorite_key = portable_entry_identity_key("portable/roadcase", "gamma");
+    let missing_favorite = portable_entry_identity_key("portable/roadcase", "missing");
+    let set = PortableBankSet::new(
+        vec![factory_bank.clone(), custom_bank.clone()],
+        &[favorite_key.clone(), missing_favorite.clone()],
+    )
+    .map_err(|error| format!("portable bank set: {error}"))?;
+
+    let rain_rows = set
+        .entries
+        .iter()
+        .filter(|entry| entry.name == "Rain Chain")
+        .collect::<Vec<_>>();
+    let duplicate = PortableBankDuplicateVectorReport {
+        name: "Rain Chain".into(),
+        labels: rain_rows
+            .iter()
+            .map(|entry| entry.display_label.clone())
+            .collect(),
+        identity_keys: rain_rows
+            .iter()
+            .map(|entry| entry.identity_key.clone())
+            .collect(),
+        duplicate_ordinals: rain_rows
+            .iter()
+            .map(|entry| entry.duplicate_name_ordinal)
+            .collect(),
+        duplicate_count: rain_rows
+            .first()
+            .map_or(0, |entry| entry.duplicate_name_count),
+        accessibility_labels: rain_rows
+            .iter()
+            .map(|entry| entry.accessibility_label.clone())
+            .collect(),
+    };
+    let gamma = set
+        .entries
+        .iter()
+        .find(|entry| entry.entry_key == "gamma")
+        .ok_or("portable bank vector missing gamma")?;
+    let alpha = set
+        .entries
+        .iter()
+        .find(|entry| entry.entry_key == "alpha")
+        .ok_or("portable bank vector missing alpha")?;
+    let beta_row = set
+        .entries
+        .iter()
+        .find(|entry| entry.entry_key == "beta")
+        .ok_or("portable bank vector missing beta")?;
+    let rain_factory = set
+        .entries
+        .iter()
+        .find(|entry| {
+            entry.name == "Rain Chain" && matches!(entry.kind, PortableEntryKind::Factory { .. })
+        })
+        .ok_or("portable bank vector missing factory Rain Chain")?;
+
+    let gamma_activation = set
+        .activation(&favorite_key)
+        .ok_or("portable bank vector missing gamma activation")?;
+    let activation_view_identity_matches = gamma_activation.view.identity_key == favorite_key;
+    let activation_patch_digest_matches =
+        gamma_activation.patch.sound_digest() == gamma_patch.sound_digest();
+    let wobble_key = portable_entry_identity_key(&factory_bank.key, "Wobble 1/8T");
+    let factory_activation_mapping_count = set
+        .activation(&wobble_key)
+        .ok_or("portable bank vector missing Wobble activation")?
+        .mappings
+        .len();
+    let stale_activation_missing = set.activation(&missing_favorite).is_none();
+
+    let embedded = set.classify_embedded_patch(&beta_patch);
+    let bank_exact = set.classify_embedded_patch(&retoken(&gamma_patch, "Favourite Bass")?);
+    let stripped_gamma = strip_one_default_key(&gamma_patch)?;
+    let implicit_exact_patch = retoken(&stripped_gamma, "Favourite Bass")?;
+    let implicit_exact = set.classify_embedded_patch(&implicit_exact_patch);
+    let factory_exact_patch = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.)?;
+    let factory_exact = set.classify_embedded_patch(&factory_exact_patch);
+    let numeric_factory_patch = explicit_default_integer(&factory_exact_patch)?;
+    let numeric_factory_exact = set.classify_embedded_patch(&numeric_factory_patch);
+    let ambiguous_patch = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.04)?;
+    let ambiguous = set.classify_embedded_patch(&ambiguous_patch);
+    let missing_patch = portable_vector_patch("Crosswalk", Some("Ghost Lead"), 0.)?;
+    let missing = set.classify_embedded_patch(&missing_patch);
+    let modified_factory_patch = portable_vector_patch("Deep Diction", Some("Deep Diction"), 0.02)?;
+    let modified_factory = set.classify_embedded_patch(&modified_factory_patch);
+    let provenance_cases = [
+        ("embedded-custom-no-token", &embedded),
+        ("bank-entry-exact", &bank_exact),
+        ("bank-entry-implicit-default-exact", &implicit_exact),
+        ("factory-exact-duplicate-names", &factory_exact),
+        ("factory-exact-numeric-spelling", &numeric_factory_exact),
+        ("ambiguous-duplicate-reference", &ambiguous),
+        ("missing-reference-embedded-sound", &missing),
+        ("modified-factory-reference", &modified_factory),
+    ]
+    .into_iter()
+    .map(|(id, provenance)| provenance_case(id, provenance))
+    .collect::<Vec<_>>();
+
+    let duplicate_entry_key_rejected = PortableBank::new(
+        "bad",
+        "Bad",
+        vec![
+            portable_entry("same", "One", beta_patch.clone()),
+            portable_entry("same", "Two", gamma_patch.clone()),
+        ],
+    )
+    .is_err();
+    let duplicate_bank_key_rejected = PortableBankSet::new(
+        vec![
+            PortableBank::new("same", "One", vec![]).unwrap(),
+            PortableBank::new("same", "Two", vec![]).unwrap(),
+        ],
+        &[],
+    )
+    .is_err();
+    let duplicate_json_key_rejected =
+        PortablePatch::decode_json(br#"{"version":1,"set":{},"s\u0065t":{},"route":[]}"#).is_err();
+    let invalid_patch_rejected =
+        PortablePatch::decode_json(br#"{"version":1,"set":{"unknown.control":0.5}}"#).is_err();
+    let invalid_provenance = portable_vector_patch("Rain Chain", Some("Rain Chain"), 0.)
+        .and_then(|patch| {
+            let mut value = patch.patch().clone();
+            value["preset"] = json!("bad\nname");
+            PortablePatch::from_patch(value)
+        })
+        .is_err();
+
+    let report = PortableBankVectorReport {
+        contract: "portable patches are self-contained; hosts supply durable bank and entry keys while the shared contract fingerprints ordered bank content, never uses display names as identity, disambiguates duplicate labels deterministically, preserves missing favourites as missing, and distinguishes embedded custom, exact/modified references, ambiguous duplicate references and missing references without claiming the embedded sound is unavailable",
+        factory_entry_count: factory_bank.entry_count(),
+        factory_fingerprint: factory_bank.fingerprint.clone(),
+        factory_fingerprint_len: factory_bank.fingerprint.len(),
+        factory_fingerprint_repeatable: factory_bank.fingerprint == factory_repeat.fingerprint,
+        custom_fingerprint: custom_bank.fingerprint.clone(),
+        custom_fingerprint_len: custom_bank.fingerprint.len(),
+        factory_rain_sound_digest: factory_exact_patch.sound_digest().to_owned(),
+        favorite_sound_digest: gamma_patch.sound_digest().to_owned(),
+        implicit_default_sound_digest: implicit_exact_patch.sound_digest().to_owned(),
+        duplicate,
+        favorite_identity_key: gamma.identity_key.clone(),
+        favorite_label: gamma.favorite_label.clone(),
+        favorite_search_matches: portable_entry_matches_text(gamma, "favourite bass")
+            && portable_entry_matches_text(gamma, "favorite roadcase"),
+        favorite_accessibility_mentions: gamma.accessibility_label.contains("favourite"),
+        activation_view_identity_matches,
+        activation_patch_digest_matches,
+        factory_activation_mapping_count,
+        stale_activation_missing,
+        missing_favorite_keys: set.missing_favorite_keys.clone(),
+        modified_factory_kind: alpha.kind,
+        custom_kind: beta_row.kind,
+        metadata_summary_present: rain_factory.metadata_summary.is_some(),
+        provenance_case_count: provenance_cases.len(),
+        provenance_cases,
+        duplicate_entry_key_rejected,
+        duplicate_bank_key_rejected,
+        duplicate_json_key_rejected,
+        invalid_patch_rejected,
+        invalid_provenance_rejected: invalid_provenance,
+        implicit_default_digest_differs: implicit_exact_patch.sound_digest()
+            != gamma_patch.sound_digest(),
+    };
+
+    let case = |id: &str| {
+        report
+            .provenance_cases
+            .iter()
+            .find(|case| case.id == id)
+            .ok_or_else(|| format!("portable bank vector missing provenance case {id}"))
+    };
+    let embedded = case("embedded-custom-no-token")?;
+    let bank_exact = case("bank-entry-exact")?;
+    let implicit_exact = case("bank-entry-implicit-default-exact")?;
+    let factory_exact = case("factory-exact-duplicate-names")?;
+    let numeric_factory_exact = case("factory-exact-numeric-spelling")?;
+    let ambiguous = case("ambiguous-duplicate-reference")?;
+    let missing = case("missing-reference-embedded-sound")?;
+    let modified = case("modified-factory-reference")?;
+    if report.factory_entry_count != 128
+        || !report.factory_fingerprint_repeatable
+        || report.factory_fingerprint_len != 48
+        || report.custom_fingerprint_len != 48
+        || report.factory_fingerprint.len() != 48
+        || report.custom_fingerprint.len() != 48
+        || report.factory_rain_sound_digest.len() != 48
+        || report.favorite_sound_digest.len() != 48
+        || report.implicit_default_sound_digest.len() != 48
+        || report.implicit_default_sound_digest == report.favorite_sound_digest
+        || report.duplicate.duplicate_count != 3
+        || report.duplicate.labels
+            != [
+                "Rain Chain · preset 1 of 3",
+                "Rain Chain · preset 2 of 3",
+                "Rain Chain · preset 3 of 3",
+            ]
+        || report.duplicate.duplicate_ordinals != [Some(1), Some(2), Some(3)]
+        || report
+            .duplicate
+            .identity_keys
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != 3
+        || !report.duplicate.accessibility_labels[0]
+            .contains("preset 1 of 3 with this display name")
+        || report.favorite_identity_key != "rizz://forge-preset/portable%2Froadcase/gamma"
+        || report.favorite_label != "Favourite · Favourite Bass · Roadcase"
+        || !report.favorite_search_matches
+        || !report.favorite_accessibility_mentions
+        || !report.activation_view_identity_matches
+        || !report.activation_patch_digest_matches
+        || report.factory_activation_mapping_count != 4
+        || !report.stale_activation_missing
+        || report.missing_favorite_keys
+            != ["rizz://forge-preset/portable%2Froadcase/missing".to_owned()]
+        || report.modified_factory_kind
+            != (PortableEntryKind::ModifiedFactory {
+                index: rizz_dsp::forge::presets::ALL
+                    .iter()
+                    .position(|preset| preset.name == "Rain Chain")
+                    .unwrap_or(usize::MAX),
+            })
+        || report.custom_kind != PortableEntryKind::Custom
+        || !report.metadata_summary_present
+        || report.provenance_case_count != 8
+        || embedded.kind != "embedded_custom"
+        || embedded.visual_caption != "Embedded custom"
+        || !embedded
+            .accessibility_caption
+            .contains("Embedded custom sound")
+        || bank_exact.kind != "referenced"
+        || bank_exact.exact != Some(true)
+        || !bank_exact.target.as_deref().is_some_and(|target| {
+            target.contains("portable/roadcase/gamma") && target.contains("Favourite Bass")
+        })
+        || implicit_exact.kind != "referenced"
+        || implicit_exact.exact != Some(true)
+        || !report.implicit_default_digest_differs
+        || factory_exact.kind != "referenced"
+        || factory_exact.exact != Some(true)
+        || !factory_exact
+            .target
+            .as_deref()
+            .is_some_and(|target| target.starts_with("factory:") && target.contains("Rain Chain"))
+        || numeric_factory_exact.kind != "referenced"
+        || numeric_factory_exact.exact != Some(true)
+        || ambiguous.kind != "ambiguous_reference"
+        || ambiguous.candidates != Some(3)
+        || ambiguous.visual_caption != "Ambiguous reference · embedded sound"
+        || !ambiguous
+            .accessibility_caption
+            .contains("embedded sound remains available")
+        || missing.kind != "missing_reference"
+        || missing.visual_caption != "Missing reference · embedded sound"
+        || !missing
+            .accessibility_caption
+            .contains("embedded sound remains available")
+        || modified.kind != "referenced"
+        || modified.exact != Some(false)
+        || !modified
+            .accessibility_caption
+            .contains("embedded sound differs")
+        || !report.duplicate_entry_key_rejected
+        || !report.duplicate_bank_key_rejected
+        || !report.duplicate_json_key_rejected
+        || !report.invalid_patch_rejected
+        || !report.invalid_provenance_rejected
+    {
+        return Err(format!(
+            "portable bank vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+/// One serialized macro-base description case. The strings are intentionally
+/// part of the vector because consumers must not paraphrase manual versus
+/// automated state differently across hosts.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroBaseVectorCaseReport {
+    pub id: &'static str,
+    pub value_text: String,
+    pub manual: f64,
+    pub automated: Option<f64>,
+    pub input_value: f64,
+    pub input_source: MacroBaseInputSource,
+    pub drive_state: MacroBaseDriveState,
+    pub active: bool,
+    pub manual_text: String,
+    pub automated_text: Option<String>,
+    pub summary: String,
+    pub state_text: String,
+    pub target_summary: String,
+    pub accessibility_description: String,
+}
+
+/// Machine evidence for host-supplied manual macro bases, automation cursor
+/// values, bypassed mappings and stopped transport cursors.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MacroBaseVectorReport {
+    pub contract: &'static str,
+    pub case_count: usize,
+    pub cases: Vec<MacroBaseVectorCaseReport>,
+    pub invalid_manual_rejected: bool,
+    pub invalid_automation_rejected: bool,
+    pub invalid_endpoint_rejected: bool,
+}
+
+fn macro_base_case(
+    id: &'static str,
+    observation: &MacroBaseObservation,
+) -> Result<MacroBaseVectorCaseReport, String> {
+    let view: MacroBaseDescription = macro_base_description(observation)
+        .map_err(|error| format!("macro base vector {id}: {error}"))?;
+    Ok(MacroBaseVectorCaseReport {
+        id,
+        value_text: view.value_text,
+        manual: view.manual,
+        automated: view.automated,
+        input_value: view.input_value,
+        input_source: view.input_source,
+        drive_state: view.drive_state,
+        active: view.active,
+        manual_text: view.manual_text,
+        automated_text: view.automated_text,
+        summary: view.summary,
+        state_text: view.state_text,
+        target_summary: view.target_summary,
+        accessibility_description: view.accessibility_description,
+    })
+}
+
+/// Validate canonical read-only macro descriptions without requiring hosts to
+/// expose their document, transport or lane-evaluation internals to the shared
+/// interface. Invalid observations are rejection vectors rather than clamped
+/// values.
+pub fn validate_macro_base_vectors() -> Result<MacroBaseVectorReport, String> {
+    let cutoff = forge_macro_target_mapping("forge.filter1.cutoff", 200., 8000.)
+        .map_err(|error| format!("macro base vector cutoff mapping: {error}"))?;
+    let drive = forge_macro_target_mapping("forge.filter1.drive", 0., 18.)
+        .map_err(|error| format!("macro base vector drive mapping: {error}"))?;
+    let observe = |automation, bypassed, mappings: Vec<_>| MacroBaseObservation {
+        manual: 0.45,
+        automation,
+        bypassed,
+        mappings,
+    };
+    let cases = vec![
+        macro_base_case(
+            "manual-no-lane-with-units",
+            &observe(
+                MacroAutomationCursor::NoLane,
+                false,
+                vec![cutoff.clone(), drive.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "automated-playing-manual-base",
+            &observe(
+                MacroAutomationCursor::Playing(0.625),
+                false,
+                vec![cutoff.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "automated-stopped-cursor",
+            &observe(
+                MacroAutomationCursor::Stopped(0.625),
+                false,
+                vec![cutoff.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "lane-no-value-at-cursor",
+            &observe(
+                MacroAutomationCursor::NoValueAtCursor,
+                false,
+                vec![cutoff.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "bypassed-automated-mapping",
+            &observe(
+                MacroAutomationCursor::Playing(0.625),
+                true,
+                vec![cutoff.clone()],
+            ),
+        )?,
+        macro_base_case(
+            "bypassed-manual-mapping",
+            &observe(MacroAutomationCursor::NoLane, true, vec![cutoff.clone()]),
+        )?,
+        macro_base_case(
+            "inverted-target-units",
+            &observe(
+                MacroAutomationCursor::NoLane,
+                false,
+                vec![
+                    forge_macro_target_mapping("forge.filter1.cutoff", 8000., 200.)
+                        .map_err(|error| format!("macro base vector inverted mapping: {error}"))?,
+                ],
+            ),
+        )?,
+        macro_base_case(
+            "unmapped-manual",
+            &observe(MacroAutomationCursor::NoLane, false, vec![]),
+        )?,
+    ];
+    let invalid_manual_rejected = macro_base_description(&MacroBaseObservation {
+        manual: f64::NAN,
+        automation: MacroAutomationCursor::NoLane,
+        bypassed: false,
+        mappings: vec![cutoff.clone()],
+    })
+    .is_err();
+    let invalid_automation_rejected = macro_base_description(&MacroBaseObservation {
+        manual: 0.45,
+        automation: MacroAutomationCursor::Playing(1.1),
+        bypassed: false,
+        mappings: vec![cutoff.clone()],
+    })
+    .is_err();
+    let invalid_endpoint_rejected =
+        forge_macro_target_mapping("forge.filter1.cutoff", 200., 200.).is_err();
+    let report = MacroBaseVectorReport {
+        contract: "hosts supply stored manual base, automation cursor state, bypass state and physical target mappings; descriptions distinguish manual versus automated percentages, preserve target units and direction, mark stopped-cursor values as non-advancing, and never treat bypassed or unmapped macros as sound-active",
+        case_count: cases.len(),
+        cases,
+        invalid_manual_rejected,
+        invalid_automation_rejected,
+        invalid_endpoint_rejected,
+    };
+    let case = |id: &str| {
+        report
+            .cases
+            .iter()
+            .find(|case| case.id == id)
+            .ok_or_else(|| format!("macro base vector missing {id}"))
+    };
+    let manual = case("manual-no-lane-with-units")?;
+    let playing = case("automated-playing-manual-base")?;
+    let stopped = case("automated-stopped-cursor")?;
+    let no_value = case("lane-no-value-at-cursor")?;
+    let bypassed_auto = case("bypassed-automated-mapping")?;
+    let bypassed_manual = case("bypassed-manual-mapping")?;
+    let inverted = case("inverted-target-units")?;
+    let unmapped = case("unmapped-manual")?;
+    if report.case_count != 8
+        || manual.value_text != "45.0%"
+        || !manual.summary.contains("Manual 45.0%")
+        || !manual.summary.contains("no automation lane")
+        || !manual
+            .target_summary
+            .contains("Cutoff 200.00 Hz → 8.000 kHz")
+        || !manual.target_summary.contains("Drive 0.00 dB → 18.00 dB")
+        || !manual
+            .accessibility_description
+            .contains("Macro values are percentages")
+        || playing.value_text != "62.5%"
+        || playing.manual != 0.45
+        || playing.automated != Some(0.625)
+        || playing.input_value != 0.625
+        || playing.input_source != MacroBaseInputSource::AutomationCursor
+        || !playing
+            .summary
+            .contains("Automated 62.5% at the playing cursor")
+        || !playing.summary.contains("manual base 45.0%")
+        || stopped.value_text != "62.5%"
+        || !stopped.summary.contains("held at the stopped cursor")
+        || !stopped.state_text.contains("not advancing")
+        || no_value.input_source != MacroBaseInputSource::ManualBase
+        || !no_value
+            .summary
+            .contains("automation lane has no value at the cursor")
+        || bypassed_auto.drive_state != MacroBaseDriveState::Bypassed
+        || bypassed_auto.active
+        || !bypassed_auto.summary.contains("Bypassed")
+        || !bypassed_auto.summary.contains("dormant")
+        || !bypassed_auto
+            .state_text
+            .contains("neither the manual base nor automation")
+        || bypassed_manual.drive_state != MacroBaseDriveState::Bypassed
+        || !inverted
+            .target_summary
+            .contains("Cutoff 8.000 kHz → 200.00 Hz")
+        || inverted
+            .target_summary
+            .contains("Cutoff 200.00 Hz → 8.000 kHz")
+        || unmapped.drive_state != MacroBaseDriveState::Unmapped
+        || unmapped.active
+        || !unmapped.state_text.contains("does not affect sound")
+        || !report.invalid_manual_rejected
+        || !report.invalid_automation_rejected
+        || !report.invalid_endpoint_rejected
+    {
+        return Err(format!(
+            "macro base vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
     }
     Ok(report)
 }

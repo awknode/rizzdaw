@@ -3927,6 +3927,30 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
         matrix.exact_edit_values,
         ["lfo2", "macro1", "osc1.pos", "-0.250"]
     );
+    assert_eq!(
+        matrix.depth_presentation.neutral_display_text,
+        "+0.000 · same as preset"
+    );
+    assert_eq!(
+        matrix.depth_presentation.neutral_accessibility_value,
+        "depth plus 0.000, same as preset depth"
+    );
+    assert_eq!(
+        matrix.depth_presentation.overridden_display_text,
+        "effective -0.250 · preset +0.000"
+    );
+    assert_eq!(
+        matrix.depth_presentation.overridden_effective_line_text,
+        "effective -0.250"
+    );
+    assert_eq!(
+        matrix.depth_presentation.overridden_preset_line_text,
+        "preset +0.000"
+    );
+    assert_eq!(
+        matrix.depth_presentation.overridden_accessibility_value,
+        "effective depth minus 0.250, preset depth plus 0.000"
+    );
     assert!((matrix.negative_depth_normalized - 0.375).abs() < 1e-12);
     assert!(matrix.removal_cleared_route_and_override);
     assert!(matrix.cancel_restored_opening_patch);
@@ -5910,6 +5934,8 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
         click(page_button, 0);
         assert!(view.test_paint_has_text("Modulation matrix"));
         assert!(view.test_paint_has_text("1 of 16 modulation routes"));
+        assert!(view.test_paint_has_text("effective +0.320"));
+        assert!(view.test_paint_has_text("same as preset"));
 
         let patch_value = |key: &str| {
             let patch: serde_json::Value =
@@ -6013,6 +6039,34 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
         assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
         assert_eq!(view.type_scalar("-0.25"), kResultOk);
         assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.375));
+        view.handle_native_event(native_view::NativeInputEvent::Expose);
+        assert!(view.test_paint_has_text("effective -0.250"));
+        assert!(view.test_paint_has_text("preset +0.320"));
+        assert!(!view.test_paint_has_text("same as preset"));
+        let detail_click = view
+            .last_paint_commands()
+            .iter()
+            .find_map(|command| match command {
+                native_view::PaintCommand::Text { x, y, text, .. }
+                    if text == "effective -0.250" =>
+                {
+                    Some(rizz_vm::forge::control::LogicalPoint::new(
+                        *x as f32 + 1.,
+                        *y as f32,
+                    ))
+                }
+                _ => None,
+            })
+            .expect("matrix depth detail text paint");
+        let focus_before = view.test_focused_control();
+        click(detail_click, 0);
+        assert_eq!(
+            view.test_focused_control(),
+            focus_before,
+            "depth detail explanatory chrome must not be a hit target or focus stop"
+        );
+        assert!(!view.test_pointer_capture_active());
         assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.375));
         assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
         assert_eq!(view.type_scalar("0.60"), kResultOk);
@@ -7445,6 +7499,18 @@ fn editor_matrix_two_column_compact_layout_coexists_with_lfo() {
         });
         assert!(view.test_paint_has_text("LFO 1 / RATE + PHASE"));
         assert!(view.test_paint_has_text("Modulation matrix"));
+        assert!(view.test_paint_has_text("effective +0.320"));
+        assert!(view.test_paint_has_text("same as preset"));
+        assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
+        assert_eq!(view.type_scalar("0.3201"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::Expose);
+        assert!(view.test_paint_has_text("effective +0.320"));
+        assert!(view.test_paint_has_text("preset +0.320"));
+        assert!(
+            !view.test_paint_has_text("same as preset"),
+            "a visually equal override must remain distinguishable from the stored route depth"
+        );
         let geometry = view.test_matrix_geometry();
         assert!(
             geometry.section_selector_centers.is_empty(),

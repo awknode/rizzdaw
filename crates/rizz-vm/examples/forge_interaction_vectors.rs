@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! Replay and print the canonical paired Forge interaction vectors.
 //! The JSON report is host-independent scalar, rotary, direct-visual,
 //! structural and accessibility evidence; consumers still test native event
@@ -126,6 +128,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let keybed = match vectors::validate_keybed_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let draft_compare = match vectors::validate_draft_compare_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -154,7 +163,29 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let macro_base = match vectors::validate_macro_base_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let portable_bank = match vectors::validate_portable_bank_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let peak_indicator = match vectors::validate_peak_indicator_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let replacement_confirmation = match vectors::validate_replacement_confirmation_vectors(target)
+    {
         Ok(report) => report,
         Err(error) => {
             eprintln!("{error}");
@@ -178,11 +209,15 @@ fn main() {
             "lfo_section_focus_count": lfo_section.focus_order.len(),
             "matrix_section_row_count": matrix_section.compact.row_count,
             "audition_touch_control_count": audition_touch.control_count,
+            "keybed_compact_key_count": keybed.compact_white_key_count + keybed.compact_black_key_count,
             "draft_compare_restore_focus_order": draft_compare.restore_focus_order,
             "voice_section_focus_count": voice_section.focus_order.len(),
             "macro_strip_lane_count": macro_strip.compact.items.len(),
             "performance_mapping_lane_count": performance_mappings.lane_count,
+            "macro_base_case_count": macro_base.case_count,
+            "portable_bank_case_count": portable_bank.provenance_case_count,
             "peak_indicator_reset_focus_order": peak_indicator.reset_focus_order,
+            "replacement_confirmation_case_count": replacement_confirmation.case_count,
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
@@ -198,11 +233,15 @@ fn main() {
             "lfo_section": lfo_section,
             "matrix_section": matrix_section,
             "audition_touch": audition_touch,
+            "keybed": keybed,
             "draft_compare": draft_compare,
             "voice_section": voice_section,
             "macro_strip": macro_strip,
             "performance_mappings": performance_mappings,
+            "macro_base": macro_base,
+            "portable_bank": portable_bank,
             "peak_indicator": peak_indicator,
+            "replacement_confirmation": replacement_confirmation,
         }))
         .expect("serialize vector reports")
     );

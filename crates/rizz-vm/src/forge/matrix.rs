@@ -9,7 +9,10 @@ use super::Draft;
 use super::control::{
     LogicalRect, ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, Role, ScalarControl,
 };
-use super::modulation::{RouteField, SOURCES, destinations};
+use super::modulation::{
+    RouteField, SOURCES, destinations, modulation_depth_accessibility_text,
+    modulation_depth_display_text, modulation_depth_signed_text,
+};
 use rizz_dsp::forge::params::V1;
 use serde::Serialize;
 use serde_json::Value;
@@ -74,6 +77,7 @@ pub struct MatrixRouteFrame {
     pub via_bounds: LogicalRect,
     pub destination_bounds: LogicalRect,
     pub depth_bounds: LogicalRect,
+    pub depth_detail_bounds: LogicalRect,
     pub remove_bounds: LogicalRect,
 }
 
@@ -121,8 +125,14 @@ fn compact_route_frame(x: f32, y: f32, width: f32) -> MatrixRouteFrame {
             MATRIX_SECTION_CHOICE_HEIGHT,
         ),
         depth_bounds: LogicalRect::new(x, depth_y, depth.width, depth.height),
-        remove_bounds: LogicalRect::new(
+        depth_detail_bounds: LogicalRect::new(
             x + depth.width + MATRIX_SECTION_CONTROL_SPACING,
+            depth_y,
+            (width - depth.width - 96. - MATRIX_SECTION_CONTROL_SPACING * 2.).max(0.),
+            depth.height,
+        ),
+        remove_bounds: LogicalRect::new(
+            x + width - 96.,
             depth_y + (depth.height - MATRIX_SECTION_BUTTON_HEIGHT) * 0.5,
             96.,
             MATRIX_SECTION_BUTTON_HEIGHT,
@@ -135,7 +145,9 @@ fn expanded_route_frame(x: f32, y: f32, width: f32) -> MatrixRouteFrame {
     let height = matrix_row_height(false);
     let remove_width = 96.;
     let remove_x = x + width - remove_width;
-    let depth_x = remove_x - MATRIX_SECTION_CONTROL_SPACING - depth.width;
+    let detail_width = 104.;
+    let detail_x = remove_x - MATRIX_SECTION_CONTROL_SPACING - detail_width;
+    let depth_x = detail_x - MATRIX_SECTION_CONTROL_SPACING - depth.width;
     let choice_x = x + MATRIX_SECTION_SLOT_WIDTH + MATRIX_SECTION_CONTROL_SPACING;
     let choice_end = depth_x - MATRIX_SECTION_CONTROL_SPACING;
     let available = (choice_end - choice_x - MATRIX_SECTION_CONTROL_SPACING * 2.).max(0.);
@@ -165,6 +177,7 @@ fn expanded_route_frame(x: f32, y: f32, width: f32) -> MatrixRouteFrame {
             MATRIX_SECTION_CHOICE_HEIGHT,
         ),
         depth_bounds: LogicalRect::new(depth_x, y, depth.width, depth.height),
+        depth_detail_bounds: LogicalRect::new(detail_x, y, detail_width, depth.height),
         remove_bounds: LogicalRect::new(
             remove_x,
             y + (height - MATRIX_SECTION_BUTTON_HEIGHT) * 0.5,
@@ -277,6 +290,11 @@ pub struct MatrixDepthView {
     pub key: String,
     pub caption: String,
     pub value_text: String,
+    pub preset_depth_text: String,
+    pub effective_depth_text: String,
+    pub display_text: String,
+    pub effective_line_text: String,
+    pub preset_line_text: String,
     pub physical_value: f64,
     pub base_depth: f64,
     pub depth_overridden: bool,
@@ -327,6 +345,7 @@ pub struct MatrixRouteRowView {
     pub via: MatrixChoiceView,
     pub destination: MatrixChoiceView,
     pub depth: MatrixDepthView,
+    pub depth_detail_bounds: LogicalRect,
     pub remove: MatrixButtonView,
 }
 
@@ -441,19 +460,36 @@ fn matrix_depth(
         .ok_or_else(|| format!("Missing Forge matrix depth control {key}"))?;
     let depth_overridden = draft.patch()["set"].get(&key).is_some();
     let keyboard_step = control.normalized_step();
+    let physical_value = control
+        .plain()
+        .ok_or("Forge matrix depth scalar is unavailable")?;
+    let preset_depth_text = modulation_depth_signed_text(base_depth);
+    let effective_depth_text = modulation_depth_signed_text(physical_value);
+    let display_text = modulation_depth_display_text(base_depth, physical_value, depth_overridden);
+    let effective_line_text = format!("effective {effective_depth_text}");
+    let preset_line_text = if depth_overridden {
+        format!("preset {preset_depth_text}")
+    } else {
+        "same as preset".into()
+    };
+    let accessibility_value =
+        modulation_depth_accessibility_text(base_depth, physical_value, depth_overridden);
     let mut accessibility_help = control.accessibility_help().to_owned();
     accessibility_help.push_str(if depth_overridden {
-        " This override replaces the route's stored depth."
+        " This override replaces the preset depth when evaluating the route."
     } else {
-        " The route's stored depth is used until edited."
+        " The effective depth currently matches the preset depth until edited."
     });
     Ok(MatrixDepthView {
         key,
         caption: "Depth".into(),
         value_text: control.readout(),
-        physical_value: control
-            .plain()
-            .ok_or("Forge matrix depth scalar is unavailable")?,
+        preset_depth_text,
+        effective_depth_text,
+        display_text,
+        effective_line_text,
+        preset_line_text,
+        physical_value,
         base_depth,
         depth_overridden,
         unit: control.descriptor().unit.into(),
@@ -461,8 +497,8 @@ fn matrix_depth(
         keyboard_step,
         keyboard_fine_step: keyboard_step * super::control::FINE_STEP_RATIO,
         role: control.role(),
-        accessibility_label: control.accessibility_label("Depth"),
-        accessibility_value: control.readout(),
+        accessibility_label: format!("Matrix slot {slot} · Depth"),
+        accessibility_value,
         accessibility_help,
         bounds,
         focus_order,
@@ -552,6 +588,7 @@ pub fn matrix_section_view(
                 base + 2,
             )?,
             depth: matrix_depth(draft, slot, base_depth, row_frame.depth_bounds, base + 3)?,
+            depth_detail_bounds: row_frame.depth_detail_bounds,
             remove: button(
                 MatrixButtonAction::RemoveRoute,
                 slot,

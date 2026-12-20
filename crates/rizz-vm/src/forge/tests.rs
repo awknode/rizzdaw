@@ -1021,7 +1021,7 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
         json!("continuous")
     );
     assert_eq!(
-        edited.patch["set"]["lfo1.pattern"]["steps"][0]["length"],
+        edited.patch.clone()["set"]["lfo1.pattern"]["steps"][0]["length"],
         json!("1/2D")
     );
     assert_eq!(
@@ -1188,6 +1188,46 @@ fn factory_modification_is_whole_patch_semantics_independent_of_local_apply_stat
         representation_draft.factory_modification(),
         crate::forge::FactoryModification::Unmodified,
         "representation-only absence of an unchanged default is not a modification"
+    );
+
+    let (pattern_name, pattern_patch) = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| {
+            let patch: Value = serde_json::from_str(&factory.patch_json()).ok()?;
+            let has_step = patch["set"]["lfo1.pattern"]["steps"]
+                .as_array()
+                .is_some_and(|steps| !steps.is_empty());
+            has_step.then_some((factory.name, patch))
+        })
+        .next()
+        .expect("factory bank should include a rate-pattern preset");
+    let mut rate_edited = pattern_patch.clone();
+    let first_step = &mut rate_edited["set"]["lfo1.pattern"]["steps"][0];
+    let replacement_rate = if first_step["rate"] == json!("hold") {
+        "1/8"
+    } else {
+        "hold"
+    };
+    first_step["rate"] = json!(replacement_rate);
+    let rate_draft = Draft::new(target(), rate_edited).unwrap();
+    assert_eq!(
+        rate_draft.factory_modification(),
+        crate::forge::FactoryModification::Modified,
+        "applied rate-pattern edit in {pattern_name} must not compare as factory-clean"
+    );
+
+    let mut equivalent_rate_patch = pattern_patch.clone();
+    let pattern = &mut equivalent_rate_patch["set"]["lfo1.pattern"];
+    if pattern.get("mode").is_some() {
+        pattern.as_object_mut().unwrap().remove("mode");
+    } else {
+        pattern["mode"] = json!("reset");
+    }
+    let equivalent_rate_representation = Draft::new(target(), equivalent_rate_patch).unwrap();
+    assert_eq!(
+        equivalent_rate_representation.factory_modification(),
+        crate::forge::FactoryModification::Unmodified,
+        "explicit and implicit reset rate-pattern representations are semantically equivalent"
     );
 
     let custom = Draft::new(
@@ -1590,6 +1630,50 @@ fn lfo_preview_preserves_integer_step_count() {
     assert_eq!(samples[0], 1.);
     assert_eq!(samples[1], -1.);
     assert_eq!(samples[2], 0.5);
+}
+
+#[test]
+fn lfo_step_preview_does_not_skip_thirty_two_step_pattern() {
+    let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    d.set("lfo1.shape", json!("steps")).unwrap();
+    d.set("lfo1.count", json!(32)).unwrap();
+    let expected: Vec<f32> = (0..32)
+        .map(|index| -1. + index as f32 * (2. / 31.))
+        .collect();
+    for (index, value) in expected.iter().enumerate() {
+        d.set_plain(&format!("lfo1.step.{}.value", index + 1), f64::from(*value))
+            .unwrap();
+    }
+
+    let samples = analysis::LfoShape::read(&d, 1)
+        .unwrap()
+        .waveform(192)
+        .unwrap();
+    let indexes: Vec<usize> = samples
+        .iter()
+        .map(|sample| {
+            expected
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    (*sample - **a)
+                        .abs()
+                        .partial_cmp(&(*sample - **b).abs())
+                        .unwrap()
+                })
+                .unwrap()
+                .0
+        })
+        .collect();
+    for pair in indexes.windows(2) {
+        let advance = (pair[1] + 32 - pair[0]) % 32;
+        assert!(
+            advance <= 1,
+            "preview skipped from step {} to step {}",
+            pair[0] + 1,
+            pair[1] + 1
+        );
+    }
 }
 
 #[test]
@@ -2625,6 +2709,11 @@ fn audition_touch_vectors_cover_velocity_compare_hold_release_and_cleanup() {
 }
 
 #[test]
+fn keybed_vectors_cover_geometry_ownership_primary_filter_and_loss_release() {
+    super::vectors::validate_keybed_vectors().unwrap();
+}
+
+#[test]
 fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_routes() {
     let report = vectors::validate_voice_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
@@ -2657,6 +2746,19 @@ fn voice_section_vectors_cover_enabled_states_entry_reset_cancellation_and_route
             .contains("modulated glide")
     );
     assert_eq!(report.typed_glide_normalized, 0.125);
+    assert_eq!(report.exact_entry.seconds_plain, 0.25);
+    assert_eq!(report.exact_entry.milliseconds_plain, 0.25);
+    assert_eq!(report.exact_entry.localized_decimal_plain, 0.25);
+    assert!(report.exact_entry.invalid_rejected_nonmutating);
+    assert!(report.exact_entry.retry_committed);
+    assert_eq!(report.exact_entry.retry_plain, 0.375);
+    assert_eq!(report.exact_entry.minimum_plain, 0.);
+    assert_eq!(report.exact_entry.maximum_plain, 2.);
+    assert!(report.exact_entry.below_range_rejected_nonmutating);
+    assert!(report.exact_entry.above_range_rejected_nonmutating);
+    assert!(report.exact_entry.disabled_polyphony_open_rejected);
+    assert!(report.exact_entry.disabled_polyphony_commit_rejected);
+    assert!(report.exact_entry.disabled_polyphony_patch_unchanged);
     assert!((report.integer_keyboard_step - 1. / 31.).abs() < 1e-12);
     assert_eq!(report.reset_glide_normalized, 0.);
     assert!(report.glide_cancel_restored_opening_patch);
@@ -2714,6 +2816,46 @@ fn macro_strip_vectors_cover_destinations_endpoints_unmapped_and_reversible_edit
     assert_eq!(report.reset_macro_normalized, 0.);
     assert!(report.compact_hit_geometry_valid);
     assert!(report.expanded_hit_geometry_valid);
+}
+
+#[test]
+fn macro_base_vectors_cover_manual_automation_units_bypass_and_stopped_cursor() {
+    let report = vectors::validate_macro_base_vectors().unwrap();
+    assert_eq!(report.case_count, 8);
+    let case = |id: &str| report.cases.iter().find(|case| case.id == id).unwrap();
+    let manual = case("manual-no-lane-with-units");
+    assert_eq!(manual.value_text, "45.0%");
+    assert!(manual.summary.starts_with("Manual 45.0%"));
+    assert!(manual.target_summary.contains("8.000 kHz"));
+    assert!(manual.target_summary.contains("18.00 dB"));
+    let playing = case("automated-playing-manual-base");
+    assert_eq!(playing.value_text, "62.5%");
+    assert!(playing.summary.contains("Automated 62.5%"));
+    assert!(playing.summary.contains("manual base 45.0%"));
+    let stopped = case("automated-stopped-cursor");
+    assert!(stopped.summary.contains("held at the stopped cursor"));
+    assert!(stopped.state_text.contains("not advancing"));
+    let no_value = case("lane-no-value-at-cursor");
+    assert_eq!(no_value.value_text, "45.0%");
+    assert!(no_value.summary.contains("no value at the cursor"));
+    let bypassed = case("bypassed-automated-mapping");
+    assert!(!bypassed.active);
+    assert!(bypassed.summary.contains("dormant"));
+    assert!(
+        bypassed
+            .state_text
+            .contains("neither the manual base nor automation")
+    );
+    let inverted = case("inverted-target-units");
+    assert!(inverted.target_summary.contains("8.000 kHz → 200.00 Hz"));
+    assert!(
+        case("unmapped-manual")
+            .state_text
+            .contains("does not affect sound")
+    );
+    assert!(report.invalid_manual_rejected);
+    assert!(report.invalid_automation_rejected);
+    assert!(report.invalid_endpoint_rejected);
 }
 
 #[test]
@@ -3072,4 +3214,27 @@ fn draft_compare_rebinds_same_instrument_after_apply_revision() {
     let view = compare.view(&reopened).unwrap();
     assert_eq!(view.scalar_change_count, 1);
     assert_eq!(view.changes[0].key, "filter1.cutoff");
+}
+
+#[test]
+fn portable_bank_vectors_cover_identity_duplicates_provenance_and_favourites() {
+    let report = vectors::validate_portable_bank_vectors().unwrap();
+    assert_eq!(report.factory_entry_count, 128);
+    assert_eq!(report.duplicate.duplicate_count, 3);
+    assert_eq!(
+        report.duplicate.labels,
+        [
+            "Rain Chain · preset 1 of 3",
+            "Rain Chain · preset 2 of 3",
+            "Rain Chain · preset 3 of 3"
+        ]
+    );
+    assert_eq!(report.provenance_case_count, 8);
+    assert!(report.favorite_search_matches);
+    assert_eq!(
+        report.missing_favorite_keys,
+        ["rizz://forge-preset/portable%2Froadcase/missing"]
+    );
+    assert!(report.duplicate_json_key_rejected);
+    assert!(report.invalid_patch_rejected);
 }

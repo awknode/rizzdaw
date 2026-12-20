@@ -346,10 +346,20 @@ field. Plugin code must not manipulate or revalidate raw route JSON.
 
 Matrix depth remains canonical `matrix.N.depth` through ordinary
 `ScalarTransaction` input, including exact entry, cancellation of the implicit
-route-depth representation and bipolar normalized conversion. Add/remove are
-topology edits through `Draft::set_route_present`: Add uses the first free
-slot at zero depth, removal clears only that slot's depth override, and a full
-16-route matrix hides Add. These operations publish one complete replacement
+route-depth representation and bipolar normalized conversion. Each occupied row
+reserves the shared `depth_detail_bounds` lane as noninteractive explanatory
+chrome. The native adapter paints the supplied `effective_line_text` and
+`preset_line_text` there, so an untouched route reads as the effective signed
+depth plus `same as preset`, while an override reads as distinct signed
+effective and preset amounts even when those amounts happen to be numerically
+equal. The lane is not a hit target, focus stop, second editor or
+undo/publication path; it only explains the existing canonical depth control.
+Shared spoken accessibility text uses explicit `plus`/`minus` wording instead
+of relying on punctuation.
+
+Add/remove are topology edits through `Draft::set_route_present`: Add uses the
+first free slot at zero depth, removal clears only that slot's depth override,
+and a full 16-route matrix hides Add. These operations publish one complete replacement
 patch with no host parameter IDs or automation gestures and emit only the
 standard dirty/refresh restart.
 
