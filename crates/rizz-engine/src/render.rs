@@ -296,8 +296,11 @@ fn read_input<'a>(
 }
 
 /// Optional track I/O borrowed for a single graph chunk.
-pub(crate) enum TrackIo<'chunk, 'callback> {
-    Capture(usize, &'chunk mut [[f32; 2]]),
+pub(crate) enum TrackIo<'chunk, 'callback, 'buf> {
+    Capture(
+        &'chunk mut [(rizz_core::TrackId, &'buf mut [[f32; 2]])],
+        usize,
+    ),
     Monitor {
         index: usize,
         source: &'chunk mut (dyn crate::TrackMonitor + 'callback),
@@ -315,7 +318,7 @@ pub(crate) fn process_graph(
     tgain: &[f32],
     meters: &mut rtrb::Producer<MeterFrame>,
     time: PluginTransport,
-    mut io: Option<TrackIo<'_, '_>>,
+    mut io: Option<TrackIo<'_, '_, '_>>,
 ) -> bool {
     let master = &mut rt.master;
     let mut monitor = false;
@@ -430,11 +433,15 @@ pub(crate) fn process_graph(
     }
     // Read the same post-fader planes as sends and keys. Final-mix PDC
     // below mutates these buffers in-place, so capture before that step.
-    if let Some(TrackIo::Capture(index, dst)) = io
-        && let Some(track) = rt.tracks.get(index)
-    {
-        for (pair, (&l, &r)) in dst.iter_mut().zip(track.l.iter().zip(&track.r)) {
-            *pair = [l, r];
+    if let Some(TrackIo::Capture(taps, offset)) = io {
+        for (id, buffer) in taps {
+            if let Some(track) = plan.find_track(*id).and_then(|i| rt.tracks.get(i))
+                && let Some(dst) = buffer.get_mut(offset..offset + n)
+            {
+                for (pair, (&l, &r)) in dst.iter_mut().zip(track.l.iter().zip(&track.r)) {
+                    *pair = [l, r];
+                }
+            }
         }
     }
     master.l[..n].fill(0.0);

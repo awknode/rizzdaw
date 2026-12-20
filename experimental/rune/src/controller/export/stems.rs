@@ -1,6 +1,9 @@
-//! One complete graph pass per nonempty source track, in document order.
+//! One complete native graph pass for every source plus the optional master.
 
-use super::{DocumentController, WavDepth, WavRange};
+use super::{
+    BLOCK, Dither, DocumentController, ExportProgress, OfflineRenderer, Snapshot, WavDepth,
+    WavRange,
+};
 use anyhow::{Context, Result, ensure};
 use rizz_engine::mix::v2::{Patch, Role};
 use std::fs::{self, File};
@@ -8,8 +11,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
-// Each pass runs *all* tracks from zero. Bound both graph width and aggregate
-// work (including pre-roll); even float output stays below 4 GiB per set.
+// Keep existing graph width and aggregate output limits including pre-roll.
 const MAX_TRACKS: usize = 64;
 const MAX_PASS_FRAMES: usize = 512_000_000;
 
@@ -23,7 +25,17 @@ impl DocumentController {
         range: WavRange,
         depth: WavDepth,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
-        self.export_set(parent, range, depth, false)
+        self.export_stems_tracked_to(parent, range, depth, ExportProgress::default())
+    }
+
+    pub fn export_stems_tracked_to(
+        &self,
+        parent: &Path,
+        range: WavRange,
+        depth: WavDepth,
+        progress: ExportProgress,
+    ) -> Result<JoinHandle<Result<PathBuf>>> {
+        self.export_set(parent, range, depth, false, progress)
     }
 
     /// Publish the stereo master and aligned sources together, from one
@@ -34,7 +46,17 @@ impl DocumentController {
         range: WavRange,
         depth: WavDepth,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
-        self.export_set(parent, range, depth, true)
+        self.export_delivery_tracked_to(parent, range, depth, ExportProgress::default())
+    }
+
+    pub fn export_delivery_tracked_to(
+        &self,
+        parent: &Path,
+        range: WavRange,
+        depth: WavDepth,
+        progress: ExportProgress,
+    ) -> Result<JoinHandle<Result<PathBuf>>> {
+        self.export_set(parent, range, depth, true, progress)
     }
 
     fn export_set(
@@ -43,6 +65,7 @@ impl DocumentController {
         range: WavRange,
         depth: WavDepth,
         master: bool,
+        progress: ExportProgress,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
         ensure!(
             !self.plugins_active() && self.offline_inserts() == 0,
@@ -77,21 +100,100 @@ impl DocumentController {
         thread::Builder::new()
             .name("rune-stems".into())
             .spawn(move || {
-                publish_set(&parent, |stage| {
-                    for (id, name) in tracks {
-                        let file = File::create_new(stage.join(&name))
-                            .with_context(|| format!("creating {name}"))?;
-                        let mut out = BufWriter::new(file);
-                        snapshot
-                            .write_pass(&mut out, frames.clone(), depth, None, id)
-                            .with_context(|| format!("bouncing {name}"))?;
-                        out.flush()?;
-                        out.get_ref().sync_all()?;
-                    }
-                    Ok(())
-                })
+                progress.check()?;
+                let result = publish_set(&parent, &progress, |stage| {
+                    snapshot.write_set(stage, frames, depth, tracks, &progress)
+                })?;
+                progress.complete();
+                Ok(result)
             })
             .context("starting stem bounce")
+    }
+}
+
+struct Sink {
+    out: BufWriter<File>,
+    dither: Dither,
+    tap: Option<usize>,
+    delay: usize,
+}
+
+impl Snapshot {
+    fn write_set(
+        &self,
+        stage: &Path,
+        frames: std::ops::Range<usize>,
+        depth: WavDepth,
+        tracks: Vec<(Option<rizz_core::TrackId>, String)>,
+        progress: &ExportProgress,
+    ) -> Result<()> {
+        let plan = self.plan(None)?;
+        let mut renderer = OfflineRenderer::new(plan.clone(), BLOCK)?;
+        let mut buffers = Vec::with_capacity(tracks.len());
+        let mut sinks = Vec::with_capacity(tracks.len());
+        for (id, name) in tracks {
+            progress.check()?;
+            let mut out = BufWriter::new(
+                File::create_new(stage.join(&name)).with_context(|| format!("creating {name}"))?,
+            );
+            depth.header(&mut out, self.rate, frames.len() as u32)?;
+            let mut dither = Dither(0x5DEE_CE66_2B58_1D01);
+            let (tap, delay) = if let Some(id) = id {
+                let delay = plan.post_fader_delay(id).context("Missing track tap")?;
+                let index = buffers.len();
+                buffers.push((id, vec![[0.; 2]; BLOCK]));
+                (Some(index), delay)
+            } else {
+                (None, 0)
+            };
+            // Each encoder has its own RNG. Apply compensation *before* range
+            // trim, including the same initial dithered silence as single taps.
+            for _ in frames.start..delay.min(frames.end) {
+                depth.frame(&mut out, &mut dither, [0.; 2])?;
+            }
+            sinks.push(Sink {
+                out,
+                dither,
+                tap,
+                delay,
+            });
+        }
+        let mut taps: Vec<_> = buffers
+            .iter_mut()
+            .map(|(id, buf)| (*id, buf.as_mut_slice()))
+            .collect();
+        let (mut left, mut right) = ([0.; BLOCK], [0.; BLOCK]);
+        progress.begin()?;
+        for offset in (0..frames.end).step_by(BLOCK) {
+            progress.check()?;
+            let n = BLOCK.min(frames.end - offset);
+            renderer
+                .render_taps_block(&mut left[..n], &mut right[..n], &mut taps)
+                .map_err(anyhow::Error::msg)?;
+            ensure!(
+                renderer.engine_mut().position_samples() == (offset + n) as i64,
+                "offline engine fault"
+            );
+            for sink in &mut sinks {
+                let at = offset + sink.delay;
+                for i in frames.start.saturating_sub(at)..n.min(frames.end.saturating_sub(at)) {
+                    let pair = match sink.tap {
+                        Some(index) => taps[index].1[i],
+                        None => [left[i], right[i]],
+                    };
+                    depth.frame(&mut sink.out, &mut sink.dither, pair)?;
+                }
+            }
+            progress.rendered(offset + n, frames.end);
+        }
+        self.check_devices(&plan)?;
+        progress.flush()?;
+        for mut sink in sinks {
+            progress.check()?;
+            sink.out.flush()?;
+            sink.out.get_ref().sync_all()?;
+        }
+        Ok(())
     }
 }
 
@@ -127,7 +229,11 @@ impl Drop for Stage {
     }
 }
 
-fn publish_set(parent: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+fn publish_set(
+    parent: &Path,
+    progress: &ExportProgress,
+    write: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
     let path = parent.join(format!(".rune-{}.tmp", rizz_core::ProjectId::new()));
     let builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -154,6 +260,7 @@ fn publish_set(parent: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result
         Err(e) => return Err(e).context("checking stem destination"),
         Ok(_) => anyhow::bail!("Stem folder already exists · retry bounce"),
     }
+    progress.commit()?;
     fs::rename(&stage.path, &target).context("publishing stem folder")?;
     stage.published = true;
     Ok(target)
@@ -171,7 +278,7 @@ mod tests {
         assert_eq!(name, "01 - CON.wav");
         let original = parent.join(&name);
         fs::write(&original, b"keep")?;
-        let result = publish_set(&parent, |stage| {
+        let result = publish_set(&parent, &ExportProgress::default(), |stage| {
             fs::write(stage.join(&name), b"first completed")?;
             fs::write(stage.join(file_name(2, "?")), b"second partial")?;
             anyhow::bail!("simulated write failure")

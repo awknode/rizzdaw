@@ -601,7 +601,7 @@ impl Engine {
     /// (R-RT-03). A host panic switches to silence-and-reset (§8); that last
     /// resort cannot make the panic machinery or its hook RT-safe.
     pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
-        self.process_callback(out, frames, None, &mut [], None);
+        self.process_callback(out, frames, &mut [], &mut [], None);
     }
 
     /// Like [`Self::process_block`], borrowing a live source for this call only.
@@ -613,7 +613,7 @@ impl Engine {
         frames: usize,
         source: &mut dyn TrackMonitor,
     ) -> bool {
-        self.process_callback(out, frames, None, &mut [], Some(source))
+        self.process_callback(out, frames, &mut [], &mut [], Some(source))
     }
 
     /// Like [`Self::process_block`], also reporting each frame's source
@@ -627,7 +627,7 @@ impl Engine {
         frames: usize,
         positions: &mut [i64],
     ) {
-        self.process_callback(out, frames, None, positions, None);
+        self.process_callback(out, frames, &mut [], positions, None);
     }
 
     /// The optional offline tap borrows its destination for this call only.
@@ -635,16 +635,25 @@ impl Engine {
         &mut self,
         out: &mut [&mut [f32]],
         frames: usize,
-        tap: Option<(TrackId, &mut [[f32; 2]])>,
+        mut tap: Option<(TrackId, &mut [[f32; 2]])>,
     ) {
-        self.process_callback(out, frames, tap, &mut [], None);
+        self.process_with_taps(out, frames, tap.as_mut_slice());
+    }
+
+    pub(crate) fn process_with_taps(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        taps: &mut [(TrackId, &mut [[f32; 2]])],
+    ) {
+        self.process_callback(out, frames, taps, &mut [], None);
     }
 
     fn process_callback(
         &mut self,
         out: &mut [&mut [f32]],
         frames: usize,
-        tap: Option<(TrackId, &mut [[f32; 2]])>,
+        taps: &mut [(TrackId, &mut [[f32; 2]])],
         positions: &mut [i64],
         source: Option<&mut dyn TrackMonitor>,
     ) -> bool {
@@ -652,7 +661,7 @@ impl Engine {
         positions.fill(-1);
         let frames = frames.min(out.iter().map(|c| c.len()).min().unwrap_or(0));
         let result = catch_unwind(AssertUnwindSafe(|| {
-            self.process_inner(out, frames, tap, positions, source)
+            self.process_inner(out, frames, taps, positions, source)
         }));
         let routed = match result {
             Ok(routed) => routed,
@@ -868,7 +877,7 @@ impl Engine {
         &mut self,
         out: &mut [&mut [f32]],
         frames: usize,
-        mut tap: Option<(TrackId, &mut [[f32; 2]])>,
+        taps: &mut [(TrackId, &mut [[f32; 2]])],
         positions: &mut [i64],
         source: Option<&mut dyn TrackMonitor>,
     ) -> bool {
@@ -980,13 +989,10 @@ impl Engine {
                     source: *source,
                     stopped_at: transport.position,
                 })
+            } else if taps.is_empty() {
+                None
             } else {
-                tap.as_mut().and_then(|(id, dst)| {
-                    Some(TrackIo::Capture(
-                        plan.find_track(*id)?,
-                        dst.get_mut(off..off + n)?,
-                    ))
-                })
+                Some(TrackIo::Capture(taps, off))
             };
             routed |= process_graph(plan, rt, n, &tgain[..n], meters, time, io);
             let (ml, mr) = (&rt.master.l[..n], &rt.master.r[..n]);

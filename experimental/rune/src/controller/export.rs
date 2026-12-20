@@ -1,6 +1,8 @@
 //! Snapshot-based stereo mixdown and source stems. Never borrow live processors.
 
+mod progress;
 mod stems;
+pub use progress::ExportProgress;
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -81,9 +83,15 @@ impl DocumentController {
         if self.plugins_active() || self.offline_inserts() > 0 {
             mix.doc = self.captured_project()?;
             let host = self.export_host(&mix.doc)?;
-            return mix.render(target, range, depth, Some(&host));
+            return mix.render(
+                target,
+                range,
+                depth,
+                Some(&host),
+                &ExportProgress::default(),
+            );
         }
-        mix.render(target, range, depth, None)
+        mix.render(target, range, depth, None, &ExportProgress::default())
     }
 
     /// Capture edits now. Poll `is_finished` before joining on the UI thread.
@@ -105,6 +113,16 @@ impl DocumentController {
         range: WavRange,
         depth: WavDepth,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
+        self.export_wav_tracked_to(path, range, depth, ExportProgress::default())
+    }
+
+    pub fn export_wav_tracked_to(
+        &self,
+        path: &Path,
+        range: WavRange,
+        depth: WavDepth,
+        progress: ExportProgress,
+    ) -> Result<JoinHandle<Result<PathBuf>>> {
         ensure!(
             !self.plugins_active() && self.offline_inserts() == 0,
             "External effects require owner-thread export"
@@ -113,7 +131,7 @@ impl DocumentController {
         let snapshot = self.wav_snapshot();
         thread::Builder::new()
             .name("rune-wav".into())
-            .spawn(move || snapshot.render(target, range, depth, None))
+            .spawn(move || snapshot.render(target, range, depth, None, &progress))
             .context("starting WAV export")
     }
 
@@ -182,11 +200,14 @@ impl Snapshot {
         range: WavRange,
         depth: WavDepth,
         host: Option<&rizz_plugin_clap::host_service::PluginHostService>,
+        progress: &ExportProgress,
     ) -> Result<PathBuf> {
         let frames = self.frames(range, depth)?;
-        publish(&target, |out| {
-            self.write_pass(out, frames, depth, host, None)
+        progress.check()?;
+        publish_tracked(&target, progress, |out| {
+            self.write_pass(out, frames, depth, host, None, progress)
         })?;
+        progress.complete();
         Ok(target)
     }
 
@@ -202,14 +223,10 @@ impl Snapshot {
         Ok(start as usize..end as usize)
     }
 
-    fn write_pass(
+    fn plan(
         &self,
-        out: &mut impl Write,
-        frames: Range<usize>,
-        depth: WavDepth,
         host: Option<&rizz_plugin_clap::host_service::PluginHostService>,
-        track: Option<TrackId>,
-    ) -> Result<()> {
+    ) -> Result<Arc<rizz_engine::RenderPlan>> {
         // Fresh processor state for every pass. Never solo or remove tracks:
         // sidechains, modulation and compensation need the original graph.
         let doc = (*self.doc).clone().with_loop(None, false)?;
@@ -238,8 +255,21 @@ impl Snapshot {
                 warning.message
             );
         }
-        let plan = Arc::new(plan);
+        Ok(Arc::new(plan))
+    }
+
+    fn write_pass(
+        &self,
+        out: &mut impl Write,
+        frames: Range<usize>,
+        depth: WavDepth,
+        host: Option<&rizz_plugin_clap::host_service::PluginHostService>,
+        track: Option<TrackId>,
+        progress: &ExportProgress,
+    ) -> Result<()> {
+        let plan = self.plan(host)?;
         let mut renderer = OfflineRenderer::new(plan.clone(), BLOCK)?;
+        progress.begin()?;
         let delay = match track {
             Some(id) => plan.post_fader_delay(id).context("Missing track tap")?,
             None => 0,
@@ -255,6 +285,7 @@ impl Snapshot {
         }
         // Run from zero so effects and automation match a trim of the full mix.
         for offset in (0..frames.end).step_by(BLOCK) {
+            progress.check()?;
             let n = BLOCK.min(frames.end - offset);
             if let Some(id) = track {
                 renderer
@@ -277,8 +308,14 @@ impl Snapshot {
                 };
                 depth.frame(out, &mut dither, pair)?;
             }
+            progress.rendered(offset + n, frames.end);
         }
-        for device in super::plugins::slots(&doc) {
+        self.check_devices(&plan)?;
+        progress.flush()
+    }
+
+    fn check_devices(&self, plan: &rizz_engine::RenderPlan) -> Result<()> {
+        for device in super::plugins::slots(&self.doc) {
             ensure!(
                 plan.device_nonfinite_count(device.id()).unwrap_or_default() == 0,
                 "Device returned non-finite audio; WAV discarded"
@@ -361,7 +398,19 @@ impl Dither {
     }
 }
 
+#[cfg(test)]
 fn publish(target: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
+    let progress = ExportProgress::default();
+    progress.begin()?;
+    progress.flush()?;
+    publish_tracked(target, &progress, write)
+}
+
+fn publish_tracked(
+    target: &Path,
+    progress: &ExportProgress,
+    write: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
+) -> Result<()> {
     let stage = target.with_file_name(format!(".rune-{}.tmp", ProjectId::new()));
     let file = File::create_new(&stage).context("creating temporary WAV")?;
     let result = (|| -> Result<()> {
@@ -370,6 +419,7 @@ fn publish(target: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>
         out.flush()?;
         out.get_ref().sync_all()?;
         drop(out);
+        progress.commit()?;
         // Atomic create-new, even when a competing writer has claimed the name.
         fs::hard_link(&stage, target)
             .with_context(|| format!("publishing {}", target.display()))?;
@@ -506,6 +556,84 @@ mod tests {
         }
         assert!(Arc::ptr_eq(&original, ctl.project()));
         assert_eq!(ctl.source(), source);
+        Ok(())
+    }
+
+    #[test]
+    fn single_pass_matches_independent_graphs_with_pdc_duck_trim_and_dither() -> Result<()> {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        let folder = Folder::new()?;
+        let mut ctl = folder.open()?;
+        let key = ctl.project().tracks()[0].id();
+        let clip = ctl.copy_clip(ctl.project().tracks()[0].clips()[0].id())?;
+        let bed = ctl.add_track("Bed")?;
+        ctl.paste_clip(&clip, bed, 0)?;
+        ctl.set_pan(key, -0.75)?;
+        ctl.set_pan(bed, 0.5)?;
+        ctl.set_mix_duck(bed, Some(key), 18.)?;
+        ctl.insert_builtin(DeviceTarget::Master, 0, BuiltinKind::Shaper)?;
+        ctl.set_master_volume(-6.)?;
+        let snapshot = ctl.wav_snapshot();
+        for (range, depth) in [
+            (WavRange::Ticks(0, 961), WavDepth::Float32),
+            (WavRange::Ticks(1, 481), WavDepth::Pcm24),
+            (WavRange::Ticks(249, 935), WavDepth::Pcm16),
+        ] {
+            let progress = ExportProgress::default();
+            let set = ctl
+                .export_delivery_tracked_to(&folder.0, range, depth, progress.clone())?
+                .join()
+                .expect("delivery worker")?;
+            assert_eq!(progress.percent(), 100);
+            assert!(!progress.cancel());
+            for (tap, name) in [
+                (Some(key), "01 - Carbon break.wav"),
+                (Some(bed), "02 - Bed.wav"),
+                (None, "Master.wav"),
+            ] {
+                let mut expected = Vec::new();
+                snapshot.write_pass(
+                    &mut expected,
+                    snapshot.frames(range, depth)?,
+                    depth,
+                    None,
+                    tap,
+                    &ExportProgress::default(),
+                )?;
+                let actual = fs::read(set.join(name))?;
+                assert_eq!(actual.len(), expected.len());
+                assert_eq!(
+                    actual.iter().zip(&expected).position(|(a, b)| a != b),
+                    None,
+                    "{name} {depth:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_mix_and_set_never_publish_even_after_flush() -> Result<()> {
+        let folder = Folder::new()?;
+        let path = folder.0.join("late.wav");
+        let progress = ExportProgress::default();
+        let result = publish_tracked(&path, &progress, |out| {
+            progress.begin()?;
+            out.write_all(b"staging")?;
+            progress.flush()?;
+            assert!(progress.cancel());
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(&folder.0)?.count(), 0);
+        let ctl = folder.open()?;
+        let count = fs::read_dir(&folder.0)?.count();
+        let cancelled = ExportProgress::default();
+        assert!(cancelled.cancel());
+        let job =
+            ctl.export_delivery_tracked_to(&folder.0, WavRange::Song, WavDepth::Pcm24, cancelled)?;
+        assert!(job.join().expect("worker").is_err());
+        assert_eq!(fs::read_dir(&folder.0)?.count(), count);
         Ok(())
     }
 

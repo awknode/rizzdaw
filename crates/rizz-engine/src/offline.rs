@@ -156,6 +156,34 @@ impl OfflineRenderer {
         Ok(())
     }
 
+    /// Render one offline block to the master and any number of post-fader
+    /// taps. Each tap must hold at least the requested number of frames;
+    /// unused suffixes of reusable buffers are never written. No allocations.
+    ///
+    /// # Errors
+    /// Discard the block if the size, active plan or any target is invalid.
+    pub fn render_taps_block(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        taps: &mut [(rizz_core::TrackId, &mut [[f32; 2]])],
+    ) -> Result<(), &'static str> {
+        let n = left.len();
+        if n == 0 || n > self.block || right.len() != n || taps.iter().any(|(_, buf)| buf.len() < n)
+        {
+            return Err("Invalid capture block size");
+        }
+        self.engine.process_with_taps(&mut [left, right], n, taps);
+        if self.engine.is_faulted()
+            || self.engine.active_plan().is_none_or(|p| {
+                p.has_paged_media() || taps.iter().any(|(id, _)| p.find_track(*id).is_none())
+            })
+        {
+            return Err("Post-fader capture unavailable");
+        }
+        Ok(())
+    }
+
     /// Renders `frames` frames into new buffers `(left, right)`.
     #[must_use]
     pub fn render(&mut self, frames: usize) -> (Vec<f32>, Vec<f32>) {
