@@ -2863,6 +2863,20 @@ fn describe_value(r: egui::Response, label: &str, value: &str, help: &str) -> eg
     r.on_hover_text(help)
 }
 
+fn describe_value_readout(
+    r: egui::Response,
+    label: &str,
+    value: &str,
+    help: &str,
+) -> egui::Response {
+    let spoken = format!("{label}: {value}");
+    let enabled = r.enabled();
+    r.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Label, enabled, spoken.clone())
+    });
+    describe_value(r, label, value, help)
+}
+
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(theme::PANEL)

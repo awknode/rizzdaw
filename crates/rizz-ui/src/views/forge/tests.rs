@@ -1570,11 +1570,13 @@ fn lfo_compact_shape_cycle_previews_next_choice_and_speaks_free_sync_state() {
         division.accesskit_node().value().as_deref(),
         Some("Current: synced division 1/8 triplet, 6.00 Hz. Next: synced division 1/16, 8.00 Hz.")
     );
+    let preview = h
+        .root()
+        .children_recursive()
+        .find(|node| node.accesskit_node().label().as_deref() == Some("lfo1 waveform preview"))
+        .expect("lfo1 waveform preview");
     assert_eq!(
-        h.get_by_label("lfo1 waveform preview")
-            .accesskit_node()
-            .value()
-            .as_deref(),
+        preview.accesskit_node().value().as_deref(),
         Some(
             "sine modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
         )
@@ -1595,10 +1597,12 @@ fn lfo_compact_shape_cycle_previews_next_choice_and_speaks_free_sync_state() {
         Some("Current: triangle modulation shape. Next: saw up modulation shape.")
     );
     assert_eq!(
-        h.get_by_label("lfo1 waveform preview")
-            .accesskit_node()
-            .value()
-            .as_deref(),
+        h.get_by_label(
+            "triangle modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
+        )
+        .accesskit_node()
+        .value()
+        .as_deref(),
         Some(
             "triangle modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
         )
@@ -1614,10 +1618,12 @@ fn lfo_compact_shape_cycle_previews_next_choice_and_speaks_free_sync_state() {
         Some("Current: free-running rate. Next: synced division 1/1, 0.50 Hz.")
     );
     assert_eq!(
-        h.get_by_label("lfo1 waveform preview")
-            .accesskit_node()
-            .value()
-            .as_deref(),
+        h.get_by_label(
+            "triangle modulation shape; free-running rate 1.00 Hz. Preview spans 4 cycles over 7680 ticks at 120 BPM."
+        )
+        .accesskit_node()
+        .value()
+        .as_deref(),
         Some(
             "triangle modulation shape; free-running rate 1.00 Hz. Preview spans 4 cycles over 7680 ticks at 120 BPM."
         )

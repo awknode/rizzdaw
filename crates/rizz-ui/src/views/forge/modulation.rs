@@ -289,11 +289,12 @@ impl Editor {
             let button = egui::Button::new(RichText::new(&lane.preview_text).size(9.5))
                 .min_size(vec2(width, 18.));
             let response = ui.add_enabled(lane.enabled, button);
+            let spoken_help = format!("{} {}", lane.accessibility_value, lane.accessibility_help);
             let response = describe_value(
                 response,
                 &lane.accessibility_label,
                 &lane.accessibility_value,
-                &lane.accessibility_help,
+                &spoken_help,
             );
             if response.clicked()
                 && let Some(wire) = &lane.target_wire
@@ -383,7 +384,7 @@ impl Editor {
                     } else {
                         view.preview.bounds.height
                     };
-                    describe_value(
+                    describe_value_readout(
                         plot(ui, &view.preview.samples, waveform_height, AQUA),
                         &view.preview.accessibility_label,
                         &view.preview.accessibility_value,
