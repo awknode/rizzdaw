@@ -8,14 +8,14 @@
 //! transactionally. It does not compile or render audio.
 use rizz_core::time::{PPQ, TICKS_PER_BAR};
 use rizz_dsp::forge::params::{Descriptor, V1};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::control::{parse_plain, readout};
 
 pub const MAX_POINTS: usize = 4096;
 pub const MAX_TICK: i64 = 1_000_000_000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ForgeAutomationShape {
     Step,
@@ -83,7 +83,8 @@ pub fn forge_automation_shape_choices() -> [ForgeAutomationShapeChoiceView; 3] {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ForgeAutomationPoint {
     pub tick: i64,
     /// Plain physical value in the target descriptor's units.

@@ -7634,6 +7634,7 @@ pub struct AutomationLaneVectorReport {
     pub prefixed_target_accepted: bool,
     pub continuous_nondestination_rejected: bool,
     pub discrete_target_rejected: bool,
+    pub serialized_point_format_exact: bool,
     pub cutoff_khz_text: String,
     pub cutoff_hz_text: String,
     pub glide_ms_text: String,
@@ -7714,6 +7715,9 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
     let continuous_nondestination_rejected = forge_automation_target("osc1.detune").is_none();
     let discrete_target_rejected =
         forge_automation_target("mode").is_none() && forge_automation_target("polyphony").is_none();
+    let serialized_point_format_exact =
+        serde_json::to_value(automation_point(0, 1000., ForgeAutomationShape::Step)).ok()
+            == Some(json!({"tick":0,"value":1000.0,"shape":"step"}));
 
     let cutoff_khz_text = format_automation_value(cutoff, 1000.)
         .map_err(|e| format!("automation vector cutoff format: {e}"))?;
@@ -7947,6 +7951,7 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         prefixed_target_accepted,
         continuous_nondestination_rejected,
         discrete_target_rejected,
+        serialized_point_format_exact,
         cutoff_khz_text,
         cutoff_hz_text,
         glide_ms_text,
@@ -7987,6 +7992,7 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         || !report.prefixed_target_accepted
         || !report.continuous_nondestination_rejected
         || !report.discrete_target_rejected
+        || !report.serialized_point_format_exact
         || report.cutoff_khz_text != "1.000 kHz"
         || report.cutoff_hz_text != "440.00 Hz"
         || report.glide_ms_text != "180.0 ms"
