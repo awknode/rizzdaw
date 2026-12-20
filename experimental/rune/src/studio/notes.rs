@@ -164,6 +164,12 @@ pub struct ReleaseReadout {
     pub partial: bool,
     /// Nothing sounds: the note lies entirely outside the clip window.
     pub inaudible: bool,
+    /// Played onset on the arrangement timeline in ticks: where the audible
+    /// portion starts sounding, after the clip window's cut.
+    pub played_start: i64,
+    /// Played release on the arrangement timeline in ticks: where the
+    /// audible portion stops, possibly before the written note-off.
+    pub played_end: i64,
 }
 
 /// Compute the release readout for one note. `offset_ticks` is the clip's
@@ -198,6 +204,8 @@ fn release_readout(
         audible_ms_x10,
         partial,
         inaudible,
+        played_start: clip_start + audible_start - offset_ticks,
+        played_end: clip_start + audible_end - offset_ticks,
     }
 }
 
@@ -1213,6 +1221,76 @@ fn pickup_step_cursor(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     true
 }
 
+/// WI-LOOPEDGE-87: set the rehearsal loop to the selected note's played
+/// edges exactly - the audible span in arrangement timeline ticks, after
+/// the clip window's cut. A note hidden entirely outside the window is
+/// rejected with an explanation and the key is consumed, never falling
+/// through to the global loop toggle; with no valid selection the key does
+/// fall through and keeps its toggle meaning. The note itself is never
+/// written and the loop change is one edit, one undo.
+fn loop_from_selected_note(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    let Some(clip) = current(s).cloned() else {
+        return false;
+    };
+    let Some((source, index)) = s
+        .notes
+        .selected
+        .as_ref()
+        .and_then(|(w, i)| w.upgrade().map(|c| (c, *i)))
+    else {
+        return false;
+    };
+    if !Arc::ptr_eq(&source, &clip) {
+        return false;
+    }
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return false;
+    };
+    let Some(note) = grid.notes.get(index).copied() else {
+        return false;
+    };
+    let doc = s.song.doc();
+    let offset_ticks = doc
+        .media()
+        .get(&clip.media())
+        .and_then(|media| rizz_core::ConstantTempoMap::new(doc.tempo(), media.native_rate()).ok())
+        .map_or(0, |map| {
+            rizz_core::TimeMap::samples_to_ticks(&map, clip.source_offset()).get()
+        });
+    let readout = release_readout(
+        note.start,
+        note.duration,
+        clip.start().get(),
+        clip.length().get(),
+        offset_ticks,
+        doc.tempo().get(),
+    );
+    let name = pitch(note.key);
+    if readout.inaudible {
+        s.notice =
+            format!("No loop: {name} is hidden outside the clip window - nothing of it plays");
+        tx.instant();
+        return true;
+    }
+    let (start, end) = (readout.played_start, readout.played_end);
+    s.run(|ctl| ctl.set_loop(Some((start, end)), true));
+    let applied = s.song.doc().loop_range().map(|(a, b)| (a.get(), b.get())) == Some((start, end))
+        && s.song.doc().loop_enabled();
+    if applied {
+        s.notice = if readout.partial {
+            format!(
+                "Loop covers only part of {name}: ticks {start}-{end} of the written {}-{} - the clip window hides the rest",
+                readout.timeline_end - note.duration,
+                readout.timeline_end,
+            )
+        } else {
+            format!("Loop follows {name}'s played edges: ticks {start}-{end}")
+        };
+    }
+    tx.instant();
+    true
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
@@ -1230,6 +1308,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == "r" => return open_repeat_entry(s, tx),
         rune::Key::Text(ref key) if key == "t" => return open_ratchet_entry(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pickup_step_cursor(s, tx),
+        rune::Key::Text(ref key) if key == "l" => return loop_from_selected_note(s, tx),
         rune::Key::Text(ref key) if key == "n" => {
             step_rest(s);
             tx.instant();
@@ -2732,7 +2811,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing.{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; L loops the selected note's played span.{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -3549,14 +3628,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let inversion = s.notes.inversion.unwrap_or(0);
         let voiced = inversion_intervals(shape, inversion);
         let key = s.notes.step_key.unwrap_or(60);
-        let octave = i32::from(s.notes.step_octave.unwrap_or(0)) * 12;
-        let names: Vec<String> = voiced
-            .iter()
-            .filter_map(|i| {
-                let tone = i32::from(key) + octave + i32::from(*i);
-                (0..=127).contains(&tone).then(|| pitch(tone as u8))
-            })
-            .collect();
+        let names: Vec<String> = voicing_tones(s).iter().map(|t| pitch(*t)).collect();
         let face = ["R", "1", "2"][(inversion % 3) as usize];
         toolbar = toolbar.child(
             toolbar_wire(
@@ -6795,6 +6867,241 @@ mod tests {
         Ok(())
     }
 
+    /// WI-LOOPEDGE-87: the L key sets the rehearsal loop to the selected
+    /// note's played edges exactly, keeps the note byte-exact and undoes in
+    /// one step.
+    #[test]
+    fn loop_from_note_sets_exact_played_edges_with_one_undo() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let before_range = rt
+            .state
+            .song
+            .doc()
+            .loop_range()
+            .map(|(a, b)| (a.get(), b.get()));
+        let before_enabled = rt.state.song.doc().loop_enabled();
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let recipe_before = (
+            rt.state.notes.step_duration,
+            rt.state.notes.new_velocity,
+            rt.state.notes.step_key,
+        );
+        key(&mut rt, rune::Key::Text("l".into()));
+        rt.frame(0.016);
+        // The note sits at material 240..600, the clip starts at 15360
+        // unslipped: the played edges are exactly 15600..15960.
+        assert_eq!(
+            rt.state
+                .song
+                .doc()
+                .loop_range()
+                .map(|(a, b)| (a.get(), b.get())),
+            Some((15600, 15960)),
+            "loop follows the played edges exactly"
+        );
+        assert!(rt.state.song.doc().loop_enabled(), "the loop switches on");
+        let notice = rt.state.notice.clone();
+        assert!(
+            notice.contains("15600") && notice.contains("15960"),
+            "the notice names the exact edges: {notice}"
+        );
+        assert!(
+            !notice.contains("part of"),
+            "a fully audible note claims no partial coverage: {notice}"
+        );
+        // The original note is byte-exact: same onset, duration, key,
+        // velocity.
+        let grid = step_grid(&rt.state);
+        let note = grid
+            .notes
+            .iter()
+            .find(|n| n.key == 64 && n.start == 240)
+            .expect("the original note survives");
+        assert_eq!(note.duration, 360, "duration untouched");
+        // The step-entry recipe survives byte-exact: duration, velocity and
+        // pitch are not the loop's business.
+        assert_eq!(
+            (
+                rt.state.notes.step_duration,
+                rt.state.notes.new_velocity,
+                rt.state.notes.step_key,
+            ),
+            recipe_before,
+            "the step-entry recipe is preserved"
+        );
+        // Exactly one undo entry, and undoing once restores the unlooped
+        // document state.
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "exactly one undo entry"
+        );
+        rt.state.song.ctl.undo()?;
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state
+                .song
+                .doc()
+                .loop_range()
+                .map(|(a, b)| (a.get(), b.get())),
+            before_range,
+            "one undo restores the prior range exactly"
+        );
+        assert_eq!(rt.state.song.doc().loop_enabled(), before_enabled);
+        Ok(())
+    }
+
+    /// WI-LOOPEDGE-87: a note hidden entirely outside the clip window is
+    /// rejected - the key is consumed by the refusal and never falls through
+    /// to the global loop toggle.
+    #[test]
+    fn loop_from_note_rejects_hidden_notes_without_toggling() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let before_range = rt
+            .state
+            .song
+            .doc()
+            .loop_range()
+            .map(|(a, b)| (a.get(), b.get()));
+        let before_enabled = rt.state.song.doc().loop_enabled();
+        let id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -1920)?;
+        rt.state.song.ctl.slip_clip(id, 960)?;
+        rt.frame(0.016);
+        // The note at material 240..600 now lies entirely before the window
+        // [960, ...): nothing of it plays.
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Text("l".into()));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state
+                .song
+                .doc()
+                .loop_range()
+                .map(|(a, b)| (a.get(), b.get())),
+            before_range,
+            "no loop is written"
+        );
+        assert_eq!(
+            rt.state.song.doc().loop_enabled(),
+            before_enabled,
+            "the refusal never falls through to the toggle"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "a rejection writes no undo entry"
+        );
+        let notice = rt.state.notice.clone();
+        assert!(
+            notice.contains("hidden") || notice.contains("No loop"),
+            "the refusal explains itself: {notice}"
+        );
+        Ok(())
+    }
+
+    /// WI-LOOPEDGE-87: a partially hidden note loops only its audible part,
+    /// and the notice shows the covered span against the written one.
+    #[test]
+    fn loop_from_note_shows_partial_coverage_exactly() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -1920)?;
+        rt.state.song.ctl.slip_clip(id, 480)?;
+        rt.frame(0.016);
+        // The window is material [480, 13920); the note 240..600 loses its
+        // front. Audible material 480..600 sounds at timeline 15360..15480
+        // while the written note spans timeline 15120..15480.
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("l".into()));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state
+                .song
+                .doc()
+                .loop_range()
+                .map(|(a, b)| (a.get(), b.get())),
+            Some((15360, 15480)),
+            "the loop covers only the audible part exactly"
+        );
+        assert!(rt.state.song.doc().loop_enabled());
+        let notice = rt.state.notice.clone();
+        assert!(
+            notice.contains("part of"),
+            "partial coverage says so: {notice}"
+        );
+        assert!(
+            notice.contains("15360") && notice.contains("15480"),
+            "the covered span is named: {notice}"
+        );
+        assert!(
+            notice.contains("15120"),
+            "the written onset is named for contrast: {notice}"
+        );
+        Ok(())
+    }
+
+    /// WI-LOOPEDGE-87: with nothing selected the L key is inert on the
+    /// Notes page - the global loop toggle is page-gated to Arrange/Edit,
+    /// so nothing else owns the key here and no loop write may appear.
+    #[test]
+    fn loop_key_is_inert_without_a_selection() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        assert!(
+            rt.state.notes.selected.is_none(),
+            "nothing selected at open"
+        );
+        let before_range = rt
+            .state
+            .song
+            .doc()
+            .loop_range()
+            .map(|(a, b)| (a.get(), b.get()));
+        let before_enabled = rt.state.song.doc().loop_enabled();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("l".into()));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state
+                .song
+                .doc()
+                .loop_range()
+                .map(|(a, b)| (a.get(), b.get())),
+            before_range,
+            "no loop write without a selection"
+        );
+        assert_eq!(rt.state.song.doc().loop_enabled(), before_enabled);
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no undo entry either"
+        );
+        Ok(())
+    }
+
     /// WI-GATENAME-83 pure math: slip, partial releases and inaudible notes.
     #[test]
     fn release_readout_math_handles_slip_partial_and_inaudible() {
@@ -6802,6 +7109,7 @@ mod tests {
         let r = release_readout(240, 360, 15360, 15360, 0, 120.);
         assert_eq!(r.grid_end, 600);
         assert_eq!(r.timeline_end, 15960);
+        assert_eq!((r.played_start, r.played_end), (15600, 15960));
         assert_eq!(r.audible_ms_x10, 1875, "360 ticks at 120 bpm is 187.5 ms");
         assert!(!r.partial && !r.inaudible);
 
@@ -6813,6 +7121,11 @@ mod tests {
             r.timeline_end,
             15960 - 240,
             "slip moves the release earlier"
+        );
+        assert_eq!(
+            (r.played_start, r.played_end),
+            (15360, 15720),
+            "fully inside: the played edges shift exactly with the slip"
         );
         assert_eq!(r.audible_ms_x10, 1875, "fully inside the slipped window");
         assert!(!r.partial && !r.inaudible);
@@ -6826,6 +7139,11 @@ mod tests {
         );
         assert!(r.partial, "a front-cut release is partial");
         assert!(!r.inaudible);
+        assert_eq!(
+            (r.played_start, r.played_end),
+            (15360, 15480),
+            "front-cut: playing starts at the window edge, not the written onset"
+        );
 
         // A note crossing the clip end is partial: the written release is
         // beyond the window, only the inside portion sounds.
@@ -6833,10 +7151,20 @@ mod tests {
         assert!(r.partial, "release cut by the clip end");
         assert!(!r.inaudible);
         assert_eq!(r.audible_ms_x10, 1875, "360 of 720 ticks sound");
+        assert_eq!(
+            (r.played_start, r.played_end),
+            (15000, 15360),
+            "end-cut: playing stops at the clip end before the written release"
+        );
 
         // A note starting beyond the clip end never sounds at all.
         let r = release_readout(15360, 240, 0, 15360, 0, 120.);
         assert!(r.inaudible, "nothing of the note is inside the window");
+        assert_eq!(
+            r.played_end - r.played_start,
+            0,
+            "an inaudible note spans no played time"
+        );
         assert!(!r.partial, "inaudible is not partial");
         assert_eq!(r.audible_ms_x10, 0);
 
