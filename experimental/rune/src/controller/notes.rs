@@ -1,6 +1,8 @@
 //! Native synth patterns live on the clip, never on the shared media or in
 //! the legacy extension map. All work here is on the document thread.
 #[cfg(test)]
+mod boundary_tests;
+#[cfg(test)]
 #[path = "notes/group_tests.rs"]
 mod group_tests;
 #[cfg(test)]

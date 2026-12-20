@@ -9,11 +9,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use anyhow::{Context, Result, bail, ensure};
+use rizz_core::document::Blake3Hex;
 use rizz_core::{Document, MediaId, MediaRef, Track};
 use rizz_media::{DecodedBuffer, MediaCache};
 use rizz_persist::paths::{MediaLocation, resolve_verified_media};
 
 use super::DocumentController;
+
+#[cfg(test)]
+mod tests;
 
 struct Print {
     media: Weak<MediaRef>,
@@ -119,7 +123,17 @@ pub(super) fn reference(
         );
         return Ok(media);
     }
-    let name = format!("Rune Drums {fresh}.wav");
+    // Once undo and the previous session are gone, a backup or Save As may
+    // still need that exact WAV. Give identical reprints a stable sibling
+    // within this project family, but always stage a fresh resident identity.
+    // The short key only locates a candidate; publication checks all bytes.
+    let key = format!("{}:{}", ctl.project().meta().id, hash.as_str());
+    let digest = blake3::hash(key.as_bytes()).to_hex();
+    let mut name = format!("Rune Drums {}.wav", &digest[..32]);
+    if existing_wave(&ctl.source().with_file_name(&name), &hash, pcm.len() as u64).is_err() {
+        // A damaged or unrelated occupant must not strand future saves.
+        name = format!("Rune Drums {fresh}.wav");
+    }
     let path = ctl.source().with_file_name(&name);
     Ok(Arc::new(
         MediaRef::new(
@@ -199,8 +213,29 @@ impl Pending {
     }
 }
 
+// Only absence permits create-new publication. An existing file can be
+// referenced read-only, never replaced, renamed or claimed for cleanup.
+fn existing_wave(path: &Path, hash: &Blake3Hex, frames: u64) -> Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        result => result?,
+    };
+    ensure!(
+        metadata.is_file()
+            && metadata.len() == frames * 8 + 44
+            && rizz_media::to_hex(&rizz_media::hash_file(path)?) == *hash,
+        "Drum destination occupied: {}",
+        path.display()
+    );
+    Ok(true)
+}
+
 fn publish(media: &MediaRef, native: &DecodedBuffer) -> Result<()> {
     let path = Path::new(media.path_absolute());
+    let already_published = || existing_wave(path, media.content_hash(), media.length_frames());
+    if already_published()? {
+        return Ok(());
+    }
     let stage = path.with_file_name(format!(".rune-drums-{}.tmp", MediaId::new()));
     let file = File::create_new(&stage).context("Staging drum audio beside project")?;
     let result = (|| -> Result<()> {
@@ -222,11 +257,7 @@ fn publish(media: &MediaRef, native: &DecodedBuffer) -> Result<()> {
             if err.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(err.into());
             }
-            ensure!(
-                fs::symlink_metadata(path)?.is_file()
-                    && rizz_media::to_hex(&rizz_media::hash_file(path)?) == *media.content_hash(),
-                "Drum destination occupied"
-            );
+            ensure!(already_published()?, "Drum destination disappeared");
         }
         Ok(())
     })();
