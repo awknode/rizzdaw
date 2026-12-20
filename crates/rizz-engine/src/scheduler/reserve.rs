@@ -9,6 +9,9 @@ use std::{mem::swap, time::Instant};
 
 const BLOCK: usize = 256;
 
+#[path = "paced.rs"]
+mod paced;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
     plan: u64,
