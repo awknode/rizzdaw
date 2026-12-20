@@ -92,6 +92,7 @@ impl Studio {
         let (prepared, rx) = mpsc::channel();
         let mut renderer = Renderer {
             engine: None,
+            cue: None,
             positions: Vec::new(),
             monitor,
             prepared,
@@ -191,6 +192,101 @@ fn delayed_master() -> rizz_core::MasterBus {
             })
             .collect(),
     )
+}
+
+#[test]
+fn selected_mix_cue_bridge_preserves_transport_and_delayed_monitor_priority() -> Result<()> {
+    use crate::controller::export::selection::player;
+    use rizz_engine::alloc_guard;
+    assert!(alloc_guard::is_installed());
+    let track = direct(TrackId::new(), DeviceId::new());
+    let mut studio = Studio::with_master(&track, false, delayed_master())?;
+    studio.control.silence();
+    // Consume the initial installation before any preview is requested.
+    studio.block();
+    let (mut sender, bridge) = player::bridge();
+    studio.renderer.cue = Some(bridge);
+    let queue = |sender: &mut player::Sender, s: &Studio| {
+        assert!(sender.queue(
+            s.plan.generation(),
+            [vec![0.125; FRAMES + 1], vec![-0.25; FRAMES + 1]]
+        ));
+    };
+    let process = |s: &mut Studio| {
+        let mut block = [[0.; FRAMES]; 2];
+        let [l, r] = &mut block;
+        alloc_guard::assert_no_alloc(|| s.renderer.process(&mut [l, r], FRAMES));
+        assert!(!s.renderer.engine.as_ref().unwrap().is_faulted());
+        block
+    };
+    let silent = |out: &[[f32; FRAMES]; 2]| out.iter().flatten().all(|&x| x == 0.);
+    queue(&mut sender, &studio);
+    let [l, r] = process(&mut studio);
+    assert_eq!((l[0], r[FRAMES - 1]), (0.125, -0.25));
+    assert!(!sender.returned());
+    let [l, r] = process(&mut studio);
+    assert_eq!((l[0], r[0]), (0.125, -0.25));
+    assert!(l[1..].iter().chain(&r[1..]).all(|&x| x == 0.));
+    assert!(sender.returned());
+    for change in 0..4 {
+        queue(&mut sender, &studio);
+        match change {
+            0 => studio.renderer.driver_changed(),
+            1 => studio.renderer.prepare(48_000, FRAMES + 1),
+            2 => sender.edit(),
+            _ => studio.replace(Some(track.clone()))?,
+        }
+        assert!(silent(&process(&mut studio)));
+        assert!(sender.returned());
+    }
+    studio.handle.transport(TransportCmd::Play)?;
+    assert!(silent(&process(&mut studio)));
+    queue(&mut sender, &studio);
+    studio.handle.transport(TransportCmd::Stop)?;
+    assert!(silent(&process(&mut studio)));
+    assert!(sender.returned());
+    assert!(!studio.renderer.engine.as_ref().unwrap().is_playing());
+    assert_eq!(
+        studio
+            .renderer
+            .positions
+            .iter()
+            .take(FRAMES)
+            .filter(|&&p| p >= 0)
+            .count(),
+        240
+    );
+    // The first three seconds of a fully wet monitor are silent. Keep
+    // ownership through the gap and compare against an independent run.
+    let mut reference = Studio::with_master(&track, false, delayed_master())?;
+    studio.attack(&track)?;
+    for s in [&mut studio, &mut reference] {
+        s.renderer.monitor.trial_return_frames = Some(192_000);
+    }
+    let mut heard = false;
+    for i in 0..72 {
+        if i == 1 {
+            for s in [&mut studio, &mut reference] {
+                s.control.inputs(&[Input::Panic { sample: 0 }])?;
+            }
+        }
+        let challenge = matches!(i, 0 | 24 | 70);
+        if challenge {
+            queue(&mut sender, &studio);
+        }
+        let output = process(&mut studio);
+        let expected = reference.block();
+        for (a, b) in output.iter().zip(&expected) {
+            assert_eq!(a.as_slice(), b.as_slice());
+        }
+        assert_eq!(challenge, sender.returned());
+        if i < 70 {
+            assert!(silent(&output));
+        }
+        heard |= !silent(&output);
+    }
+    assert!(heard);
+    Ok(())
 }
 
 #[test]

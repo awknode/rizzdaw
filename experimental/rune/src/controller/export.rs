@@ -2,7 +2,7 @@
 
 mod progress;
 #[cfg(test)]
-mod selection;
+pub(super) mod selection;
 #[cfg(test)]
 mod session_probe;
 mod stems;

@@ -64,6 +64,8 @@ impl MeterWindow {
 
 struct Renderer {
     engine: Option<Engine>,
+    #[cfg(test)]
+    cue: Option<super::export::selection::player::Bridge>,
     positions: Vec<i64>,
     monitor: super::monitor::Output,
     prepared: mpsc::Sender<Result<Prepared>>,
@@ -71,8 +73,19 @@ struct Renderer {
 }
 
 impl AudioRenderer for Renderer {
+    #[cfg(test)]
+    fn driver_changed(&mut self) {
+        if let Some(cue) = &mut self.cue {
+            cue.reconnect();
+        }
+    }
+
     // Called synchronously off RT for initial null and negotiated device formats.
     fn prepare(&mut self, rate: u32, max_block: usize) {
+        #[cfg(test)]
+        if let Some(cue) = &mut self.cue {
+            cue.reconnect();
+        }
         // The bridge may renegotiate block size without a rate change.
         self.positions.resize(max_block, -1);
         if self
@@ -100,6 +113,10 @@ impl AudioRenderer for Renderer {
 
     fn process(&mut self, out: &mut [&mut [f32]], frames: usize) {
         if let Some(engine) = &mut self.engine {
+            #[cfg(test)]
+            {
+                self.monitor.trial_cue_idle = self.cue.as_ref().map(|_| false);
+            }
             // The engine owns seeks, loop wraps and stop fades. A callback
             // can span multiple source ranges even at a constant tempo.
             if let Some(positions) = self.positions.get_mut(..frames) {
@@ -107,6 +124,17 @@ impl AudioRenderer for Renderer {
             } else {
                 // Defensive only: the bridge chunks to the prepared maximum.
                 engine.process_block(out, frames);
+            }
+            #[cfg(test)]
+            if let Some(cue) = &mut self.cue
+                && frames > 0
+            {
+                cue.deliver(
+                    engine,
+                    out,
+                    frames,
+                    self.monitor.trial_cue_idle == Some(true),
+                );
             }
             // A submitted tempo may still be queued or skipped. Publish the
             // head using the installed map, borrowing the plan only in place.
@@ -132,6 +160,7 @@ fn renderer_follows_queued_seek_and_loop_with_one_live_attack() -> Result<()> {
     let (prepared, rx) = mpsc::channel();
     let mut renderer = Renderer {
         engine: None,
+        cue: None,
         positions: Vec::new(),
         monitor,
         prepared,
@@ -245,6 +274,8 @@ impl Audio {
         let position_ticks = Arc::new(AtomicI64::new(0));
         let (monitor, monitor_output) = super::monitor::channel();
         let renderer = Box::new(Renderer {
+            #[cfg(test)]
+            cue: None,
             monitor: monitor_output,
             positions: Vec::new(),
             engine: None,

@@ -3,7 +3,7 @@
 //! compensation. Do not run a second transport or change the rehearsal loop.
 use super::*;
 use rizz_core::Clip;
-mod player;
+pub(in crate::controller) mod player;
 
 const MAX_CUE_FRAMES: usize = 1_536_000;
 

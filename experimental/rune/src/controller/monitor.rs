@@ -37,6 +37,8 @@ pub(super) struct Output {
     tail: usize,
     #[cfg(test)]
     pub(super) trial_return_frames: Option<usize>,
+    #[cfg(test)]
+    pub(super) trial_cue_idle: Option<bool>,
     pending_return: Option<Voice>,
     inputs: Vec<Input>,
     left: Vec<f32>,
@@ -65,6 +67,8 @@ pub(super) fn channel() -> (Control, Output) {
             tail: 0,
             #[cfg(test)]
             trial_return_frames: None,
+            #[cfg(test)]
+            trial_cue_idle: None,
             pending_return: None,
             inputs: Vec::with_capacity(EVENTS),
             left: vec![0.; BLOCK],
@@ -177,6 +181,17 @@ impl Output {
             return;
         }
         self.begin();
+        // For the cue trial, observe the entire block. An empty output can
+        // still contain a playing transport or an as-yet inaudible echo.
+        #[cfg(test)]
+        if let Some(idle) = &mut self.trial_cue_idle {
+            *idle = false;
+            if !self.sounding && self.tail == 0 {
+                engine.process_block_with_positions(out, frames, positions);
+                *idle = positions.iter().all(|&p| p < 0) && self.rx.slots() == 0;
+                return;
+            }
+        }
         if !self.sounding && self.tail == 0 {
             engine.process_block(out, frames);
         } else if let Some(target) = self.target {

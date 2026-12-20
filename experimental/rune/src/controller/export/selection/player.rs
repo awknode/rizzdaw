@@ -170,6 +170,105 @@ impl Output {
     }
 }
 
+// Test-only endpoint: no controller access from the callback. A driver
+// change invalidates tickets even when rate and buffer size stay unchanged.
+pub(in crate::controller) struct Bridge {
+    output: Output,
+    device: Arc<AtomicU64>,
+    revision: Arc<AtomicU64>,
+}
+
+pub(in crate::controller) struct Sender {
+    port: Port,
+    device: Arc<AtomicU64>,
+    revision: Arc<AtomicU64>,
+}
+
+pub(in crate::controller) fn bridge() -> (Sender, Bridge) {
+    let (port, output) = pair();
+    let revision = Arc::new(AtomicU64::new(1));
+    let device = Arc::new(AtomicU64::new(0));
+    (
+        Sender {
+            port,
+            device: device.clone(),
+            revision: revision.clone(),
+        },
+        Bridge {
+            output,
+            device,
+            revision,
+        },
+    )
+}
+
+impl Sender {
+    pub(in crate::controller) fn queue(&mut self, plan: u64, samples: [Vec<f32>; 2]) -> bool {
+        let revision = self.revision.load(Ordering::Acquire);
+        let stream = Stream {
+            revision,
+            plan,
+            rate: 48_000,
+            device: self.device.load(Ordering::Acquire),
+        };
+        let ticket = self.port.request(stream);
+        self.port.publish(
+            ticket,
+            Cue {
+                revision,
+                plan,
+                rate: stream.rate,
+                samples,
+            },
+            stream,
+        )
+    }
+
+    pub(in crate::controller) fn edit(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    pub(in crate::controller) fn returned(&mut self) -> bool {
+        self.port.collect().is_some()
+    }
+}
+
+impl Bridge {
+    pub(in crate::controller) fn reconnect(&mut self) {
+        self.device.fetch_add(1, Ordering::Release);
+        self.output.epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(in crate::controller) fn deliver(
+        &mut self,
+        engine: &rizz_engine::Engine,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        idle: bool,
+    ) {
+        let plan = engine.active_plan();
+        let stream = Stream {
+            revision: self.revision.load(Ordering::Acquire),
+            plan: plan.map_or(0, |p| p.generation()),
+            device: self.device.load(Ordering::Acquire),
+            rate: engine.config().sample_rate,
+        };
+        if let [l, r] = out
+            && l.len() == frames
+            && r.len() == frames
+        {
+            self.output.render(
+                stream,
+                idle && plan.is_some() && !engine.is_playing() && !engine.is_faulted(),
+                l,
+                r,
+            );
+        } else {
+            self.output.render(stream, false, &mut [], &mut []);
+        }
+    }
+}
+
 #[test]
 fn selected_mix_cue_rejects_late_workers_and_never_overwrites_transport() {
     assert!(alloc_guard::is_installed());
