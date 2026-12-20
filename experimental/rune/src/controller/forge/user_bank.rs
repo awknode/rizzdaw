@@ -1,4 +1,4 @@
-//! Read-only snapshots of a folder of Forge portable session JSON files.
+//! Read-only snapshots of Forge portable sessions and self-contained v1 patches.
 //! The browser holds a validated entry, never a mutable row index or a name
 //! to resolve against the factory. Applying it needs no bank file access.
 
@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, fs, io::Read};
 const MAX_ENTRIES: usize = 1024;
 const MAX_FILES: usize = 256;
 const MAX_BYTES: u64 = 192 * 1024; // forge_live::decode_session_state
+const FORMATS: &str =
+    "Expected a portable Forge session or a v1 Forge patch JSON object with version and set";
 
 #[derive(Clone, Debug)]
 pub struct UserPreset {
@@ -31,12 +33,13 @@ impl UserPreset {
         &self.path
     }
 
-    /// Display Legacy as compatibility input, not proof of recipe parity.
+    /// Raw patches and older sessions lack portable recipe revisions. Display
+    /// Legacy as compatibility input, not proof of recipe parity.
     pub fn recipe_state(&self) -> RecipeStateClass {
         self.recipe_state
     }
 
-    /// Validated Studio patch with the session's seven host bases folded in.
+    /// Validated Studio patch, including host overrides for portable sessions.
     pub fn patch_json(&self) -> &str {
         &self.patch
     }
@@ -126,18 +129,44 @@ fn read_preset(path: &Path, tables: &mut RecipeBanks) -> Result<UserPreset> {
         metadata.is_file(),
         "Expected a regular JSON file, not a link or directory"
     );
-    ensure!(metadata.len() <= MAX_BYTES, "Forge session exceeds 192 KiB");
+    ensure!(metadata.len() <= MAX_BYTES, "Forge preset exceeds 192 KiB");
     let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)?;
-    let state = forge_live::decode_session_state(&bytes)
-        .context("Check the Forge session, parameters and recipe identities")?;
+    ensure!(
+        bytes.len() as u64 <= MAX_BYTES,
+        "Forge preset exceeds 192 KiB"
+    );
+    // Probe only the top-level keys. Always validate the original bytes, not
+    // a reserialized map. Even null or partial envelope fields commit us to
+    // the portable decoder; never recover a different sound from a stray set.
+    let keys: BTreeMap<String, serde::de::IgnoredAny> =
+        serde_json::from_slice(&bytes).context(FORMATS)?;
+    let (raw, host, recipe_state) = if ["patch", "params", "recipes"]
+        .iter()
+        .any(|key| keys.contains_key(*key))
+    {
+        ensure!(
+            keys.keys()
+                .all(|key| matches!(key.as_str(), "version" | "patch" | "params" | "recipes")),
+            "Unsupported or mixed format. {FORMATS}. Keep session controls inside the embedded patch."
+        );
+        let state = forge_live::decode_session_state(&bytes)
+            .context("Check the portable Forge session, parameters and recipe identities")?;
+        (state.patch_json, Some(state.params), state.recipe_state)
+    } else {
+        ensure!(keys.contains_key("set"), "{FORMATS}");
+        (String::from_utf8(bytes)?, None, RecipeStateClass::Legacy)
+    };
     // The envelope decoder validates recipe identities, not every scalar or
     // route. Bind the original string before Value can discard repeated keys
     // or a host override can mask a malformed saved control.
-    tables.bind(&state.patch_json).map_err(anyhow::Error::msg)?;
-    let mut patch: Value = serde_json::from_str(&state.patch_json)?;
+    tables
+        .bind(&raw)
+        .map_err(anyhow::Error::msg)
+        .context("Invalid Forge patch")?;
+    let mut patch: Value = serde_json::from_str(&raw)?;
     ensure!(patch["set"].is_object(), "Expected a Forge control map");
     // Serde can decode a positional sequence as a struct. Studio edits
     // matrix assignments by field name, so require the named wire shape.
@@ -160,17 +189,19 @@ fn read_preset(path: &Path, tables: &mut RecipeBanks) -> Result<UserPreset> {
         "Use a nonblank Forge name of at most 64 characters without surrounding spaces or controls"
     );
     let name = name.to_owned();
-    let base = forge_live::patch_parameters(&state.patch_json);
-    // PROGRAM is a host selector, not a reason to reload the factory. The
-    // performance lanes are transient and cannot be embedded in a Studio slot.
-    ensure!(
-        state.params[forge_live::WHEEL..forge_live::PROGRAM]
-            == base[forge_live::WHEEL..forge_live::PROGRAM],
-        "Reset wheel, pressure, bend, pedal and note switches before exporting this preset"
-    );
-    for (i, descriptor) in DESCRIPTORS.iter().take(DESTINATIONS).enumerate() {
-        if state.params[i] != base[i] {
-            patch["set"][descriptor.key] = json!(state.params[i]);
+    if let Some(params) = host {
+        let base = forge_live::patch_parameters(&raw);
+        // PROGRAM is a host selector, not a reason to reload the factory. The
+        // performance lanes are transient and cannot be embedded in a Studio slot.
+        ensure!(
+            params[forge_live::WHEEL..forge_live::PROGRAM]
+                == base[forge_live::WHEEL..forge_live::PROGRAM],
+            "Reset wheel, pressure, bend, pedal and note switches before exporting this preset"
+        );
+        for (i, descriptor) in DESCRIPTORS.iter().take(DESTINATIONS).enumerate() {
+            if params[i] != base[i] {
+                patch["set"][descriptor.key] = json!(params[i]);
+            }
         }
     }
     let canonical = patch.to_string();
@@ -178,7 +209,7 @@ fn read_preset(path: &Path, tables: &mut RecipeBanks) -> Result<UserPreset> {
     Ok(UserPreset {
         path: path.into(),
         name,
-        recipe_state: state.recipe_state,
+        recipe_state,
         patch: canonical.into(),
     })
 }
@@ -317,6 +348,106 @@ mod tests {
         UserBank::scan(path.into())?
             .recv_timeout(Duration::from_secs(20))?
             .map_err(anyhow::Error::msg)
+    }
+
+    #[test]
+    fn mixed_bank_keeps_raw_labels_and_controls_without_factory_expansion() -> Result<()> {
+        let dir = Staging::new(&std::env::temp_dir())?;
+        let folder = dir.path();
+        let custom = json!({"version":1,"preset":"User / Réed","set":{"osc1.pos":0.125},
+            "route":[{"slot":3,"source":"velocity","dest":"osc1.pos","depth":0.2}]});
+        let stock_label = json!({"version":1,"preset":"Wobble 1/8T","set":{"osc1.level":0.25}});
+        fs::write(folder.join("custom.JSON"), custom.to_string())?;
+        fs::write(folder.join("changed.json"), stock_label.to_string())?;
+        fs::write(folder.join("Ballast.json"), r#"{"version":1,"set":{}}"#)?;
+        fs::write(
+            folder.join("session.json"),
+            session("Portable", RecipeStateClass::Exact)?,
+        )?;
+        let bank = scan(folder)?;
+        assert!(bank.issues().is_empty(), "{:?}", bank.issues());
+        let [unnamed, portable, reed, modified] = bank.presets() else {
+            anyhow::bail!("Expected four sounds");
+        };
+        assert_eq!(unnamed.name(), "Ballast");
+        assert_eq!(patch_preset(unnamed.patch_json()), None);
+        assert_eq!(portable.recipe_state(), RecipeStateClass::Exact);
+        assert_eq!(patch_control(portable.patch_json(), "osc1.pos"), Some(0.75));
+        for (sound, expected) in [(reed, custom), (modified, stock_label)] {
+            assert_eq!(sound.recipe_state(), RecipeStateClass::Legacy);
+            assert_eq!(Some(sound.name()), expected["preset"].as_str());
+            assert_eq!(serde_json::from_str::<Value>(sound.patch_json())?, expected);
+        }
+        let song = DocumentController::create(&folder.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(song, true)?;
+        let track = ctl.add_forge_track("Wobble 1/8T")?;
+        let stock = ctl.project().clone();
+        let original = stock.track(track).unwrap();
+        ctl.assign_user_preset(track, modified)?;
+        ctl.assign_user_preset(track, reed)?;
+        let saved = folder.join("Saved.rizz");
+        ctl.save_as(&saved)?;
+        let reopened = project::load(&saved)?;
+        let owner = reopened.document.track(track).unwrap();
+        let slot = owner.native_instrument().unwrap();
+        assert_eq!(slot.id, original.native_instrument().unwrap().id);
+        assert_eq!(owner.clips(), original.clips());
+        assert_eq!(slot.patch_json, reed.patch_json());
+        assert_eq!(
+            forge_rack(owner)
+                .map_err(anyhow::Error::msg)?
+                .unwrap()
+                .macros[2],
+            0.125
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn raw_import_rejects_other_formats_duplicates_and_ambiguous_envelopes() -> Result<()> {
+        let dir = Staging::new(&std::env::temp_dir())?;
+        let path = dir.path().join("bad.json");
+        let mut tables = RecipeBanks::default();
+        let mut mixed: Value =
+            serde_json::from_str(&session("Portable", RecipeStateClass::Exact)?)?;
+        mixed["set"] = json!({"osc1.pos":0.25});
+        let mixed = mixed.to_string();
+        let oversized = format!(r#"{{"version":1,"set":{{}}}}{}"#, " ".repeat(128 * 1024));
+        for (bad, why) in [
+            (r#"{"version":1,"preset":"Wobble 1/8T"}"#, "version and set"),
+            (r#"{"name":"Reed","controls":{}}"#, "version and set"),
+            (r#"{"version":2,"set":{}}"#, "unsupported"),
+            (r#"{"version":1,"set":{"osc1.pos":2}}"#, "osc1.pos"),
+            (
+                r#"{"version":1,"set":{"osc1.table":"Missing"}}"#,
+                "unknown table",
+            ),
+            (
+                r#"{"version":1,"set":{"macro1":0,"macro\u0031":1}}"#,
+                "duplicate",
+            ),
+            (
+                r#"{"version":1,"set":{},"route":[[1,"key","velocity","osc1.pos",1]]}"#,
+                "named Forge",
+            ),
+            (
+                r#"{"version":1,"set":{},"p\u0061tch":null}"#,
+                "portable Forge",
+            ),
+            (r#"{"version":1,"set":{},"params":[]}"#, "portable Forge"),
+            (r#"{"version":1,"set":{},"recipes":{}}"#, "portable Forge"),
+            (
+                r#"{"version":1,"patch":"{\"version\":1,\"set\":{}}","params":[],"params":[]}"#,
+                "portable Forge",
+            ),
+            (mixed.as_str(), "portable Forge"),
+            (oversized.as_str(), "128 KiB"),
+        ] {
+            fs::write(&path, bad)?;
+            let error = read_preset(&path, &mut tables).unwrap_err();
+            assert!(format!("{error:#}").contains(why), "{why}: {error:#}");
+        }
+        Ok(())
     }
 
     #[test]

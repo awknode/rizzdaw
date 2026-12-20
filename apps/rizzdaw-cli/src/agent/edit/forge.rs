@@ -12,15 +12,18 @@ pub const WOBBLE: &str = "Wobble 1/8T";
 // Expand only explicit preset selections. A stored patch never needs a
 // matching name (or a particular revision of the factory sound bank).
 fn factory(name: &Value, macros: Option<&Value>) -> Result<Value, String> {
-    let name = name
-        .as_str()
-        .ok_or("preset: expected a Forge preset name")?;
+    let name = name.as_str().ok_or(
+        "preset: expected an exact factory name from forge_presets. \
+         Import patch or portable session JSON via Studio Browser > User presets.",
+    )?;
     let preset = presets::find(name).ok_or_else(|| {
         // Show the whole v1 ID, but don't echo an unbounded recipe field.
         let id: String = name.chars().take(64).collect();
         let suffix = if id.len() < name.len() { "…" } else { "" };
         format!(
-            "preset: unknown Forge preset {id:?}{suffix}. Choose an exact factory name from `rizzdaw-cli actions` (forge_presets), or omit preset and supply custom set/route values."
+            "preset: unknown Forge preset {id:?}{suffix}. Choose an exact factory name from \
+             `rizzdaw-cli actions` (forge_presets), or omit preset for set/route edits. \
+             Import patch or portable session JSON via Studio Browser > User presets."
         )
     })?;
     let raw = if let Some(values) = macros {
@@ -259,6 +262,33 @@ mod tests {
             "lfo1.sync":"1/8T","lfo1.bipolar":true},
             "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32}]})
         );
+    }
+
+    #[test]
+    fn embedded_labels_never_select_a_factory_sound_during_edits() {
+        for name in [WOBBLE, "wobble 1/8T", "User / Réed"] {
+            let saved = json!({"version":1,"preset":name,"set":{"osc1.level":0.125}});
+            let edited =
+                patch(Some(&saved.to_string()), &json!({"set":{"osc1.pos":0.25}})).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&edited).unwrap(),
+                json!({
+                    "version":1,"preset":name,"set":{"osc1.level":0.125,"osc1.pos":0.25},"route":[]
+                })
+            );
+            let error = patch(None, &json!({"preset":saved})).unwrap_err();
+            assert!(
+                error.contains("forge_presets") && error.contains("User presets"),
+                "{error}"
+            );
+            if name != WOBBLE {
+                let error = patch(None, &saved).unwrap_err();
+                assert!(
+                    error.contains(name) && error.contains("User presets"),
+                    "{error}"
+                );
+            }
+        }
     }
 
     #[test]

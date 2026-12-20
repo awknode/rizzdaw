@@ -62,6 +62,7 @@ fn missing_factory_selection_cannot_replace_an_embedded_custom_sound() {
         let err = execute(&source, &recipe, target).unwrap_err();
         assert!(err.message.contains(name), "{}", err.message);
         assert!(err.message.contains("forge_presets"), "{}", err.message);
+        assert!(err.message.contains("User presets"), "{}", err.message);
         assert!(!output.exists());
     }
     assert_eq!(fs::read_to_string(&source).unwrap(), data.to_string());
@@ -78,6 +79,15 @@ fn missing_factory_selection_cannot_replace_an_embedded_custom_sound() {
     assert_eq!(
         slot["patch"]["set"],
         json!({"filter1.cutoff":0.4,"osc1.pos":0.25})
+    );
+    let factory = DspProcessorFactory::new();
+    let host = ProjectForge::new(&output, &BuiltinParamCodec, &factory);
+    let reopened = rizz_persist::open_project(&output, &host).unwrap().document;
+    let instrument = reopened.tracks()[0].native_instrument().unwrap();
+    assert_eq!(json!(instrument.id), slot["id"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&instrument.patch_json).unwrap(),
+        slot["patch"]
     );
 }
 

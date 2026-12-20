@@ -2,6 +2,7 @@
 //! A path is never a replacement instruction: the musician chooses a row and
 //! a target explicitly. No writes to the originating bank.
 use super::{Palette, Studio, stop_preview};
+use rizz_engine::forge_live::RecipeStateClass;
 use rizzdaw_rune::controller::forge::user_bank::{UserBank, UserPreset};
 use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, col, row, text_input};
 use std::{
@@ -145,7 +146,8 @@ pub(super) fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
                     bank.issues().len()
                 )
             } else if sounds.is_empty() {
-                "No Forge presets found · choose a folder containing portable JSON sounds".into()
+                "No .json files found · choose a folder of portable Forge sessions or v1 patches"
+                    .into()
             } else {
                 format!(
                     "{} presets ready · Apply embeds the sound with your MIDI",
@@ -219,7 +221,7 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let input_w = (width - 232. * u).max(90. * u);
     let blocked = state.choosing || state.busy();
     let message = if state.status.is_empty() {
-        "Choose a folder or paste its path. Apply embeds a copy in your instrument track."
+        "Choose a folder of portable Forge sessions or v1 patches (.json). Apply embeds a copy."
     } else {
         state.status.as_str()
     };
@@ -377,6 +379,11 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     for (index, sound) in filtered.into_iter().skip(page * count).take(count) {
         let sound = &sound.preset;
         let path = sound.path().to_owned();
+        let filename = path.file_name().unwrap_or_default().to_string_lossy();
+        let source = match sound.recipe_state() {
+            RecipeStateClass::Exact => filename.into_owned(),
+            RecipeStateClass::Legacy => format!("Patch / legacy · {filename}"),
+        };
         let fav = s.browser.core.is_favourite(&path);
         let bank = bank.clone();
         panel = panel.child(
@@ -399,18 +406,9 @@ pub(super) fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         .max_lines(1),
                 )
                 .child(
-                    p.label(
-                        sound
-                            .path()
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy(),
-                        12.,
-                        500.,
-                        p.dim,
-                    )
-                    .w(input_w * 0.5)
-                    .max_lines(1),
+                    p.label(source, 12., 500., p.dim)
+                        .w(input_w * 0.5)
+                        .max_lines(1),
                 )
                 .child(
                     p.control(
