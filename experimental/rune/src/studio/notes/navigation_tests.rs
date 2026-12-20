@@ -210,6 +210,21 @@ fn step_back_retreats_and_stops_at_the_slipped_origin() -> anyhow::Result<()> {
     Ok(())
 }
 
+// Carry through Rune so the key handler invalidates the previous scene.
+// Mutating rt.state directly leaves the previous clip's end cursor painted.
+fn carry(rt: &mut rune::Runtime<Studio>) {
+    let event = rune::KeyEvent {
+        key: rune::Key::End,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+}
+
 #[test]
 fn chord_stamp_checks_upper_tones_on_carry_and_inserts_exactly_once() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
@@ -230,14 +245,23 @@ fn chord_stamp_checks_upper_tones_on_carry_and_inserts_exactly_once() -> anyhow:
     let before = rt.state.song.doc().clone();
     let depth = history(&rt.state);
     // C is clear but the major third is already sounding across this slip.
-    navigation::carry(&mut rt.state);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    carry(&mut rt);
     assert!(rt.state.notice.contains("occupied"));
     assert_eq!(rt.state.clip, 1);
     rt.click("notes-chord");
     rt.frame(0.016);
-    navigation::carry(&mut rt.state);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
     rt.frame(0.016);
+    assert!(rt.find("notes-step-ghost").is_none());
+    carry(&mut rt);
     assert_eq!(rt.state.clip, 2);
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
+    assert!(
+        rt.find(&cell_key(&rt.state, 60, 240)).is_some(),
+        "destination grid was not painted"
+    );
     assert_eq!(step_tones(&rt.state), [60, 63, 67]);
     for key in [
         "notes-step-ghost",
@@ -302,18 +326,6 @@ fn step_carry_requires_a_clear_seam_and_keeps_insert_explicit() -> anyhow::Resul
         tx.focus("notes-toolbar", true);
     });
     rt.frame(0.016);
-    let carry = |rt: &mut rune::Runtime<Studio>| {
-        let event = rune::KeyEvent {
-            key: rune::Key::End,
-            mods: rune::Mods {
-                shift: true,
-                ..Default::default()
-            },
-        };
-        rt.key(event.clone());
-        rt.key_up(event);
-        rt.frame(0.016);
-    };
     let original = rt.state.song.doc().clone();
     let depth = history(&rt.state);
     carry(&mut rt);
