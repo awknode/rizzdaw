@@ -194,7 +194,7 @@ fn delayed_master() -> rizz_core::MasterBus {
 }
 
 #[test]
-#[ignore = "serialized release: real Studio callback and five independent master chains"]
+#[ignore = "serialized release: real Studio callback and six independent master chains"]
 fn stopped_return_ownership_across_wheel_focus_and_fresh_attack() -> Result<()> {
     let track = direct(TrackId::new(), DeviceId::new());
     let mut rolling = Studio::with_master(&track, true, delayed_master())?;
@@ -202,26 +202,36 @@ fn stopped_return_ownership_across_wheel_focus_and_fresh_attack() -> Result<()> 
     let mut extended = Studio::with_master(&track, false, delayed_master())?;
     let mut rebound = Studio::with_master(&track, false, delayed_master())?;
     let mut fresh = Studio::with_master(&track, false, delayed_master())?;
+    let mut held = Studio::with_master(&track, false, delayed_master())?;
     extended.renderer.monitor.trial_return_frames = Some(192_000);
     // A true fresh attack has no history. Cancel the initial queued key
     // before the first callback to create the negative control.
     fresh.control.silence();
-    let mut first = [None; 5];
-    let mut peaks = [0f32; 5];
-    for block in 0..75 {
+    const LOSS: usize = 12;
+    const REBIND: usize = 68;
+    const RETURN: usize = 144_000;
+    const FRESH: usize = REBIND * FRAMES + RETURN;
+    let mut first = [None; 6];
+    let mut peaks = [0f32; 6];
+    let mut prior = [0f32; 2];
+    for block in 0..142 {
         if block == 1 {
             for s in [&mut rolling, &mut normal, &mut extended, &mut rebound] {
                 s.control.inputs(&[Input::Panic { sample: 0 }])?;
             }
         }
-        if block == 12 {
-            rebound.control.silence();
+        if block == LOSS {
+            // This voice is still held. A queued attack just before the
+            // focus change must not survive the independent cancellation.
+            held.control.inputs(&[ON])?;
+            held.control.silence();
         }
-        if block == 68 {
+        if block == REBIND {
             // Identical new monitor and key, but only one master contains
             // pending audio from the cancelled epoch.
             rebound.attack(&track)?;
             fresh.attack(&track)?;
+            held.attack(&track)?;
         }
         if block >= 2 {
             normal.control.inputs(&[Input::Wheel {
@@ -235,6 +245,7 @@ fn stopped_return_ownership_across_wheel_focus_and_fresh_attack() -> Result<()> 
             extended.block(),
             rebound.block(),
             fresh.block(),
+            held.block(),
         ];
         for (i, stereo) in planes.iter().enumerate() {
             for (j, (&l, &r)) in stereo[0].iter().zip(&stereo[1]).enumerate() {
@@ -250,9 +261,25 @@ fn stopped_return_ownership_across_wheel_focus_and_fresh_attack() -> Result<()> 
                 planes[0][ch], planes[2][ch],
                 "rolling vs extended at {block}:{ch}"
             );
+            for (j, &sample) in planes[5][ch].iter().enumerate() {
+                let at = block * FRAMES + j;
+                if (RETURN + 2 * FRAMES..RETURN + LOSS * FRAMES).contains(&at) {
+                    prior[0] = prior[0].max(sample.abs());
+                    prior[1] = prior[1].max(planes[3][ch][j].abs());
+                }
+                // Allow a full block for the 1 ms panic ramp and three
+                // low-pass filters to settle. A stale retrigger cannot hide
+                // behind a working new key at the end of the observation.
+                if at >= RETURN + (LOSS + 1) * FRAMES {
+                    assert_eq!(sample, planes[4][ch][j], "held rebind {at}:{ch}");
+                    assert_eq!(planes[3][ch][j], planes[4][ch][j], "panic rebind {at}:{ch}");
+                }
+            }
         }
     }
-    eprintln!("rolling/current/extended/rebound/fresh: first={first:?} peak={peaks:?}");
+    eprintln!(
+        "rolling/current/extended/rebound/fresh/held: first={first:?} peak={peaks:?} old held vs panic={prior:?}"
+    );
     assert!(matches!(first[0], Some(144_000..=146_047)) && peaks[0] > 1e-3);
     assert_eq!(first[1], None, "wheel must not refresh the gate");
     assert_eq!(first[2], first[0]);
@@ -260,7 +287,10 @@ fn stopped_return_ownership_across_wheel_focus_and_fresh_attack() -> Result<()> 
     // audible when a new voice opens the shared gate. Keep the extended
     // trial test-only until a fix can make rebound match fresh.
     assert_eq!(first[3], first[0]);
-    assert_eq!(first[4], None);
+    assert_eq!(first[5], first[0]);
+    assert!(prior[0] > 1e-3 && prior[1] < 1e-6);
+    assert!(first[4].is_some_and(|t| (FRESH..FRESH + FRAMES).contains(&t)));
+    assert!(peaks[4] > 1e-3);
     Ok(())
 }
 

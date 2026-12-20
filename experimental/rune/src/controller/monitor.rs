@@ -594,6 +594,33 @@ mod tests {
     }
 
     #[test]
+    fn stale_key_waiting_for_voice_retirement_never_resumes_after_focus_loss() -> Result<()> {
+        let (mut ctl, mut audio) = channel();
+        ctl.install(voice()?)?;
+        audio.begin();
+        ctl.install(voice()?)?;
+        ctl.inputs(&[TYPING_ON])?;
+        // Force the consumer-side full-ring branch after publication. The
+        // producer normally drains these credits before each replacement.
+        for _ in 0..2 {
+            assert!(audio.retired.push(voice()?).is_ok());
+        }
+        assert_eq!(peak(&mut audio), 0.);
+        assert!(audio.pending_return.is_some());
+        assert_eq!(audio.rx.slots(), 1);
+        ctl.silence();
+        assert_eq!(peak(&mut audio), 0.);
+        assert_eq!(audio.rx.slots(), 1);
+        drop(ctl.returned.pop().unwrap());
+        assert_eq!(peak(&mut audio), 0.);
+        assert!(audio.pending_return.is_none());
+        assert_eq!(audio.rx.slots(), 0);
+        ctl.inputs(&[TYPING_ON])?;
+        assert!(peak(&mut audio) > 1e-6);
+        Ok(())
+    }
+
+    #[test]
     fn overflow_cancels_stale_attacks_and_recovers_on_next_block() -> Result<()> {
         let (mut ctl, mut audio) = channel();
         let voice = Voice::prepare(&rizz_engine::forge_live::factory_patch(), 48000, BLOCK)

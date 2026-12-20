@@ -195,8 +195,13 @@ fn isolated_return_survives_rebind_without_replaying_transport_or_prior_key() {
     key.next = Some([0., -0.5]);
     // The first retired graph still occupies the only credit. Hold the
     // second, leave the new attack unconsumed, and output no old samples.
-    assert!(!render(&mut parked, &mut transport, &mut key, &mut out));
-    assert!(key.next.is_some());
+    // Hold past both old impulse times, not just a single silent callback.
+    for _ in 0..25 {
+        out = [[f32::NAN; N]; 2];
+        assert!(!render(&mut parked, &mut transport, &mut key, &mut out));
+        assert_eq!(out, [[0.; N]; 2]);
+        assert!(key.next.is_some());
+    }
     assert_eq!(control.retired.pop().unwrap().epoch, first);
     let mut fresh = prepare(&doc);
     let mut reference = Pulse { ..key };
@@ -248,6 +253,7 @@ fn isolated_return_service_cost() {
     let start = Instant::now();
     assert!(control.publish(epoch, prepare(&doc).engine));
     let setup = start.elapsed();
+    let prepared = rss_kib();
     let mut samples = [Vec::new(), Vec::new()];
     let mut keys = [0, 1].map(|_| Pulse {
         epoch,
@@ -279,7 +285,7 @@ fn isolated_return_service_cost() {
         assert_eq!(outputs[0], outputs[1]);
     }
     println!(
-        "setup={setup:?} process RSS KiB before={before:?} after={:?}; additional stereo delay storage={} bytes",
+        "setup={setup:?} process RSS KiB before={before:?} prepared={prepared:?} after={:?}; additional stereo delay storage={} bytes",
         rss_kib(),
         (6 * 48_000 + 4) * 2 * 4
     );
