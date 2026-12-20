@@ -38,6 +38,7 @@ struct Ahead {
 }
 
 struct Source {
+    generation: u64,
     requests: Consumer<Packet>,
     results: Producer<Packet>,
     held: Option<Packet>,
@@ -68,6 +69,7 @@ fn pair(plan: &RenderPlan) -> (Ahead, Source) {
             generation,
         },
         Source {
+            generation,
             requests,
             results,
             held: None,
@@ -126,6 +128,9 @@ fn fill(plan: &RenderPlan, rt: &mut RtState, key: Key) {
 
 impl Source {
     fn step(&mut self, plan: &RenderPlan, rt: &mut RtState) -> bool {
+        if plan.generation() != self.generation {
+            return false;
+        }
         let packet = if let Some(packet) = self.held.take() {
             packet
         } else {
@@ -166,6 +171,12 @@ impl Graph {
         ahead: Option<&mut Ahead>,
         copy: bool,
     ) -> bool {
+        if !(1..=BLOCK).contains(&n) || self.cursor < 0 {
+            return false;
+        }
+        let Some(end) = self.cursor.checked_add(n as i64) else {
+            return false;
+        };
         let key = Key {
             plan: plan.generation(),
             start: self.cursor,
@@ -176,10 +187,7 @@ impl Graph {
             hit = ahead.consume(key, &mut self.rt, copy);
             // The worker has until the following callback. A size change or
             // a seek simply invalidates this prediction, not the transport.
-            ahead.request(Key {
-                start: self.cursor + n as i64,
-                ..key
-            });
+            ahead.request(Key { start: end, ..key });
         }
         if !hit {
             fill(plan, &mut self.rt, key);
@@ -199,7 +207,7 @@ impl Graph {
                 *x = if x.is_finite() { x.clamp(-1., 1.) } else { 0. };
             }
         }
-        self.cursor += n as i64;
+        self.cursor = end;
         hit
     }
 }
@@ -214,6 +222,18 @@ fn resident_reserve_rejects_late_wrong_size_and_replaced_graph() {
     let mut scratch = runtime(&f.doc, &plan).unwrap();
     let mut graph = Graph::new(&f, &plan);
     let mut oracle = f.oracle(BLOCK);
+    for (cursor, n) in [(0, 0), (0, BLOCK + 1), (-1, 1), (i64::MAX, 1)] {
+        graph.cursor = cursor;
+        assert!(!alloc_guard::assert_no_alloc(|| graph.block(
+            &plan,
+            n,
+            Some(&mut ahead),
+            false
+        )));
+        assert_eq!(graph.cursor, cursor);
+        assert!(ahead.free.is_some());
+    }
+    graph.cursor = 0;
     // Predict 193 twice, withhold the third reply, then deliver it late.
     // Resize to 1 and recover. Swap at the exact predicted start and size.
     let cases = [
@@ -229,6 +249,13 @@ fn resident_reserve_rejects_late_wrong_size_and_replaced_graph() {
     for (index, (n, service, expected_hit)) in cases.into_iter().enumerate() {
         let mut expected = (vec![0.; n], vec![0.; n]);
         let active = if index == 7 { &replacement } else { &plan };
+        if service {
+            // A worker accidentally handed a new graph must leave the old
+            // request for its owner, never mislabel replacement samples.
+            assert!(!alloc_guard::assert_no_alloc(
+                || source.step(&replacement, &mut scratch)
+            ));
+        }
         let (advanced, hit) = alloc_guard::assert_no_alloc(|| {
             let advanced = service && source.step(&plan, &mut scratch);
             oracle.render_into(&mut expected.0, &mut expected.1);
@@ -317,6 +344,7 @@ fn resident_reserve_service_cost() {
                 );
             });
             assert!(equal);
+            assert!(hits > 0, "no speculative blocks reached the callback");
             for (name, mut values) in ["serial", "speculative"].into_iter().zip(times) {
                 let mut run = 0;
                 let mut longest = 0;
