@@ -485,6 +485,15 @@ Implemented and covered by the embedded host harness:
   corresponding Studio lane on both the upward and downward edges. External
   host-supplied VST3 automation queues remain piecewise-linear input; this
   encoding is only the native host's step-event adaptation;
+- non-zero offline render-range automation boundaries: a complete 1024-frame
+  offline song carries exact cutoff and oscillator-position steps at samples
+  20/150/299/300/301/723/724, a held note from sample 40 and a second note at
+  sample 300. Fresh offline instances that render the full prefix before
+  capturing non-zero ranges `300..724` and `301..725` are bit-identical to
+  the corresponding complete-song slices even when range starts are not
+  block-aligned. The exact step at range start is not anticipated, a step one
+  sample before the range is already active, the final included sample is
+  preserved, and a step at the excluded end does not enter the range;
 - exact-entry glide persistence on a held octave: exact text input of 1.42
   seconds normalizes to `0.71` over the two-second host range, exact zero is a
   distinct persisted session, and both values restore through the actual

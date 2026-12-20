@@ -13206,6 +13206,207 @@ fn process_with_context(
     process_with_context_and_changes(p, events, null_mut(), frames, context)
 }
 
+const OFFLINE_RANGE_STEPS: &[(i64, u32, f64)] = &[
+    (20, ID_FILTER1_CUTOFF, 0.2),
+    (150, ID_OSC1_POS, 0.25),
+    (299, ID_OSC1_POS, 0.7),
+    (300, ID_FILTER1_CUTOFF, 0.85),
+    (301, ID_OSC1_POS, 0.45),
+    (723, ID_OSC1_POS, 0.9),
+    (724, ID_FILTER1_CUTOFF, 0.3),
+];
+
+const OFFLINE_RANGE_NOTES: &[(i64, bool, i16, i32, f32)] = &[
+    (40, true, 60, 21, 0.8),
+    (300, true, 64, 22, 0.6),
+    (500, false, 64, 22, 0.),
+    (900, false, 60, 21, 0.),
+];
+
+struct OfflineStepAutomation<'a> {
+    current: [f64; PARAM_COUNT],
+    steps: &'a [(i64, u32, f64)],
+}
+
+impl OfflineStepAutomation<'_> {
+    fn new(steps: &[(i64, u32, f64)]) -> OfflineStepAutomation<'_> {
+        OfflineStepAutomation {
+            current: patch_parameters(&factory_patch()),
+            steps,
+        }
+    }
+
+    fn changes_for(&mut self, start: i64, frames: i32) -> Option<ComPtr<IParameterChanges>> {
+        let end = start + i64::from(frames);
+        let mut queues: Vec<(u32, Vec<(i32, f64)>)> = Vec::new();
+        for &(at, id, value) in self
+            .steps
+            .iter()
+            .filter(|(at, ..)| (start..end).contains(at))
+        {
+            let Some(index) = param_index(id) else {
+                continue;
+            };
+            let offset = (at - start) as i32;
+            let queue_index = queues
+                .iter()
+                .position(|(queue_id, _)| *queue_id == id)
+                .unwrap_or_else(|| {
+                    queues.push((id, Vec::new()));
+                    queues.len() - 1
+                });
+            let points = &mut queues[queue_index].1;
+            let prior = self.current[index];
+            // Match the native host's exact step conversion: preserve the
+            // prior value through the sample before the edge, never ramp it.
+            if offset > 0 && prior.is_finite() && prior != value {
+                points.push((offset - 1, prior));
+            }
+            points.push((offset, value));
+            self.current[index] = value;
+        }
+        if queues.is_empty() {
+            return None;
+        }
+        let queues: Vec<(u32, &'static [(i32, f64)])> = queues
+            .into_iter()
+            .map(|(id, points)| (id, Box::leak(points.into_boxed_slice()) as &'static _))
+            .collect();
+        Some(changes_many(&queues))
+    }
+}
+
+fn offline_range_events(start: i64, frames: i32) -> Option<ComPtr<IEventList>> {
+    let end = start + i64::from(frames);
+    let events: Vec<_> = OFFLINE_RANGE_NOTES
+        .iter()
+        .filter(|(at, ..)| (start..end).contains(at))
+        .map(|&(at, on, pitch, note_id, velocity)| {
+            let offset = (at - start) as i32;
+            if on {
+                note_on_id(offset, pitch, note_id, velocity)
+            } else {
+                note_off_id(offset, pitch, note_id)
+            }
+        })
+        .collect();
+    if events.is_empty() {
+        None
+    } else {
+        Some(
+            ComWrapper::new(Events(events))
+                .to_com_ptr::<IEventList>()
+                .unwrap(),
+        )
+    }
+}
+
+fn render_offline_range_segments(
+    segments: &[(i64, i32)],
+    capture_start: i64,
+    steps: &[(i64, u32, f64)],
+) -> Stereo {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare_custom(&c, &p, 128, 48000., ProcessModes_::kOffline);
+        let mut automation = OfflineStepAutomation::new(steps);
+        let mut all_left = Vec::new();
+        let mut all_right = Vec::new();
+        let mut expected = 0;
+        for &(start, frames) in segments {
+            assert_eq!(start, expected, "offline range segments must be contiguous");
+            let events = offline_range_events(start, frames);
+            let changes = automation.changes_for(start, frames);
+            let mut context =
+                continuous_transport_context(start, transport_music_at(start, 120.), 120.);
+            let output = process_with_context_and_changes(
+                &p,
+                events.as_ref().map_or(null_mut(), |events| events.as_ptr()),
+                changes
+                    .as_ref()
+                    .map_or(null_mut(), |changes| changes.as_ptr()),
+                frames,
+                &mut context,
+            );
+            if start >= capture_start {
+                all_left.extend(output.0);
+                all_right.extend(output.1);
+            }
+            expected = start + i64::from(frames);
+        }
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        (all_left, all_right)
+    }
+}
+
+fn offline_complete_segments() -> Vec<(i64, i32)> {
+    (0..1024).step_by(128).map(|start| (start, 128)).collect()
+}
+
+fn offline_shifted_segments(start: i64, end: i64) -> Vec<(i64, i32)> {
+    let mut segments: Vec<(i64, i32)> = vec![(0, 128), (128, 128)];
+    segments.push((256, (start - 256) as i32));
+    let mut at = start;
+    while at < end {
+        let frames = (end - at).min(128) as i32;
+        segments.push((at, frames));
+        at += i64::from(frames);
+    }
+    segments
+}
+
+#[test]
+fn offline_nonzero_render_ranges_match_complete_song_at_automation_boundaries() {
+    let complete =
+        render_offline_range_segments(&offline_complete_segments(), 0, OFFLINE_RANGE_STEPS);
+    assert!(
+        complete
+            .0
+            .iter()
+            .chain(&complete.1)
+            .any(|sample| sample.abs() > 0.001),
+        "the complete offline comparison must render audible output"
+    );
+    let mut without_start_step = OFFLINE_RANGE_STEPS.to_vec();
+    for step in &mut without_start_step {
+        if step.0 == 300 && step.1 == ID_FILTER1_CUTOFF {
+            step.2 = 0.2;
+        }
+    }
+    let without_start =
+        render_offline_range_segments(&offline_complete_segments(), 0, &without_start_step);
+    assert_ne!(
+        stereo_bits(&(complete.0[300..724].to_vec(), complete.1[300..724].to_vec(),)),
+        stereo_bits(&(
+            without_start.0[300..724].to_vec(),
+            without_start.1[300..724].to_vec(),
+        )),
+        "the exact range-start cutoff step must be audible in the comparison"
+    );
+
+    for &(start, end) in &[(300, 724), (301, 725)] {
+        let range = render_offline_range_segments(
+            &offline_shifted_segments(start, end),
+            start,
+            OFFLINE_RANGE_STEPS,
+        );
+        let len = usize::try_from(end - start).unwrap();
+        let expected = (
+            complete.0[usize::try_from(start).unwrap()..usize::try_from(end).unwrap()].to_vec(),
+            complete.1[usize::try_from(start).unwrap()..usize::try_from(end).unwrap()].to_vec(),
+        );
+        assert_eq!(range.0.len(), len);
+        assert_eq!(
+            stereo_bits(&range),
+            stereo_bits(&expected),
+            "nonzero offline range {start}..{end} diverged at an automation boundary"
+        );
+    }
+}
+
 fn render_process_mode_batch() -> Vec<bool> {
     unsafe {
         let direct = direct_forge(256);
