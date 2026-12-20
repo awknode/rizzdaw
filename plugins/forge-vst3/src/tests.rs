@@ -21636,6 +21636,59 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && pair_interval.host_parameter_event_count == 0,
             "max_abs_difference": pair_interval.measured_ratio_error.max(pair_interval.host_update_ratio_error)
         }));
+
+        let filter_cutoff_traversal = validate_filter_cutoff_traversal_contract();
+        assert!(
+            filter_cutoff_traversal.mounted_narrow_geometry_exact
+                && filter_cutoff_traversal.reverse_filter1_to_filter2_exact
+                && filter_cutoff_traversal.reverse_filter2_to_filter1_exact
+                && filter_cutoff_traversal.forward_filter1_to_filter2_exact
+                && filter_cutoff_traversal.forward_filter2_to_filter1_exact
+                && filter_cutoff_traversal.forward_step_counts_exact
+                && filter_cutoff_traversal.reveal_target_exact
+                && filter_cutoff_traversal.interval_readout_retained_exact
+                && filter_cutoff_traversal.traversal_nonmutating_exact
+                && filter_cutoff_traversal.automation_ids_unchanged_exact
+                && filter_cutoff_traversal.host_parameter_event_count == 0,
+            "report narrow filter cutoff traversal case failed: {filter_cutoff_traversal:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "filter_narrow_cutoff_keyboard_traversal_host_contract",
+            "queue_item": "PL-FILTERJUMP-95",
+            "shared_consumption": "adapter-local navigation only; no new shared VM or Interface input was consumed",
+            "mounted_narrow_geometry_exact": filter_cutoff_traversal.mounted_narrow_geometry_exact,
+            "reverse_filter1_to_filter2_exact": filter_cutoff_traversal.reverse_filter1_to_filter2_exact,
+            "reverse_filter2_to_filter1_exact": filter_cutoff_traversal.reverse_filter2_to_filter1_exact,
+            "forward_filter1_to_filter2_exact": filter_cutoff_traversal.forward_filter1_to_filter2_exact,
+            "forward_filter2_to_filter1_exact": filter_cutoff_traversal.forward_filter2_to_filter1_exact,
+            "forward_step_counts_exact": filter_cutoff_traversal.forward_step_counts_exact,
+            "forward_step_counts": filter_cutoff_traversal.forward_step_counts,
+            "reveal_target_exact": filter_cutoff_traversal.reveal_target_exact,
+            "interval_readout_retained_exact": filter_cutoff_traversal.interval_readout_retained_exact,
+            "traversal_nonmutating_exact": filter_cutoff_traversal.traversal_nonmutating_exact,
+            "automation_ids_unchanged_exact": filter_cutoff_traversal.automation_ids_unchanged_exact,
+            "host_parameter_event_count": filter_cutoff_traversal.host_parameter_event_count,
+            "fixtures": {
+                "narrow_geometry": "500×532 single-column Filters page with the F1/F2 selector and one visible cutoff",
+                "reverse_boundary": "Shift+Tab at the visible cutoff reveals the other narrow filter page with its cutoff focused",
+                "forward_boundary": "Tab after the sixth visible focus slot reveals the other narrow filter page with its cutoff focused",
+                "interval": "the read-only F2/F1 interval remains mounted and painted on both target pages"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the narrow VST3 Filters page treats the two single-filter presentations as keyboard-traversable adapter-local pages: Shift+Tab at either visible cutoff and forward Tab wrapping after the final visible control reveal the other filter with its cutoff focused, the read-only two-filter interval remains mounted in the revealed status row, and navigation writes no patch, host automation, undo transaction or parameter gesture while preserving all 14 append-only host automation IDs",
+            "passed": filter_cutoff_traversal.mounted_narrow_geometry_exact
+                && filter_cutoff_traversal.reverse_filter1_to_filter2_exact
+                && filter_cutoff_traversal.reverse_filter2_to_filter1_exact
+                && filter_cutoff_traversal.forward_filter1_to_filter2_exact
+                && filter_cutoff_traversal.forward_filter2_to_filter1_exact
+                && filter_cutoff_traversal.forward_step_counts_exact
+                && filter_cutoff_traversal.reveal_target_exact
+                && filter_cutoff_traversal.interval_readout_retained_exact
+                && filter_cutoff_traversal.traversal_nonmutating_exact
+                && filter_cutoff_traversal.automation_ids_unchanged_exact
+                && filter_cutoff_traversal.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let host_undo = validate_host_undo_cancellation_traces();
@@ -27128,6 +27181,22 @@ struct FilterPairIntervalValidation {
 }
 
 #[derive(Debug)]
+struct FilterCutoffTraversalValidation {
+    mounted_narrow_geometry_exact: bool,
+    reverse_filter1_to_filter2_exact: bool,
+    reverse_filter2_to_filter1_exact: bool,
+    forward_filter1_to_filter2_exact: bool,
+    forward_filter2_to_filter1_exact: bool,
+    forward_step_counts_exact: bool,
+    reveal_target_exact: bool,
+    interval_readout_retained_exact: bool,
+    traversal_nonmutating_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    forward_step_counts: [usize; 2],
+}
+
+#[derive(Debug)]
 struct FrequencyRulerValidation {
     mounted_geometry_exact: bool,
     fixed_landmarks_exact: bool,
@@ -29248,6 +29317,264 @@ fn editor_filter_pair_interval_host_contract() {
             && validation.automation_ids_unchanged_exact
             && validation.host_parameter_event_count == 0,
         "two-filter interval validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_filter_cutoff_traversal_contract() -> FilterCutoffTraversalValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut narrow = ViewRect {
+            left: 0,
+            top: 0,
+            right: 500,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("filter1.mode", "low");
+        edit_scalar("filter2.mode", "low");
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        edit_scalar("filter2.cutoff", "2.0 kHz");
+
+        let page_button = view.test_filter_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let initial_geometry = view.test_filter_geometry();
+        let initial_pair = initial_geometry
+            .pair_interval
+            .clone()
+            .expect("narrow filter interval must be mounted");
+        let mounted_narrow_geometry_exact = initial_geometry.selection == 1
+            && initial_geometry.selector_centers.len() == 2
+            && initial_geometry.cutoff_centers.len() == 1
+            && initial_geometry
+                .preview_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .count()
+                == 1
+            && initial_geometry.pair_interval_bounds.width > 0.
+            && initial_pair.text == "F2/F1 +1 oct · +12 st · ×2"
+            && view.test_paint_has_text("FILTER 1 / RESPONSE")
+            && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2");
+        let cutoff = initial_geometry.cutoff_centers[0];
+        for event in [
+            native_view::NativeInputEvent::ButtonPress {
+                x: cutoff.x.round() as i32,
+                y: cutoff.y.round() as i32,
+                button: 1,
+                state: 0,
+            },
+            native_view::NativeInputEvent::ButtonRelease {
+                x: cutoff.x.round() as i32,
+                y: cutoff.y.round() as i32,
+                button: 1,
+                state: 0,
+            },
+        ] {
+            view.handle_native_event(event);
+        }
+        view.test_process_visual_timer();
+        assert_eq!(view.test_focused_control(), 0);
+
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let opening_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let reverse1to2_geometry = view.test_filter_geometry();
+        let reverse1to2_pair = reverse1to2_geometry
+            .pair_interval
+            .clone()
+            .expect("filter2 reverse target must retain the interval");
+        let reverse_filter1_to_filter2_exact = reverse1to2_geometry.selection == 2
+            && view.test_focused_control() == 1
+            && reverse1to2_geometry.cutoff_centers.len() == 1
+            && reverse1to2_geometry
+                .preview_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .count()
+                == 1
+            && view.test_paint_has_text("FILTER 2 / RESPONSE")
+            && reverse1to2_pair.text == initial_pair.text
+            && reverse1to2_geometry.pair_interval_bounds.width > 0.
+            && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2");
+
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let reverse2to1_geometry = view.test_filter_geometry();
+        let reverse_filter2_to_filter1_exact = reverse2to1_geometry.selection == 1
+            && view.test_focused_control() == 0
+            && reverse2to1_geometry.cutoff_centers.len() == 1
+            && view.test_paint_has_text("FILTER 1 / RESPONSE")
+            && reverse2to1_geometry
+                .pair_interval
+                .as_ref()
+                .is_some_and(|pair| pair.text == initial_pair.text)
+            && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2");
+
+        let mut forward1_steps = 0usize;
+        let mut forward1_target = view.test_filter_geometry();
+        while forward1_steps < 8 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+            forward1_steps += 1;
+            view.test_process_visual_timer();
+            forward1_target = view.test_filter_geometry();
+            if forward1_target.selection == 2 {
+                break;
+            }
+        }
+        let forward_filter1_to_filter2_exact = forward1_target.selection == 2
+            && view.test_focused_control() == 1
+            && forward1_target.cutoff_centers.len() == 1
+            && view.test_paint_has_text("FILTER 2 / RESPONSE")
+            && forward1_target
+                .pair_interval
+                .as_ref()
+                .is_some_and(|pair| pair.text == initial_pair.text)
+            && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2");
+
+        let mut forward2_steps = 0usize;
+        let mut forward2_target = view.test_filter_geometry();
+        while forward2_steps < 8 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+            forward2_steps += 1;
+            view.test_process_visual_timer();
+            forward2_target = view.test_filter_geometry();
+            if forward2_target.selection == 1 {
+                break;
+            }
+        }
+        let forward_filter2_to_filter1_exact = forward2_target.selection == 1
+            && view.test_focused_control() == 0
+            && forward2_target.cutoff_centers.len() == 1
+            && view.test_paint_has_text("FILTER 1 / RESPONSE")
+            && forward2_target
+                .pair_interval
+                .as_ref()
+                .is_some_and(|pair| pair.text == initial_pair.text)
+            && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2");
+        let forward_step_counts_exact = forward1_steps == 6 && forward2_steps == 6;
+
+        let events = rig.recorder.0.borrow().clone();
+        let host_parameter_event_count = events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let traversal_nonmutating_exact = events.is_empty() && patch_json() == opening_patch;
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_unchanged_exact = PARAM_IDS == exact_automation_ids
+            && edit.getParameterCount() == PARAM_COUNT as i32;
+        let reveal_target_exact = reverse_filter1_to_filter2_exact
+            && reverse_filter2_to_filter1_exact
+            && forward_filter1_to_filter2_exact
+            && forward_filter2_to_filter1_exact;
+        let interval_readout_retained_exact = reverse1to2_pair.text == initial_pair.text
+            && reverse1to2_pair.accessibility_text == initial_pair.accessibility_text
+            && forward1_target
+                .pair_interval
+                .as_ref()
+                .is_some_and(|pair| pair.text == initial_pair.text)
+            && forward2_target
+                .pair_interval
+                .as_ref()
+                .is_some_and(|pair| pair.text == initial_pair.text);
+
+        let validation = FilterCutoffTraversalValidation {
+            mounted_narrow_geometry_exact,
+            reverse_filter1_to_filter2_exact,
+            reverse_filter2_to_filter1_exact,
+            forward_filter1_to_filter2_exact,
+            forward_filter2_to_filter1_exact,
+            forward_step_counts_exact,
+            reveal_target_exact,
+            interval_readout_retained_exact,
+            traversal_nonmutating_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            forward_step_counts: [forward1_steps, forward2_steps],
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_filter_cutoff_traversal_contract() -> FilterCutoffTraversalValidation {
+    unreachable!("native filter cutoff traversal validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_filter_cutoff_traversal_host_contract() {
+    let validation = validate_filter_cutoff_traversal_contract();
+    assert!(
+        validation.mounted_narrow_geometry_exact
+            && validation.reverse_filter1_to_filter2_exact
+            && validation.reverse_filter2_to_filter1_exact
+            && validation.forward_filter1_to_filter2_exact
+            && validation.forward_filter2_to_filter1_exact
+            && validation.forward_step_counts_exact
+            && validation.reveal_target_exact
+            && validation.interval_readout_retained_exact
+            && validation.traversal_nonmutating_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "filter cutoff traversal validation failed: {validation:?}"
     );
 }
 

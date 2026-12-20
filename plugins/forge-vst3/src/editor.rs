@@ -1642,6 +1642,7 @@ struct EnvSectionHitTargets<'a> {
 #[cfg(test)]
 pub(crate) struct FilterTestGeometry {
     pub(crate) page_button: LogicalPoint,
+    pub(crate) selection: usize,
     pub(crate) cutoff_centers: Vec<LogicalPoint>,
     pub(crate) resonance_centers: Vec<LogicalPoint>,
     pub(crate) preview_bounds: Vec<LogicalRect>,
@@ -3614,7 +3615,26 @@ impl EditorView {
         if visible.is_empty() {
             return false;
         }
+        // Narrow filter presentations are peer pages. Crossing either end of
+        // the visible focus cycle reveals the counterpart at its cutoff.
+        let single_column = state
+            .filter_selector_bounds
+            .iter()
+            .any(|bounds| bounds.width > 0.);
         let current = state.focused_control;
+        if single_column
+            && let Some(position) = visible.iter().position(|control| *control == current)
+        {
+            let forward_boundary = !reverse && position + 1 == visible.len();
+            let reverse_boundary = reverse && position == 0;
+            if forward_boundary || reverse_boundary {
+                let current_filter = state.filter_selection.saturating_sub(1).min(1);
+                let target = 1 - current_filter;
+                state.filter_selection = target + 1;
+                state.focused_control = target;
+                return true;
+            }
+        }
         let next = if let Some(position) = visible.iter().position(|control| *control == current) {
             if reverse {
                 visible[position.checked_sub(1).unwrap_or(visible.len() - 1)]
@@ -12463,6 +12483,7 @@ impl EditorView {
         let state = self.state.lock().unwrap();
         FilterTestGeometry {
             page_button: state.filter_page_bounds.center(),
+            selection: state.filter_selection,
             cutoff_centers: state
                 .hit_regions
                 .iter()

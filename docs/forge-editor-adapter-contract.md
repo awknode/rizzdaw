@@ -341,6 +341,14 @@ automation changes the mirrored canonical state. Existing cutoff editing
 remains only through the established `filter1.cutoff`/`filter2.cutoff` host
 IDs and the shared frequency-ruler transaction contract.
 
+When narrow geometry shows one filter at a time, the F1/F2 selector state is
+adapter-local navigation rather than document state. Keyboard traversal must
+be able to move from either visible cutoff presentation to the other:
+Shift+Tab at the visible cutoff reveals the counterpart filter with its
+cutoff focused, and forward Tab wrapping after the final visible control does
+the same. The traversal emits no host automation or patch mutation, and the
+read-only pair interval must remain mounted in the revealed status row.
+
 ## Cohesive LFO sections
 
 The adapter-owned Modulation page keeps one independent cohesive section per

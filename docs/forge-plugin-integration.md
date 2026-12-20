@@ -623,6 +623,13 @@ Implemented and covered by the embedded host harness:
   state, does not capture or mutate, and keeps its shared focus
   slot/accessibility metadata in host inspection state. Native
   platform accessibility objects remain unclaimed;
+- narrow filter cutoff traversal: on a single-column Filters page, keyboard
+  traversal can move between the two adapter-local filter presentations.
+  Shift+Tab at the visible cutoff reveals the other filter with its cutoff
+  focused; forward Tab wrapping after the final visible control does the same.
+  This is navigation only: it writes no patch state, host automation, undo or
+  parameter gesture, preserves the 14 append-only automation IDs, and keeps
+  the read-only two-filter interval mounted in the revealed status row;
 - two-filter interval readout: the VST3 Filters page consumes IF-BANDPAIR-58
   at input J (`7e512fd4e2f97c3a1984f9b4fe2db8034e59b3a3`, consumable VM tree
   `b7a1fc8d08dc388afd27095cc533f45cf1baa751`; reference UI tree
