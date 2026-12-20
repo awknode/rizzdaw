@@ -92,11 +92,17 @@ fn matrix_depth_detail(ui: &mut Ui, depth: &MatrixDepthView, width: f32) {
             theme::TEXT_DIM,
         );
     }
-    describe(
-        response,
-        &format!("{} preset comparison", depth.accessibility_label),
-        &depth.display_text,
-    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Label,
+            ui.is_enabled(),
+            depth.accessibility_value.clone(),
+        )
+    });
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_description(depth.display_text.clone());
+    });
+    response.clone().on_hover_text(&depth.display_text);
 }
 
 fn apply_matrix_depth_accessibility(ui: &mut Ui, depth: &MatrixDepthView) {

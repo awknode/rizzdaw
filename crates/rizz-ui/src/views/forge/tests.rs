@@ -629,7 +629,7 @@ fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
         depth_control.value().as_deref(),
         Some("depth plus 0.320, same as preset depth")
     );
-    let depth_comparison = h.get_by_label("Matrix slot 1 · Depth preset comparison");
+    let depth_comparison = h.get_by_label("depth plus 0.320, same as preset depth");
     assert_eq!(
         depth_comparison.accesskit_node().description().as_deref(),
         Some("+0.320 · same as preset")
@@ -665,7 +665,7 @@ fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
         Some("effective depth plus 0.340, preset depth plus 0.320")
     );
     assert_eq!(
-        h.get_by_label("Matrix slot 1 · Depth preset comparison")
+        h.get_by_label("effective depth plus 0.340, preset depth plus 0.320")
             .accesskit_node()
             .description()
             .as_deref(),
@@ -1745,7 +1745,14 @@ fn expanded_matrix_depth_comparison_keeps_remove_on_the_route_row() {
         );
     h.run_steps(4);
     let depth = h.get_by_label("Matrix slot 1 · Depth").rect();
+    let comparison = h
+        .get_by_label("depth plus 0.320, same as preset depth")
+        .rect();
     let remove = h.get_by_label("Matrix slot 1 · Remove route").rect();
+    assert!(
+        comparison.top() < depth.bottom(),
+        "{comparison:?} {depth:?}"
+    );
     assert!(remove.top() < depth.bottom(), "{remove:?} {depth:?}");
     assert!(remove.right() <= 1100., "{remove:?}");
 }
