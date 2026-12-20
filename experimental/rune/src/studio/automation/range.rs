@@ -3,7 +3,10 @@
 use super::{Control, Document, El, PPQ, Palette, Point, Shape, Studio, el};
 use anyhow::{Context, Result, ensure};
 use rizz_core::TrackId;
+use rizz_dsp::forge::params::Descriptor;
 use rizz_engine::automation::MAX_POINTS;
+use rizz_engine::forge_node::lanes::RackInputs;
+use rizz_vm::forge::control::{parse, readout};
 use rune::{TextEdit, TextStyle, text_input};
 use std::{ops::Range, sync::Arc};
 
@@ -50,8 +53,56 @@ pub(crate) struct Phrase {
     points: Vec<Point>,
 }
 
+// Capture once with the immutable edit snapshot. Parsing a track's extension
+// object should never be part of drawing each frame or touching the audio path.
+#[derive(Clone, Copy)]
+struct Scale {
+    desc: &'static Descriptor,
+    start: f64,
+    end: f64,
+}
+
+impl Scale {
+    fn for_owner(owner: Owner, doc: &Document) -> Option<Self> {
+        let Owner::Macro(id, number) = owner else {
+            return None;
+        };
+        let track = doc.track(id)?;
+        track.native_instrument()?;
+        let (desc, start, end) = RackInputs::read(track).ok()??.single_control(number)?;
+        matches!(desc.unit, "Hz" | "s").then_some(Self { desc, start, end })
+    }
+
+    fn label(self) -> String {
+        let format = |value| readout(self.desc, &serde_json::json!(value));
+        format!(
+            "{} · {} → {}",
+            self.desc.key,
+            format(self.start),
+            format(self.end)
+        )
+    }
+
+    fn macro_value(self, text: &str) -> Result<f64> {
+        // The shared parser returns the normalized descriptor coordinate.
+        // Invert the rack's normalized sweep, not a straight line in Hz.
+        let normalized = parse(self.desc, text)
+            .map_err(anyhow::Error::msg)?
+            .as_f64()
+            .context("Expected a continuous Forge value")?;
+        let x = (normalized - self.start) / (self.end - self.start);
+        ensure!(
+            (0.0..=1.0).contains(&x),
+            "Outside mapped range · {}",
+            self.label()
+        );
+        Ok(x)
+    }
+}
+
 pub(super) struct Editor {
     owner: Owner,
+    scale: Option<Scale>,
     snapshot: Arc<Document>,
     source: Vec<Point>,
     fields: [TextEdit; 4],
@@ -80,6 +131,43 @@ fn tick(field: &TextEdit) -> Result<i64> {
 }
 
 impl Editor {
+    fn value(&self) -> Result<f64> {
+        let text = self.fields[3].text.trim();
+        match self.owner {
+            Owner::Macro(..) => {
+                // Bare numbers retain their established percentage meaning.
+                let number = text.strip_suffix('%').unwrap_or(text).trim();
+                if let Ok(percent) = number.parse::<f64>() {
+                    ensure!((0.0..=100.).contains(&percent), "Enter 0 to 100%");
+                    return Ok(percent / 100.);
+                }
+                let scale = self.scale.context("Enter a macro percentage")?;
+                let lower = text.to_ascii_lowercase();
+                ensure!(
+                    match scale.desc.unit {
+                        "Hz" => lower.ends_with("hz") || lower.ends_with('k'),
+                        "s" => lower.ends_with('s'),
+                        _ => false,
+                    },
+                    "Enter a percentage or include {}",
+                    scale.desc.unit
+                );
+                scale.macro_value(text)
+            }
+            Owner::Fx(c) => {
+                let value = text.parse::<f64>().context("Enter a numeric value")?;
+                ensure!(value.is_finite(), "Enter a finite value");
+                // Decimal endpoints such as Q=0.1 must survive f32 descriptor bounds.
+                let v = value as f32;
+                Ok(if v == c.desc.min || v == c.desc.max {
+                    f64::from(v)
+                } else {
+                    value
+                })
+            }
+        }
+    }
+
     fn bounds(&self) -> Result<Range<i64>> {
         let a = tick(&self.fields[0])?;
         let b = tick(&self.fields[1])?;
@@ -128,23 +216,7 @@ impl Editor {
                 Action::Duplicate => bounds.end,
                 Action::Delete => return Ok(output),
                 Action::Value => {
-                    let mut value = self.fields[3]
-                        .text
-                        .trim()
-                        .parse::<f64>()
-                        .context("Enter a numeric value")?;
-                    ensure!(value.is_finite(), "Enter a finite value");
-                    match self.owner {
-                        Owner::Macro(..) => value /= 100.,
-                        Owner::Fx(c) => {
-                            // Endpoint strings such as "0.1" must round-trip
-                            // through the actual f32 descriptor boundaries.
-                            let v = value as f32;
-                            if v == c.desc.min || v == c.desc.max {
-                                value = f64::from(v);
-                            }
-                        }
-                    }
+                    let value = self.value()?;
                     for p in &mut incoming {
                         p.value = value;
                     }
@@ -227,7 +299,12 @@ impl Editor {
             .child(p.label(format!("Edit points  ·  {}",self.owner.label()),17.,700.,p.accent).absolute(24.*u,24.*u))
             .child(p.control("range-back","Back to graph",132.,false,|s|s.automation.range=None).absolute(622.*u,18.*u))
             .child(p.label(format!("{count} selected  ·  end excluded  ·  {PPQ} ticks per beat  ·  playhead {}",s.position.max(0)),14.,550.,p.dim).absolute(24.*u,64.*u));
-        for (i, label) in ["First tick", "End tick", "Destination tick", "Value"]
+        let units = match self.scale.map(|s| s.desc.unit) {
+            Some("Hz") => "Value · % or Hz/kHz",
+            Some("s") => "Value · % or ms/s",
+            _ => "Value",
+        };
+        for (i, label) in ["First tick", "End tick", "Destination tick", units]
             .into_iter()
             .enumerate()
         {
@@ -285,6 +362,13 @@ impl Editor {
                 ),
             );
         }
+        if let Some(scale) = self.scale {
+            panel = panel.child(
+                p.label(scale.label(), 13., 520., p.dim)
+                    .key("range-mapped-units")
+                    .absolute(24. * u, 315. * u),
+            );
+        }
         panel.child(
             p.label(&self.status, 14., 600., p.accent)
                 .absolute(24. * u, 285. * u),
@@ -335,6 +419,7 @@ pub(crate) fn button(
         .map(|v| TextEdit::new(&v));
         s.automation.range = Some(Editor {
             owner,
+            scale: Scale::for_owner(owner, &snapshot),
             snapshot: snapshot.clone(),
             source,
             fields,
@@ -392,6 +477,7 @@ mod tests {
         let snapshot = s.song.doc().clone();
         let mut editor = Editor {
             owner,
+            scale: Scale::for_owner(owner, &snapshot),
             snapshot: snapshot.clone(),
             source: source.clone(),
             fields: ["0", "960", "840", "125"].map(TextEdit::new),
@@ -407,6 +493,28 @@ mod tests {
             "invalid macro percentage"
         );
         assert!(Arc::ptr_eq(&snapshot, s.song.doc()));
+        // Stock M1 sweeps 80 to 8000 Hz logarithmically. Its midpoint is
+        // 800 Hz. Both the ordinary and unit-suffixed entries remain valid.
+        for text in ["50", "50%", "800 Hz", "0.8 kHz"] {
+            editor.fields[3] = TextEdit::new(text);
+            let edited = editor.changed(Action::Value, None)?;
+            assert!((edited[0].value - 0.5).abs() < 1e-12);
+            assert_eq!(edited[1].value, edited[0].value);
+            assert_eq!(edited[2].value, 0.3);
+        }
+        for text in ["800", "79 Hz", "9 kHz", "125 ms", "NaN"] {
+            editor.fields[3] = TextEdit::new(text);
+            assert!(editor.apply(&mut s, Action::Value).is_err(), "{text}");
+            assert!(Arc::ptr_eq(&snapshot, s.song.doc()));
+        }
+        let glide = Scale::for_owner(Owner::Macro(id, 7), &snapshot).context("missing M7")?;
+        assert!((glide.macro_value("125 ms")? - 0.5).abs() < 1e-12);
+        let reversed = Scale {
+            start: glide.end,
+            end: glide.start,
+            ..glide
+        };
+        assert!((reversed.macro_value("0.05 s")? - 0.8).abs() < 1e-12);
         editor.apply(&mut s, Action::Duplicate)?;
         let result = owner.points(&s)?;
         assert_eq!(
@@ -419,7 +527,23 @@ mod tests {
         assert_eq!(owner.points(&s)?, source);
         assert!(s.song.ctl.redo()?);
         assert_eq!(owner.points(&s)?, result);
+        editor.snapshot = s.song.doc().clone();
+        editor.source = result.clone();
+        editor.fields[3] = TextEdit::new("800 Hz");
+        editor.apply(&mut s, Action::Value)?;
+        let mapped = owner.points(&s)?;
+        assert!((mapped[0].value - 0.5).abs() < 1e-12);
+        assert_eq!(mapped[1].value, mapped[0].value);
+        assert_eq!(mapped[2..], result[2..]);
+        assert!(s.song.ctl.undo()?);
+        assert_eq!(owner.points(&s)?, result);
+        assert!(s.song.ctl.redo()?);
+        let copy = dir.join("mapped.rizz");
+        s.song.ctl.save_as(&copy)?;
         drop(s);
+        let reopened = Score::load(&copy, true)?;
+        assert_eq!(reopened.ctl.rack_macro_lane(id, 1)?.points, mapped);
+        drop(reopened);
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

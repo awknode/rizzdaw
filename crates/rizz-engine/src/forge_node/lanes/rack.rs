@@ -86,6 +86,27 @@ pub struct RackInputs {
 }
 
 impl RackInputs {
+    /// Descriptor and normalized endpoints of an unambiguous one-based
+    /// macro. A bypassed or multi-target control has no single physical unit.
+    pub fn single_control(&self, number: usize) -> Option<(&'static Descriptor, f64, f64)> {
+        if self.bypass {
+            return None;
+        }
+        let mut mappings = self
+            .map
+            .mappings
+            .iter()
+            .filter(|m| usize::from(m.number) == number);
+        let m = mappings.next()?;
+        if mappings.next().is_some() {
+            return None;
+        }
+        let desc = DESCRIPTORS.get(index(&m.target)?)?;
+        let start = desc.normalize(m.start)?;
+        let end = desc.normalize(m.end)?;
+        (start != end).then_some((desc, start, end))
+    }
+
     /// Active mappings own their plain base. Bypassed mappings are dormant.
     pub fn drives(&self, target: &str) -> bool {
         !self.bypass && self.map.mappings.iter().any(|m| m.target == target)
