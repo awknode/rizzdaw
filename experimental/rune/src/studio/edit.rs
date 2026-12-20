@@ -23,8 +23,17 @@ pub struct State {
     pub(super) slip_drag: Option<ClipSlip>,
     /// Open arrangement/browser context menu, if any.
     pub(super) context: ctxmenu::State,
+    pub(super) rename_entry: Option<RenameEntry>,
     /// Arrangement insertion point while a browser file drag is overhead.
     pub file_drop: Option<FileDropTarget>,
+}
+
+pub(super) struct RenameEntry {
+    pub snapshot: Arc<rizz_core::Document>,
+    pub revision: u64,
+    pub clip: rizz_core::ClipId,
+    pub edit: rune::TextEdit,
+    pub error: bool,
 }
 
 /// Whether the hovered browser payload becomes a timed clip or applies to the

@@ -12,6 +12,7 @@ use super::DocumentController;
 
 enum Change {
     Fades,
+    Rename,
     Placement,
     // Split, duplicate and delete change the set of IDs.
     Membership,
@@ -128,7 +129,7 @@ impl DocumentController {
                 "unlink the clip before splitting, duplicating or deleting it"
             );
         }
-        if !matches!(change, Change::Fades) {
+        if !matches!(change, Change::Fades | Change::Rename) {
             // The OTHER clip may own the pair marker. Even inserting a third
             // clip in the overlap can invalidate a comp or crossfade.
             ensure!(
@@ -321,6 +322,40 @@ impl DocumentController {
         tracks[lane] = std::sync::Arc::new((*tracks[lane]).clone().with_clips(clips));
         let next = std::sync::Arc::new((**doc).clone().with_tracks(tracks));
         self.commit_placement(next, &[clip].into(), "Slip Clip")
+    }
+
+    /// WI-RELABEL-77. A name is not a placement edit: in particular, running
+    /// commit_placement here could add crossfades to an existing overlap.
+    pub fn rename_clip(&mut self, clip: ClipId, name: &str) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        ensure!(
+            !name.trim().is_empty()
+                && !name.contains(char::is_control)
+                && !name.contains(['\u{2028}', '\u{2029}']),
+            "Enter a single-line clip name"
+        );
+        let name = name.trim();
+        let current = self.arrange_clip(clip, Change::Rename)?;
+        if current.name() == name {
+            return self.audio.ensure_ready();
+        }
+        let doc = self.project();
+        let mut tracks = doc.tracks().to_vec();
+        let owner = tracks
+            .iter_mut()
+            .find(|t| t.clip(clip).is_some())
+            .context("Missing clip owner")?;
+        let mut clips = owner.clips().to_vec();
+        let target = clips
+            .iter_mut()
+            .find(|c| c.id() == clip)
+            .context("Missing clip")?;
+        *target = current.clone().with_name(name).into();
+        *owner = owner.as_ref().clone().with_clips(clips).into();
+        let next = doc.as_ref().clone().with_tracks(tracks);
+        self.audio.rebuild(&next)?;
+        self.history.push("Rename Clip", next.into());
+        Ok(())
     }
 
     /// Set both fade lengths in ticks and their shared shape.

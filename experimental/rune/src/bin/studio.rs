@@ -543,6 +543,9 @@ impl Studio {
     }
 
     fn select_clip(&mut self, track: usize, clip: usize) {
+        if (track, clip) != (self.track, self.clip) {
+            self.edit.rename_entry = None;
+        }
         if track != self.track {
             typing::cancel(self);
         }
@@ -870,9 +873,14 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         // WI-BLUR-81: menu dismissal on deactivation must not request OS
         // focus. The app-level hook separately releases live keyboard input.
         .on_window_focus(|s: &mut Studio, focused, tx| {
-            if !focused && s.edit.context.is_open() {
-                edit::ctxmenu::close(s);
-                tx.instant();
+            if !focused {
+                let editing = s.edit.rename_entry.take().is_some();
+                if s.edit.context.is_open() {
+                    edit::ctxmenu::close(s);
+                    tx.instant();
+                } else if editing {
+                    tx.instant();
+                }
             }
         })
         .on_drop_files(|s: &mut Studio, paths, tx| {

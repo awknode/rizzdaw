@@ -1659,6 +1659,46 @@ mod tests {
     }
 
     #[test]
+    fn rename_clip_retains_live_slot_and_editable_performance() -> Result<()> {
+        let dir = folder("live-title")?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let owner = ctl.project().tracks()[0].id();
+        let id = ctl.import_midi(owner, &midi_file(&dir.0)?)?;
+        ctl.assign_live_preset(owner, rizz_dsp::forge::presets::ALL[0].name)?;
+        let before = ctl.project().clone();
+        let track = before.track(owner).unwrap();
+        let original = track.clip(id).unwrap();
+        let notes = DocumentController::midi_grid(original)?.notes;
+        assert!(!notes.is_empty());
+        ctl.rename_clip(id, "Overture · live")?;
+        assert_eq!(
+            ctl.project()
+                .track(owner)
+                .unwrap()
+                .clip(id)
+                .unwrap()
+                .passthrough()
+                .as_json(),
+            original.passthrough().as_json()
+        );
+        let copy = DocumentController::open(ctl.save_copy()?, true)?;
+        let saved = copy.project().track(owner).unwrap();
+        assert!(live_midi(saved));
+        assert_eq!(
+            saved.native_instrument().unwrap().id,
+            track.native_instrument().unwrap().id
+        );
+        let clip = saved.clip(id).unwrap();
+        assert_eq!(clip.name(), "Overture · live");
+        assert_eq!(clip.media(), original.media());
+        assert_eq!(DocumentController::midi_grid(clip)?.notes, notes);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        Ok(())
+    }
+
+    #[test]
     fn live_track_creation_is_one_edit_with_a_four_bar_pattern() -> Result<()> {
         let dir = folder("live-new")?;
         let path = DocumentController::create(&dir.0.join("Song.rizz"))?;

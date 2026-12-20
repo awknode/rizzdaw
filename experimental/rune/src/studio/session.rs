@@ -132,6 +132,7 @@ impl Studio {
         }
         if self.page != page {
             crate::typing::cancel(self);
+            self.edit.rename_entry = None;
             self.automation.cancel_range();
         }
         self.page = page;

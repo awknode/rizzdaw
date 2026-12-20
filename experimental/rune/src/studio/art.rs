@@ -55,6 +55,35 @@ fn tint(track: &Track) -> Color {
     Color::srgb_u8(rgb.r, rgb.g, rgb.b)
 }
 
+fn submit_clip_name(s: &mut Studio, tx: &mut rune::Tx) {
+    let Some(mut entry) = s.edit.rename_entry.take() else {
+        return;
+    };
+    let selected = s
+        .song
+        .doc()
+        .tracks()
+        .get(s.track)
+        .and_then(|t| t.clips().get(s.clip));
+    if s.lost
+        || s.page != super::Page::Arrange
+        || s.automation.active()
+        || !std::sync::Arc::ptr_eq(&entry.snapshot, s.song.doc())
+        || entry.revision != s.song.ctl.document_revision()
+        || selected.is_none_or(|c| c.id() != entry.clip)
+    {
+        s.notice = "Selection or project changed · edit the clip name again".into();
+        return;
+    }
+    s.run(|c| c.rename_clip(entry.clip, &entry.edit.text));
+    if s.notice.is_empty() {
+        tx.focus("arrangement", true);
+    } else {
+        entry.error = true;
+        s.edit.rename_entry = Some(entry);
+    }
+}
+
 fn short(name: &str, max: usize) -> String {
     if name.chars().count() <= max {
         return name.to_owned();
@@ -1840,11 +1869,85 @@ impl Palette {
         let x = 267. * u;
         let compact = h < 165. * u;
         panel = panel.child(el().size(3. * u, h).fill(color).absolute(0., 0.));
+        let name_y = if compact { 9. } else { 20. } * u;
+        let clip = c.id();
+        let revision = s.song.ctl.document_revision();
+        let name = if let Some(entry) = s.edit.rename_entry.as_ref().filter(|e| e.clip == clip) {
+            rune::text_input(&entry.edit, TextStyle::new(13., 700.).lh(16.))
+                .key("inspector-name-entry")
+                .label("Clip name")
+                .single_line()
+                .size(130. * u, 24. * u)
+                .padding(3. * u)
+                .color(self.ink)
+                .fill(self.bg)
+                .radius(3.)
+                .border(
+                    1.,
+                    if entry.error {
+                        Color::srgb(0xff647e)
+                    } else {
+                        self.accent
+                    },
+                )
+                .focus_ring(2., 1., self.ink)
+                .help("Enter saves the name · Escape cancels")
+                .on_edit_opt(move |s: &mut Studio| {
+                    let entry = s.edit.rename_entry.as_mut().filter(|e| e.clip == clip)?;
+                    entry.error = false;
+                    Some(&mut entry.edit)
+                })
+                .on_submit(submit_clip_name)
+                .on_focus_change(move |s: &mut Studio, focused, _| {
+                    if !focused && s.edit.rename_entry.as_ref().is_some_and(|e| e.clip == clip) {
+                        s.edit.rename_entry = None;
+                    }
+                })
+                .on_key_preview(|s: &mut Studio, event, tx: &mut rune::Tx| {
+                    if event.key != rune::Key::Escape {
+                        return false;
+                    }
+                    s.edit.rename_entry = None;
+                    tx.focus("arrangement", true);
+                    true
+                })
+                .absolute(14. * u, name_y - 2. * u)
+        } else {
+            el().key("inspector-name")
+                .size(134. * u, 22. * u)
+                .clip_soft(0.)
+                .label(format!("Rename clip {}", c.name()))
+                .child(self.label(short(c.name(), 15), 16., 700., self.ink))
+                .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                    let Some(current) = s
+                        .song
+                        .doc()
+                        .tracks()
+                        .get(s.track)
+                        .and_then(|t| t.clips().get(s.clip))
+                    else {
+                        return;
+                    };
+                    if current.id() != clip || s.song.ctl.document_revision() != revision {
+                        return;
+                    }
+                    let mut edit = rune::TextEdit::new(current.name().to_owned());
+                    edit.anchor = 0;
+                    edit.focus = edit.text.len();
+                    s.edit.rename_entry = Some(super::edit::RenameEntry {
+                        clip,
+                        snapshot: s.song.doc().clone(),
+                        revision,
+                        edit,
+                        error: false,
+                    });
+                    tx.focus("inspector-name-entry", false);
+                    tx.select_all_text("inspector-name-entry".to_owned());
+                })
+                .absolute(14. * u, name_y)
+        };
         panel = panel
-            .child(
-                self.label(short(c.name(), 15), 16., 700., self.ink)
-                    .absolute(14. * u, if compact { 9. } else { 20. } * u),
-            )
+            .child(name)
             .child(
                 self.label(&info, 10., 650., self.accent)
                     .absolute(151. * u, if compact { 14. } else { 25. } * u),
@@ -2293,6 +2396,63 @@ mod tests {
         assert_eq!(before.tick, 960);
         let after = browser_file_drop_target(8, 5, 1200., 80., m);
         assert_eq!(after.tick, 1360);
+    }
+
+    #[test]
+    fn inspector_name_rejects_stale_undo_and_accepts_one_edit() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let before = rt.state.song.doc().clone();
+        let track = &before.tracks()[rt.state.track];
+        let original = &track.clips()[rt.state.clip];
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let press = |rt: &mut Runtime<Studio>, key| {
+            let event = rune::KeyEvent::from(key);
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.settle_all();
+        };
+        rt.click("inspector-name");
+        rt.settle_all();
+        rt.paste("Stale name");
+        rt.update(|s, _| {
+            s.song.ctl.rename_track(track.id(), "Temporary").unwrap();
+            assert!(s.song.ctl.undo().unwrap());
+        });
+        rt.settle_all();
+        press(&mut rt, rune::Key::Enter);
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert!(rt.state.notice.contains("changed"));
+        rt.click("inspector-name");
+        rt.settle_all();
+        rt.paste("   ");
+        press(&mut rt, rune::Key::Enter);
+        assert!(rt.state.edit.rename_entry.as_ref().unwrap().error);
+        press(&mut rt, rune::Key::Escape);
+        assert!(rt.state.edit.rename_entry.is_none());
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.click("inspector-name");
+        rt.settle_all();
+        rt.paste("Lead · 窓 03");
+        press(&mut rt, rune::Key::Enter);
+        let updated = rt
+            .state
+            .song
+            .doc()
+            .track(track.id())
+            .unwrap()
+            .clip(original.id())
+            .unwrap();
+        assert_eq!(updated.name(), "Lead · 窓 03");
+        assert_eq!(updated.media(), original.media());
+        assert_eq!(
+            updated.passthrough().as_json(),
+            original.passthrough().as_json()
+        );
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
     }
 
     fn inspector_runtime() -> anyhow::Result<Runtime<Studio>> {

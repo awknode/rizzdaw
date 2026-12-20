@@ -710,6 +710,35 @@ mod tests {
     }
 
     #[test]
+    fn rename_clip_never_stages_automatic_transitions() -> Result<()> {
+        let (_dir, mut ctl, a, b) = fixture(6720, |_| {})?;
+        let before = ctl.project().clone();
+        ctl.toggle_auto_crossfade();
+        for bad in ["  ", "bad\nline", "split\u{2028}line"] {
+            assert!(ctl.rename_clip(a, bad).is_err());
+        }
+        ctl.rename_clip(a, before.tracks()[0].clip(a).unwrap().name())?;
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        ctl.rename_clip(a, "Bleed · A")?;
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(!reopened.crossfade_state(a, b)?);
+        let named = reopened.project().tracks()[0].clip(a).unwrap();
+        assert_eq!(named.name(), "Bleed · A");
+        assert_eq!(named.media(), before.tracks()[0].clip(a).unwrap().media());
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        ctl.set_crossfade(a, b, true)?;
+        ctl.rename_clip(b, "Bleed · B")?;
+        let copy = DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(copy.crossfade_state(a, b)?);
+        assert_eq!(
+            copy.extensions().clips[&b]["future"],
+            json!({"nested":[1,false]})
+        );
+        Ok(())
+    }
+
+    #[test]
     fn automatic_lane_move_is_opt_in_and_single_undo() -> Result<()> {
         let (_dir, mut ctl, a, b) = fixture(7680, |_| {})?;
         assert!(!ctl.auto_crossfade());
