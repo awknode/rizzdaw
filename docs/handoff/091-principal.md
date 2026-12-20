@@ -6,13 +6,13 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
 | LX-VOICEBOUND-169 | Trace retriggers and stolen pedal voices to exact source indices and first divergent sample, checking allocation guards. |
-| LX-CUEDEVICE-202 | Connect the bounded worker queue to simulated devices while a previous packet is active. Prove replacement, retirement and callback parity. |
+| LX-KEYINSERT-210 | Model separate insert key and main delays through the serial drain, preserving tap ownership and actual compressor response. |
 | LX-PHRASESHIFT-207 | Move a phrase precisely to the step cursor with preview, source-relative timing and all-or-nothing collision protection. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-THAWPATH-191 | Stress cold thaw across collection, missing pattern media and nested routing; prove old saves remain independent and recoverable. |
-| LX-NOTETIME-192 | Use sample-clock placement for release, partial and hidden-note duration; integrate per-degree row labels at stable grid geometry. |
+| LX-SEEKEDGE-211 | Navigate exact arrangement edges with transport invalidation, preserving selection, active typing and history. |
 | LX-GLIDEBINS-203 | Sweep FFT bin alignment and stereo bleed through crossing glides, using isolated tuning and phase references. |
-| LX-CUTKEY-204 | Isolate pre-fader sidechain timing through delayed groups after a source cut. Compare serial ducking, release and exclusion of key-only audio. |
+| LX-GATEROLL-212 | Add exact gated subdivisions to I entry, preserving rhythmic positions and checking both clip edges and every integer release. |
 | LX-ROLLSPAN-205 | Select simultaneous and offscreen attacks by exact half-open onset range without modifying archived notes. |
 | LX-PWM-126 | Use existing lab oracle and corpus → test segment-local warp slope and junction smoothing → alias, retained harmonics and cost, no historical sound migration. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
