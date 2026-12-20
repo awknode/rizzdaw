@@ -4517,6 +4517,61 @@ impl EditorView {
             );
             oscillator_hit_regions[hit_slot] = Some(rotary.layout);
         }
+
+        let stack = logical_offset_rect(view.stack.bounds, origin);
+        push_logical_fill_rect(commands, stack, 0x000c_1115, scale);
+        Self::push_rect_outline(commands, stack, 0x0039_434e, scale);
+        push_left_text(
+            commands,
+            &view.stack.lane_count_text,
+            LogicalPoint::new(stack.x + 7., stack.y + 4.),
+            8.,
+            0x00e5_f0ea,
+            scale,
+        );
+        push_left_text(
+            commands,
+            &clipped_text(&view.stack.axis_text, (stack.width - 72.).max(1.), 7.),
+            LogicalPoint::new(stack.x + 64., stack.y + 5.),
+            7.,
+            0x0072_7f89,
+            scale,
+        );
+        let plot = logical_offset_rect(view.stack.plot_bounds, origin);
+        Self::push_rect_outline(commands, plot, 0x0027_313a, scale);
+        let center_x = plot.x + plot.width * 0.5;
+        let center_y = plot.y + plot.height * 0.5;
+        push_logical_line(
+            commands,
+            LogicalPoint::new(plot.x, center_y),
+            LogicalPoint::new(plot.right(), center_y),
+            1.,
+            0x0027_313a,
+            scale,
+        );
+        push_logical_line(
+            commands,
+            LogicalPoint::new(center_x, plot.y),
+            LogicalPoint::new(center_x, plot.bottom()),
+            1.,
+            0x0027_313a,
+            scale,
+        );
+        for lane in &view.stack.lanes {
+            Self::push_circle(
+                commands,
+                rizz_vm::forge::control::CircleGeometry {
+                    center: LogicalPoint::new(origin.x + lane.center.x, origin.y + lane.center.y),
+                    radius: lane.radius,
+                },
+                if lane.centre {
+                    0x0075_c7aa
+                } else {
+                    0x00b7_95ff
+                },
+                scale,
+            );
+        }
         Some(())
     }
 

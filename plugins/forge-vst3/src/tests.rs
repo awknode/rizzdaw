@@ -3902,6 +3902,16 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(oscillator.active_frames_follow_independent_positions);
     assert!(oscillator.position_cancel_restored_opening_patch);
     assert!(oscillator.stale_frame_bank_rejected);
+    assert_eq!(oscillator.default_stack_lane_count, 1);
+    assert!(oscillator.default_stack_single_centered);
+    assert_eq!(oscillator.max_stack_lane_count, 16);
+    assert!((oscillator.max_stack_outer_tuning[0] + 25.).abs() < 0.0001);
+    assert!((oscillator.max_stack_outer_tuning[1] - 25.).abs() < 0.0001);
+    assert!((oscillator.max_stack_outer_pan[0] + 0.5).abs() < 0.0001);
+    assert!((oscillator.max_stack_outer_pan[1] - 0.5).abs() < 0.0001);
+    assert_eq!(oscillator.max_stack_center_lane_count, 2);
+    assert!(oscillator.stack_accessibility_lists_all_lanes);
+    assert!(oscillator.stack_geometry_valid);
     let lfo = rizz_vm::forge::vectors::validate_lfo_section_vectors(target)
         .unwrap_or_else(|error| panic!("LFO section vectors: {error}"));
     assert_eq!(lfo.focus_order, (1..=12).collect::<Vec<_>>());
@@ -5301,6 +5311,175 @@ fn editor_oscillator_sections_bind_canonical_controls_and_host_backed_direct_pos
             state: 0,
         });
         assert!(view.test_paint_has_text("OSC 2 / SOURCE"));
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_oscillator_stack_display_tracks_shared_geometry_zero_detune_and_resize() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_oscillator_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_paint_has_text("OSC 1 / SOURCE"));
+        assert!(view.test_paint_has_text("1 lane"));
+        assert!(view.test_paint_has_text("vertical ±100 ct · horizontal stereo spread"));
+
+        let lane_points = |x_max: f32| {
+            view.last_paint_commands()
+                .iter()
+                .filter_map(|command| match command {
+                    crate::native_view::PaintCommand::FillArc {
+                        x,
+                        y,
+                        width,
+                        height,
+                        color,
+                        ..
+                    } if *width <= 12
+                        && *height <= 12
+                        && (*color == 0x0075_c7aa || *color == 0x00b7_95ff) =>
+                    {
+                        Some((
+                            *x as f32 + *width as f32 * 0.5,
+                            *y as f32 + *height as f32 * 0.5,
+                        ))
+                    }
+                    _ => None,
+                })
+                .filter(|(x, _)| *x < x_max)
+                .collect::<Vec<_>>()
+        };
+        let expanded_osc1 = lane_points(640.);
+        assert_eq!(
+            expanded_osc1.len(),
+            1,
+            "the default expanded oscillator stack must paint one centered lane: {expanded_osc1:?}"
+        );
+
+        for (key, text) in [
+            ("osc1.unison", "16"),
+            ("osc1.detune", "25 cents"),
+            ("osc1.curve", "2 r"),
+        ] {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        }
+        view.handle_native_event(native_view::NativeInputEvent::Expose);
+        assert!(view.test_paint_has_text("16 lanes"));
+        let sixteen = lane_points(640.);
+        assert_eq!(
+            sixteen.len(),
+            16,
+            "expanded OSC1 must paint one shared stack point per unison lane: {sixteen:?}"
+        );
+        assert!(
+            sixteen.windows(2).all(|pair| pair[1].0 > pair[0].0),
+            "spread must retain distinct left-to-right lane positions: {sixteen:?}"
+        );
+        assert!(
+            sixteen.first().unwrap().1 > sixteen.last().unwrap().1,
+            "positive tuning must move upward while negative tuning moves downward: {sixteen:?}"
+        );
+        assert!(
+            sixteen.first().unwrap().0 < sixteen[7].0 && sixteen[7].0 < sixteen.last().unwrap().0,
+            "lane 8 must sit between the outer stereo positions: {sixteen:?}"
+        );
+
+        assert_eq!(view.begin_scalar("osc1.detune"), kResultOk);
+        assert_eq!(view.type_scalar("0 cents"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::Expose);
+        let zero_detune = lane_points(640.);
+        assert_eq!(zero_detune.len(), 16);
+        assert!(
+            zero_detune.windows(2).all(|pair| pair[1].0 > pair[0].0),
+            "zero detune must not collapse the horizontal spread positions: {zero_detune:?}"
+        );
+        assert!(
+            zero_detune
+                .windows(2)
+                .all(|pair| (pair[1].1 - pair[0].1).abs() <= 2.),
+            "zero detune must vertically center every lane: {zero_detune:?}"
+        );
+
+        recorder.0.borrow_mut().clear();
+        let patch_before_stack_click = plugin.control.lock().unwrap().patch_json.clone();
+        let lane_click = zero_detune[7];
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: lane_click.0.round() as i32,
+            y: lane_click.1.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: lane_click.0.round() as i32,
+            y: lane_click.1.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            patch_before_stack_click,
+            "stack lane points are explanatory presentation, not patch-editing hit targets"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "stack lane clicks must not emit host automation or structural restart events"
+        );
+
+        let patch_before_resize = plugin.control.lock().unwrap().patch_json.clone();
+        let mut narrow = ViewRect {
+            left: 0,
+            top: 0,
+            right: 500,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        assert!(view.test_paint_has_text("16 lanes"));
+        assert!(view.test_paint_has_text("vertical ±100 ct · horizontal stereo spread"));
+        let compact = lane_points(f32::INFINITY);
+        assert_eq!(
+            compact.len(),
+            16,
+            "the compact resized editor must keep the full shared stack visible: {compact:?}"
+        );
+        assert!(
+            compact.windows(2).all(|pair| pair[1].0 > pair[0].0),
+            "compact resize must preserve stereo spread positions: {compact:?}"
+        );
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            patch_before_resize,
+            "editor resize must repaint presentation geometry without mutating the canonical patch"
+        );
 
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);

@@ -2400,6 +2400,18 @@ pub struct OscillatorSectionVectorReport {
     pub pitch_detune_normalized: f64,
     pub pitch_curve_normalized: f64,
     pub stale_frame_bank_rejected: bool,
+    pub default_stack_lane_count: usize,
+    pub default_stack_single_centered: bool,
+    pub max_stack_lane_count: usize,
+    pub max_stack_outer_tuning: [f32; 2],
+    pub max_stack_outer_pan: [f32; 2],
+    pub max_stack_inner_tuning: f32,
+    pub max_stack_center_lane_count: usize,
+    pub zero_detune_all_centered: bool,
+    pub zero_detune_spread_positions_distinct: bool,
+    pub stack_accessibility_lists_all_lanes: bool,
+    pub stack_geometry_valid: bool,
+    pub stack_contract: &'static str,
     pub preview_contract: &'static str,
     pub entry_contract: &'static str,
 }
@@ -2492,6 +2504,36 @@ pub fn validate_oscillator_section_vectors(
     }) {
         return Err("compact oscillator logical hit geometry mismatch".into());
     }
+    let stack_geometry_contains = |view: &OscillatorSectionView| {
+        view.frame.stack_bounds.width > 0.
+            && view.frame.stack_bounds.height > 0.
+            && view.frame.stack_bounds.right() <= view.frame.width
+            && view.frame.stack_bounds.bottom() <= view.frame.required_height
+            && view.frame.stack_plot_bounds.x >= view.frame.stack_bounds.x
+            && view.frame.stack_plot_bounds.right() <= view.frame.stack_bounds.right()
+            && view.frame.stack_plot_bounds.y >= view.frame.stack_bounds.y
+            && view.frame.stack_plot_bounds.bottom() <= view.frame.stack_bounds.bottom()
+            && view
+                .frame
+                .primary_control_bounds
+                .iter()
+                .chain(view.frame.tuning_control_bounds.iter())
+                .all(|bounds| !overlaps(*bounds, view.frame.stack_bounds))
+            && view.stack.lanes.iter().all(|lane| {
+                lane.center.x >= view.frame.stack_plot_bounds.x
+                    && lane.center.x <= view.frame.stack_plot_bounds.right()
+                    && lane.center.y >= view.frame.stack_plot_bounds.y
+                    && lane.center.y <= view.frame.stack_plot_bounds.bottom()
+            })
+    };
+    let stack_geometry_valid = compact.frame.stack_bounds.width == compact.frame.width
+        && expanded.frame.stack_bounds.x > expanded.frame.primary_control_bounds[2].right()
+        && expanded.frame.stack_bounds.y == expanded.frame.primary_control_bounds[0].y
+        && stack_geometry_contains(&compact)
+        && stack_geometry_contains(&expanded);
+    if !stack_geometry_valid {
+        return Err("oscillator stack display geometry mismatch".into());
+    }
     if compact.primary_controls[0].taper != OscillatorScalarTaper::Linear
         || compact.tuning_controls[0].taper != OscillatorScalarTaper::Integer
         || compact.tuning_controls[2].taper != OscillatorScalarTaper::Log
@@ -2555,6 +2597,25 @@ pub fn validate_oscillator_section_vectors(
         .primary_controls[1]
         .value_text
         .clone();
+
+    let default_stack_lane_count = compact.stack.lanes.len();
+    let default_stack_single_centered = default_stack_lane_count == 1
+        && compact.stack.lane_count_text == "1 lane"
+        && compact.stack.lanes[0].centre
+        && compact.stack.lanes[0].detune_cents == 0.
+        && compact.stack.lanes[0].pan == 0.
+        && compact.stack.lanes[0].gain == 1.
+        && compact.stack.lanes[0].tuning_text == "+0.00 ct"
+        && compact.stack.lanes[0].pan_text == "centre";
+    if !default_stack_single_centered {
+        return Err("single-lane oscillator stack is not centered".into());
+    }
+    commit_type_normalized(&mut draft, "osc1.blend", "1")?;
+    let single_full_blend = osc1_section_view(&draft, 300., compact_height)?;
+    if single_full_blend.stack.lanes[0].gain != 1. {
+        return Err("single-lane oscillator stack display lost canonical unity gain".into());
+    }
+    commit_scalar_reset(&mut draft, "osc1.blend")?;
 
     let default_position = compact.primary_controls[0].normalized;
     let mut fine = rotary_control_begin(&draft, "osc1.pos")
@@ -2674,6 +2735,64 @@ pub fn validate_oscillator_section_vectors(
         return Err("oscillator pitch-unit feedback mismatch".into());
     }
 
+    let max_stack_outer_tuning = [
+        pitch_view.stack.lanes[0].detune_cents,
+        pitch_view.stack.lanes[15].detune_cents,
+    ];
+    let max_stack_outer_pan = [
+        pitch_view.stack.lanes[0].pan,
+        pitch_view.stack.lanes[15].pan,
+    ];
+    let max_stack_inner_tuning = pitch_view.stack.lanes[7].detune_cents;
+    let max_stack_center_lane_count = pitch_view
+        .stack
+        .lanes
+        .iter()
+        .filter(|lane| lane.centre)
+        .count();
+    let expected_inner = -((1. / 15.0_f32).powi(2)) * 25.;
+    if pitch_view.stack.lanes.len() != 16
+        || pitch_view.stack.lane_count_text != "16 lanes"
+        || (max_stack_outer_tuning[0] + 25.).abs() > 0.0001
+        || (max_stack_outer_tuning[1] - 25.).abs() > 0.0001
+        || (max_stack_outer_pan[0] + 0.5).abs() > 0.0001
+        || (max_stack_outer_pan[1] - 0.5).abs() > 0.0001
+        || (max_stack_inner_tuning - expected_inner).abs() > 0.0001
+        || max_stack_center_lane_count != 2
+    {
+        return Err("oscillator per-lane tuning/spread vector mismatch".into());
+    }
+    let stack_accessibility_lists_all_lanes = pitch_view
+        .stack
+        .accessibility_help
+        .contains("lane 1: -25.00 ct, L 50%")
+        && pitch_view
+            .stack
+            .accessibility_help
+            .contains("lane 16: +25.00 ct, R 50%")
+        && pitch_view
+            .stack
+            .accessibility_help
+            .contains("base patch values before time-varying modulation");
+    if !stack_accessibility_lists_all_lanes {
+        return Err("oscillator stack accessibility does not describe canonical lanes".into());
+    }
+
+    commit_type_normalized(&mut draft, "osc1.detune", "0 cents")?;
+    let zero_detune_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
+    let zero_detune_all_centered = zero_detune_view.stack.lanes.iter().all(|lane| {
+        lane.detune_cents == 0.
+            && lane.tuning_text == "+0.00 ct"
+            && (lane.center.y - zero_detune_view.frame.stack_plot_bounds.center().y).abs()
+                < VECTOR_EPSILON as f32
+    });
+    let zero_detune_spread_positions_distinct = zero_detune_view.stack.lanes[0].center.x
+        < zero_detune_view.stack.lanes[7].center.x
+        && zero_detune_view.stack.lanes[7].center.x < zero_detune_view.stack.lanes[15].center.x;
+    if !zero_detune_all_centered || !zero_detune_spread_positions_distinct {
+        return Err("zero-detune oscillator stack display mismatch".into());
+    }
+
     let reset_position_normalized = commit_scalar_reset(&mut draft, "osc1.pos")?;
     let reset_detune_normalized = commit_scalar_reset(&mut draft, "osc1.detune")?;
     let reset_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
@@ -2737,6 +2856,18 @@ pub fn validate_oscillator_section_vectors(
         pitch_detune_normalized,
         pitch_curve_normalized,
         stale_frame_bank_rejected,
+        default_stack_lane_count,
+        default_stack_single_centered,
+        max_stack_lane_count: pitch_view.stack.lanes.len(),
+        max_stack_outer_tuning,
+        max_stack_outer_pan,
+        max_stack_inner_tuning,
+        max_stack_center_lane_count,
+        zero_detune_all_centered,
+        zero_detune_spread_positions_distinct,
+        stack_accessibility_lists_all_lanes,
+        stack_geometry_valid,
+        stack_contract: "per-lane points use base canonical unison/detune/curve/spread/blend values before time-varying modulation; horizontal position is stereo pan and vertical position is signed tuning on the fixed ±100 cent scale; presentation performs no audio processing",
         preview_contract: "samples are the canonical interpolated wavetable frame for the selected table and position; horizontal direct manipulation edits oscN.pos through the canonical scalar transaction",
         entry_contract: "exact entry is physical-unit canonical scalar input; continuous coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
     })

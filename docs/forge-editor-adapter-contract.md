@@ -198,6 +198,20 @@ representation. Unison is a discrete integer structural stepper rather than a
 continuous rotary: the upper/lower zones step exactly one voice, a center
 click only focuses, and a rapid center double-click resets canonically.
 
+Each oscillator section also mounts the shared unison-stack presentation from
+`OscillatorSectionView::stack`. The supplied bounds, plot and lane centers are
+section-relative logical points, so the adapter translates them only by the
+section origin while drawing the whole section. Horizontal position represents
+canonical stereo spread and vertical position signed tuning on the fixed
+±100-cent scale, with positive tuning upward; both are base patch values before
+time-varying modulation. Lane radius follows the supplied display gain, one
+lane remains centered at canonical unity gain even at full blend, and zero
+detune vertically centers lanes without collapsing distinct stereo positions.
+The lane-count and axis text are presentation chrome only: stack points are not
+hit targets, focus stops, editors, host parameters, patch inference or DSP.
+Resizing between expanded and compact geometry may repaint those points but
+must not mutate the canonical patch or audio semantics.
+
 Independent filter cutoff rotary input remains host-backed automation with the
 canonical begin/perform/end sequence. Direct frequency-response graph input is
 the one deliberate mixed-lane exception: `FilterDrag` is atomic across cutoff
@@ -610,7 +624,8 @@ filter-response painting, paired cutoff/resonance lanes, mode/cascade/negative
 input, off-mode direct-manipulation rejection, exact direct-drag cancellation,
 atomic mixed-lane publication, canonical oscillator active-frame previews,
 host-backed oscillator position/level input, structural warp/unison/tuning
-input and oscillator focus-order traversal, canonical LFO waveform/gate and
+input, oscillator unison-stack presentation across resize and oscillator
+focus-order traversal, canonical LFO waveform/gate and
 structural-rate previews, exact LFO choice wires, conditional inactive-lane
 rejection/dimming, LFO focus-order traversal, integer step-count input and
 independent per-LFO state. The adapter-owned Output page paints
