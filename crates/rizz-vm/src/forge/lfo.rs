@@ -1536,6 +1536,445 @@ pub fn lfo_sync_fit_view(
     })
 }
 
+/// Whether two requested cycle counts both have exact canonical synchronized
+/// divisions over one shared beat span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncFitPairState {
+    ExactPair,
+    NoExactPair,
+}
+
+/// Exact shortest common repeat of the two fitted canonical base synchronized
+/// periods before the separate fine multiplier. Counts are integers because
+/// the repeat is the least common multiple of the two canonical tick periods.
+/// This is tempo independent.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitPairRepeatView {
+    pub ticks: u64,
+    pub beats_numerator: String,
+    pub beats_denominator: String,
+    pub beats_text: String,
+    pub cycles_a: u64,
+    pub cycles_b: u64,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
+fn sync_fit_pair_repeat(
+    ticks_a: i64,
+    ticks_b: i64,
+    lfo_a: usize,
+    lfo_b: usize,
+) -> Result<LfoSyncFitPairRepeatView, String> {
+    let ticks_a = u128::try_from(ticks_a)
+        .map_err(|_| "Forge synchronized fit pair periods must be positive".to_owned())?;
+    let ticks_b = u128::try_from(ticks_b)
+        .map_err(|_| "Forge synchronized fit pair periods must be positive".to_owned())?;
+    let repeat =
+        lcm_u128(ticks_a, ticks_b).ok_or("Forge synchronized fit pair common-repeat overflow")?;
+    let cycles_a = repeat / ticks_a;
+    let cycles_b = repeat / ticks_b;
+    let ticks = u64::try_from(repeat)
+        .map_err(|_| "Forge synchronized fit pair common-repeat exceeds u64".to_owned())?;
+    let cycles_a_u64 = u64::try_from(cycles_a)
+        .map_err(|_| "Forge synchronized fit pair repeat cycle count exceeds u64".to_owned())?;
+    let cycles_b_u64 = u64::try_from(cycles_b)
+        .map_err(|_| "Forge synchronized fit pair repeat cycle count exceeds u64".to_owned())?;
+    let beats = ExactPositiveRatio::reduced(repeat, 960)?;
+    let (beats_numerator, beats_denominator, beats_text) = exact_ratio_fields(beats);
+    let beats_spoken = exact_unit_text_parts(
+        &beats_numerator,
+        &beats_denominator,
+        &beats_text,
+        "beat",
+        "beats",
+    );
+    let cycles_a_text =
+        exact_unit_text(ExactPositiveRatio::reduced(cycles_a, 1)?, "cycle", "cycles");
+    let cycles_b_text =
+        exact_unit_text(ExactPositiveRatio::reduced(cycles_b, 1)?, "cycle", "cycles");
+    Ok(LfoSyncFitPairRepeatView {
+        ticks,
+        beats_numerator,
+        beats_denominator,
+        beats_text: beats_text.clone(),
+        cycles_a: cycles_a_u64,
+        cycles_b: cycles_b_u64,
+        text: format!(
+            "common repeat {ticks} ticks · {beats_text} beats · L{lfo_a} {cycles_a_text} · L{lfo_b} {cycles_b_text}"
+        ),
+        accessibility_text: format!(
+            "The shortest common repeat is exactly {ticks} canonical ticks, {beats_spoken}. It contains {cycles_a_text} for LFO {lfo_a} and {cycles_b_text} for LFO {lfo_b}."
+        ),
+    })
+}
+
+/// Captured state whose exact recheck prevents a stale paired fit activation.
+/// Pattern state is captured as the exact sparse patch value because rate
+/// patterns are structural rather than scalar descriptor values.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitPairCapturedLfo {
+    pub lfo: usize,
+    pub sync_key: String,
+    pub sync_wire: Value,
+    pub origin_key: String,
+    pub origin_wire: Value,
+    pub global_key: String,
+    pub global_wire: Value,
+    pub fine_key: String,
+    pub fine_wire: Value,
+    pub pattern_key: String,
+    pub pattern_wire: Option<Value>,
+}
+
+impl LfoSyncFitPairCapturedLfo {
+    fn capture(draft: &Draft, lfo: usize) -> Result<Self, String> {
+        let sync_key = lfo_key(lfo, "sync")
+            .ok_or("Forge synchronized fit pair requires LFO indices 1..=4")?
+            .to_owned();
+        let origin_key = lfo_key(lfo, "origin")
+            .ok_or("Forge synchronized fit pair requires LFO indices 1..=4")?
+            .to_owned();
+        let global_key = lfo_key(lfo, "global")
+            .ok_or("Forge synchronized fit pair requires LFO indices 1..=4")?
+            .to_owned();
+        let fine_key = lfo_key(lfo, "fine")
+            .ok_or("Forge synchronized fit pair requires LFO indices 1..=4")?
+            .to_owned();
+        let pattern_key = format!("lfo{lfo}.pattern");
+        let pattern_wire = draft.patch()["set"].get(&pattern_key).cloned();
+        if pattern_wire.as_ref().is_some_and(Value::is_object) {
+            return Err(format!(
+                "Forge synchronized fit pair is unavailable while a rate pattern owns LFO {lfo} step timing"
+            ));
+        }
+        Ok(Self {
+            lfo,
+            sync_wire: draft
+                .value(&sync_key)
+                .ok_or("Forge synchronized fit pair missing sync state")?,
+            sync_key,
+            origin_wire: draft
+                .value(&origin_key)
+                .ok_or("Forge synchronized fit pair missing origin state")?,
+            origin_key,
+            global_wire: draft
+                .value(&global_key)
+                .ok_or("Forge synchronized fit pair missing global state")?,
+            global_key,
+            fine_wire: draft
+                .value(&fine_key)
+                .ok_or("Forge synchronized fit pair missing fine state")?,
+            fine_key,
+            pattern_wire,
+            pattern_key,
+        })
+    }
+
+    fn matches(&self, draft: &Draft) -> bool {
+        draft.value(&self.sync_key) == Some(self.sync_wire.clone())
+            && draft.value(&self.origin_key) == Some(self.origin_wire.clone())
+            && draft.value(&self.global_key) == Some(self.global_wire.clone())
+            && draft.value(&self.fine_key) == Some(self.fine_wire.clone())
+            && draft.patch()["set"].get(&self.pattern_key).cloned() == self.pattern_wire
+    }
+}
+
+/// Host-supplied paired synchronized-fit request. Counts are exact positive
+/// integers and the shared beat span is an exact positive rational.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct LfoSyncFitPairRequest {
+    pub lfo_a: usize,
+    pub requested_cycles_a: u64,
+    pub lfo_b: usize,
+    pub requested_cycles_b: u64,
+    pub span_beats_numerator: u64,
+    pub span_beats_denominator: u64,
+}
+
+/// Captured paired synchronized-fit preview. Construction derives both sides
+/// read-only as canonical base divisions before the separate fine multiplier.
+/// Commit revalidates that both captured LFO sync, origin, global, fine and
+/// rate-pattern states are unchanged, validates the complete paired target
+/// patch before assignment, and writes both canonical sync choices in one
+/// draft revision while leaving fine unchanged. If either requested count has
+/// no exact division, no target pair exists and commit is a nonmutating
+/// refusal rather than a partial application.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitPairPreview {
+    pub state: LfoSyncFitPairState,
+    pub lfo_a: usize,
+    pub lfo_b: usize,
+    pub requested_cycles_a: String,
+    pub requested_cycles_b: String,
+    pub span_beats_numerator: String,
+    pub span_beats_denominator: String,
+    pub span_beats_text: String,
+    pub first: LfoSyncFitView,
+    pub second: LfoSyncFitView,
+    pub common_repeat: Option<LfoSyncFitPairRepeatView>,
+    pub target_sync_wire_a: Option<Value>,
+    pub target_sync_wire_b: Option<Value>,
+    pub captured_a: LfoSyncFitPairCapturedLfo,
+    pub captured_b: LfoSyncFitPairCapturedLfo,
+    pub tempo_independent: bool,
+    pub application_policy: &'static str,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+impl LfoSyncFitPairPreview {
+    /// Capture two exact-fit derivations over one shared rational beat span.
+    /// Invalid indices, duplicate LFOs and nonpositive counts/span are input
+    /// errors. A canonical no-match on either side is represented in the
+    /// preview rather than thrown, so hosts can explain why paired activation
+    /// is unavailable without losing the adjacent alternatives.
+    pub fn capture(
+        draft: &Draft,
+        request: LfoSyncFitPairRequest,
+        bounds: LogicalRect,
+    ) -> Result<Self, String> {
+        let LfoSyncFitPairRequest {
+            lfo_a,
+            requested_cycles_a,
+            lfo_b,
+            requested_cycles_b,
+            span_beats_numerator,
+            span_beats_denominator,
+        } = request;
+        if !(1..=4).contains(&lfo_a) || !(1..=4).contains(&lfo_b) {
+            return Err("Forge synchronized fit pair requires LFO indices 1..=4".into());
+        }
+        if lfo_a == lfo_b {
+            return Err("Forge synchronized fit pair requires two distinct LFOs".into());
+        }
+        let first_bounds = LogicalRect::new(bounds.x, bounds.y, bounds.width, bounds.height / 2.);
+        let second_bounds = LogicalRect::new(
+            bounds.x,
+            bounds.y + bounds.height / 2.,
+            bounds.width,
+            bounds.height - bounds.height / 2.,
+        );
+        let first = lfo_sync_fit_view(
+            requested_cycles_a,
+            span_beats_numerator,
+            span_beats_denominator,
+            first_bounds,
+        )?;
+        let second = lfo_sync_fit_view(
+            requested_cycles_b,
+            span_beats_numerator,
+            span_beats_denominator,
+            second_bounds,
+        )?;
+        let exact_a = first.exact.clone();
+        let exact_b = second.exact.clone();
+        let state = if exact_a.is_some() && exact_b.is_some() {
+            LfoSyncFitPairState::ExactPair
+        } else {
+            LfoSyncFitPairState::NoExactPair
+        };
+        let common_repeat = match (exact_a.as_ref(), exact_b.as_ref()) {
+            (Some(a), Some(b)) => Some(sync_fit_pair_repeat(a.ticks, b.ticks, lfo_a, lfo_b)?),
+            _ => None,
+        };
+        let span_text = first.span_beats_text.clone();
+        let cycles_a_text = exact_unit_text(
+            ExactPositiveRatio::reduced(u128::from(requested_cycles_a), 1)?,
+            "cycle",
+            "cycles",
+        );
+        let cycles_b_text = exact_unit_text(
+            ExactPositiveRatio::reduced(u128::from(requested_cycles_b), 1)?,
+            "cycle",
+            "cycles",
+        );
+        let span_spoken = exact_unit_text_parts(
+            &first.span_beats_numerator,
+            &first.span_beats_denominator,
+            &first.span_beats_text,
+            "beat",
+            "beats",
+        );
+        let (text, accessibility_text) = if let (Some(a), Some(b), Some(repeat)) =
+            (exact_a.as_ref(), exact_b.as_ref(), common_repeat.as_ref())
+        {
+            (
+                format!(
+                    "sync pair L{lfo_a} {} · L{lfo_b} {} · repeat {}",
+                    a.division, b.division, repeat.ticks
+                ),
+                format!(
+                    "Exact synchronized period pair: LFO {lfo_a} uses base division {} for {cycles_a_text} and LFO {lfo_b} uses base division {} for {cycles_b_text} over {span_spoken}, before canonical fine. {} Activation is all-or-nothing, leaves fine unchanged, rechecks captured host edits, and never applies only one side.",
+                    a.division, b.division, repeat.accessibility_text,
+                ),
+            )
+        } else {
+            let mut sentence = format!(
+                "No exact synchronized period pair fits LFO {lfo_a} {cycles_a_text} and LFO {lfo_b} {cycles_b_text} over {span_spoken}."
+            );
+            if exact_a.is_none() {
+                sentence.push_str(&format!(" LFO {lfo_a} has no exact division."));
+            }
+            if exact_b.is_none() {
+                sentence.push_str(&format!(" LFO {lfo_b} has no exact division."));
+            }
+            sentence.push_str(
+                " Partial application is refused: neither side is applied. Adjacent alternatives remain read-only previews.",
+            );
+            (
+                "no exact sync pair · partial application refused".to_owned(),
+                sentence,
+            )
+        };
+        Ok(Self {
+            state,
+            lfo_a,
+            lfo_b,
+            requested_cycles_a: requested_cycles_a.to_string(),
+            requested_cycles_b: requested_cycles_b.to_string(),
+            span_beats_numerator: first.span_beats_numerator.clone(),
+            span_beats_denominator: first.span_beats_denominator.clone(),
+            span_beats_text: span_text,
+            first,
+            second,
+            common_repeat,
+            target_sync_wire_a: (state == LfoSyncFitPairState::ExactPair)
+                .then(|| exact_a.as_ref().map(|division| division.wire.clone()))
+                .flatten(),
+            target_sync_wire_b: (state == LfoSyncFitPairState::ExactPair)
+                .then(|| exact_b.as_ref().map(|division| division.wire.clone()))
+                .flatten(),
+            captured_a: LfoSyncFitPairCapturedLfo::capture(draft, lfo_a)?,
+            captured_b: LfoSyncFitPairCapturedLfo::capture(draft, lfo_b)?,
+            tempo_independent: true,
+            application_policy: "paired activation is all-or-nothing over canonical base divisions before fine; no exact side is applied alone and fine is unchanged",
+            text,
+            accessibility_text,
+            bounds,
+        })
+    }
+
+    fn target_patch(&self, draft: &Draft) -> Result<Value, String> {
+        let (Some(target_a), Some(target_b)) = (
+            self.target_sync_wire_a.as_ref(),
+            self.target_sync_wire_b.as_ref(),
+        ) else {
+            return Err(
+                "no exact synchronized fit pair is available; partial application is refused"
+                    .into(),
+            );
+        };
+        let mut next = draft.patch().clone();
+        let Some(set) = next.get_mut("set").and_then(Value::as_object_mut) else {
+            return Err("Forge synchronized fit pair requires a control map".into());
+        };
+        set.insert(self.captured_a.sync_key.clone(), target_a.clone());
+        set.insert(self.captured_b.sync_key.clone(), target_b.clone());
+        super::validate(&next).map_err(|error| {
+            format!(
+                "paired synchronized fit target is not compatible with the current patch: {error}"
+            )
+        })?;
+        Ok(next)
+    }
+
+    /// Return the reason this captured pair cannot currently commit, or
+    /// `None` when both captured LFO states are unchanged and the complete
+    /// paired target patch validates. Unrelated host edits do not stale the
+    /// preview; edits to either target sync, origin, global, fine or
+    /// structural rate-pattern state do.
+    pub fn commit_error(&self, draft: &Draft) -> Option<String> {
+        if self.state != LfoSyncFitPairState::ExactPair {
+            return Some(
+                "no exact synchronized fit pair is available; partial application is refused"
+                    .into(),
+            );
+        }
+        if !self.captured_a.matches(draft) {
+            return Some(format!(
+                "LFO {} sync, origin, global, fine or rate-pattern state changed since capture; recapture the synchronized fit pair before writing",
+                self.lfo_a
+            ));
+        }
+        if !self.captured_b.matches(draft) {
+            return Some(format!(
+                "LFO {} sync, origin, global, fine or rate-pattern state changed since capture; recapture the synchronized fit pair before writing",
+                self.lfo_b
+            ));
+        }
+        self.target_patch(draft).err()
+    }
+
+    pub fn validate_commit(&self, draft: &Draft) -> Result<(), String> {
+        if let Some(error) = self.commit_error(draft) {
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Explicitly commit both fitted divisions in one draft revision. The
+    /// complete target patch is validated before assignment, so canonical
+    /// rejection cannot leave one LFO written without the other. Returns
+    /// `false` when the exact target patch is already present byte-for-byte.
+    pub fn commit(&self, draft: &mut Draft) -> Result<bool, String> {
+        self.validate_commit(draft)?;
+        let next = self.target_patch(draft)?;
+        if next == *draft.patch() {
+            return Ok(false);
+        }
+        draft.current = next;
+        draft.bumped();
+        Ok(true)
+    }
+}
+
+/// Host-neutral commit-control presentation for a captured synchronized fit
+/// pair. Geometry remains logical points before host scale.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitPairCommitView {
+    pub enabled: bool,
+    pub error: Option<String>,
+    pub text: String,
+    pub accessibility_label: String,
+    pub accessibility_value: String,
+    pub accessibility_help: String,
+    pub bounds: LogicalRect,
+}
+
+impl LfoSyncFitPairPreview {
+    pub fn view(&self, draft: &Draft, bounds: LogicalRect) -> LfoSyncFitPairCommitView {
+        let error = self.commit_error(draft);
+        let enabled = error.is_none();
+        let text = if enabled {
+            self.text.clone()
+        } else {
+            "sync pair unavailable".into()
+        };
+        let accessibility_label = format!(
+            "lfo{} and lfo{} synchronized fit pair commit",
+            self.lfo_a, self.lfo_b
+        );
+        let accessibility_value = if let Some(error) = &error {
+            format!("Unavailable: {error}.")
+        } else {
+            self.accessibility_text.clone()
+        };
+        LfoSyncFitPairCommitView {
+            enabled,
+            error,
+            text,
+            accessibility_label,
+            accessibility_value,
+            accessibility_help: "Activation validates the complete paired target before writing and applies both canonical base synchronized divisions in one draft revision, or neither when a fit is missing, incompatible, or stale. Canonical fine is left unchanged. Adjacent no-match alternatives are never auto-applied.".into(),
+            bounds,
+        }
+    }
+}
+
 /// Whether a synchronized pair period relationship is available, not
 /// applicable because one side is not a fixed synchronized division, or
 /// unavailable because exact presentation cannot be formed.

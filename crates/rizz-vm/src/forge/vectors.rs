@@ -62,12 +62,12 @@ use super::lfo::{
     LfoChoiceCycleDirection, LfoControlActivity, LfoPeriodRatioPrecision, LfoPreviewKind,
     LfoRateContext, LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane,
     LfoRateIncrementStripContext, LfoScalarTaper, LfoSectionView, LfoSyncDivisionTempoState,
-    LfoSyncFitState, LfoSyncFitView, LfoSyncPreviewState, LfoSyncRatioState,
-    LfoSyncToFreeConversion, LfoTransportState, lfo_choice_cycle_view,
-    lfo_division_rate_conversion, lfo_nearest_sync_preview,
-    lfo_rate_increment_strip_view_with_sync_tempo, lfo_section_frame, lfo_section_required_height,
-    lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_pair_view, lfo_sync_ratio_view,
-    lfo1_section_view,
+    LfoSyncFitPairPreview, LfoSyncFitPairRequest, LfoSyncFitPairState, LfoSyncFitState,
+    LfoSyncFitView, LfoSyncPreviewState, LfoSyncRatioState, LfoSyncToFreeConversion,
+    LfoTransportState, lfo_choice_cycle_view, lfo_division_rate_conversion,
+    lfo_nearest_sync_preview, lfo_rate_increment_strip_view_with_sync_tempo, lfo_section_frame,
+    lfo_section_required_height, lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_pair_view,
+    lfo_sync_ratio_view, lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -7240,6 +7240,713 @@ fn validate_lfo_sync_fit_vectors(target: Target) -> Result<LfoSyncFitVectorEvide
     Ok(evidence)
 }
 
+/// One capture-only paired synchronized-fit vector. The full serializable
+/// preview is retained for exact consumer comparison.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitPairCaptureVectorCase {
+    pub id: &'static str,
+    pub request: LfoSyncFitPairRequest,
+    pub preview: Option<LfoSyncFitPairPreview>,
+    pub error: Option<String>,
+    pub capture_nonmutating: bool,
+    pub initial_commit_error: Option<String>,
+}
+
+fn sync_fit_pair_request(
+    lfo_a: usize,
+    requested_cycles_a: u64,
+    lfo_b: usize,
+    requested_cycles_b: u64,
+    span_beats_numerator: u64,
+    span_beats_denominator: u64,
+) -> LfoSyncFitPairRequest {
+    LfoSyncFitPairRequest {
+        lfo_a,
+        requested_cycles_a,
+        lfo_b,
+        requested_cycles_b,
+        span_beats_numerator,
+        span_beats_denominator,
+    }
+}
+
+fn lfo_sync_fit_pair_capture_case(
+    target: Target,
+    id: &'static str,
+    request: LfoSyncFitPairRequest,
+) -> Result<LfoSyncFitPairCaptureVectorCase, String> {
+    let draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let result =
+        LfoSyncFitPairPreview::capture(&draft, request, LogicalRect::new(0., 0., 320., 36.));
+    let capture_nonmutating = draft.patch() == &before && draft.edit_revision() == before_revision;
+    let (preview, error) = match result {
+        Ok(preview) => (Some(preview), None),
+        Err(error) => (None, Some(error)),
+    };
+    let initial_commit_error = preview
+        .as_ref()
+        .and_then(|preview| preview.commit_error(&draft));
+    Ok(LfoSyncFitPairCaptureVectorCase {
+        id,
+        request,
+        preview,
+        error,
+        capture_nonmutating,
+        initial_commit_error,
+    })
+}
+
+fn lfo_sync_fit_pair_capture_case_with_patch(
+    target: Target,
+    id: &'static str,
+    request: LfoSyncFitPairRequest,
+    initial_patch: Value,
+) -> Result<LfoSyncFitPairCaptureVectorCase, String> {
+    let draft = Draft::new(target, initial_patch)?;
+    let before = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let result =
+        LfoSyncFitPairPreview::capture(&draft, request, LogicalRect::new(0., 0., 320., 36.));
+    let capture_nonmutating = draft.patch() == &before && draft.edit_revision() == before_revision;
+    let (preview, error) = match result {
+        Ok(preview) => (Some(preview), None),
+        Err(error) => (None, Some(error)),
+    };
+    let initial_commit_error = preview
+        .as_ref()
+        .and_then(|preview| preview.commit_error(&draft));
+    Ok(LfoSyncFitPairCaptureVectorCase {
+        id,
+        request,
+        preview,
+        error,
+        capture_nonmutating,
+        initial_commit_error,
+    })
+}
+
+fn lfo_sync_fit_pair_capture_case_ref<'a>(
+    cases: &'a [LfoSyncFitPairCaptureVectorCase],
+    id: &str,
+) -> Result<&'a LfoSyncFitPairCaptureVectorCase, String> {
+    cases
+        .iter()
+        .find(|case| case.id == id)
+        .ok_or_else(|| format!("missing synchronized fit pair capture case {id}"))
+}
+
+fn lfo_sync_fit_pair_capture_preview<'a>(
+    cases: &'a [LfoSyncFitPairCaptureVectorCase],
+    id: &str,
+) -> Result<&'a LfoSyncFitPairPreview, String> {
+    lfo_sync_fit_pair_capture_case_ref(cases, id)?
+        .preview
+        .as_ref()
+        .ok_or_else(|| format!("synchronized fit pair capture case {id} rejected unexpectedly"))
+}
+
+#[derive(Clone, Copy)]
+enum SyncFitPairPrecommitEdit {
+    None,
+    SyncA,
+    GlobalB,
+    FineA,
+    UnrelatedOscillator,
+    PatternA,
+}
+
+/// One paired-fit commit vector. Patches are not embedded; exact mutation is
+/// represented by revision/byte equality booleans, final canonical wires and
+/// commit outcomes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitPairMutationVectorCase {
+    pub id: &'static str,
+    pub request: LfoSyncFitPairRequest,
+    pub state: Option<LfoSyncFitPairState>,
+    pub target_division_a: Option<String>,
+    pub target_division_b: Option<String>,
+    pub precommit_edit: &'static str,
+    pub commit_changed: Option<bool>,
+    pub commit_error: Option<String>,
+    pub commit_nonmutating: bool,
+    pub commit_single_revision: bool,
+    pub final_sync_a: Option<Value>,
+    pub final_sync_b: Option<Value>,
+    pub partial_application_after_mutation: bool,
+    pub second_commit_error: Option<String>,
+    pub second_commit_nonmutating: Option<bool>,
+}
+
+fn lfo_sync_fit_pair_mutation_case(
+    target: Target,
+    id: &'static str,
+    request: LfoSyncFitPairRequest,
+    initial_patch: Value,
+    precommit_edit: SyncFitPairPrecommitEdit,
+) -> Result<LfoSyncFitPairMutationVectorCase, String> {
+    let mut draft = Draft::new(target, initial_patch)?;
+    let preview =
+        LfoSyncFitPairPreview::capture(&draft, request, LogicalRect::new(0., 0., 320., 36.))?;
+    let sync_key_a = format!("lfo{}.sync", request.lfo_a);
+    let sync_key_b = format!("lfo{}.sync", request.lfo_b);
+    let precommit_edit_name = match precommit_edit {
+        SyncFitPairPrecommitEdit::None => "none",
+        SyncFitPairPrecommitEdit::SyncA => {
+            draft.set(&sync_key_a, json!("1/8"))?;
+            "sync-a"
+        }
+        SyncFitPairPrecommitEdit::GlobalB => {
+            draft.set(&format!("lfo{}.global", request.lfo_b), json!(true))?;
+            "global-b"
+        }
+        SyncFitPairPrecommitEdit::FineA => {
+            draft.set_plain(&format!("lfo{}.fine", request.lfo_a), 1.5)?;
+            "fine-a"
+        }
+        SyncFitPairPrecommitEdit::UnrelatedOscillator => {
+            draft.set("osc1.pos", json!(0.25))?;
+            "unrelated-oscillator"
+        }
+        SyncFitPairPrecommitEdit::PatternA => {
+            draft.pattern(
+                &format!("lfo{}.pattern", request.lfo_a),
+                Some(json!({"mode":"reset","steps":[{"length":"1/4","rate":"1/8"}]})),
+            )?;
+            "pattern-a"
+        }
+    };
+    let before_patch = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let result = preview.commit(&mut draft);
+    let after_patch = draft.patch().clone();
+    let after_revision = draft.edit_revision();
+    let (commit_changed, commit_error) = match result {
+        Ok(changed) => (Some(changed), None),
+        Err(error) => (None, Some(error)),
+    };
+    let commit_nonmutating = after_patch == before_patch && after_revision == before_revision;
+    let commit_single_revision = after_revision == before_revision + 1;
+    let final_sync_a = draft.value(&sync_key_a);
+    let final_sync_b = draft.value(&sync_key_b);
+    let partial_application_after_mutation = after_patch != before_patch
+        && match (
+            preview.target_sync_wire_a.as_ref(),
+            preview.target_sync_wire_b.as_ref(),
+            final_sync_a.as_ref(),
+            final_sync_b.as_ref(),
+        ) {
+            (Some(target_a), Some(target_b), Some(final_a), Some(final_b)) => {
+                (final_a == target_a) != (final_b == target_b)
+            }
+            _ => false,
+        };
+    let (second_commit_error, second_commit_nonmutating) = if commit_error.is_none() {
+        let second_before_patch = draft.patch().clone();
+        let second_before_revision = draft.edit_revision();
+        let second = preview.commit(&mut draft);
+        (
+            second.err(),
+            Some(
+                draft.patch() == &second_before_patch
+                    && draft.edit_revision() == second_before_revision,
+            ),
+        )
+    } else {
+        (None, None)
+    };
+    Ok(LfoSyncFitPairMutationVectorCase {
+        id,
+        request,
+        state: Some(preview.state),
+        target_division_a: preview
+            .first
+            .exact
+            .as_ref()
+            .map(|division| division.division.clone()),
+        target_division_b: preview
+            .second
+            .exact
+            .as_ref()
+            .map(|division| division.division.clone()),
+        precommit_edit: precommit_edit_name,
+        commit_changed,
+        commit_error,
+        commit_nonmutating,
+        commit_single_revision,
+        final_sync_a,
+        final_sync_b,
+        partial_application_after_mutation,
+        second_commit_error,
+        second_commit_nonmutating,
+    })
+}
+
+fn lfo_sync_fit_pair_mutation_case_ref<'a>(
+    cases: &'a [LfoSyncFitPairMutationVectorCase],
+    id: &str,
+) -> Result<&'a LfoSyncFitPairMutationVectorCase, String> {
+    cases
+        .iter()
+        .find(|case| case.id == id)
+        .ok_or_else(|| format!("missing synchronized fit pair mutation case {id}"))
+}
+
+/// Machine-readable evidence for paired synchronized fitting and atomic
+/// paired activation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitPairVectorEvidence {
+    pub capture_case_count: usize,
+    pub capture_cases_exact: bool,
+    pub exact_pairs_exact: bool,
+    pub shortest_common_repeat_exact: bool,
+    pub fractional_span_exact: bool,
+    pub no_match_pair_explicit: bool,
+    pub invalid_inputs_rejected: bool,
+    pub captures_nonmutating: bool,
+    pub mutation_case_count: usize,
+    pub mutation_cases_exact: bool,
+    pub atomic_commit_exact: bool,
+    pub nonfirst_commit_exact: bool,
+    pub commit_noop_exact: bool,
+    pub stale_rechecks_exact: bool,
+    pub unrelated_edit_not_stale: bool,
+    pub incompatible_target_nonmutating: bool,
+    pub partial_application_refused: bool,
+    pub repeat_commit_stale_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub capture_cases: Vec<LfoSyncFitPairCaptureVectorCase>,
+    pub mutation_cases: Vec<LfoSyncFitPairMutationVectorCase>,
+}
+
+fn validate_lfo_sync_fit_pair_vectors(
+    target: Target,
+) -> Result<LfoSyncFitPairVectorEvidence, String> {
+    let mut capture_cases = vec![
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "capture-exact-basic",
+            sync_fit_pair_request(1, 4, 2, 8, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "capture-exact-mixed-triplet",
+            sync_fit_pair_request(1, 3, 2, 4, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "capture-exact-nonfirst-pair",
+            sync_fit_pair_request(3, 2, 4, 1, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "capture-exact-fractional-span",
+            sync_fit_pair_request(1, 3, 2, 6, 3, 2),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "capture-first-no-match",
+            sync_fit_pair_request(1, 5, 2, 4, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "capture-second-no-match",
+            sync_fit_pair_request(1, 4, 2, 5, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "capture-both-no-match",
+            sync_fit_pair_request(1, 5, 2, 7, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case_with_patch(
+            target,
+            "capture-rate-pattern-a-rejected",
+            sync_fit_pair_request(1, 4, 2, 8, 1, 1),
+            json!({"version":1,"set":{"lfo1.pattern":{"mode":"reset","steps":[{"length":"1/4","rate":"1/8"}]}}}),
+        )?,
+        lfo_sync_fit_pair_capture_case_with_patch(
+            target,
+            "capture-rate-pattern-b-rejected",
+            sync_fit_pair_request(1, 4, 2, 8, 1, 1),
+            json!({"version":1,"set":{"lfo2.pattern":{"mode":"reset","steps":[{"length":"1/4","rate":"1/8"}]}}}),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "invalid-zero-cycles-a",
+            sync_fit_pair_request(1, 0, 2, 4, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "invalid-zero-cycles-b",
+            sync_fit_pair_request(1, 4, 2, 0, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "invalid-zero-span",
+            sync_fit_pair_request(1, 4, 2, 8, 0, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "invalid-zero-denominator",
+            sync_fit_pair_request(1, 4, 2, 8, 1, 0),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "invalid-same-lfo",
+            sync_fit_pair_request(1, 4, 1, 8, 1, 1),
+        )?,
+        lfo_sync_fit_pair_capture_case(
+            target,
+            "invalid-lfo-index",
+            sync_fit_pair_request(1, 4, 5, 8, 1, 1),
+        )?,
+    ];
+    let expected_capture_ids = [
+        "capture-exact-basic",
+        "capture-exact-mixed-triplet",
+        "capture-exact-nonfirst-pair",
+        "capture-exact-fractional-span",
+        "capture-first-no-match",
+        "capture-second-no-match",
+        "capture-both-no-match",
+        "capture-rate-pattern-a-rejected",
+        "capture-rate-pattern-b-rejected",
+        "invalid-zero-cycles-a",
+        "invalid-zero-cycles-b",
+        "invalid-zero-span",
+        "invalid-zero-denominator",
+        "invalid-same-lfo",
+        "invalid-lfo-index",
+    ];
+    let capture_cases_exact = capture_cases.len() == expected_capture_ids.len()
+        && capture_cases
+            .iter()
+            .zip(expected_capture_ids)
+            .all(|(case, expected)| case.id == expected);
+    let exact_pair_case = |id: &str,
+                           division_a: &str,
+                           division_b: &str,
+                           repeat_ticks: u64,
+                           cycles_a: u64,
+                           cycles_b: u64| {
+        lfo_sync_fit_pair_capture_preview(&capture_cases, id).map(|preview| {
+            preview.state == LfoSyncFitPairState::ExactPair
+                && preview.first.exact.as_ref().is_some_and(|division| {
+                    division.division == division_a && division.wire.as_str() == Some(division_a)
+                })
+                && preview.second.exact.as_ref().is_some_and(|division| {
+                    division.division == division_b && division.wire.as_str() == Some(division_b)
+                })
+                && preview.target_sync_wire_a.as_ref().and_then(Value::as_str) == Some(division_a)
+                && preview.target_sync_wire_b.as_ref().and_then(Value::as_str) == Some(division_b)
+                && preview.common_repeat.as_ref().is_some_and(|repeat| {
+                    repeat.ticks == repeat_ticks
+                        && repeat.cycles_a == cycles_a
+                        && repeat.cycles_b == cycles_b
+                })
+        })
+    };
+    let exact_pairs_exact = exact_pair_case("capture-exact-basic", "1/16", "1/32", 240, 1, 2)?
+        && exact_pair_case("capture-exact-mixed-triplet", "1/8T", "1/16", 960, 3, 4)?
+        && exact_pair_case("capture-exact-nonfirst-pair", "1/8", "1/4", 960, 2, 1)?;
+    let shortest_common_repeat_exact = exact_pairs_exact
+        && lfo_sync_fit_pair_capture_preview(&capture_cases, "capture-exact-basic")?
+            .common_repeat
+            .as_ref()
+            .is_some_and(|repeat| repeat.beats_text == "1/4")
+        && lfo_sync_fit_pair_capture_preview(&capture_cases, "capture-exact-mixed-triplet")?
+            .common_repeat
+            .as_ref()
+            .is_some_and(|repeat| repeat.beats_text == "1");
+    let fractional_span_exact =
+        exact_pair_case("capture-exact-fractional-span", "1/8", "1/16", 480, 1, 2)?
+            && lfo_sync_fit_pair_capture_preview(&capture_cases, "capture-exact-fractional-span")?
+                .span_beats_text
+                == "3/2";
+    let no_match_pair_explicit = [
+        ("capture-first-no-match", true, false),
+        ("capture-second-no-match", false, true),
+        ("capture-both-no-match", true, true),
+    ]
+    .into_iter()
+    .map(|(id, first_missing, second_missing)| {
+        lfo_sync_fit_pair_capture_preview(&capture_cases, id).map(|preview| {
+            preview.state == LfoSyncFitPairState::NoExactPair
+                && preview.first.exact.is_none() == first_missing
+                && preview.second.exact.is_none() == second_missing
+                && preview.common_repeat.is_none()
+                && preview.target_sync_wire_a.is_none()
+                && preview.target_sync_wire_b.is_none()
+                && preview
+                    .accessibility_text
+                    .contains("Partial application is refused")
+                && preview
+                    .accessibility_text
+                    .contains("neither side is applied")
+        })
+    })
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .all(|exact| exact);
+    let invalid_inputs_rejected = [
+        ("capture-rate-pattern-a-rejected", "rate pattern owns LFO 1"),
+        ("capture-rate-pattern-b-rejected", "rate pattern owns LFO 2"),
+        ("invalid-zero-cycles-a", "cycle count must be positive"),
+        ("invalid-zero-cycles-b", "cycle count must be positive"),
+        ("invalid-zero-span", "beat span must be positive"),
+        ("invalid-zero-denominator", "denominator must be positive"),
+        ("invalid-same-lfo", "distinct LFOs"),
+        ("invalid-lfo-index", "LFO indices 1..=4"),
+    ]
+    .into_iter()
+    .map(|(id, expected)| {
+        lfo_sync_fit_pair_capture_case_ref(&capture_cases, id).map(|case| {
+            case.preview.is_none()
+                && case
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains(expected))
+        })
+    })
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .all(|exact| exact);
+    let captures_nonmutating = capture_cases.iter().all(|case| case.capture_nonmutating);
+
+    let basic_request = sync_fit_pair_request(1, 4, 2, 8, 1, 1);
+    let no_match_request = sync_fit_pair_request(1, 5, 2, 4, 1, 1);
+    let mut mutation_cases = vec![
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "commit-basic-exact",
+            basic_request,
+            json!({"version":1,"set":{}}),
+            SyncFitPairPrecommitEdit::None,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "commit-nonfirst-pair",
+            sync_fit_pair_request(3, 2, 4, 1, 1, 1),
+            json!({"version":1,"set":{}}),
+            SyncFitPairPrecommitEdit::None,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "commit-noop-exact",
+            basic_request,
+            json!({"version":1,"set":{"lfo1.sync":"1/16","lfo2.sync":"1/32"}}),
+            SyncFitPairPrecommitEdit::None,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "stale-sync-rejected",
+            basic_request,
+            json!({"version":1,"set":{}}),
+            SyncFitPairPrecommitEdit::SyncA,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "stale-global-rejected",
+            basic_request,
+            json!({"version":1,"set":{}}),
+            SyncFitPairPrecommitEdit::GlobalB,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "stale-fine-rejected",
+            basic_request,
+            json!({"version":1,"set":{}}),
+            SyncFitPairPrecommitEdit::FineA,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "stale-pattern-rejected",
+            basic_request,
+            json!({"version":1,"set":{}}),
+            SyncFitPairPrecommitEdit::PatternA,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "unrelated-edit-commits",
+            basic_request,
+            json!({"version":1,"set":{}}),
+            SyncFitPairPrecommitEdit::UnrelatedOscillator,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "no-match-partial-refused",
+            no_match_request,
+            json!({"version":1,"set":{}}),
+            SyncFitPairPrecommitEdit::None,
+        )?,
+        lfo_sync_fit_pair_mutation_case(
+            target,
+            "incompatible-origin-rejected",
+            basic_request,
+            json!({"version":1,"set":{"lfo1.sync":"free","lfo1.origin":"free"}}),
+            SyncFitPairPrecommitEdit::None,
+        )?,
+    ];
+    let expected_mutation_ids = [
+        "commit-basic-exact",
+        "commit-nonfirst-pair",
+        "commit-noop-exact",
+        "stale-sync-rejected",
+        "stale-global-rejected",
+        "stale-fine-rejected",
+        "stale-pattern-rejected",
+        "unrelated-edit-commits",
+        "no-match-partial-refused",
+        "incompatible-origin-rejected",
+    ];
+    let mutation_cases_exact = mutation_cases.len() == expected_mutation_ids.len()
+        && mutation_cases
+            .iter()
+            .zip(expected_mutation_ids)
+            .all(|(case, expected)| case.id == expected);
+    let basic = lfo_sync_fit_pair_mutation_case_ref(&mutation_cases, "commit-basic-exact")?;
+    let nonfirst = lfo_sync_fit_pair_mutation_case_ref(&mutation_cases, "commit-nonfirst-pair")?;
+    let noop = lfo_sync_fit_pair_mutation_case_ref(&mutation_cases, "commit-noop-exact")?;
+    let atomic_commit_exact = basic.commit_changed == Some(true)
+        && basic.commit_error.is_none()
+        && basic.commit_single_revision
+        && !basic.commit_nonmutating
+        && basic.final_sync_a.as_ref().and_then(Value::as_str) == Some("1/16")
+        && basic.final_sync_b.as_ref().and_then(Value::as_str) == Some("1/32")
+        && !basic.partial_application_after_mutation;
+    let nonfirst_commit_exact = nonfirst.commit_changed == Some(true)
+        && nonfirst.commit_error.is_none()
+        && nonfirst.commit_single_revision
+        && nonfirst.final_sync_a.as_ref().and_then(Value::as_str) == Some("1/8")
+        && nonfirst.final_sync_b.as_ref().and_then(Value::as_str) == Some("1/4")
+        && !nonfirst.partial_application_after_mutation;
+    let commit_noop_exact = noop.commit_changed == Some(false)
+        && noop.commit_error.is_none()
+        && noop.commit_nonmutating
+        && !noop.commit_single_revision;
+    let stale_rechecks_exact = [
+        ("stale-sync-rejected", "changed since capture"),
+        ("stale-global-rejected", "changed since capture"),
+        ("stale-fine-rejected", "changed since capture"),
+        ("stale-pattern-rejected", "changed since capture"),
+    ]
+    .into_iter()
+    .map(|(id, expected)| {
+        lfo_sync_fit_pair_mutation_case_ref(&mutation_cases, id).map(|case| {
+            case.commit_changed.is_none()
+                && case
+                    .commit_error
+                    .as_deref()
+                    .is_some_and(|error| error.contains(expected))
+                && case.commit_nonmutating
+                && !case.commit_single_revision
+                && !case.partial_application_after_mutation
+        })
+    })
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .all(|exact| exact);
+    let unrelated = lfo_sync_fit_pair_mutation_case_ref(&mutation_cases, "unrelated-edit-commits")?;
+    let unrelated_edit_not_stale = unrelated.commit_changed == Some(true)
+        && unrelated.commit_error.is_none()
+        && unrelated.commit_single_revision
+        && unrelated.final_sync_a.as_ref().and_then(Value::as_str) == Some("1/16")
+        && unrelated.final_sync_b.as_ref().and_then(Value::as_str) == Some("1/32");
+    let incompatible =
+        lfo_sync_fit_pair_mutation_case_ref(&mutation_cases, "incompatible-origin-rejected")?;
+    let incompatible_target_nonmutating = incompatible.commit_changed.is_none()
+        && incompatible
+            .commit_error
+            .as_deref()
+            .is_some_and(|error| error.contains("not compatible"))
+        && incompatible.commit_nonmutating
+        && !incompatible.partial_application_after_mutation;
+    let no_match =
+        lfo_sync_fit_pair_mutation_case_ref(&mutation_cases, "no-match-partial-refused")?;
+    let partial_application_refused = no_match.state == Some(LfoSyncFitPairState::NoExactPair)
+        && no_match.target_division_a.is_none()
+        && no_match.target_division_b.as_deref() == Some("1/16")
+        && no_match.commit_changed.is_none()
+        && no_match
+            .commit_error
+            .as_deref()
+            .is_some_and(|error| error.contains("partial application is refused"))
+        && no_match.commit_nonmutating
+        && !no_match.partial_application_after_mutation;
+    let repeat_commit_stale_nonmutating = basic
+        .second_commit_error
+        .as_deref()
+        .is_some_and(|error| error.contains("changed since capture"))
+        && basic.second_commit_nonmutating == Some(true)
+        && unrelated
+            .second_commit_error
+            .as_deref()
+            .is_some_and(|error| error.contains("changed since capture"))
+        && unrelated.second_commit_nonmutating == Some(true);
+    let accessibility_explicit = capture_cases
+        .iter()
+        .filter_map(|case| case.preview.as_ref())
+        .all(|preview| {
+            preview.tempo_independent
+                && preview.application_policy.contains("all-or-nothing")
+                && preview
+                    .accessibility_text
+                    .contains("never applies only one side")
+                || preview
+                    .accessibility_text
+                    .contains("neither side is applied")
+        });
+    let evidence = LfoSyncFitPairVectorEvidence {
+        capture_case_count: capture_cases.len(),
+        capture_cases_exact,
+        exact_pairs_exact,
+        shortest_common_repeat_exact,
+        fractional_span_exact,
+        no_match_pair_explicit,
+        invalid_inputs_rejected,
+        captures_nonmutating,
+        mutation_case_count: mutation_cases.len(),
+        mutation_cases_exact,
+        atomic_commit_exact,
+        nonfirst_commit_exact,
+        commit_noop_exact,
+        stale_rechecks_exact,
+        unrelated_edit_not_stale,
+        incompatible_target_nonmutating,
+        partial_application_refused,
+        repeat_commit_stale_nonmutating,
+        accessibility_explicit,
+        contract: "paired synchronized fitting composes the exact canonical division fit for two distinct LFOs over one shared positive rational beat span, reports the exact least-common-tick shortest repeat with integer cycles, is tempo independent, refuses activation when either side has no exact fit rather than applying one side, rejects active rate-pattern ownership at capture and captures sync/origin/global/fine/rate-pattern state for exact stale rechecks while allowing unrelated host edits, validates the complete paired target before assignment, writes both divisions in one draft revision while leaving fine unchanged, reports exact no-op target patches, and never mutates on refusal",
+        capture_cases: std::mem::take(&mut capture_cases),
+        mutation_cases: std::mem::take(&mut mutation_cases),
+    };
+    if !evidence.capture_cases_exact
+        || !evidence.exact_pairs_exact
+        || !evidence.shortest_common_repeat_exact
+        || !evidence.fractional_span_exact
+        || !evidence.no_match_pair_explicit
+        || !evidence.invalid_inputs_rejected
+        || !evidence.captures_nonmutating
+        || !evidence.mutation_cases_exact
+        || !evidence.atomic_commit_exact
+        || !evidence.nonfirst_commit_exact
+        || !evidence.commit_noop_exact
+        || !evidence.stale_rechecks_exact
+        || !evidence.unrelated_edit_not_stale
+        || !evidence.incompatible_target_nonmutating
+        || !evidence.partial_application_refused
+        || !evidence.repeat_commit_stale_nonmutating
+        || !evidence.accessibility_explicit
+    {
+        return Err(format!(
+            "LFO synchronized fit pair vector mismatch: {evidence:?}"
+        ));
+    }
+    Ok(evidence)
+}
+
 /// Focused vector evidence for the accessible coarse/fine LFO rate increment
 /// strip. Targets are canonical patch wires; reversal means the opposite tap
 /// exposes the original wire exactly when no unrelated edit intervenes.
@@ -7294,6 +8001,7 @@ pub struct LfoSectionVectorReport {
     pub sync_to_free: LfoSyncToFreeVectorEvidence,
     pub sync_ratio: LfoSyncRatioVectorEvidence,
     pub sync_fit: LfoSyncFitVectorEvidence,
+    pub sync_fit_pair: LfoSyncFitPairVectorEvidence,
     pub default_rate_label: String,
     pub default_division_label: Option<String>,
     pub default_inactive_summary: Vec<String>,
@@ -7400,6 +8108,7 @@ pub struct LfoSectionVectorReport {
     pub sync_to_free_contract: &'static str,
     pub sync_ratio_contract: &'static str,
     pub sync_fit_contract: &'static str,
+    pub sync_fit_pair_contract: &'static str,
 }
 
 fn choice_option<'a>(
@@ -9765,6 +10474,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     let sync_to_free = validate_lfo_sync_to_free_vectors(target)?;
     let sync_ratio = validate_lfo_sync_ratio_vectors(target)?;
     let sync_fit = validate_lfo_sync_fit_vectors(target)?;
+    let sync_fit_pair = validate_lfo_sync_fit_pair_vectors(target)?;
 
     let compact_hit_geometry_valid = hit_geometry_valid(
         &compact.frame,
@@ -9789,6 +10499,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         sync_to_free,
         sync_ratio,
         sync_fit,
+        sync_fit_pair,
         default_rate_label,
         default_division_label,
         default_inactive_summary,
@@ -9895,6 +10606,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         sync_to_free_contract: "synchronized-to-free conversion is a captured nonmutating preview using the division base rate at the exact host tempo while canonical fine remains unchanged; missing or invalid tempo, tempo change, stale synchronized state, active rate ownership and free-rate range overflow reject before writing, successful explicit activation writes sync=free plus the paired rate atomically in one draft revision, and every rejection remains synchronized and patch-identical",
         sync_ratio_contract: "synchronized pair ratios are exact effective-period ratios ordered first LFO to second LFO, include canonical fine through exact binary rational arithmetic, expose reduced ratios plus first shared cycles in ticks and beats, remain tempo independent when host tempo is unavailable, make free-running and rate-pattern-owned LFOs explicitly not applicable, and never mutate the patch",
         sync_fit_contract: "synchronized division fitting derives exact canonical 960-PPQ periods for a positive requested cycle count in a positive rational beat span, returns exact matches or explicit no-match with nearest shorter/faster and longer/slower adjacent divisions and exact resulting cycle counts, exposes canonical wires only for later explicit activation, and never applies either alternative or mutates the patch",
+        sync_fit_pair_contract: "paired synchronized fitting composes exact canonical base division fits for two distinct LFOs over one shared rational beat span, reports the least-common-tick shortest common repeat, refuses partial activation when either side lacks an exact fit, rejects active rate-pattern ownership and rechecks captured sync/origin/global/fine/rate-pattern state before commit while allowing unrelated edits, validates the complete paired target before writing both divisions in one draft revision while leaving fine unchanged, and leaves every refusal nonmutating",
     })
 }
 
