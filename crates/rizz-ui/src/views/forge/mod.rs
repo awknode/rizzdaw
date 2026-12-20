@@ -144,6 +144,33 @@ fn production_rotary_control(key: &str) -> bool {
     forge_control::rotary_control_caption(key).is_some()
 }
 
+fn keybed_state_fill(black: bool, active: bool, sustained: bool) -> Color32 {
+    let base = if black {
+        Color32::from_rgb(0x10, 0x13, 0x1A)
+    } else {
+        Color32::from_rgb(0xC9, 0xD1, 0xDE)
+    };
+    if active {
+        if black {
+            LILAC.gamma_multiply(0.58)
+        } else {
+            AQUA.gamma_multiply(0.62)
+        }
+    } else if sustained {
+        theme::WARNING.gamma_multiply(if black { 0.52 } else { 0.58 })
+    } else {
+        base
+    }
+}
+
+fn keybed_overlay_color(fill: Color32) -> Color32 {
+    if theme::contrast_ratio(theme::BG, fill) >= theme::contrast_ratio(theme::TEXT, fill) {
+        theme::BG
+    } else {
+        theme::TEXT
+    }
+}
+
 impl Editor {
     /// Opt in to rendering custom-preset capture controls. Hosts must only
     /// enable this when they drain [`Self::take_save_preset_request`] and own
@@ -1681,22 +1708,7 @@ impl Editor {
         let accesskit_click = ui.input(|input| {
             input.has_accesskit_action_request(response.id, egui::accesskit::Action::Click)
         });
-        let base = if key.black {
-            Color32::from_rgb(0x10, 0x13, 0x1A)
-        } else {
-            Color32::from_rgb(0xC9, 0xD1, 0xDE)
-        };
-        let fill = if key.active_held_count > 0 {
-            if key.black {
-                LILAC.gamma_multiply(0.58)
-            } else {
-                AQUA.gamma_multiply(0.62)
-            }
-        } else if key.sustained {
-            theme::WARNING.gamma_multiply(if key.black { 0.52 } else { 0.58 })
-        } else {
-            base
-        };
+        let fill = keybed_state_fill(key.black, key.active_held_count > 0, key.sustained);
         let stroke = if key.black {
             theme::BG
         } else {
@@ -1718,7 +1730,7 @@ impl Editor {
                 theme::BG,
             );
         }
-        let marker_color = if key.black { theme::TEXT } else { theme::BG };
+        let marker_color = keybed_overlay_color(fill);
         for marker in &key.markers {
             let marker_rect = egui::Rect::from_min_size(
                 outer.min + vec2(marker.bounds.x, marker.bounds.y),
@@ -1753,7 +1765,7 @@ impl Editor {
                 Align2::CENTER_CENTER,
                 key.held_count.to_string(),
                 theme::medium(9.),
-                if key.black { theme::BG } else { theme::TEXT },
+                keybed_overlay_color(fill),
             );
         }
         accesskit_click.then_some(key.key)

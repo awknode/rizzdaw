@@ -2502,6 +2502,36 @@ fn keybed_key_event_modifiers(
 }
 
 #[test]
+fn playable_keybed_state_markers_use_high_contrast_overlay() {
+    for (black, active, sustained) in [
+        (false, true, false),
+        (false, false, true),
+        (false, true, true),
+        (true, true, false),
+        (true, false, true),
+        (true, true, true),
+    ] {
+        let fill = keybed_state_fill(black, active, sustained);
+        let overlay = keybed_overlay_color(fill);
+        let alternate = if overlay == theme::BG {
+            theme::TEXT
+        } else {
+            theme::BG
+        };
+        let overlay_ratio = theme::contrast_ratio(overlay, fill);
+        let alternate_ratio = theme::contrast_ratio(alternate, fill);
+        assert!(
+            overlay_ratio >= 3.,
+            "overlay contrast {overlay_ratio} too low for black={black} active={active} sustained={sustained}"
+        );
+        assert!(
+            overlay_ratio >= alternate_ratio,
+            "overlay did not choose the higher-contrast ink for black={black} active={active} sustained={sustained}: {overlay_ratio} vs {alternate_ratio}"
+        );
+    }
+}
+
+#[test]
 fn playable_keybed_is_hidden_until_host_opts_in() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 720.))
