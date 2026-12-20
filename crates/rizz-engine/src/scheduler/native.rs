@@ -1,5 +1,8 @@
 //! Original in-memory fixtures. The reference is the unchanged resident engine.
 
+#[path = "nowait.rs"]
+mod nowait;
+
 use super::pool::{Fault, Harness};
 use crate::mix::{Patch, Role};
 use crate::{
