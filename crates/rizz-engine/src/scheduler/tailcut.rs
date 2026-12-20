@@ -1,0 +1,189 @@
+//! Bounded offline tail experiment for resident PCM. Clip reads stop on the
+//! exclusive musical edge, while the graph clock, inserts and PDC advance
+//! through the requested continuation. No change to normal export length.
+use super::{BLOCK, Fixture, Graph, RenderPlan, SR, alloc_guard, exact, fixture, render};
+use crate::{
+    VecMediaBuffer,
+    mix::{
+        Point,
+        v2::{Patch, Role, Send, Tap},
+    },
+};
+use rizz_core::{
+    BuiltinKind, Clip, ClipId, DeviceId, DeviceKind, DeviceSlot, MasterBus, ParamValues, Rgb,
+    Samples, TempoBpm, Ticks, Track, TrackId,
+};
+use std::sync::Arc;
+
+struct Drain<'a> {
+    plan: &'a RenderPlan,
+    graph: Graph,
+    cut: i64,
+    stop: i64,
+}
+
+impl<'a> Drain<'a> {
+    fn new(f: &Fixture, plan: &'a RenderPlan, cut: i64, tail: usize) -> Option<Self> {
+        if cut <= 0
+            || tail > 30 * SR as usize
+            || plan.config.sample_rate != SR
+            || plan.config.max_block != BLOCK
+        {
+            return None;
+        }
+        let stop = cut
+            .checked_add(i64::try_from(plan.output_latency()).ok()?)?
+            .checked_add(tail as i64)?;
+        // The fixture runtime rejects score, hosted devices, loops and paged
+        // media. Their source-stop policies need separate treatment.
+        let graph = Graph::try_new(f, plan).ok()?;
+        Some(Self {
+            plan,
+            graph,
+            cut,
+            stop,
+        })
+    }
+
+    fn block(&mut self, requested: usize) -> usize {
+        let start = self.graph.cursor;
+        if requested == 0 || requested > BLOCK || start >= self.stop {
+            return 0;
+        }
+        let n = (self.stop - start).min(requested as i64) as usize;
+        let end = start + n as i64;
+        let rt = &mut self.graph.rt;
+        render::clear_sources(rt, n);
+        if start < self.cut {
+            render::render_clips(self.plan, rt, 0, start..end.min(self.cut));
+        }
+        // A stopped (-1) clock would silently bypass return automation.
+        // Do not call process_graph twice to fill a straddling block.
+        let resume = self.cut.max(start).min(end);
+        for (position, frame) in rt.positions[(resume - start) as usize..n]
+            .iter_mut()
+            .zip(resume..end)
+        {
+            *position = frame;
+        }
+        self.graph.finish(self.plan, n, end);
+        n
+    }
+}
+
+// 257 ticks at 120 BPM. The last wanted impulse and the first unwanted
+// impulse are adjacent. The second clip references another part of the WAV.
+const CUT: usize = 6425;
+const LATENCY: usize = 128;
+const TAIL: usize = 12_037;
+
+fn session(following: bool, automated: bool) -> Fixture {
+    let mut f = fixture(1, 0);
+    let mut left = vec![0.; 48_000];
+    let mut right = left.clone();
+    left[CUT - 1] = 0.25;
+    right[CUT - 1] = -0.125;
+    if following {
+        left[12_000] = -0.4;
+        right[12_013] = 0.3;
+    }
+    f.pcm = Arc::new(VecMediaBuffer::new(vec![left, right]));
+    let delay = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay))
+        .with_params(
+            ParamValues::new()
+                .with("sync", 1.)
+                .with("division", 0.)
+                .with("feedback", 50.)
+                .with("mix", 100.),
+        );
+    let ret = Patch {
+        role: Role::Return,
+        volume: if automated {
+            vec![
+                Point {
+                    tick: 300,
+                    value: 0.,
+                },
+                Point {
+                    tick: 301,
+                    value: -12.,
+                },
+            ]
+        } else {
+            vec![]
+        },
+        ..Patch::default()
+    }
+    .apply(&Track::new(TrackId::new(), "Echo", Rgb::new(1, 2, 3)))
+    .unwrap()
+    .with_devices(vec![Arc::new(delay)]);
+    let track = &f.doc.tracks()[0];
+    let media = track.clips()[0].media();
+    let last = Clip::new(ClipId::new(), media, Ticks(0), Ticks(257)).unwrap();
+    let next = Clip::new(ClipId::new(), media, Ticks(257), Ticks(600))
+        .unwrap()
+        .with_source_offset(Samples(12_000))
+        .unwrap();
+    let dry = Patch {
+        sends: vec![Send {
+            target: ret.id(),
+            db: 0.,
+            tap: Tap::PostFader,
+        }],
+        ..Patch::default()
+    }
+    .apply(track)
+    .unwrap()
+    .with_pan(0.)
+    .unwrap()
+    .with_clips(vec![Arc::new(last), Arc::new(next)]);
+    let limiter = super::super::device(BuiltinKind::Limiter);
+    f.doc = f
+        .doc
+        .with_tracks(vec![Arc::new(dry), Arc::new(ret)])
+        .with_tempo(TempoBpm::new(120.).unwrap())
+        .with_master(Arc::new(MasterBus::new().with_devices(vec![limiter])));
+    f
+}
+
+#[test]
+fn tailcut_keeps_delayed_last_sample_and_automated_repeats_only() {
+    assert!(alloc_guard::is_installed());
+    let score = session(true, true);
+    let plan = score.plan(BLOCK);
+    assert!(plan.report().is_clean(), "{:?}", plan.report());
+    assert_eq!(plan.output_latency(), LATENCY);
+    assert!(Drain::new(&score, &plan, i64::MAX, TAIL).is_none());
+    assert!(Drain::new(&score, &plan, CUT as i64, 30 * SR as usize + 1).is_none());
+    let frames = CUT + LATENCY + TAIL;
+    let silent = session(false, true).oracle(BLOCK).render(frames);
+    let flat = session(false, false).oracle(BLOCK).render(frames);
+    let uncut = score.oracle(BLOCK).render(frames);
+    let dry = CUT + LATENCY - 1;
+    assert!(silent.0[dry] > 0.01 && silent.1[dry] < -0.01);
+    assert!(uncut.0[dry + 1] < -0.01 && uncut.1[dry + 14] > 0.01);
+    assert_eq!(silent.0[dry + 1], 0.);
+    assert_eq!(silent.1[dry + 14], 0.);
+    for hit in [dry + 6000, dry + 12000] {
+        assert!(silent.0[hit] > 1e-4 && silent.1[hit] < -1e-4);
+        let db = 20. * (silent.0[hit] / flat.0[hit]).log10();
+        assert!((db + 12.).abs() < 0.001, "frame {hit}: {db} dB");
+    }
+    for shapes in [&[BLOCK][..], &[1, 193, 31, 255, 128, 89][..]] {
+        let mut drain = Drain::new(&score, &plan, CUT as i64, TAIL).unwrap();
+        let mut out = [vec![0.; frames], vec![0.; frames]];
+        let mut offset = 0;
+        for &n in shapes.iter().cycle() {
+            let written = alloc_guard::assert_no_alloc(|| drain.block(n));
+            if written == 0 {
+                break;
+            }
+            let rt = &drain.graph.rt;
+            out[0][offset..offset + written].copy_from_slice(&rt.master.l[..written]);
+            out[1][offset..offset + written].copy_from_slice(&rt.master.r[..written]);
+            offset += written;
+        }
+        assert_eq!(offset, frames);
+        exact(&out[0], &out[1], &silent);
+    }
+}

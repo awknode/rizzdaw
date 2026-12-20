@@ -11,6 +11,8 @@ const BLOCK: usize = 256;
 
 #[path = "paced.rs"]
 mod paced;
+#[path = "tailcut.rs"]
+mod tailcut;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
@@ -160,11 +162,15 @@ struct Graph {
 
 impl Graph {
     fn new(f: &Fixture, plan: &RenderPlan) -> Self {
-        Self {
-            rt: runtime(&f.doc, plan).unwrap(),
+        Self::try_new(f, plan).unwrap()
+    }
+
+    fn try_new(f: &Fixture, plan: &RenderPlan) -> Result<Self, &'static str> {
+        Ok(Self {
+            rt: runtime(&f.doc, plan)?,
             meters: RingBuffer::new(128).0,
             cursor: 0,
-        }
+        })
     }
 
     fn block(
@@ -195,6 +201,11 @@ impl Graph {
         if !hit {
             fill(plan, &mut self.rt, key);
         }
+        self.finish(plan, n, end);
+        hit
+    }
+
+    fn finish(&mut self, plan: &RenderPlan, n: usize, end: i64) {
         let time = rizz_plugin_clap::PluginTransport::new(plan.time_map(), self.cursor, true, None);
         render::process_graph(
             plan,
@@ -211,7 +222,6 @@ impl Graph {
             }
         }
         self.cursor = end;
-        hit
     }
 }
 
