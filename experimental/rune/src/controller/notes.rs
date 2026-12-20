@@ -157,6 +157,23 @@ impl Grid {
         window: std::ops::Range<i64>,
         count: usize,
     ) -> Result<Vec<Note>> {
+        self.gated_ratchet_plan(index, window, count, (1, 1))
+    }
+
+    /// A gate changes the sounding length of each strike, never the
+    /// spacing of the next attack. Reject partial ticks before publication.
+    pub fn gated_ratchet_plan(
+        &self,
+        index: usize,
+        window: std::ops::Range<i64>,
+        count: usize,
+        (numerator, denominator): (u32, u32),
+    ) -> Result<Vec<Note>> {
+        ensure!(
+            denominator > 0 && numerator <= denominator,
+            "Gate must be a fraction up to 1/1"
+        );
+        ensure!(numerator > 0, "Zero gate would write silent strikes");
         let note = *self.notes.get(index).context("Select a note again")?;
         ensure!(
             note.start >= window.start && note.fits(window.end.min(self.bars * BAR)),
@@ -174,13 +191,22 @@ impl Grid {
         let mut strikes = Vec::with_capacity(count);
         let mut start = note.start;
         for i in 0..n {
-            let duration = note.duration / n + i64::from(i < note.duration % n);
+            let spacing = note.duration / n + i64::from(i < note.duration % n);
+            let scaled = spacing
+                .checked_mul(i64::from(numerator))
+                .context("Gate exceeds tick range")?;
+            let divisor = i64::from(denominator);
+            ensure!(
+                scaled % divisor == 0,
+                "Gate needs whole ticks for every strike"
+            );
+            let duration = scaled / divisor;
             strikes.push(Note {
                 start,
                 duration,
                 ..note
             });
-            start += duration;
+            start += spacing;
         }
         // Check the first attack at or after each stationary onset. This
         // includes notes sustained across the slipped head of a clip.
@@ -627,10 +653,20 @@ impl DocumentController {
     }
 
     pub fn ratchet_note(&mut self, source: &Arc<Clip>, index: usize, count: usize) -> Result<()> {
+        self.gated_ratchet_note(source, index, count, (1, 1))
+    }
+
+    pub fn gated_ratchet_note(
+        &mut self,
+        source: &Arc<Clip>,
+        index: usize,
+        count: usize,
+        gate: (u32, u32),
+    ) -> Result<()> {
         self.ensure_midi_batch_ready()?;
         let window = self.midi_window(source);
         self.change_midi(source, "Ratchet note", |grid| {
-            let strikes = grid.ratchet_plan(index, window, count)?;
+            let strikes = grid.gated_ratchet_plan(index, window, count, gate)?;
             // Preserve the primary and all stationary indices.
             grid.notes[index] = strikes[0];
             grid.notes.extend(strikes.into_iter().skip(1));

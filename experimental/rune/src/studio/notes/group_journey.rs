@@ -122,11 +122,67 @@ fn ratchet_note_uneven_gates_keep_last_release_and_one_undo() -> anyhow::Result<
 }
 
 #[test]
+fn ratchet_note_gate_keeps_attacks_and_previews_actual_releases() -> anyhow::Result<()> {
+    let mut rt = studio_runtime()?;
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    assert_eq!(expected[0], (64, 240, 360, 87));
+    expected[0].2 = 60;
+    expected.extend([(64, 360, 60, 87), (64, 480, 60, 87)]);
+    rt.click(&cell_key(&rt.state, 64, 240));
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("i".into()));
+    for bad in [
+        "3 0", "3 0/2", "3 3/0", "3 5/4", "3 1/7", "7 1/2", "3 1/2 x", "3 1/2/3",
+    ] {
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(bad);
+        rt.frame(0.016);
+        assert!(rt.find("roll-repeat-ghost-0").is_none(), "{bad}");
+        key(&mut rt, rune::Key::Enter);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()), "{bad}");
+        assert!(rt.find("notes-ratchet-entry").is_some());
+    }
+    key(&mut rt, rune::Key::Command('a'));
+    rt.paste("3 1/2");
+    rt.frame(0.016);
+    assert!(rt.elements().iter().any(|e| !e.exiting
+        && matches!(
+            e.text.as_deref(),
+            Some("First release 300 · last release 540" | "Off 300 → 540")
+        )));
+    assert!(rt.find("roll-repeat-ghost-2").is_some());
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(published(&rt.state), expected);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn ratchet_note_preflight_protects_slips_capacity_and_stationary_releases() -> anyhow::Result<()> {
     let rt = studio_runtime()?;
     let mut grid = Controller::midi_grid(current(&rt.state).unwrap())?;
     let note = grid.notes[1];
     grid.notes = vec![note];
+    // A shorter gate cannot license rewriting an archived note that
+    // straddles either cut. A residual tick must also divide exactly.
+    assert!(grid.gated_ratchet_plan(0, 721..914, 2, (1, 97)).is_err());
+    assert!(grid.gated_ratchet_plan(0, 720..913, 2, (1, 97)).is_err());
+    assert!(grid.gated_ratchet_plan(0, 720..914, 3, (1, 2)).is_err());
+    let strikes = grid.gated_ratchet_plan(0, 720..914, 2, (1, 97))?;
+    assert_eq!(
+        strikes
+            .iter()
+            .map(|s| (s.start, s.duration))
+            .collect::<Vec<_>>(),
+        [(720, 1), (817, 1)]
+    );
     assert!(grid.ratchet_plan(0, 721..914, 3).is_err());
     assert!(grid.ratchet_plan(0, 720..913, 3).is_err());
     assert!(grid.ratchet_plan(0, 720..914, usize::MAX).is_err());

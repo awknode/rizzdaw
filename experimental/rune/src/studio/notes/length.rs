@@ -17,11 +17,34 @@ enum Command {
     Ratchet,
 }
 
-fn strike_count(text: &str) -> Option<usize> {
-    let digits = text.trim();
-    (digits.len() <= 4 && digits.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| digits.parse().ok())
-        .flatten()
+fn parse_ratchet(text: &str) -> Option<(usize, (u32, u32))> {
+    if text.len() > 32 {
+        return None;
+    }
+    let number = |token: &str| {
+        token
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| token.parse::<u32>().ok())
+            .flatten()
+    };
+    let mut fields = text.split_whitespace();
+    let count = fields.next()?;
+    if count.len() > 4 {
+        return None;
+    }
+    let gate = match fields.next() {
+        None => (1, 1),
+        Some("0") => (0, 1),
+        Some(value) => {
+            let (n, d) = value.split_once('/')?;
+            (number(n)?, number(d)?)
+        }
+    };
+    if fields.next().is_some() {
+        return None;
+    }
+    Some((number(count)? as usize, gate))
 }
 
 // Interpret decimal beats exactly; pasted text must not overflow or round
@@ -181,7 +204,7 @@ pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
         },
     };
     s.notice = if ratchet {
-        "Ratchet · enter the total strike count · Enter applies".into()
+        "Ratchet · count and optional gate, e.g. 3 1/2 · Enter applies".into()
     } else {
         format!(
             "Repeat {} notes · count and beats, e.g. 3 1 or 2 0.5 · Enter applies",
@@ -203,6 +226,14 @@ pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
     );
 }
 
+pub(super) fn ratchet_active(s: &Studio) -> bool {
+    s.notes
+        .length
+        .target
+        .as_ref()
+        .is_some_and(|t| matches!(t.command, Command::Ratchet))
+}
+
 pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Option<Vec<MidiNote>> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
@@ -212,11 +243,13 @@ pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Opti
     let source = target.resolve(s)?;
     s.song.ctl.ensure_midi_batch_ready().ok()?;
     if matches!(target.command, Command::Ratchet) {
+        let (count, gate) = parse_ratchet(&entry.edit.text)?;
         return grid
-            .ratchet_plan(
+            .gated_ratchet_plan(
                 *target.group.first()?,
                 s.song.ctl.midi_window(&source),
-                strike_count(&entry.edit.text)?,
+                count,
+                gate,
             )
             .ok();
     }
@@ -240,12 +273,12 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
         return;
     };
     if let Command::Ratchet = target.command {
-        if let Some(count) = strike_count(&s.notes.length.edit.text) {
+        if let Some((count, gate)) = parse_ratchet(&s.notes.length.edit.text) {
             batch::edit_selection(s, &source, |ctl, group| {
                 let [index] = group else {
                     anyhow::bail!("Select one note to subdivide")
                 };
-                ctl.ratchet_note(&source, *index, count)
+                ctl.gated_ratchet_note(&source, *index, count, gate)
             });
             if s.notice.is_empty() {
                 cancel(s);
@@ -254,7 +287,7 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
                 return;
             }
         } else {
-            s.notice = "Enter a whole strike count".into();
+            s.notice = "Enter a whole strike count and optional gate, e.g. 3 1/2".into();
         }
         s.notes.length.error = true;
         s.notes.length.message.clone_from(&s.notice);
@@ -317,8 +350,8 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
         ),
         Command::Ratchet if repeat => (
             "notes-ratchet-entry",
-            "Subdivide the selection into this many strikes".into(),
-            "Type a whole count. Earlier strikes take residual ticks. Enter applies. Escape cancels.",
+            "Subdivide one note: count and optional gate fraction".into(),
+            "Type 3 for full strikes or 3 1/2 for half gates. Every release must land on a whole tick. Enter applies. Escape cancels.",
             "notes-grid",
         ),
         _ => return None,
