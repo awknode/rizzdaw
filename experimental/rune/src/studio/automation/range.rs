@@ -4,7 +4,7 @@ use super::{
     Control, Document, El, MixAutomationLane, PPQ, Palette, Point, Shape, Studio, el, mix,
 };
 use anyhow::{Context, Result, ensure};
-use rizz_core::TrackId;
+use rizz_core::{ConstantTempoMap, Ticks, TimeMap, TrackId};
 use rizz_dsp::forge::params::Descriptor;
 use rizz_engine::automation::MAX_POINTS;
 use rizz_engine::forge_node::lanes::RackInputs;
@@ -115,6 +115,7 @@ pub(super) struct Editor {
     owner: Owner,
     scale: Option<Scale>,
     snapshot: Arc<Document>,
+    rate: u32,
     source: Vec<Point>,
     fields: [TextEdit; 4],
     status: String,
@@ -156,6 +157,35 @@ fn tick(field: &TextEdit) -> Result<i64> {
         .context("Enter a whole tick")?;
     ensure!(t >= 0, "Ticks start at zero");
     Ok(t)
+}
+
+// The mixer compiles point times to rounded frames before interpolation.
+// Keep the stored values in physical units (including Hz) until publication.
+// This pins the requested parameter target, not the filter's slew state.
+fn guard_value(
+    map: &ConstantTempoMap,
+    lane: MixAutomationLane,
+    source: &[Point],
+    tick: i64,
+) -> Result<f64> {
+    let time = |t| map.ticks_to_samples(Ticks(t)).get();
+    let frame = time(tick);
+    let i = source.partition_point(|p| p.tick < tick);
+    if i == 0 || i == source.len() {
+        return source
+            .get(i.saturating_sub(1))
+            .map(|p| p.value)
+            .context("Empty lane");
+    }
+    let [a, b] = [source[i - 1], source[i]].map(|p| Point {
+        tick: time(p.tick),
+        ..p
+    });
+    ensure!(
+        a.tick < frame && frame < b.tick,
+        "Boundary points share a sample"
+    );
+    mix::value_at(lane, &[a, b], frame).context("Empty lane")
 }
 
 impl Editor {
@@ -314,6 +344,7 @@ impl Editor {
         let mut edges = [bounds.start, bounds.end, points.start, mapped_end];
         edges.sort_unstable();
         let mut guards = [None; 4];
+        let map = ConstantTempoMap::new(self.snapshot.tempo(), self.rate)?;
         for (i, tick) in edges.into_iter().enumerate() {
             if (i > 0 && edges[i - 1] == tick)
                 || self.source.binary_search_by_key(&tick, |p| p.tick).is_ok()
@@ -322,7 +353,7 @@ impl Editor {
             }
             // Evaluate every boundary against the original lane, including
             // logarithmic cutoff. A longer loop retains its unused suffix.
-            let value = mix::value_at(control.lane, &self.source, tick).context("Empty lane")?;
+            let value = guard_value(&map, control.lane, &self.source, tick)?;
             guards[i] = Some(Point {
                 tick,
                 value,
@@ -440,6 +471,10 @@ impl Editor {
             Owner::Macro(id, _) => rizz_core::edit::DeviceTarget::Track(id),
             Owner::Mix(c) => {
                 ensure!(c.current(s), "Mixer lane changed · select again");
+                ensure!(
+                    !matches!(action, Action::MoveToLoop) || self.rate == s.song.ctl.render_rate(),
+                    "Sample rate changed · select again"
+                );
                 rizz_core::edit::DeviceTarget::Track(c.track)
             }
         };
@@ -560,6 +595,9 @@ impl Editor {
             );
             if current {
                 let detail = match self.loop_move() {
+                    Ok(_) if self.rate != s.song.ctl.render_rate() => {
+                        "Sample rate changed · select again".into()
+                    }
                     Ok(plan) => {
                         can_move_loop = true;
                         format!(
@@ -687,6 +725,7 @@ pub(crate) fn button(
         .map(|v| TextEdit::new(&v));
         s.automation.range = Some(Editor {
             owner,
+            rate: s.song.ctl.render_rate(),
             scale: Scale::for_owner(owner, &snapshot),
             snapshot: snapshot.clone(),
             source,
@@ -705,6 +744,39 @@ mod tests {
     use crate::{Controller, Score};
 
     #[test]
+    fn mixer_range_guards_use_rounded_sample_times() -> Result<()> {
+        let map = ConstantTempoMap::new(rizz_core::TempoBpm::new(120.)?, 44_100)?;
+        // Independent sample positions: 345, 368, 390. The middle tick is
+        // 23/45 of the way through the ramp, not 1/2.
+        let value = |lane, lo, hi| {
+            guard_value(
+                &map,
+                lane,
+                &[
+                    Point {
+                        tick: 15,
+                        value: lo,
+                        shape: Shape::Linear,
+                    },
+                    Point {
+                        tick: 17,
+                        value: hi,
+                        shape: Shape::Linear,
+                    },
+                ],
+                16,
+            )
+        };
+        assert!((value(MixAutomationLane::Volume, -45., 0.)? + 22.).abs() < 1e-10);
+        assert!((value(MixAutomationLane::Pan, -1., 1.)? - 1. / 45.).abs() < 1e-10);
+        assert!(
+            (value(MixAutomationLane::Filter, 400., 1600.)? - 400. * 2_f64.powf(46. / 45.)).abs()
+                < 1e-9
+        );
+        Ok(())
+    }
+
+    #[test]
     fn mixer_range_uses_physical_units_and_rejects_cross_lane_pastes() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("mix-range-{}", TrackId::new()));
         std::fs::create_dir(&dir)?;
@@ -717,6 +789,7 @@ mod tests {
         };
         let mut editor = Editor {
             owner: Owner::Mix(control),
+            rate: ctl.render_rate(),
             scale: None,
             snapshot: ctl.project().clone(),
             source: vec![Point {
@@ -863,6 +936,7 @@ mod tests {
         let snapshot = s.song.doc().clone();
         let mut editor = Editor {
             owner,
+            rate: s.song.ctl.render_rate(),
             scale: Scale::for_owner(owner, &snapshot),
             snapshot: snapshot.clone(),
             source: source.clone(),
