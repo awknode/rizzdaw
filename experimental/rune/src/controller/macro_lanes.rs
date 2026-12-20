@@ -135,6 +135,62 @@ impl DocumentController {
         self.store_macro_lane(track, lane, "Edit rack macro automation")
     }
 
+    /// Replace a complete lane in one undoable edit. This entry point is for
+    /// racks whose data can change without regenerating a Forge print; Forge
+    /// callers go through the verified reprint edit instead.
+    pub fn replace_macro_points(
+        &mut self,
+        snapshot: &Arc<Document>,
+        track: TrackId,
+        index: usize,
+        points: Vec<Point>,
+    ) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(snapshot, self.project()),
+            "Project changed · select again"
+        );
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let current = self
+            .project()
+            .track(track)
+            .context("Track no longer exists")?;
+        ensure!(
+            !super::forge::has_forge(current),
+            "Forge macro automation requires a verified reprint"
+        );
+        let Some(next) = self.macro_lane_replacement_document(track, index, points)? else {
+            return self.audio.ensure_ready();
+        };
+        self.audio.rebuild(&next)?;
+        self.retire_empty_macro_mirror(track, &next);
+        self.history
+            .push("Edit macro automation range", next.into());
+        Ok(())
+    }
+
+    pub(super) fn macro_lane_replacement_document(
+        &self,
+        track: TrackId,
+        index: usize,
+        points: Vec<Point>,
+    ) -> Result<Option<Document>> {
+        let Resolved { mut lane, .. } = self.resolve_macro_lane(track, index)?;
+        if points == lane.points {
+            return Ok(None);
+        }
+        ensure!(
+            points.len() <= rizz_engine::automation::MAX_POINTS
+                && points.windows(2).all(|pair| pair[0].tick < pair[1].tick)
+                && points.iter().all(valid_point),
+            "Invalid macro automation range"
+        );
+        lane.points = points;
+        self.macro_lane_document(track, lane)
+    }
+
     pub(super) fn macro_lane_edit_document(
         &self,
         track: TrackId,
@@ -221,6 +277,15 @@ impl DocumentController {
         self.store_macro_lane(track, merged.clone(), "Record rack macro automation")
     }
 
+    pub(super) fn retire_empty_macro_mirror(&mut self, id: TrackId, doc: &Document) {
+        let empty = doc
+            .track(id)
+            .is_some_and(|track| Lanes::read(track).is_ok_and(|lanes| lanes.lanes.is_empty()));
+        if empty && let Some(fields) = self.extensions.tracks.get_mut(&id) {
+            fields.remove(macro_lanes::KEY);
+        }
+    }
+
     fn macro_lane_document(&self, id: TrackId, lane: Lane) -> Result<Option<Document>> {
         let mut tracks = self.project().tracks().to_vec();
         let track = tracks
@@ -250,6 +315,7 @@ impl DocumentController {
             return self.audio.ensure_ready();
         };
         self.audio.rebuild(&next)?;
+        self.retire_empty_macro_mirror(id, &next);
         self.history.push(label, next.into());
         Ok(())
     }
@@ -393,6 +459,34 @@ mod tests {
         )?;
         assert!(cleared.get("org.rizzdaw.rack-macro-lanes").is_none());
         assert_eq!(cleared["vendor"], json!({"payload": [3, true]}));
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_last_reopened_macro_cannot_resurrect_it_on_save() -> Result<()> {
+        let (_dir, mut original, id) = session()?;
+        let p = point(120, 0.75);
+        original.edit_rack_macro_lane(id, 3, None, Some(p))?;
+        let mut reopened = DocumentController::open(original.save_copy()?, true)?;
+        let before = reopened.project().clone();
+        reopened.replace_macro_points(&before, id, 3, vec![])?;
+        let cleared = DocumentController::open(reopened.save_copy()?, true)?;
+        assert!(lane(&cleared, id, 3)?.points.is_empty());
+        let data: Value = serde_json::from_str(
+            cleared
+                .project()
+                .track(id)
+                .unwrap()
+                .passthrough()
+                .as_json()
+                .unwrap(),
+        )?;
+        assert_eq!(data["vendor"], json!({"payload":[3,true]}));
+        assert!(reopened.undo()?);
+        assert_eq!(lane(&reopened, id, 3)?.points, [p]);
+        assert!(reopened.redo()?);
+        reopened.edit_rack_macro_lane(id, 3, None, Some(point(480, 0.5)))?;
+        assert_eq!(lane(&reopened, id, 3)?.points, [point(480, 0.5)]);
         Ok(())
     }
 

@@ -108,6 +108,7 @@ pub struct Studio {
     record: record::State,
     midiin: midiin::State,
     automation: automation::State,
+    automation_copy: Option<automation::range::Phrase>,
     bounce: bounce::State,
     comp: comp::State,
     relink: relink::State,
@@ -314,6 +315,7 @@ impl Studio {
             record: Default::default(),
             midiin: Default::default(),
             automation: Default::default(),
+            automation_copy: None,
             bounce: Default::default(),
             comp: Default::default(),
             relink: Default::default(),
@@ -535,6 +537,9 @@ impl Studio {
 
     /// A vertical move keeps musical time even across gaps and empty returns.
     fn select_track(&mut self, track: usize) {
+        if track != self.track {
+            self.automation.cancel_range();
+        }
         self.edit.group.clear();
         self.track = track;
         self.clip = self.song.doc().tracks()[track]
@@ -837,6 +842,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 }
                 if s.tour.is_some() {
                     tour::dismiss(s);
+                    return true;
+                }
+                if s.automation.dismiss_range() {
+                    tx.return_focus("auto-range", true);
                     return true;
                 }
                 s.switch(Page::Arrange);

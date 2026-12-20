@@ -128,6 +128,9 @@ impl Studio {
             self.notice = "Finish or discard the automation pass first".into();
             return;
         }
+        if self.page != page {
+            self.automation.cancel_range();
+        }
         self.page = page;
         self.pending = self.pending.max(1);
         if page == Page::Arrange || page == Page::Edit {

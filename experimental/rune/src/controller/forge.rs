@@ -40,6 +40,10 @@ pub enum ForgeEdit {
         old: Option<rizz_engine::automation::Point>,
         new: Option<rizz_engine::automation::Point>,
     },
+    ReplaceMacroLane {
+        index: usize,
+        points: Vec<rizz_engine::automation::Point>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -623,6 +627,20 @@ impl DocumentController {
                     "Edit rack macro automation".to_owned(),
                 )
             }
+            ForgeEdit::ReplaceMacroLane { index, points } => {
+                let slot = current.context("Track has no Forge instrument")?;
+                ensure!(slot.enabled, "Enable Forge before editing macros");
+                ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
+                let Some(next) = self.macro_lane_replacement_document(track, index, points)? else {
+                    return self.audio.ensure_ready();
+                };
+                edited = next;
+                (
+                    Some(slot.slot()),
+                    slot.slot(),
+                    "Edit macro automation range".to_owned(),
+                )
+            }
         };
 
         let work = Work {
@@ -746,6 +764,7 @@ impl DocumentController {
                 self.audio.cache.evict(media.id());
                 return Err(error);
             }
+            self.retire_empty_macro_mirror(pending.track, &next);
             self.warnings
                 .extend(prepared.output.warnings.iter().map(ToString::to_string));
             self.import_remaining = remaining;
@@ -931,6 +950,48 @@ mod tests {
         assert!(ctl.undo()?);
         assert!(Arc::ptr_eq(&before, ctl.project()));
         assert!(path.is_file(), "redo still owns the accepted print");
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_macro_lane_range_reprints_verifies_undo_and_reopen() -> Result<()> {
+        let dir = folder("macro-range")?;
+        let (mut ctl, original, _) = draft_fixture(&dir.0)?;
+        let track = original.track;
+        let before = ctl.project().clone();
+        let depth = ctl.history.undo_len();
+        let points = vec![
+            rizz_engine::automation::Point {
+                tick: 0,
+                value: 0.2,
+                shape: rizz_engine::automation::Shape::Linear,
+            },
+            rizz_engine::automation::Point {
+                tick: 480,
+                value: 0.7,
+                shape: rizz_engine::automation::Shape::Curved,
+            },
+        ];
+        ctl.start_forge_edit(
+            track,
+            ForgeEdit::ReplaceMacroLane {
+                index: 1,
+                points: points.clone(),
+            },
+        )?;
+        assert!(ctl.forge_edit_active());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        let done = finish(&mut ctl)?;
+        assert_eq!(done.label, "Edit macro automation range");
+        assert_eq!(ctl.history.undo_len(), depth + 1);
+        assert_eq!(ctl.rack_macro_lane(track, 1)?.points, points);
+        let copy = ctl.save_copy()?;
+        let reopened = DocumentController::open(copy, true)?;
+        assert_eq!(reopened.rack_macro_lane(track, 1)?.points, points);
+        assert!(ctl.undo()?);
+        assert!(ctl.rack_macro_lane(track, 1)?.points.is_empty());
+        assert!(ctl.redo()?);
+        assert_eq!(ctl.rack_macro_lane(track, 1)?.points, points);
         Ok(())
     }
 

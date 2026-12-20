@@ -9,8 +9,12 @@ use rizzdaw_rune::controller::routing::MixAutomationLane;
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
 
+#[path = "automation/range.rs"]
+pub(super) mod range;
+
 #[derive(Default)]
 pub struct State {
+    range: Option<range::Editor>,
     master: bool,
     pub(super) rack: bool,
     mixer: bool,
@@ -24,6 +28,16 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn cancel_range(&mut self) {
+        self.range = None;
+    }
+
+    pub(super) fn dismiss_range(&mut self) -> bool {
+        let open = self.range.is_some();
+        self.range = None;
+        open
+    }
+
     pub fn active(&self) -> bool {
         self.pass.is_some() || self.macro_lanes.active()
     }
@@ -163,7 +177,7 @@ struct Drag {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct EffectControl {
+pub(crate) struct EffectControl {
     target: DeviceTarget,
     device: DeviceId,
     desc: &'static ParamDesc,
@@ -323,6 +337,7 @@ pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
                 _ => {
                     s.automation.rack = true;
                     s.automation.mixer = false;
+                    s.automation.range = None;
                     s.automation.selected = None;
                     s.automation.tick = None;
                     s.automation.drag = None;
@@ -392,6 +407,9 @@ fn mix_value_at(lane: MixAutomationLane, points: &[MixPoint], tick: i64) -> Opti
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    if let Some(editor) = &s.automation.range {
+        return editor.view(s, p, w, h);
+    }
     if s.automation.rack {
         return super::macro_lanes::view(s, p, w, h);
     }
@@ -717,6 +735,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.control(key, label, 40., false, move |s| s.automation.zoom = zoom)
                 .absolute(x * u, 62. * u),
         );
+    }
+    if let Some(effect) = c.effect() {
+        panel = panel.child(range::button(
+            s,
+            p,
+            range::Owner::Fx(effect),
+            selected,
+            start,
+            span,
+            w,
+        ));
     }
     let base = *base;
     panel = panel.child(
@@ -1402,6 +1431,171 @@ mod tests {
         Ok(())
     }
 
+    fn key(rt: &mut rune::Runtime<Studio>, key: rune::Key) {
+        let event = rune::KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
+    fn focused_key(rt: &rune::Runtime<Studio>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.focused)
+            .and_then(|element| element.key)
+    }
+
+    fn replace_focused_text(rt: &mut rune::Runtime<Studio>, text: &str) {
+        key(rt, rune::Key::Command('a'));
+        rt.paste(text);
+        rt.frame(0.016);
+    }
+
+    fn replace_field(rt: &mut rune::Runtime<Studio>, index: usize, text: &str) {
+        let key = format!("range-field-{index}");
+        rt.click(&key);
+        assert_eq!(focused_key(rt).as_deref(), Some(key.as_str()));
+        replace_focused_text(rt, text);
+        assert_eq!(focused_key(rt).as_deref(), Some(key.as_str()));
+    }
+
+    #[test]
+    fn graphical_range_fields_keyboard_clipboard_bounds_and_track_change() -> anyhow::Result<()> {
+        use crate::{Controller, Score};
+        use rune::{Env, Runtime};
+        let folder = std::env::temp_dir().join(format!("range-points-{}", ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        let file = Controller::create(&folder.join("Song.rizz"))?;
+        let mut studio = Studio::new(Score::load(&file, true)?);
+        let target = DeviceTarget::Track(studio.song.doc().tracks()[0].id());
+        let gain = studio
+            .song
+            .ctl
+            .insert_builtin(target, 0, BuiltinKind::GainPan)?;
+        for (tick, value) in [(0, -6.), (240, 0.), (480, 6.)] {
+            studio.song.ctl.edit_automation(
+                target,
+                gain,
+                "gain_db",
+                None,
+                Some(Point {
+                    tick,
+                    value,
+                    shape: Shape::Linear,
+                }),
+            )?;
+        }
+        studio.song.ctl.add_track("Second")?;
+        studio.switch(Page::Automation);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.state.notice.clear();
+        let before = effect_points(&rt, target, gain, "gain_db");
+        assert_eq!(before.len(), 3);
+
+        rt.click("auto-range");
+        assert_eq!(focused_key(&rt).as_deref(), Some("range-field-0"));
+        for expected in ["range-field-1", "range-field-2", "range-field-3"] {
+            key(&mut rt, rune::Key::Tab);
+            assert_eq!(focused_key(&rt).as_deref(), Some(expected));
+        }
+
+        replace_field(&mut rt, 0, "0");
+        replace_field(&mut rt, 1, "480");
+        replace_field(&mut rt, 3, "25");
+        let undo_before_value = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("range-value");
+        assert!(
+            rt.state.automation.range.is_some(),
+            "an out-of-bounds value keeps the editor open for correction"
+        );
+        assert_eq!(focused_key(&rt).as_deref(), Some("range-field-3"));
+        assert_eq!(effect_points(&rt, target, gain, "gain_db"), before);
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before_value,
+            "a rejected value does not write history"
+        );
+
+        replace_field(&mut rt, 3, "24");
+        rt.click("range-value");
+        assert!(rt.state.automation.range.is_none());
+        assert_eq!(focused_key(&rt).as_deref(), Some("auto-range"));
+        let valued = effect_points(&rt, target, gain, "gain_db");
+        assert_eq!(valued[0].value, 24.);
+        assert_eq!(valued[1].value, 24.);
+        assert_eq!(valued[2].value, 6.);
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before_value + 1,
+            "setting a range value is one undoable edit"
+        );
+
+        rt.click("auto-range");
+        replace_field(&mut rt, 0, "960");
+        replace_field(&mut rt, 1, "0");
+        let unchanged = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("range-duplicate");
+        assert!(
+            rt.state.automation.range.is_some(),
+            "an out-of-order range keeps the editor open for correction"
+        );
+        assert_eq!(focused_key(&rt).as_deref(), Some("range-field-1"));
+        assert_eq!(effect_points(&rt, target, gain, "gain_db"), valued);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), unchanged);
+
+        replace_field(&mut rt, 0, "0");
+        replace_field(&mut rt, 1, "480");
+        replace_field(&mut rt, 2, "1440");
+        key(&mut rt, rune::Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("range-field-3"));
+        key(&mut rt, rune::Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("range-copy"));
+        key(&mut rt, rune::Key::Enter);
+        assert!(
+            rt.state.automation.range.is_some(),
+            "copy keeps the range editor open"
+        );
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("range-copy"),
+            "copying to the lane clipboard must not drop keyboard focus"
+        );
+        key(&mut rt, rune::Key::Tab);
+        key(&mut rt, rune::Key::Tab);
+        assert_eq!(focused_key(&rt).as_deref(), Some("range-paste"));
+        key(&mut rt, rune::Key::Enter);
+        assert!(rt.state.automation.range.is_none());
+        assert_eq!(focused_key(&rt).as_deref(), Some("auto-range"));
+        let pasted = effect_points(&rt, target, gain, "gain_db");
+        assert_eq!(
+            pasted.iter().map(|p| p.tick).collect::<Vec<_>>(),
+            [0, 240, 480, 1440, 1680]
+        );
+        assert_eq!(pasted[3].value, 24.);
+        assert_eq!(pasted[4].value, 24.);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(effect_points(&rt, target, gain, "gain_db"), valued);
+
+        rt.click("auto-range");
+        assert!(rt.state.automation.range.is_some());
+        key(&mut rt, rune::Key::Escape);
+        assert!(rt.state.automation.range.is_none());
+        assert_eq!(focused_key(&rt).as_deref(), Some("auto-range"));
+
+        rt.click("auto-range");
+        assert!(rt.state.automation.range.is_some());
+        rt.state.select_track(1);
+        rt.frame(0.016);
+        assert!(
+            rt.state.automation.range.is_none(),
+            "changing tracks closes a range edit owned by the previous track"
+        );
+        drop(rt);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
     #[test]
     fn graphical_forge_macro_points_curve_move_delete_undo_and_reopen() -> anyhow::Result<()> {
         use crate::{Controller, Score};
@@ -1482,11 +1676,38 @@ mod tests {
         assert!(lane(&rt).is_empty());
         assert!(rt.state.song.ctl.undo()?);
         assert_eq!(lane(&rt), moved);
+
+        let undo_before_range = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("auto-range");
+        let first = moved[0].tick;
+        replace_field(&mut rt, 0, &first.to_string());
+        replace_field(&mut rt, 1, &(first + 1).to_string());
+        replace_field(&mut rt, 2, &(first + 960).to_string());
+        rt.click("range-copy");
+        assert!(rt.state.automation.range.is_some());
+        rt.click("range-paste");
+        assert!(rt.state.automation.range.is_none());
+        settle_forge_print(&mut rt);
+        let duplicated = lane(&rt);
+        assert_eq!(
+            duplicated.len(),
+            2,
+            "range paste duplicates the Forge point"
+        );
+        assert_eq!(duplicated[0], moved[0]);
+        assert_eq!(duplicated[1].tick, first + 960);
+        assert_eq!(duplicated[1].value, moved[0].value);
+        assert_eq!(duplicated[1].shape, moved[0].shape);
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before_range + 1,
+            "the verified Forge range reprint is one undo entry"
+        );
         let copy = rt.state.song.ctl.save_copy()?;
         let reopened = Controller::open(copy, true)?;
         assert_eq!(
             reopened.rack_macro_lane(track, 1)?.points,
-            moved,
+            duplicated,
             "Forge macro lane survives reopen"
         );
         drop(rt);

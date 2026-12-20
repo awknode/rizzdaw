@@ -309,6 +309,17 @@ impl Palette {
         active: bool,
         action: impl Fn(&mut Studio) + 'static,
     ) -> El {
+        self.control_tx(key, name, width, active, move |s, _| action(s))
+    }
+
+    pub(super) fn control_tx(
+        &self,
+        key: &str,
+        name: &str,
+        width: f32,
+        active: bool,
+        action: impl Fn(&mut Studio, &mut rune::Tx) + 'static,
+    ) -> El {
         let u = self.scale;
         el().key(key.to_owned())
             .size(width * u, 28. * u)
@@ -331,7 +342,7 @@ impl Palette {
             })
             .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
                 let before = (s.first, s.zoom, s.left);
-                action(s);
+                action(s, tx);
                 if before != (s.first, s.zoom, s.left) {
                     tx.instant();
                 }

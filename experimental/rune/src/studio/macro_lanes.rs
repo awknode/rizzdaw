@@ -489,6 +489,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(x * u, 62. * u),
         );
     }
+    panel = panel.child(automation::range::button(
+        s,
+        p,
+        automation::range::Owner::Macro(id, index + 1),
+        selected,
+        start,
+        span,
+        w,
+    ));
     let base = f64::from(rack.macros[index]);
     let capture_lane = lane.clone();
     panel = panel.child(
