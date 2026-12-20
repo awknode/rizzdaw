@@ -64,11 +64,12 @@ use super::lfo::{
     LfoRateContext, LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane,
     LfoRateIncrementStripContext, LfoScalarTaper, LfoSectionView, LfoSyncDivisionTempoState,
     LfoSyncFitPairPreview, LfoSyncFitPairRequest, LfoSyncFitPairState, LfoSyncFitState,
-    LfoSyncFitView, LfoSyncPreviewState, LfoSyncRatioState, LfoSyncToFreeConversion,
-    LfoTransportState, lfo_choice_cycle_view, lfo_division_rate_conversion,
-    lfo_nearest_sync_preview, lfo_rate_increment_strip_view_with_sync_tempo, lfo_section_frame,
-    lfo_section_required_height, lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_pair_view,
-    lfo_sync_ratio_view, lfo1_section_view,
+    LfoSyncFitView, LfoSyncPreviewState, LfoSyncRatioState, LfoSyncSpanPairState,
+    LfoSyncToFreeConversion, LfoTransportState, lfo_choice_cycle_view,
+    lfo_division_rate_conversion, lfo_nearest_sync_preview,
+    lfo_rate_increment_strip_view_with_sync_tempo, lfo_section_frame, lfo_section_required_height,
+    lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_pair_view, lfo_sync_ratio_view,
+    lfo_sync_span_pair_view, lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -7397,6 +7398,413 @@ fn validate_lfo_sync_fit_vectors(target: Target) -> Result<LfoSyncFitVectorEvide
     Ok(evidence)
 }
 
+/// One read-only paired common-span vector. The complete serializable view is
+/// retained so hosts can compare exact spans, assignments and alternatives.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncSpanPairVectorCase {
+    pub id: &'static str,
+    pub request: LfoSyncFitPairRequest,
+    pub view: Option<super::lfo::LfoSyncSpanPairView>,
+    pub error: Option<String>,
+    pub view_nonmutating: bool,
+}
+
+fn lfo_sync_span_pair_case(
+    target: Target,
+    id: &'static str,
+    request: LfoSyncFitPairRequest,
+) -> Result<LfoSyncSpanPairVectorCase, String> {
+    let draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let result = lfo_sync_span_pair_view(request, LogicalRect::new(0., 0., 320., 36.));
+    let view_nonmutating = draft.patch() == &before && draft.edit_revision() == before_revision;
+    let (view, error) = match result {
+        Ok(view) => (Some(view), None),
+        Err(error) => (None, Some(error)),
+    };
+    Ok(LfoSyncSpanPairVectorCase {
+        id,
+        request,
+        view,
+        error,
+        view_nonmutating,
+    })
+}
+
+fn lfo_sync_span_pair_vector_case<'a>(
+    cases: &'a [LfoSyncSpanPairVectorCase],
+    id: &str,
+) -> Result<&'a LfoSyncSpanPairVectorCase, String> {
+    cases
+        .iter()
+        .find(|case| case.id == id)
+        .ok_or_else(|| format!("missing synchronized span pair vector case {id}"))
+}
+
+fn lfo_sync_span_pair_vector_view<'a>(
+    cases: &'a [LfoSyncSpanPairVectorCase],
+    id: &str,
+) -> Result<&'a super::lfo::LfoSyncSpanPairView, String> {
+    lfo_sync_span_pair_vector_case(cases, id)?
+        .view
+        .as_ref()
+        .ok_or_else(|| format!("synchronized span pair vector case {id} rejected unexpectedly"))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncSpanPairVectorEvidence {
+    pub case_count: usize,
+    pub cases_exact: bool,
+    pub all_common_spans_exact: bool,
+    pub exact_span_explicit: bool,
+    pub equal_count_all_divisions_exact: bool,
+    pub fractional_exact_span_exact: bool,
+    pub unavailable_neighbors_exact: bool,
+    pub fractional_unavailable_neighbors_exact: bool,
+    pub span_boundaries_explicit: bool,
+    pub no_common_explicit: bool,
+    pub large_counts_exact: bool,
+    pub invalid_inputs_rejected: bool,
+    pub views_nonmutating: bool,
+    pub no_lfo_mutation: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub cases: Vec<LfoSyncSpanPairVectorCase>,
+}
+
+fn span_pair_assignment_exact(
+    view: &super::lfo::LfoSyncSpanPairView,
+    span: &super::lfo::LfoSyncSpanPairSpanView,
+) -> bool {
+    let Ok(span_ticks) = span.span_ticks.parse::<u128>() else {
+        return false;
+    };
+    let cycles_a = view.requested_cycles_a.parse::<u128>().unwrap_or_default();
+    let cycles_b = view.requested_cycles_b.parse::<u128>().unwrap_or_default();
+    !span.assignments.is_empty()
+        && span.assignments.iter().all(|assignment| {
+            assignment.wire_a.as_str() == Some(assignment.division_a.as_str())
+                && assignment.wire_b.as_str() == Some(assignment.division_b.as_str())
+                && cycles_a * assignment.ticks_a as u128 == span_ticks
+                && cycles_b * assignment.ticks_b as u128 == span_ticks
+        })
+}
+
+fn validate_lfo_sync_span_pair_vectors(
+    target: Target,
+) -> Result<LfoSyncSpanPairVectorEvidence, String> {
+    let large_cycles = u64::MAX - 3;
+    let large_span_beats = large_cycles / 4;
+    let cases = vec![
+        lfo_sync_span_pair_case(
+            target,
+            "exact-basic-ratio",
+            sync_fit_pair_request(1, 4, 2, 8, 1, 1),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "exact-equal-counts",
+            sync_fit_pair_request(1, 1, 2, 1, 1, 4),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "exact-fractional-span",
+            sync_fit_pair_request(1, 3, 2, 6, 1, 2),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "unavailable-between",
+            sync_fit_pair_request(1, 4, 2, 8, 7, 8),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "unavailable-fractional-between",
+            sync_fit_pair_request(1, 3, 2, 6, 5, 8),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "unavailable-before-first",
+            sync_fit_pair_request(1, 4, 2, 8, 1, 4),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "unavailable-after-last",
+            sync_fit_pair_request(1, 4, 2, 8, 32, 1),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "no-common-prime-ratio",
+            sync_fit_pair_request(1, 1, 2, 5, 1, 1),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "exact-large-counts",
+            sync_fit_pair_request(3, large_cycles, 4, large_cycles, large_span_beats, 1),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "invalid-zero-cycles-a",
+            sync_fit_pair_request(1, 0, 2, 4, 1, 1),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "invalid-zero-cycles-b",
+            sync_fit_pair_request(1, 4, 2, 0, 1, 1),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "invalid-zero-span",
+            sync_fit_pair_request(1, 4, 2, 8, 0, 1),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "invalid-zero-denominator",
+            sync_fit_pair_request(1, 4, 2, 8, 1, 0),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "invalid-duplicate-lfo",
+            sync_fit_pair_request(1, 4, 1, 8, 1, 1),
+        )?,
+        lfo_sync_span_pair_case(
+            target,
+            "invalid-lfo-index",
+            sync_fit_pair_request(1, 4, 5, 8, 1, 1),
+        )?,
+    ];
+    let expected_ids = [
+        "exact-basic-ratio",
+        "exact-equal-counts",
+        "exact-fractional-span",
+        "unavailable-between",
+        "unavailable-fractional-between",
+        "unavailable-before-first",
+        "unavailable-after-last",
+        "no-common-prime-ratio",
+        "exact-large-counts",
+        "invalid-zero-cycles-a",
+        "invalid-zero-cycles-b",
+        "invalid-zero-span",
+        "invalid-zero-denominator",
+        "invalid-duplicate-lfo",
+        "invalid-lfo-index",
+    ];
+    let cases_exact = cases.len() == expected_ids.len()
+        && cases
+            .iter()
+            .zip(expected_ids)
+            .all(|(case, expected)| case.id == expected);
+    let valid_views = cases
+        .iter()
+        .filter_map(|case| case.view.as_ref())
+        .collect::<Vec<_>>();
+    let all_common_spans_exact = valid_views.iter().all(|view| {
+        view.common_span_count == view.common_spans.len()
+            && view.common_spans.windows(2).all(|pair| {
+                pair[0].span_ticks.parse::<u128>().unwrap_or(u128::MAX)
+                    < pair[1].span_ticks.parse::<u128>().unwrap_or_default()
+            })
+            && view
+                .common_spans
+                .iter()
+                .all(|span| span_pair_assignment_exact(view, span))
+    });
+    let basic = lfo_sync_span_pair_vector_view(&cases, "exact-basic-ratio")?;
+    let basic_matching = basic
+        .matching_span
+        .as_ref()
+        .ok_or("missing basic exact matching span")?;
+    let exact_span_explicit = basic.state == LfoSyncSpanPairState::ExactSpan
+        && basic.common_span_count == 18
+        && basic.matching_span_index == Some(4)
+        && basic_matching.span_ticks == "960"
+        && basic_matching.span_beats_text == "1"
+        && basic_matching.assignments.len() == 1
+        && basic_matching.assignments[0].division_a == "1/16"
+        && basic_matching.assignments[0].division_b == "1/32"
+        && basic.smaller_span.is_none()
+        && basic.larger_span.is_none()
+        && basic.text.contains("exact common span");
+    let equal = lfo_sync_span_pair_vector_view(&cases, "exact-equal-counts")?;
+    let equal_matching = equal
+        .matching_span
+        .as_ref()
+        .ok_or("missing equal-count matching span")?;
+    let equal_count_all_divisions_exact = equal.state == LfoSyncSpanPairState::ExactSpan
+        && equal.common_span_count == 21
+        && equal_matching.span_ticks == "240"
+        && equal_matching.assignments.len() == 1
+        && equal_matching.assignments[0].division_a == "1/16"
+        && equal_matching.assignments[0].division_b == "1/16"
+        && equal.common_spans.iter().all(|span| {
+            span.assignments.len() == 1
+                && span.assignments[0].division_a == span.assignments[0].division_b
+        });
+    let fractional = lfo_sync_span_pair_vector_view(&cases, "exact-fractional-span")?;
+    let fractional_matching = fractional
+        .matching_span
+        .as_ref()
+        .ok_or("missing fractional matching span")?;
+    let fractional_exact_span_exact = fractional.state == LfoSyncSpanPairState::ExactSpan
+        && fractional.requested_span_beats_text == "1/2"
+        && fractional_matching.span_ticks == "480"
+        && fractional_matching.span_beats_text == "1/2"
+        && fractional_matching.assignments[0].division_a == "1/16T"
+        && fractional_matching.assignments[0].division_b == "1/32T";
+    let between = lfo_sync_span_pair_vector_view(&cases, "unavailable-between")?;
+    let between_smaller = between
+        .smaller_span
+        .as_ref()
+        .ok_or("missing smaller common span")?;
+    let between_larger = between
+        .larger_span
+        .as_ref()
+        .ok_or("missing larger common span")?;
+    let unavailable_neighbors_exact = between.state == LfoSyncSpanPairState::UnavailableSpan
+        && between.matching_span.is_none()
+        && between_smaller.span_ticks == "720"
+        && between_smaller.span_beats_text == "3/4"
+        && between_smaller.assignments[0].division_a == "1/32D"
+        && between_smaller.assignments[0].division_b == "1/64D"
+        && between_larger.span_ticks == "960"
+        && between_larger.span_beats_text == "1"
+        && between_larger.assignments[0].division_a == "1/16"
+        && between_larger.assignments[0].division_b == "1/32";
+    let fractional_between =
+        lfo_sync_span_pair_vector_view(&cases, "unavailable-fractional-between")?;
+    let fractional_unavailable_neighbors_exact = fractional_between.state
+        == LfoSyncSpanPairState::UnavailableSpan
+        && fractional_between
+            .smaller_span
+            .as_ref()
+            .is_some_and(|span| span.span_ticks == "540" && span.span_beats_text == "9/16")
+        && fractional_between
+            .larger_span
+            .as_ref()
+            .is_some_and(|span| span.span_ticks == "720" && span.span_beats_text == "3/4");
+    let before = lfo_sync_span_pair_vector_view(&cases, "unavailable-before-first")?;
+    let after = lfo_sync_span_pair_vector_view(&cases, "unavailable-after-last")?;
+    let span_boundaries_explicit = before.state == LfoSyncSpanPairState::UnavailableSpan
+        && before.smaller_span.is_none()
+        && before.larger_span.as_ref().is_some_and(|span| {
+            span.span_ticks == "320"
+                && span.span_beats_text == "1/3"
+                && span.assignments[0].division_a == "1/32T"
+                && span.assignments[0].division_b == "1/64T"
+        })
+        && after.state == LfoSyncSpanPairState::UnavailableSpan
+        && after.larger_span.is_none()
+        && after.smaller_span.as_ref().is_some_and(|span| {
+            span.span_ticks == "23040"
+                && span.span_beats_text == "24"
+                && span.assignments[0].division_a == "1/1D"
+                && span.assignments[0].division_b == "1/2D"
+        });
+    let no_common = lfo_sync_span_pair_vector_view(&cases, "no-common-prime-ratio")?;
+    let no_common_explicit = no_common.state == LfoSyncSpanPairState::NoCommonSpan
+        && no_common.common_span_count == 0
+        && no_common.common_spans.is_empty()
+        && no_common.matching_span.is_none()
+        && no_common.smaller_span.is_none()
+        && no_common.larger_span.is_none()
+        && no_common.text == "no common exact span";
+    let large = lfo_sync_span_pair_vector_view(&cases, "exact-large-counts")?;
+    let large_matching = large
+        .matching_span
+        .as_ref()
+        .ok_or("missing large-count matching span")?;
+    let large_span_ticks = (u128::from(large_cycles) * 240).to_string();
+    let large_counts_exact = large.state == LfoSyncSpanPairState::ExactSpan
+        && large.common_span_count == 21
+        && large.matching_span_index == Some(7)
+        && large_matching.span_ticks == large_span_ticks
+        && large_matching.assignments[0].division_a == "1/16"
+        && large_matching.assignments[0].division_b == "1/16"
+        && large.requested_span_beats_text == large_span_beats.to_string();
+    let invalid_inputs_rejected = [
+        ("invalid-zero-cycles-a", "cycle counts must be positive"),
+        ("invalid-zero-cycles-b", "cycle counts must be positive"),
+        ("invalid-zero-span", "beat span must be positive"),
+        ("invalid-zero-denominator", "denominator must be positive"),
+        ("invalid-duplicate-lfo", "two distinct LFOs"),
+        ("invalid-lfo-index", "indices 1..=4"),
+    ]
+    .into_iter()
+    .map(|(id, expected)| {
+        lfo_sync_span_pair_vector_case(&cases, id).map(|case| {
+            case.error
+                .as_deref()
+                .is_some_and(|error| error.contains(expected))
+                && case.view.is_none()
+        })
+    })
+    .collect::<Result<Vec<_>, String>>()?
+    .into_iter()
+    .all(|valid| valid);
+    let views_nonmutating = cases.iter().all(|case| case.view_nonmutating);
+    let no_lfo_mutation = valid_views.iter().all(|view| {
+        view.application_policy.contains("read-only")
+            && view.application_policy.contains("neither LFO")
+            && view.tempo_independent
+    });
+    let accessibility_explicit = valid_views.iter().all(|view| {
+        view.accessibility_text.contains("LFO")
+            && view.accessibility_text.contains("read-only")
+            && match view.state {
+                LfoSyncSpanPairState::ExactSpan => {
+                    view.accessibility_text.contains("Exact common beat span")
+                }
+                LfoSyncSpanPairState::UnavailableSpan => {
+                    view.accessibility_text.contains("nearest")
+                        && view.accessibility_text.contains("alternative")
+                }
+                LfoSyncSpanPairState::NoCommonSpan => view
+                    .accessibility_text
+                    .contains("No pair of canonical synchronized divisions"),
+            }
+    });
+    let evidence = LfoSyncSpanPairVectorEvidence {
+        case_count: cases.len(),
+        cases_exact,
+        all_common_spans_exact,
+        exact_span_explicit,
+        equal_count_all_divisions_exact,
+        fractional_exact_span_exact,
+        unavailable_neighbors_exact,
+        fractional_unavailable_neighbors_exact,
+        span_boundaries_explicit,
+        no_common_explicit,
+        large_counts_exact,
+        invalid_inputs_rejected,
+        views_nonmutating,
+        no_lfo_mutation,
+        accessibility_explicit,
+        contract: "paired span derivation enumerates every exact common beat span over canonical base synchronized divisions on the 960-PPQ grid using exact integer/rational arithmetic, classifies the requested span as exact or unavailable, exposes nearest smaller/larger exact common-span alternatives without applying them, makes no-common and boundary states explicit, rejects invalid inputs, is tempo independent, read-only and never changes either LFO",
+        cases,
+    };
+    if !evidence.cases_exact
+        || !evidence.all_common_spans_exact
+        || !evidence.exact_span_explicit
+        || !evidence.equal_count_all_divisions_exact
+        || !evidence.fractional_exact_span_exact
+        || !evidence.unavailable_neighbors_exact
+        || !evidence.fractional_unavailable_neighbors_exact
+        || !evidence.span_boundaries_explicit
+        || !evidence.no_common_explicit
+        || !evidence.large_counts_exact
+        || !evidence.invalid_inputs_rejected
+        || !evidence.views_nonmutating
+        || !evidence.no_lfo_mutation
+        || !evidence.accessibility_explicit
+    {
+        return Err(format!(
+            "LFO synchronized span pair vector mismatch: {evidence:?}"
+        ));
+    }
+    Ok(evidence)
+}
+
 /// One capture-only paired synchronized-fit vector. The full serializable
 /// preview is retained for exact consumer comparison.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -8159,6 +8567,7 @@ pub struct LfoSectionVectorReport {
     pub sync_ratio: LfoSyncRatioVectorEvidence,
     pub sync_fit: LfoSyncFitVectorEvidence,
     pub sync_fit_pair: LfoSyncFitPairVectorEvidence,
+    pub sync_span_pair: LfoSyncSpanPairVectorEvidence,
     pub default_rate_label: String,
     pub default_division_label: Option<String>,
     pub default_inactive_summary: Vec<String>,
@@ -10632,6 +11041,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     let sync_ratio = validate_lfo_sync_ratio_vectors(target)?;
     let sync_fit = validate_lfo_sync_fit_vectors(target)?;
     let sync_fit_pair = validate_lfo_sync_fit_pair_vectors(target)?;
+    let sync_span_pair = validate_lfo_sync_span_pair_vectors(target)?;
 
     let compact_hit_geometry_valid = hit_geometry_valid(
         &compact.frame,
@@ -10657,6 +11067,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         sync_ratio,
         sync_fit,
         sync_fit_pair,
+        sync_span_pair,
         default_rate_label,
         default_division_label,
         default_inactive_summary,

@@ -2945,6 +2945,35 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
             .sync_fit_pair_contract
             .contains("leaving fine unchanged")
     );
+    assert_eq!(report.sync_span_pair.case_count, 15);
+    assert!(report.sync_span_pair.cases_exact);
+    assert!(report.sync_span_pair.all_common_spans_exact);
+    assert!(report.sync_span_pair.exact_span_explicit);
+    assert!(report.sync_span_pair.equal_count_all_divisions_exact);
+    assert!(report.sync_span_pair.fractional_exact_span_exact);
+    assert!(report.sync_span_pair.unavailable_neighbors_exact);
+    assert!(report.sync_span_pair.fractional_unavailable_neighbors_exact);
+    assert!(report.sync_span_pair.span_boundaries_explicit);
+    assert!(report.sync_span_pair.no_common_explicit);
+    assert!(report.sync_span_pair.large_counts_exact);
+    assert!(report.sync_span_pair.invalid_inputs_rejected);
+    assert!(report.sync_span_pair.views_nonmutating);
+    assert!(report.sync_span_pair.no_lfo_mutation);
+    assert!(report.sync_span_pair.accessibility_explicit);
+    assert_eq!(
+        report.sync_span_pair.cases[0]
+            .view
+            .as_ref()
+            .and_then(|view| view.matching_span.as_ref())
+            .map(|span| span.span_ticks.as_str()),
+        Some("960")
+    );
+    assert!(
+        report
+            .sync_span_pair
+            .contract
+            .contains("without applying them")
+    );
     assert!(report.division_choice_labels_include_hz);
     assert_eq!(
         report.free_rate_display_text,
