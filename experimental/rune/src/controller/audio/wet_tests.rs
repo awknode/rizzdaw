@@ -84,6 +84,10 @@ struct Studio {
 
 impl Studio {
     fn new(track: &Track, playing: bool) -> Result<Self> {
+        Self::with_master(track, playing, rizz_core::MasterBus::new())
+    }
+
+    fn with_master(track: &Track, playing: bool, master: rizz_core::MasterBus) -> Result<Self> {
         let (control, monitor) = monitor::channel();
         let (prepared, rx) = mpsc::channel();
         let mut renderer = Renderer {
@@ -102,6 +106,7 @@ impl Studio {
             "1",
         ))
         .with_tempo(TempoBpm::new(120.)?)
+        .with_master(Arc::new(master))
         .with_track(Arc::new(track.clone()));
         let plan = compile(
             &doc,
@@ -165,6 +170,98 @@ impl Studio {
         assert!(left.iter().chain(&right).all(|s| s.is_finite()));
         [left, right]
     }
+}
+
+// Three fully wet two-beat delays at 120 BPM. No dry sound reaches the
+// master, so a fresh key cannot explain any output in its first 3 seconds.
+fn delayed_master() -> rizz_core::MasterBus {
+    rizz_core::MasterBus::new().with_devices(
+        (0..3)
+            .map(|_| {
+                Arc::new(
+                    DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay))
+                        .with_params(
+                            ParamValues::new()
+                                .with("sync", 1.)
+                                .with("division", 7.)
+                                .with("mix", 100.)
+                                .with("feedback", 0.),
+                        ),
+                )
+            })
+            .collect(),
+    )
+}
+
+#[test]
+#[ignore = "serialized release: real Studio callback and five independent master chains"]
+fn stopped_return_ownership_across_wheel_focus_and_fresh_attack() -> Result<()> {
+    let track = direct(TrackId::new(), DeviceId::new());
+    let mut rolling = Studio::with_master(&track, true, delayed_master())?;
+    let mut normal = Studio::with_master(&track, false, delayed_master())?;
+    let mut extended = Studio::with_master(&track, false, delayed_master())?;
+    let mut rebound = Studio::with_master(&track, false, delayed_master())?;
+    let mut fresh = Studio::with_master(&track, false, delayed_master())?;
+    extended.renderer.monitor.trial_return_frames = Some(192_000);
+    // A true fresh attack has no history. Cancel the initial queued key
+    // before the first callback to create the negative control.
+    fresh.control.silence();
+    let mut first = [None; 5];
+    let mut peaks = [0f32; 5];
+    for block in 0..75 {
+        if block == 1 {
+            for s in [&mut rolling, &mut normal, &mut extended, &mut rebound] {
+                s.control.inputs(&[Input::Panic { sample: 0 }])?;
+            }
+        }
+        if block == 12 {
+            rebound.control.silence();
+        }
+        if block == 68 {
+            // Identical new monitor and key, but only one master contains
+            // pending audio from the cancelled epoch.
+            rebound.attack(&track)?;
+            fresh.attack(&track)?;
+        }
+        if block >= 2 {
+            normal.control.inputs(&[Input::Wheel {
+                sample: 0,
+                value: 0.5,
+            }])?;
+        }
+        let planes = [
+            rolling.block(),
+            normal.block(),
+            extended.block(),
+            rebound.block(),
+            fresh.block(),
+        ];
+        for (i, stereo) in planes.iter().enumerate() {
+            for (j, (&l, &r)) in stereo[0].iter().zip(&stereo[1]).enumerate() {
+                let level = l.abs().max(r.abs());
+                if level > 1e-6 {
+                    first[i].get_or_insert(block * FRAMES + j);
+                }
+                peaks[i] = peaks[i].max(level);
+            }
+        }
+        for ch in 0..2 {
+            assert_eq!(
+                planes[0][ch], planes[2][ch],
+                "rolling vs extended at {block}:{ch}"
+            );
+        }
+    }
+    eprintln!("rolling/current/extended/rebound/fresh: first={first:?} peak={peaks:?}");
+    assert!(matches!(first[0], Some(144_000..=146_047)) && peaks[0] > 1e-3);
+    assert_eq!(first[1], None, "wheel must not refresh the gate");
+    assert_eq!(first[2], first[0]);
+    // Diagnostic, not an acceptance criterion: the old master can become
+    // audible when a new voice opens the shared gate. Keep the extended
+    // trial test-only until a fix can make rebound match fresh.
+    assert_eq!(first[3], first[0]);
+    assert_eq!(first[4], None);
+    Ok(())
 }
 
 // Compare every settled sample against a simultaneous, unmuted renderer

@@ -35,6 +35,8 @@ pub(super) struct Output {
     voice: Option<Voice>,
     target: Option<Target>,
     tail: usize,
+    #[cfg(test)]
+    pub(super) trial_return_frames: Option<usize>,
     pending_return: Option<Voice>,
     inputs: Vec<Input>,
     left: Vec<f32>,
@@ -61,6 +63,8 @@ pub(super) fn channel() -> (Control, Output) {
             voice: None,
             target: None,
             tail: 0,
+            #[cfg(test)]
+            trial_return_frames: None,
             pending_return: None,
             inputs: Vec::with_capacity(EVENTS),
             left: vec![0.; BLOCK],
@@ -177,6 +181,8 @@ impl Output {
             engine.process_block(out, frames);
         } else if let Some(target) = self.target {
             let tail = engine.config().sample_rate as usize * 2;
+            #[cfg(test)]
+            let tail = self.trial_return_frames.unwrap_or(tail);
             let mut source = Routed {
                 output: self,
                 target,

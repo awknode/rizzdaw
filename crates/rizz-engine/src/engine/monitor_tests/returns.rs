@@ -8,7 +8,7 @@ const RATE: usize = 48_000;
 // chain, not the total number of inserts. Detector edges conservatively
 // count as dependencies. Global PDC already covers all lookahead once.
 // No claim for unknown plug-in storage or for an echo beyond the hard cap.
-fn echo_gap(plan: &crate::RenderPlan, owner: TrackId) -> Option<usize> {
+fn echo_gap(plan: &crate::RenderPlan, doc: &Document, owner: TrackId) -> Option<usize> {
     use crate::plan::DeviceSig;
     let rate = plan.config.sample_rate as usize;
     let mut gaps = Vec::<Option<usize>>::with_capacity(plan.nodes().len());
@@ -23,13 +23,25 @@ fn echo_gap(plan: &crate::RenderPlan, owner: TrackId) -> Option<usize> {
             node.deps.iter().filter_map(|&i| gaps[i]).max()
         };
         if let Some(frames) = &mut gap {
+            // A channel echo adds half a beat on top of any inserts. We do
+            // not yet model that storage or its reset on transport stop.
+            if let crate::NodeKind::Track(id) = node.kind
+                && matches!(
+                    Patch::read(doc.track(id)?).ok()?.role,
+                    Role::Echo | Role::Room
+                )
+            {
+                return None;
+            }
             for device in devices.iter().filter(|device| device.enabled) {
                 match device.sig {
                     DeviceSig::Builtin(BuiltinKind::Delay) => {
                         *frames = frames.checked_add(6 * rate)?
                     }
-                    DeviceSig::Plugin { .. } => return None,
-                    _ => {}
+                    DeviceSig::Builtin(BuiltinKind::Limiter) => {}
+                    // Unknown predelay, feedback and plugin storage are not
+                    // bounded by reported latency. Decline the whole path.
+                    _ => return None,
                 }
             }
         }
@@ -166,15 +178,15 @@ fn delay(feedback: f32) -> Arc<DeviceSlot> {
 
 #[test]
 fn parallel_delays_use_longest_path_and_over_budget_chains_are_declined() {
-    let bus = || {
+    let bus = |count: usize| {
         Patch {
             role: Role::Return,
             ..Default::default()
         }
-        .apply(&track().with_devices(vec![delay(0.)]))
+        .apply(&track().with_devices((0..count).map(|_| delay(0.)).collect()))
         .unwrap()
     };
-    let buses = [bus(), bus()];
+    let buses = [bus(1), bus(2)];
     let (live, _) = direct(track());
     let sends = buses
         .iter()
@@ -207,9 +219,56 @@ fn parallel_delays_use_longest_path_and_over_budget_chains_are_declined() {
         EngineConfig::new(48_000, 193),
     )
     .unwrap();
-    assert_eq!(echo_gap(&plan, live.id()), Some(576_000));
-    assert_eq!(echo_gap(&plan, other.id()), None);
-    assert_eq!(echo_gap(&plan, TrackId::new()), None);
+    assert_eq!(echo_gap(&plan, &doc, live.id()), Some(864_000));
+    assert_eq!(echo_gap(&plan, &doc, other.id()), None);
+    assert_eq!(echo_gap(&plan, &doc, TrackId::new()), None);
+    let mut tracks = doc.tracks().to_vec();
+    tracks.swap(2, 3);
+    let reversed = doc.with_tracks(tracks);
+    let plan = compile(
+        &reversed,
+        &RampMedia,
+        &DspProcessorFactory,
+        &NoPlugins,
+        EngineConfig::new(48_000, 193),
+    )
+    .unwrap();
+    assert_eq!(echo_gap(&plan, &reversed, live.id()), Some(864_000));
+}
+
+#[test]
+fn channel_echo_and_room_are_not_covered_by_insert_delay_budget() {
+    for role in [Role::Echo, Role::Room] {
+        let bus = Patch {
+            role,
+            ..Default::default()
+        }
+        .apply(&track().with_devices(vec![delay(0.)]))
+        .unwrap();
+        let (live, source) = direct(track());
+        let live = Patch {
+            sends: vec![Send {
+                target: bus.id(),
+                db: 0.,
+                tap: Tap::PostFader,
+            }],
+            ..Default::default()
+        }
+        .apply(&live)
+        .unwrap();
+        let doc = project()
+            .with_track(Arc::new(live))
+            .with_track(Arc::new(bus));
+        let plan = compile(
+            &doc,
+            &RampMedia,
+            &DspProcessorFactory,
+            &NoPlugins,
+            EngineConfig::new(48_000, 193),
+        )
+        .unwrap();
+        assert_eq!(echo_gap(&plan, &doc, source.target.0), None);
+    }
 }
 
 #[test]
@@ -253,7 +312,7 @@ fn compare_echo(lookahead: bool, cascade: bool) {
         )
         .unwrap();
         assert_eq!(plan.output_latency(), latency);
-        let gap = echo_gap(&plan, source.target.0).unwrap();
+        let gap = echo_gap(&plan, &doc, source.target.0).unwrap();
         assert_eq!(gap, expected_first);
         drain.arm(RATE, gap);
         p.handle.submit_plan(Arc::new(plan)).unwrap();
