@@ -557,7 +557,7 @@ fn tailcut_rejects_stale_channel_detector_even_when_timing_matches() {
         f.doc = f.doc.with_tracks(tracks);
         assert_eq!(Patch::read(&f.doc.tracks()[0]).unwrap().duck, candidate);
         assert!(matches!(
-            fixture::drain_runtime(&f.doc, &plan),
+            crate::scheduler::fixture::drain_runtime(&f.doc, &plan),
             Err("compiled channel detector mismatch")
         ));
     }
