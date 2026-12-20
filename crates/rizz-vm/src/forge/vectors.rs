@@ -5275,10 +5275,10 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             .shape_cycle
             .accessibility_help
             .contains("disabled candidates are skipped and are never written");
-    if shape_cycle_forward_preview_text != "sine → triangle"
+    if shape_cycle_forward_preview_text != "→ triangle"
         || shape_cycle_forward_target_value.as_deref() != Some("triangle")
         || shape_cycle_backward_target_value.as_deref() != Some("steps")
-        || sync_cycle_forward_preview_text != "1/4 → 1/4D"
+        || sync_cycle_forward_preview_text != "→ 1/4D"
         || shape_option_accessibility_label != "saw up modulation shape"
         || sync_free_accessibility_label != "free-running rate"
         || sync_division_accessibility_label != "synced division 1/8 triplet, 6.00 Hz"

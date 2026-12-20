@@ -898,8 +898,8 @@ pub fn lfo_choice_cycle_view(
         )
     });
     let preview_text = target.map_or_else(
-        || format!("{} · no enabled next", current.value),
-        |target| format!("{} → {}", current.value, target.value),
+        || "no enabled next".to_owned(),
+        |target| format!("→ {}", target.value),
     );
     let mut accessibility_value = format!("Current: {}.", current.accessibility_label);
     if let Some(target) = target {

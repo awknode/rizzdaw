@@ -281,7 +281,10 @@ impl Editor {
 
     fn lfo_cycle_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &LfoChoiceCycleView) {
         ui.vertical(|ui| {
-            ui.colored_label(theme::TEXT_DIM, &lane.caption);
+            ui.colored_label(
+                theme::TEXT_DIM,
+                format!("{} · {}", lane.caption, lane.current_value),
+            );
             let width = lane.bounds.width.clamp(86., 150.);
             let button = egui::Button::new(RichText::new(&lane.preview_text).size(9.5))
                 .min_size(vec2(width, 18.));
