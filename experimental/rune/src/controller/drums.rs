@@ -513,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn mismatched_recipe_wrong_length_and_plain_pcm_still_clamp() -> Result<()> {
+    fn mismatched_recipe_wrong_length_and_plain_pcm_keep_only_the_played_span() -> Result<()> {
         let (_song, mut ctl) = blank()?;
         ctl.add_drum_track()?;
         let saved = ctl.save_copy()?;
@@ -540,17 +540,22 @@ mod tests {
         let reopened = DocumentController::open(opened.save_copy()?, true)?;
         let clips = reopened.project().tracks()[0].clips();
         assert_ne!(clips[0].media(), old);
-        assert!(clips[1..].iter().all(|c| c.media() == old));
-        assert_eq!(
-            reopened
+        assert_eq!(clips[0].length(), Ticks(BAR));
+        // Even the two-bar placement only played 96,000 source frames.
+        assert!(
+            clips[1..]
+                .iter()
+                .all(|c| c.media() == old && c.length() == Ticks(3776))
+        );
+        assert!(reopened.warnings().is_empty(), "{:?}", reopened.warnings());
+        assert!(
+            !reopened
                 .audio
                 .plan
                 .report()
                 .warnings
                 .iter()
-                .filter(|w| w.kind == rizz_engine::CompileIssueKind::SourceClamped)
-                .count(),
-            3
+                .any(|w| w.kind == rizz_engine::CompileIssueKind::SourceClamped)
         );
         Ok(())
     }
@@ -828,17 +833,113 @@ mod tests {
         let before = ctl.project().clone();
         let original = fs::read(song.0.join("break.wav"))?;
         ctl.set_tempo(118.)?;
-        assert_eq!(ctl.project().tracks(), before.tracks());
+        for (clip, old) in ctl.project().tracks()[0]
+            .clips()
+            .iter()
+            .zip(before.tracks()[0].clips())
+        {
+            assert_eq!(clip.length(), Ticks(7552));
+            assert_eq!(clip.start(), old.start());
+            assert_eq!(clip.passthrough(), old.passthrough());
+        }
         assert_eq!(ctl.project().media(), before.media());
         let reopened = DocumentController::open(ctl.save_copy()?, true)?;
-        assert!(
-            reopened
-                .warnings()
-                .iter()
-                .any(|w| w.contains("195254 but media has 192000"))
-        );
+        assert!(reopened.warnings().is_empty(), "{:?}", reopened.warnings());
+        assert_eq!(reopened.project().tracks(), ctl.project().tracks());
         assert_eq!(fs::read(song.0.join("break.wav"))?, original);
         assert_eq!(wave_count(&song)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_audio_tempo_keeps_trim_fades_and_rendered_pcm_in_both_directions() -> Result<()> {
+        let (song, mut ctl) = fixture(|track| {
+            let clips = track["clips"].as_array_mut().unwrap();
+            clips.truncate(1);
+            let c = &mut clips[0];
+            c.as_object_mut().unwrap().remove(KEY);
+            c["source_offset_frames"] = json!(24000);
+            c["length_ticks"] = json!(1920);
+            c["fade_in_ticks"] = json!(120);
+            c["fade_out_ticks"] = json!(240);
+        })?;
+        let before = ctl.project().clone();
+        let original = fs::read(song.0.join("break.wav"))?;
+        let saved = ctl.save_copy()?;
+        let saved_bytes = fs::read(&saved)?;
+        let reference = rizz_media::decode_file(&ctl.export_wav()?)?.buffer;
+        assert_eq!(reference.frames(), 48_000);
+        assert!(reference.channel(0)[46_000..].iter().any(|x| *x != 0.));
+        for (bpm, ticks, head, tail) in [(60., 960, 60, 120), (180., 2880, 180, 360)] {
+            ctl.set_tempo(bpm)?;
+            let edited = ctl.project().clone();
+            let c = &edited.tracks()[0].clips()[0];
+            assert_eq!(
+                (c.length(), c.fade_in(), c.fade_out()),
+                (Ticks(ticks), Ticks(head), Ticks(tail))
+            );
+            assert_eq!(c.source_offset(), Samples(24_000));
+            assert_eq!(c.passthrough(), before.tracks()[0].clips()[0].passthrough());
+            assert_eq!(edited.media(), before.media());
+            assert!(ctl.undo()?);
+            assert!(Arc::ptr_eq(ctl.project(), &before));
+            assert!(ctl.redo()?);
+            assert!(Arc::ptr_eq(ctl.project(), &edited));
+            let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+            assert!(reopened.warnings().is_empty(), "{:?}", reopened.warnings());
+            let rendered = rizz_media::decode_file(&reopened.export_wav()?)?.buffer;
+            assert_eq!(rendered.channel(0), reference.channel(0));
+            assert_eq!(rendered.channel(1), reference.channel(1));
+            assert!(ctl.undo()?);
+        }
+        assert_eq!(fs::read(saved)?, saved_bytes);
+        assert_eq!(fs::read(song.0.join("break.wav"))?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_audio_tempo_refuses_fractional_tick_loss_without_an_edit() -> Result<()> {
+        let (song, mut ctl) = fixture(|track| {
+            let c = &mut track["clips"][0];
+            c.as_object_mut().unwrap().remove(KEY);
+            c["length_ticks"] = json!(961); // 24,025 frames: neither 480.5 nor 1441.5 ticks fits.
+        })?;
+        let before = ctl.project().clone();
+        let original = fs::read(song.0.join("break.wav"))?;
+        let revision = ctl.document_revision();
+        for bpm in [60., 180.] {
+            let reason = ctl.set_tempo(bpm).unwrap_err().to_string();
+            assert!(
+                reason.contains("Fixed audio") && reason.contains("trim"),
+                "{reason}"
+            );
+            assert!(Arc::ptr_eq(ctl.project(), &before));
+            assert_eq!(ctl.audio.map.tempo(), before.tempo());
+            assert_eq!(ctl.document_revision(), revision);
+            assert!(!ctl.undo_stack().can_undo());
+        }
+        assert_eq!(fs::read(song.0.join("break.wav"))?, original);
+        assert_eq!(wave_count(&song)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_audio_tempo_checks_absolute_endpoints_at_nonzero_start() -> Result<()> {
+        let (_song, mut ctl) = fixture(|track| {
+            let c = &mut track["clips"][0];
+            c.as_object_mut().unwrap().remove(KEY);
+            c["start_ticks"] = json!(2);
+            c["length_ticks"] = json!(1);
+            c["source_offset_frames"] = json!(191975);
+        })?;
+        // One tick alone rounds to 25 frames at all three tempi. But [2,3)
+        // covers [50,76) at 119 BPM and [50,74) at 121 BPM, vs [50,75).
+        let before = ctl.project().clone();
+        for (bpm, why) in [(119., "past the source"), (121., "shortened")] {
+            let reason = ctl.set_tempo(bpm).unwrap_err().to_string();
+            assert!(reason.contains(why), "{reason}");
+            assert!(Arc::ptr_eq(ctl.project(), &before));
+        }
         Ok(())
     }
 

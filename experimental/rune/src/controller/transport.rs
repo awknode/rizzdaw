@@ -1,8 +1,8 @@
 //! Persistent transport edits. The submitted plan carries both the map and
 //! loop; a separate runtime loop override would race plan replacement.
 
-use anyhow::{Result, ensure};
-use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap, edit::EditCommand};
+use anyhow::{Context, Result, ensure};
+use rizz_core::{Clip, ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap, edit::EditCommand};
 
 use super::DocumentController;
 
@@ -16,9 +16,109 @@ fn check_loop_end(map: &ConstantTempoMap, end: Ticks) -> Result<()> {
     Ok(())
 }
 
+// Mirror schedule_clip: both endpoints round independently. A legacy
+// overlong placement only played up to EOF, not its full tick duration.
+#[derive(PartialEq, Eq)]
+struct Played {
+    frames: i64,
+    fade_in: i64,
+    fade_out: i64,
+}
+
+impl Played {
+    fn measure(map: &ConstantTempoMap, clip: &Clip, available: i64) -> Self {
+        let at = |tick| map.ticks_to_samples(tick).get();
+        let start = at(clip.start());
+        let end = at(clip.end());
+        let frames = (end - start).min(available.max(0));
+        Self {
+            frames,
+            fade_in: (at(clip.start() + clip.fade_in()) - start).min(frames),
+            fade_out: (end - at(clip.end() - clip.fade_out())).min(frames),
+        }
+    }
+
+    fn place(&self, map: &ConstantTempoMap, clip: &Clip) -> Result<Clip> {
+        let start = map.ticks_to_samples(clip.start()).get();
+        ensure!(
+            self.frames > 0 && start < i64::MAX / 2 - self.frames,
+            "Fixed audio outside playable range · move or trim the clip first"
+        );
+        let end = start + self.frames;
+        let tick = |frame| map.samples_to_ticks(Samples(frame));
+        let length = tick(end) - clip.start();
+        let fade_in = tick(start + self.fade_in) - clip.start();
+        let fade_out = tick(end) - tick(end - self.fade_out);
+        ensure!(
+            length > Ticks::ZERO,
+            "Fixed audio shorter than a tick · choose a faster tempo"
+        );
+        clip.clone()
+            .with_fades(Ticks::ZERO, Ticks::ZERO, clip.fade_shape())?
+            .with_length(length)?
+            .with_fades(fade_in, fade_out, clip.fade_shape())
+            .map_err(|_| anyhow::anyhow!("Fixed audio fades no longer fit · shorten fades first"))
+    }
+}
+
 impl DocumentController {
+    /// Keep the beat anchor, source offset, played samples and fade envelopes.
+    /// Require exact representation both on disk and in the resident plan.
+    pub(super) fn fixed_audio_at_tempo(&self, clip: &Clip, tempo: TempoBpm) -> Result<Clip> {
+        let media = self
+            .project()
+            .media()
+            .get(&clip.media())
+            .context("Missing fixed audio · relink the source first")?;
+        let rate = media.native_rate();
+        let offset = clip.source_offset().get();
+        let available = i64::try_from(media.length_frames())? - offset;
+        let old = ConstantTempoMap::new(self.project().tempo(), rate)?;
+        let new = ConstantTempoMap::new(tempo, rate)?;
+        let played = Played::measure(&old, clip, available);
+        let next = played.place(&new, clip)?;
+        // Check the *unclamped* proposal, including core's duration-only
+        // validation. Rounding down loses a tail; rounding up leaks a trim.
+        let proposed = Played::measure(&new, &next, i64::MAX);
+        ensure!(
+            proposed.frames >= played.frames,
+            "Fixed audio would be shortened · choose another BPM or trim first"
+        );
+        ensure!(
+            proposed.frames <= available && new.ticks_to_samples(next.length()).get() <= available,
+            "Fixed audio would extend past the source · choose another BPM or trim first"
+        );
+        ensure!(
+            proposed.frames == played.frames,
+            "Fixed audio would expose extra samples · choose another BPM or trim first"
+        );
+        ensure!(
+            proposed == played,
+            "Fixed audio fades don't fit exactly · choose another BPM or clear fades first"
+        );
+
+        let engine = self.render_rate();
+        let pcm = self
+            .audio
+            .cache
+            .get(clip.media(), engine)
+            .context("Missing fixed audio · relink the source first")?;
+        let src =
+            (i128::from(offset) * i128::from(engine) + i128::from(rate / 2)) / i128::from(rate);
+        let remaining = i64::try_from(pcm.frames())? - i64::try_from(src)?;
+        let target = ConstantTempoMap::new(tempo, engine)?;
+        ensure!(
+            target.ticks_to_samples(next.end()) < Samples(i64::MAX / 2)
+                && Played::measure(&self.audio.map, clip, remaining)
+                    == Played::measure(&target, &next, i64::MAX),
+            "Fixed audio won't fit exactly at {engine} Hz · choose another BPM or trim first"
+        );
+        Ok(next)
+    }
+
     /// Change the project tempo (20–999 BPM). Frozen prints require thawing
     /// first; native instrument patterns are recompiled at the new tempo.
+    /// Fixed audio keeps its absolute duration, not its beat length.
     pub fn set_tempo(&mut self, bpm: f64) -> Result<()> {
         for track in self.project().tracks() {
             rizz_engine::freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
@@ -42,7 +142,7 @@ impl DocumentController {
             let map = ConstantTempoMap::new(TempoBpm::new(bpm)?, self.audio.map.sample_rate())?;
             check_loop_end(&map, end)?;
         }
-        self.apply_drum_tempo(bpm)
+        self.apply_clip_tempo(bpm)
     }
 
     /// Replace the half-open tick range. Pass the existing range to disable
