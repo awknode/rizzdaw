@@ -13,10 +13,7 @@ use super::control::{
 use super::direct::{
     DirectScalar as DragParam, restore_representation as restore_scalar_representation, write_wires,
 };
-use super::modulation::{
-    modulation_depth_accessibility_text, modulation_depth_display_text,
-    modulation_depth_signed_text,
-};
+use super::modulation::{modulation_depth_accessibility_text, modulation_depth_display_text};
 use super::{Draft, Target};
 use rizz_dsp::forge::{env::Retrigger, params::Taper};
 use serde::Serialize;
@@ -582,7 +579,6 @@ fn envelope_assigned_route(
     role: EnvelopeRouteRole,
     envelope: &str,
 ) -> EnvelopeAssignedRouteView {
-    let sign_depth = modulation_depth_signed_text(route.depth);
     let compact_depth = {
         let depth = if route.depth == 0. { 0. } else { route.depth };
         format!("{depth:+.2}")
