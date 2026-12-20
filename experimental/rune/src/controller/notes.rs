@@ -247,6 +247,45 @@ impl DocumentController {
         })
     }
 
+    /// Chord stamp: several tones of one shape at one position, written as a
+    /// single edit. The whole chord validates before anything writes — every
+    /// tone inside the pitch range, the shape inside the clip, the batch
+    /// inside the note ceiling — so a chord that cannot fit never partially
+    /// lands: either every tone commits in one undo entry or nothing does.
+    pub fn insert_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        start: i64,
+        keys: &[u8],
+        duration: i64,
+        velocity: u8,
+    ) -> Result<()> {
+        self.change_midi(source, "Insert chord", |grid| {
+            let length = grid.bars * BAR;
+            ensure!(
+                grid.notes.len() + keys.len() <= 4096,
+                "Pattern holds the 4096-note ceiling"
+            );
+            ensure!(
+                (0..length).contains(&start)
+                    && duration >= 1
+                    && start + duration <= length
+                    && (1..=127).contains(&velocity)
+                    && keys.iter().all(|&key| key <= 127),
+                "Chord does not fit inside the clip"
+            );
+            for &key in keys {
+                grid.notes.push(Note {
+                    start,
+                    duration,
+                    key,
+                    velocity,
+                });
+            }
+            Ok(true)
+        })
+    }
+
     pub fn remove_note(&mut self, source: &Arc<Clip>, index: usize) -> Result<()> {
         self.change_midi(source, "Remove note", |grid| {
             ensure!(index < grid.notes.len(), "Note not found");

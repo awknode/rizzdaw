@@ -142,6 +142,8 @@ pub struct State {
     /// Step-entry cursor: the clip tick the next inserted note lands at.
     /// Keyed by clip so switching clips never carries a foreign position.
     step_cursor: Option<(ClipId, i64)>,
+    /// Armed chord shape for the step stamp; `None` inserts single notes.
+    chord: Option<ChordShape>,
     /// Pitch of the next step-inserted note; `None` is middle C (60).
     step_key: Option<u8>,
     /// Duration of the next step-inserted note in ticks, always one of
@@ -447,6 +449,67 @@ fn selected_note_index(s: &Studio, clip: &Arc<Clip>) -> Option<usize> {
         .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i))
 }
 
+/// Chord shapes the step stamp offers, in cycle order. The intervals are
+/// semitones above the configured root: major and minor triads, and the
+/// dominant seventh - major triad with the minor seventh - which is what
+/// an unqualified "seventh chord" means in lead-sheet notation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChordShape {
+    Major,
+    Minor,
+    Seventh,
+}
+
+impl ChordShape {
+    fn intervals(self) -> &'static [u8] {
+        match self {
+            ChordShape::Major => &[0, 4, 7],
+            ChordShape::Minor => &[0, 3, 7],
+            ChordShape::Seventh => &[0, 4, 7, 10],
+        }
+    }
+
+    fn face(self) -> &'static str {
+        match self {
+            ChordShape::Major => "Maj",
+            ChordShape::Minor => "Min",
+            ChordShape::Seventh => "7th",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            ChordShape::Major => "major",
+            ChordShape::Minor => "minor",
+            ChordShape::Seventh => "seventh",
+        }
+    }
+}
+
+/// What Insert would write right now: the single configured tone, or every
+/// tone of the armed chord. `None` when any part of the shape cannot write -
+/// outside the clip or past the pitch ceiling - so the control, the ghost
+/// and the toolbar model never promise an unwritable shape.
+fn insert_tones(s: &Studio, bars: i64, tick: i64) -> Option<Vec<u8>> {
+    let key = s.notes.step_key.unwrap_or(60);
+    let duration = s.notes.step_duration.unwrap_or(480);
+    if !step_insert_fits(bars, tick, duration) {
+        return None;
+    }
+    match s.notes.chord {
+        None => Some(vec![key]),
+        Some(shape) => shape
+            .intervals()
+            .iter()
+            .map(|interval| {
+                u8::try_from(u16::from(key) + u16::from(*interval))
+                    .ok()
+                    .filter(|&tone| tone <= 127)
+            })
+            .collect(),
+    }
+}
+
 /// The step-entry cursor position for `clip`: zero until the first insert.
 fn step_tick(s: &Studio, clip: &Arc<Clip>) -> i64 {
     s.notes
@@ -723,11 +786,12 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             "notes-step-dur-up".to_owned(),
             position.is_some_and(|p| p > 0),
         ));
-        items.push(("notes-step-back".to_owned(), tick > 0));
         items.push((
             "notes-step-insert".to_owned(),
-            step_insert_fits(grid.bars, tick, duration),
+            insert_tones(s, grid.bars, tick).is_some(),
         ));
+        items.push(("notes-step-back".to_owned(), tick > 0));
+        items.push(("notes-chord".to_owned(), true));
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
     if !tiers.cramped {
@@ -860,7 +924,17 @@ fn step_insert(s: &mut Studio) {
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
     let id = source.id();
-    s.run(|ctl| ctl.insert_note(&source, tick, key, duration, velocity));
+    // The whole chord validates before anything writes: when any tone
+    // cannot fit, nothing writes at all - never the root alone as a
+    // silent partial chord.
+    let Some(tones) = insert_tones(s, grid.bars, tick) else {
+        return;
+    };
+    if tones.len() > 1 {
+        s.run(|ctl| ctl.insert_notes(&source, tick, &tones, duration, velocity));
+    } else {
+        s.run(|ctl| ctl.insert_note(&source, tick, key, duration, velocity));
+    }
     if !s.notice.is_empty() {
         return;
     }
@@ -1086,6 +1160,16 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-step-back" => {
             step_back(s);
+            tx.instant();
+            true
+        }
+        "notes-chord" => {
+            s.notes.chord = match s.notes.chord {
+                None => Some(ChordShape::Major),
+                Some(ChordShape::Major) => Some(ChordShape::Minor),
+                Some(ChordShape::Minor) => Some(ChordShape::Seventh),
+                Some(ChordShape::Seventh) => None,
+            };
             tx.instant();
             true
         }
@@ -2095,20 +2179,31 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .fill(p.accent.alpha(0.55))
                 .absolute(cx, 0.),
         );
-        let step_key = s.notes.step_key.unwrap_or(60);
-        let row = step_key.wrapping_sub(low);
         let duration = s.notes.step_duration.unwrap_or(480);
-        // The ghost only ever promises a write that fits: past the clip end
-        // the bare cursor line remains as the visible stop.
-        if step_key >= low && row < rows && step_insert_fits(grid.bars, cursor, duration) {
-            let gw = (duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
-            let gy = row_h * f32::from(rows - 1 - row);
-            note_grid = note_grid.child(
-                el().key("notes-step-ghost")
-                    .size(gw, (row_h - 2.).max(2.))
-                    .fill(p.accent.alpha(0.28))
-                    .absolute(cx + 1., gy + 1.),
-            );
+        // The ghost only ever promises a write that fits as a whole: a
+        // chord with any unwritable tone shows nothing at all, and past the
+        // clip end the bare cursor line remains as the visible stop.
+        if let Some(tones) = insert_tones(s, grid.bars, cursor) {
+            let root = s.notes.step_key.unwrap_or(60);
+            for tone in tones {
+                let row = tone.wrapping_sub(low);
+                if tone < low || row >= rows {
+                    continue;
+                }
+                let gw = (duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
+                let gy = row_h * f32::from(rows - 1 - row);
+                let key = if tone == root {
+                    "notes-step-ghost".to_owned()
+                } else {
+                    format!("notes-step-ghost-{tone}")
+                };
+                note_grid = note_grid.child(
+                    el().key(key)
+                        .size(gw, (row_h - 2.).max(2.))
+                        .fill(p.accent.alpha(0.28))
+                        .absolute(cx + 1., gy + 1.),
+                );
+            }
         }
     }
     panel = panel.child(note_grid);
@@ -2255,6 +2350,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let step_duration = s.notes.step_duration.unwrap_or(480);
         let cursor = step_tick(s, clip);
         let fits = step_insert_fits(grid.bars, cursor, step_duration);
+        let tones = insert_tones(s, grid.bars, cursor);
         panel = panel.child(
             p.label("Step", 12., 650., p.dim)
                 .absolute(176. * u, y - 30. * u),
@@ -2342,7 +2438,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     step_insert(s)
                 })
                 .label("Insert note at the step cursor and advance")
-                .disabled(!fits),
+                .disabled(tones.is_none()),
                 "notes-step-insert",
                 cursor_key.as_deref() == Some("notes-step-insert"),
                 p.accent,
@@ -2359,6 +2455,35 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.accent,
             )
             .absolute(516. * u, y - 36. * u),
+        );
+        let shape = s.notes.chord;
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control(
+                    "notes-chord",
+                    shape.map_or("Off", ChordShape::face),
+                    50.,
+                    shape.is_some(),
+                    move |s| {
+                        s.notes.chord = match s.notes.chord {
+                            None => Some(ChordShape::Major),
+                            Some(ChordShape::Major) => Some(ChordShape::Minor),
+                            Some(ChordShape::Minor) => Some(ChordShape::Seventh),
+                            Some(ChordShape::Seventh) => None,
+                        };
+                    },
+                )
+                .label(match shape {
+                    None => "Chord stamp off. Activate for a major triad.".to_owned(),
+                    Some(shape) => {
+                        format!("Chord stamp {}. Activate for the next shape.", shape.name())
+                    }
+                }),
+                "notes-chord",
+                cursor_key.as_deref() == Some("notes-chord"),
+                p.accent,
+            )
+            .absolute(614. * u, y - 36. * u),
         );
         let bar = cursor / BAR + 1;
         let beat = (cursor % BAR) / (BAR / 4) + 1;
@@ -3828,6 +3953,178 @@ mod tests {
             .into_iter()
             .find(|element| element.key.as_deref() == Some("notes-step-back"))
             .map(|element| element.disabled)
+    }
+
+    /// WI-CHORD-59: the chord control cycles off, major, minor, seventh;
+    /// while armed the ghost previews every tone and Insert stamps the whole
+    /// chord as exactly one undo entry.
+    #[test]
+    fn chord_stamp_writes_every_tone_as_one_commit() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        assert!(rt.find("notes-chord").is_some(), "chord control mounted");
+        // One click arms major: root 60 -> 60, 64, 67.
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        for pitch in [
+            "notes-step-ghost",
+            "notes-step-ghost-64",
+            "notes-step-ghost-67",
+        ] {
+            assert!(rt.find(pitch).is_some(), "major ghost tone {pitch} visible");
+        }
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert_eq!(
+            grid.notes.len(),
+            before + 3,
+            "a major triad stamps three tones"
+        );
+        for key in [60u8, 64, 67] {
+            assert!(
+                grid.notes
+                    .iter()
+                    .any(|n| n.start == 0 && n.key == key && n.duration == 480 && n.velocity == 96),
+                "tone {key} stamped at the cursor with the configured shape"
+            );
+        }
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole chord is exactly one undo entry"
+        );
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(480),
+            "the cursor advances once by the chosen duration, not per tone"
+        );
+        assert!(rt.state.song.ctl.undo()?, "undo applies");
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            before,
+            "one undo reverts the whole chord at once"
+        );
+        Ok(())
+    }
+
+    /// WI-CHORD-59: minor and seventh shapes stamp their exact intervals.
+    #[test]
+    fn chord_minor_and_seventh_shapes_stamp_exact_intervals() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // Two clicks arm minor: 0, 3, 7.
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        for key in [60u8, 63, 67] {
+            assert!(
+                grid.notes.iter().any(|n| n.start == 0 && n.key == key),
+                "minor tone {key} stamped"
+            );
+        }
+        assert!(
+            !grid.notes.iter().any(|n| n.start == 0 && n.key == 70),
+            "a minor triad has no seventh tone"
+        );
+        // Three clicks from off arm seventh: 0, 4, 7, 10.
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        for key in [60u8, 64, 67, 70] {
+            assert!(
+                grid.notes.iter().any(|n| n.start == 480 && n.key == key),
+                "seventh tone {key} stamped at the advanced cursor"
+            );
+        }
+        // A fourth click disarms: insert writes single notes again.
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        let before = step_grid(&rt.state).notes.len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            before + 1,
+            "disarmed insert writes a single note again"
+        );
+        Ok(())
+    }
+
+    /// WI-CHORD-59: the whole chord validates before anything writes - a
+    /// tone past the pitch ceiling or the clip end rejects the stamp whole,
+    /// with an explanation, never a partial chord.
+    #[test]
+    fn chord_stamp_validates_wholly_before_committing() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        // Raise the root until the major fifth (root+7) crosses 127: root
+        // 121 gives tones 121, 125, 128 - the fifth invalid.
+        while rt.state.notes.step_key.unwrap_or(60) < 121 {
+            rt.click("notes-step-key-up");
+            rt.frame(0.016);
+        }
+        assert_eq!(rt.state.notes.step_key, Some(121));
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let insert = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-step-insert"))
+            .expect("insert mounted");
+        assert!(
+            insert.disabled,
+            "insert disables when the whole chord cannot fit"
+        );
+        assert!(
+            rt.find("notes-step-ghost").is_none(),
+            "no ghost promises a chord that cannot write"
+        );
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            before,
+            "nothing writes - never a partial chord"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no undo entry for the rejected stamp"
+        );
+        // Root 120 is the exact boundary: tones 120, 124, 127 all valid.
+        rt.click("notes-step-key-down");
+        rt.frame(0.016);
+        assert_eq!(rt.state.notes.step_key, Some(120));
+        let insert = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-step-insert"))
+            .expect("insert mounted");
+        assert!(
+            !insert.disabled,
+            "insert enables at the exact pitch boundary"
+        );
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        for key in [120u8, 124, 127] {
+            assert!(
+                grid.notes.iter().any(|n| n.key == key),
+                "boundary tone {key} stamped"
+            );
+        }
+        Ok(())
     }
 
     /// WI-KEEP-72: pressing k with a note selected adopts that note's pitch
