@@ -4,6 +4,8 @@ use super::{
 };
 
 mod aa;
+#[cfg(test)]
+mod moving_mip;
 
 #[derive(Clone, Copy)]
 pub enum Warp {

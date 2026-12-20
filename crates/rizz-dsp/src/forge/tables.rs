@@ -37,6 +37,40 @@ pub(super) struct Mip {
     valid: bool,
 }
 
+#[cfg(test)]
+impl Mip {
+    // Trial only. A change of arithmetic order may cross either an octave
+    // boundary or the rounding midpoint between two f32 blends. Leave the
+    // original read_carrier lookup in charge anywhere near those boundaries.
+    pub(super) fn prime_trial(&mut self, rate: f64, octave: f64) -> bool {
+        const MARGIN: f64 = 1e-12;
+        let x = octave.clamp(1., LEVELS as f64) - 1.;
+        let level = x as u8;
+        let frac = x - f64::from(level);
+        if !(MARGIN..1. - MARGIN).contains(&frac)
+            || (frac - MARGIN) as f32 != (frac + MARGIN) as f32
+        {
+            return false;
+        }
+        *self = Self {
+            rate,
+            level,
+            mix: frac as f32,
+            valid: true,
+        };
+        true
+    }
+
+    pub(super) fn coordinates(self) -> (bool, u64, u8, u32) {
+        (
+            self.valid,
+            self.rate.to_bits(),
+            self.level,
+            self.mix.to_bits(),
+        )
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Morph {
     base: usize,
