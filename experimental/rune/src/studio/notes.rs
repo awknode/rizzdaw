@@ -5,7 +5,8 @@ use super::{Controller, Page, Palette, Studio};
 #[cfg(test)]
 use rizz_core::PPQ;
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
-use rune::{El, FileDialogOptions, Tx, el};
+use rizzdaw_rune::design::Direction;
+use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, el};
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
 
@@ -20,6 +21,10 @@ struct NotesTiers {
     cramped: bool,
     /// w < 1050: the quantize/shift-all pattern cluster hides.
     narrow: bool,
+    /// The exact-length control fits its edit-row band without overlapping
+    /// the velocity cluster. Derived per-frame from the width; the toolbar
+    /// model and the construction read this one flag so they never disagree.
+    length: bool,
     /// w < 850: the grid-step buttons hide; w < 950 hides edit-row velocity.
     slim: bool,
     /// Visible rows: three octaves at full height, two when compact, one
@@ -145,12 +150,20 @@ pub struct State {
     /// Roving cursor of the toolbar composite: the key of the control arrows
     /// last moved to. `None` resolves to the first enabled control.
     toolbar_cursor: Option<String>,
+    /// Exact-length entry draft for the selected note, open only while the
+    /// field is edited. Nothing writes until the entry validates completely.
+    length_entry: Option<LengthEntry>,
     tiers: Cell<NotesTiers>,
     /// Sub-notch wheel remainders (keys, bars, zoom lines) so high-resolution
     /// trackpads scroll smoothly while notches keep their chunk.
     wheel_keys: f32,
     wheel_bars: f32,
     wheel_zoom: f32,
+}
+
+struct LengthEntry {
+    edit: TextEdit,
+    error: bool,
 }
 
 struct Drag {
@@ -314,7 +327,72 @@ pub fn export(s: &mut Studio, tx: &mut Tx) {
     });
 }
 
+/// Open the exact-length draft for the selected note, seeded with its current
+/// duration: the musician types whole ticks and Enter validates completely
+/// before anything writes.
+fn open_length_entry(s: &mut Studio, tx: &mut Tx) {
+    let Some(duration) = current(s).and_then(|clip| {
+        let i = selected_note_index(s, clip)?;
+        Controller::midi_grid(clip)
+            .ok()?
+            .notes
+            .get(i)
+            .map(|n| n.duration)
+    }) else {
+        return;
+    };
+    let mut edit = TextEdit::new(duration.to_string());
+    edit.anchor = 0;
+    edit.focus = edit.text.len();
+    s.notes.length_entry = Some(LengthEntry { edit, error: false });
+    tx.focus("notes-length-entry".to_owned(), false);
+    tx.select_all_text("notes-length-entry");
+}
+
+/// The entered length writes exactly as typed or not at all: whole ticks in
+/// `1..=clip end - onset`, so the onset is preserved by construction and a
+/// value the clip cannot hold is rejected with the exact bound instead of a
+/// clamped partial write.
+fn submit_length_entry(s: &mut Studio, tx: &mut Tx) {
+    let Some(entry) = s.notes.length_entry.take() else {
+        return;
+    };
+    let resolved = current(s).and_then(|clip| {
+        let i = selected_note_index(s, clip)?;
+        let grid = Controller::midi_grid(clip).ok()?;
+        let n = grid.notes.get(i)?;
+        Some((clip.clone(), i, grid.bars * BAR - n.start))
+    });
+    let Some((source, i, max)) = resolved else {
+        return;
+    };
+    let parsed = entry
+        .edit
+        .text
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|v| (1..=max).contains(v));
+    match parsed {
+        Some(duration) => {
+            edit(s, &source, Some(i), |ctl| {
+                ctl.resize_note(&source, i, duration)
+            });
+            tx.focus("notes-toolbar".to_owned(), false);
+        }
+        None => {
+            s.notice = format!("Length is whole ticks in 1..={max} · nothing was written");
+            s.notes.length_entry = Some(LengthEntry {
+                edit: entry.edit,
+                error: true,
+            });
+            tx.focus("notes-length-entry".to_owned(), false);
+        }
+    }
+}
+
 fn select(s: &mut Studio, index: usize) {
+    s.notes.length_entry = None;
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
 
@@ -656,6 +734,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
                     && (resize == 0 || duration != n.duration);
                 items.push((format!("notes-edit-{j}"), enabled));
             }
+        }
+        if tiers.length {
+            items.push(("notes-length".to_owned(), true));
         }
         if !tiers.narrow && !tiers.cramped {
             for delta in VELOCITY_DELTAS {
@@ -1009,6 +1090,10 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
         tx.instant();
         return true;
     }
+    if key == "notes-length" {
+        open_length_entry(s, tx);
+        return true;
+    }
     if let Some(rest) = key.strip_prefix("notes-edit-") {
         let Ok(j) = rest.parse::<usize>() else {
             return true;
@@ -1191,10 +1276,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // positive, usable height at any size.
     let compact = h < 340. * u;
     let cramped = h < 230. * u;
+    let narrow = w < 1050. * u;
+    let slim = w < 850. * u;
     let tiers = NotesTiers {
         cramped,
-        narrow: w < 1050. * u,
-        slim: w < 850. * u,
+        narrow,
+        slim,
+        // The control spans 690..752 scaled units of the edit row. The
+        // velocity cluster starts at w-344, so they collide whenever the
+        // cluster is visible below w=1100 - but the cluster never mounts
+        // when narrow, freeing the band again. Below w=860 the remove
+        // button at w-106 crowds the band, so the control yields there.
+        length: !cramped && (w >= 1100. * u || (narrow && w >= 860. * u)),
         rows: if cramped {
             12
         } else if compact {
@@ -2312,6 +2405,76 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 );
             }
         }
+        if tiers.length {
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(
+                        "notes-length",
+                        &format!("={}", n.duration),
+                        62.,
+                        false,
+                        |_| {},
+                    )
+                    .label("Exact length in ticks")
+                    .on_press(open_length_entry),
+                    "notes-length",
+                    cursor_key.as_deref() == Some("notes-length"),
+                    p.accent,
+                )
+                .absolute(690. * u, y),
+            );
+        }
+        if let Some(entry) = &s.notes.length_entry {
+            let error = entry.error;
+            let t = match s.style {
+                super::Style::Precision => Direction::Precision,
+                super::Style::Instrument => Direction::Instrument,
+                super::Style::Minimal => Direction::Technical,
+            }
+            .tokens();
+            panel = panel.child(
+                rune::text_input(&entry.edit, TextStyle::new(11., 600.).mono().lh(14.))
+                    .key("notes-length-entry")
+                    .label("Exact length in ticks")
+                    .single_line()
+                    .size(62. * u, 22. * u)
+                    .padding(3.0)
+                    .color(t.text)
+                    .fill(t.background)
+                    .radius(3.0)
+                    .border(1.0, if error { t.danger } else { t.accent })
+                    .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
+                    .help(if error {
+                        "Whole ticks inside the clip only. Correct it, or press Escape to cancel."
+                    } else {
+                        "Type the exact length in ticks and press Enter."
+                    })
+                    .on_edit(|s: &mut Studio| {
+                        &mut s
+                            .notes
+                            .length_entry
+                            .as_mut()
+                            .expect("length entry field exists only while editing")
+                            .edit
+                    })
+                    .on_submit(submit_length_entry)
+                    .on_focus_change(move |s: &mut Studio, focused, _| {
+                        if !focused {
+                            s.notes.length_entry = None;
+                        }
+                    })
+                    .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
+                        if event.key == rune::Key::Escape {
+                            s.notes.length_entry = None;
+                            tx.focus("notes-toolbar".to_owned(), false);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .absolute(690. * u, y),
+            );
+        }
         if !tiers.narrow {
             panel = panel.child(
                 p.label("Velocity", 12., 600., p.dim)
@@ -3124,6 +3287,218 @@ mod tests {
             Some(100),
             "undo restores the imported velocity"
         );
+        Ok(())
+    }
+
+    /// WI-LENGTH-58: the exact-length entry writes the entered ticks exactly,
+    /// keeps the onset, and is exactly one undo entry.
+    #[test]
+    fn exact_length_entry_writes_ticks_preserving_onset_as_one_edit() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        let cell = cells.first().expect("imported notes").clone();
+        rt.click(&cell);
+        rt.frame(0.016);
+        let (start, before) = {
+            let clip = &rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip];
+            let grid = Controller::midi_grid(clip)?;
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            (grid.notes[i].start, grid.notes[i].duration)
+        };
+        assert!(
+            rt.find("notes-length").is_some(),
+            "exact-length control visible"
+        );
+        let depth0 = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("notes-length");
+        rt.frame(0.016);
+        rt.paste("333");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clip = &rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip];
+        let grid = Controller::midi_grid(clip)?;
+        let written = grid
+            .notes
+            .iter()
+            .find(|n| n.start == start)
+            .expect("onset preserved: the note still starts at its original tick");
+        assert_eq!(written.duration, 333, "exact entered ticks written");
+        assert_ne!(before, 333, "non-vacuous: the duration really changed");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            depth0 + 1,
+            "the write is exactly one undo entry"
+        );
+        assert!(rt.state.song.ctl.undo()?, "one undo entry");
+        let clip = &rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip];
+        let grid = Controller::midi_grid(clip)?;
+        assert_eq!(
+            grid.notes
+                .iter()
+                .find(|n| n.start == start)
+                .map(|n| n.duration),
+            Some(before),
+            "undo restores the original duration exactly"
+        );
+        Ok(())
+    }
+
+    /// WI-LENGTH-58: an entry that cannot be written exactly as entered -
+    /// overflowing the clip end, zero, negative or non-numeric - is rejected
+    /// with an explanation and never partially writes.
+    #[test]
+    fn exact_length_entry_rejects_unwritable_values_without_partial_writes() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().unwrap());
+        rt.frame(0.016);
+        fn snapshot(rt: &Runtime<Studio>) -> Vec<(i64, i64)> {
+            let clip = &rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip];
+            Controller::midi_grid(clip)
+                .expect("midi")
+                .notes
+                .iter()
+                .map(|n| (n.start, n.duration))
+                .collect()
+        }
+        let original = snapshot(&rt);
+        let depth0 = rt.state.song.ctl.undo_stack().undo_len();
+        let clip_len = {
+            let clip = &rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip];
+            Controller::midi_grid(clip)?.bars * BAR
+        };
+        let start = {
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            original[i].0
+        };
+        for bad in [
+            format!("{}", clip_len - start + 1),
+            "0".to_owned(),
+            "-5".to_owned(),
+            "loud".to_owned(),
+            "12.5".to_owned(),
+        ] {
+            rt.click("notes-length");
+            rt.frame(0.016);
+            key(&mut rt, rune::Key::Command('a'));
+            rt.paste(&bad);
+            rt.frame(0.016);
+            key(&mut rt, rune::Key::Enter);
+            rt.frame(0.016);
+            assert_eq!(
+                snapshot(&rt),
+                original,
+                "rejected input {bad:?} writes nothing"
+            );
+            assert!(
+                !rt.state.notice.is_empty(),
+                "rejected input {bad:?} explains itself"
+            );
+            key(&mut rt, rune::Key::Escape);
+            rt.frame(0.016);
+        }
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            depth0,
+            "no edit ever committed through rejections"
+        );
+        // The exact boundary value - ending precisely on the exclusive clip
+        // end - is writable, and it is the exact entered shape.
+        rt.click("notes-length");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(format!("{}", clip_len - start).as_str());
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert!(
+            snapshot(&rt).contains(&(start, clip_len - start)),
+            "the exact boundary duration writes exactly"
+        );
+        Ok(())
+    }
+
+    /// WI-LENGTH-58: the exact-length control yields before it ever overlaps
+    /// the velocity cluster or escapes the panel - visible at full width and
+    /// in the narrow tier where the cluster is gone, hidden in the collision
+    /// band 1050..1100 and at slim widths where it would overflow the panel.
+    #[test]
+    fn exact_length_control_never_overlaps_velocity_or_overflows() -> anyhow::Result<()> {
+        for (w, visible) in [
+            (1100., true),
+            (1075., false),
+            (1000., true),
+            (900., true),
+            (860., true),
+            (849., false),
+            (820., false),
+        ] {
+            let mut rt = studio_runtime_sized(w, 620.)?;
+            rt.frame(0.0);
+            let cells: Vec<String> = rt
+                .elements()
+                .into_iter()
+                .filter_map(|e| e.key)
+                .filter(|k| k.starts_with("notes-cell-"))
+                .collect();
+            rt.click(cells.first().expect("imported notes"));
+            rt.frame(0.016);
+            let elements = rt.elements();
+            let control = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("notes-length"));
+            assert_eq!(
+                control.is_some(),
+                visible,
+                "w={w}: exact-length control visibility"
+            );
+            if let Some(control) = control {
+                let [x, _y, cw, _ch] = control.rect;
+                assert!(
+                    x + cw <= w + 1.,
+                    "w={w}: control stays on the panel, ends at {}",
+                    x + cw
+                );
+                for other in elements.iter().filter(|e| {
+                    e.role == "button"
+                        && e.key
+                            .as_deref()
+                            .is_some_and(|k| k.starts_with("notes-velocity") || k == "notes-remove")
+                }) {
+                    let [ox, _oy, ow, _oh] = other.rect;
+                    assert!(
+                        x + cw <= ox + 1. || ox + ow <= x + 1.,
+                        "w={w}: control never overlaps {:?}",
+                        other.key
+                    );
+                }
+            }
+        }
         Ok(())
     }
 
