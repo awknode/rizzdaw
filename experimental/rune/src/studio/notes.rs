@@ -542,6 +542,33 @@ fn note_cell_key(id: ClipId, key: u8, start: i64, base: i64, step: i64) -> Strin
     format!("notes-cell-{id}-{key}-{}", base + column)
 }
 
+/// Adopt the selected note's pitch and velocity into the step-entry
+/// configuration. Timing is deliberately not part of the bargain: the step
+/// cursor, the configured duration and the document stay exactly as they
+/// were - only the musical identity of the note carries over.
+fn keep_step_config(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    let Some((clip, index)) =
+        current(s).and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
+    else {
+        return false;
+    };
+    let Some(note) = Controller::midi_grid(&clip)
+        .ok()
+        .and_then(|grid| grid.notes.get(index).copied())
+    else {
+        return false;
+    };
+    s.notes.step_key = Some(note.key);
+    s.notes.new_velocity = Some(note.velocity);
+    s.notice = format!(
+        "Step entry keeps {} · velocity {}",
+        pitch(note.key),
+        note.velocity
+    );
+    tx.instant();
+    true
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
@@ -555,6 +582,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::End => edge_note(s, true),
         rune::Key::Enter => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
+        rune::Key::Text(ref key) if key == "k" => return keep_step_config(s, tx),
         rune::Key::Delete | rune::Key::Backspace => {
             let Some((weak, i)) = s.notes.selected.clone() else {
                 return false;
@@ -1715,7 +1743,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it.",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry.",
             clip.name()
         ))
         .row_count(rows as usize)
@@ -3800,6 +3828,105 @@ mod tests {
             .into_iter()
             .find(|element| element.key.as_deref() == Some("notes-step-back"))
             .map(|element| element.disabled)
+    }
+
+    /// WI-KEEP-72: pressing k with a note selected adopts that note's pitch
+    /// and velocity into the step-entry configuration - timing, cursor and
+    /// document all untouched.
+    #[test]
+    fn keep_key_adopts_selected_pitch_and_velocity_into_step_entry() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let (note_key, note_velocity) = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            (grid.notes[i].key, grid.notes[i].velocity)
+        };
+        // Move the step configuration away from the note's values first so
+        // the adoption is non-vacuous whichever note the fixture selects.
+        rt.click("notes-step-key-down");
+        rt.frame(0.016);
+        rt.click("notes-new-velocity--10");
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let cursor_before = rt.state.notes.step_cursor;
+        let duration_before = rt.state.notes.step_duration;
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("k".into()));
+        assert_eq!(
+            rt.state.notes.step_key,
+            Some(note_key),
+            "k adopts the selected note's pitch exactly"
+        );
+        assert_eq!(
+            rt.state.notes.new_velocity,
+            Some(note_velocity),
+            "k adopts the selected note's velocity exactly"
+        );
+        assert_eq!(
+            rt.state.notes.step_duration, duration_before,
+            "timing retained: the configured duration is untouched"
+        );
+        assert_eq!(
+            rt.state.notes.step_cursor, cursor_before,
+            "the clip cursor stays exactly where it was"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "adopting configuration is not an edit"
+        );
+        // End to end: the next insert writes the adopted pitch and velocity.
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert!(
+            grid.notes
+                .iter()
+                .any(|n| n.key == note_key && n.velocity == note_velocity && n.start == 0),
+            "the next insert carries the adopted pitch and velocity"
+        );
+        Ok(())
+    }
+
+    /// WI-KEEP-72: with nothing selected the key is a quiet no-op - the
+    /// configuration keeps exactly what the musician set.
+    #[test]
+    fn keep_key_without_selection_changes_nothing() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.state.notes.selected = None;
+        rt.click("notes-step-key-up");
+        rt.frame(0.016);
+        let key_before = rt.state.notes.step_key;
+        let velocity_before = rt.state.notes.new_velocity;
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("k".into()));
+        assert_eq!(
+            rt.state.notes.step_key, key_before,
+            "pitch configuration untouched"
+        );
+        assert_eq!(
+            rt.state.notes.new_velocity, velocity_before,
+            "velocity configuration untouched"
+        );
+        Ok(())
     }
 
     /// WI-STEPBACK-71: the step-back control retreats the cursor by exactly
