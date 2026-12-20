@@ -6,6 +6,9 @@ use super::{
 use rizz_core::{Clip, Track, TrackId};
 use rune::{Anim, Color, Curve, Easing, El, Shape, TextStyle, canvas, el, text};
 
+#[path = "art/envelopes.rs"]
+mod envelopes;
+
 /// Quick ease-out hovers: fast enough to feel immediate, smooth enough that
 /// the interface reads as alive rather than binary. Enter is snappier than exit.
 pub(super) fn hover_enter() -> Anim {
@@ -980,6 +983,9 @@ impl Palette {
             let y = ruler + row as f32 * rh;
             let color = tint(t);
             let chosen = i == s.track;
+            let strips = envelopes::Strips::new(t, drop_metrics, u);
+            let header_h = rh - strips.label_height();
+            let show_mix = header_h >= 38. * u;
             let mut header = el()
                 .key(format!("track-{}", t.id()))
                 .absolute(0., y)
@@ -1020,7 +1026,7 @@ impl Palette {
                 .child(el().size(3. * u, rh - 1.).fill(color).absolute(0., 0.))
                 .child(
                     self.label(format!("{:02}", i + 1), 11., 600., color)
-                        .absolute(12. * u, rh * 0.5 - 7. * u),
+                        .absolute(12. * u, header_h * 0.5 - 7. * u),
                 )
                 .child(
                     self.label(
@@ -1029,21 +1035,26 @@ impl Palette {
                         680.,
                         self.ink,
                     )
-                    .absolute(39. * u, rh * 0.5 - 17. * u),
+                    .absolute(
+                        39. * u,
+                        header_h * 0.5 - if show_mix { 17. } else { 8. } * u,
+                    ),
                 );
-            header = header.child(
-                self.label(
-                    format!("{:+.1} dB", t.volume_db().get()),
-                    11.,
-                    550.,
-                    if chosen { self.ink } else { self.dim },
-                )
-                .absolute(39. * u, rh * 0.5 + 3. * u),
-            );
-            if self.style != Style::Minimal && !t.devices().is_empty() {
+            if show_mix {
+                header = header.child(
+                    self.label(
+                        format!("{:+.1} dB", t.volume_db().get()),
+                        11.,
+                        550.,
+                        if chosen { self.ink } else { self.dim },
+                    )
+                    .absolute(39. * u, header_h * 0.5 + 3. * u),
+                );
+            }
+            if show_mix && self.style != Style::Minimal && !t.devices().is_empty() {
                 header = header.child(
                     self.label(format!("{:02} FX", t.devices().len()), 10., 600., self.dim)
-                        .absolute(x - 51. * u, rh * 0.5 + 3. * u),
+                        .absolute(x - 51. * u, header_h * 0.5 + 3. * u),
                 );
             }
             body = body.child(header).child(
@@ -1267,7 +1278,8 @@ impl Palette {
                             .fill(self.accent),
                     );
                 }
-                let ch_art = (ch - title - 3. * u).max(2.);
+                // Reserve ink only: clip, trim and ghost geometry still span the full row.
+                let ch_art = (ch - title - 3. * u - strips.height()).max(2.);
                 let plot = Plot {
                     width: cw,
                     height: ch_art,
@@ -1394,6 +1406,7 @@ impl Palette {
                 }
                 body = body.child(item);
             }
+            body = strips.draw(body, self, t, y);
         }
         for (n, &[gx, gy, gw, gh]) in s.edit.ghost.iter().flatten().enumerate() {
             body = body.child(

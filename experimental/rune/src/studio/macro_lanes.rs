@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub struct State {
-    index: usize,
+    pub(super) index: usize,
     tick: Option<i64>,
     start: i64,
     zoom: u32,

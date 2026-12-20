@@ -25,6 +25,19 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn open_effect(
+        &mut self,
+        track: rizz_core::TrackId,
+        device: DeviceId,
+        desc: &'static ParamDesc,
+    ) {
+        self.selected = Some(Control {
+            target: DeviceTarget::Track(track),
+            device,
+            desc,
+        });
+    }
+
     pub fn active(&self) -> bool {
         self.pass.is_some() || self.macro_lanes.active()
     }
