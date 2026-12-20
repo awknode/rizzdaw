@@ -212,8 +212,18 @@ hit targets, focus stops, editors, host parameters, patch inference or DSP.
 Resizing between expanded and compact geometry may repaint those points but
 must not mutate the canonical patch or audio semantics.
 
-Independent filter cutoff rotary input remains host-backed automation with the
-canonical begin/perform/end sequence. Direct frequency-response graph input is
+Independent filter cutoff rotary and frequency-ruler input remains host-backed
+automation with the canonical begin/perform/end sequence. Frequency-ruler
+termination uses the shared rollback transaction: host-routed Escape, capture
+loss and focus loss take the same cancellation path, rollback inspection is
+read-only, exact-reversal commit remains the shared semantic no-op, and a
+changed cancellation restores the opening host value before `endEdit`. Host
+automation supplies the effective cutoff overlay without requiring sparse patch
+JSON to materialize `filterN.cutoff`; rollback therefore must not write an
+implicit opening default back as an explicit patch override. Incoming host
+replacement makes the open ruler gesture stale. Further input, commit and
+cancellation reject nonmutatingly, the newer host value wins, and the host
+gesture is still ended exactly once. Direct frequency-response graph input is
 the one deliberate mixed-lane exception: `FilterDrag` is atomic across cutoff
 and resonance, so the adapter must not split it into cutoff host automation
 plus a separate resonance replacement. A changed direct-drag commit publishes

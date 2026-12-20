@@ -4247,6 +4247,13 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(filter.off_preview_flat);
     assert!(!filter.off_direct_manipulation_enabled);
     assert!(filter.resonance_cancel_restored_opening_patch);
+    assert_eq!(filter.frequency_rollback_case_count, 7);
+    assert!(filter.frequency_rollback_cases_exact);
+    assert!(filter.frequency_rollback_exact_opening_retained);
+    assert!(filter.frequency_rollback_focus_escape_exact);
+    assert!(filter.frequency_rollback_commit_noop_distinct);
+    assert!(filter.frequency_rollback_host_replacement_wins);
+    assert!(filter.frequency_rollback_views_nonmutating);
     assert_eq!(filter.frequency_inspection_case_count, 12);
     assert!(filter.frequency_inspection_cases_exact);
     assert!(filter.frequency_inspection_disabled_explicit);
@@ -21663,7 +21670,10 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && frequency_ruler.keyboard_increment_exact
                 && frequency_ruler.endpoint_exact
                 && frequency_ruler.scale_invariant_exact
-                && frequency_ruler.disabled_reason_nonmutation_exact,
+                && frequency_ruler.disabled_reason_nonmutation_exact
+                && frequency_ruler.implicit_cancel_sparse_exact
+                && frequency_ruler.implicit_noop_commit_exact
+                && frequency_ruler.stale_replacement_cancel_exact,
             "report filter frequency-ruler case failed: {frequency_ruler:?}"
         );
         audio_comparisons.push(serde_json::json!({
@@ -21673,7 +21683,12 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "integrated_interface_pin": "f45fa8433c8ce653f54d6d3f7ebcf20c1298b037",
             "consumable_vm_tree": "60de741b42ad032e0a9e642525b0a1365d8654bf",
             "integrated_consumable_vm_tree": "58ad08708cafae951e727cac47bbbdc063d844ad",
-            "integrated_filter_rs_sha256": "c04801cf165a24c06c035abcf99990370244260d0aa02a334d4c39cdbc650b44",
+            "rollback_interface_input": "IF-ROLL-56 consumed selectively from input L",
+            "rollback_interface_pin": "d704af95622a51ed4f88284019049d9c30756af2",
+            "rollback_input_l_pin": "e16021123758ba3be77039b1c5730589535b9bcc",
+            "rollback_input_l_consumable_vm_tree": "ef02fe4963de2fb66a028b598ac1bb270c8f9bc7",
+            "if_bands_integrated_filter_rs_sha256_before_rollback": "c04801cf165a24c06c035abcf99990370244260d0aa02a334d4c39cdbc650b44",
+            "rollback_consumption": "byte-exact control baseline-override, filter rollback-state/focus-escape and seven-case vector blocks from input L; IF-SYNCFIT division-fit scope remains unconsumed",
             "mounted_geometry_exact": frequency_ruler.mounted_geometry_exact,
             "fixed_landmarks_exact": frequency_ruler.fixed_landmarks_exact,
             "focus_accessibility_exact": frequency_ruler.focus_accessibility_exact,
@@ -21686,8 +21701,11 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "endpoint_exact": frequency_ruler.endpoint_exact,
             "scale_invariant_exact": frequency_ruler.scale_invariant_exact,
             "disabled_reason_nonmutation_exact": frequency_ruler.disabled_reason_nonmutation_exact,
+            "implicit_cancel_sparse_exact": frequency_ruler.implicit_cancel_sparse_exact,
+            "implicit_noop_commit_exact": frequency_ruler.implicit_noop_commit_exact,
+            "stale_replacement_cancel_exact": frequency_ruler.stale_replacement_cancel_exact,
             "accessibility_surface": "the native editor stores shared label/value/help/disabled evidence in host inspection state and paints disabled state; OS screen-reader plumbing is not claimed",
-            "comparison": "the VST3 frequency ruler paints ten fixed physical-frequency landmarks read-only at exact logarithmic positions, edits only canonical filter1/2 cutoff through existing host-backed automation IDs, uses normalized axis travel with no Hz round trip for pointer input, preserves horizontal one-cent/unshifted and one-octave/Shift keyboard ratio edits while rejecting vertical keys, exactly saturates endpoints, balances each host begin/perform/end gesture, captures the pointer, restores the exact opening representation on Escape, capture loss, focus loss or host-reserved cancellation, is scale-invariant across host scale factors, and exposes off-filter disabled nonmutation with the shared reason",
+            "comparison": "the VST3 frequency ruler paints ten fixed physical-frequency landmarks read-only at exact logarithmic positions, edits only canonical filter1/2 cutoff through existing host-backed automation IDs, uses normalized axis travel with no Hz round trip for pointer input, preserves horizontal one-cent/unshifted and one-octave/Shift keyboard ratio edits while rejecting vertical keys, exactly saturates endpoints, balances each host begin/perform/end gesture, captures the pointer, restores the exact opening representation on Escape, capture loss, focus loss or host-reserved cancellation through the shared rollback transaction, preserves sparse implicit cutoff representation without materializing an explicit override, treats exact-reversal commit as a shared semantic no-op, lets incoming host replacement win with further input and cancellation nonmutating while still balancing begin/end, is scale-invariant across host scale factors, and exposes off-filter disabled nonmutation with the shared reason",
             "passed": frequency_ruler.mounted_geometry_exact
                 && frequency_ruler.fixed_landmarks_exact
                 && frequency_ruler.focus_accessibility_exact
@@ -21699,7 +21717,10 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && frequency_ruler.keyboard_increment_exact
                 && frequency_ruler.endpoint_exact
                 && frequency_ruler.scale_invariant_exact
-                && frequency_ruler.disabled_reason_nonmutation_exact,
+                && frequency_ruler.disabled_reason_nonmutation_exact
+                && frequency_ruler.implicit_cancel_sparse_exact
+                && frequency_ruler.implicit_noop_commit_exact
+                && frequency_ruler.stale_replacement_cancel_exact,
             "max_abs_difference": 0.0
         }));
 
@@ -27378,6 +27399,9 @@ struct FrequencyRulerValidation {
     endpoint_exact: bool,
     scale_invariant_exact: bool,
     disabled_reason_nonmutation_exact: bool,
+    implicit_cancel_sparse_exact: bool,
+    implicit_noop_commit_exact: bool,
+    stale_replacement_cancel_exact: bool,
 }
 
 #[derive(Debug)]
@@ -31011,6 +31035,167 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
                 "filter is off, so the frequency landmark cannot affect the current sound",
             );
 
+        let mut sparse_patch: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+        {
+            let set = sparse_patch["set"].as_object_mut().unwrap();
+            set.insert("filter2.mode".into(), serde_json::json!("low"));
+            set.remove("filter2.cutoff");
+        }
+        let sparse_patch = sparse_patch.to_string();
+        let sparse_params = patch_parameters(&sparse_patch);
+        let sparse_state = encode_session_state(&sparse_patch, sparse_params, RecipeStateClass::Exact)
+            .unwrap()
+            .into_bytes();
+        assert_eq!(
+            restore_state_bytes(&rig.component, &sparse_state),
+            kResultOk
+        );
+        let filter2_cutoff_index = param_index(ID_FILTER2_CUTOFF).unwrap();
+        let implicit_opening = edit.plainParamToNormalized(ID_FILTER2_CUTOFF, 2_000.);
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER2_CUTOFF, implicit_opening),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let patch_has_filter2_cutoff = || {
+            serde_json::from_str::<serde_json::Value>(
+                &rig.plugin.control.lock().unwrap().patch_json,
+            )
+            .unwrap()["set"]
+                .as_object()
+                .is_some_and(|set| set.contains_key("filter2.cutoff"))
+        };
+        let sparse_geometry = view.test_filter_geometry();
+        let sparse_bounds = sparse_geometry.frequency_ruler_bounds[1];
+        let sparse_ruler = sparse_geometry.frequency_rulers[1].clone();
+        let sparse_x = (sparse_bounds.x + 20.).round() as i32;
+        let sparse_y = sparse_bounds.center().y.round() as i32;
+        let sparse_dx = 48;
+        let implicit_geometry_exact = sparse_ruler.editable
+            && sparse_bounds.width > 100.
+            && !patch_has_filter2_cutoff()
+            && (rig.plugin.value(filter2_cutoff_index) - implicit_opening).abs() < 1e-10;
+
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: sparse_x,
+            y: sparse_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: sparse_x + sparse_dx,
+            y: sparse_y,
+            state: 1,
+        });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER2_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let implicit_cancel_evidence = view.test_filter_frequency_rollback_evidence();
+        let implicit_cancel_sparse_exact = implicit_geometry_exact
+            && !patch_has_filter2_cutoff()
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 1, 2])
+            && (events[2].2 - implicit_opening).abs() < 1e-10
+            && (rig.plugin.value(filter2_cutoff_index) - implicit_opening).abs() < 1e-10
+            && implicit_cancel_evidence.is_some_and(|evidence| {
+                evidence.cancel && evidence.active && evidence.predicted && evidence.observed
+            });
+
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: sparse_x,
+            y: sparse_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: sparse_x + sparse_dx,
+            y: sparse_y,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: sparse_x,
+            y: sparse_y,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: sparse_x,
+            y: sparse_y,
+            button: 1,
+            state: 0,
+        });
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER2_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let implicit_noop_evidence = view.test_filter_frequency_rollback_evidence();
+        let implicit_noop_commit_exact = !patch_has_filter2_cutoff()
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 1, 2])
+            && (events[2].2 - implicit_opening).abs() < 1e-10
+            && (rig.plugin.value(filter2_cutoff_index) - implicit_opening).abs() < 1e-10
+            && implicit_noop_evidence.is_some_and(|evidence| {
+                !evidence.cancel && evidence.active && !evidence.predicted && !evidence.observed
+            });
+
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER2_CUTOFF, implicit_opening),
+            kResultOk
+        );
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: sparse_x,
+            y: sparse_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: sparse_x + sparse_dx,
+            y: sparse_y,
+            state: 1,
+        });
+        let replacement = edit.plainParamToNormalized(ID_FILTER2_CUTOFF, 4_000.);
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER2_CUTOFF, replacement),
+            kResultOk
+        );
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: sparse_x + sparse_dx * 2,
+            y: sparse_y,
+            state: 1,
+        });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER2_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let stale_cancel_evidence = view.test_filter_frequency_rollback_evidence();
+        let stale_replacement_cancel_exact = !patch_has_filter2_cutoff()
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 2])
+            && (rig.plugin.value(filter2_cutoff_index) - replacement).abs() < 1e-10
+            && stale_cancel_evidence.is_some_and(|evidence| {
+                evidence.cancel && !evidence.active && !evidence.predicted && !evidence.observed
+            });
+
         let validation = FrequencyRulerValidation {
             mounted_geometry_exact,
             fixed_landmarks_exact,
@@ -31024,6 +31209,9 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
             endpoint_exact,
             scale_invariant_exact,
             disabled_reason_nonmutation_exact,
+            implicit_cancel_sparse_exact,
+            implicit_noop_commit_exact,
+            stale_replacement_cancel_exact,
         };
         let _ = view_ptr.removed();
         rig.shutdown();

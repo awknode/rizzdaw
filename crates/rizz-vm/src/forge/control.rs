@@ -384,6 +384,14 @@ impl ScalarTransaction {
         &self.baseline
     }
 
+    /// Explicit patch entry captured when the gesture began. `None` means the
+    /// opening value was an implicit descriptor default, so exact rollback
+    /// must remove any override written during the gesture rather than write
+    /// the default back explicitly.
+    pub fn baseline_override(&self) -> Option<&Value> {
+        self.baseline_entry.as_ref()
+    }
+
     /// Normalized position captured when the gesture began. Continuous
     /// direct-manipulation input adds cumulative host deltas to this stable
     /// origin rather than accumulating error through the mutable control.

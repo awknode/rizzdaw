@@ -15,7 +15,10 @@ use rizz_vm::forge::{
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
     },
     envelope::reset_envelope,
-    filter::{FilterDrag, FilterFrequencyEdit, FilterResponseSectionView, filter_response_view},
+    filter::{
+        FilterDrag, FilterFrequencyEdit, FilterFrequencyRollbackStatus, FilterResponseSectionView,
+        filter_response_view,
+    },
     lfo::LfoSyncToFreeConversion,
     macro_strip::MACRO_KEYS,
     matrix::MATRIX_SECTION_MAX_ROWS,
@@ -212,6 +215,15 @@ struct SharedFilterFrequencyGesture {
     edit: FilterFrequencyEdit,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FilterFrequencyRollbackEvidence {
+    pub cancel: bool,
+    pub active: bool,
+    pub predicted: bool,
+    pub observed: bool,
+}
+
 type FilterSectionCacheEntry = (Response, u32, u32, FilterResponseSectionView);
 type OscillatorSectionCacheEntry = (
     [serde_json::Value; OSCILLATOR_SECTION_VALUE_SUFFIXES.len()],
@@ -252,6 +264,8 @@ pub(crate) struct HeadlessScalarAdapter {
     oscillator_section_cache: [Option<OscillatorSectionCacheEntry>; 2],
     session_baseline: Option<(u64, serde_json::Value)>,
     compare_mirror: Option<(serde_json::Value, u64)>,
+    #[cfg(test)]
+    last_filter_frequency_rollback: Option<FilterFrequencyRollbackEvidence>,
 }
 
 #[allow(dead_code)] // View binding is next; teardown already uses close_without_writeback.
@@ -268,6 +282,8 @@ impl HeadlessScalarAdapter {
             oscillator_section_cache: std::array::from_fn(|_| None),
             session_baseline: None,
             compare_mirror: None,
+            #[cfg(test)]
+            last_filter_frequency_rollback: None,
         }
     }
 
@@ -1108,43 +1124,111 @@ impl HeadlessScalarAdapter {
         let host_index = gesture.host_index;
         let host_revision = gesture.host_revision;
         let mut result = if fresh { kResultOk } else { kResultFalse };
+        #[cfg(test)]
+        let mut rollback_evidence = FilterFrequencyRollbackEvidence {
+            cancel,
+            active: false,
+            predicted: false,
+            observed: false,
+        };
         if fresh {
-            let end = if cancel {
-                gesture.edit.cancel(&mut gesture.draft)
+            let rollback = gesture.edit.rollback_state(&gesture.draft).ok();
+            let rollback_active = rollback.as_ref().is_some_and(|state| {
+                state.status == FilterFrequencyRollbackStatus::Active
+                    && state.focus_escape_is_host_cancellation
+                    && state.incoming_host_replacement_invalidates
+            });
+            #[cfg(test)]
+            {
+                rollback_evidence.active = rollback_active;
+            }
+            if !rollback_active {
+                result = kResultFalse;
             } else {
-                gesture.edit.commit(&mut gesture.draft)
-            };
-            match end {
-                Ok(ScalarGestureEnd::Cancel { restored: true }) => {
-                    if let Some(normalized) = Self::filter_frequency_normalized(&gesture.draft, filter)
-                    {
-                        let restore =
-                            if Self::host_superseded(host_index, host_revision, &self.channel) {
-                                kResultFalse
-                            } else {
-                                Self::perform_preserving_host(
-                                    &self.channel,
+                let end = if cancel {
+                    gesture.edit.focus_escape(&mut gesture.draft)
+                } else {
+                    gesture.edit.commit(&mut gesture.draft)
+                };
+                match end {
+                    Ok(ScalarGestureEnd::Cancel { restored }) => {
+                        #[cfg(test)]
+                        {
+                            rollback_evidence.predicted = rollback
+                                .as_ref()
+                                .and_then(|state| state.cancel_would_restore)
+                                .unwrap_or(false);
+                            rollback_evidence.observed = restored;
+                        }
+                        if rollback
+                            .as_ref()
+                            .and_then(|state| state.cancel_would_restore)
+                            != Some(restored)
+                        {
+                            result = kResultFalse;
+                        } else if restored {
+                            if let Some(normalized) =
+                                Self::filter_frequency_normalized(&gesture.draft, filter)
+                            {
+                                let restore = if Self::host_superseded(
                                     host_index,
                                     host_revision,
-                                    normalized,
-                                )
-                            };
-                        if restore != kResultOk {
-                            result = restore;
+                                    &self.channel,
+                                ) {
+                                    kResultFalse
+                                } else {
+                                    Self::perform_preserving_host(
+                                        &self.channel,
+                                        host_index,
+                                        host_revision,
+                                        normalized,
+                                    )
+                                };
+                                if restore != kResultOk {
+                                    result = restore;
+                                }
+                            } else {
+                                result = kResultFalse;
+                            }
                         }
-                    } else {
-                        result = kResultFalse;
                     }
+                    Ok(ScalarGestureEnd::Commit { changed }) => {
+                        #[cfg(test)]
+                        {
+                            rollback_evidence.predicted = rollback
+                                .as_ref()
+                                .and_then(|state| state.commit_would_change)
+                                .unwrap_or(false);
+                            rollback_evidence.observed = changed;
+                        }
+                        if rollback
+                            .as_ref()
+                            .and_then(|state| state.commit_would_change)
+                            != Some(changed)
+                        {
+                            result = kResultFalse;
+                        }
+                    }
+                    Err(_) => result = kResultFalse,
                 }
-                Ok(ScalarGestureEnd::Cancel { .. }) | Ok(ScalarGestureEnd::Commit { .. }) => {}
-                Err(_) => result = kResultFalse,
             }
         }
         if !fresh {
             let _ = Self::reconcile_host_value(&self.channel, host_index);
         }
         let end = self.channel.end_edit(host_index);
+        #[cfg(test)]
+        {
+            self.last_filter_frequency_rollback = Some(rollback_evidence);
+        }
         if result == kResultOk { end } else { result }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_filter_frequency_rollback_evidence(
+        &self,
+    ) -> Option<FilterFrequencyRollbackEvidence> {
+        self.last_filter_frequency_rollback
     }
 
     pub(crate) fn commit_filter_frequency_drag(&mut self) -> tresult {

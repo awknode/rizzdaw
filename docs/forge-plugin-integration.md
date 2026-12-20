@@ -660,11 +660,19 @@ Implemented and covered by the embedded host harness:
   exactly normalized zero/one. Every pointer drag and keyboard increment is a
   balanced host `beginEdit`/`performEdit`/`endEdit` gesture, including an
   endpoint no-op (which performs no edit). Escape, host capture loss, focus
-  loss and host-reserved modifier takeover cancel through the shared
+  loss and host-reserved modifier takeover cancel through the shared rollback
   transaction and restore the exact opening representation before `endEdit`.
-  An off filter paints the supplied disabled reason and disabled inspection
-  state, does not capture or mutate, and keeps its shared focus
-  slot/accessibility metadata in host inspection state. Native
+  Rollback termination consumes the selective byte-exact IF-ROLL-56 shared
+  state/vector blocks carried by input L (`e16021123758ba3be77039b1c5730589535b9bcc`,
+  consumable VM tree `ef02fe4963de2fb66a028b598ac1bb270c8f9bc7`): rollback
+  inspection is read-only, exact-reversal commit is the shared semantic no-op,
+  and sparse implicit cutoff state remains implicit rather than materializing
+  an explicit `filterN.cutoff` patch override. Incoming host replacement makes
+  the open gesture stale; further input or cancellation performs no stale
+  restoration, the replacement value wins, and `endEdit` still balances the
+  original `beginEdit`. An off filter paints the supplied disabled reason and
+  disabled inspection state, does not capture or mutate, and keeps its shared
+  focus slot/accessibility metadata in host inspection state. Native
   platform accessibility objects remain unclaimed;
 - narrow filter cutoff traversal: on a single-column Filters page, keyboard
   traversal can move between the two adapter-local filter presentations.

@@ -12369,6 +12369,16 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_filter_frequency_rollback_evidence(
+        &self,
+    ) -> Option<crate::scalar::FilterFrequencyRollbackEvidence> {
+        self.scalar
+            .lock()
+            .unwrap()
+            .test_filter_frequency_rollback_evidence()
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_compare_view_snapshot(
         &self,
     ) -> Option<(bool, bool, usize, usize, usize, bool, String)> {
