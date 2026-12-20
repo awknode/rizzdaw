@@ -39,6 +39,31 @@ pub(super) struct Ticket {
     stream: Stream,
 }
 
+// No publication authority. Any interruption (including a processed Seek
+// while stopped) advances the output epoch independently of requests.
+pub(super) struct Previous {
+    epoch: u64,
+    owner: std::sync::Weak<AtomicU64>,
+    stream: Stream,
+}
+
+impl Previous {
+    pub(super) fn capture(ticket: &Ticket) -> Self {
+        Self {
+            epoch: ticket.epoch,
+            owner: Arc::downgrade(&ticket.owner),
+            stream: ticket.stream,
+        }
+    }
+
+    pub(super) fn immediately_precedes(&self, ticket: &Ticket) -> bool {
+        self.epoch.checked_add(1) == Some(ticket.epoch)
+            && self.stream == ticket.stream
+            && self.owner.ptr_eq(&Arc::downgrade(&ticket.owner))
+            && ticket.owner.load(Ordering::Acquire) == ticket.epoch
+    }
+}
+
 // Retain a key-up identity without duplicating publication authority.
 struct ReleaseKey {
     epoch: u64,

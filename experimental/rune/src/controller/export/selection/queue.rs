@@ -2,6 +2,7 @@
 //! via player::Sender. Neither this mailbox nor a snapshot reaches audio.
 use super::*;
 use std::sync::{Condvar, Mutex};
+mod reuse;
 
 struct Request {
     ticket: player::Ticket,
@@ -27,7 +28,14 @@ pub(super) struct Queue(Arc<(Mutex<Mailbox>, Condvar)>);
 
 impl Queue {
     pub(super) fn start(
+        boundary: impl FnMut(usize) + Send + 'static,
+    ) -> Result<(Self, JoinHandle<()>)> {
+        Self::worker(boundary, false)
+    }
+
+    pub(super) fn worker(
         mut boundary: impl FnMut(usize) + Send + 'static,
+        reuse: bool,
     ) -> Result<(Self, JoinHandle<()>)> {
         let queue = Self(Arc::default());
         let shared = queue.0.clone();
@@ -35,6 +43,7 @@ impl Queue {
             .name("rune-cue-queue".into())
             .spawn(move || {
                 let (state, changed) = &*shared;
+                let mut last = None;
                 loop {
                     let Request { ticket, job } = {
                         let mut slot = changed
@@ -47,7 +56,11 @@ impl Queue {
                         slot.active = Some(next.job.cancel.clone());
                         next
                     };
-                    let cue = job.render(&mut boundary);
+                    let cue = if reuse {
+                        reuse::render(&mut last, &ticket, job, &mut boundary)
+                    } else {
+                        job.render(&mut boundary)
+                    };
                     let mut slot = state.lock().unwrap();
                     let active = slot.active.take().unwrap();
                     if slot.closed {

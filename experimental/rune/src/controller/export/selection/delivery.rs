@@ -22,6 +22,62 @@ fn callback(backend: &FakeBackend) -> [f32; 1024] {
 }
 
 #[test]
+fn selected_mix_cue_cached_retrigger_preserves_pcm_and_invalidates_on_transport() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Replay.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 960, 60, 120, 107)?;
+    ctl.insert_note(&clip(&ctl), 1920, 64, 120, 102)?;
+    let source = clip(&ctl);
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let counter = blocks.clone();
+    let (mut q, worker) = queue::Queue::worker(
+        move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+    let mut hear = |ctl: &DocumentController, index, hit| -> Result<Vec<f32>> {
+        let progress = q.request(&sender, ctl, &source, &[index])?;
+        q.wait_ready();
+        assert_eq!(blocks.swap(0, Ordering::Relaxed) == 0, hit);
+        assert_eq!(q.poll(&mut sender, ctl)?, Some(true));
+        assert!(progress.completed_phases().is_some());
+        let pcm: Vec<_> = (0..6).flat_map(|_| callback(&trial)).collect();
+        assert!(pcm[..6000].iter().any(|x| x.abs() > 1e-5));
+        assert!(pcm[6000..].iter().all(|&x| x == 0.));
+        assert!(sender.returned());
+        Ok(pcm)
+    };
+    let first = hear(&ctl, 0, false)?;
+    assert_eq!(hear(&ctl, 0, true)?, first);
+    assert_eq!(hear(&ctl, 0, true)?, first);
+    ctl.seek(0)?;
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert_eq!(hear(&ctl, 0, false)?, first);
+    ctl.set_pan(id, 0.25)?;
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    assert_eq!(hear(&ctl, 0, false)?, first);
+    assert_ne!(hear(&ctl, 1, false)?, first);
+    assert_eq!(hear(&ctl, 0, false)?, first);
+    drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_queue_replaces_an_audible_packet_on_the_next_credit() -> Result<()> {
     use rizz_core::{BuiltinKind, edit::DeviceTarget};
     assert!(alloc_guard::is_installed());
