@@ -693,8 +693,9 @@ impl Editor {
             .replacement_baseline
             .clone()
             .unwrap_or_else(|| ReplacementDraftSnapshot::capture(draft));
-        let assessment = self.replacement_confirmation.request_snapshot(
+        let assessment = self.replacement_confirmation.request_snapshot_current(
             &baseline,
+            draft,
             preset,
             presets,
             return_focus,

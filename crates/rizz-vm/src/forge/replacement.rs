@@ -145,8 +145,10 @@ fn origin_text(kind: ReplacementOriginKind) -> &'static str {
 }
 
 /// Assess one explicit preset activation without mutating the draft.
-pub fn assess_snapshot_replacement(
+fn assess_replacement_state(
     snapshot: &ReplacementDraftSnapshot,
+    current_name: &str,
+    current_patch: &serde_json::Value,
     candidate: &Preset,
     library: &[Preset],
 ) -> Result<ReplacementAssessment, String> {
@@ -167,8 +169,8 @@ pub fn assess_snapshot_replacement(
         .iter()
         .any(|preset| preset.name.eq_ignore_ascii_case(&origin_name));
     let origin_missing = !origin_has_factory && !origin_has_library_entry;
-    let same_sound = candidate.name == snapshot.name
-        && drafts_semantically_equal(snapshot.target, &snapshot.current, &candidate.patch);
+    let same_sound = candidate.name == current_name
+        && drafts_semantically_equal(snapshot.target, current_patch, &candidate.patch);
 
     let action = if same_sound {
         ReplacementAction::NoopSamePreset
@@ -281,6 +283,40 @@ pub fn assess_snapshot_replacement(
     })
 }
 
+/// Assess an explicit activation against the pre-interaction origin while
+/// using the live working draft for same-sound/no-op detection. This prevents
+/// clean audition preview from becoming a false dirty draft, without trapping
+/// reactivation of the pre-audition sound as a no-op.
+pub fn assess_snapshot_current_replacement(
+    snapshot: &ReplacementDraftSnapshot,
+    current: &Draft,
+    candidate: &Preset,
+    library: &[Preset],
+) -> Result<ReplacementAssessment, String> {
+    assess_replacement_state(
+        snapshot,
+        current.name(),
+        current.patch(),
+        candidate,
+        library,
+    )
+}
+
+/// Assess an explicit activation when no separate audition snapshot exists.
+pub fn assess_snapshot_replacement(
+    snapshot: &ReplacementDraftSnapshot,
+    candidate: &Preset,
+    library: &[Preset],
+) -> Result<ReplacementAssessment, String> {
+    assess_replacement_state(
+        snapshot,
+        &snapshot.name,
+        &snapshot.current,
+        candidate,
+        library,
+    )
+}
+
 /// Assess the current draft directly. Hosts that support non-destructive
 /// browsing/audition should prefer an explicitly captured
 /// [`ReplacementDraftSnapshot`] from before the interaction.
@@ -332,6 +368,32 @@ impl ReplacementConfirmation {
             return Err("Forge preset replacement confirmation is already pending".into());
         }
         let assessment = assess_snapshot_replacement(snapshot, candidate, library)?;
+        if assessment.action == ReplacementAction::Confirm {
+            self.pending = Some(PendingReplacement {
+                candidate: candidate.clone(),
+                assessment: assessment.clone(),
+                return_focus,
+            });
+        }
+        Ok(assessment)
+    }
+
+    /// Snapshot-aware activation request which also uses the live working
+    /// draft for same-sound detection. Hosts with audible preview should use
+    /// this rather than treating the pre-audition sound as the current sound.
+    pub fn request_snapshot_current(
+        &mut self,
+        snapshot: &ReplacementDraftSnapshot,
+        current: &Draft,
+        candidate: &Preset,
+        library: &[Preset],
+        return_focus: ReplacementFocusTarget,
+    ) -> Result<ReplacementAssessment, String> {
+        if self.pending.is_some() {
+            return Err("Forge preset replacement confirmation is already pending".into());
+        }
+        let assessment =
+            assess_snapshot_current_replacement(snapshot, current, candidate, library)?;
         if assessment.action == ReplacementAction::Confirm {
             self.pending = Some(PendingReplacement {
                 candidate: candidate.clone(),

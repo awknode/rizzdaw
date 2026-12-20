@@ -5030,6 +5030,42 @@ fn audition_preview_does_not_make_clean_origin_require_confirmation() {
 }
 
 #[test]
+fn reactivating_the_pre_audition_sound_is_not_a_noop() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(h.state().1.name(), "Study 002");
+
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Wobble 1/8T")
+        .click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.name(), "Wobble 1/8T");
+    assert_eq!(h.query_all_by_label("Replace current sound").count(), 0);
+}
+
+#[test]
 fn search_replacement_confirmation_cancel_restores_search_focus_without_mutation() {
     let mut draft = fixture();
     draft.set_plain("osc1.pos", 0.62).unwrap();
