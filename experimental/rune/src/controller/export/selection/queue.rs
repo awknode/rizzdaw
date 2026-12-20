@@ -40,7 +40,10 @@ struct Mailbox {
 
 // The editor has a unique handle. Closing revokes pending and in-flight
 // renders without waiting for compilation. Join on the teardown owner.
-pub(super) struct Queue(Arc<(Mutex<Mailbox>, Condvar)>);
+pub(super) struct Queue {
+    shared: Arc<(Mutex<Mailbox>, Condvar)>,
+    focused: bool,
+}
 
 impl Queue {
     pub(super) fn start(
@@ -53,8 +56,11 @@ impl Queue {
         mut boundary: impl FnMut(usize) + Send + 'static,
         reuse: bool,
     ) -> Result<(Self, JoinHandle<()>)> {
-        let queue = Self(Arc::default());
-        let shared = queue.0.clone();
+        let queue = Self {
+            shared: Arc::default(),
+            focused: true,
+        };
+        let shared = queue.shared.clone();
         let worker = thread::Builder::new()
             .name("rune-cue-queue".into())
             .spawn(move || {
@@ -112,6 +118,7 @@ impl Queue {
         clip: &Arc<Clip>,
         group: &[usize],
     ) -> Result<Press> {
+        ensure!(self.focused, "Audition requires editor focus");
         // Reject bad spans before disturbing a valid preview.
         let job = Job::capture(
             ctl,
@@ -129,7 +136,7 @@ impl Queue {
             key: ticket.release_key(),
             progress: job.cancel.clone(),
         };
-        let (state, changed) = &*self.0;
+        let (state, changed) = &*self.shared;
         let mut slot = state.lock().unwrap();
         if let Some(active) = &slot.active {
             active.cancel();
@@ -147,7 +154,7 @@ impl Queue {
 
     // Test synchronization only. Never wait in the poll or delivery paths.
     pub(super) fn wait_ready(&self) {
-        let (state, changed) = &*self.0;
+        let (state, changed) = &*self.shared;
         let (slot, _) = changed
             .wait_timeout_while(
                 state.lock().unwrap(),
@@ -164,7 +171,7 @@ impl Queue {
         ctl: &DocumentController,
     ) -> Result<Option<bool>> {
         let credit = sender.has_credit();
-        let (state, _) = &*self.0;
+        let (state, _) = &*self.shared;
         // Only an actual publication needs credit. Surface failures now,
         // and clear released previews without waiting for the next callback.
         let reply = state.lock().unwrap().ready.take_if(|r| {
@@ -198,11 +205,24 @@ fn discard(reply: Option<Reply>) {
     }
 }
 
-impl Drop for Queue {
-    fn drop(&mut self) {
-        let (state, changed) = &*self.0;
+impl Queue {
+    // Editor only. Revoke before taking the mailbox lock, while the old
+    // sender is still attached. Refocus never replays a held key or grants
+    // a new credit: the old packet must make its normal retirement trip.
+    pub(super) fn blur(&mut self, sender: &player::Sender) {
+        self.focused = false;
+        sender.revoke();
+        self.clear(false);
+    }
+
+    pub(super) fn refocus(&mut self) {
+        self.focused = true;
+    }
+
+    fn clear(&mut self, closing: bool) {
+        let (state, changed) = &*self.shared;
         let mut slot = state.lock().unwrap();
-        slot.closed = true;
+        slot.closed = closing;
         if let Some(active) = &slot.active {
             active.cancel();
         }
@@ -214,6 +234,12 @@ impl Drop for Queue {
             req.job.cancel.cancel();
         }
         discard(late);
+    }
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        self.clear(true);
     }
 }
 

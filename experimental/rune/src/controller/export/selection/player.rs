@@ -294,6 +294,12 @@ pub(in crate::controller) fn bridge() -> (Sender, Bridge) {
 }
 
 impl Sender {
+    // Losing the window or replacing its session is a hard veto, including
+    // a packet already committed but not yet consumed by the renderer.
+    pub(super) fn revoke(&self) {
+        self.port.cancel();
+    }
+
     pub(super) fn release(&mut self, key: &ReleaseKey) {
         self.port.release(key);
     }

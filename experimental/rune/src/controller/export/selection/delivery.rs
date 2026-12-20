@@ -22,6 +22,98 @@ fn callback(backend: &FakeBackend) -> [f32; 1024] {
 }
 
 #[test]
+fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> Result<()> {
+    use std::{sync::mpsc::sync_channel, time::Duration};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Focus.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 0, 60, 960, 96)?;
+    let source = clip(&ctl);
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+
+    let timeout = Duration::from_secs(30);
+    let (started, entered) = sync_channel(1);
+    let (resume, gate) = sync_channel(1);
+    let mut first = true;
+    let (mut q, worker) = queue::Queue::worker(
+        move |_| {
+            if std::mem::take(&mut first) {
+                started.send(()).unwrap();
+                gate.recv_timeout(timeout).unwrap();
+            }
+        },
+        true,
+    )?;
+    let rendering = q.request(&sender, &ctl, &source, &[0])?;
+    entered.recv_timeout(timeout)?;
+    q.blur(&sender);
+    assert!(rendering.cancelled());
+    assert!(q.press(&sender, &ctl, &source, &[0]).is_err());
+    q.refocus();
+    let pending = q.request(&sender, &ctl, &source, &[0])?;
+    q.blur(&sender);
+    assert!(pending.cancelled());
+    resume.send(())?;
+    q.refocus();
+    let stale = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    // Already published but no attack yet. Blur must not grant a second
+    // credit, even if a new request finishes before the renderer returns.
+    q.blur(&sender);
+    q.refocus();
+    let waiting = q.request(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut sender, &ctl)?, None);
+    q.blur(&sender);
+    assert!(waiting.cancelled());
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert_eq!(q.poll(&mut sender, &ctl)?, None);
+    q.refocus();
+    let held = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    stale.release(&mut sender);
+    let attack = callback(&trial);
+    assert!(attack.iter().any(|x| x.abs() > 1e-5));
+    held.release(&mut sender);
+    let cb = trial.callbacks().unwrap();
+    let mut prefix = [0.; 128];
+    alloc_guard::assert_no_alloc(|| cb.render(&mut prefix, 2));
+    assert!(prefix.iter().any(|x| x.abs() > 1e-5));
+    // A session switch 64 frames into the 240-frame release supersedes
+    // the fade. A new window's first attack must be independent of it.
+    q.blur(&sender);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(sender.returned());
+    let next = device();
+    let (mut fresh, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), next.clone(), 48_000, Some(bridge))?;
+    fresh.observe(&mut ctl);
+    q.refocus();
+    assert_eq!(callback(&next), [0.; 1024]);
+    q.request(&fresh, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut fresh, &ctl)?, Some(true));
+    assert_eq!(callback(&next), attack);
+    q.blur(&fresh);
+    assert_eq!(callback(&next), [0.; 1024]);
+    assert!(fresh.returned());
+    drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_press_releases_waiting_and_audible_replays() -> Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     assert!(alloc_guard::is_installed());
