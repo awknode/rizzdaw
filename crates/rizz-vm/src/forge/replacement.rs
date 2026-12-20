@@ -156,19 +156,28 @@ fn assess_replacement_state(
     let original = Draft::new(snapshot.target, snapshot.original.clone())?;
     let original_factory_state = original.factory_modification();
     let local_dirty = snapshot.dirty;
-    let origin_kind = if local_dirty || original_factory_state == FactoryModification::Modified {
+    let origin_name = original.name().to_owned();
+    let origin_has_factory = rizz_dsp::forge::presets::find(&origin_name).is_some();
+    let origin_library_patch = library
+        .iter()
+        .find(|preset| preset.name.eq_ignore_ascii_case(&origin_name))
+        .map(|preset| &preset.patch);
+    let origin_has_library_entry = origin_library_patch.is_some();
+    let custom_library_differs = original_factory_state == FactoryModification::Custom
+        && origin_library_patch.is_some_and(|patch| {
+            !drafts_semantically_equal(snapshot.target, &snapshot.original, patch)
+        });
+    let origin_missing = !origin_has_factory && !origin_has_library_entry;
+    let origin_kind = if local_dirty
+        || original_factory_state == FactoryModification::Modified
+        || custom_library_differs
+    {
         ReplacementOriginKind::DirtyDraft
     } else if original_factory_state == FactoryModification::Unmodified {
         ReplacementOriginKind::CleanFactoryLoad
     } else {
         ReplacementOriginKind::AppliedCustomPatch
     };
-    let origin_name = original.name().to_owned();
-    let origin_has_factory = rizz_dsp::forge::presets::find(&origin_name).is_some();
-    let origin_has_library_entry = library
-        .iter()
-        .any(|preset| preset.name.eq_ignore_ascii_case(&origin_name));
-    let origin_missing = !origin_has_factory && !origin_has_library_entry;
     let same_sound = candidate.name == current_name
         && drafts_semantically_equal(snapshot.target, current_patch, &candidate.patch);
 
@@ -227,6 +236,11 @@ fn assess_replacement_state(
                                 "{} has unapplied local changes. Reloading the same preset discards those changes.",
                                 snapshot.name
                             )
+                        } else if custom_library_differs {
+                            format!(
+                                "{} differs from the saved custom preset in the supplied library. Reloading that preset discards the edited sound.",
+                                snapshot.name
+                            )
                         } else {
                             format!(
                                 "{} is already modified from the factory preset. Reloading the same preset discards that edited sound.",
@@ -236,6 +250,11 @@ fn assess_replacement_state(
                     } else if local_dirty {
                         format!(
                             "{} is a dirty draft with unapplied changes. Replacing it with {} discards those changes.",
+                            snapshot.name, candidate.name
+                        )
+                    } else if custom_library_differs {
+                        format!(
+                            "{} differs from the saved custom preset in the supplied library. Replacing it with {} discards the edited sound.",
                             snapshot.name, candidate.name
                         )
                     } else {

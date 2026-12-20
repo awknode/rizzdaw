@@ -18,6 +18,8 @@ pub struct ReplacementConfirmationVectorReport {
     pub custom_available_action: ReplacementAction,
     pub custom_available_origin_kind: ReplacementOriginKind,
     pub custom_available_origin_missing: bool,
+    pub edited_custom_available_action: ReplacementAction,
+    pub edited_custom_available_origin_kind: ReplacementOriginKind,
     pub pristine_custom_action: ReplacementAction,
     pub missing_origin_action: ReplacementAction,
     pub missing_origin_kind: ReplacementOriginKind,
@@ -71,6 +73,15 @@ pub fn validate_replacement_confirmation_vectors(
     let custom_draft = Draft::new(target, my_bass.patch.clone())?;
     let custom_available =
         assess_preset_replacement(&custom_draft, &wobble, std::slice::from_ref(&my_bass))?;
+
+    let mut edited_custom_patch = my_bass.patch.clone();
+    edited_custom_patch["set"]["osc1.pos"] = json!(0.5);
+    let edited_custom_draft = Draft::new(target, edited_custom_patch)?;
+    let edited_custom_available = assess_preset_replacement(
+        &edited_custom_draft,
+        &wobble,
+        std::slice::from_ref(&my_bass),
+    )?;
 
     let pristine = Draft::new(target, json!({"version":1,"set":{}}))?;
     let pristine_assessment = assess_preset_replacement(&pristine, &wobble, &[])?;
@@ -205,13 +216,15 @@ pub fn validate_replacement_confirmation_vectors(
     )?;
 
     let report = ReplacementConfirmationVectorReport {
-        case_count: 13,
+        case_count: 14,
         clean_factory_action: clean.action,
         clean_factory_origin_kind: clean.origin_kind,
         clean_factory_origin_missing: clean.origin_missing,
         custom_available_action: custom_available.action,
         custom_available_origin_kind: custom_available.origin_kind,
         custom_available_origin_missing: custom_available.origin_missing,
+        edited_custom_available_action: edited_custom_available.action,
+        edited_custom_available_origin_kind: edited_custom_available.origin_kind,
         pristine_custom_action: pristine_assessment.action,
         missing_origin_action: missing.action,
         missing_origin_kind: missing.origin_kind,
@@ -244,6 +257,8 @@ pub fn validate_replacement_confirmation_vectors(
         || report.custom_available_action != ReplacementAction::SelectNow
         || report.custom_available_origin_kind != ReplacementOriginKind::AppliedCustomPatch
         || report.custom_available_origin_missing
+        || report.edited_custom_available_action != ReplacementAction::Confirm
+        || report.edited_custom_available_origin_kind != ReplacementOriginKind::DirtyDraft
         || report.pristine_custom_action != ReplacementAction::SelectNow
         || report.missing_origin_action != ReplacementAction::Confirm
         || report.missing_origin_kind != ReplacementOriginKind::AppliedCustomPatch
