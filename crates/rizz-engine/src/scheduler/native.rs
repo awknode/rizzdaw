@@ -322,8 +322,11 @@ fn final_write_silences_nonfinite_samples_and_clips_finite_peaks() {
     let mut samples = vec![0.; 48_000];
     samples[..5].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 10., -10.]);
     f.pcm = Arc::new(VecMediaBuffer::new(vec![samples.clone(), samples]));
-    let expected = f.oracle(64).render(5);
+    let mut oracle = f.oracle(64);
+    let mut expected = (vec![0.; 5], vec![0.; 5]);
+    alloc_guard::assert_no_alloc(|| oracle.render_into(&mut expected.0, &mut expected.1));
     assert_eq!(expected.0, [0., 0., 0., 1., -1.]);
+    nowait::check_final_write(&f, &expected);
     let (mut l, mut r) = ([0.; 5], [0.; 5]);
     Harness::new(&f.doc, &f, 64, 1)
         .unwrap()

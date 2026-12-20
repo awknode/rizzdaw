@@ -215,11 +215,21 @@ impl Graph {
         }
         for (dst, src) in [(left, &self.rt.master.l), (right, &self.rt.master.r)] {
             for (x, y) in dst.iter_mut().zip(src.iter()) {
-                *x = y.clamp(-1., 1.);
+                *x = if y.is_finite() { y.clamp(-1., 1.) } else { 0. };
             }
         }
         self.cursor += n as i64;
     }
+}
+
+pub(super) fn check_final_write(f: &Fixture, expected: &(Vec<f32>, Vec<f32>)) {
+    let (mut graph, _workers) = Graph::prepare(f);
+    let (mut l, mut r) = ([0.; 5], [0.; 5]);
+    alloc_guard::assert_no_alloc(|| {
+        graph.begin(5);
+        graph.finish(&mut l, &mut r);
+    });
+    exact(&l, &r, expected);
 }
 
 #[test]
@@ -247,7 +257,8 @@ fn compare(f: &Fixture, miss: [usize; 4]) {
     let mut total = 0;
     for block in 0..64 {
         let n = [1, 127, 31, 193, 2, 89][block % 6];
-        let expected = oracle.render(n);
+        let mut expected = (vec![0.; n], vec![0.; n]);
+        alloc_guard::assert_no_alloc(|| oracle.render_into(&mut expected.0, &mut expected.1));
         audible |= expected.0.iter().any(|x| x.abs() > 1e-5);
         let (mut l, mut r) = ([0.; MAX], [0.; MAX]);
         let (l, r) = (&mut l[..n], &mut r[..n]);
