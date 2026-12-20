@@ -291,22 +291,24 @@ impl<'a> Revision<'a> {
     // The caller supplies the original boundary as well as its ordinal. A
     // delayed drag must not move the wrong edge after a previous retime.
     fn retime(&self, index: usize, expected: usize, to: usize) -> Result<Self, &'static str> {
-        let Some([left, right, ..]) = self.phrase.slices.get(index..) else {
-            return Err("Missing interior anchor");
+        let left = self
+            .phrase
+            .slices
+            .get(index)
+            .ok_or("Missing interior anchor")?;
+        let file = if self.phrase.reverse {
+            left.file.start
+        } else {
+            left.file.end
         };
-        if left.out.end != expected {
-            return Err("Anchor moved");
-        }
-        if to.saturating_sub(left.out.start) < 4 || right.out.end.saturating_sub(to) < 4 {
-            return Err("Anchor would collapse a neighbor");
-        }
-        let mut edited = self.clone();
-        if to != expected {
-            edited.phrase.slices[index].out.end = to;
-            edited.phrase.slices[index + 1].out.start = to;
-            edited.prints[index..=index + 1].fill(None);
-        }
-        Ok(edited)
+        self.move_anchor(
+            index,
+            Anchor {
+                file,
+                out: expected,
+            },
+            Anchor { file, out: to },
+        )
     }
 
     fn render(&mut self, index: usize) -> Result<&Print, &'static str> {
@@ -323,6 +325,17 @@ impl<'a> Revision<'a> {
         expected: Anchor,
         file: usize,
     ) -> Result<Self, &'static str> {
+        self.move_anchor(index, expected, Anchor { file, ..expected })
+    }
+
+    // A two-axis drag has a single precondition and a single replacement.
+    // No intermediate revision or slice render on either failure path.
+    fn move_anchor(
+        &self,
+        index: usize,
+        expected: Anchor,
+        to: Anchor,
+    ) -> Result<Self, &'static str> {
         let Some([left, right, ..]) = self.phrase.slices.get(index..) else {
             return Err("Missing interior anchor");
         };
@@ -334,15 +347,25 @@ impl<'a> Revision<'a> {
         if expected.file != old || expected.out != left.out.end {
             return Err("Anchor moved");
         }
-        if file == old {
+        if to == expected {
             return Ok(self.clone());
         }
-        if file.saturating_sub(low) < 4 || high.saturating_sub(file) < 4 {
+        if to.out.saturating_sub(left.out.start) < 4 || right.out.end.saturating_sub(to.out) < 4 {
+            return Err("Anchor would collapse a neighbor");
+        }
+        let file = to.file;
+        if file != old && (file.saturating_sub(low) < 4 || high.saturating_sub(file) < 4) {
             return Err("Source move collapses a neighbor");
         }
         let mut edited = self.clone();
+        edited.prints[index..=index + 1].fill(None);
+        edited.phrase.slices[index].out.end = to.out;
+        edited.phrase.slices[index + 1].out.start = to.out;
         // A click without motion must not turn a fractional marker into a
         // file anchor: it could shift the converted edge by a sample.
+        if file == old {
+            return Ok(edited);
+        }
         let phrase = &mut edited.phrase;
         if phrase.reverse {
             phrase.slices[index].file.start = file;
@@ -360,7 +383,6 @@ impl<'a> Revision<'a> {
                 edges,
             }));
         }
-        edited.prints[index..=index + 1].fill(None);
         Ok(edited)
     }
 }
@@ -474,6 +496,74 @@ fn beatcut_source_move_keeps_mixed_clock_and_rejects_converted_collisions() {
             Err("Pitch shift collapses a warp slice")
         ));
         assert!(up.move_source(0, start, file(8)).is_ok());
+    }
+}
+
+#[test]
+fn beatcut_joint_drag_matches_cold_stereo_and_releases_both_superseded_prints() {
+    let left: Vec<_> = (0..4591)
+        .map(|i| (i * 29 % 127) as f32 / 128. - 0.5)
+        .collect();
+    let right = left.iter().rev().copied().collect();
+    let source = DecodedBuffer::new(vec![left, right], 44_100).unwrap();
+    for reverse in [true, false] {
+        let edge = |at: usize, out| Anchor {
+            file: if reverse { 5038 - at } else { 37 + at },
+            out,
+        };
+        let a = edge(1000, 1200);
+        let b = edge(2501, 3000);
+        let c = edge(4001, 4800);
+        let to = edge(3150, 2371);
+        let prepare = |middle| {
+            Phrase::prepare(
+                &source,
+                37..5038,
+                6000,
+                reverse,
+                Mode::Beats,
+                &[a, middle, c],
+            )
+            .unwrap()
+            .with_pitch(1200)
+            .unwrap()
+        };
+        let mut base = Revision::new(prepare(b));
+        let old = [0, 1, 2, 3].map(|i| Arc::downgrade(base.render(i).unwrap()));
+        for bad in [edge(1004, 2371), edge(3150, 4797), edge(4002, 2371)] {
+            assert!(base.move_anchor(1, b, bad).is_err());
+        }
+        for stale in [edge(2500, 3000), edge(2501, 3001)] {
+            assert!(base.move_anchor(1, stale, to).is_err());
+        }
+        assert!(old.iter().all(|p| p.strong_count() == 1));
+        let mut moved = base.move_anchor(1, b, to).unwrap();
+        let clock = moved.phrase.pitched.as_ref().unwrap();
+        assert_eq!(clock.edges, [0, 500, 1575, 2001, 2501]);
+        assert!(Arc::ptr_eq(
+            &clock.pcm,
+            &base.phrase.pitched.as_ref().unwrap().pcm
+        ));
+        assert_eq!(
+            moved.prints.iter().map(Option::is_some).collect::<Vec<_>>(),
+            [true, false, false, true]
+        );
+        drop(base);
+        assert_eq!(old.each_ref().map(|p| p.strong_count()), [1, 0, 0, 1]);
+        let cold = prepare(to);
+        assert_eq!(moved.phrase.slices, cold.slices);
+        for i in [2, 0, 3, 1] {
+            let actual = moved.render(i).unwrap();
+            let expected = cold.render(i).unwrap();
+            assert_eq!(actual.len(), 2);
+            for (got, want) in actual.iter().zip(&expected) {
+                assert!(
+                    got.iter()
+                        .map(|x| x.to_bits())
+                        .eq(want.iter().map(|x| x.to_bits()))
+                );
+            }
+        }
     }
 }
 
