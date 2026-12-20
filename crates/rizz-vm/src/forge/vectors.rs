@@ -2574,6 +2574,7 @@ pub struct PitchExactEntryVectorReport {
     pub localized_composite_input: &'static str,
     pub localized_composite_normalized: f64,
     pub negative_rejected_nonmutating: bool,
+    pub ambiguous_grouping_rejected_nonmutating: bool,
     pub malformed_rejected_nonmutating: bool,
     pub retry_committed: bool,
     pub retry_normalized: f64,
@@ -2715,6 +2716,8 @@ fn validate_pitch_exact_entry_vectors(
     let (localized_composite_normalized, _) =
         commit_fresh_detune_entry(target, localized_composite_input)?;
     let negative_rejected_nonmutating = rejected_detune_entry_nonmutating(target, "-0st1ct")?;
+    let ambiguous_grouping_rejected_nonmutating =
+        rejected_detune_entry_nonmutating(target, "1,000 cents")?;
 
     let mut retry_draft = fresh_vector_draft(target)?;
     let retry_opening = retry_draft.patch().clone();
@@ -2753,6 +2756,7 @@ fn validate_pitch_exact_entry_vectors(
         localized_composite_input,
         localized_composite_normalized,
         negative_rejected_nonmutating,
+        ambiguous_grouping_rejected_nonmutating,
         malformed_rejected_nonmutating,
         retry_committed,
         retry_normalized,
@@ -3190,6 +3194,7 @@ pub fn validate_oscillator_section_vectors(
         && pitch_exact_entry.maximum_readout == "+1st0.00ct"
         && (pitch_exact_entry.localized_composite_normalized - 0.25).abs() <= VECTOR_EPSILON
         && pitch_exact_entry.negative_rejected_nonmutating
+        && pitch_exact_entry.ambiguous_grouping_rejected_nonmutating
         && pitch_exact_entry.malformed_rejected_nonmutating
         && pitch_exact_entry.retry_committed
         && (pitch_exact_entry.retry_normalized - 0.25).abs() <= VECTOR_EPSILON

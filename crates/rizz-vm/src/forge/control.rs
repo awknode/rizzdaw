@@ -3,7 +3,7 @@
 //! The model owns canonical wire conversion, stepping, reset, formatting and
 //! accessibility text. Hosts still own drawing, focus, gestures, undo and
 //! publication.
-use super::pitch::{parse_pitch_cents, pitch_readout};
+use super::pitch::{comma_grouping_candidate, parse_pitch_cents, pitch_readout};
 use super::{Draft, Target, json};
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper, V1};
 use serde::Serialize;
@@ -687,33 +687,6 @@ pub fn readout(d: &Descriptor, value: &Value) -> String {
 
 // Thousands groups never have a leading zero; that leaves `0,625`
 // unambiguously available as a decimal-comma fraction.
-fn comma_grouping_candidate(text: &str) -> Option<String> {
-    let text = text.trim();
-    if !text.contains(',') || text.contains('.') {
-        return None;
-    }
-    let (sign, unsigned) = if let Some(rest) = text.strip_prefix('-') {
-        ("-", rest)
-    } else if let Some(rest) = text.strip_prefix('+') {
-        ("+", rest)
-    } else {
-        ("", text)
-    };
-    let parts: Vec<_> = unsigned.split(',').collect();
-    if parts.len() < 2
-        || parts[0].is_empty()
-        || parts[0].starts_with('0')
-        || parts[0].len() > 3
-        || !parts[0].chars().all(|c| c.is_ascii_digit())
-        || parts[1..]
-            .iter()
-            .any(|part| part.len() != 3 || !part.chars().all(|c| c.is_ascii_digit()))
-    {
-        return None;
-    }
-    Some(format!("{sign}{}", parts.concat()))
-}
-
 /// Parse continuous physical input without quantizing it through the patch's
 /// normalized wire representation. Endpoint input within the descriptor's f32
 /// representation tolerance snaps to the exact endpoint, matching `parse`.

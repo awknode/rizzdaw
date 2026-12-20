@@ -60,9 +60,39 @@ pub fn pitch_readout(cents: f64) -> Result<PitchReadout, String> {
     })
 }
 
+pub(crate) fn comma_grouping_candidate(text: &str) -> Option<String> {
+    let text = text.trim();
+    if !text.contains(',') || text.contains('.') {
+        return None;
+    }
+    let (sign, unsigned) = if let Some(rest) = text.strip_prefix('-') {
+        ("-", rest)
+    } else if let Some(rest) = text.strip_prefix('+') {
+        ("+", rest)
+    } else {
+        ("", text)
+    };
+    let parts: Vec<_> = unsigned.split(',').collect();
+    if parts.len() < 2
+        || parts[0].is_empty()
+        || parts[0].starts_with('0')
+        || parts[0].len() > 3
+        || !parts[0].chars().all(|c| c.is_ascii_digit())
+        || parts[1..]
+            .iter()
+            .any(|part| part.len() != 3 || !part.chars().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some(format!("{sign}{}", parts.concat()))
+}
+
 fn pitch_number(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.is_empty() || text.contains('+') || text.contains('-') {
+        return None;
+    }
+    if comma_grouping_candidate(text).is_some() {
         return None;
     }
     text.replace(',', ".")
@@ -174,6 +204,9 @@ mod tests {
         assert_eq!(parse_pitch_cents("25 cents").unwrap(), 25.);
         assert_eq!(parse_pitch_cents("25").unwrap(), 25.);
         assert!(parse_pitch_cents("-0st-25ct").is_err());
+        assert!(parse_pitch_cents("1,000 cents").is_err());
+        assert_eq!(parse_pitch_cents("0,500").unwrap(), 0.5);
+        assert_eq!(parse_pitch_cents("25,00").unwrap(), 25.);
         assert_eq!(
             parse_pitch_cents("-0st0ct").unwrap().to_bits(),
             0.0f64.to_bits()
