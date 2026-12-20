@@ -8,12 +8,12 @@
 //! atomic two-scalar mutation and exact cancellation.
 
 use super::analysis::Response;
-use super::control::{ControlSection, LogicalRect, Role, ScalarControl, ScalarGestureEnd};
+use super::control::{ControlSection, LogicalRect, Role, ScalarControl, ScalarGestureEnd, readout};
 use super::direct::{
     DirectScalar, restore_representation as restore_scalar_representation, write_wires,
 };
 use super::{Draft, Target};
-use rizz_dsp::forge::params::Taper;
+use rizz_dsp::forge::params::{Descriptor, Taper, V1};
 use serde::Serialize;
 
 /// Canonical scalar keys controlled by one filter-response handle.
@@ -40,6 +40,57 @@ pub fn handle_layout(response: &Response) -> FilterHandleLayout {
         x: response.cutoff_x(),
         resonance: response.resonance().clamp(0., 1.),
     }
+}
+
+fn cutoff_descriptor(key: &str) -> Result<&'static Descriptor, String> {
+    if !matches!(key, "filter1.cutoff" | "filter2.cutoff") {
+        return Err(format!("{key} is not a Forge filter cutoff control"));
+    }
+    V1::get(key).ok_or_else(|| format!("Missing Forge cutoff descriptor {key}"))
+}
+
+fn cutoff_axis_x(x: f64) -> Result<f64, String> {
+    if !x.is_finite() {
+        return Err("Forge cutoff axis position must be finite".into());
+    }
+    Ok(x.clamp(0., 1.))
+}
+
+/// Physical cutoff frequency at a normalized horizontal position on the
+/// canonical logarithmic response axis. Pointer positions outside the axis
+/// saturate to the endpoint for readout/hover feedback. Direct manipulation
+/// must still mutate the normalized wire position directly; it must not
+/// round-trip edits through this physical Hz value.
+pub fn filter_cutoff_hz_at_axis_x(key: &str, x: f64) -> Result<f64, String> {
+    let x = cutoff_axis_x(x)?;
+    cutoff_descriptor(key)?
+        .denormalize(x)
+        .ok_or_else(|| format!("Missing Forge cutoff conversion for {key}"))
+}
+
+/// Canonical normalized axis/wire position for a physical cutoff frequency.
+/// Unlike pointer readout conversion, out-of-range frequencies are rejected
+/// rather than clamped so callers cannot silently quantize invalid input.
+pub fn filter_cutoff_axis_x_at_hz(key: &str, hz: f64) -> Result<f64, String> {
+    let descriptor = cutoff_descriptor(key)?;
+    if !hz.is_finite() || hz < f64::from(descriptor.min) || hz > f64::from(descriptor.max) {
+        return Err(format!("Outside control range: {key}"));
+    }
+    descriptor
+        .normalize(hz)
+        .ok_or_else(|| format!("Outside control range: {key}"))
+}
+
+/// Canonical visible frequency readout at a normalized axis position. This
+/// deliberately uses the shared scalar readout so hosts do not duplicate the
+/// descriptor's Hz/kHz presentation rules.
+pub fn filter_cutoff_text_at_axis_x(key: &str, x: f64) -> Result<String, String> {
+    let x = cutoff_axis_x(x)?;
+    let descriptor = cutoff_descriptor(key)?;
+    if descriptor.denormalize(x).is_none() {
+        return Err(format!("Missing Forge cutoff conversion for {key}"));
+    }
+    Ok(readout(descriptor, &serde_json::json!(x)))
 }
 
 pub const FILTER_RESPONSE_MINIMUM_WIDTH: f32 = 280.;
@@ -405,7 +456,9 @@ fn on_off(value: bool) -> &'static str {
 }
 
 fn frequency_text(x: f32) -> String {
-    let hz = Response::MIN_HZ * (Response::MAX_HZ / Response::MIN_HZ).powf(f64::from(x));
+    let Ok(hz) = filter_cutoff_hz_at_axis_x("filter1.cutoff", f64::from(x)) else {
+        return "outside response axis".into();
+    };
     if hz >= 1000. {
         format!("{:.2} kHz", hz / 1000.)
     } else {

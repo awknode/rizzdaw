@@ -45,7 +45,8 @@ use super::envelope::{
     envelope_adsr_view,
 };
 use super::filter::{
-    FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
+    FilterResponseSectionView, FilterResponseTaper, filter_cutoff_axis_x_at_hz,
+    filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x, filter_response_frame,
     filter_response_required_height, filter1_response_view,
 };
 use super::keybed::{
@@ -2049,6 +2050,19 @@ pub fn validate_auxiliary_envelope_vectors(
     })
 }
 
+/// One exact cutoff axis conversion case. `axis_x` is the normalized wire
+/// position used for mutation; `hz` and `value_text` are presentation-only
+/// physical-unit feedback derived through the canonical log taper.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterCutoffAxisMappingVector {
+    pub input_x: f64,
+    pub axis_x: f64,
+    pub hz: f64,
+    pub inverse_x: f64,
+    pub inverse_error: f64,
+    pub value_text: String,
+}
+
 /// Canonical machine-readable result of the cohesive filter-response section
 /// vectors. The views are serializable host-neutral state; native painting,
 /// scrolling, focus delivery, undo and publication remain consumer-owned.
@@ -2066,6 +2080,16 @@ pub struct FilterResponseVectorReport {
     pub typed_max_cutoff_normalized: f64,
     pub min_cutoff_x: f32,
     pub max_cutoff_x: f32,
+    pub cutoff_axis_mapping_case_count: usize,
+    pub cutoff_axis_mapping_exact: bool,
+    pub cutoff_axis_mapping_cases: Vec<FilterCutoffAxisMappingVector>,
+    pub cutoff_axis_inverse_outside_rejected: bool,
+    pub cutoff_axis_nonfinite_rejected: bool,
+    pub cutoff_axis_wrong_key_rejected: bool,
+    pub cutoff_axis_filter2_matches_filter1: bool,
+    pub cutoff_axis_response_frequency_x_exact: bool,
+    pub cutoff_axis_visible_units_exact: bool,
+    pub cutoff_axis_mapping_contract: &'static str,
     pub fine_cutoff_delta: f64,
     pub typed_max_resonance_wire: Value,
     pub typed_max_resonance_normalized: f64,
@@ -2117,6 +2141,74 @@ fn commit_scalar_type(draft: &mut Draft, key: &str, text: &str) -> Result<(), St
     transaction.change(draft, Gesture::Type(text.into()))?;
     transaction.commit(draft)?;
     Ok(())
+}
+
+fn cutoff_axis_mapping_vector(input_x: f64) -> Result<FilterCutoffAxisMappingVector, String> {
+    let axis_x = input_x.clamp(0., 1.);
+    let hz = filter_cutoff_hz_at_axis_x("filter1.cutoff", input_x)?;
+    let inverse_x = filter_cutoff_axis_x_at_hz("filter1.cutoff", hz)?;
+    Ok(FilterCutoffAxisMappingVector {
+        input_x,
+        axis_x,
+        hz,
+        inverse_x,
+        inverse_error: (inverse_x - axis_x).abs(),
+        value_text: filter_cutoff_text_at_axis_x("filter1.cutoff", input_x)?,
+    })
+}
+
+fn validate_cutoff_axis_mapping()
+-> Result<(Vec<FilterCutoffAxisMappingVector>, bool, bool, bool, bool), String> {
+    let inputs = [-0.25, 0., 1. / 3., 0.5, 2. / 3., 1., 1.25];
+    let cases = inputs
+        .into_iter()
+        .map(cutoff_axis_mapping_vector)
+        .collect::<Result<Vec<_>, _>>()?;
+    let expected = [
+        (0., 20., "20.00 Hz"),
+        (0., 20., "20.00 Hz"),
+        (1. / 3., 200., "200.00 Hz"),
+        (0.5, 632.4555320336759, "632.46 Hz"),
+        (2. / 3., 2000., "2.000 kHz"),
+        (1., 20_000., "20.000 kHz"),
+        (1., 20_000., "20.000 kHz"),
+    ];
+    let exact = cases.len() == expected.len()
+        && cases.iter().zip(expected).all(|(case, expected)| {
+            case.axis_x == expected.0
+                && (case.hz - expected.1).abs() < 1e-9
+                && case.inverse_error < 1e-12
+                && case.value_text == expected.2
+        });
+    if !exact {
+        return Err(format!("filter cutoff axis mapping mismatch: {cases:?}"));
+    }
+    let inverse_outside_rejected = filter_cutoff_axis_x_at_hz("filter1.cutoff", 19.999).is_err()
+        && filter_cutoff_axis_x_at_hz("filter1.cutoff", 20_000.001).is_err();
+    let nonfinite_rejected = filter_cutoff_hz_at_axis_x("filter1.cutoff", f64::NAN).is_err()
+        && filter_cutoff_axis_x_at_hz("filter1.cutoff", f64::INFINITY).is_err()
+        && filter_cutoff_text_at_axis_x("filter1.cutoff", f64::NEG_INFINITY).is_err();
+    let wrong_key_rejected = filter_cutoff_hz_at_axis_x("osc1.pos", 0.5).is_err()
+        && filter_cutoff_axis_x_at_hz("filter1.resonance", 200.).is_err();
+    let filter2_matches_filter1 = filter_cutoff_hz_at_axis_x("filter2.cutoff", 0.5)?
+        == filter_cutoff_hz_at_axis_x("filter1.cutoff", 0.5)?
+        && filter_cutoff_axis_x_at_hz("filter2.cutoff", 200.)?
+            == filter_cutoff_axis_x_at_hz("filter1.cutoff", 200.)?
+        && filter_cutoff_text_at_axis_x("filter2.cutoff", 0.5)?
+            == filter_cutoff_text_at_axis_x("filter1.cutoff", 0.5)?;
+    if !inverse_outside_rejected || !nonfinite_rejected || !wrong_key_rejected {
+        return Err("filter cutoff axis rejection mismatch".into());
+    }
+    if !filter2_matches_filter1 {
+        return Err("filter cutoff axis filters diverged".into());
+    }
+    Ok((
+        cases,
+        inverse_outside_rejected,
+        nonfinite_rejected,
+        wrong_key_rejected,
+        filter2_matches_filter1,
+    ))
 }
 
 /// Validate compact/expanded geometry, focus order, canonical tapers, physical
@@ -2191,6 +2283,28 @@ pub fn validate_filter_response_vectors(
         || (compact.resonance.keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
     {
         return Err("filter response keyboard precision vector mismatch".into());
+    }
+
+    let (
+        cutoff_axis_mapping_cases,
+        cutoff_axis_inverse_outside_rejected,
+        cutoff_axis_nonfinite_rejected,
+        cutoff_axis_wrong_key_rejected,
+        cutoff_axis_filter2_matches_filter1,
+    ) = validate_cutoff_axis_mapping()?;
+    let cutoff_axis_response_frequency_x_exact = cutoff_axis_mapping_cases.iter().all(|case| {
+        (f64::from(super::analysis::Response::frequency_x(case.hz)) - case.inverse_x).abs() < 1e-6
+    });
+    let cutoff_axis_visible_units_exact = compact.cutoff.unit == "Hz"
+        && compact.cutoff.value_text == "1.000 kHz"
+        && compact.axis_text.starts_with("20 Hz – 20 kHz")
+        && compact.preview.min_hz == 20.
+        && compact.preview.max_hz == 20_000.
+        && (compact.cutoff.physical_value - 1000.).abs() < 1e-9
+        && (compact.cutoff.normalized - filter_cutoff_axis_x_at_hz("filter1.cutoff", 1000.)?).abs()
+            < 1e-12;
+    if !cutoff_axis_response_frequency_x_exact || !cutoff_axis_visible_units_exact {
+        return Err("filter cutoff visible unit/default mapping mismatch".into());
     }
 
     let default_cutoff = compact.cutoff.normalized;
@@ -2341,6 +2455,16 @@ pub fn validate_filter_response_vectors(
         typed_max_cutoff_normalized,
         min_cutoff_x,
         max_cutoff_x,
+        cutoff_axis_mapping_case_count: cutoff_axis_mapping_cases.len(),
+        cutoff_axis_mapping_exact: true,
+        cutoff_axis_mapping_cases,
+        cutoff_axis_inverse_outside_rejected,
+        cutoff_axis_nonfinite_rejected,
+        cutoff_axis_wrong_key_rejected,
+        cutoff_axis_filter2_matches_filter1,
+        cutoff_axis_response_frequency_x_exact,
+        cutoff_axis_visible_units_exact,
+        cutoff_axis_mapping_contract: "normalized response-axis x is the cutoff wire position; physical Hz conversion is logarithmic descriptor readout only, pointer x saturates outside endpoints, physical-frequency inverse input rejects out-of-range values, and direct drags must mutate normalized x without a Hz round-trip",
         fine_cutoff_delta,
         typed_max_resonance_wire,
         typed_max_resonance_normalized,
