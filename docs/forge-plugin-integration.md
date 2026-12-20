@@ -672,12 +672,20 @@ Implemented and covered by the embedded host harness:
   Pointer input captures the pointer, converts same-unit horizontal travel
   through shared `filter_frequency_axis_travel`, and adds normalized axis
   travel without a physical-Hz round trip, so equivalent logical travel is
-  scale-invariant. Unshifted horizontal arrows are one-cent physical-ratio
-  edits and Shift+horizontal arrows are one-octave physical-ratio edits;
-  vertical keys are not ruler movement. Endpoint saturation is
-  exactly normalized zero/one. Every pointer drag and keyboard increment is a
-  balanced host `beginEdit`/`performEdit`/`endEdit` gesture, including an
-  endpoint no-op (which performs no edit). Escape, host capture loss, focus
+  scale-invariant. Unshifted horizontal arrows remain one-cent fine movement;
+  unshifted Up/Down commit strict one-semitone normalized-axis pitch steps and
+  Shift+any arrow commits a strict one-octave normalized-axis pitch step using
+  the byte-exact IF-KEYFREQ-65 shared implementation
+  (`59fad9f26a834b9a974903b0c8104b8ae6f842c6`, consumable VM tree
+  `c787d0d8aa8cb48d0293f46d03f78cdca8e8b656`). Strict pitch steps preserve the
+  opening cents offset rather than rounding through note names or physical-Hz
+  text, accept exact endpoint landings, and reject endpoint overflow before
+  mutation or host `beginEdit`; the refusal is painted as nonmutating and
+  leaves later valid input available. Continuous movement endpoint saturation
+  remains exactly normalized zero/one. Every pointer drag and successful
+  keyboard increment is a balanced host `beginEdit`/`performEdit`/`endEdit`
+  gesture, including a continuous endpoint no-op (which performs no edit).
+  Escape, host capture loss, focus
   loss and host-reserved modifier takeover cancel through the shared rollback
   transaction and restore the exact opening representation before `endEdit`.
   Rollback termination consumes the selective byte-exact IF-ROLL-56 shared
@@ -685,7 +693,9 @@ Implemented and covered by the embedded host harness:
   consumable VM tree `ef02fe4963de2fb66a028b598ac1bb270c8f9bc7`): rollback
   inspection is read-only, exact-reversal commit is the shared semantic no-op,
   and sparse implicit cutoff state remains implicit rather than materializing
-  an explicit `filterN.cutoff` patch override. Incoming host replacement makes
+  an explicit `filterN.cutoff` patch override; the thirteen byte-exact
+  IF-KEYFREQ shared vectors validate the same sparse cancellation distinction
+  for strict pitch steps. Incoming host replacement makes
   the open gesture stale; further input or cancellation performs no stale
   restoration, the replacement value wins, and `endEdit` still balances the
   original `beginEdit`. An off filter paints the supplied disabled reason and

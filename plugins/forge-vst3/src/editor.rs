@@ -25,8 +25,8 @@ use rizz_vm::forge::{
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
     envelope::{envelope_adsr_required_height, envelope_adsr_view, envelope_target_selection_view},
     filter::{
-        FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyRulerView, FilterPairIntervalState,
-        FilterPairIntervalView, FilterResponseSectionView, FrequencyInspectionState,
+        FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyPitchStepUnit, FilterFrequencyRulerView,
+        FilterPairIntervalState, FilterPairIntervalView, FilterResponseSectionView, FrequencyInspectionState,
         FrequencyInspectionView, filter_frequency_axis_travel, filter_pair_interval_view,
         filter_response_required_height,
     },
@@ -699,6 +699,7 @@ struct EditorViewState {
     filter_direct_enabled: [bool; 2],
     filter_frequency_rulers: [Option<FilterFrequencyRulerView>; 2],
     filter_frequency_ruler_bounds: [LogicalRect; 2],
+    filter_frequency_errors: [Option<String>; 2],
     filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
     filter_pair_interval: Option<FilterPairIntervalView>,
     filter_pair_interval_bounds: LogicalRect,
@@ -1826,6 +1827,7 @@ impl EditorView {
                 filter_frequency_ruler_bounds: std::array::from_fn(|_| {
                     LogicalRect::new(0., 0., 0., 0.)
                 }),
+                filter_frequency_errors: std::array::from_fn(|_| None),
                 filter_frequency_inspections: std::array::from_fn(|_| None),
                 filter_pair_interval: None,
                 filter_pair_interval_bounds: LogicalRect::new(0., 0., 0., 0.),
@@ -3822,9 +3824,11 @@ impl EditorView {
     }
 
     fn filter_frequency_key_input(&self, key_code: int16, modifiers: int16) -> bool {
-        if key_code != VirtualKeyCodes_::KEY_LEFT as int16
-            && key_code != VirtualKeyCodes_::KEY_RIGHT as int16
-        {
+        let is_arrow = key_code == VirtualKeyCodes_::KEY_LEFT as int16
+            || key_code == VirtualKeyCodes_::KEY_RIGHT as int16
+            || key_code == VirtualKeyCodes_::KEY_UP as int16
+            || key_code == VirtualKeyCodes_::KEY_DOWN as int16;
+        if !is_arrow {
             return false;
         }
         let Some(units) = keyboard_step_units(key_code, modifiers) else {
@@ -3848,24 +3852,35 @@ impl EditorView {
             return false;
         }
         let octave_mode = modifiers & KeyModifier_::kShiftKey as int16 != 0;
-        let amount = units
-            * if octave_mode {
-                ruler.octave_step
+        let vertical = key_code == VirtualKeyCodes_::KEY_UP as int16
+            || key_code == VirtualKeyCodes_::KEY_DOWN as int16;
+        if octave_mode || vertical {
+            let unit = if octave_mode {
+                FilterFrequencyPitchStepUnit::Octave
             } else {
-                ruler.cent_step
+                FilterFrequencyPitchStepUnit::Semitone
             };
-        let result = if octave_mode {
-            self.scalar
-                .lock()
-                .unwrap()
-                .move_filter_frequency_octaves_once(filter, amount)
+            let result = self.scalar.lock().unwrap().step_filter_frequency_pitch_once(
+                filter,
+                unit,
+                units as i32,
+            );
+            let mut state = self.state.lock().unwrap();
+            state.filter_frequency_errors[filter - 1] = result.err();
+            return true;
+        }
+        let amount = units * ruler.cent_step;
+        let result = self
+            .scalar
+            .lock()
+            .unwrap()
+            .move_filter_frequency_cents_once(filter, amount);
+        if result == kResultOk {
+            self.state.lock().unwrap().filter_frequency_errors[filter - 1] = None;
+            true
         } else {
-            self.scalar
-                .lock()
-                .unwrap()
-                .move_filter_frequency_cents_once(filter, amount)
-        };
-        result == kResultOk
+            false
+        }
     }
 
     fn reset_focused_scalar(&self) -> tresult {
@@ -5751,6 +5766,7 @@ impl EditorView {
         direct_enabled: &mut [bool; 2],
         frequency_rulers: &mut [Option<FilterFrequencyRulerView>; 2],
         frequency_ruler_bounds: &mut [LogicalRect; 2],
+        frequency_errors: &[Option<String>; 2],
         frequency_inspections: &mut [Option<FrequencyInspectionView>; 2],
         pair_interval_state: &mut Option<FilterPairIntervalView>,
         pair_interval_bounds_state: &mut LogicalRect,
@@ -5810,17 +5826,24 @@ impl EditorView {
             *pair_interval_state = Some(pair_interval.clone());
             *pair_interval_bounds_state = status_bounds;
         }
-        let status_text = if show_pair_interval {
+        let base_status_text = if show_pair_interval {
             format!("{} · {}", pair_interval.text, view.status_text)
         } else {
             view.status_text.clone()
         };
+        let frequency_error = frequency_errors[view.number - 1].as_ref();
+        let status_text = frequency_error.map_or_else(
+            || base_status_text.clone(),
+            |error| format!("{error} · {base_status_text}"),
+        );
         push_left_text(
             commands,
             &clipped_text(&status_text, geometry.width - 16., 8.5),
             LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
             8.5,
-            if show_pair_interval {
+            if frequency_error.is_some() {
+                0x00e0_6155
+            } else if show_pair_interval {
                 match pair_interval.state {
                     FilterPairIntervalState::Available => 0x0072_7f89,
                     FilterPairIntervalState::Inactive => 0x005d_6973,
@@ -8456,6 +8479,7 @@ impl EditorView {
             browser_search_focused,
             browser_replace_assessment,
             exact_entry,
+            filter_frequency_errors,
         ) = {
             let state = self.state.lock().unwrap();
             (
@@ -8466,6 +8490,7 @@ impl EditorView {
                 state.browser_search_focused,
                 state.browser_replace_confirmation.pending_view().cloned(),
                 state.exact_entry.clone(),
+                state.filter_frequency_errors.clone(),
             )
         };
         let playable_geometry = if page == EditorPage::Play {
@@ -9409,6 +9434,7 @@ impl EditorView {
                     &mut filter_direct_enabled,
                     &mut filter_frequency_rulers,
                     &mut filter_frequency_ruler_bounds,
+                    &filter_frequency_errors,
                     &mut filter_frequency_inspections,
                     &mut filter_pair_interval,
                     &mut filter_pair_interval_bounds,
@@ -12709,6 +12735,17 @@ impl EditorView {
             .lock()
             .unwrap()
             .test_filter_frequency_rollback_evidence()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_filter_frequency_error(&self, filter: usize) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .filter_frequency_errors
+            .get(filter - 1)
+            .cloned()
+            .flatten()
     }
 
     #[cfg(test)]

@@ -35,12 +35,12 @@ use super::envelope::{
     envelope_adsr_view,
 };
 use super::filter::{
-    FilterDrag, FilterFrequencyEdit, FilterFrequencyRollbackState, FilterFrequencyRollbackStatus,
-    FilterPairIntervalState, FilterResponseSectionView, FilterResponseTaper,
-    FrequencyInspectionState, filter_cutoff_axis_x_at_hz, filter_cutoff_hz_at_axis_x,
-    filter_cutoff_text_at_axis_x, filter_frequency_axis_travel, filter_pair_interval,
-    filter_pair_interval_view, filter_response_frame, filter_response_required_height,
-    filter1_response_view, frequency_inspection,
+    FilterDrag, FilterFrequencyEdit, FilterFrequencyPitchStepUnit, FilterFrequencyRollbackState,
+    FilterFrequencyRollbackStatus, FilterPairIntervalState, FilterResponseSectionView,
+    FilterResponseTaper, FrequencyInspectionState, filter_cutoff_axis_x_at_hz,
+    filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x, filter_frequency_axis_travel,
+    filter_pair_interval, filter_pair_interval_view, filter_response_frame,
+    filter_response_required_height, filter1_response_view, frequency_inspection,
 };
 use super::keybed::{
     Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedKeyMarker, KeybedKeyMarkerFrame,
@@ -2232,6 +2232,142 @@ fn filter_pair_interval_pure_case(
     )
 }
 
+/// Terminal routing used by a strict frequency pitch-step vector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilterFrequencyPitchStepTerminal {
+    Commit,
+    Cancel,
+}
+
+/// Machine-readable evidence for one strict keyboard-style pitch step. The
+/// patch itself is not embedded; exact sparse restoration is represented by
+/// opening/final override presence and exact-patch booleans.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterFrequencyPitchStepVectorCase {
+    pub id: &'static str,
+    pub start_hz: Option<f64>,
+    pub start_normalized: Option<f64>,
+    pub unit: FilterFrequencyPitchStepUnit,
+    pub steps: i32,
+    pub terminal: FilterFrequencyPitchStepTerminal,
+    pub opening_explicit_override: bool,
+    pub opening_hz: f64,
+    pub opening_normalized: f64,
+    pub opening_cents_offset: Option<f64>,
+    pub result_hz: Option<f64>,
+    pub result_normalized: Option<f64>,
+    pub result_cents_offset: Option<f64>,
+    pub normalized_delta: Option<f64>,
+    pub cents_offset_error: Option<f64>,
+    pub changed: Option<bool>,
+    pub error: Option<String>,
+    pub endpoint_refusal: Option<String>,
+    pub refusal_nonmutating: bool,
+    pub terminal_end: Option<ScalarGestureEnd>,
+    pub terminal_patch_exact: bool,
+    pub final_override_present: bool,
+}
+
+fn frequency_pitch_cents_offset(hz: f64) -> Option<f64> {
+    frequency_inspection(hz, true, None)
+        .pitch
+        .map(|pitch| pitch.cents)
+}
+
+fn filter_frequency_pitch_step_case(
+    target: Target,
+    id: &'static str,
+    start_hz: Option<f64>,
+    start_normalized: Option<f64>,
+    unit: FilterFrequencyPitchStepUnit,
+    steps: i32,
+    terminal: FilterFrequencyPitchStepTerminal,
+) -> Result<FilterFrequencyPitchStepVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    if let Some(hz) = start_hz {
+        draft.set_plain("filter1.cutoff", hz)?;
+    }
+    if let Some(normalized) = start_normalized {
+        draft.set("filter1.cutoff", json!(normalized))?;
+    }
+    let opening_patch = draft.patch().clone();
+    let opening_revision = draft.edit_revision();
+    let opening_control = ScalarControl::bind(&draft, "filter1.cutoff")
+        .ok_or("frequency pitch-step opening control missing")?;
+    let opening_hz = opening_control
+        .plain()
+        .ok_or("frequency pitch-step opening conversion missing")?;
+    let opening_normalized = opening_control.normalized();
+    let opening_cents_offset = frequency_pitch_cents_offset(opening_hz);
+    let opening_explicit_override = opening_patch["set"]
+        .as_object()
+        .is_some_and(|set| set.contains_key("filter1.cutoff"));
+
+    let mut edit =
+        FilterFrequencyEdit::begin(&draft, 1).ok_or("frequency pitch-step edit unavailable")?;
+    let result = edit.step_pitch(&mut draft, unit, steps);
+    let after_step_patch = draft.patch().clone();
+    let after_step_revision = draft.edit_revision();
+    let result_control = ScalarControl::bind(&draft, "filter1.cutoff");
+    let result_hz = result_control.as_ref().and_then(ScalarControl::plain);
+    let result_normalized = result_control.as_ref().map(ScalarControl::normalized);
+    let result_cents_offset = result_hz.and_then(frequency_pitch_cents_offset);
+    let normalized_delta = result_normalized.map(|result| result - opening_normalized);
+    let (changed, error) = match result {
+        Ok(changed) => (Some(changed), None),
+        Err(error) => (None, Some(error)),
+    };
+    let endpoint_refusal = error.as_ref().and_then(|error| {
+        if error.contains("upper endpoint") {
+            Some("upper".to_owned())
+        } else if error.contains("lower endpoint") {
+            Some("lower".to_owned())
+        } else {
+            None
+        }
+    });
+    let refusal_nonmutating = error.is_some()
+        && after_step_patch == opening_patch
+        && after_step_revision == opening_revision;
+    let terminal_end = match terminal {
+        FilterFrequencyPitchStepTerminal::Commit => Some(edit.commit(&mut draft)?),
+        FilterFrequencyPitchStepTerminal::Cancel => Some(edit.cancel(&mut draft)?),
+    };
+    let terminal_patch_exact = draft.patch() == &opening_patch;
+    let final_override_present = draft.patch()["set"]
+        .as_object()
+        .is_some_and(|set| set.contains_key("filter1.cutoff"));
+    let cents_offset_error = match (opening_cents_offset, result_cents_offset) {
+        (Some(opening), Some(result)) => Some((result - opening).abs()),
+        _ => None,
+    };
+    Ok(FilterFrequencyPitchStepVectorCase {
+        id,
+        start_hz,
+        start_normalized,
+        unit,
+        steps,
+        terminal,
+        opening_explicit_override,
+        opening_hz,
+        opening_normalized,
+        opening_cents_offset,
+        result_hz,
+        result_normalized,
+        result_cents_offset,
+        normalized_delta,
+        cents_offset_error,
+        changed,
+        error,
+        endpoint_refusal,
+        refusal_nonmutating,
+        terminal_end,
+        terminal_patch_exact,
+        final_override_present,
+    })
+}
+
 /// Canonical machine-readable result of the cohesive filter-response section
 /// vectors. The views are serializable host-neutral state; native painting,
 /// scrolling, focus delivery, undo and publication remain consumer-owned.
@@ -2269,6 +2405,18 @@ pub struct FilterResponseVectorReport {
     pub frequency_ruler_cent_up_hz: f64,
     pub frequency_ruler_interval_roundtrip_error_hz: f64,
     pub frequency_ruler_endpoint_moves_exact: bool,
+    pub frequency_pitch_step_case_count: usize,
+    pub frequency_pitch_step_cases_exact: bool,
+    pub frequency_pitch_step_normalized_axis_exact: bool,
+    pub frequency_pitch_step_cents_offset_preserved: bool,
+    pub frequency_pitch_step_endpoint_refusals_exact: bool,
+    pub frequency_pitch_step_exact_endpoints_accepted: bool,
+    pub frequency_pitch_step_cancel_sparse_exact: bool,
+    pub frequency_pitch_step_commit_noop_distinct: bool,
+    pub frequency_pitch_step_accessibility_explicit: bool,
+    pub frequency_pitch_step_max_cents_error: f64,
+    pub frequency_pitch_step_contract: &'static str,
+    pub frequency_pitch_step_cases: Vec<FilterFrequencyPitchStepVectorCase>,
     pub frequency_ruler_scale_endpoint_exact: bool,
     pub frequency_ruler_scale_cancel_exact: bool,
     pub frequency_ruler_cancel_restored_opening_patch: bool,
@@ -3223,6 +3371,254 @@ pub fn validate_filter_response_vectors(
         return Err("filter frequency ruler scale conversion mismatch".into());
     }
 
+    let semitone_normalized_step = ruler.semitone_normalized_step;
+    let octave_normalized_step = ruler.octave_normalized_step;
+    let frequency_pitch_step_cases = vec![
+        filter_frequency_pitch_step_case(
+            target,
+            "semitone-up-implicit-cancel",
+            None,
+            None,
+            FilterFrequencyPitchStepUnit::Semitone,
+            1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "semitone-down-explicit-cancel",
+            Some(1_017.),
+            None,
+            FilterFrequencyPitchStepUnit::Semitone,
+            -1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "octave-up-explicit-commit",
+            Some(440.),
+            None,
+            FilterFrequencyPitchStepUnit::Octave,
+            1,
+            FilterFrequencyPitchStepTerminal::Commit,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "octave-down-implicit-cancel",
+            None,
+            None,
+            FilterFrequencyPitchStepUnit::Octave,
+            -1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "semitone-upper-refusal",
+            Some(19_000.),
+            None,
+            FilterFrequencyPitchStepUnit::Semitone,
+            1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "semitone-lower-refusal",
+            Some(21.),
+            None,
+            FilterFrequencyPitchStepUnit::Semitone,
+            -1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "octave-upper-refusal",
+            Some(11_000.),
+            None,
+            FilterFrequencyPitchStepUnit::Octave,
+            1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "octave-lower-refusal",
+            Some(39.),
+            None,
+            FilterFrequencyPitchStepUnit::Octave,
+            -1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "semitone-exact-upper-endpoint",
+            None,
+            Some(1. - semitone_normalized_step),
+            FilterFrequencyPitchStepUnit::Semitone,
+            1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "semitone-exact-lower-endpoint",
+            None,
+            Some(semitone_normalized_step),
+            FilterFrequencyPitchStepUnit::Semitone,
+            -1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "octave-exact-upper-endpoint",
+            None,
+            Some(1. - octave_normalized_step),
+            FilterFrequencyPitchStepUnit::Octave,
+            1,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "pitch-extreme-lower-refusal",
+            None,
+            None,
+            FilterFrequencyPitchStepUnit::Semitone,
+            i32::MIN,
+            FilterFrequencyPitchStepTerminal::Cancel,
+        )?,
+        filter_frequency_pitch_step_case(
+            target,
+            "pitch-zero-step-noop-commit",
+            None,
+            None,
+            FilterFrequencyPitchStepUnit::Semitone,
+            0,
+            FilterFrequencyPitchStepTerminal::Commit,
+        )?,
+    ];
+    let expected_pitch_step_ids = [
+        "semitone-up-implicit-cancel",
+        "semitone-down-explicit-cancel",
+        "octave-up-explicit-commit",
+        "octave-down-implicit-cancel",
+        "semitone-upper-refusal",
+        "semitone-lower-refusal",
+        "octave-upper-refusal",
+        "octave-lower-refusal",
+        "semitone-exact-upper-endpoint",
+        "semitone-exact-lower-endpoint",
+        "octave-exact-upper-endpoint",
+        "pitch-extreme-lower-refusal",
+        "pitch-zero-step-noop-commit",
+    ];
+    let frequency_pitch_step_cases_exact = frequency_pitch_step_cases.len()
+        == expected_pitch_step_ids.len()
+        && frequency_pitch_step_cases
+            .iter()
+            .zip(expected_pitch_step_ids)
+            .all(|(case, expected)| case.id == expected);
+    let pitch_case = |id: &str| {
+        frequency_pitch_step_cases
+            .iter()
+            .find(|case| case.id == id)
+            .ok_or_else(|| format!("missing frequency pitch-step vector case {id}"))
+    };
+    let frequency_pitch_step_normalized_axis_exact = frequency_pitch_step_cases
+        .iter()
+        .filter(|case| case.error.is_none() && case.steps != 0)
+        .all(|case| {
+            let expected = match case.unit {
+                FilterFrequencyPitchStepUnit::Semitone => {
+                    semitone_normalized_step * f64::from(case.steps)
+                }
+                FilterFrequencyPitchStepUnit::Octave => {
+                    octave_normalized_step * f64::from(case.steps)
+                }
+            };
+            case.normalized_delta
+                .is_some_and(|delta| (delta - expected).abs() < 1e-12)
+        });
+    let frequency_pitch_step_max_cents_error = frequency_pitch_step_cases
+        .iter()
+        .filter(|case| case.error.is_none() && case.steps != 0)
+        .filter_map(|case| case.cents_offset_error)
+        .fold(0., f64::max);
+    let frequency_pitch_step_cents_offset_preserved = frequency_pitch_step_cases
+        .iter()
+        .filter(|case| case.error.is_none() && case.steps != 0)
+        .all(|case| case.cents_offset_error.is_some_and(|error| error <= 1e-5));
+    let frequency_pitch_step_endpoint_refusals_exact = [
+        ("semitone-upper-refusal", "upper", "semitone"),
+        ("semitone-lower-refusal", "lower", "semitone"),
+        ("octave-upper-refusal", "upper", "octave"),
+        ("octave-lower-refusal", "lower", "octave"),
+        ("pitch-extreme-lower-refusal", "lower", "semitones"),
+    ]
+    .into_iter()
+    .map(|(id, endpoint, unit)| {
+        pitch_case(id).map(|case| {
+            case.endpoint_refusal.as_deref() == Some(endpoint)
+                && case.error.as_deref().is_some_and(|error| {
+                    error.contains(endpoint)
+                        && error.contains(unit)
+                        && error.contains("refusal is nonmutating")
+                })
+                && case.changed.is_none()
+                && case.refusal_nonmutating
+                && case.terminal_patch_exact
+        })
+    })
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .all(|exact| exact);
+    let frequency_pitch_step_exact_endpoints_accepted =
+        pitch_case("semitone-exact-upper-endpoint")?.result_normalized == Some(1.)
+            && pitch_case("semitone-exact-lower-endpoint")?.result_normalized == Some(0.)
+            && pitch_case("octave-exact-upper-endpoint")?.result_normalized == Some(1.)
+            && [
+                "semitone-exact-upper-endpoint",
+                "semitone-exact-lower-endpoint",
+                "octave-exact-upper-endpoint",
+            ]
+            .into_iter()
+            .map(pitch_case)
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .all(|case| case.error.is_none() && case.terminal_patch_exact);
+    let frequency_pitch_step_cancel_sparse_exact = pitch_case("semitone-up-implicit-cancel")?
+        .terminal_patch_exact
+        && !pitch_case("semitone-up-implicit-cancel")?.final_override_present
+        && pitch_case("octave-down-implicit-cancel")?.terminal_patch_exact
+        && !pitch_case("octave-down-implicit-cancel")?.final_override_present
+        && pitch_case("semitone-down-explicit-cancel")?.terminal_patch_exact
+        && pitch_case("semitone-down-explicit-cancel")?.final_override_present
+        && pitch_case("semitone-down-explicit-cancel")?.opening_explicit_override;
+    let frequency_pitch_step_commit_noop_distinct = pitch_case("octave-up-explicit-commit")?
+        .terminal_end
+        == Some(ScalarGestureEnd::Commit { changed: true })
+        && pitch_case("octave-up-explicit-commit")?.final_override_present
+        && pitch_case("pitch-zero-step-noop-commit")?.terminal_end
+            == Some(ScalarGestureEnd::Commit { changed: false })
+        && pitch_case("pitch-zero-step-noop-commit")?.terminal_patch_exact
+        && !pitch_case("pitch-zero-step-noop-commit")?.final_override_present;
+    let frequency_pitch_step_accessibility_explicit = ruler.semitone_step == 1.
+        && (ruler.semitone_normalized_step - ruler.octave_normalized_step / 12.).abs() < 1e-15
+        && ruler.accessibility_help.contains("semitones")
+        && ruler.accessibility_help.contains("octaves")
+        && ruler.accessibility_help.contains("cents offset")
+        && ruler
+            .accessibility_help
+            .contains("refuse endpoint overflow");
+    if !frequency_pitch_step_cases_exact
+        || !frequency_pitch_step_normalized_axis_exact
+        || !frequency_pitch_step_cents_offset_preserved
+        || !frequency_pitch_step_endpoint_refusals_exact
+        || !frequency_pitch_step_exact_endpoints_accepted
+        || !frequency_pitch_step_cancel_sparse_exact
+        || !frequency_pitch_step_commit_noop_distinct
+        || !frequency_pitch_step_accessibility_explicit
+    {
+        return Err(format!(
+            "filter frequency pitch-step vector mismatch: cases={frequency_pitch_step_cases_exact} axis={frequency_pitch_step_normalized_axis_exact} cents={frequency_pitch_step_cents_offset_preserved} refusals={frequency_pitch_step_endpoint_refusals_exact} endpoints={frequency_pitch_step_exact_endpoints_accepted} sparse={frequency_pitch_step_cancel_sparse_exact} commit={frequency_pitch_step_commit_noop_distinct} accessibility={frequency_pitch_step_accessibility_explicit} cases={frequency_pitch_step_cases:?}"
+        ));
+    }
+
     let ruler_opening_patch = draft.patch().clone();
     let mut interval_edit =
         FilterFrequencyEdit::begin(&draft, 1).ok_or("frequency ruler edit unavailable")?;
@@ -3613,6 +4009,18 @@ pub fn validate_filter_response_vectors(
         frequency_ruler_cent_up_hz,
         frequency_ruler_interval_roundtrip_error_hz,
         frequency_ruler_endpoint_moves_exact,
+        frequency_pitch_step_case_count: frequency_pitch_step_cases.len(),
+        frequency_pitch_step_cases_exact,
+        frequency_pitch_step_normalized_axis_exact,
+        frequency_pitch_step_cents_offset_preserved,
+        frequency_pitch_step_endpoint_refusals_exact,
+        frequency_pitch_step_exact_endpoints_accepted,
+        frequency_pitch_step_cancel_sparse_exact,
+        frequency_pitch_step_commit_noop_distinct,
+        frequency_pitch_step_accessibility_explicit,
+        frequency_pitch_step_max_cents_error,
+        frequency_pitch_step_contract: "strict keyboard pitch steps are whole semitone or octave moves in normalized logarithmic axis space, preserve the opening cents offset without physical-Hz round-trip or pitch quantization, accept exact endpoint landings, refuse endpoint overflow before mutation with explicit upper/lower nonmutating errors, and use scalar-transaction cancellation so implicit opening overrides are removed while explicit opening overrides are byte-exactly restored",
+        frequency_pitch_step_cases,
         frequency_ruler_scale_endpoint_exact,
         frequency_ruler_scale_cancel_exact,
         frequency_ruler_cancel_restored_opening_patch,

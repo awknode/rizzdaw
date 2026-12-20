@@ -223,7 +223,15 @@ JSON to materialize `filterN.cutoff`; rollback therefore must not write an
 implicit opening default back as an explicit patch override. Incoming host
 replacement makes the open ruler gesture stale. Further input, commit and
 cancellation reject nonmutatingly, the newer host value wins, and the host
-gesture is still ended exactly once. Direct frequency-response graph input is
+gesture is still ended exactly once. Keyboard routing is strict: unshifted
+Up/Down commit one-semitone normalized-axis pitch steps, Shift+any arrow
+commits a one-octave normalized-axis pitch step, and unshifted Left/Right
+remain one-cent fine movement. Pitch steps preserve the opening cents offset,
+accept exact endpoint landings, and evaluate shared endpoint overflow before
+`beginEdit`; overflow therefore emits no host gesture, mutates nothing, and is
+painted as a visible nonmutating refusal until later valid input clears it.
+Ctrl/Alt/Command arrows remain host-reserved and do not move cutoff. Direct
+frequency-response graph input is
 the one deliberate mixed-lane exception: `FilterDrag` is atomic across cutoff
 and resonance, so the adapter must not split it into cutoff host automation
 plus a separate resonance replacement. A changed direct-drag commit publishes

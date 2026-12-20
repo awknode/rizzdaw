@@ -16,8 +16,8 @@ use rizz_vm::forge::{
     },
     envelope::reset_envelope,
     filter::{
-        FilterDrag, FilterFrequencyEdit, FilterFrequencyRollbackStatus, FilterResponseSectionView,
-        filter_response_view,
+        FilterDrag, FilterFrequencyEdit, FilterFrequencyPitchStepUnit,
+        FilterFrequencyRollbackStatus, FilterResponseSectionView, filter_response_view,
     },
     lfo::LfoSyncToFreeConversion,
     macro_strip::MACRO_KEYS,
@@ -1048,49 +1048,50 @@ impl HeadlessScalarAdapter {
         }
     }
 
-    pub(crate) fn begin_filter_frequency_drag(&mut self, filter: usize) -> tresult {
+    fn prepare_filter_frequency_drag(&self, filter: usize) -> Option<SharedFilterFrequencyGesture> {
         if !(1..=2).contains(&filter)
             || self.gesture.is_some()
             || self.filter_gesture.is_some()
             || self.filter_frequency_gesture.is_some()
             || self.performance_gesture.is_some()
         {
-            return kResultFalse;
+            return None;
         }
         let host_index = filter - 1;
         let mut mirrored = None;
         for _ in 0..4 {
             let structural_revision = self.channel.structural_sequence();
-            let Some((host_revision, draft)) =
-                self.mirrored_draft_with_probe(host_index, &mut |_| {})
-            else {
-                return kResultFalse;
-            };
+            let (host_revision, draft) =
+                self.mirrored_draft_with_probe(host_index, &mut |_| {})?;
             if structural_revision == self.channel.structural_sequence() {
                 mirrored = Some((structural_revision, host_revision, draft));
                 break;
             }
         }
-        let Some((structural_revision, host_revision, draft)) = mirrored else {
+        let (structural_revision, host_revision, draft) = mirrored?;
+        let edit = FilterFrequencyEdit::begin(&draft, filter)?;
+        Some(SharedFilterFrequencyGesture {
+            filter,
+            host_index,
+            structural_revision,
+            host_revision,
+            draft,
+            edit,
+        })
+    }
+
+    pub(crate) fn begin_filter_frequency_drag(&mut self, filter: usize) -> tresult {
+        let Some(gesture) = self.prepare_filter_frequency_drag(filter) else {
             return kResultFalse;
         };
-        let Some(edit) = FilterFrequencyEdit::begin(&draft, filter) else {
+        let Some(baseline) = Self::filter_frequency_normalized(&gesture.draft, filter) else {
             return kResultFalse;
         };
-        let Some(baseline) = Self::filter_frequency_normalized(&draft, filter) else {
-            return kResultFalse;
-        };
-        let result = self.channel.begin_edit(host_index);
+        let result = self.channel.begin_edit(gesture.host_index);
         if result == kResultOk {
-            self.channel.note_editor_gesture_baseline(host_index, baseline);
-            self.filter_frequency_gesture = Some(SharedFilterFrequencyGesture {
-                filter,
-                host_index,
-                structural_revision,
-                host_revision,
-                draft,
-                edit,
-            });
+            self.channel
+                .note_editor_gesture_baseline(gesture.host_index, baseline);
+            self.filter_frequency_gesture = Some(gesture);
         }
         result
     }
@@ -1279,6 +1280,51 @@ impl HeadlessScalarAdapter {
 
     pub(crate) fn move_filter_frequency_cents_once(&mut self, filter: usize, cents: f64) -> tresult {
         self.move_filter_frequency_once(filter, cents, true)
+    }
+
+    /// Commit one strict whole-semitone/octave keyboard step through the
+    /// shared normalized-axis transaction. The shared refusal is evaluated
+    /// before `beginEdit`, so endpoint overflow emits no host gesture at all.
+    pub(crate) fn step_filter_frequency_pitch_once(
+        &mut self,
+        filter: usize,
+        unit: FilterFrequencyPitchStepUnit,
+        steps: i32,
+    ) -> Result<bool, String> {
+        let mut gesture = self
+            .prepare_filter_frequency_drag(filter)
+            .ok_or_else(|| "Forge cutoff pitch step gesture is unavailable".to_owned())?;
+        let baseline = Self::filter_frequency_normalized(&gesture.draft, filter)
+            .ok_or_else(|| "Forge cutoff pitch step baseline is unavailable".to_owned())?;
+        if !Self::filter_frequency_fresh(&gesture, &self.channel) {
+            return Err("Forge cutoff pitch step was superseded before input".into());
+        }
+        let changed = gesture.edit.step_pitch(&mut gesture.draft, unit, steps)?;
+        if !Self::filter_frequency_fresh(&gesture, &self.channel) {
+            return Err("Forge cutoff pitch step was superseded before host notification".into());
+        }
+        if self.channel.begin_edit(gesture.host_index) != kResultOk {
+            return Err("Forge cutoff pitch step host gesture is unavailable".into());
+        }
+        self.channel
+            .note_editor_gesture_baseline(gesture.host_index, baseline);
+        self.filter_frequency_gesture = Some(gesture);
+        if changed {
+            let performed = {
+                let Some(gesture) = self.filter_frequency_gesture.as_ref() else {
+                    return Err("Forge cutoff pitch step gesture is unavailable".into());
+                };
+                Self::perform_filter_frequency_gesture(gesture, &self.channel)
+            };
+            if performed != kResultOk {
+                let _ = self.cancel_filter_frequency_drag();
+                return Err("Forge cutoff pitch step host write was superseded".into());
+            }
+        }
+        if self.commit_filter_frequency_drag() != kResultOk {
+            return Err("Forge cutoff pitch step commit failed".into());
+        }
+        Ok(changed)
     }
 
     fn begin_transaction_with_probe(

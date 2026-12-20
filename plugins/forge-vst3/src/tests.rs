@@ -4254,6 +4254,15 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(filter.frequency_rollback_commit_noop_distinct);
     assert!(filter.frequency_rollback_host_replacement_wins);
     assert!(filter.frequency_rollback_views_nonmutating);
+    assert_eq!(filter.frequency_pitch_step_case_count, 13);
+    assert!(filter.frequency_pitch_step_cases_exact);
+    assert!(filter.frequency_pitch_step_normalized_axis_exact);
+    assert!(filter.frequency_pitch_step_cents_offset_preserved);
+    assert!(filter.frequency_pitch_step_endpoint_refusals_exact);
+    assert!(filter.frequency_pitch_step_exact_endpoints_accepted);
+    assert!(filter.frequency_pitch_step_cancel_sparse_exact);
+    assert!(filter.frequency_pitch_step_commit_noop_distinct);
+    assert!(filter.frequency_pitch_step_accessibility_explicit);
     assert_eq!(filter.frequency_inspection_case_count, 12);
     assert!(filter.frequency_inspection_cases_exact);
     assert!(filter.frequency_inspection_disabled_explicit);
@@ -5333,29 +5342,16 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
         );
         drop(events);
 
-        for _ in 0..20 {
-            assert_eq!(
-                view_ptr.onKeyDown(
-                    0,
-                    VirtualKeyCodes_::KEY_RIGHT as int16,
-                    KeyModifier_::kShiftKey as int16,
-                ),
-                kResultOk
-            );
-        }
+        let exact_upper_opening = 1. - rulers[0].semitone_normalized_step;
         assert_eq!(
-            plugin.value(cutoff_index),
-            1.,
-            "octave keyboard movement must clamp exactly at the upper endpoint"
+            edit.setParamNormalized(ID_FILTER1_CUTOFF, exact_upper_opening),
+            kResultOk
         );
         recorder.0.borrow_mut().clear();
         assert_eq!(
-            view_ptr.onKeyDown(
-                0,
-                VirtualKeyCodes_::KEY_RIGHT as int16,
-                KeyModifier_::kShiftKey as int16,
-            ),
-            kResultOk
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0),
+            kResultOk,
+            "an exact semitone landing at the upper endpoint must be accepted"
         );
         assert_eq!(plugin.value(cutoff_index), 1.);
         let events = recorder
@@ -5367,10 +5363,41 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
             .collect::<Vec<_>>();
         assert_eq!(
             events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>(),
-            [0, 2],
-            "an endpoint no-op keyboard edit must still close its host gesture without performEdit: {events:?}"
+            [0, 1, 2],
+            "an exact endpoint pitch step must remain one bounded host gesture: {events:?}"
         );
         drop(events);
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            plugin.value(cutoff_index),
+            1.,
+            "pitch-step endpoint overflow must refuse rather than clamp"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "endpoint refusal must occur before beginEdit and emit no host gesture"
+        );
+        let refusal = view.test_filter_frequency_error(1).unwrap_or_default();
+        assert!(refusal.contains("upper endpoint"));
+        assert!(refusal.contains("refusal is nonmutating"));
+        assert!(view.test_paint_has_text("refusal is nonmutating"));
+
+        recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DOWN as int16, 0),
+            kResultOk,
+            "a later valid pitch step must remain available after refusal"
+        );
+        assert!(
+            (plugin.value(cutoff_index) - exact_upper_opening).abs() < 1e-10,
+            "the inward semitone step must preserve exact normalized-axis movement"
+        );
+        assert_eq!(view.test_filter_frequency_error(1), None);
         assert_eq!(
             view_ptr.onKeyDown(
                 0,
@@ -5380,17 +5407,14 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
             kResultFalse,
             "host-reserved modifiers must not become frequency-ruler edits"
         );
-        for _ in 0..2 {
-            assert_eq!(
-                view_ptr.onKeyDown(
-                    0,
-                    VirtualKeyCodes_::KEY_LEFT as int16,
-                    KeyModifier_::kShiftKey as int16,
-                ),
-                kResultOk,
-                "octave keyboard movement must divide frequency exactly by two"
-            );
-        }
+        assert_eq!(
+            edit.setParamNormalized(
+                ID_FILTER1_CUTOFF,
+                DESCRIPTORS[cutoff_index].normalize(1_000.).unwrap(),
+            ),
+            kResultOk
+        );
+        view.test_process_visual_timer();
 
         let disabled_patch = plugin.control.lock().unwrap().patch_json.clone();
         let disabled_center = ruler_bounds[1].center();
@@ -21778,8 +21802,19 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "rollback_interface_pin": "d704af95622a51ed4f88284019049d9c30756af2",
             "rollback_input_l_pin": "e16021123758ba3be77039b1c5730589535b9bcc",
             "rollback_input_l_consumable_vm_tree": "ef02fe4963de2fb66a028b598ac1bb270c8f9bc7",
+            "pitch_step_interface_input": "IF-KEYFREQ-65 consumed from final input L",
+            "pitch_step_interface_pin": "59fad9f26a834b9a974903b0c8104b8ae6f842c6",
+            "pitch_step_consumable_vm_tree": "c787d0d8aa8cb48d0293f46d03f78cdca8e8b656",
+            "pitch_step_filter_rs_sha256": "61d0b5685bb4ca9d3220d04ce3cc7671b81ba11af138baf0e12fb7809d2f5ace",
+            "pitch_step_vector_block_sha256": [
+                "b46db3afb3f98ddad4754da76526799ded6d74c7f07c38d3b362f08829831b17",
+                "6a1db875344efaa9c0e7be877f25fde996ba5fb43e5e94db9bc1f2d4f0347765",
+                "f8b1b26fd23d469c3d02e7e6a5eef94f8927a4cf9ec11a37552e6b90414f3d6c",
+                "1d10eed951cb95fe50e693d0542568f3935c6dd14719028ab9fb634780ab43de"
+            ],
             "if_bands_integrated_filter_rs_sha256_before_rollback": "c04801cf165a24c06c035abcf99990370244260d0aa02a334d4c39cdbc650b44",
             "rollback_consumption": "byte-exact control baseline-override, filter rollback-state/focus-escape and seven-case vector blocks from input L; IF-SYNCFIT division-fit scope remains unconsumed",
+            "pitch_step_consumption": "byte-exact IF-KEYFREQ filter.rs plus selective terminal/case helper, report-field, thirteen-case validation and constructor vector blocks; unrelated upstream vector features remain unconsumed",
             "mounted_geometry_exact": frequency_ruler.mounted_geometry_exact,
             "fixed_landmarks_exact": frequency_ruler.fixed_landmarks_exact,
             "focus_accessibility_exact": frequency_ruler.focus_accessibility_exact,
@@ -21796,7 +21831,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "implicit_noop_commit_exact": frequency_ruler.implicit_noop_commit_exact,
             "stale_replacement_cancel_exact": frequency_ruler.stale_replacement_cancel_exact,
             "accessibility_surface": "the native editor stores shared label/value/help/disabled evidence in host inspection state and paints disabled state; OS screen-reader plumbing is not claimed",
-            "comparison": "the VST3 frequency ruler paints ten fixed physical-frequency landmarks read-only at exact logarithmic positions, edits only canonical filter1/2 cutoff through existing host-backed automation IDs, uses normalized axis travel with no Hz round trip for pointer input, preserves horizontal one-cent/unshifted and one-octave/Shift keyboard ratio edits while rejecting vertical keys, exactly saturates endpoints, balances each host begin/perform/end gesture, captures the pointer, restores the exact opening representation on Escape, capture loss, focus loss or host-reserved cancellation through the shared rollback transaction, preserves sparse implicit cutoff representation without materializing an explicit override, treats exact-reversal commit as a shared semantic no-op, lets incoming host replacement win with further input and cancellation nonmutating while still balancing begin/end, is scale-invariant across host scale factors, and exposes off-filter disabled nonmutation with the shared reason",
+            "comparison": "the VST3 frequency ruler paints ten fixed physical-frequency landmarks read-only at exact logarithmic positions, edits only canonical filter1/2 cutoff through existing host-backed automation IDs, uses normalized axis travel with no Hz round trip for pointer input, preserves horizontal one-cent/unshifted fine movement, routes unshifted vertical arrows to strict one-semitone normalized-axis pitch steps and Shift+arrows to strict one-octave normalized-axis pitch steps while preserving the opening cents offset, accepts exact endpoint landings, rejects endpoint overflow before mutation or host beginEdit with a visible nonmutating refusal, permits later valid input after refusal, exactly saturates continuous movement endpoints, balances each successful host begin/perform/end gesture, captures the pointer, restores the exact opening representation on Escape, capture loss, focus loss or host-reserved cancellation through the shared rollback transaction, preserves sparse implicit cutoff representation without materializing an explicit override, treats exact-reversal commit as a shared semantic no-op, lets incoming host replacement win with further input and cancellation nonmutating while still balancing begin/end, is scale-invariant across host scale factors, and exposes off-filter disabled nonmutation with the shared reason",
             "passed": frequency_ruler.mounted_geometry_exact
                 && frequency_ruler.fixed_landmarks_exact
                 && frequency_ruler.focus_accessibility_exact
@@ -31209,7 +31244,10 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
             && first.accessibility_value.contains("does not quantize")
             && first
                 .accessibility_help
-                .contains("Semantic octave commands")
+                .contains("Keyboard pitch steps")
+            && first.accessibility_help.contains("semitones")
+            && first.accessibility_help.contains("octaves")
+            && first.accessibility_help.contains("refuse endpoint overflow")
             && first.accessibility_help.contains("cancellation")
             && second.disabled_reason.as_deref()
                 == Some("filter is off, so the frequency landmark cannot affect the current sound");
@@ -31379,31 +31417,36 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
 
         edit_scalar("filter1.cutoff", "1.0 kHz");
         rig.recorder.0.borrow_mut().clear();
-        let vertical_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
-        let vertical_key_rejected = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0)
-            == kResultFalse
-            && rig.plugin.control.lock().unwrap().patch_json == vertical_patch
-            && rig.recorder.0.borrow().is_empty();
+        let key_opening = rig.plugin.value(cutoff_index);
+        let semitone_key = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0) == kResultOk;
+        let semitone_position = rig.plugin.value(cutoff_index);
+        let semitone_exact = semitone_key
+            && (semitone_position - (key_opening + first.semitone_normalized_step)).abs() < 1e-10
+            && view.test_filter_frequency_error(1).is_none();
         let cent_before = DESCRIPTORS[cutoff_index]
-            .denormalize(rig.plugin.value(cutoff_index))
+            .denormalize(semitone_position)
             .unwrap();
         let cent_key = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0) == kResultOk;
         let cent_hz = cent_before * 2_f64.powf(1. / 1200.);
+        let cent_position = rig.plugin.value(cutoff_index);
         let cent_exact = cent_key
-            && (rig.plugin.value(cutoff_index)
-                - DESCRIPTORS[cutoff_index].normalize(cent_hz).unwrap())
-            .abs()
+            && (cent_position - DESCRIPTORS[cutoff_index].normalize(cent_hz).unwrap()).abs()
                 < 1e-10;
         let octave_key = view_ptr.onKeyDown(
             0,
             VirtualKeyCodes_::KEY_RIGHT as int16,
             KeyModifier_::kShiftKey as int16,
         ) == kResultOk;
+        let octave_position = rig.plugin.value(cutoff_index);
         let octave_exact = octave_key
-            && (rig.plugin.value(cutoff_index)
-                - DESCRIPTORS[cutoff_index].normalize(cent_hz * 2.).unwrap())
-            .abs()
-                < 1e-10;
+            && (octave_position - (cent_position + first.octave_normalized_step)).abs() < 1e-10;
+        let host_reserved_before = octave_position;
+        let host_reserved_rejected = view_ptr.onKeyDown(
+            0,
+            VirtualKeyCodes_::KEY_UP as int16,
+            KeyModifier_::kControlKey as int16,
+        ) == kResultFalse
+            && rig.plugin.value(cutoff_index) == host_reserved_before;
         let events = rig
             .recorder
             .0
@@ -31412,31 +31455,24 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
             .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
             .copied()
             .collect::<Vec<_>>();
-        let keyboard_increment_exact = vertical_key_rejected
+        let keyboard_increment_exact = semitone_exact
             && cent_exact
             && octave_exact
+            && host_reserved_rejected
             && events
                 .iter()
                 .map(|(kind, _, _)| *kind)
-                .eq([0, 1, 2, 0, 1, 2]);
+                .eq([0, 1, 2, 0, 1, 2, 0, 1, 2]);
 
-        for _ in 0..20 {
-            assert_eq!(
-                view_ptr.onKeyDown(
-                    0,
-                    VirtualKeyCodes_::KEY_RIGHT as int16,
-                    KeyModifier_::kShiftKey as int16,
-                ),
-                kResultOk
-            );
-        }
-        let upper_endpoint_exact = rig.plugin.value(cutoff_index) == 1.;
+        let exact_upper_opening = 1. - first.semitone_normalized_step;
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER1_CUTOFF, exact_upper_opening),
+            kResultOk
+        );
+        view.test_process_visual_timer();
         rig.recorder.0.borrow_mut().clear();
-        let endpoint_noop_key = view_ptr.onKeyDown(
-            0,
-            VirtualKeyCodes_::KEY_RIGHT as int16,
-            KeyModifier_::kShiftKey as int16,
-        ) == kResultOk;
+        let exact_upper_key =
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0) == kResultOk;
         let events = rig
             .recorder
             .0
@@ -31445,26 +31481,49 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
             .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
             .copied()
             .collect::<Vec<_>>();
-        let upper_noop_exact = endpoint_noop_key
+        let exact_upper_endpoint_exact = exact_upper_key
             && rig.plugin.value(cutoff_index) == 1.
-            && events.iter().map(|(kind, _, _)| *kind).eq([0, 2]);
+            && view.test_filter_frequency_error(1).is_none()
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 2]);
 
-        edit_scalar("filter1.cutoff", "1.0 kHz");
-        for _ in 0..20 {
-            assert_eq!(
-                view_ptr.onKeyDown(
-                    0,
-                    VirtualKeyCodes_::KEY_LEFT as int16,
-                    KeyModifier_::kShiftKey as int16,
-                ),
-                kResultOk
-            );
-        }
-        let lower_endpoint_exact = rig.plugin.value(cutoff_index) == 0.;
         rig.recorder.0.borrow_mut().clear();
-        let lower_noop_key = view_ptr.onKeyDown(
+        let upper_refusal_key =
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0) == kResultOk;
+        let upper_refusal_error = view.test_filter_frequency_error(1).unwrap_or_default();
+        let upper_refusal_exact = upper_refusal_key
+            && rig.plugin.value(cutoff_index) == 1.
+            && rig.recorder.0.borrow().is_empty()
+            && upper_refusal_error.contains("upper endpoint")
+            && upper_refusal_error.contains("semitone")
+            && upper_refusal_error.contains("refusal is nonmutating")
+            && view.test_paint_has_text("refusal is nonmutating");
+
+        rig.recorder.0.borrow_mut().clear();
+        let valid_after_upper_refusal_key =
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DOWN as int16, 0) == kResultOk;
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let valid_after_upper_refusal_exact = valid_after_upper_refusal_key
+            && (rig.plugin.value(cutoff_index) - exact_upper_opening).abs() < 1e-10
+            && view.test_filter_frequency_error(1).is_none()
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 2]);
+
+        let exact_lower_opening = first.octave_normalized_step;
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER1_CUTOFF, exact_lower_opening),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let exact_lower_key = view_ptr.onKeyDown(
             0,
-            VirtualKeyCodes_::KEY_LEFT as int16,
+            VirtualKeyCodes_::KEY_DOWN as int16,
             KeyModifier_::kShiftKey as int16,
         ) == kResultOk;
         let events = rig
@@ -31475,12 +31534,30 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
             .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
             .copied()
             .collect::<Vec<_>>();
-        let endpoint_exact = upper_endpoint_exact
-            && upper_noop_exact
-            && lower_endpoint_exact
-            && lower_noop_key
+        let exact_lower_endpoint_exact = exact_lower_key
             && rig.plugin.value(cutoff_index) == 0.
-            && events.iter().map(|(kind, _, _)| *kind).eq([0, 2]);
+            && view.test_filter_frequency_error(1).is_none()
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 2]);
+
+        rig.recorder.0.borrow_mut().clear();
+        let lower_refusal_key = view_ptr.onKeyDown(
+            0,
+            VirtualKeyCodes_::KEY_DOWN as int16,
+            KeyModifier_::kShiftKey as int16,
+        ) == kResultOk;
+        let lower_refusal_error = view.test_filter_frequency_error(1).unwrap_or_default();
+        let lower_refusal_exact = lower_refusal_key
+            && rig.plugin.value(cutoff_index) == 0.
+            && rig.recorder.0.borrow().is_empty()
+            && lower_refusal_error.contains("lower endpoint")
+            && lower_refusal_error.contains("octave")
+            && lower_refusal_error.contains("refusal is nonmutating")
+            && view.test_paint_has_text("lower endpoint");
+        let endpoint_exact = exact_upper_endpoint_exact
+            && upper_refusal_exact
+            && valid_after_upper_refusal_exact
+            && exact_lower_endpoint_exact
+            && lower_refusal_exact;
 
         edit_scalar("filter1.cutoff", "1.0 kHz");
         let scale_opening = rig.plugin.value(cutoff_index);
