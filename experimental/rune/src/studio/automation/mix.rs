@@ -28,11 +28,14 @@ impl Control {
     }
 
     pub(super) fn current(self, s: &Studio) -> bool {
+        s.automation.range.is_none() && self.matches_lane(s)
+    }
+
+    pub(super) fn matches_lane(self, s: &Studio) -> bool {
         s.page == Page::Automation
             && !s.lost
             && !s.automation.active()
             && !s.automation.rack
-            && s.automation.range.is_none()
             && s.automation.mixer == Some(self.lane)
             && s.song.ctl.document_revision() == self.revision
             && s.song
@@ -278,6 +281,75 @@ mod tests {
         let midpoint = value_at(MixAutomationLane::Filter, &points, 50).unwrap();
         assert!((midpoint - 1000.).abs() < 1e-9);
         assert_eq!(rizz_engine::automation::evaluate(&points, 50), Some(5050.));
+    }
+
+    #[test]
+    fn graphical_mixer_range_to_loop_keeps_pickup_end_and_undo() -> anyhow::Result<()> {
+        let (_dir, mut rt) = mixer()?;
+        let id = rt.state.song.doc().tracks()[0].id();
+        let point = |tick, value| MixPoint { tick, value };
+        let source = vec![point(120, -8.), point(15_359, -2.), point(30_720, -5.)];
+        rt.update(|s, _| {
+            let ctl = &mut s.song.ctl;
+            ctl.set_loop(Some((15_360, 30_720)), false).unwrap();
+            ctl.replace_mix_points(
+                &ctl.project().clone(),
+                ctl.document_revision(),
+                id,
+                MixAutomationLane::Volume,
+                source.clone(),
+            )
+            .unwrap();
+        });
+        rt.settle_all();
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("auto-range");
+        rt.settle_all();
+        let preview = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("range-loop-preview"))
+            .unwrap();
+        assert_eq!(
+            preview.text.as_deref(),
+            Some("Loop at 15360 · 2 points · first tick 15480 · last tick 30719")
+        );
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.click("range-to-loop");
+        rt.settle_all();
+        let expected = vec![
+            point(120, -8.),
+            point(15_359, -2.),
+            point(15_480, -8.),
+            point(30_719, -2.),
+            point(30_720, -5.),
+        ];
+        assert_eq!(mix_points(&rt, 0), expected);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        let reopened = Controller::open(rt.state.song.ctl.save_copy()?, true)?;
+        assert_eq!(reopened.project().loop_range(), before.loop_range());
+        assert!(!reopened.project().loop_enabled());
+        assert_eq!(
+            Patch::read(reopened.project().track(id).unwrap())
+                .map_err(anyhow::Error::msg)?
+                .volume,
+            expected
+        );
+        rt.click("auto-range");
+        rt.settle_all();
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("range-to-loop") && e.disabled)
+        );
+        rt.click("range-back");
+        rt.settle_all();
+        rt.click("Undo");
+        rt.settle_all();
+        assert_eq!(mix_points(&rt, 0), source);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        Ok(())
     }
 
     #[test]

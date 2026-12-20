@@ -125,10 +125,18 @@ enum Action {
     Copy,
     Paste,
     Duplicate,
+    ToLoop,
     Move,
     Delete,
     Value,
     Curve(Shape),
+}
+
+struct LoopCopy {
+    start: i64,
+    first: i64,
+    last: i64,
+    count: usize,
 }
 
 fn tick(field: &TextEdit) -> Result<i64> {
@@ -227,6 +235,51 @@ impl Editor {
         })
     }
 
+    // The range can include silence before and after the selected points.
+    // Reserve that whole duration, even when the last point would fit on its
+    // own. An existing point exactly at the loop end belongs to the next bar.
+    fn loop_copy(&self) -> Result<LoopCopy> {
+        ensure!(matches!(self.owner, Owner::Mix(_)), "Select a mixer lane");
+        let (a, b) = self
+            .snapshot
+            .loop_range()
+            .context("Set a rehearsal loop to copy into")?;
+        let (start, end) = (a.get(), b.get());
+        let bounds = self.bounds()?;
+        ensure!(start >= 0 && end > start, "Invalid rehearsal loop");
+        ensure!(
+            bounds.end <= start || end <= bounds.start,
+            "Loop overlaps the source range"
+        );
+        ensure!(
+            bounds.end - bounds.start <= end - start,
+            "Loop is shorter than the selected range"
+        );
+        // Stored lanes are ordered. Preflight and preview do not allocate a
+        // second copy of the lane on each frame.
+        let lower = |t| self.source.partition_point(|p| p.tick < t);
+        let from = lower(bounds.start);
+        let to = lower(bounds.end);
+        ensure!(from < to, "No points in this range");
+        ensure!(
+            lower(start) == lower(end),
+            "Loop already contains automation points"
+        );
+        let count = to - from;
+        ensure!(
+            self.source.len() + count <= 1024,
+            "Mixer lane point limit reached"
+        );
+        // Each offset is strictly below the proven loop length.
+        let mapped = |i: usize| start + (self.source[i].tick - bounds.start);
+        Ok(LoopCopy {
+            start,
+            first: mapped(from),
+            last: mapped(to - 1),
+            count,
+        })
+    }
+
     fn changed(&self, action: Action, copy: Option<&Phrase>) -> Result<Vec<Point>> {
         let mut output = self.source.clone();
         let mut incoming;
@@ -242,12 +295,13 @@ impl Editor {
         } else {
             let bounds = self.bounds()?;
             incoming = self.selection()?.points;
-            if !matches!(action, Action::Duplicate) {
+            if !matches!(action, Action::Duplicate | Action::ToLoop) {
                 output.retain(|p| !bounds.contains(&p.tick));
             }
             destination = match action {
                 Action::Move => tick(&self.fields[2])?,
                 Action::Duplicate => bounds.end,
+                Action::ToLoop => self.loop_copy()?.start,
                 Action::Delete => return Ok(output),
                 Action::Value => {
                     let value = self.value()?;
@@ -269,8 +323,13 @@ impl Editor {
                 Action::Copy | Action::Paste => anyhow::bail!("Invalid edit"),
             };
         }
+        let limit = if matches!(self.owner, Owner::Mix(_)) {
+            1024
+        } else {
+            MAX_POINTS
+        };
         ensure!(
-            incoming.len() + output.len() <= MAX_POINTS,
+            incoming.len() + output.len() <= limit,
             "Lane point limit reached"
         );
         for pt in &mut incoming {
@@ -392,6 +451,29 @@ impl Editor {
                         .absolute(x, 130. * u),
                 );
         }
+        let mut can_copy_loop = false;
+        if let Owner::Mix(control) = self.owner {
+            let description =
+                if !control.matches_lane(s) || !Arc::ptr_eq(&self.snapshot, s.song.doc()) {
+                    "Project changed · return to graph and select again".to_owned()
+                } else {
+                    match self.loop_copy() {
+                        Ok(plan) => {
+                            can_copy_loop = true;
+                            format!(
+                                "Loop at {} · {} points · first tick {} · last tick {}",
+                                plan.start, plan.count, plan.first, plan.last
+                            )
+                        }
+                        Err(e) => e.to_string(),
+                    }
+                };
+            panel = panel.child(
+                p.label(description, 13., 550., p.dim)
+                    .key("range-loop-preview")
+                    .absolute(24. * u, 315. * u),
+            );
+        }
         for (i, (key, label, action)) in [
             ("range-copy", "Copy", Action::Copy),
             ("range-duplicate", "Duplicate after", Action::Duplicate),
@@ -402,10 +484,13 @@ impl Editor {
             ("range-linear", "Linear", Action::Curve(Shape::Linear)),
             ("range-curve", "Curved", Action::Curve(Shape::Curved)),
             ("range-delete", "Delete points", Action::Delete),
+            ("range-to-loop", "Copy to loop", Action::ToLoop),
         ]
         .into_iter()
-        .filter(|(_, _, action)| {
-            !matches!(self.owner, Owner::Mix(_)) || !matches!(action, Action::Curve(_))
+        .filter(|(_, _, action)| match action {
+            Action::Curve(_) => !matches!(self.owner, Owner::Mix(_)),
+            Action::ToLoop => matches!(self.owner, Owner::Mix(_)),
+            _ => true,
         })
         .enumerate()
         {
@@ -422,7 +507,9 @@ impl Editor {
                     s.automation.range = Some(editor);
                 })
                 .disabled(
-                    s.lost || (matches!(action, Action::Paste) && s.automation_copy.is_none()),
+                    s.lost
+                        || (matches!(action, Action::Paste) && s.automation_copy.is_none())
+                        || (matches!(action, Action::ToLoop) && !can_copy_loop),
                 )
                 .absolute(
                     (24. + (i % 5) as f32 * 148.) * u,
@@ -514,7 +601,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mix-range-{}", TrackId::new()));
         std::fs::create_dir(&dir)?;
         let file = Controller::create(&dir.join("score.rizz"))?;
-        let ctl = Controller::open(file, true)?;
+        let mut ctl = Controller::open(file, true)?;
         let control = mix::Control {
             track: ctl.project().tracks()[0].id(),
             revision: ctl.document_revision(),
@@ -537,6 +624,30 @@ mod tests {
         assert_eq!(editor.changed(Action::Move, None)?[0].tick, 425);
         assert!(editor.changed(Action::Delete, None)?.is_empty());
         assert!(editor.changed(Action::Curve(Shape::Step), None).is_err());
+        for (range, valid) in [
+            ((150, 250), false),
+            ((200, 299), false),
+            ((0, 100), true),
+            ((200, 300), true),
+        ] {
+            ctl.set_loop(Some(range), false)?;
+            editor.snapshot = ctl.project().clone();
+            assert_eq!(editor.changed(Action::ToLoop, None).is_ok(), valid);
+        }
+        // A stationary point between the two boundaries blocks the copy
+        // even when it does not coincide with the incoming point at 225.
+        editor.source.push(Point {
+            tick: 299,
+            ..editor.source[0]
+        });
+        assert!(editor.loop_copy().is_err());
+        editor.source[1].tick = 300;
+        let mapped = editor.changed(Action::ToLoop, None)?;
+        assert_eq!(
+            mapped.iter().map(|p| p.tick).collect::<Vec<_>>(),
+            [125, 225, 300]
+        );
+        editor.source.pop();
         editor.fields[2] = TextEdit::new("9223372036854775807");
         assert!(editor.changed(Action::Paste, Some(&phrase)).is_err());
         editor.fields[2] = TextEdit::new("400");
