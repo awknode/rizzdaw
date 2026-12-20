@@ -23,10 +23,12 @@ struct Mailbox {
 
 // The editor has a unique handle. Closing revokes pending and in-flight
 // renders without waiting for compilation. Join on the teardown owner.
-struct Queue(Arc<(Mutex<Mailbox>, Condvar)>);
+pub(super) struct Queue(Arc<(Mutex<Mailbox>, Condvar)>);
 
 impl Queue {
-    fn start(mut boundary: impl FnMut(usize) + Send + 'static) -> Result<(Self, JoinHandle<()>)> {
+    pub(super) fn start(
+        mut boundary: impl FnMut(usize) + Send + 'static,
+    ) -> Result<(Self, JoinHandle<()>)> {
         let queue = Self(Arc::default());
         let shared = queue.0.clone();
         let worker = thread::Builder::new()
@@ -61,7 +63,7 @@ impl Queue {
         Ok((queue, worker))
     }
 
-    fn request(
+    pub(super) fn request(
         &mut self,
         sender: &player::Sender,
         ctl: &DocumentController,
@@ -88,7 +90,20 @@ impl Queue {
         Ok(cancel)
     }
 
-    fn poll(
+    // Test synchronization only. Never wait in the poll or delivery paths.
+    pub(super) fn wait_ready(&self) {
+        let (state, changed) = &*self.0;
+        let (slot, _) = changed
+            .wait_timeout_while(
+                state.lock().unwrap(),
+                std::time::Duration::from_secs(30),
+                |m| m.ready.is_none(),
+            )
+            .unwrap();
+        assert!(slot.ready.is_some());
+    }
+
+    pub(super) fn poll(
         &mut self,
         sender: &mut player::Sender,
         ctl: &DocumentController,
@@ -162,13 +177,6 @@ fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> R
             gate.recv_timeout(timeout).unwrap();
         }
     })?;
-    let wait_ready = |q: &Queue| {
-        let (state, changed) = &*q.0;
-        let (slot, _) = changed
-            .wait_timeout_while(state.lock().unwrap(), timeout, |m| m.ready.is_none())
-            .unwrap();
-        assert!(slot.ready.is_some());
-    };
     let first = queue.request(&sender, &ctl, &source, &[2])?;
     let worker_id = entered.recv_timeout(timeout)?;
     let middle = queue.request(&sender, &ctl, &source, &[1])?;
@@ -178,7 +186,7 @@ fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> R
     resume.send(())?;
     assert_eq!(entered.recv_timeout(timeout)?, worker_id);
     resume.send(())?;
-    wait_ready(&queue);
+    queue.wait_ready();
     assert!(queue.request(&sender, &ctl, &source, &[]).is_err());
     bridge.reconnect();
     assert_eq!(queue.poll(&mut sender, &ctl)?, Some(false));
@@ -186,12 +194,12 @@ fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> R
     let late = queue.request(&sender, &ctl, &source, &[0])?;
     assert_eq!(entered.recv_timeout(timeout)?, worker_id);
     resume.send(())?;
-    wait_ready(&queue);
+    queue.wait_ready();
     let valid = queue.request(&sender, &ctl, &source, &[1])?;
     assert!(late.cancelled());
     assert_eq!(entered.recv_timeout(timeout)?, worker_id);
     resume.send(())?;
-    wait_ready(&queue);
+    queue.wait_ready();
     assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
     assert!(!valid.cancel());
     // A slow callback still owns the last packet, so publication must
@@ -199,7 +207,7 @@ fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> R
     let waiting = queue.request(&sender, &ctl, &source, &[0])?;
     assert_eq!(entered.recv_timeout(timeout)?, worker_id);
     resume.send(())?;
-    wait_ready(&queue);
+    queue.wait_ready();
     assert_eq!(queue.poll(&mut sender, &ctl)?, None);
     assert!(!waiting.cancelled());
     let running = queue.request(&sender, &ctl, &source, &[2])?;

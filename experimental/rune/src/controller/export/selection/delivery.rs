@@ -22,6 +22,94 @@ fn callback(backend: &FakeBackend) -> [f32; 1024] {
 }
 
 #[test]
+fn selected_mix_cue_queue_replaces_an_audible_packet_on_the_next_credit() -> Result<()> {
+    use rizz_core::{BuiltinKind, edit::DeviceTarget};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Replacement.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    for (start, key, duration) in [(0, 48, 1440), (241, 64, 360), (721, 67, 194)] {
+        ctl.insert_note(&clip(&ctl), start, key, duration, 96)?;
+    }
+    let shaper = ctl.insert_builtin(DeviceTarget::Master, 0, BuiltinKind::Shaper)?;
+    ctl.set_builtin_param(DeviceTarget::Master, shaper, "mix", 0.)?;
+    let doc = ctl.project().clone();
+    let source = clip(&ctl);
+    let (mut sender, bridge) = player::bridge();
+    let trial = device();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let rendered = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let reference = rizz_media::decode_file(&rendered)?.buffer;
+    let (mut queue, worker) = queue::Queue::start(|_| {})?;
+    queue.request(&sender, &ctl, &source, &[0])?;
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
+    assert!(callback(&trial).iter().any(|x| x.abs() > 1e-5));
+    // The old cue is still in the renderer. Even a fully prepared
+    // replacement must not consume a second credit or displace its owner.
+    let skipped = queue.request(&sender, &ctl, &source, &[1])?;
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut sender, &ctl)?, None);
+    let latest = queue.request(&sender, &ctl, &source, &[2, 1])?;
+    assert!(skipped.cancelled());
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut sender, &ctl)?, None);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
+    assert!(!latest.cancel());
+    // Compare the entire compensated master, including linked cuts and
+    // the silent remainder of the last callback. No seek or retrigger.
+    for at in (0..16850).step_by(512) {
+        let block = callback(&trial);
+        for (i, actual) in block.into_iter().enumerate() {
+            let frame = at + i / 2;
+            let expected = if frame < 16850 {
+                let distance = frame.min(16849 - frame);
+                let t = distance.min(240) as f32 / 240.;
+                let gain = t * t * (3. - 2. * t);
+                reference.channel(i % 2)[6145 + frame] * gain
+            } else {
+                0.
+            };
+            assert_eq!(actual, expected, "frame={frame} channel={}", i % 2);
+        }
+    }
+    assert!(sender.returned());
+    assert_eq!(callback(&trial), [0.; 1024]);
+    // Replace the whole device and sender. Its epoch can match the old
+    // one, but its publication authority must not.
+    let stale = queue.request(&sender, &ctl, &source, &[1])?;
+    queue.wait_ready();
+    let replacement = device();
+    let (mut next, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(
+        &doc,
+        ctl.source(),
+        replacement.clone(),
+        48_000,
+        Some(bridge),
+    )?;
+    next.observe(&mut ctl);
+    assert_eq!(callback(&replacement), [0.; 1024]);
+    assert_eq!(queue.poll(&mut next, &ctl)?, Some(false));
+    assert!(stale.cancelled());
+    assert_eq!(callback(&replacement), [0.; 1024]);
+    queue.request(&next, &ctl, &source, &[1])?;
+    queue.wait_ready();
+    assert_eq!(queue.poll(&mut next, &ctl)?, Some(true));
+    assert!(callback(&replacement).iter().any(|x| x.abs() > 1e-5));
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    drop(queue);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_worker_to_device_keeps_ticket_and_audible_stop() -> Result<()> {
     assert!(alloc_guard::is_installed());
     let folder = super::super::tests::Folder::new()?;
