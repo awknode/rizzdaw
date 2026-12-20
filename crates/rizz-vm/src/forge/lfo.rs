@@ -11,7 +11,7 @@ use super::Draft;
 use super::analysis::{LfoShape, RatePatternShape};
 use super::control::{
     ControlSection, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, Role,
-    ScalarControl, wire,
+    ScalarControl, position, wire,
 };
 use rizz_core::time::TempoBpm;
 use rizz_dsp::forge::params::Taper;
@@ -23,6 +23,11 @@ pub const LFO_SECTION_MINIMUM_WIDTH: f32 = 280.;
 pub const LFO_SECTION_COMPACT_WIDTH: f32 = 620.;
 pub const LFO_SECTION_TITLE_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_STATUS_HEIGHT: f32 = 18.;
+pub const LFO_SECTION_RATE_HEIGHT: f32 = 18.;
+pub const LFO_SECTION_INCREMENT_HEIGHT: f32 = 28.;
+pub const LFO_SECTION_INCREMENT_BUTTON_WIDTH: f32 = 56.;
+pub const LFO_SECTION_INCREMENT_BUTTON_SPACING: f32 = 4.;
+pub const LFO_SECTION_INCREMENT_GROUP_SPACING: f32 = 12.;
 pub const LFO_SECTION_CHOICE_HEIGHT: f32 = 28.;
 pub const LFO_SECTION_COMPACT_PREVIEW_HEIGHT: f32 = 112.;
 pub const LFO_SECTION_EXPANDED_PREVIEW_HEIGHT: f32 = 96.;
@@ -133,6 +138,10 @@ pub fn lfo_section_required_height(compact: bool) -> f32 {
         + LFO_SECTION_SPACING
         + LFO_SECTION_STATUS_HEIGHT
         + LFO_SECTION_SPACING
+        + LFO_SECTION_RATE_HEIGHT
+        + LFO_SECTION_SPACING
+        + LFO_SECTION_INCREMENT_HEIGHT
+        + LFO_SECTION_SPACING
         + LFO_SECTION_CHOICE_HEIGHT
         + LFO_SECTION_SPACING
         + LFO_SECTION_CHOICE_HEIGHT
@@ -156,6 +165,8 @@ pub struct LfoSectionFrame {
     pub compact: bool,
     pub title_bounds: LogicalRect,
     pub status_bounds: LogicalRect,
+    pub rate_bounds: LogicalRect,
+    pub rate_increment_bounds: LogicalRect,
     pub shape_bounds: LogicalRect,
     pub sync_bounds: LogicalRect,
     pub origin_bounds: LogicalRect,
@@ -188,7 +199,9 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
     let title_bounds = LogicalRect::new(0., 0., width, LFO_SECTION_TITLE_HEIGHT);
     let status_y = title_bounds.bottom() + spacing;
     let status_bounds = LogicalRect::new(0., status_y, width, LFO_SECTION_STATUS_HEIGHT);
-    let first_choice_y = status_bounds.bottom() + spacing;
+    let rate_y = status_bounds.bottom() + spacing;
+    let rate_bounds = LogicalRect::new(0., rate_y, width, LFO_SECTION_RATE_HEIGHT);
+    let first_choice_y = rate_bounds.bottom() + spacing;
     let first_choice_width = (width - LFO_SECTION_CHOICE_SPACING).max(0.) / 2.;
     let shape_bounds = LogicalRect::new(
         0.,
@@ -224,7 +237,10 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
     );
     let preview_y = origin_bounds.bottom() + spacing;
     let preview_bounds = LogicalRect::new(0., preview_y, width, preview_height(compact));
-    let scalar_y = preview_bounds.bottom() + spacing;
+    let increment_y = preview_bounds.bottom() + spacing;
+    let rate_increment_bounds =
+        LogicalRect::new(0., increment_y, width, LFO_SECTION_INCREMENT_HEIGHT);
+    let scalar_y = rate_increment_bounds.bottom() + spacing;
     let size = control_size(compact);
     let control_spacing = super::control::ROTARY_CONTROL_FLOW_SPACING;
     let scalar_control_bounds = std::array::from_fn(|index| {
@@ -247,6 +263,8 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
         compact,
         title_bounds,
         status_bounds,
+        rate_bounds,
+        rate_increment_bounds,
         shape_bounds,
         sync_bounds,
         origin_bounds,
@@ -257,9 +275,60 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
     })
 }
 
-/// Pure fixed-division conversion at a supplied tempo. `base_hz` is the
-/// division rate before the canonical fine control multiplies it. This shared
-/// conversion is presentation-only and does not create a modulation clock.
+/// Host transport state supplied with the project tempo for fixed-division
+/// rate conversion. This is presentation context only; it is not a second
+/// modulation clock and does not claim whether host playback is audible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LfoTransportState {
+    Playing,
+    Stopped,
+}
+
+impl LfoTransportState {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Playing => "transport playing",
+            Self::Stopped => "transport stopped",
+        }
+    }
+}
+
+/// Host-supplied musical tempo context for fixed-division conversion. BPM is
+/// validated against the canonical project tempo range rather than clamped.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct LfoRateContext {
+    pub bpm: f64,
+    pub transport_state: LfoTransportState,
+}
+
+impl LfoRateContext {
+    pub fn new(bpm: f64, transport_state: LfoTransportState) -> Result<Self, String> {
+        if TempoBpm::new(bpm).is_err() {
+            return Err(
+                "Forge LFO rate context tempo must be finite and within 20..=999 BPM".into(),
+            );
+        }
+        Ok(Self {
+            bpm,
+            transport_state,
+        })
+    }
+}
+
+impl Default for LfoRateContext {
+    /// Canonical project default tempo with a stopped transport. Embedded
+    /// hosts should replace this with their live tempo/transport context.
+    fn default() -> Self {
+        Self {
+            bpm: TempoBpm::DEFAULT.get(),
+            transport_state: LfoTransportState::Stopped,
+        }
+    }
+}
+
+/// Pure fixed-division conversion at a host-supplied tempo. `base_hz` is the
+/// division rate before the canonical fine control multiplies it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LfoDivisionRateConversion {
     pub division: String,
@@ -291,6 +360,45 @@ pub fn lfo_division_rate_conversion(
 
 fn format_hz(value: f64) -> String {
     format!("{value:.2}")
+}
+
+fn format_bpm(value: f64) -> String {
+    let mut text = format!("{value:.2}");
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+/// What the rate row can truthfully display for the current rate mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoRateDisplayKind {
+    FixedDivision,
+    RatePattern,
+    Free,
+}
+
+/// Serializable host-neutral rate conversion row. Fixed-division values are
+/// exact host-tempo conversion evidence; `effective_hz` includes the canonical
+/// fine multiplier. A structural rate pattern has no single fixed rate, so its
+/// conversion fields are intentionally absent rather than approximated.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoRateDisplayView {
+    pub kind: LfoRateDisplayKind,
+    pub division: Option<String>,
+    pub ticks: Option<i64>,
+    pub bpm: f64,
+    pub base_hz: Option<f64>,
+    pub fine: Option<f64>,
+    pub effective_hz: Option<f64>,
+    pub transport_state: LfoTransportState,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
 }
 
 /// Canonical scalar-taper identity exposed for LFO scalar lanes.
@@ -403,6 +511,448 @@ pub struct LfoChoiceCycleView {
     pub focus_order: usize,
 }
 
+/// Which musical rate lane one tap increment edits. Coarse rate selects the
+/// free-running Hz control in free mode or the musical division in sync mode;
+/// fine rate always edits the canonical fine multiplier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LfoRateIncrementLane {
+    Coarse,
+    Fine,
+}
+
+/// Direction of one tap-to-increment control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LfoRateIncrementDirection {
+    Decrease,
+    Increase,
+}
+
+/// One accessible tap increment. `target_wire` is the exact canonical patch
+/// wire a host may write through its normal edit/undo path. No target is
+/// exposed at an explicit bound, when less than one reversible continuous
+/// increment remains before that bound, when every further division is
+/// disabled by the current origin/global state, or while a structural rate
+/// pattern owns the actual step timing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoRateIncrementView {
+    pub lane: LfoRateIncrementLane,
+    pub direction: LfoRateIncrementDirection,
+    pub key: String,
+    pub caption: String,
+    pub label: String,
+    pub current_text: String,
+    /// Spoken form of the current value, including division wording and any
+    /// host-tempo conversion already present in the source choice lane.
+    pub current_accessibility_text: String,
+    pub current_wire: Value,
+    pub target_text: Option<String>,
+    pub target_wire: Option<Value>,
+    pub bound_text: String,
+    pub canonical_step: f64,
+    pub enabled: bool,
+    pub at_bound: bool,
+    pub disabled_reason: Option<String>,
+    pub accessibility_label: String,
+    pub accessibility_value: String,
+    pub accessibility_help: String,
+    pub bounds: LogicalRect,
+    pub focus_order: usize,
+}
+
+/// Four tap increments for the effective LFO rate: coarse down/up followed by
+/// fine down/up. Ordering and geometry are deterministic logical points.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoRateIncrementStripView {
+    pub coarse_mode: String,
+    pub coarse_key: String,
+    pub fine_key: String,
+    pub coarse_decrease: LfoRateIncrementView,
+    pub coarse_increase: LfoRateIncrementView,
+    pub fine_decrease: LfoRateIncrementView,
+    pub fine_increase: LfoRateIncrementView,
+    pub summary: String,
+    pub accessibility_summary: String,
+    pub bounds: LogicalRect,
+}
+
+fn increment_button_bounds(
+    strip: LogicalRect,
+    lane: LfoRateIncrementLane,
+    direction: LfoRateIncrementDirection,
+) -> LogicalRect {
+    let pair_index = match lane {
+        LfoRateIncrementLane::Coarse => 0.,
+        LfoRateIncrementLane::Fine => 1.,
+    };
+    let button_index = match direction {
+        LfoRateIncrementDirection::Decrease => 0.,
+        LfoRateIncrementDirection::Increase => 1.,
+    };
+    let pair_width = LFO_SECTION_INCREMENT_BUTTON_WIDTH * 2. + LFO_SECTION_INCREMENT_BUTTON_SPACING;
+    let x = strip.x
+        + pair_index * (pair_width + LFO_SECTION_INCREMENT_GROUP_SPACING)
+        + button_index
+            * (LFO_SECTION_INCREMENT_BUTTON_WIDTH + LFO_SECTION_INCREMENT_BUTTON_SPACING);
+    LogicalRect::new(
+        x,
+        strip.y,
+        LFO_SECTION_INCREMENT_BUTTON_WIDTH,
+        LFO_SECTION_INCREMENT_HEIGHT,
+    )
+}
+
+fn increment_label(
+    lane: LfoRateIncrementLane,
+    direction: LfoRateIncrementDirection,
+) -> &'static str {
+    match (lane, direction) {
+        (LfoRateIncrementLane::Coarse, LfoRateIncrementDirection::Decrease) => "coarse−",
+        (LfoRateIncrementLane::Coarse, LfoRateIncrementDirection::Increase) => "coarse+",
+        (LfoRateIncrementLane::Fine, LfoRateIncrementDirection::Decrease) => "fine−",
+        (LfoRateIncrementLane::Fine, LfoRateIncrementDirection::Increase) => "fine+",
+    }
+}
+
+fn increment_direction_text(direction: LfoRateIncrementDirection) -> &'static str {
+    match direction {
+        LfoRateIncrementDirection::Decrease => "decrease",
+        LfoRateIncrementDirection::Increase => "increase",
+    }
+}
+
+fn continuous_bound_text(control: &ScalarControl) -> String {
+    let descriptor = control.descriptor();
+    format!(
+        "{} to {}",
+        super::control::readout(descriptor, &wire(descriptor, 0.)),
+        super::control::readout(descriptor, &wire(descriptor, 1.)),
+    )
+}
+
+struct ContinuousIncrementSpec<'a> {
+    control: &'a ScalarControl,
+    lane: LfoRateIncrementLane,
+    direction: LfoRateIncrementDirection,
+    caption: &'a str,
+    section_title: &'a str,
+    strip: LogicalRect,
+    focus_order: usize,
+    bound_text: String,
+}
+
+fn continuous_increment_view(
+    spec: ContinuousIncrementSpec<'_>,
+) -> Result<LfoRateIncrementView, String> {
+    let ContinuousIncrementSpec {
+        control,
+        lane,
+        direction,
+        caption,
+        section_title,
+        strip,
+        focus_order,
+        bound_text,
+    } = spec;
+    let delta = match direction {
+        LfoRateIncrementDirection::Decrease => -1.,
+        LfoRateIncrementDirection::Increase => 1.,
+    };
+    let step = control.normalized_step();
+    let descriptor = control.descriptor();
+    let at_endpoint = control.plain().is_some_and(|plain| {
+        let endpoint = match direction {
+            LfoRateIncrementDirection::Decrease => f64::from(descriptor.min),
+            LfoRateIncrementDirection::Increase => f64::from(descriptor.max),
+        };
+        (plain - endpoint).abs() <= f64::from(f32::EPSILON) * endpoint.abs()
+    });
+    let current_position = position(control.descriptor(), control.value())
+        .ok_or("Forge LFO rate increment requires a continuous control value")?;
+    let requested_position = current_position + delta * step;
+    let endpoint_tolerance = step * 1e-9;
+    let clipped_partial = !at_endpoint
+        && (requested_position < -endpoint_tolerance
+            || requested_position > 1. + endpoint_tolerance);
+    let target_wire = if at_endpoint || clipped_partial {
+        None
+    } else {
+        control
+            .change(control.step_gesture(delta, false))
+            .ok()
+            .filter(|wire| position(control.descriptor(), wire) != Some(current_position))
+    };
+    let at_bound = at_endpoint;
+    let current_text = control.readout();
+    let target_text = target_wire
+        .as_ref()
+        .map(|wire| super::control::readout(control.descriptor(), wire));
+    let boundary = match direction {
+        LfoRateIncrementDirection::Decrease => "lower",
+        LfoRateIncrementDirection::Increase => "upper",
+    };
+    let disabled_reason = if at_endpoint {
+        Some(format!("already at the {boundary} bound of {bound_text}"))
+    } else if clipped_partial {
+        Some(format!(
+            "less than one reversible canonical increment remains before the {boundary} bound of {bound_text}; use drag or numeric entry for the final distance"
+        ))
+    } else {
+        target_wire
+            .is_none()
+            .then(|| "increment would not change the canonical control value".into())
+    };
+    let direction_text = increment_direction_text(direction);
+    let accessibility_label = format!("{caption} {direction_text} {section_title}");
+    let mut accessibility_value = format!("Current: {current_text}.");
+    if let Some(target_text) = &target_text {
+        accessibility_value.push_str(&format!(" Tap target: {target_text}."));
+    } else if let Some(reason) = &disabled_reason {
+        accessibility_value.push_str(&format!(" Disabled: {reason}."));
+    }
+    let accessibility_help = format!(
+        "Tap once for one canonical keyboard increment of {:.4} normalized units. Explicit bounds are {}. The opposite increment restores the prior value when the target state has not changed; host undo restores exact document state.",
+        step, bound_text,
+    );
+    let enabled = target_wire.is_some();
+    Ok(LfoRateIncrementView {
+        lane,
+        direction,
+        key: control.key().to_owned(),
+        caption: caption.to_owned(),
+        label: increment_label(lane, direction).to_owned(),
+        current_accessibility_text: current_text.clone(),
+        current_text,
+        current_wire: control.value().clone(),
+        target_text,
+        target_wire,
+        bound_text,
+        canonical_step: step,
+        enabled,
+        at_bound,
+        disabled_reason,
+        accessibility_label,
+        accessibility_value,
+        accessibility_help,
+        bounds: increment_button_bounds(strip, lane, direction),
+        focus_order,
+    })
+}
+
+fn ordered_division_choices(
+    sync_lane: &LfoChoiceView,
+) -> Result<Vec<&LfoChoiceOptionView>, String> {
+    let mut ordered = sync_lane
+        .choices
+        .iter()
+        .filter(|choice| choice.value != "free")
+        .map(|choice| {
+            choice
+                .value
+                .parse::<Division>()
+                .map(|division| (division.ticks(), choice))
+                .map_err(|_| format!("Forge LFO division {} is unavailable", choice.value))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    ordered.sort_by(|(left, _), (right, _)| right.cmp(left));
+    Ok(ordered.into_iter().map(|(_, choice)| choice).collect())
+}
+
+fn sync_increment_view(
+    sync_lane: &LfoChoiceView,
+    direction: LfoRateIncrementDirection,
+    section_title: &str,
+    strip: LogicalRect,
+    focus_order: usize,
+) -> Result<LfoRateIncrementView, String> {
+    let ordered = ordered_division_choices(sync_lane)?;
+    let current_index = ordered
+        .iter()
+        .position(|choice| choice.selected)
+        .ok_or("Forge LFO sync increment requires a selected musical division")?;
+    let candidate_indexes: Vec<usize> = match direction {
+        LfoRateIncrementDirection::Decrease => (0..current_index).rev().collect(),
+        LfoRateIncrementDirection::Increase => (current_index + 1..ordered.len()).collect(),
+    };
+    let target = candidate_indexes
+        .iter()
+        .map(|index| ordered[*index])
+        .find(|choice| choice.enabled);
+    let at_bound = candidate_indexes.is_empty();
+    let current = ordered[current_index];
+    let direction_text = increment_direction_text(direction);
+    let musical_direction = match direction {
+        LfoRateIncrementDirection::Decrease => "slower",
+        LfoRateIncrementDirection::Increase => "faster",
+    };
+    let bound_text = format!(
+        "{} slowest to {} fastest",
+        ordered
+            .first()
+            .map(|choice| choice.value.as_str())
+            .unwrap_or("unavailable"),
+        ordered
+            .last()
+            .map(|choice| choice.value.as_str())
+            .unwrap_or("unavailable"),
+    );
+    let disabled_reason = if target.is_some() {
+        None
+    } else if at_bound {
+        Some(format!(
+            "already at the {musical_direction} musical division bound of {bound_text}"
+        ))
+    } else {
+        Some(format!(
+            "no enabled {musical_direction} musical division is compatible with the current origin, global and rate-pattern state"
+        ))
+    };
+    let caption = "Coarse rate";
+    let accessibility_label = format!("{caption} {direction_text} {section_title}");
+    let mut accessibility_value = format!("Current: {}.", current.accessibility_label);
+    if let Some(target) = target {
+        accessibility_value.push_str(&format!(" Tap target: {}.", target.accessibility_label));
+    } else if let Some(reason) = &disabled_reason {
+        accessibility_value.push_str(&format!(" Disabled: {reason}."));
+    }
+    let accessibility_help = format!(
+        "Tap once to move one canonical musical-rate step, skipping divisions disabled by the current patch. Explicit bounds are {}. The opposite increment restores the prior value when the target state has not changed; host undo restores exact document state.",
+        bound_text,
+    );
+    Ok(LfoRateIncrementView {
+        lane: LfoRateIncrementLane::Coarse,
+        direction,
+        key: sync_lane.key.clone(),
+        caption: caption.to_owned(),
+        label: increment_label(LfoRateIncrementLane::Coarse, direction).to_owned(),
+        current_accessibility_text: current.accessibility_label.clone(),
+        current_text: current.value.clone(),
+        current_wire: current.wire.clone(),
+        target_text: target.map(|choice| choice.value.clone()),
+        target_wire: target.map(|choice| choice.wire.clone()),
+        bound_text,
+        canonical_step: sync_lane.keyboard_step,
+        enabled: target.is_some(),
+        at_bound,
+        disabled_reason,
+        accessibility_label,
+        accessibility_value,
+        accessibility_help,
+        bounds: increment_button_bounds(strip, LfoRateIncrementLane::Coarse, direction),
+        focus_order,
+    })
+}
+
+/// Build the four-button accessible LFO rate increment strip. Musical
+/// divisions are ordered by their canonical tick duration rather than menu
+/// position, so forward movement is monotonically faster and backward movement
+/// is exactly the reverse path. Disabled candidates are skipped; explicit
+/// bounds expose no target instead of wrapping.
+pub fn lfo_rate_increment_strip_view(
+    sync_lane: &LfoChoiceView,
+    rate_control: &ScalarControl,
+    fine_control: &ScalarControl,
+    pattern_active: bool,
+    section_title: &str,
+    bounds: LogicalRect,
+    first_focus_order: usize,
+) -> Result<LfoRateIncrementStripView, String> {
+    let selected_sync = sync_lane
+        .choices
+        .iter()
+        .find(|choice| choice.selected)
+        .ok_or("Forge LFO sync increment strip requires a selected sync choice")?;
+    let free = selected_sync.value == "free";
+    let coarse_mode = if free { "free" } else { "division" }.to_owned();
+    let coarse_key = if free {
+        rate_control.key().to_owned()
+    } else {
+        sync_lane.key.clone()
+    };
+    let make_coarse = |direction, focus_order| {
+        if free {
+            continuous_increment_view(ContinuousIncrementSpec {
+                control: rate_control,
+                lane: LfoRateIncrementLane::Coarse,
+                direction,
+                caption: "Coarse rate",
+                section_title,
+                strip: bounds,
+                focus_order,
+                bound_text: continuous_bound_text(rate_control),
+            })
+        } else {
+            sync_increment_view(sync_lane, direction, section_title, bounds, focus_order)
+        }
+    };
+    let mut coarse_decrease = make_coarse(LfoRateIncrementDirection::Decrease, first_focus_order)?;
+    let mut coarse_increase =
+        make_coarse(LfoRateIncrementDirection::Increase, first_focus_order + 1)?;
+    if pattern_active {
+        let reason =
+            "a rate pattern owns the step timing; clear the pattern before editing the coarse rate";
+        for button in [&mut coarse_decrease, &mut coarse_increase] {
+            button.target_text = None;
+            button.target_wire = None;
+            button.enabled = false;
+            button.at_bound = false;
+            button.disabled_reason = Some(reason.into());
+            button.accessibility_value = format!(
+                "Current: {}. Disabled: {reason}.",
+                button.current_accessibility_text
+            );
+            button.accessibility_help.push_str(
+                " A structural rate pattern currently owns the actual step timing, so this control is disabled rather than simulating a rate edit.",
+            );
+        }
+    }
+    let fine_bounds = continuous_bound_text(fine_control);
+    let fine_decrease = continuous_increment_view(ContinuousIncrementSpec {
+        control: fine_control,
+        lane: LfoRateIncrementLane::Fine,
+        direction: LfoRateIncrementDirection::Decrease,
+        caption: "Fine multiplier",
+        section_title,
+        strip: bounds,
+        focus_order: first_focus_order + 2,
+        bound_text: fine_bounds.clone(),
+    })?;
+    let fine_increase = continuous_increment_view(ContinuousIncrementSpec {
+        control: fine_control,
+        lane: LfoRateIncrementLane::Fine,
+        direction: LfoRateIncrementDirection::Increase,
+        caption: "Fine multiplier",
+        section_title,
+        strip: bounds,
+        focus_order: first_focus_order + 3,
+        bound_text: fine_bounds,
+    })?;
+    let coarse_current = coarse_increase.current_text.clone();
+    let fine_current = fine_increase.current_text.clone();
+    let summary = format!("coarse {coarse_mode} {coarse_current} · fine {fine_current}");
+    let accessibility_summary = format!(
+        "LFO rate increments. Coarse rate uses {coarse_key}. Fine multiplier uses {}. {} {} {} {}",
+        fine_control.key(),
+        coarse_decrease.accessibility_value,
+        coarse_increase.accessibility_value,
+        fine_decrease.accessibility_value,
+        fine_increase.accessibility_value,
+    );
+    Ok(LfoRateIncrementStripView {
+        coarse_mode,
+        coarse_key,
+        fine_key: fine_control.key().to_owned(),
+        coarse_decrease,
+        coarse_increase,
+        fine_decrease,
+        fine_increase,
+        summary,
+        accessibility_summary,
+        bounds,
+    })
+}
+
 /// Serializable structural rate-pattern step. Rates and lengths retain their
 /// canonical division labels; no secondary timing conversion is invented.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -460,6 +1010,8 @@ pub struct LfoSectionView {
     pub title: String,
     pub frame: LfoSectionFrame,
     pub status_text: String,
+    pub rate_display: LfoRateDisplayView,
+    pub rate_increments: LfoRateIncrementStripView,
     pub rate_label: String,
     pub division_label: Option<String>,
     pub origin_label: String,
@@ -497,6 +1049,7 @@ struct LfoChoiceState<'a> {
     origin: &'a str,
     global: bool,
     pattern_active: bool,
+    rate_context: LfoRateContext,
 }
 
 fn scalar_activity(suffix: &str, shape: &str, sync: &str) -> (LfoControlActivity, bool, String) {
@@ -612,6 +1165,7 @@ fn disabled_reason(
         origin,
         global,
         pattern_active,
+        ..
     } = *state;
     if candidate_valid(draft, key, candidate_wire) {
         return None;
@@ -658,7 +1212,13 @@ fn lfo_choice_view(
         .map(|(index, item)| {
             let wire_value = choice_wire(control, index, items.len());
             let disabled_reason = disabled_reason(draft, control.key(), item, &wire_value, state);
-            let label = super::control::readout(control.descriptor(), &wire_value);
+            let mut label = super::control::readout(control.descriptor(), &wire_value);
+            if control.key().ends_with(".sync")
+                && *item != "free"
+                && let Ok(conversion) = lfo_division_rate_conversion(item, state.rate_context.bpm)
+            {
+                label = format!("{label} · {} Hz", format_hz(conversion.base_hz));
+            }
             LfoChoiceOptionView {
                 value: (*item).to_owned(),
                 accessibility_label: choice_accessibility_label(control.key(), item, &label),
@@ -670,6 +1230,14 @@ fn lfo_choice_view(
             }
         })
         .collect();
+    let mut accessibility_help = control.accessibility_help().to_owned();
+    if control.key().ends_with(".sync") {
+        accessibility_help.push_str(&format!(
+            " Rate conversion labels are fixed-division equivalents at the host-supplied tempo of {} BPM; {}. An active rate pattern owns the actual step timing.",
+            format_bpm(state.rate_context.bpm),
+            state.rate_context.transport_state.text(),
+        ));
+    }
     let accessibility_value = choices
         .iter()
         .find(|choice| choice.selected)
@@ -684,7 +1252,7 @@ fn lfo_choice_view(
         keyboard_step: control.normalized_step(),
         accessibility_label: format!("{caption} {section_title}"),
         accessibility_value,
-        accessibility_help: control.accessibility_help().to_owned(),
+        accessibility_help,
         bounds,
         focus_order,
     })
@@ -719,17 +1287,11 @@ fn choice_accessibility_label(key: &str, value: &str, visual_label: &str) -> Str
         } else {
             let rate = visual_label
                 .strip_prefix(value)
-                .and_then(|suffix| suffix.strip_prefix(" · "))
-                .map(str::to_owned)
-                .or_else(|| {
-                    lfo_division_rate_conversion(value, 120.)
-                        .ok()
-                        .map(|conversion| format!("{} Hz", format_hz(conversion.base_hz)))
-                });
+                .and_then(|suffix| suffix.strip_prefix(" · "));
             let mut spoken = spoken_division_name(value);
             if let Some(rate) = rate {
                 spoken.push_str(", ");
-                spoken.push_str(&rate);
+                spoken.push_str(rate);
             }
             spoken
         }
@@ -867,6 +1429,115 @@ pub fn lfo_choice_cycle_view(
     })
 }
 
+fn rate_display_view(
+    sync_value: &str,
+    pattern_active: bool,
+    free_rate_hz: f64,
+    fine: f64,
+    rate_context: LfoRateContext,
+    bounds: LogicalRect,
+) -> Result<LfoRateDisplayView, String> {
+    let bpm_text = format_bpm(rate_context.bpm);
+    let transport = rate_context.transport_state.text();
+    if pattern_active {
+        return Ok(LfoRateDisplayView {
+            kind: LfoRateDisplayKind::RatePattern,
+            division: (sync_value != "free").then(|| sync_value.to_owned()),
+            ticks: None,
+            bpm: rate_context.bpm,
+            base_hz: None,
+            fine: None,
+            effective_hz: None,
+            transport_state: rate_context.transport_state,
+            text: format!("rate pattern active · no single fixed rate · {transport}"),
+            accessibility_text: format!(
+                "A rate pattern is active, so no single fixed-division conversion describes the actual modulation phase. Division menu labels remain fixed-division equivalents at {bpm_text} BPM only. The transport is {}.",
+                if rate_context.transport_state == LfoTransportState::Playing {
+                    "playing"
+                } else {
+                    "stopped"
+                },
+            ),
+            bounds,
+        });
+    }
+    if sync_value == "free" {
+        let effective = free_rate_hz * fine;
+        let text = if (fine - 1.).abs() <= f64::EPSILON {
+            format!(
+                "free rate {} Hz · tempo independent",
+                format_hz(free_rate_hz)
+            )
+        } else {
+            format!(
+                "free rate {} Hz × fine {:.2} = {} Hz · tempo independent",
+                format_hz(free_rate_hz),
+                fine,
+                format_hz(effective),
+            )
+        };
+        return Ok(LfoRateDisplayView {
+            kind: LfoRateDisplayKind::Free,
+            division: None,
+            ticks: None,
+            bpm: rate_context.bpm,
+            base_hz: Some(free_rate_hz),
+            fine: Some(fine),
+            effective_hz: Some(effective),
+            transport_state: rate_context.transport_state,
+            accessibility_text: format!(
+                "Free rate is {} Hz before the canonical fine multiplier of {:.2}, giving an effective rate of {} Hz. Free rate is tempo independent.",
+                format_hz(free_rate_hz),
+                fine,
+                format_hz(effective),
+            ),
+            text,
+            bounds,
+        });
+    }
+    let conversion = lfo_division_rate_conversion(sync_value, rate_context.bpm)?;
+    let effective = conversion.base_hz * fine;
+    let base = format_hz(conversion.base_hz);
+    let effective_text = format_hz(effective);
+    let text = if (fine - 1.).abs() <= f64::EPSILON {
+        format!(
+            "{} = {} Hz at {} BPM · {transport}",
+            conversion.division, base, bpm_text,
+        )
+    } else {
+        format!(
+            "{} = {} Hz × fine {:.2} = {} Hz at {} BPM · {transport}",
+            conversion.division, base, fine, effective_text, bpm_text,
+        )
+    };
+    Ok(LfoRateDisplayView {
+        kind: LfoRateDisplayKind::FixedDivision,
+        division: Some(conversion.division.clone()),
+        ticks: Some(conversion.ticks),
+        bpm: rate_context.bpm,
+        base_hz: Some(conversion.base_hz),
+        fine: Some(fine),
+        effective_hz: Some(effective),
+        transport_state: rate_context.transport_state,
+        accessibility_text: format!(
+            "Selected division {} has a period of {} ticks. At {} BPM its base rate is {} Hz; canonical fine {:.2} makes the effective rate {} Hz. The transport is {}. This conversion is presentation only and does not create a second clock.",
+            conversion.division,
+            conversion.ticks,
+            bpm_text,
+            base,
+            fine,
+            effective_text,
+            if rate_context.transport_state == LfoTransportState::Playing {
+                "playing"
+            } else {
+                "stopped"
+            },
+        ),
+        text,
+        bounds,
+    })
+}
+
 /// Construct the cohesive LFO section. `n` is the canonical one-based LFO
 /// number (`1..=4`).
 pub fn lfo_section_view(
@@ -874,6 +1545,7 @@ pub fn lfo_section_view(
     n: usize,
     width: f32,
     height: f32,
+    rate_context: LfoRateContext,
 ) -> Result<LfoSectionView, String> {
     let section = lfo_section(n).ok_or("Forge LFO number must be 1 through 4")?;
     let frame = lfo_section_frame(width, height)?;
@@ -908,6 +1580,7 @@ pub fn lfo_section_view(
         origin: &origin_value,
         global: global_value,
         pattern_active,
+        rate_context,
     };
     let shape = lfo_choice_view(
         draft,
@@ -966,13 +1639,34 @@ pub fn lfo_section_view(
                 suffix,
                 caption: SCALAR_CAPTIONS[index],
                 bounds: frame.scalar_control_bounds[index],
-                focus_order: index + 6,
+                focus_order: index + 10,
             },
             section_title,
             &shape_value,
             &sync_value,
         )?);
     }
+
+    let rate_control = bind_scalar(draft, n, "rate")?;
+    let fine_control = bind_scalar(draft, n, "fine")?;
+    let rate_increments = lfo_rate_increment_strip_view(
+        &sync,
+        &rate_control,
+        &fine_control,
+        pattern_active,
+        section_title,
+        frame.rate_increment_bounds,
+        6,
+    )?;
+
+    let rate_display = rate_display_view(
+        &sync_value,
+        pattern_active,
+        scalar_controls[0].physical_value,
+        scalar_controls[1].physical_value,
+        rate_context,
+        frame.rate_bounds,
+    )?;
 
     let analysis = LfoShape::read(draft, n).ok_or("Forge LFO analysis is unavailable")?;
     let waveform_cycle_span = analysis.waveform_cycle_span(LFO_PREVIEW_POINTS);
@@ -1094,6 +1788,8 @@ pub fn lfo_section_view(
         title,
         frame,
         status_text,
+        rate_display,
+        rate_increments,
         rate_label,
         division_label,
         origin_label: origin.value.clone(),
@@ -1112,11 +1808,21 @@ pub fn lfo_section_view(
 }
 
 /// Stable LFO 1 entry point over the generic cohesive LFO contract.
-pub fn lfo1_section_view(draft: &Draft, width: f32, height: f32) -> Result<LfoSectionView, String> {
-    lfo_section_view(draft, 1, width, height)
+pub fn lfo1_section_view(
+    draft: &Draft,
+    width: f32,
+    height: f32,
+    rate_context: LfoRateContext,
+) -> Result<LfoSectionView, String> {
+    lfo_section_view(draft, 1, width, height, rate_context)
 }
 
 /// Stable LFO 2 entry point over the generic cohesive LFO contract.
-pub fn lfo2_section_view(draft: &Draft, width: f32, height: f32) -> Result<LfoSectionView, String> {
-    lfo_section_view(draft, 2, width, height)
+pub fn lfo2_section_view(
+    draft: &Draft,
+    width: f32,
+    height: f32,
+    rate_context: LfoRateContext,
+) -> Result<LfoSectionView, String> {
+    lfo_section_view(draft, 2, width, height, rate_context)
 }

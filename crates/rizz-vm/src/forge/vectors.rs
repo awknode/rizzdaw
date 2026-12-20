@@ -45,9 +45,10 @@ use super::keybed::{
     keybed_required_height, keybed_view,
 };
 use super::lfo::{
-    LfoChoiceCycleDirection, LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView,
-    lfo_choice_cycle_view, lfo_section_frame, lfo_section_required_height, lfo_section_view,
-    lfo1_section_view,
+    LfoChoiceCycleDirection, LfoControlActivity, LfoPreviewKind, LfoRateContext,
+    LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane, LfoScalarTaper,
+    LfoSectionView, LfoTransportState, lfo_choice_cycle_view, lfo_division_rate_conversion,
+    lfo_section_frame, lfo_section_required_height, lfo_section_view, lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -4288,6 +4289,50 @@ pub fn validate_direct_vector(
 /// The views are serializable host-neutral state; native painting, focus
 /// delivery, undo and publication remain consumer-owned.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoRateConversionVectorCase {
+    pub id: &'static str,
+    pub division: String,
+    pub bpm: f64,
+    pub transport_state: LfoTransportState,
+    pub ticks: i64,
+    pub base_hz: f64,
+    pub effective_hz: f64,
+    pub text: String,
+    pub choice_label: String,
+    pub accessibility_text: String,
+}
+
+/// Canonical machine-readable result of the cohesive LFO section vectors.
+/// Focused vector evidence for the accessible coarse/fine LFO rate increment
+/// strip. Targets are canonical patch wires; reversal means the opposite tap
+/// exposes the original wire exactly when no unrelated edit intervenes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoRateIncrementVectorEvidence {
+    pub default_coarse_mode: String,
+    pub default_coarse_key: String,
+    pub default_coarse_decrease_target: Option<String>,
+    pub default_coarse_increase_target: Option<String>,
+    pub default_fine_decrease_target: Option<String>,
+    pub default_fine_increase_target: Option<String>,
+    pub division_increment_reverse_exact: bool,
+    pub free_increment_reverse_exact: bool,
+    pub fine_increment_reverse_exact: bool,
+    pub division_slowest_bound_disabled: bool,
+    pub division_fastest_bound_disabled: bool,
+    pub free_lower_bound_disabled: bool,
+    pub free_upper_bound_disabled: bool,
+    pub free_partial_steps_disabled_explicit: bool,
+    pub fine_lower_bound_disabled: bool,
+    pub fine_upper_bound_disabled: bool,
+    pub pattern_coarse_disabled_explicit: bool,
+    pub bound_reasons_explicit: bool,
+    pub accessibility_targets_explicit: bool,
+    pub hit_targets_valid: bool,
+}
+
+/// The views are serializable host-neutral state; native painting, focus
+/// delivery, undo and publication remain consumer-owned.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LfoSectionVectorReport {
     pub compact: LfoSectionView,
     pub expanded: LfoSectionView,
@@ -4295,6 +4340,7 @@ pub struct LfoSectionVectorReport {
     pub short_height_rejected: bool,
     pub focus_order: Vec<usize>,
     pub focus_keys: Vec<String>,
+    pub rate_increments: LfoRateIncrementVectorEvidence,
     pub default_rate_label: String,
     pub default_division_label: Option<String>,
     pub default_inactive_summary: Vec<String>,
@@ -4305,13 +4351,10 @@ pub struct LfoSectionVectorReport {
     pub division_disabled_while_origin_free: bool,
     pub free_rate_text: String,
     pub triplet_division_label: Option<String>,
-    pub typed_min_phase_normalized: f64,
-    pub typed_max_phase_normalized: f64,
-    pub fine_phase_delta: f64,
-    pub width_enabled_for_pulse: bool,
-    pub width_disabled_for_square: bool,
-    pub count_enabled_for_steps: bool,
-    pub count_disabled_for_sine: bool,
+    pub default_rate_display_kind: LfoRateDisplayKind,
+    pub default_rate_display_text: String,
+    pub default_rate_display_accessibility: String,
+    pub division_choice_labels_include_hz: bool,
     pub compact_waveform_cycles: f64,
     pub compact_waveform_span_ticks: f64,
     pub compact_preview_accessibility_value: String,
@@ -4326,6 +4369,23 @@ pub struct LfoSectionVectorReport {
     pub triplet_waveform_span_ticks: f64,
     pub steps32_waveform_cycles: f64,
     pub steps32_waveform_span_ticks: f64,
+    pub free_rate_display_text: String,
+    pub fine_multiplier_display_text: String,
+    pub pattern_rate_display_kind: LfoRateDisplayKind,
+    pub pattern_rate_display_text: String,
+    pub conversion_case_count: usize,
+    pub conversion_cases_exact: bool,
+    pub conversion_cases: Vec<LfoRateConversionVectorCase>,
+    pub invalid_rate_tempo_rejected: bool,
+    pub invalid_rate_division_rejected: bool,
+    pub playing_transport_state_reported: bool,
+    pub typed_min_phase_normalized: f64,
+    pub typed_max_phase_normalized: f64,
+    pub fine_phase_delta: f64,
+    pub width_enabled_for_pulse: bool,
+    pub width_disabled_for_square: bool,
+    pub count_enabled_for_steps: bool,
+    pub count_disabled_for_sine: bool,
     pub shape_cycle_forward_preview_text: String,
     pub shape_cycle_forward_target_value: Option<String>,
     pub shape_cycle_backward_target_value: Option<String>,
@@ -4339,7 +4399,6 @@ pub struct LfoSectionVectorReport {
     pub sync_free_accessibility_label: String,
     pub sync_division_accessibility_label: String,
     pub cycle_accessibility_help_explicit: bool,
-    pub cycle_contract: &'static str,
     pub global_on_disabled_for_note_origin: bool,
     pub pattern_preview_kind: LfoPreviewKind,
     pub pattern_step_count: usize,
@@ -4355,6 +4414,8 @@ pub struct LfoSectionVectorReport {
     pub expanded_hit_geometry_valid: bool,
     pub preview_contract: &'static str,
     pub entry_contract: &'static str,
+    pub cycle_contract: &'static str,
+    pub increment_contract: &'static str,
 }
 
 fn choice_option<'a>(
@@ -4367,9 +4428,115 @@ fn choice_option<'a>(
         .ok_or_else(|| format!("missing LFO choice {value} in {}", view.key))
 }
 
+fn increment_button(
+    view: &LfoSectionView,
+    lane: LfoRateIncrementLane,
+    direction: LfoRateIncrementDirection,
+) -> &super::lfo::LfoRateIncrementView {
+    match (lane, direction) {
+        (LfoRateIncrementLane::Coarse, LfoRateIncrementDirection::Decrease) => {
+            &view.rate_increments.coarse_decrease
+        }
+        (LfoRateIncrementLane::Coarse, LfoRateIncrementDirection::Increase) => {
+            &view.rate_increments.coarse_increase
+        }
+        (LfoRateIncrementLane::Fine, LfoRateIncrementDirection::Decrease) => {
+            &view.rate_increments.fine_decrease
+        }
+        (LfoRateIncrementLane::Fine, LfoRateIncrementDirection::Increase) => {
+            &view.rate_increments.fine_increase
+        }
+    }
+}
+
+fn increment_case_view(
+    target: Target,
+    edits: &[(&str, &str)],
+) -> Result<(Draft, LfoSectionView), String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    for (key, text) in edits {
+        commit_scalar_type(&mut draft, key, text)?;
+    }
+    let height = lfo_section_required_height(true);
+    let view = lfo_section_view(
+        &draft,
+        1,
+        300.,
+        height,
+        LfoRateContext::new(120., LfoTransportState::Stopped)?,
+    )?;
+    Ok((draft, view))
+}
+
+fn increment_reverse_exact(
+    target: Target,
+    edits: &[(&str, &str)],
+    lane: LfoRateIncrementLane,
+    direction: LfoRateIncrementDirection,
+) -> Result<bool, String> {
+    let (mut draft, first) = increment_case_view(target, edits)?;
+    let first_button = increment_button(&first, lane, direction);
+    let key = first_button.key.clone();
+    let original_wire = first_button.current_wire.clone();
+    let Some(target_wire) = first_button.target_wire.clone() else {
+        return Ok(false);
+    };
+    let opening_revision = draft.edit_revision();
+    draft.set(&key, target_wire)?;
+    if draft.edit_revision() != opening_revision.wrapping_add(1) {
+        return Ok(false);
+    }
+    let height = lfo_section_required_height(true);
+    let second = lfo_section_view(
+        &draft,
+        1,
+        300.,
+        height,
+        LfoRateContext::new(120., LfoTransportState::Stopped)?,
+    )?;
+    let opposite_direction = match direction {
+        LfoRateIncrementDirection::Decrease => LfoRateIncrementDirection::Increase,
+        LfoRateIncrementDirection::Increase => LfoRateIncrementDirection::Decrease,
+    };
+    let reverse = increment_button(&second, lane, opposite_direction);
+    if reverse.target_wire.as_ref() != Some(&original_wire) {
+        return Ok(false);
+    }
+    draft.set(&key, original_wire.clone())?;
+    Ok(draft.value(&key).as_ref() == Some(&original_wire)
+        && draft.edit_revision() == opening_revision.wrapping_add(2))
+}
+
+fn increment_hit_targets_valid(view: &LfoSectionView) -> bool {
+    let buttons = [
+        &view.rate_increments.coarse_decrease,
+        &view.rate_increments.coarse_increase,
+        &view.rate_increments.fine_decrease,
+        &view.rate_increments.fine_increase,
+    ];
+    let overlaps = |a: LogicalRect, b: LogicalRect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    buttons.iter().all(|button| {
+        button.bounds.width >= 28.
+            && button.bounds.height >= 28.
+            && button.bounds.x >= view.rate_increments.bounds.x - 0.01
+            && button.bounds.right() <= view.rate_increments.bounds.right() + 0.01
+            && button.bounds.y >= view.rate_increments.bounds.y - 0.01
+            && button.bounds.bottom() <= view.rate_increments.bounds.bottom() + 0.01
+    }) && !buttons.iter().enumerate().any(|(index, button)| {
+        buttons
+            .iter()
+            .skip(index + 1)
+            .any(|other| overlaps(button.bounds, other.bounds))
+    })
+}
+
 fn hit_geometry_valid(frame: &super::lfo::LfoSectionFrame, scalar_width: f32) -> bool {
     let all_bounds = Vec::from_iter(
         [
+            frame.rate_bounds,
+            frame.rate_increment_bounds,
             frame.shape_bounds,
             frame.sync_bounds,
             frame.origin_bounds,
@@ -4395,6 +4562,42 @@ fn hit_geometry_valid(frame: &super::lfo::LfoSectionFrame, scalar_width: f32) ->
     })
 }
 
+fn lfo_rate_conversion_case(
+    target: Target,
+    id: &'static str,
+    division: &'static str,
+    bpm: f64,
+) -> Result<LfoRateConversionVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    commit_scalar_type(&mut draft, "lfo1.sync", division)?;
+    let context = LfoRateContext::new(bpm, LfoTransportState::Stopped)?;
+    let height = lfo_section_required_height(true);
+    let view = lfo_section_view(&draft, 1, 300., height, context)?;
+    let display = &view.rate_display;
+    if display.kind != LfoRateDisplayKind::FixedDivision
+        || display.division.as_deref() != Some(division)
+        || display.transport_state != LfoTransportState::Stopped
+    {
+        return Err(format!("LFO rate conversion case {id} mode mismatch"));
+    }
+    Ok(LfoRateConversionVectorCase {
+        id,
+        division: division.into(),
+        bpm,
+        transport_state: display.transport_state,
+        ticks: display.ticks.ok_or("LFO conversion case missing ticks")?,
+        base_hz: display
+            .base_hz
+            .ok_or("LFO conversion case missing base Hz")?,
+        effective_hz: display
+            .effective_hz
+            .ok_or("LFO conversion case missing effective Hz")?,
+        text: display.text.clone(),
+        choice_label: choice_option(&view.sync, division)?.label.clone(),
+        accessibility_text: display.accessibility_text.clone(),
+    })
+}
+
 /// Validate compact/expanded geometry, focus order, division labels,
 /// free/sync conditional truth, note/transport/free origin constraints,
 /// canonical modulation preview, inactive scalar states, exact endpoints,
@@ -4402,10 +4605,11 @@ fn hit_geometry_valid(frame: &super::lfo::LfoSectionFrame, scalar_width: f32) ->
 pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorReport, String> {
     let empty = json!({"version":1,"set":{}});
     let mut draft = Draft::new(target, empty)?;
+    let rate_context = LfoRateContext::new(120., LfoTransportState::Stopped)?;
     let compact_height = lfo_section_required_height(true);
     let expanded_height = lfo_section_required_height(false);
-    let compact = lfo1_section_view(&draft, 300., compact_height)?;
-    let expanded = lfo1_section_view(&draft, 640., expanded_height)?;
+    let compact = lfo1_section_view(&draft, 300., compact_height, rate_context)?;
+    let expanded = lfo1_section_view(&draft, 640., expanded_height, rate_context)?;
     if !compact.frame.compact
         || expanded.frame.compact
         || compact.preview.samples.len() != super::lfo::LFO_PREVIEW_POINTS
@@ -4446,6 +4650,10 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         compact.origin.focus_order,
         compact.global.focus_order,
         compact.bipolar.focus_order,
+        compact.rate_increments.coarse_decrease.focus_order,
+        compact.rate_increments.coarse_increase.focus_order,
+        compact.rate_increments.fine_decrease.focus_order,
+        compact.rate_increments.fine_increase.focus_order,
         compact.scalar_controls[0].focus_order,
         compact.scalar_controls[1].focus_order,
         compact.scalar_controls[2].focus_order,
@@ -4469,10 +4677,230 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             "lfo1.width",
             "lfo1.count",
         ]
-        || focus_order != (1..=12).collect::<Vec<_>>()
+        || focus_order != (1..=16).collect::<Vec<_>>()
     {
         return Err("LFO focus vector mismatch".into());
     }
+    if compact.rate_increments.coarse_mode != "division"
+        || compact.rate_increments.coarse_key != "lfo1.sync"
+        || compact.rate_increments.fine_key != "lfo1.fine"
+        || compact
+            .rate_increments
+            .coarse_decrease
+            .target_text
+            .as_deref()
+            != Some("1/2T")
+        || compact
+            .rate_increments
+            .coarse_increase
+            .target_text
+            .as_deref()
+            != Some("1/8D")
+        || !compact.rate_increments.coarse_decrease.enabled
+        || !compact.rate_increments.coarse_increase.enabled
+        || !compact.rate_increments.fine_decrease.enabled
+        || !compact.rate_increments.fine_increase.enabled
+        || compact.rate_increments.coarse_decrease.bounds.width
+            != super::lfo::LFO_SECTION_INCREMENT_BUTTON_WIDTH
+        || compact.rate_increments.fine_increase.bounds.right()
+            > compact.rate_increments.bounds.right() + 0.01
+    {
+        return Err(format!(
+            "default LFO rate increment strip mismatch: {} / {:?} {:?}",
+            compact.rate_increments.summary,
+            compact.rate_increments.coarse_decrease.target_text,
+            compact.rate_increments.coarse_increase.target_text
+        ));
+    }
+    let division_increment_reverse_exact = increment_reverse_exact(
+        target,
+        &[],
+        LfoRateIncrementLane::Coarse,
+        LfoRateIncrementDirection::Increase,
+    )?;
+    let free_increment_reverse_exact = increment_reverse_exact(
+        target,
+        &[("lfo1.sync", "free"), ("lfo1.rate", "1 Hz")],
+        LfoRateIncrementLane::Coarse,
+        LfoRateIncrementDirection::Increase,
+    )?;
+    let fine_increment_reverse_exact = increment_reverse_exact(
+        target,
+        &[],
+        LfoRateIncrementLane::Fine,
+        LfoRateIncrementDirection::Increase,
+    )?;
+    let (_, division_slowest) = increment_case_view(target, &[("lfo1.sync", "1/1D")])?;
+    let (_, division_fastest) = increment_case_view(target, &[("lfo1.sync", "1/64T")])?;
+    let (_, free_lowest) =
+        increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "0.01 Hz")])?;
+    let (_, free_highest) =
+        increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "40 Hz")])?;
+    let (_, free_near_lowest) =
+        increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "0.0101 Hz")])?;
+    let (_, free_near_highest) =
+        increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "39.9 Hz")])?;
+    let (_, fine_lowest) = increment_case_view(target, &[("lfo1.fine", "0.5×")])?;
+    let (_, fine_highest) = increment_case_view(target, &[("lfo1.fine", "2×")])?;
+    let (mut pattern_draft, _) = increment_case_view(target, &[])?;
+    pattern_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"steps":[{"length":"1/4","rate":"1/8"}]})),
+    )?;
+    let pattern_height = lfo_section_required_height(true);
+    let pattern_view = lfo_section_view(
+        &pattern_draft,
+        1,
+        300.,
+        pattern_height,
+        LfoRateContext::new(120., LfoTransportState::Stopped)?,
+    )?;
+    let division_slowest_bound_disabled = !division_slowest.rate_increments.coarse_decrease.enabled
+        && division_slowest.rate_increments.coarse_decrease.at_bound
+        && division_slowest
+            .rate_increments
+            .coarse_decrease
+            .target_wire
+            .is_none();
+    let division_fastest_bound_disabled = !division_fastest.rate_increments.coarse_increase.enabled
+        && division_fastest.rate_increments.coarse_increase.at_bound
+        && division_fastest
+            .rate_increments
+            .coarse_increase
+            .target_wire
+            .is_none();
+    let free_lower_bound_disabled = !free_lowest.rate_increments.coarse_decrease.enabled
+        && free_lowest.rate_increments.coarse_decrease.at_bound
+        && free_lowest
+            .rate_increments
+            .coarse_decrease
+            .target_wire
+            .is_none();
+    let free_upper_bound_disabled = !free_highest.rate_increments.coarse_increase.enabled
+        && free_highest.rate_increments.coarse_increase.at_bound
+        && free_highest
+            .rate_increments
+            .coarse_increase
+            .target_wire
+            .is_none();
+    let free_partial_steps_disabled_explicit = [
+        &free_near_lowest.rate_increments.coarse_decrease,
+        &free_near_highest.rate_increments.coarse_increase,
+    ]
+    .into_iter()
+    .all(|button| {
+        !button.enabled
+            && !button.at_bound
+            && button.target_wire.is_none()
+            && button.disabled_reason.as_ref().is_some_and(|reason| {
+                reason.contains("less than one reversible canonical increment")
+            })
+            && button.accessibility_value.contains("Disabled:")
+    });
+    let fine_lower_bound_disabled = !fine_lowest.rate_increments.fine_decrease.enabled
+        && fine_lowest.rate_increments.fine_decrease.at_bound
+        && fine_lowest
+            .rate_increments
+            .fine_decrease
+            .target_wire
+            .is_none();
+    let fine_upper_bound_disabled = !fine_highest.rate_increments.fine_increase.enabled
+        && fine_highest.rate_increments.fine_increase.at_bound
+        && fine_highest
+            .rate_increments
+            .fine_increase
+            .target_wire
+            .is_none();
+    let pattern_coarse_disabled_explicit = [
+        &pattern_view.rate_increments.coarse_decrease,
+        &pattern_view.rate_increments.coarse_increase,
+    ]
+    .into_iter()
+    .all(|button| {
+        !button.enabled
+            && button.target_wire.is_none()
+            && button
+                .disabled_reason
+                .as_ref()
+                .is_some_and(|reason| reason.contains("rate pattern owns the step timing"))
+            && button.accessibility_value.contains("Disabled:")
+            && button.accessibility_value.contains("rate pattern")
+    }) && pattern_view.rate_increments.fine_increase.enabled;
+    let bound_reasons_explicit =
+        [
+            &division_slowest.rate_increments.coarse_decrease,
+            &division_fastest.rate_increments.coarse_increase,
+            &free_lowest.rate_increments.coarse_decrease,
+            &free_highest.rate_increments.coarse_increase,
+            &fine_lowest.rate_increments.fine_decrease,
+            &fine_highest.rate_increments.fine_increase,
+        ]
+        .into_iter()
+        .all(|button| {
+            button.disabled_reason.as_ref().is_some_and(|reason| {
+                reason.contains("bound") && reason.contains(&button.bound_text)
+            }) && button.accessibility_value.contains("Disabled:")
+        });
+    let accessibility_targets_explicit = [
+        &compact.rate_increments.coarse_decrease,
+        &compact.rate_increments.coarse_increase,
+        &compact.rate_increments.fine_decrease,
+        &compact.rate_increments.fine_increase,
+    ]
+    .into_iter()
+    .all(|button| {
+        button.accessibility_label.contains(&button.caption)
+            && button.accessibility_value.contains("Current:")
+            && button.accessibility_value.contains("Tap target:")
+            && button.accessibility_help.contains("Explicit bounds")
+            && button
+                .accessibility_help
+                .contains("opposite increment restores the prior value")
+    });
+    let rate_increment_hit_targets_valid =
+        increment_hit_targets_valid(&compact) && increment_hit_targets_valid(&expanded);
+    let rate_increments = LfoRateIncrementVectorEvidence {
+        default_coarse_mode: compact.rate_increments.coarse_mode.clone(),
+        default_coarse_key: compact.rate_increments.coarse_key.clone(),
+        default_coarse_decrease_target: compact.rate_increments.coarse_decrease.target_text.clone(),
+        default_coarse_increase_target: compact.rate_increments.coarse_increase.target_text.clone(),
+        default_fine_decrease_target: compact.rate_increments.fine_decrease.target_text.clone(),
+        default_fine_increase_target: compact.rate_increments.fine_increase.target_text.clone(),
+        division_increment_reverse_exact,
+        free_increment_reverse_exact,
+        fine_increment_reverse_exact,
+        division_slowest_bound_disabled,
+        division_fastest_bound_disabled,
+        free_lower_bound_disabled,
+        free_upper_bound_disabled,
+        free_partial_steps_disabled_explicit,
+        fine_lower_bound_disabled,
+        fine_upper_bound_disabled,
+        pattern_coarse_disabled_explicit,
+        bound_reasons_explicit,
+        accessibility_targets_explicit,
+        hit_targets_valid: rate_increment_hit_targets_valid,
+    };
+    if !division_increment_reverse_exact
+        || !free_increment_reverse_exact
+        || !fine_increment_reverse_exact
+        || !division_slowest_bound_disabled
+        || !division_fastest_bound_disabled
+        || !free_lower_bound_disabled
+        || !free_upper_bound_disabled
+        || !free_partial_steps_disabled_explicit
+        || !fine_lower_bound_disabled
+        || !fine_upper_bound_disabled
+        || !pattern_coarse_disabled_explicit
+        || !bound_reasons_explicit
+        || !accessibility_targets_explicit
+        || !rate_increment_hit_targets_valid
+    {
+        return Err(format!(
+            "LFO rate increment vectors mismatch: {rate_increments:?}"
+        ));
+    }
+
     let default_rate_label = compact.rate_label.clone();
     let default_division_label = compact.division_label.clone();
     let default_inactive_summary = compact.inactive_summary.clone();
@@ -4488,14 +4916,29 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             default_division_label, default_inactive_summary
         ));
     }
+    let default_rate_display_kind = compact.rate_display.kind;
+    let default_rate_display_text = compact.rate_display.text.clone();
+    let default_rate_display_accessibility = compact.rate_display.accessibility_text.clone();
+    let division_choice_labels_include_hz =
+        choice_option(&compact.sync, "1/8T")?.label == "1/8T · 6.00 Hz";
+    if default_rate_display_kind != LfoRateDisplayKind::FixedDivision
+        || default_rate_display_text != "1/4 = 2.00 Hz at 120 BPM · transport stopped"
+        || !default_rate_display_accessibility.contains("period of 960 ticks")
+        || !default_rate_display_accessibility.contains("does not create a second clock")
+        || !division_choice_labels_include_hz
+    {
+        return Err(format!(
+            "default LFO rate conversion display mismatch: {default_rate_display_text} / {default_rate_display_accessibility}"
+        ));
+    }
     let compact_waveform_cycles = compact
         .preview
         .waveform_cycles
-        .ok_or("compact LFO preview missing waveform cycles")?;
+        .ok_or("default LFO preview missing waveform cycles")?;
     let compact_waveform_span_ticks = compact
         .preview
         .waveform_span_ticks
-        .ok_or("compact LFO preview missing waveform span")?;
+        .ok_or("default LFO preview missing waveform span")?;
     let compact_preview_accessibility_value = compact.preview.accessibility_value.clone();
     if compact_waveform_cycles != 8.
         || compact_waveform_span_ticks != 7680.
@@ -4503,7 +4946,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             != "sine modulation shape; synced division 1/4, 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
     {
         return Err(format!(
-            "compact LFO spoken cycle preview mismatch: cycles {compact_waveform_cycles} span {compact_waveform_span_ticks} value {compact_preview_accessibility_value}"
+            "default compact LFO cycle preview mismatch: cycles {compact_waveform_cycles} span {compact_waveform_span_ticks} value {compact_preview_accessibility_value}"
         ));
     }
 
@@ -4514,7 +4957,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     }
 
     commit_scalar_type(&mut draft, "lfo1.sync", "free")?;
-    let free_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let free_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let free_rate_enabled_after_free_sync = free_view.scalar_controls[0].enabled;
     let free_origin_enabled_after_free_sync = choice_option(&free_view.origin, "free")?.enabled;
     if !free_rate_enabled_after_free_sync || !free_origin_enabled_after_free_sync {
@@ -4522,7 +4965,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     }
     commit_scalar_type(&mut draft, "lfo1.rate", "2 Hz")?;
     commit_scalar_type(&mut draft, "lfo1.origin", "free")?;
-    let free_rate_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let free_rate_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let free_rate_text = free_rate_view.rate_label.clone();
     let division_disabled_while_origin_free = !choice_option(&free_rate_view.sync, "1/4")?.enabled;
     if free_rate_text != "2.00 Hz" || !division_disabled_while_origin_free {
@@ -4530,6 +4973,15 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             "free rate/origin conditional mismatch: {free_rate_text}, division disabled {division_disabled_while_origin_free}"
         ));
     }
+    let free_rate_display_text = free_rate_view.rate_display.text.clone();
+    if free_rate_view.rate_display.kind != LfoRateDisplayKind::Free
+        || free_rate_display_text != "free rate 2.00 Hz · tempo independent"
+    {
+        return Err(format!(
+            "free LFO rate display mismatch: {free_rate_display_text}"
+        ));
+    }
+
     let free_preview_accessibility_value = free_rate_view.preview.accessibility_value.clone();
     if free_preview_accessibility_value
         != "sine modulation shape; free-running rate 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
@@ -4540,7 +4992,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     }
 
     commit_scalar_type(&mut draft, "lfo1.rate", "1 Hz")?;
-    let slow_free_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let slow_free_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let slow_free_waveform_cycles = slow_free_view
         .preview
         .waveform_cycles
@@ -4562,7 +5014,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
 
     commit_scalar_type(&mut draft, "lfo1.origin", "transport")?;
     commit_scalar_type(&mut draft, "lfo1.sync", "1/8T")?;
-    let triplet_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let triplet_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let triplet_division_label = triplet_view.division_label.clone();
     if triplet_division_label.as_deref() != Some("1/8T") || triplet_view.scalar_controls[0].enabled
     {
@@ -4576,41 +5028,35 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         .preview
         .waveform_span_ticks
         .ok_or("triplet LFO preview missing waveform span")?;
-    let fixed_preview_tempo60_accessibility_value =
-        triplet_view.preview.accessibility_value.clone();
-    if triplet_waveform_cycles != 8.
-        || triplet_waveform_span_ticks != 2560.
-        || fixed_preview_tempo60_accessibility_value
-            != "sine modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
-    {
+    if triplet_waveform_cycles != 8. || triplet_waveform_span_ticks != 2560. {
         return Err(format!(
-            "triplet compact cycle preview mismatch: cycles {triplet_waveform_cycles} span {triplet_waveform_span_ticks} value {fixed_preview_tempo60_accessibility_value}"
+            "triplet compact cycle preview mismatch: cycles {triplet_waveform_cycles} span {triplet_waveform_span_ticks}"
         ));
     }
     commit_scalar_type(&mut draft, "lfo1.fine", "2")?;
-    let fine_rate_view = lfo_section_view(&draft, 1, 300., compact_height)?;
-    let fixed_preview_tempo60_fine_accessibility_value =
-        fine_rate_view.preview.accessibility_value.clone();
-    if fixed_preview_tempo60_fine_accessibility_value
-        != "sine modulation shape; synced division 1/8 triplet, 6.00 Hz × fine 2.00 = 12.00 Hz. Preview spans 8 cycles over 1280 ticks at 120 BPM."
+    let fine_rate_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
+    let fine_multiplier_display_text = fine_rate_view.rate_display.text.clone();
+    if fine_multiplier_display_text
+        != "1/8T = 6.00 Hz × fine 2.00 = 12.00 Hz at 120 BPM · transport stopped"
+        || fine_rate_view.rate_display.effective_hz != Some(12.)
     {
         return Err(format!(
-            "fine-multiplied fixed LFO preview frequency mismatch: {fixed_preview_tempo60_fine_accessibility_value}"
+            "fine-multiplied LFO rate display mismatch: {fine_multiplier_display_text}"
         ));
     }
     commit_scalar_reset(&mut draft, "lfo1.fine")?;
 
     commit_scalar_type(&mut draft, "lfo1.shape", "pulse")?;
-    let pulse_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let pulse_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let width_enabled_for_pulse = pulse_view.scalar_controls[5].enabled;
     commit_scalar_type(&mut draft, "lfo1.shape", "square")?;
-    let square_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let square_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let width_disabled_for_square = !square_view.scalar_controls[5].enabled;
     commit_scalar_type(&mut draft, "lfo1.shape", "steps")?;
-    let steps_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let steps_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let count_enabled_for_steps = steps_view.scalar_controls[6].enabled;
     commit_scalar_type(&mut draft, "lfo1.count", "32")?;
-    let steps32_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let steps32_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let steps32_waveform_cycles = steps32_view
         .preview
         .waveform_cycles
@@ -4625,7 +5071,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         ));
     }
     commit_scalar_type(&mut draft, "lfo1.shape", "sine")?;
-    let sine_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let sine_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let count_disabled_for_sine = !sine_view.scalar_controls[6].enabled;
     if !width_enabled_for_pulse
         || !width_disabled_for_square
@@ -4633,22 +5079,6 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         || !count_disabled_for_sine
     {
         return Err("LFO shape-dependent inactive scalar state mismatch".into());
-    }
-
-    let mut fixed_free_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
-    commit_scalar_type(&mut fixed_free_draft, "lfo1.sync", "free")?;
-    commit_scalar_type(&mut fixed_free_draft, "lfo1.origin", "free")?;
-    commit_scalar_type(&mut fixed_free_draft, "lfo1.rate", "1 Hz")?;
-    commit_scalar_type(&mut fixed_free_draft, "lfo1.fine", "2")?;
-    let fixed_free_view = lfo_section_view(&fixed_free_draft, 1, 300., compact_height)?;
-    let fixed_preview_free_fine_accessibility_value =
-        fixed_free_view.preview.accessibility_value.clone();
-    if fixed_preview_free_fine_accessibility_value
-        != "sine modulation shape; free-running rate 1.00 Hz × fine 2.00 = 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
-    {
-        return Err(format!(
-            "free fixed LFO preview frequency mismatch: {fixed_preview_free_fine_accessibility_value}"
-        ));
     }
 
     let shape_cycle_forward_preview_text = compact.shape_cycle.preview_text.clone();
@@ -4690,14 +5120,14 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     }
 
     let mut cycle_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
-    let cycle_start_view = lfo1_section_view(&cycle_draft, 300., compact_height)?;
+    let cycle_start_view = lfo1_section_view(&cycle_draft, 300., compact_height, rate_context)?;
     let forward_wire = cycle_start_view
         .shape_cycle
         .target_wire
         .clone()
         .ok_or("LFO cycle vector missing forward target wire")?;
     cycle_draft.set("lfo1.shape", forward_wire)?;
-    let cycled_forward_view = lfo1_section_view(&cycle_draft, 300., compact_height)?;
+    let cycled_forward_view = lfo1_section_view(&cycle_draft, 300., compact_height, rate_context)?;
     let shape_cycle_activation_reaches_triangle = cycled_forward_view.shape.value == "triangle";
     let backward = lfo_choice_cycle_view(
         &cycled_forward_view.shape,
@@ -4708,7 +5138,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         .clone()
         .ok_or("LFO cycle vector missing backward target wire")?;
     cycle_draft.set("lfo1.shape", backward_wire)?;
-    let cycled_backward_view = lfo1_section_view(&cycle_draft, 300., compact_height)?;
+    let cycled_backward_view = lfo1_section_view(&cycle_draft, 300., compact_height, rate_context)?;
     let shape_cycle_backward_returns_sine = cycled_backward_view.shape.value == "sine";
 
     // Canonical Forge currently enables every shape. This adapts the real
@@ -4745,7 +5175,8 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/4"}]})),
     )?;
     let before_disabled_cycle = disabled_sync_draft.patch().clone();
-    let disabled_sync_view = lfo1_section_view(&disabled_sync_draft, 300., compact_height)?;
+    let disabled_sync_view =
+        lfo1_section_view(&disabled_sync_draft, 300., compact_height, rate_context)?;
     let sync_free_disabled_in_cycle_fixture =
         !choice_option(&disabled_sync_view.sync, "free")?.enabled;
     let skipping_real =
@@ -4797,7 +5228,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
 
     commit_scalar_type(&mut draft, "lfo1.delay", "0.5")?;
     commit_scalar_type(&mut draft, "lfo1.fade", "0.75")?;
-    let canonical_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let canonical_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let analysis = super::analysis::LfoShape::read(&draft, 1)
         .ok_or("LFO vector missing canonical analysis")?;
     let canonical_waveform = analysis
@@ -4814,7 +5245,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     }
 
     commit_scalar_type(&mut draft, "lfo1.global", "on")?;
-    let global_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let global_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let global_on_disabled_for_note_origin = !choice_option(&global_view.origin, "note")?.enabled;
     if !global_on_disabled_for_note_origin {
         return Err("global transport origin constraint mismatch".into());
@@ -4829,7 +5260,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         "lfo1.pattern",
         Some(json!({"mode":"continuous","steps":steps})),
     )?;
-    let pattern_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let pattern_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
     let pattern = pattern_view
         .preview
         .pattern
@@ -4855,18 +5286,178 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             "LFO structural pattern preview/free-sync constraint mismatch: kind {pattern_preview_kind:?} count {pattern_step_count} ticks {pattern_total_ticks} hidden {waveform_hidden_for_pattern} disabled {sync_free_disabled_with_pattern} reason {pattern_disabled_reason:?}"
         ));
     }
+    let pattern_rate_display_kind = pattern_view.rate_display.kind;
+    let pattern_rate_display_text = pattern_view.rate_display.text.clone();
+    if pattern_rate_display_kind != LfoRateDisplayKind::RatePattern
+        || pattern_rate_display_text
+            != "rate pattern active · no single fixed rate · transport stopped"
+    {
+        return Err(format!(
+            "pattern LFO rate display mismatch: {pattern_rate_display_text}"
+        ));
+    }
 
     draft.pattern("lfo1.pattern", None)?;
     commit_scalar_type(&mut draft, "lfo1.sync", "free")?;
     commit_scalar_type(&mut draft, "lfo1.rate", "2 Hz")?;
     commit_scalar_type(&mut draft, "lfo2.sync", "free")?;
     commit_scalar_type(&mut draft, "lfo2.rate", "4 Hz")?;
-    let lfo1_view = lfo_section_view(&draft, 1, 300., compact_height)?;
-    let lfo2_view = lfo_section_view(&draft, 2, 300., compact_height)?;
+    let lfo1_view = lfo_section_view(&draft, 1, 300., compact_height, rate_context)?;
+    let lfo2_view = lfo_section_view(&draft, 2, 300., compact_height, rate_context)?;
     let independent_rate_labels = [lfo1_view.rate_label.clone(), lfo2_view.rate_label.clone()];
     if independent_rate_labels != ["2.00 Hz".to_owned(), "4.00 Hz".to_owned()] {
         return Err(format!(
             "independent LFO rate state mismatch: {independent_rate_labels:?}"
+        ));
+    }
+
+    let conversion_specs = [
+        (
+            "triplet-60-stopped",
+            "1/8T",
+            60.,
+            320,
+            3.,
+            "1/8T = 3.00 Hz at 60 BPM · transport stopped",
+            "1/8T · 3.00 Hz",
+        ),
+        (
+            "triplet-112-stopped",
+            "1/8T",
+            112.,
+            320,
+            5.6,
+            "1/8T = 5.60 Hz at 112 BPM · transport stopped",
+            "1/8T · 5.60 Hz",
+        ),
+        (
+            "triplet-180-stopped",
+            "1/8T",
+            180.,
+            320,
+            9.,
+            "1/8T = 9.00 Hz at 180 BPM · transport stopped",
+            "1/8T · 9.00 Hz",
+        ),
+        (
+            "dotted-60-stopped",
+            "1/8D",
+            60.,
+            720,
+            60. * 16. / 720.,
+            "1/8D = 1.33 Hz at 60 BPM · transport stopped",
+            "1/8D · 1.33 Hz",
+        ),
+        (
+            "dotted-112-stopped",
+            "1/8D",
+            112.,
+            720,
+            112. * 16. / 720.,
+            "1/8D = 2.49 Hz at 112 BPM · transport stopped",
+            "1/8D · 2.49 Hz",
+        ),
+        (
+            "dotted-180-stopped",
+            "1/8D",
+            180.,
+            720,
+            4.,
+            "1/8D = 4.00 Hz at 180 BPM · transport stopped",
+            "1/8D · 4.00 Hz",
+        ),
+    ];
+    let mut conversion_cases = Vec::with_capacity(conversion_specs.len());
+    for (id, division, bpm, _, _, _, _) in conversion_specs {
+        conversion_cases.push(lfo_rate_conversion_case(target, id, division, bpm)?);
+    }
+    let conversion_cases_exact = conversion_cases.iter().zip(conversion_specs).all(
+        |(case, (_, division, bpm, ticks, base_hz, text, choice_label))| {
+            case.division == division
+                && case.bpm == bpm
+                && case.transport_state == LfoTransportState::Stopped
+                && case.ticks == ticks
+                && (case.base_hz - base_hz).abs() <= VECTOR_EPSILON
+                && (case.effective_hz - base_hz).abs() <= VECTOR_EPSILON
+                && case.text == text
+                && case.choice_label == choice_label
+                && case.accessibility_text.contains("presentation only")
+                && case.accessibility_text.contains("transport is stopped")
+        },
+    );
+    let invalid_rate_tempo_rejected = LfoRateContext::new(f64::NAN, LfoTransportState::Stopped)
+        .is_err()
+        && LfoRateContext::new(19.99, LfoTransportState::Stopped).is_err()
+        && LfoRateContext::new(999.01, LfoTransportState::Stopped).is_err();
+    let invalid_rate_division_rejected = lfo_division_rate_conversion("1/3", 120.).is_err()
+        && lfo_division_rate_conversion("free", 120.).is_err();
+    let mut playing_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    commit_scalar_type(&mut playing_draft, "lfo1.sync", "1/8T")?;
+    let playing_view = lfo_section_view(
+        &playing_draft,
+        1,
+        300.,
+        compact_height,
+        LfoRateContext::new(60., LfoTransportState::Playing)?,
+    )?;
+    let playing_transport_state_reported = playing_view.rate_display.text
+        == "1/8T = 3.00 Hz at 60 BPM · transport playing"
+        && playing_view
+            .rate_display
+            .accessibility_text
+            .contains("The transport is playing.");
+    let fixed_preview_tempo60_accessibility_value =
+        playing_view.preview.accessibility_value.clone();
+    if fixed_preview_tempo60_accessibility_value
+        != "sine modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "fixed LFO preview frequency at 60 BPM mismatch: {fixed_preview_tempo60_accessibility_value}"
+        ));
+    }
+    commit_scalar_type(&mut playing_draft, "lfo1.fine", "2")?;
+    let fixed_fine_view = lfo_section_view(
+        &playing_draft,
+        1,
+        300.,
+        compact_height,
+        LfoRateContext::new(60., LfoTransportState::Playing)?,
+    )?;
+    let fixed_preview_tempo60_fine_accessibility_value =
+        fixed_fine_view.preview.accessibility_value.clone();
+    if fixed_preview_tempo60_fine_accessibility_value
+        != "sine modulation shape; synced division 1/8 triplet, 6.00 Hz × fine 2.00 = 12.00 Hz. Preview spans 8 cycles over 1280 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "fine-multiplied fixed LFO preview frequency mismatch: {fixed_preview_tempo60_fine_accessibility_value}"
+        ));
+    }
+    commit_scalar_type(&mut playing_draft, "lfo1.sync", "free")?;
+    commit_scalar_type(&mut playing_draft, "lfo1.origin", "free")?;
+    commit_scalar_type(&mut playing_draft, "lfo1.rate", "1 Hz")?;
+    let fixed_free_view = lfo_section_view(
+        &playing_draft,
+        1,
+        300.,
+        compact_height,
+        LfoRateContext::new(60., LfoTransportState::Playing)?,
+    )?;
+    let fixed_preview_free_fine_accessibility_value =
+        fixed_free_view.preview.accessibility_value.clone();
+    if fixed_preview_free_fine_accessibility_value
+        != "sine modulation shape; free-running rate 1.00 Hz × fine 2.00 = 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "free fixed LFO preview frequency mismatch: {fixed_preview_free_fine_accessibility_value}"
+        ));
+    }
+    if !conversion_cases_exact
+        || !invalid_rate_tempo_rejected
+        || !invalid_rate_division_rejected
+        || !playing_transport_state_reported
+    {
+        return Err(format!(
+            "LFO tempo/division conversion vector mismatch: exact {conversion_cases_exact} invalid tempo {invalid_rate_tempo_rejected} invalid division {invalid_rate_division_rejected} playing {playing_transport_state_reported} cases {conversion_cases:?}"
         ));
     }
 
@@ -4889,6 +5480,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         short_height_rejected: lfo_section_frame(300., compact_height - 1.).is_err(),
         focus_order,
         focus_keys,
+        rate_increments,
         default_rate_label,
         default_division_label,
         default_inactive_summary,
@@ -4899,13 +5491,10 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         division_disabled_while_origin_free,
         free_rate_text,
         triplet_division_label,
-        typed_min_phase_normalized,
-        typed_max_phase_normalized,
-        fine_phase_delta,
-        width_enabled_for_pulse,
-        width_disabled_for_square,
-        count_enabled_for_steps,
-        count_disabled_for_sine,
+        default_rate_display_kind,
+        default_rate_display_text,
+        default_rate_display_accessibility,
+        division_choice_labels_include_hz,
         compact_waveform_cycles,
         compact_waveform_span_ticks,
         compact_preview_accessibility_value,
@@ -4920,6 +5509,23 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         triplet_waveform_span_ticks,
         steps32_waveform_cycles,
         steps32_waveform_span_ticks,
+        free_rate_display_text,
+        fine_multiplier_display_text,
+        pattern_rate_display_kind,
+        pattern_rate_display_text,
+        conversion_case_count: conversion_cases.len(),
+        conversion_cases_exact,
+        conversion_cases,
+        invalid_rate_tempo_rejected,
+        invalid_rate_division_rejected,
+        playing_transport_state_reported,
+        typed_min_phase_normalized,
+        typed_max_phase_normalized,
+        fine_phase_delta,
+        width_enabled_for_pulse,
+        width_disabled_for_square,
+        count_enabled_for_steps,
+        count_disabled_for_sine,
         shape_cycle_forward_preview_text,
         shape_cycle_forward_target_value,
         shape_cycle_backward_target_value,
@@ -4933,7 +5539,6 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         sync_free_accessibility_label,
         sync_division_accessibility_label,
         cycle_accessibility_help_explicit,
-        cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
         global_on_disabled_for_note_origin,
         pattern_preview_kind,
         pattern_step_count,
@@ -4947,8 +5552,10 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         phase_cancel_restored_opening_patch,
         compact_hit_geometry_valid,
         expanded_hit_geometry_valid,
-        preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; structural rate patterns hide the waveform rather than approximating a second clock",
+        preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; compact waveform metadata exposes exact cycle count and tick span, accessibility text speaks free-running or synced-rate state, and structural rate patterns hide the waveform rather than approximating a second clock",
         entry_contract: "exact entry is canonical scalar input; coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
+        cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
+        increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
     })
 }
 

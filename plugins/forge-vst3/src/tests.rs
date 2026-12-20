@@ -4263,7 +4263,7 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(oscillator.stack_geometry_valid);
     let lfo = rizz_vm::forge::vectors::validate_lfo_section_vectors(target)
         .unwrap_or_else(|error| panic!("LFO section vectors: {error}"));
-    assert_eq!(lfo.focus_order, (1..=12).collect::<Vec<_>>());
+    assert_eq!(lfo.focus_order, (1..=16).collect::<Vec<_>>());
     assert_eq!(lfo.focus_keys[0], "lfo1.shape");
     assert_eq!(lfo.focus_keys[11], "lfo1.count");
     assert!(lfo.free_rate_enabled_after_free_sync);
@@ -5953,8 +5953,8 @@ fn editor_lfo_sections_bind_conditional_choices_scalars_and_independent_instance
         }
         assert_eq!(
             view.test_focused_control(),
-            47,
-            "default Tab order must skip inactive free-rate, width and step-count lanes"
+            219,
+            "default Tab order must reach the first shared rate increment after the five choice lanes"
         );
 
         let geometry = view.test_lfo_geometry();
@@ -6023,7 +6023,7 @@ fn editor_lfo_sections_bind_conditional_choices_scalars_and_independent_instance
         view.test_process_visual_timer();
         let free_geometry = view.test_lfo_geometry();
         click(free_geometry.selector_centers[0], 0);
-        for _ in 0..5 {
+        for _ in 0..9 {
             assert_eq!(
                 view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
                 kResultOk
@@ -6032,7 +6032,7 @@ fn editor_lfo_sections_bind_conditional_choices_scalars_and_independent_instance
         assert_eq!(
             view.test_focused_control(),
             46,
-            "free sync must make the free-rate lane active in canonical focus order"
+            "free sync must make the free-rate lane active in canonical focus order after the four shared increments"
         );
 
         recorder.0.borrow_mut().clear();
@@ -6272,7 +6272,7 @@ fn editor_lfo_sections_bind_conditional_choices_scalars_and_independent_instance
             left: 0,
             top: 0,
             right: 520,
-            bottom: 532,
+            bottom: 600,
         };
         assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
         let narrow_geometry = view.test_lfo_geometry();
@@ -8200,7 +8200,7 @@ fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
             left: 0,
             top: 0,
             right: 520,
-            bottom: 532,
+            bottom: 600,
         };
         assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
         let click = |point: rizz_vm::forge::control::LogicalPoint| {
@@ -20701,6 +20701,77 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_cycle.shared_cycle_help_explicit,
             "max_abs_difference": 0.0
         }));
+
+        let lfo_rate = validate_lfo_rate_increment_contract();
+        assert!(
+            lfo_rate.mounted_geometry_exact
+                && lfo_rate.rate_display_visible_exact
+                && lfo_rate.shared_focus_sequence_exact
+                && lfo_rate.reverse_focus_exact
+                && lfo_rate.pointer_forward_activation_exact
+                && lfo_rate.pointer_reverse_restoration_exact
+                && lfo_rate.keyboard_activation_exact
+                && lfo_rate.keyboard_keyup_consumed_exact
+                && lfo_rate.activation_host_events_exact
+                && lfo_rate.division_slowest_disabled_exact
+                && lfo_rate.division_fastest_disabled_exact
+                && lfo_rate.disabled_pointer_nonmutation_exact
+                && lfo_rate.disabled_keyboard_nonmutation_exact
+                && lfo_rate.free_partial_disabled_exact
+                && lfo_rate.fine_bound_disabled_exact
+                && lfo_rate.pattern_coarse_disabled_fine_active_exact
+                && lfo_rate.pattern_fine_activation_exact
+                && lfo_rate.accessibility_contract_exact,
+            "report LFO rate increment case failed: {lfo_rate:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_rate_increments_shared_targets_endpoint_disabled_focus",
+            "interface_input": "IF-RATE-52",
+            "interface_pin": "48cbc221dbb3ad9005120765503f1ab3b272fecc",
+            "consumable_vm_tree": "3d90879b342e1a2f9a31ff51b339b3c9512766ca",
+            "lfo_sha256": "23e9789518bdad2d3848ad240576283c118f10038a573887c2b485b612dcc214",
+            "mounted_geometry_exact": lfo_rate.mounted_geometry_exact,
+            "rate_display_visible_exact": lfo_rate.rate_display_visible_exact,
+            "rate_context": "canonical default 120 BPM stopped presentation context; live host tempo/transport remains later PL-TIME work",
+            "shared_focus_sequence_exact": lfo_rate.shared_focus_sequence_exact,
+            "reverse_focus_exact": lfo_rate.reverse_focus_exact,
+            "focus_path": [42, 43, 44, 45, 219, 220, 221, 222, 47],
+            "pointer_forward_activation_exact": lfo_rate.pointer_forward_activation_exact,
+            "pointer_reverse_restoration_exact": lfo_rate.pointer_reverse_restoration_exact,
+            "keyboard_activation_exact": lfo_rate.keyboard_activation_exact,
+            "keyboard_keyup_consumed_exact": lfo_rate.keyboard_keyup_consumed_exact,
+            "activation_host_events_exact": lfo_rate.activation_host_events_exact,
+            "division_slowest_disabled_exact": lfo_rate.division_slowest_disabled_exact,
+            "division_fastest_disabled_exact": lfo_rate.division_fastest_disabled_exact,
+            "disabled_pointer_nonmutation_exact": lfo_rate.disabled_pointer_nonmutation_exact,
+            "disabled_keyboard_nonmutation_exact": lfo_rate.disabled_keyboard_nonmutation_exact,
+            "free_partial_disabled_exact": lfo_rate.free_partial_disabled_exact,
+            "fine_bound_disabled_exact": lfo_rate.fine_bound_disabled_exact,
+            "pattern_coarse_disabled_fine_active_exact": lfo_rate.pattern_coarse_disabled_fine_active_exact,
+            "pattern_fine_activation_exact": lfo_rate.pattern_fine_activation_exact,
+            "accessibility_contract_exact": lfo_rate.accessibility_contract_exact,
+            "accessibility_surface": "the native host stores and paints shared target/disabled evidence and preserves focus order; OS screen-reader plumbing is not claimed",
+            "comparison": "all four shared lanes are rendered from target_wire without host-side target reconstruction; one pointer or keyboard click writes only the supplied non-null wire through one atomic local patch mutation and emits only one dirty restart/no host automation, opposite increments restore the opening wire when no unrelated edit intervenes, division/free/fine endpoints and partial steps expose explicit disabled nonmutation, structural patterns disable coarse rate while fine remains active, and shared focus positions 6..9 precede scalar positions 10..16",
+            "passed": lfo_rate.mounted_geometry_exact
+                && lfo_rate.rate_display_visible_exact
+                && lfo_rate.shared_focus_sequence_exact
+                && lfo_rate.reverse_focus_exact
+                && lfo_rate.pointer_forward_activation_exact
+                && lfo_rate.pointer_reverse_restoration_exact
+                && lfo_rate.keyboard_activation_exact
+                && lfo_rate.keyboard_keyup_consumed_exact
+                && lfo_rate.activation_host_events_exact
+                && lfo_rate.division_slowest_disabled_exact
+                && lfo_rate.division_fastest_disabled_exact
+                && lfo_rate.disabled_pointer_nonmutation_exact
+                && lfo_rate.disabled_keyboard_nonmutation_exact
+                && lfo_rate.free_partial_disabled_exact
+                && lfo_rate.fine_bound_disabled_exact
+                && lfo_rate.pattern_coarse_disabled_fine_active_exact
+                && lfo_rate.pattern_fine_activation_exact
+                && lfo_rate.accessibility_contract_exact,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let host_undo = validate_host_undo_cancellation_traces();
@@ -26075,6 +26146,28 @@ struct LfoCompactCycleValidation {
 }
 
 #[derive(Debug)]
+struct LfoRateIncrementValidation {
+    mounted_geometry_exact: bool,
+    rate_display_visible_exact: bool,
+    shared_focus_sequence_exact: bool,
+    reverse_focus_exact: bool,
+    pointer_forward_activation_exact: bool,
+    pointer_reverse_restoration_exact: bool,
+    keyboard_activation_exact: bool,
+    keyboard_keyup_consumed_exact: bool,
+    activation_host_events_exact: bool,
+    division_slowest_disabled_exact: bool,
+    division_fastest_disabled_exact: bool,
+    disabled_pointer_nonmutation_exact: bool,
+    disabled_keyboard_nonmutation_exact: bool,
+    free_partial_disabled_exact: bool,
+    fine_bound_disabled_exact: bool,
+    pattern_coarse_disabled_fine_active_exact: bool,
+    pattern_fine_activation_exact: bool,
+    accessibility_contract_exact: bool,
+}
+
+#[derive(Debug)]
 struct KeybedOctaveRangeValidation {
     octave_step_no_event_exact: bool,
     transposed_attack_order_exact: bool,
@@ -26476,6 +26569,269 @@ fn validate_lfo_compact_cycle_spoken_preview() -> LfoCompactCycleValidation {
         rig.shutdown();
         validation
     }
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("lfo1.shape", "sine");
+        edit_scalar("lfo1.origin", "transport");
+        edit_scalar("lfo1.sync", "1/4");
+        edit_scalar("lfo1.fine", "1");
+        view.test_process_visual_timer();
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&rig.plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+        let one_dirty_restart = |events: &[(u8, u32, f64)]| {
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0)
+        };
+        let geometry = view.test_lfo_geometry();
+        let mounted_geometry_exact = geometry.increment_centers.len() == 4
+            && geometry.increment_views.len() == 4
+            && geometry
+                .increment_views
+                .iter()
+                .all(|button| button.bounds.width >= 50. && button.bounds.height >= 24.)
+            && geometry
+                .increment_views
+                .iter()
+                .map(|button| button.focus_order)
+                .eq([6, 7, 8, 9])
+            && geometry.increment_views[0].key == "lfo1.sync"
+            && geometry.increment_views[1].key == "lfo1.sync"
+            && geometry.increment_views[2].key == "lfo1.fine"
+            && geometry.increment_views[3].key == "lfo1.fine";
+        let rate_display_visible_exact =
+            view.test_paint_has_text("1/4 = 2.00 Hz at 120 BPM · transport stopped");
+        let accessibility_contract_exact = geometry.increment_views.iter().all(|button| {
+            !button.accessibility_label.is_empty()
+                && button.accessibility_value.contains("Current:")
+                && button.accessibility_help.contains("Tap once")
+                && button.accessibility_help.contains("canonical")
+                && button.canonical_step.is_finite()
+                && button.canonical_step > 0.
+        });
+
+        let opening_sync_wire = patch_value("lfo1.sync");
+        let forward_target_wire = geometry.increment_views[1]
+            .target_wire
+            .clone()
+            .expect("default coarse increase target");
+        rig.recorder.0.borrow_mut().clear();
+        click(geometry.increment_centers[1], 0);
+        let pointer_forward_activation_exact = patch_value("lfo1.sync") == forward_target_wire;
+        let forward_events_exact = one_dirty_restart(rig.recorder.0.borrow().as_slice());
+
+        view.test_process_visual_timer();
+        let reverse_geometry = view.test_lfo_geometry();
+        let reverse_target_wire = reverse_geometry.increment_views[0]
+            .target_wire
+            .clone()
+            .expect("coarse decrease target after increase");
+        rig.recorder.0.borrow_mut().clear();
+        click(reverse_geometry.increment_centers[0], 0);
+        let pointer_reverse_restoration_exact = reverse_target_wire == opening_sync_wire
+            && patch_value("lfo1.sync") == opening_sync_wire;
+        let reverse_events_exact = one_dirty_restart(rig.recorder.0.borrow().as_slice());
+
+        let tab_to_keyboard_increase = view_ptr.onKeyDown(
+            0,
+            VirtualKeyCodes_::KEY_TAB as int16,
+            0,
+        ) == kResultOk
+            && view.test_focused_control() == 220;
+        rig.recorder.0.borrow_mut().clear();
+        let keyboard_down_exact = view_ptr.onKeyDown(
+            0,
+            VirtualKeyCodes_::KEY_ENTER as int16,
+            0,
+        ) == kResultOk;
+        let keyboard_activation_exact = tab_to_keyboard_increase
+            && keyboard_down_exact
+            && patch_value("lfo1.sync") == forward_target_wire;
+        let keyboard_keyup_consumed_exact = view_ptr.onKeyUp(
+            0,
+            VirtualKeyCodes_::KEY_ENTER as int16,
+            0,
+        ) == kResultOk;
+        let keyboard_events_exact = one_dirty_restart(rig.recorder.0.borrow().as_slice());
+        let activation_host_events_exact =
+            forward_events_exact && reverse_events_exact && keyboard_events_exact;
+
+        click(geometry.selector_centers[0], 0);
+        let mut focus_path = Vec::new();
+        for _ in 0..9 {
+            if view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0) != kResultOk {
+                break;
+            }
+            focus_path.push(view.test_focused_control());
+        }
+        let shared_focus_sequence_exact =
+            focus_path == [42, 43, 44, 45, 219, 220, 221, 222, 47];
+        let reverse_focus_exact = view_ptr.onKeyDown(
+            0,
+            VirtualKeyCodes_::KEY_TAB as int16,
+            KeyModifier_::kShiftKey as int16,
+        ) == kResultOk
+            && view.test_focused_control() == 222;
+
+        edit_scalar("lfo1.sync", "1/1D");
+        view.test_process_visual_timer();
+        let slowest_geometry = view.test_lfo_geometry();
+        let slowest = &slowest_geometry.increment_views[0];
+        let division_slowest_disabled_exact = !slowest.enabled
+            && slowest.at_bound
+            && slowest.target_wire.is_none()
+            && slowest
+                .disabled_reason
+                .as_ref()
+                .is_some_and(|reason| reason.contains("slower musical division bound"));
+        let patch_before_disabled = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        click(slowest_geometry.increment_centers[0], 0);
+        let disabled_pointer_nonmutation_exact = view.test_focused_control() == 219
+            && rig.plugin.control.lock().unwrap().patch_json == patch_before_disabled
+            && rig.recorder.0.borrow().is_empty();
+
+        click(slowest_geometry.selector_centers[0], 0);
+        for _ in 0..5 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+        }
+        let focused_disabled = view.test_focused_control() == 219;
+        let disabled_down = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_SPACE as int16, 0);
+        let disabled_up = view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_SPACE as int16, 0);
+        let disabled_keyboard_nonmutation_exact = focused_disabled
+            && disabled_down == kResultOk
+            && disabled_up == kResultOk
+            && rig.plugin.control.lock().unwrap().patch_json == patch_before_disabled
+            && rig.recorder.0.borrow().is_empty();
+
+        edit_scalar("lfo1.sync", "1/64T");
+        view.test_process_visual_timer();
+        let fastest = view.test_lfo_geometry().increment_views[1].clone();
+        let division_fastest_disabled_exact = !fastest.enabled
+            && fastest.at_bound
+            && fastest.target_wire.is_none()
+            && fastest
+                .disabled_reason
+                .as_ref()
+                .is_some_and(|reason| reason.contains("faster musical division bound"));
+
+        edit_scalar("lfo1.sync", "free");
+        edit_scalar("lfo1.rate", "0.0101 Hz");
+        view.test_process_visual_timer();
+        let free_partial = view.test_lfo_geometry().increment_views[0].clone();
+        let free_partial_disabled_exact = free_partial.key == "lfo1.rate"
+            && !free_partial.enabled
+            && !free_partial.at_bound
+            && free_partial.target_wire.is_none()
+            && free_partial.disabled_reason.as_ref().is_some_and(|reason| {
+                reason.contains("less than one reversible canonical increment")
+            });
+
+        edit_scalar("lfo1.fine", "0.5");
+        view.test_process_visual_timer();
+        let fine_lowest = view.test_lfo_geometry().increment_views[2].clone();
+        let fine_bound_disabled_exact = fine_lowest.key == "lfo1.fine"
+            && !fine_lowest.enabled
+            && fine_lowest.at_bound
+            && fine_lowest.target_wire.is_none()
+            && fine_lowest.disabled_reason.is_some();
+
+        assert!(rig.plugin.select_factory_preset("Crosswalk"));
+        view.test_process_visual_timer();
+        let pattern_geometry = view.test_lfo_geometry();
+        let pattern_coarse_disabled_fine_active_exact = !patch_value("lfo1.pattern").is_null()
+            && pattern_geometry.increment_views[..2].iter().all(|button| {
+                !button.enabled
+                    && button.target_wire.is_none()
+                    && button.disabled_reason.as_ref().is_some_and(|reason| {
+                        reason.contains("rate pattern owns the step timing")
+                    })
+            })
+            && pattern_geometry.increment_views[3].enabled
+            && pattern_geometry.increment_views[3].target_wire.is_some();
+        let pattern_fine_target = pattern_geometry.increment_views[3]
+            .target_wire
+            .clone()
+            .unwrap_or(serde_json::Value::Null);
+        rig.recorder.0.borrow_mut().clear();
+        click(pattern_geometry.increment_centers[3], 0);
+        let pattern_fine_activation_exact = patch_value("lfo1.fine") == pattern_fine_target
+            && one_dirty_restart(rig.recorder.0.borrow().as_slice());
+
+        let validation = LfoRateIncrementValidation {
+            mounted_geometry_exact,
+            rate_display_visible_exact,
+            shared_focus_sequence_exact,
+            reverse_focus_exact,
+            pointer_forward_activation_exact,
+            pointer_reverse_restoration_exact,
+            keyboard_activation_exact,
+            keyboard_keyup_consumed_exact,
+            activation_host_events_exact,
+            division_slowest_disabled_exact,
+            division_fastest_disabled_exact,
+            disabled_pointer_nonmutation_exact,
+            disabled_keyboard_nonmutation_exact,
+            free_partial_disabled_exact,
+            fine_bound_disabled_exact,
+            pattern_coarse_disabled_fine_active_exact,
+            pattern_fine_activation_exact,
+            accessibility_contract_exact,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
+    unreachable!("native LFO rate-increment validation is Linux-only")
 }
 
 #[cfg(not(target_os = "linux"))]

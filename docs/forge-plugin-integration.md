@@ -478,6 +478,25 @@ Implemented and covered by the embedded host harness:
   and no OS screen-reader plumbing is claimed. Each compact activation keeps
   existing host gesture pairing: exactly one dirty restart, no host
   automation and no additional undo/edit publication;
+- shared LFO coarse/fine increments: the VST3 Modulation page consumes the
+  byte-exact IF-RATE-52 shared VM contract
+  (`48cbc221dbb3ad9005120765503f1ab3b272fecc`, consumable VM tree
+  `3d90879b342e1a2f9a31ff51b339b3c9512766ca`; byte-identical `lfo.rs` SHA-256
+  `23e9789518bdad2d3848ad240576283c118f10038a573887c2b485b612dcc214`) and
+  renders all four supplied lanes rather than reconstructing targets locally.
+  A pointer, Enter or Space activation writes only the supplied non-null
+  `target_wire` once through the canonical local draft edit path: coarse rate
+  targets `lfoN.sync` for musical divisions or `lfoN.rate` in free mode, and
+  fine rate always targets `lfoN.fine`. Opposite increments restore the opening
+  wire when no unrelated edit intervenes. Disabled division endpoints, free/fine
+  scalar endpoints and less-than-one-step partial positions expose no target,
+  remain visibly dimmed and non-mutating, and preserve their shared focus slots
+  plus explicit reasons in host inspection state; a structural rate pattern
+  disables coarse rate while the canonical fine increment remains active. The
+  host currently presents the shared fixed/default 120 BPM stopped conversion
+  row; live tempo/transport wiring remains later PL-TIME work. Each increment
+  is one atomic patch edit with exactly one dirty restart and no host
+  automation, host-ID expansion, DSP fork or platform accessibility claim;
 - matrix destination inspection and deletion focus recovery: the VST3
   Modulation page consumes the byte-exact IF-MATRIX-12 shared VM contract
   (`c284c6bf10e59226d66a2072e2a32a941cca919e`, consumable VM tree

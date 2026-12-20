@@ -2574,15 +2574,31 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
     let report = vectors::validate_lfo_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
     assert!(!report.expanded.frame.compact);
-    assert_eq!(report.compact.frame.required_height, 434.);
-    assert_eq!(report.expanded.frame.required_height, 328.);
+    assert_eq!(report.compact.frame.required_height, 492.);
+    assert_eq!(report.expanded.frame.required_height, 386.);
     assert!(report.narrow_width_rejected);
     assert!(report.short_height_rejected);
-    assert_eq!(report.focus_order, (1..=12).collect::<Vec<_>>());
+    assert_eq!(report.focus_order, (1..=16).collect::<Vec<_>>());
     assert_eq!(report.focus_keys[0], "lfo1.shape");
     assert_eq!(report.focus_keys[1], "lfo1.sync");
     assert_eq!(report.focus_keys[2], "lfo1.origin");
     assert_eq!(report.focus_keys[11], "lfo1.count");
+    assert_eq!(report.rate_increments.default_coarse_mode, "division");
+    assert_eq!(report.rate_increments.default_coarse_key, "lfo1.sync");
+    assert!(report.rate_increments.division_increment_reverse_exact);
+    assert!(report.rate_increments.free_increment_reverse_exact);
+    assert!(report.rate_increments.fine_increment_reverse_exact);
+    assert!(report.rate_increments.division_slowest_bound_disabled);
+    assert!(report.rate_increments.division_fastest_bound_disabled);
+    assert!(report.rate_increments.free_lower_bound_disabled);
+    assert!(report.rate_increments.free_upper_bound_disabled);
+    assert!(report.rate_increments.free_partial_steps_disabled_explicit);
+    assert!(report.rate_increments.fine_lower_bound_disabled);
+    assert!(report.rate_increments.fine_upper_bound_disabled);
+    assert!(report.rate_increments.pattern_coarse_disabled_explicit);
+    assert!(report.rate_increments.bound_reasons_explicit);
+    assert!(report.rate_increments.accessibility_targets_explicit);
+    assert!(report.rate_increments.hit_targets_valid);
     assert_eq!(report.default_rate_label, "1/4");
     assert_eq!(report.default_division_label.as_deref(), Some("1/4"));
     assert!(!report.default_origin_free_enabled);
@@ -2592,6 +2608,32 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
     assert!(report.division_disabled_while_origin_free);
     assert_eq!(report.free_rate_text, "2.00 Hz");
     assert_eq!(report.triplet_division_label.as_deref(), Some("1/8T"));
+    assert_eq!(
+        report.default_rate_display_kind,
+        super::lfo::LfoRateDisplayKind::FixedDivision
+    );
+    assert_eq!(
+        report.default_rate_display_text,
+        "1/4 = 2.00 Hz at 120 BPM · transport stopped"
+    );
+    assert!(report.division_choice_labels_include_hz);
+    assert_eq!(
+        report.free_rate_display_text,
+        "free rate 2.00 Hz · tempo independent"
+    );
+    assert_eq!(
+        report.fine_multiplier_display_text,
+        "1/8T = 6.00 Hz × fine 2.00 = 12.00 Hz at 120 BPM · transport stopped"
+    );
+    assert_eq!(
+        report.pattern_rate_display_kind,
+        super::lfo::LfoRateDisplayKind::RatePattern
+    );
+    assert_eq!(report.conversion_case_count, 6);
+    assert!(report.conversion_cases_exact);
+    assert!(report.invalid_rate_tempo_rejected);
+    assert!(report.invalid_rate_division_rejected);
+    assert!(report.playing_transport_state_reported);
     assert_eq!(report.typed_min_phase_normalized, 0.);
     assert_eq!(report.typed_max_phase_normalized, 1.);
     assert!((report.fine_phase_delta - 0.001).abs() < 1e-12);

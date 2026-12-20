@@ -34,8 +34,8 @@ use rizz_vm::forge::{
     },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleDirection,
-        LfoChoiceView, LfoPreviewKind, LfoSectionView, lfo_choice_cycle_view,
-        lfo_section_required_height, lfo_section_view,
+        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateIncrementView, LfoSectionView,
+        lfo_choice_cycle_view, lfo_section_required_height, lfo_section_view,
     },
     macro_strip::{
         MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
@@ -103,7 +103,10 @@ const LFO_LOCAL_SURFACE_COUNT: usize = 48;
 const LFO_CHOICE_LANES: usize = 5;
 const LFO_CONTINUOUS_SCALAR_LANES: usize = 6;
 const LFO_SCALAR_LANES: usize = 7;
-const LFO_FOCUS_PER_SECTION: usize = 12;
+const LFO_LANES_PER_SECTION: usize = 12;
+const LFO_FOCUS_PER_SECTION: usize = 16;
+const LFO_INCREMENT_LANES: usize = 4;
+const LFO_INCREMENT_SURFACE_COUNT: usize = LFO_INCREMENT_LANES * 4;
 pub(crate) const PEAK_RESET_CONTROL: usize = LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT;
 const MATRIX_CONTROL_OFFSET: usize = PEAK_RESET_CONTROL + 1;
 const MATRIX_SLOT_COUNT: usize = MATRIX_SECTION_MAX_ROWS;
@@ -139,6 +142,8 @@ pub(crate) const COMPARE_ENTRY_CONTROL: usize =
     KEYBED_CONTROL_OFFSET + KEYBED_CONTROL_SURFACE_COUNT;
 pub(crate) const COMPARE_RESTORE_CONTROL: usize = COMPARE_ENTRY_CONTROL + 1;
 const MATRIX_INSPECTION_CONTROL_OFFSET: usize = COMPARE_RESTORE_CONTROL + 1;
+const LFO_INCREMENT_CONTROL_OFFSET: usize =
+    MATRIX_INSPECTION_CONTROL_OFFSET + MATRIX_INSPECTION_SURFACE_COUNT;
 const AUDITION_SECTION_SPACING: f32 = 8.;
 const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
 const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
@@ -272,7 +277,7 @@ fn oscillator_scalar_control_index(oscillator_index: usize, scalar_lane: usize) 
 }
 
 fn lfo_control_index(lfo_index: usize, lane: usize) -> usize {
-    LFO_CONTROL_OFFSET + lfo_index * LFO_FOCUS_PER_SECTION + lane
+    LFO_CONTROL_OFFSET + lfo_index * LFO_LANES_PER_SECTION + lane
 }
 
 fn lfo_choice_control_index(lfo_index: usize, lane: usize) -> usize {
@@ -289,9 +294,24 @@ fn lfo_control_parts(control: usize) -> Option<(usize, usize)> {
     }
     let offset = control - LFO_CONTROL_OFFSET;
     Some((
-        offset / LFO_FOCUS_PER_SECTION,
-        offset % LFO_FOCUS_PER_SECTION,
+        offset / LFO_LANES_PER_SECTION,
+        offset % LFO_LANES_PER_SECTION,
     ))
+}
+
+fn lfo_increment_control_index(lfo_index: usize, lane: usize) -> usize {
+    LFO_INCREMENT_CONTROL_OFFSET + lfo_index * LFO_INCREMENT_LANES + lane
+}
+
+fn lfo_increment_control_parts(control: usize) -> Option<(usize, usize)> {
+    if !(LFO_INCREMENT_CONTROL_OFFSET
+        ..LFO_INCREMENT_CONTROL_OFFSET + LFO_INCREMENT_SURFACE_COUNT)
+        .contains(&control)
+    {
+        return None;
+    }
+    let offset = control - LFO_INCREMENT_CONTROL_OFFSET;
+    Some((offset / LFO_INCREMENT_LANES, offset % LFO_INCREMENT_LANES))
 }
 
 const VOICE_LOCAL_ITEMS: [usize; VOICE_LOCAL_SURFACE_COUNT] = [0, 1, 2, 4, 5];
@@ -663,6 +683,8 @@ struct EditorViewState {
     lfo_integer_last_click: Option<(usize, LogicalPoint, Instant)>,
     lfo_choice_bounds: [LogicalRect; LFO_CHOICE_LANES],
     lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
+    lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
+    lfo_increment_key_consumed: Option<ConsumedKey>,
     lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
@@ -823,6 +845,7 @@ struct PaintedVisualScene {
     lfo_integer_bounds: LogicalRect,
     lfo_choice_bounds: [LogicalRect; LFO_CHOICE_LANES],
     lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
+    lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
     lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
@@ -1549,6 +1572,8 @@ pub(crate) struct OscillatorTestGeometry {
 pub(crate) struct LfoTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) choice_centers: Vec<LogicalPoint>,
+    pub(crate) increment_centers: Vec<LogicalPoint>,
+    pub(crate) increment_views: Vec<LfoRateIncrementView>,
     pub(crate) scalar_centers: Vec<LogicalPoint>,
     pub(crate) integer_center: Option<LogicalPoint>,
     pub(crate) integer_bounds: LogicalRect,
@@ -1711,6 +1736,8 @@ impl EditorView {
                 lfo_integer_last_click: None,
                 lfo_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 lfo_choice_views: std::array::from_fn(|_| None),
+                lfo_rate_increment_views: std::array::from_fn(|_| None),
+                lfo_increment_key_consumed: None,
                 lfo_scalar_enabled: [true; LFO_SCALAR_LANES],
                 lfo_focus_sequence: [usize::MAX; LFO_FOCUS_PER_SECTION],
                 lfo_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
@@ -3646,6 +3673,32 @@ impl EditorView {
             .set_local_choice_wire(key, &wire)
     }
 
+    fn activate_lfo_increment(&self, control: usize) -> tresult {
+        let Some((lfo_index, lane)) = lfo_increment_control_parts(control) else {
+            return kInvalidArgument;
+        };
+        let (key, wire) = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Modulation || state.lfo_selection != lfo_index + 1 {
+                return kResultFalse;
+            }
+            let Some(button) = state.lfo_rate_increment_views[lane].as_ref() else {
+                return kResultFalse;
+            };
+            if !button.enabled {
+                return kResultFalse;
+            }
+            let Some(wire) = button.target_wire.clone() else {
+                return kResultFalse;
+            };
+            (button.key.clone(), wire)
+        };
+        self.scalar
+            .lock()
+            .unwrap()
+            .set_local_choice_wire(&key, &wire)
+    }
+
     fn step_voice_choice(&self, control: usize, units: f64) -> tresult {
         let Some((item, local_index)) = voice_control_parts(control) else {
             return kInvalidArgument;
@@ -5496,6 +5549,7 @@ impl EditorView {
         integer_bounds: &mut LogicalRect,
         choice_bounds: &mut [LogicalRect; LFO_CHOICE_LANES],
         choice_views: &mut [Option<LfoChoiceView>; LFO_CHOICE_LANES],
+        increment_views: &mut [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
         scalar_enabled: &mut [bool; LFO_SCALAR_LANES],
         focus_sequence: &mut [usize; LFO_FOCUS_PER_SECTION],
         selector_bounds: &mut [LogicalRect; 4],
@@ -5575,6 +5629,17 @@ impl EditorView {
             LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
             8.5,
             0x0072_7f89,
+            scale,
+        );
+        let rate_bounds = logical_offset_rect(view.rate_display.bounds, origin);
+        push_logical_fill_rect(commands, rate_bounds, 0x000c_1115, scale);
+        Self::push_rect_outline(commands, rate_bounds, 0x0027_313a, scale);
+        push_left_text(
+            commands,
+            &clipped_text(&view.rate_display.text, rate_bounds.width - 12., 8.),
+            LogicalPoint::new(rate_bounds.x + 6., rate_bounds.y + 5.),
+            8.,
+            0x0099_b8ad,
             scale,
         );
 
@@ -5812,6 +5877,97 @@ impl EditorView {
                 &remainder,
                 LogicalPoint::new(preview.x + 5., spoken_y + 14.),
                 5.8,
+                0x0072_7f89,
+                scale,
+            );
+        }
+
+        let increment_buttons = [
+            &view.rate_increments.coarse_decrease,
+            &view.rate_increments.coarse_increase,
+            &view.rate_increments.fine_decrease,
+            &view.rate_increments.fine_increase,
+        ];
+        let mut increment_detail = view.rate_increments.summary.clone();
+        if let Some(reason) = increment_buttons
+            .iter()
+            .find_map(|button| button.disabled_reason.as_ref())
+        {
+            increment_detail = format!("{increment_detail} · {reason}");
+        }
+        let mut increment_detail_x = logical_offset_rect(view.rate_increments.bounds, origin).x + 8.;
+        for (lane, button) in increment_buttons.into_iter().enumerate() {
+            let bounds = logical_offset_rect(button.bounds, origin);
+            let control = lfo_increment_control_index(lfo_index, lane);
+            mark_focus(button.focus_order, control, true);
+            let mut stored_button = button.clone();
+            stored_button.bounds = bounds;
+            increment_views[lane] = Some(stored_button);
+            increment_detail_x = increment_detail_x.max(bounds.right() + 8.);
+            push_logical_fill_rect(
+                commands,
+                bounds,
+                if focused && focused_control == control {
+                    0x0031_3d47
+                } else if button.enabled {
+                    0x0027_313a
+                } else {
+                    0x001d_242b
+                },
+                scale,
+            );
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if focused && focused_control == control {
+                    0x0075_c7aa
+                } else if button.enabled {
+                    0x0039_434e
+                } else {
+                    0x002c_333b
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &button.label,
+                LogicalPoint::new(bounds.center().x, bounds.y + 9.),
+                7.2,
+                if button.enabled {
+                    0x00e5_f0ea
+                } else {
+                    0x005d_6973
+                },
+                scale,
+            );
+            let target = button
+                .target_text
+                .as_deref()
+                .unwrap_or(if button.enabled { "" } else { "off" });
+            Self::push_centered_text(
+                commands,
+                &clipped_text(target, bounds.width - 8., 6.2),
+                LogicalPoint::new(bounds.center().x, bounds.y + 20.),
+                6.2,
+                if button.enabled {
+                    0x0099_b8ad
+                } else {
+                    0x005d_6973
+                },
+                scale,
+            );
+        }
+        let strip = logical_offset_rect(view.rate_increments.bounds, origin);
+        if increment_detail_x < strip.right() - 8. {
+            push_left_text(
+                commands,
+                &clipped_text(
+                    &increment_detail,
+                    strip.right() - increment_detail_x - 8.,
+                    6.5,
+                ),
+                LogicalPoint::new(increment_detail_x, strip.y + 10.),
+                6.5,
                 0x0072_7f89,
                 scale,
             );
@@ -7036,7 +7192,14 @@ impl EditorView {
             let lfo_view = (|| {
                 let (draft, _) = session.as_ref()?;
                 let geometry = lfo_geometry?;
-                lfo_section_view(draft, geometry.number, geometry.width, geometry.height).ok()
+                lfo_section_view(
+                    draft,
+                    geometry.number,
+                    geometry.width,
+                    geometry.height,
+                    LfoRateContext::default(),
+                )
+                .ok()
             })();
             let matrix_view = (|| {
                 let (draft, _) = session.as_ref()?;
@@ -7166,6 +7329,8 @@ impl EditorView {
         let mut lfo_integer_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut lfo_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES] =
+            std::array::from_fn(|_| None);
+        let mut lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES] =
             std::array::from_fn(|_| None);
         let mut lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         let mut lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
@@ -8111,6 +8276,7 @@ impl EditorView {
                     &mut lfo_integer_bounds,
                     &mut lfo_choice_bounds,
                     &mut lfo_choice_views,
+                    &mut lfo_rate_increment_views,
                     &mut lfo_scalar_enabled,
                     &mut lfo_focus_sequence,
                     &mut lfo_selector_bounds,
@@ -8439,6 +8605,7 @@ impl EditorView {
             lfo_integer_bounds,
             lfo_choice_bounds,
             lfo_choice_views,
+            lfo_rate_increment_views,
             lfo_scalar_enabled,
             lfo_focus_sequence,
             lfo_selector_bounds,
@@ -8625,6 +8792,7 @@ impl EditorView {
         state.lfo_integer_bounds = scene.lfo_integer_bounds;
         state.lfo_choice_bounds = scene.lfo_choice_bounds;
         state.lfo_choice_views = scene.lfo_choice_views;
+        state.lfo_rate_increment_views = scene.lfo_rate_increment_views;
         state.lfo_scalar_enabled = scene.lfo_scalar_enabled;
         state.lfo_focus_sequence = scene.lfo_focus_sequence;
         state.lfo_selector_bounds = scene.lfo_selector_bounds;
@@ -10367,6 +10535,37 @@ impl EditorView {
                     self.refresh_visual();
                     return;
                 }
+                let lfo_increment_lane = {
+                    let state = self.state.lock().unwrap();
+                    if state.page != EditorPage::Modulation {
+                        None
+                    } else {
+                        state
+                            .lfo_rate_increment_views
+                            .iter()
+                            .position(|button| {
+                                button.as_ref().is_some_and(|button| {
+                                    button.bounds.width > 0. && button.bounds.contains(point)
+                                })
+                            })
+                    }
+                };
+                let lfo_increment = lfo_increment_lane.map(|lane| {
+                    let mut state = self.state.lock().unwrap();
+                    let lfo_index = state.lfo_selection - 1;
+                    let control = lfo_increment_control_index(lfo_index, lane);
+                    let enabled = state.lfo_rate_increment_views[lane]
+                        .as_ref()
+                        .is_some_and(|button| button.enabled);
+                    state.focused_control = control;
+                    (control, enabled)
+                });
+                if let Some((control, enabled)) = lfo_increment {
+                    if enabled && self.activate_lfo_increment(control) == kResultOk {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
                 let lfo_choice = {
                     let mut state = self.state.lock().unwrap();
                     if state.page != EditorPage::Modulation {
@@ -11435,6 +11634,21 @@ impl EditorView {
                 .filter(|bounds| bounds.width > 0.)
                 .map(|bounds| bounds.center())
                 .collect(),
+            increment_centers: state
+                .lfo_rate_increment_views
+                .iter()
+                .filter_map(|button| {
+                    button
+                        .as_ref()
+                        .filter(|button| button.bounds.width > 0.)
+                        .map(|button| button.bounds.center())
+                })
+                .collect(),
+            increment_views: state
+                .lfo_rate_increment_views
+                .iter()
+                .filter_map(|button| button.clone())
+                .collect(),
             scalar_centers: state
                 .lfo_hit_regions
                 .iter()
@@ -11971,6 +12185,8 @@ impl IPlugViewTrait for EditorView {
         state.lfo_integer_last_click = None;
         state.lfo_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.lfo_choice_views = std::array::from_fn(|_| None);
+        state.lfo_rate_increment_views = std::array::from_fn(|_| None);
+        state.lfo_increment_key_consumed = None;
         state.lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         state.lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
         state.lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -12075,11 +12291,33 @@ impl IPlugViewTrait for EditorView {
                         .is_some_and(|(_, lane)| lane == 4)
                     || matrix_inspection_control_parts(state.focused_control).is_some())
         };
+        let lfo_increment_activation = key_code == VirtualKeyCodes_::KEY_SPACE as int16 && {
+            let state = self.state.lock().unwrap();
+            state.page == EditorPage::Modulation
+                && lfo_increment_control_parts(state.focused_control).is_some()
+        };
         if (key_code == VirtualKeyCodes_::KEY_ENTER as int16
             || key_code == VirtualKeyCodes_::KEY_RETURN as int16
-            || matrix_space_activation)
+            || matrix_space_activation
+            || lfo_increment_activation)
             && modifiers == 0
         {
+            let lfo_increment = {
+                let state = self.state.lock().unwrap();
+                (state.page == EditorPage::Modulation)
+                    .then_some(state.focused_control)
+                    .filter(|control| lfo_increment_control_parts(*control).is_some())
+            };
+            if let Some(control) = lfo_increment {
+                if self.activate_lfo_increment(control) == kResultOk {
+                    self.refresh_visual();
+                }
+                self.state.lock().unwrap().lfo_increment_key_consumed = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+                return kResultOk;
+            }
             let env_button = {
                 let state = self.state.lock().unwrap();
                 if state.page != EditorPage::Play {
@@ -12250,6 +12488,13 @@ impl IPlugViewTrait for EditorView {
         if matrix_button_consumed {
             return kResultOk;
         }
+        let lfo_increment_consumed = {
+            let mut state = self.state.lock().unwrap();
+            take_consumed_key(&mut state.lfo_increment_key_consumed, key_code, modifiers)
+        };
+        if lfo_increment_consumed {
+            return kResultOk;
+        }
         let reset_consumed = {
             let mut state = self.state.lock().unwrap();
             take_consumed_key(&mut state.reset_key_consumed, key_code, modifiers)
@@ -12318,6 +12563,7 @@ impl IPlugViewTrait for EditorView {
                 state.browser_key_consumed = None;
                 state.exact_key_consumed = None;
                 state.matrix_button_key_consumed = None;
+                state.lfo_increment_key_consumed = None;
                 state.reset_key_consumed = None;
                 state.audition_key_consumed = None;
                 state.escape_key_consumed = false;
