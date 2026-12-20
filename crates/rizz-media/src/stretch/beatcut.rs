@@ -426,6 +426,103 @@ impl<'a> Revision<'a> {
         edited.prints.insert(index, None);
         Ok(edited)
     }
+
+    // Removing a marker changes the search window, so concatenating the old
+    // prints isn't equivalent to rendering the merged span. Check both outer
+    // edges as well: an adjacent drag can leave the shared boundary intact.
+    fn join(&self, index: usize, expected: [&Slice; 2]) -> Result<Self, &'static str> {
+        let Some([first, second, ..]) = self.phrase.slices.get(index..) else {
+            return Err("Missing interior anchor");
+        };
+        if [first, second] != expected {
+            return Err("Warp neighbors changed");
+        }
+        let mut edited = self.clone();
+        edited.phrase.slices.remove(index);
+        let merged = &mut edited.phrase.slices[index];
+        merged.out.start = first.out.start;
+        if self.phrase.reverse {
+            merged.file.end = first.file.end;
+        } else {
+            merged.file.start = first.file.start;
+        }
+        edited.refresh_edges()?;
+        edited.prints.remove(index);
+        edited.prints[index] = None;
+        Ok(edited)
+    }
+}
+
+#[test]
+fn beatcut_join_restores_the_original_print_and_rejects_stale_neighbors() {
+    let l: Vec<_> = (0..4671)
+        .map(|i| (i * 83 % 257) as f32 / 256. - 0.5)
+        .collect();
+    let r = l.iter().rev().copied().collect();
+    let source = DecodedBuffer::new(vec![l, r], 44_100).unwrap();
+    for reverse in [true, false] {
+        for semitones in [-12, 0, 7] {
+            let settings = Transform {
+                reverse,
+                semitones,
+                markers: [200, 500, 800]
+                    .map(|source| Marker {
+                        source,
+                        destination: source,
+                    })
+                    .into(),
+                ..Default::default()
+            };
+            let reference = process(&source, 37, 5001, 6000, &settings).unwrap();
+            let mut original =
+                Revision::new(Phrase::from_transform(&source, 37..5038, 6000, &settings).unwrap());
+            for i in 0..4 {
+                original.render(i).unwrap();
+            }
+            let point = Anchor {
+                file: if reverse { 3163 } else { 1912 },
+                out: 2173,
+            };
+            let mut split = original
+                .split(1, &original.phrase.slices[1], point)
+                .unwrap();
+            let old = [1, 2].map(|i| Arc::downgrade(split.render(i).unwrap()));
+            let pair = [&split.phrase.slices[1], &split.phrase.slices[2]];
+            for index in [0, 4, usize::MAX] {
+                assert!(split.join(index, pair).is_err());
+            }
+            for changed in [
+                split.retime(0, 1200, 1100).unwrap(),
+                split.retime(2, 3000, 3010).unwrap(),
+            ] {
+                assert!(matches!(
+                    changed.join(1, pair),
+                    Err("Warp neighbors changed")
+                ));
+            }
+            let mut restored = split.join(1, pair).unwrap();
+            drop(split);
+            assert!(old.iter().all(|p| p.upgrade().is_none()));
+            assert_eq!(restored.phrase.slices, original.phrase.slices);
+            if let Some(clock) = &original.phrase.pitched {
+                let new_clock = restored.phrase.pitched.as_ref().unwrap();
+                assert!(Arc::ptr_eq(&clock.pcm, &new_clock.pcm));
+                assert_eq!(clock.edges, new_clock.edges);
+            }
+            for i in [3, 1, 2, 0] {
+                let range = original.phrase.slices[i].out.clone();
+                let print = restored.render(i).unwrap();
+                assert_eq!(Arc::ptr_eq(print, original.render(i).unwrap()), i != 1);
+                for (got, want) in print.iter().zip(&reference) {
+                    assert!(
+                        got.iter()
+                            .map(|x| x.to_bits())
+                            .eq(want[range.clone()].iter().map(|x| x.to_bits()))
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]
