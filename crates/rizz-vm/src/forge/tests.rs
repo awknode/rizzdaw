@@ -3171,6 +3171,29 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
         report.frequency_inspection_cases[2].pitch_text.as_deref(),
         Some("D#0 +48.68ct")
     );
+    assert_eq!(report.pair_interval_case_count, 12);
+    assert!(report.pair_interval_cases_exact);
+    assert!(report.pair_interval_signed_explicit);
+    assert!(report.pair_interval_bypass_explicit);
+    assert!(report.pair_interval_unavailable_explicit);
+    assert!(report.pair_interval_nonmutating);
+    assert!(
+        report
+            .pair_interval_contract
+            .contains("filter 2 relative to filter 1")
+    );
+    assert_eq!(
+        report.pair_interval_cases[1].text,
+        "F2/F1 +1 oct · +12 st · ×2"
+    );
+    assert_eq!(
+        report.pair_interval_cases[2].text,
+        "F2/F1 -1 oct · -12 st · ×0.5"
+    );
+    assert_eq!(
+        report.pair_interval_cases[6].text,
+        "F2/F1 +1 oct · +12 st · ×2 · F2 bypassed"
+    );
     assert!((report.fine_cutoff_delta - 0.001).abs() < 1e-12);
     assert_eq!(report.typed_max_resonance_normalized, 1.);
     assert_eq!(report.max_resonance_handle, 1.);

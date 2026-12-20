@@ -21492,6 +21492,74 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && frequency_ruler.disabled_reason_nonmutation_exact,
             "max_abs_difference": 0.0
         }));
+
+        let pair_interval = validate_filter_pair_interval_contract();
+        assert!(
+            pair_interval.mounted_geometry_exact
+                && pair_interval.concise_visible_exact
+                && pair_interval.exact_signed_interval_exact
+                && pair_interval.reversed_interval_exact
+                && pair_interval.host_automation_update_exact
+                && pair_interval.bypass_inactive_exact
+                && pair_interval.single_column_filter2_exact
+                && pair_interval.unavailable_contract_exact
+                && pair_interval.spoken_accessibility_exact
+                && pair_interval.readonly_nonmutation_exact
+                && pair_interval.automation_ids_unchanged_exact
+                && pair_interval.host_parameter_event_count == 0,
+            "report filter pair-interval case failed: {pair_interval:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "filter_pair_interval_readonly_host_contract",
+            "interface_input": "IF-BANDPAIR-58 at PL-BANDPAIR input J",
+            "interface_pin": "7e512fd4e2f97c3a1984f9b4fe2db8034e59b3a3",
+            "consumable_vm_tree": "b7a1fc8d08dc388afd27095cc533f45cf1baa751",
+            "reference_ui_tree_evidence_only": "11c81015d1cb5fef8fbe82ff81ce0e5a6f4f3fc7",
+            "filter_sha256": "201fd1a3136767966c1199de34d3acbc8fa4b5fb550bf8f7bbead3e3622eb8a8",
+            "pair_interval_vector_cases_sha256": "3f4980c21a335679a05932ba90c0677bc2686205eff36f1241e7715ef40a1745",
+            "pair_interval_vector_matches_input_j": true,
+            "shared_consumption": "byte-exact shared filter.rs plus the exact 12-case pair-interval vector block; unrelated future envelope/pitch/ruler/bank/macro/automation scope in input J remains unconsumed",
+            "mounted_geometry_exact": pair_interval.mounted_geometry_exact,
+            "concise_visible_exact": pair_interval.concise_visible_exact,
+            "initial_text": "F2/F1 +1 oct · +12 st · ×2",
+            "reversed_text": "F2/F1 -1 oct · -12 st · ×0.5",
+            "bypass_text": "F2/F1 +1 oct · +12 st · ×2 · F2 bypassed",
+            "exact_signed_interval_exact": pair_interval.exact_signed_interval_exact,
+            "reversed_interval_exact": pair_interval.reversed_interval_exact,
+            "host_automation_update_exact": pair_interval.host_automation_update_exact,
+            "bypass_inactive_exact": pair_interval.bypass_inactive_exact,
+            "single_column_filter2_exact": pair_interval.single_column_filter2_exact,
+            "unavailable_contract_exact": pair_interval.unavailable_contract_exact,
+            "spoken_accessibility_exact": pair_interval.spoken_accessibility_exact,
+            "readonly_nonmutation_exact": pair_interval.readonly_nonmutation_exact,
+            "automation_ids_unchanged_exact": pair_interval.automation_ids_unchanged_exact,
+            "host_parameter_event_count": pair_interval.host_parameter_event_count,
+            "measured_ratio_error": pair_interval.measured_ratio_error,
+            "host_update_ratio_error": pair_interval.host_update_ratio_error,
+            "fixtures": {
+                "initial": "filter1 1 kHz / filter2 2 kHz active",
+                "reversed": "filter1 2 kHz / filter2 1 kHz active",
+                "host_automation": "host writes filter2 cutoff to 4 kHz while filter1 remains 2 kHz; the value deliberately differs from the editor gesture baseline so lifecycle echo suppression cannot swallow it",
+                "bypass": "filter2 mode off preserves mathematical comparison with explicit inactive state",
+                "unavailable": "shared NaN, infinite, zero and negative cutoff cases expose unavailable rather than approximation"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "accessibility_surface": "the native editor stores the shared concise/accessibility strings in host inspection state and paints the concise state; OS screen-reader plumbing is not claimed",
+            "comparison": "the VST3 filter page renders one shared filter-2-relative-to-filter-1 read-only interval in the first visible filter status row (and still renders it when a narrow host shows only filter 2), uses exact shared state/text without host-side ratio polarity, bypass or invalid-value rederivation, updates after a real setParamNormalized host write plus visual timer, preserves signed reversed intervals and bypassed mathematical comparison, exposes invalid cutoffs as unavailable through shared vectors, gives the readout no independent write path, performs no patch mutation or host automation for host-reserved inspection activation/repaint, and leaves the append-only 14-ID host automation table unchanged",
+            "passed": pair_interval.mounted_geometry_exact
+                && pair_interval.concise_visible_exact
+                && pair_interval.exact_signed_interval_exact
+                && pair_interval.reversed_interval_exact
+                && pair_interval.host_automation_update_exact
+                && pair_interval.bypass_inactive_exact
+                && pair_interval.single_column_filter2_exact
+                && pair_interval.unavailable_contract_exact
+                && pair_interval.spoken_accessibility_exact
+                && pair_interval.readonly_nonmutation_exact
+                && pair_interval.automation_ids_unchanged_exact
+                && pair_interval.host_parameter_event_count == 0,
+            "max_abs_difference": pair_interval.measured_ratio_error.max(pair_interval.host_update_ratio_error)
+        }));
     }
 
     let host_undo = validate_host_undo_cancellation_traces();
@@ -26946,6 +27014,24 @@ struct FrequencyInspectionValidation {
 }
 
 #[derive(Debug)]
+struct FilterPairIntervalValidation {
+    mounted_geometry_exact: bool,
+    concise_visible_exact: bool,
+    exact_signed_interval_exact: bool,
+    reversed_interval_exact: bool,
+    host_automation_update_exact: bool,
+    bypass_inactive_exact: bool,
+    single_column_filter2_exact: bool,
+    unavailable_contract_exact: bool,
+    spoken_accessibility_exact: bool,
+    readonly_nonmutation_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    measured_ratio_error: f64,
+    host_update_ratio_error: f64,
+}
+
+#[derive(Debug)]
 struct FrequencyRulerValidation {
     mounted_geometry_exact: bool,
     fixed_landmarks_exact: bool,
@@ -28364,6 +28450,331 @@ fn editor_lfo_sync_preview_host_tempo_readonly_contract() {
             && validation.inspection_readonly_nonmutation_exact
             && validation.host_event_count == 0,
         "LFO sync-preview validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_filter_pair_interval_contract() -> FilterPairIntervalValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_filter_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("filter1.mode", "low");
+        edit_scalar("filter2.mode", "low");
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        edit_scalar("filter2.cutoff", "2.0 kHz");
+        view.test_process_visual_timer();
+
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let automation_count_before = edit.getParameterCount();
+        let host_parameter_events = |events: &[(u8, ParamID, f64)]| {
+            events
+                .iter()
+                .filter(|(kind, _, _)| *kind != 3)
+                .count()
+        };
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let mut host_parameter_event_count = 0usize;
+
+        let geometry = view.test_filter_geometry();
+        let initial = geometry
+            .pair_interval
+            .clone()
+            .expect("two-filter interval must be mounted");
+        let mounted_geometry_exact = geometry.pair_interval_bounds.width >= 600.
+            && geometry.pair_interval_bounds.height >= 18.
+            && initial.bounds == geometry.pair_interval_bounds
+            && initial.bounds.width >= 600.
+            && initial.bounds.height >= 18.
+            && geometry.frequency_inspections.len() == 2;
+        let concise_visible_exact = view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2");
+        let ratio_error = initial
+            .ratio
+            .map(|ratio| (ratio - 2.).abs())
+            .unwrap_or(f64::INFINITY);
+        let exact_signed_interval_exact = initial.state
+            == rizz_vm::forge::filter::FilterPairIntervalState::Available
+            && initial.first_active
+            && initial.second_active
+            && initial
+                .first_hz
+                .is_some_and(|hz| (hz - 1_000.).abs() < 1e-6)
+            && initial
+                .second_hz
+                .is_some_and(|hz| (hz - 2_000.).abs() < 1e-6)
+            && ratio_error < 1e-8
+            && initial
+                .octaves
+                .is_some_and(|octaves| (octaves - 1.).abs() < 1e-8)
+            && initial
+                .semitones
+                .is_some_and(|semitones| (semitones - 12.).abs() < 1e-8)
+            && initial.text == "F2/F1 +1 oct · +12 st · ×2";
+        let initial_accessibility = initial.accessibility_text.clone();
+
+        let patch_before_readonly = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        let point = geometry.pair_interval_bounds.center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: point.x.round() as i32,
+            y: point.y.round() as i32,
+            button: 1,
+            state: 4,
+        });
+        view.test_process_visual_timer();
+        let readonly_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&readonly_events);
+        let readonly_nonmutation_exact = readonly_events.is_empty()
+            && patch_json() == patch_before_readonly
+            && view
+                .test_filter_geometry()
+                .pair_interval
+                .as_ref()
+                .is_some_and(|pair| pair.text == initial.text);
+
+        edit_scalar("filter1.cutoff", "2.0 kHz");
+        edit_scalar("filter2.cutoff", "1.0 kHz");
+        view.test_process_visual_timer();
+        let reversed = view
+            .test_filter_geometry()
+            .pair_interval
+            .clone()
+            .expect("reversed two-filter interval must remain mounted");
+        let reversed_interval_exact = reversed.text == "F2/F1 -1 oct · -12 st · ×0.5"
+            && reversed
+                .ratio
+                .is_some_and(|ratio| (ratio - 0.5).abs() < 1e-8)
+            && reversed
+                .octaves
+                .is_some_and(|octaves| (octaves + 1.).abs() < 1e-8)
+            && reversed
+                .semitones
+                .is_some_and(|semitones| (semitones + 12.).abs() < 1e-8)
+            && reversed
+                .accessibility_text
+                .contains("filter 2 is below filter 1")
+            && view.test_paint_has_text("F2/F1 -1 oct · -12 st · ×0.5");
+
+        rig.recorder.0.borrow_mut().clear();
+        let host_normalized = edit.plainParamToNormalized(ID_FILTER2_CUTOFF, 4_000.);
+        assert_eq!(
+            edit.setParamNormalized(ID_FILTER2_CUTOFF, host_normalized),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let host_updated = view
+            .test_filter_geometry()
+            .pair_interval
+            .clone()
+            .expect("host-automation two-filter interval must remain mounted");
+        let host_update_ratio_error = host_updated
+            .ratio
+            .map(|ratio| (ratio - 2.).abs())
+            .unwrap_or(f64::INFINITY);
+        let host_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&host_events);
+        let host_automation_update_exact = host_update_ratio_error < 1e-8
+            && host_updated.text == "F2/F1 +1 oct · +12 st · ×2"
+            && host_updated
+                .first_hz
+                .is_some_and(|hz| (hz - 2_000.).abs() < 1e-6)
+            && host_updated
+                .second_hz
+                .is_some_and(|hz| (hz - 4_000.).abs() < 1e-6)
+            && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2");
+
+        edit_scalar("filter2.mode", "off");
+        view.test_process_visual_timer();
+        let bypassed = view
+            .test_filter_geometry()
+            .pair_interval
+            .clone()
+            .expect("bypassed two-filter interval must remain mounted");
+        let bypass_inactive_exact = bypassed.state
+            == rizz_vm::forge::filter::FilterPairIntervalState::Inactive
+            && bypassed.first_active
+            && !bypassed.second_active
+            && bypassed.state_reason.as_deref() == Some("filter 2 is bypassed")
+            && bypassed.text == "F2/F1 +1 oct · +12 st · ×2 · F2 bypassed"
+            && bypassed
+                .ratio
+                .is_some_and(|ratio| (ratio - 2.).abs() < 1e-8)
+            && bypassed
+                .accessibility_text
+                .contains("inactive mathematical comparison")
+            && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2 · F2 bypassed");
+
+        let mut narrow = ViewRect {
+            left: 0,
+            top: 0,
+            right: 500,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        view.test_process_visual_timer();
+        let narrow_geometry = view.test_filter_geometry();
+        assert_eq!(
+            narrow_geometry.selector_centers.len(),
+            2,
+            "narrow filter geometry must expose the F1/F2 selector"
+        );
+        let filter2_selector = narrow_geometry.selector_centers[1];
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: filter2_selector.x.round() as i32,
+            y: filter2_selector.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let narrow_geometry = view.test_filter_geometry();
+        let single_column_filter2_exact = narrow_geometry.frequency_inspections.len() == 1
+            && narrow_geometry
+                .pair_interval
+                .as_ref()
+                .is_some_and(|pair| {
+                    pair.state == rizz_vm::forge::filter::FilterPairIntervalState::Inactive
+                        && pair.text == "F2/F1 +1 oct · +12 st · ×2 · F2 bypassed"
+                })
+            && narrow_geometry.pair_interval_bounds.width > 0.
+            && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2 · F2 bypassed");
+
+        let unavailable_states = [
+            rizz_vm::forge::filter::filter_pair_interval(
+                f64::NAN,
+                1_000.,
+                true,
+                true,
+                rizz_vm::forge::control::LogicalRect::new(0., 0., 300., 18.),
+            ),
+            rizz_vm::forge::filter::filter_pair_interval(
+                1_000.,
+                f64::INFINITY,
+                true,
+                true,
+                rizz_vm::forge::control::LogicalRect::new(0., 0., 300., 18.),
+            ),
+            rizz_vm::forge::filter::filter_pair_interval(
+                0.,
+                1_000.,
+                true,
+                true,
+                rizz_vm::forge::control::LogicalRect::new(0., 0., 300., 18.),
+            ),
+            rizz_vm::forge::filter::filter_pair_interval(
+                1_000.,
+                -20.,
+                true,
+                true,
+                rizz_vm::forge::control::LogicalRect::new(0., 0., 300., 18.),
+            ),
+        ];
+        let unavailable_contract_exact = unavailable_states.iter().all(|pair| {
+            pair.state == rizz_vm::forge::filter::FilterPairIntervalState::Unavailable
+                && pair.ratio.is_none()
+                && pair.octaves.is_none()
+                && pair.semitones.is_none()
+                && pair.text == "filter interval unavailable · invalid cutoff"
+                && pair.state_reason.is_some()
+                && pair.accessibility_text.contains("No frequency ratio")
+        });
+        let spoken_accessibility_exact = initial_accessibility.contains("plus 1 octave")
+            && initial_accessibility.contains("plus 12 semitones")
+            && initial_accessibility.contains("filter 2 is above filter 1")
+            && initial_accessibility.contains("presentation only")
+            && bypassed.accessibility_text.contains("inactive mathematical comparison");
+
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && automation_count_before == PARAM_COUNT as i32
+            && edit.getParameterCount() == PARAM_COUNT as i32
+            && PARAM_IDS == exact_automation_ids;
+
+        let validation = FilterPairIntervalValidation {
+            mounted_geometry_exact,
+            concise_visible_exact,
+            exact_signed_interval_exact,
+            reversed_interval_exact,
+            host_automation_update_exact,
+            bypass_inactive_exact,
+            single_column_filter2_exact,
+            unavailable_contract_exact,
+            spoken_accessibility_exact,
+            readonly_nonmutation_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            measured_ratio_error: ratio_error,
+            host_update_ratio_error,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_filter_pair_interval_contract() -> FilterPairIntervalValidation {
+    unreachable!("native two-filter interval validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_filter_pair_interval_host_contract() {
+    let validation = validate_filter_pair_interval_contract();
+    assert!(
+        validation.mounted_geometry_exact
+            && validation.concise_visible_exact
+            && validation.exact_signed_interval_exact
+            && validation.reversed_interval_exact
+            && validation.host_automation_update_exact
+            && validation.bypass_inactive_exact
+            && validation.single_column_filter2_exact
+            && validation.unavailable_contract_exact
+            && validation.spoken_accessibility_exact
+            && validation.readonly_nonmutation_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "two-filter interval validation failed: {validation:?}"
     );
 }
 

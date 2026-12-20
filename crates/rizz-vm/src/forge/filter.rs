@@ -587,6 +587,279 @@ pub fn frequency_inspection(
     }
 }
 
+/// Whether a two-filter interval readout is active, mathematically available
+/// while one or both filters are bypassed, or unavailable because a cutoff is
+/// not a finite positive frequency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilterPairIntervalState {
+    Available,
+    Inactive,
+    Unavailable,
+}
+
+/// Read-only interval between the two canonical filter cutoff frequencies.
+/// Signed octaves/semitones and ratio always use filter 2 relative to filter
+/// 1, so swapping the frequencies deterministically negates the musical
+/// interval and inverts the ratio. Bypassed filters retain their stored
+/// mathematical comparison but are explicitly inactive; invalid frequencies
+/// are never approximated.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterPairIntervalView {
+    pub state: FilterPairIntervalState,
+    pub first_hz: Option<f64>,
+    pub second_hz: Option<f64>,
+    pub first_active: bool,
+    pub second_active: bool,
+    pub ratio: Option<f64>,
+    pub octaves: Option<f64>,
+    pub semitones: Option<f64>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub state_reason: Option<String>,
+    pub bounds: LogicalRect,
+}
+
+fn pair_decimal_text(value: f64, decimals: usize) -> (String, bool) {
+    let scale = 10_f64.powi(decimals as i32);
+    let rounded = (value * scale).round() / scale;
+    let exact = (value - rounded).abs() <= 1e-9;
+    let mut text = format!("{:.*}", decimals, rounded);
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    (text, exact)
+}
+
+fn signed_pair_decimal_texts(
+    value: f64,
+    decimals: usize,
+    visual_unit: &str,
+    spoken_unit: &str,
+) -> (String, String) {
+    let sign = if value.is_sign_negative() { "-" } else { "+" };
+    let (digits, exact_display) = pair_decimal_text(value.abs(), decimals);
+    let spoken_unit = if digits == "1" {
+        spoken_unit.strip_suffix('s').unwrap_or(spoken_unit)
+    } else {
+        spoken_unit
+    };
+    let sign_text = if value.is_sign_negative() {
+        "minus"
+    } else {
+        "plus"
+    };
+    let visual = if exact_display {
+        format!("{sign}{digits} {visual_unit}")
+    } else {
+        format!("≈{sign}{digits} {visual_unit}")
+    };
+    let spoken = if exact_display {
+        format!("{sign_text} {digits} {spoken_unit}")
+    } else {
+        format!("approximately {sign_text} {digits} {spoken_unit}")
+    };
+    (visual, spoken)
+}
+
+fn pair_ratio_texts(ratio: f64) -> (String, String) {
+    let (digits, exact_display) = pair_decimal_text(ratio, 3);
+    let visual = if exact_display {
+        format!("×{digits}")
+    } else {
+        format!("≈×{digits}")
+    };
+    let spoken = if exact_display {
+        format!("exactly {digits} to 1")
+    } else {
+        format!("approximately {digits} to 1")
+    };
+    (visual, spoken)
+}
+
+fn pair_frequency_text(hz: f64) -> String {
+    if hz >= 1_000. {
+        let (digits, _) = pair_decimal_text(hz / 1_000., 3);
+        format!("{digits} kHz")
+    } else {
+        let (digits, _) = pair_decimal_text(hz, 3);
+        format!("{digits} Hz")
+    }
+}
+
+fn bypass_reason(first_active: bool, second_active: bool) -> Option<&'static str> {
+    match (first_active, second_active) {
+        (false, false) => Some("filters 1 and 2 are bypassed"),
+        (false, true) => Some("filter 1 is bypassed"),
+        (true, false) => Some("filter 2 is bypassed"),
+        (true, true) => None,
+    }
+}
+
+fn bypass_suffix(first_active: bool, second_active: bool) -> &'static str {
+    match (first_active, second_active) {
+        (false, false) => " · F1+F2 bypassed",
+        (false, true) => " · F1 bypassed",
+        (true, false) => " · F2 bypassed",
+        (true, true) => "",
+    }
+}
+
+fn unavailable_pair_interval(
+    reason: String,
+    first_hz: f64,
+    second_hz: f64,
+    first_active: bool,
+    second_active: bool,
+    bounds: LogicalRect,
+) -> FilterPairIntervalView {
+    FilterPairIntervalView {
+        state: FilterPairIntervalState::Unavailable,
+        first_hz: first_hz.is_finite().then_some(first_hz),
+        second_hz: second_hz.is_finite().then_some(second_hz),
+        first_active,
+        second_active,
+        ratio: None,
+        octaves: None,
+        semitones: None,
+        text: "filter interval unavailable · invalid cutoff".into(),
+        accessibility_text: format!(
+            "Filter interval is unavailable because {reason}. No frequency ratio, octave distance or semitone distance is approximated. This readout is presentation only and does not modify the patch."
+        ),
+        state_reason: Some(reason),
+        bounds,
+    }
+}
+
+/// Pure two-filter interval presentation. Inputs are physical cutoff Hz and
+/// whether each filter is currently active (`off` means bypassed). The
+/// function never edits state and can represent invalid host input explicitly.
+pub fn filter_pair_interval(
+    first_hz: f64,
+    second_hz: f64,
+    first_active: bool,
+    second_active: bool,
+    bounds: LogicalRect,
+) -> FilterPairIntervalView {
+    let mut invalid = Vec::new();
+    if !first_hz.is_finite() {
+        invalid.push("filter 1 cutoff is not finite");
+    } else if first_hz <= 0. {
+        invalid.push("filter 1 cutoff is not positive");
+    }
+    if !second_hz.is_finite() {
+        invalid.push("filter 2 cutoff is not finite");
+    } else if second_hz <= 0. {
+        invalid.push("filter 2 cutoff is not positive");
+    }
+    if !invalid.is_empty() {
+        return unavailable_pair_interval(
+            invalid.join(" and "),
+            first_hz,
+            second_hz,
+            first_active,
+            second_active,
+            bounds,
+        );
+    }
+
+    let ratio = second_hz / first_hz;
+    let octaves = ratio.log2();
+    let semitones = octaves * 12.;
+    if !ratio.is_finite() || ratio <= 0. || !octaves.is_finite() || !semitones.is_finite() {
+        return unavailable_pair_interval(
+            "the interval exceeds the finite presentation range".into(),
+            first_hz,
+            second_hz,
+            first_active,
+            second_active,
+            bounds,
+        );
+    }
+
+    let inactive_reason = bypass_reason(first_active, second_active);
+    let state = if inactive_reason.is_some() {
+        FilterPairIntervalState::Inactive
+    } else {
+        FilterPairIntervalState::Available
+    };
+    let (octave_text, spoken_octaves) = signed_pair_decimal_texts(octaves, 3, "oct", "octaves");
+    let (semitone_text, spoken_semitones) =
+        signed_pair_decimal_texts(semitones, 2, "st", "semitones");
+    let (ratio_text, spoken_ratio) = pair_ratio_texts(ratio);
+    let suffix = bypass_suffix(first_active, second_active);
+    let text = format!("F2/F1 {octave_text} · {semitone_text} · {ratio_text}{suffix}");
+    let relation = if octaves.abs() <= 1e-12 {
+        "filter 2 is at the same frequency as filter 1"
+    } else if octaves.is_sign_positive() {
+        "filter 2 is above filter 1"
+    } else {
+        "filter 2 is below filter 1"
+    };
+    let bypass_sentence = inactive_reason
+        .map(|reason| {
+            format!(" Because {reason}, this is an inactive mathematical comparison of the stored cutoff values.")
+        })
+        .unwrap_or_default();
+    FilterPairIntervalView {
+        state,
+        first_hz: Some(first_hz),
+        second_hz: Some(second_hz),
+        first_active,
+        second_active,
+        ratio: Some(ratio),
+        octaves: Some(octaves),
+        semitones: Some(semitones),
+        text,
+        accessibility_text: format!(
+            "Filter interval: the signed interval is {spoken_octaves} and {spoken_semitones}; {relation}. The frequency ratio is {spoken_ratio}. Filter 1 cutoff is {}; filter 2 cutoff is {}.{bypass_sentence} This readout is presentation only and does not modify the patch.",
+            pair_frequency_text(first_hz),
+            pair_frequency_text(second_hz),
+        ),
+        state_reason: inactive_reason.map(str::to_owned),
+        bounds,
+    }
+}
+
+/// Resolve the canonical two-filter interval from real Forge patch state.
+/// `filterN.mode == off` is represented as bypassed/inactive without hiding
+/// the stored cutoff comparison.
+pub fn filter_pair_interval_view(
+    draft: &Draft,
+    bounds: LogicalRect,
+) -> Result<FilterPairIntervalView, String> {
+    let first_control = ScalarControl::bind(draft, "filter1.cutoff")
+        .ok_or("Missing Forge control filter1.cutoff")?;
+    let second_control = ScalarControl::bind(draft, "filter2.cutoff")
+        .ok_or("Missing Forge control filter2.cutoff")?;
+    let first_hz = first_control
+        .plain()
+        .ok_or("Missing Forge cutoff conversion for filter1.cutoff")?;
+    let second_hz = second_control
+        .plain()
+        .ok_or("Missing Forge cutoff conversion for filter2.cutoff")?;
+    let first_active = draft
+        .value("filter1.mode")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or("Missing Forge control filter1.mode")?
+        != "off";
+    let second_active = draft
+        .value("filter2.mode")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or("Missing Forge control filter2.mode")?
+        != "off";
+    Ok(filter_pair_interval(
+        first_hz,
+        second_hz,
+        first_active,
+        second_active,
+        bounds,
+    ))
+}
+
 /// Editable cutoff landmark and fixed frequency ruler under the response
 /// preview. The landmark writes the same canonical cutoff wire as the rotary
 /// cutoff control; octave and fine-cent movement are semantic ratio edits,

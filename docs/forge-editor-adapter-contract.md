@@ -320,6 +320,27 @@ descriptors and the current host-parameter overlay. Interface owns the visual
 rendering. Neither side may copy DSP, generate a parallel wavetable renderer or
 read audio-thread mutable state directly.
 
+## Cohesive filter-response sections
+
+The adapter-owned Filters page consumes the shared filter-response, frequency
+inspection/ruler and two-filter interval machines rather than rederiving
+frequency polarity, units, bypass state or invalid-value policy. The pair
+readout is a single read-only presentation of filter 2 relative to filter 1:
+signed octaves/semitones and ratio come only from `FilterPairIntervalView`,
+swapped cutoffs keep their sign, bypassed filters remain explicit inactive
+mathematical comparisons, and nonfinite/nonpositive cutoffs are unavailable
+rather than approximated. It is mounted once in the first visible filter
+status row in two-column geometry and remains mounted when narrow geometry
+shows only one selected filter. The concise text is painted and the supplied
+accessibility text is retained in host inspection state; native platform
+accessibility objects remain unclaimed.
+
+The pair readout has no hit target, write path, undo transaction, host
+parameter ID or automation gesture. It must repaint when host-backed cutoff
+automation changes the mirrored canonical state. Existing cutoff editing
+remains only through the established `filter1.cutoff`/`filter2.cutoff` host
+IDs and the shared frequency-ruler transaction contract.
+
 ## Cohesive LFO sections
 
 The adapter-owned Modulation page keeps one independent cohesive section per

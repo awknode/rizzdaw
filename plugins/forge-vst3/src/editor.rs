@@ -25,8 +25,9 @@ use rizz_vm::forge::{
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
     envelope::{envelope_adsr_required_height, envelope_adsr_view, envelope_target_selection_view},
     filter::{
-        FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyRulerView, FilterResponseSectionView,
-        FrequencyInspectionState, FrequencyInspectionView, filter_frequency_axis_travel,
+        FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyRulerView, FilterPairIntervalState,
+        FilterPairIntervalView, FilterResponseSectionView, FrequencyInspectionState,
+        FrequencyInspectionView, filter_frequency_axis_travel, filter_pair_interval_view,
         filter_response_required_height,
     },
     keybed::{
@@ -667,6 +668,8 @@ struct EditorViewState {
     filter_frequency_rulers: [Option<FilterFrequencyRulerView>; 2],
     filter_frequency_ruler_bounds: [LogicalRect; 2],
     filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
+    filter_pair_interval: Option<FilterPairIntervalView>,
+    filter_pair_interval_bounds: LogicalRect,
     page: EditorPage,
     filter_selection: usize,
     oscillator_selection: usize,
@@ -860,6 +863,8 @@ struct PaintedVisualScene {
     filter_frequency_rulers: [Option<FilterFrequencyRulerView>; 2],
     filter_frequency_ruler_bounds: [LogicalRect; 2],
     filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
+    filter_pair_interval: Option<FilterPairIntervalView>,
+    filter_pair_interval_bounds: LogicalRect,
     filter_page_bounds: LogicalRect,
     oscillator_page_bounds: LogicalRect,
     output_page_bounds: LogicalRect,
@@ -1613,6 +1618,8 @@ pub(crate) struct FilterTestGeometry {
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) selector_centers: Vec<LogicalPoint>,
     pub(crate) frequency_inspections: Vec<FrequencyInspectionView>,
+    pub(crate) pair_interval: Option<FilterPairIntervalView>,
+    pub(crate) pair_interval_bounds: LogicalRect,
     pub(crate) frequency_rulers: Vec<FilterFrequencyRulerView>,
     pub(crate) frequency_ruler_bounds: Vec<LogicalRect>,
 }
@@ -1762,6 +1769,8 @@ impl EditorView {
                 filter_frequency_rulers: std::array::from_fn(|_| None),
                 filter_frequency_ruler_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_frequency_inspections: std::array::from_fn(|_| None),
+                filter_pair_interval: None,
+                filter_pair_interval_bounds: LogicalRect::new(0., 0., 0., 0.),
                 page: EditorPage::Play,
                 filter_selection: 1,
                 oscillator_selection: 1,
@@ -5264,6 +5273,8 @@ impl EditorView {
         frequency_rulers: &mut [Option<FilterFrequencyRulerView>; 2],
         frequency_ruler_bounds: &mut [LogicalRect; 2],
         frequency_inspections: &mut [Option<FrequencyInspectionView>; 2],
+        pair_interval_state: &mut Option<FilterPairIntervalView>,
+        pair_interval_bounds_state: &mut LogicalRect,
         selector_bounds: &mut [LogicalRect; 2],
     ) -> Option<()> {
         let origin = geometry.origin;
@@ -5314,12 +5325,31 @@ impl EditorView {
         }
 
         let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
+        let pair_interval = filter_pair_interval_view(draft, status_bounds).ok()?;
+        let show_pair_interval = show_selector || view.number == 1;
+        if show_pair_interval && pair_interval_state.is_none() {
+            *pair_interval_state = Some(pair_interval.clone());
+            *pair_interval_bounds_state = status_bounds;
+        }
+        let status_text = if show_pair_interval {
+            format!("{} · {}", pair_interval.text, view.status_text)
+        } else {
+            view.status_text.clone()
+        };
         push_left_text(
             commands,
-            &clipped_text(&view.status_text, geometry.width - 16., 8.5),
+            &clipped_text(&status_text, geometry.width - 16., 8.5),
             LogicalPoint::new(status_bounds.x + 8., status_bounds.y + 4.),
             8.5,
-            0x0072_7f89,
+            if show_pair_interval {
+                match pair_interval.state {
+                    FilterPairIntervalState::Available => 0x0072_7f89,
+                    FilterPairIntervalState::Inactive => 0x005d_6973,
+                    FilterPairIntervalState::Unavailable => 0x00b7_95ff,
+                }
+            } else {
+                0x0072_7f89
+            },
             scale,
         );
 
@@ -7821,6 +7851,8 @@ impl EditorView {
             std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut filter_frequency_inspections: [Option<FrequencyInspectionView>; 2] =
             std::array::from_fn(|_| None);
+        let mut filter_pair_interval = None;
+        let mut filter_pair_interval_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut filter_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
@@ -8715,6 +8747,8 @@ impl EditorView {
                     &mut filter_frequency_rulers,
                     &mut filter_frequency_ruler_bounds,
                     &mut filter_frequency_inspections,
+                    &mut filter_pair_interval,
+                    &mut filter_pair_interval_bounds,
                     &mut filter_selector_bounds,
                 );
             }
@@ -9102,6 +9136,8 @@ impl EditorView {
             filter_frequency_rulers,
             filter_frequency_ruler_bounds,
             filter_frequency_inspections,
+            filter_pair_interval,
+            filter_pair_interval_bounds,
             filter_page_bounds,
             oscillator_page_bounds,
             output_page_bounds,
@@ -9299,6 +9335,8 @@ impl EditorView {
         state.filter_frequency_rulers = scene.filter_frequency_rulers;
         state.filter_frequency_ruler_bounds = scene.filter_frequency_ruler_bounds;
         state.filter_frequency_inspections = scene.filter_frequency_inspections;
+        state.filter_pair_interval = scene.filter_pair_interval;
+        state.filter_pair_interval_bounds = scene.filter_pair_interval_bounds;
         state.filter_page_bounds = scene.filter_page_bounds;
         state.oscillator_page_bounds = scene.oscillator_page_bounds;
         state.output_page_bounds = scene.output_page_bounds;
@@ -12168,6 +12206,8 @@ impl EditorView {
                 .iter()
                 .filter_map(Clone::clone)
                 .collect(),
+            pair_interval: state.filter_pair_interval.clone(),
+            pair_interval_bounds: state.filter_pair_interval_bounds,
             frequency_rulers: state
                 .filter_frequency_rulers
                 .iter()
@@ -12849,6 +12889,8 @@ impl IPlugViewTrait for EditorView {
         state.filter_frequency_rulers = std::array::from_fn(|_| None);
         state.filter_frequency_ruler_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_frequency_inspections = std::array::from_fn(|_| None);
+        state.filter_pair_interval = None;
+        state.filter_pair_interval_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_page_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.keybed_control_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));

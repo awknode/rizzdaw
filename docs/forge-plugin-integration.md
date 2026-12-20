@@ -602,6 +602,25 @@ Implemented and covered by the embedded host harness:
   state, does not capture or mutate, and keeps its shared focus
   slot/accessibility metadata in host inspection state. Native
   platform accessibility objects remain unclaimed;
+- two-filter interval readout: the VST3 Filters page consumes IF-BANDPAIR-58
+  at input J (`7e512fd4e2f97c3a1984f9b4fe2db8034e59b3a3`, consumable VM tree
+  `b7a1fc8d08dc388afd27095cc533f45cf1baa751`; reference UI tree
+  `11c81015d1cb5fef8fbe82ff81ce0e5a6f4f3fc7` evidence-only). The integrated
+  shared `filter.rs` is byte-exact at SHA-256
+  `201fd1a3136767966c1199de34d3acbc8fa4b5fb550bf8f7bbead3e3622eb8a8`; only the
+  exact twelve-case pair-interval vector block was consumed from the broader
+  input-J vectors, leaving unrelated future envelope/pitch/ruler/bank/macro/
+  automation scope unconsumed. One read-only filter-2-relative-to-filter-1
+  readout is mounted in the first visible filter status row and remains
+  present in narrow single-column F1/F2 geometry. Shared state and text are
+  used without host-side rederivation: `F2/F1 +1 oct · +12 st · ×2`, reversed
+  `F2/F1 -1 oct · -12 st · ×0.5`, bypassed mathematical comparison such as
+  `· F2 bypassed`, and invalid cutoff unavailability are exact shared
+  presentation states. A real host `setParamNormalized` cutoff write followed
+  by the visual timer repaints the interval, while inspection activation or
+  repainting writes no patch and emits no host automation. The append-only
+  host automation table remains the existing 14 IDs. Native OS accessibility
+  objects are not claimed;
 - matrix destination inspection and deletion focus recovery: the VST3
   Modulation page consumes the byte-exact IF-MATRIX-12 shared VM contract
   (`c284c6bf10e59226d66a2072e2a32a941cca919e`, consumable VM tree
