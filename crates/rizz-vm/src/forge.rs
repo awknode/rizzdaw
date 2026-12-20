@@ -12,6 +12,7 @@ pub mod editor;
 pub mod embedding;
 pub mod envelope;
 pub mod filter;
+pub mod keybed;
 pub mod lfo;
 pub mod macro_strip;
 pub mod matrix;
@@ -19,6 +20,7 @@ pub mod modulation;
 pub mod oscillator;
 pub mod peak;
 pub mod performance;
+pub mod touch;
 pub mod vectors;
 pub mod voice;
 

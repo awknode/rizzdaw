@@ -547,6 +547,7 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
         .h(24.);
     let deep_button = dock.button(deep_button, "forge-play-deep", move |s, tx| {
         if s.forge.editor.is_some() {
+            crate::typing::cancel(s);
             s.forge.playable = false;
             dock::focus(s, tx, "forge-tab-Sound");
         }
@@ -564,6 +565,7 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     let browse_button = if ready {
         dock.button(browse_button, "forge-play-browse", move |s, tx| {
             if s.forge.editor.is_some() && s.forge.picker.is_none() {
+                crate::typing::cancel(s);
                 s.forge.picker = Some(super::picker::Picker::open());
                 tx.instant();
             }
@@ -594,10 +596,11 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
     let gap = 10.;
     let captions = h >= 260.;
     let column_h = knob_size + if captions { 74. } else { 58. };
-    let content_h = 2. * pad + 20. + 28. + 2. * gap + column_h;
-    let height = h.max(content_h);
     let content_w = 2. * pad + SCALARS.len() as f32 * (knob_size + 30.);
     let width = w.max(content_w);
+    let keybed_h = super::keybed::required_height(width);
+    let content_h = 2. * pad + 20. + 28. + 3. * gap + column_h + keybed_h;
+    let height = h.max(content_h);
     let mut knobs = row().center_y().gap(8.).key("forge-play-knobs");
     for key in SCALARS {
         knobs = knobs.child(knob_column(s, e, t, key, knob_size, captions, &dock));
@@ -621,8 +624,17 @@ pub(super) fn view(s: &Studio, e: &editor::Editor, t: Tokens, w: f32, h: f32) ->
         .radius(t.panel_radius)
         .child(header)
         .child(bar)
-        .child(body);
-    let panel = dock.finish(panel);
+        .child(body)
+        .child(super::keybed::view(s, e, t, width));
+    let panel = dock
+        .finish(panel)
+        .chain_on_key(super::keybed::physical_down)
+        .chain_on_key_up(super::keybed::physical_up)
+        .chain_on_focus_within_change(|s: &mut Studio, within, _| {
+            if !within && super::keybed::eligible(s) {
+                crate::typing::cancel(s);
+            }
+        });
     if width > w || height > h {
         let inner = if width > w {
             row().size(w, height).min_h(height).scroll_x().child(panel)

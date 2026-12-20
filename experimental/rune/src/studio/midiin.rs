@@ -5,6 +5,7 @@
 use super::{Page, Palette, Studio};
 use rizzdaw_rune::controller::MidiNote as Note;
 use rizzdaw_rune::controller::forge::live_midi;
+use rizzdaw_rune::controller::monitor::Input as MonitorEvent;
 use rizzdaw_rune::midi_input::{Input, MAX_TAKE_BARS, Taken};
 use rune::{El, Tx, el};
 use std::thread::{Builder, JoinHandle};
@@ -26,6 +27,9 @@ pub struct State {
     pub monitor: bool,
     monitor_track: Option<rizz_core::TrackId>,
     monitor_generation: u64,
+    // Only gates accepted for this monitor epoch, never the recorder's full
+    // sounding set (which can span blur, Stop, or a change of instrument).
+    gates: Vec<MonitorEvent>,
     connected_id: Option<String>,
     ports: Ports,
     selected: Option<usize>,
@@ -36,14 +40,15 @@ pub struct State {
 
 fn instrument(s: &Studio) -> Option<rizz_core::TrackId> {
     let t = s.song.doc().tracks().get(s.track)?;
-    (t.native_instrument()?.enabled && live_midi(t)).then_some(t.id())
+    (t.native_instrument()?.enabled && live_midi(t) && !rizz_engine::freeze::is_frozen(t))
+        .then_some(t.id())
 }
 
 /// Arming is explicit. A different selection can never take over a running
 /// performance, even when two tracks have identical patches and names.
 pub fn monitoring(s: &Studio) -> bool {
     s.midiin.monitor
-        && matches!(s.page, Page::Record | Page::Notes)
+        && (matches!(s.page, Page::Record | Page::Notes) || crate::forge::keybed::eligible(s))
         && s.midiin.input.connected()
         && s.midiin.monitor_generation == s.midiin.input.generation()
         && !s.lost
@@ -64,7 +69,7 @@ fn disarm(s: &mut Studio) {
     s.midiin.input.clear_monitor_events();
 }
 
-fn toggle_monitor(s: &mut Studio) {
+pub(crate) fn toggle_monitor(s: &mut Studio) {
     if s.midiin.monitor {
         disarm(s);
         s.notice = "Forge monitor off".into();
@@ -99,14 +104,56 @@ fn panic_input(s: &mut Studio) {
     s.notice = "MIDI panic · all keys released".into();
 }
 
-/// Drain the projection exactly once. While warming or unfocused we still
-/// record, but a note already released must never attack on a later frame.
+pub(crate) fn reset_gates(s: &mut Studio) {
+    s.midiin.gates.clear();
+    s.midiin.input.clear_monitor_events();
+}
+
+pub(crate) fn replay(s: &Studio, events: &mut Vec<MonitorEvent>) {
+    if monitoring(s) {
+        events.extend_from_slice(&s.midiin.gates);
+    }
+}
+
+/// Coalesce channels for the key face only; the corresponding voices keep
+/// independent IDs. Deferred releases stay lit until the channel pedal lifts.
+pub(crate) fn key_state(s: &Studio, pitch: u8) -> (bool, bool) {
+    let mut held = false;
+    let mut sustained = false;
+    for event in &s.midiin.gates {
+        if let MonitorEvent::NoteOn {
+            channel,
+            pitch: key,
+            ..
+        } = *event
+            && key == pitch
+        {
+            if s.midiin.input.key_down(channel, key) {
+                held = true;
+            } else {
+                sustained = true;
+            }
+        }
+    }
+    (held, sustained)
+}
+
+// A pedal-deferred release changes the key face without changing sounding
+// count, pedal status or the monitor batch. Invalidate that frame too.
+fn held_count(s: &Studio) -> usize {
+    s.midiin.gates.iter().filter(|event| matches!(event,
+        MonitorEvent::NoteOn {channel, pitch, ..} if s.midiin.input.key_down(*channel, *pitch)
+    )).count()
+}
+
+/// Drain the projection exactly once. While warming keep just the outstanding
+/// attacks in performance order, never taps or a backlog of controller moves.
 fn route_input(s: &mut Studio, tx: &mut Tx) -> bool {
     if !monitoring(s) {
         disarm(s);
         return false;
     }
-    if tx.text_focused() || !crate::typing::ready(s) {
+    if tx.text_focused() {
         s.midiin.input.clear_monitor_events();
         return false;
     }
@@ -114,10 +161,24 @@ fn route_input(s: &mut Studio, tx: &mut Tx) -> bool {
         if events.is_empty() {
             return Ok(false);
         }
-        s.song
-            .ctl
-            .monitor_inputs(&events)
-            .map_err(|e| e.to_string())?;
+        if !crate::typing::begin(s, tx) {
+            return Ok(false);
+        }
+        if crate::typing::ready(s) {
+            s.song
+                .ctl
+                .monitor_inputs(&events)
+                .map_err(|e| e.to_string())?;
+        }
+        for event in events {
+            match event {
+                MonitorEvent::NoteOn { .. } => s.midiin.gates.push(event),
+                MonitorEvent::NoteOff { note_id, .. } => s.midiin.gates.retain(|gate| {
+                    !matches!(gate, MonitorEvent::NoteOn { note_id: id, .. } if *id == note_id)
+                }),
+                _ => {}
+            }
+        }
         Ok(true)
     });
     match result {
@@ -198,7 +259,7 @@ fn start(s: &mut Studio) {
     // start_take drains the pre-roll. Close its monitored gates too; keep
     // the prepared voice so the first recorded chord needs no new worker.
     if s.midiin.monitor {
-        s.song.ctl.panic_monitor();
+        crate::typing::reset_gates(s);
     }
     s.midiin.pending = Some(Pending {
         track,
@@ -367,7 +428,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         stop(s);
         return true;
     }
-    let before = s.midiin.input.activity();
+    let before = (s.midiin.input.activity(), held_count(s));
     if !s.midiin.input.poll(now, bpm) {
         disarm(s);
         s.notice = s.midiin.input.notice().to_owned();
@@ -375,7 +436,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     } else {
         changed |= route_input(s, tx);
     }
-    changed |= before != s.midiin.input.activity();
+    changed |= before != (s.midiin.input.activity(), held_count(s));
     // An involuntary end (overflow, reset, panic, disconnect) drops the
     // pending commit. This is an invariant, not a transition observation:
     // panics and disconnects raised inside event handlers never present a

@@ -641,8 +641,10 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
-    finished |= midiin::poll(s, tx);
     finished |= forge::poll(s, tx);
+    // Drain MIDI releases before installing a cold monitor and replaying
+    // its surviving attacks, after revalidating the editor session.
+    finished |= midiin::poll(s, tx);
     finished |= typing::poll(s, tx);
     if !cfg!(test) {
         float::restore_floats(s, tx);
@@ -1079,6 +1081,9 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
 }
 
 pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if tx.focus_within("forge-editor") && forge::keybed::physical_down(s, event, tx) {
+        return true;
+    }
     if typing::down(s, event, tx) {
         return true;
     }
@@ -1418,7 +1423,9 @@ fn main() -> anyhow::Result<()> {
     // necessary because focused controls otherwise consume Space before AppSpec::on_key.
     let mut app = app
         .on_key_capture(studio_key_capture)
-        .on_key_up_capture(typing::up)
+        .on_key_up_capture(|s, event, tx| {
+            forge::keybed::physical_up(s, event, tx) || typing::up(s, event, tx)
+        })
         .on_focus(|s, focused, _| typing::focus(s, focused))
         .settle_ready(std::time::Duration::from_secs(10), |s: &Studio| {
             !s.browser.work_active()

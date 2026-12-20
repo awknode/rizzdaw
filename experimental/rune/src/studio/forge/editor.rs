@@ -41,6 +41,7 @@ fn choose_page(s: &mut Studio, target: Target, page: Page, tx: &mut rune::Tx) {
 }
 
 pub(super) struct Editor {
+    pub(super) keybed: super::keybed::State,
     pub(super) draft: Draft,
     original: Weak<Document>,
     path: PathBuf,
@@ -126,6 +127,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
     s.forge.controls = Default::default();
     s.forge.dock_cursor = None;
     s.forge.editor = Some(Editor {
+        keybed: Default::default(),
         mappings: presets::find(draft.name())
             .and_then(|p| Preset::from_factory(p).ok())
             .map(|p| p.mappings)
@@ -199,6 +201,9 @@ pub(super) fn apply(s: &mut Studio, target: Target) {
     };
     let original = e.original.clone();
     let path = e.path.clone();
+    if s.forge.playable {
+        crate::typing::cancel(s);
+    }
     let revision = s.song.ctl.document_revision();
     s.run(move |ctl| {
         // run() may have cancelled another local gesture before this command.
@@ -253,6 +258,9 @@ pub(super) fn cancel(s: &mut Studio, target: Target) {
         && e.draft.target() == target
     {
         e.draft.cancel();
+        if s.forge.playable {
+            crate::typing::cancel(s);
+        }
         s.forge.editor = None;
         s.notice = "Forge patch cancelled".into();
     }

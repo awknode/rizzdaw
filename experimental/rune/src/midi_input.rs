@@ -351,6 +351,11 @@ impl Input {
         (self.sounding.len(), self.pedal.iter().any(|pedal| *pedal))
     }
 
+    /// Physical hold, excluding a gate deferred by the sustain pedal.
+    pub fn key_down(&self, channel: u8, pitch: u8) -> bool {
+        self.sounding.get(&(channel, pitch)) == Some(&true)
+    }
+
     pub fn wheels(&self, channel: u8) -> Wheels {
         self.wheels
             .get(channel as usize)

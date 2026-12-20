@@ -26,6 +26,8 @@ mod dock;
 mod editor;
 #[path = "forge/fresponse.rs"]
 mod fresponse;
+#[path = "forge/keybed.rs"]
+pub(crate) mod keybed;
 #[path = "forge/lfosection.rs"]
 mod lfosection;
 #[path = "forge/macstrip.rs"]
@@ -132,6 +134,7 @@ pub(super) fn can_add_track(s: &mut Studio) -> bool {
 
 /// Called only after a guarded, synchronous addition actually succeeded.
 pub(super) fn track_added(s: &mut Studio) {
+    crate::typing::cancel(s);
     s.forge = State {
         open: s.forge.open,
         ..Default::default()
@@ -283,6 +286,15 @@ pub(super) fn open_first_playable(s: &mut Studio) {
         })
     });
     if let Some(target) = found {
+        if let Some(index) = s
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .position(|t| t.id() == target.track)
+        {
+            s.select_track(index);
+        }
         playable::open(s, target);
     }
 }

@@ -139,6 +139,154 @@ fn open_playable(rt: &mut Runtime<Studio>) {
     assert!(rt.find("forge-play-filter1.cutoff").is_some());
 }
 
+/// Unlike compatibility prints, a direct instrument has a wet input on the
+/// selected track. Keep polling disabled initially to exercise cold presses.
+fn cold_keybed() -> anyhow::Result<(CopyFolder, Runtime<Studio>)> {
+    let folder = CopyFolder(
+        std::env::temp_dir().join(format!("forge-keys-{}", rizz_core::ProjectId::new())),
+    );
+    fs::create_dir(&folder.0)?;
+    let seed = Controller::create(&folder.0.join("Keys.rizz"))?;
+    let mut score = Score::load(&seed, true)?;
+    score.ctl.add_forge_track("Floor Pillow")?;
+    score.ctl.add_forge_track("Ballast")?;
+    score.reindex();
+    let mut studio = Studio::new(score);
+    super::open_first_playable(&mut studio);
+    assert!(super::keybed::eligible(&studio));
+    let mut rt = Runtime::new(studio, view, (1920., 1080.), Env::new(true, 1.));
+    rt.frame(0.016);
+    assert!(rt.find("forge-keybed-key-60").is_some());
+    Ok((folder, rt))
+}
+
+fn keybed_attacks(s: &Studio) -> Vec<(u8, i32)> {
+    let mut attacks = Vec::new();
+    super::keybed::replay(s, &mut attacks);
+    crate::midiin::replay(s, &mut attacks);
+    attacks
+        .into_iter()
+        .map(|event| {
+            let rizzdaw_rune::controller::monitor::Input::NoteOn { pitch, note_id, .. } = event
+            else {
+                panic!("unexpected release")
+            };
+            (pitch, note_id)
+        })
+        .collect()
+}
+
+#[test]
+fn keybed_cold_mixed_chord_replays_only_survivors_and_releases_independently() -> anyhow::Result<()>
+{
+    use crate::{midiin, typing};
+    let (_folder, mut rt) = cold_keybed()?;
+    let doc = rt.state.song.doc().clone();
+    let history = rt.state.song.ctl.undo_stack().undo_len();
+    let mut writer = rt.state.midiin.input.inject("Keys");
+    midiin::toggle_monitor(&mut rt.state);
+    let a = rune::KeyEvent::from(rune::Key::Text("a".into()));
+    rt.update(|s, tx| {
+        super::keybed::key_down(s, 61, tx);
+        super::keybed::key_up(s);
+        assert!(super::keybed::physical_down(s, &a, tx));
+        assert!(typing::warming(s));
+    });
+    let (x, y) = rt.find("forge-keybed-key-60").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    for packet in [[0x90, 60, 82], [0x91, 60, 81], [0x81, 60, 0]] {
+        writer.receive(0, &packet, Instant::now());
+    }
+    rt.update(|s, tx| {
+        midiin::poll(s, tx);
+    });
+    let attacks = keybed_attacks(&rt.state);
+    assert_eq!(attacks.len(), 3);
+    assert!(attacks.iter().all(|&(pitch, _)| pitch == 60));
+    assert!((0x10000..0x20000).contains(&attacks[0].1));
+    assert!(attacks[1].1 >= 0x30000);
+    assert_eq!(attacks[2].1, 0x2003c);
+    assert_eq!(midiin::key_state(&rt.state, 60), (true, false));
+    rt.poll = Some(poll);
+    await_deadline(&mut rt, "wet keybed monitor", typing::ready);
+    assert_eq!(keybed_attacks(&rt.state), attacks);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert_eq!(keybed_attacks(&rt.state), [attacks[0], attacks[2]]);
+    rt.click("forge-keybed-octave-up");
+    rt.update(|s, tx| {
+        assert!(super::keybed::physical_up(
+            s,
+            &rune::KeyEvent::from(rune::Key::Command('a')),
+            tx
+        ));
+        assert!(!super::keybed::physical_up(s, &a, tx));
+        assert!(super::keybed::physical_down(s, &a, tx));
+        assert_eq!(keybed_attacks(s)[0].0, 72);
+        assert!(super::keybed::physical_up(s, &a, tx));
+    });
+    assert_eq!(keybed_attacks(&rt.state), [attacks[2]]);
+    writer.receive(0, &[0xb0, 64, 127], Instant::now());
+    writer.receive(0, &[0x80, 60, 0], Instant::now());
+    rt.frame(0.016);
+    assert_eq!(midiin::key_state(&rt.state, 60), (false, true));
+    writer.receive(0, &[0xb0, 64, 0], Instant::now());
+    rt.frame(0.016);
+    assert!(keybed_attacks(&rt.state).is_empty());
+    assert!(!rt.state.forge.editor.as_ref().unwrap().dirty());
+    assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
+    assert_eq!(history, rt.state.song.ctl.undo_stack().undo_len());
+    Ok(())
+}
+
+#[test]
+fn keybed_blur_and_track_change_discard_stale_worker_and_sustain() -> anyhow::Result<()> {
+    use crate::typing;
+    let (_folder, mut rt) = cold_keybed()?;
+    let lane = rt.state.track;
+    rt.click("forge-keybed-pedal");
+    rt.update(|s, tx| {
+        super::keybed::key_down(s, 60, tx);
+        super::keybed::key_up(s);
+        assert_eq!(
+            s.forge
+                .editor
+                .as_ref()
+                .unwrap()
+                .keybed
+                .model()
+                .sustained_count(),
+            1
+        );
+        typing::focus(s, false);
+        super::keybed::key_down(s, 65, tx);
+        assert!(keybed_attacks(s).is_empty());
+        assert!(!s.forge.editor.as_ref().unwrap().keybed.model().pedal());
+        typing::focus(s, true);
+        super::keybed::key_down(s, 67, tx);
+        assert_eq!(keybed_attacks(s).len(), 1);
+        s.select_track(lane + 1);
+        assert!(!super::keybed::eligible(s));
+        super::keybed::key_down(s, 72, tx);
+        assert_eq!(
+            s.forge.editor.as_ref().unwrap().keybed.model().held_count(),
+            0
+        );
+        s.select_track(lane);
+        super::keybed::key_down(s, 71, tx);
+    });
+    rt.poll = Some(poll);
+    await_deadline(&mut rt, "replacement monitor", typing::ready);
+    let attacks = keybed_attacks(&rt.state);
+    assert_eq!(attacks.len(), 1);
+    assert_eq!(attacks[0].0, 71);
+    rt.state.stop_transport();
+    assert!(keybed_attacks(&rt.state).is_empty());
+    assert!(!typing::ready(&rt.state));
+    Ok(())
+}
+
 #[test]
 fn perform_empty_offers_a_reversible_factory_draft() -> anyhow::Result<()> {
     let name = rizz_dsp::forge::presets::ALL
