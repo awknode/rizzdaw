@@ -17769,18 +17769,27 @@ fn external_pluginval_validation_when_configured() {
     );
 }
 
-fn continuous_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessContext {
+fn continuous_transport_context_at_rate(
+    sample: i64,
+    music: f64,
+    tempo: f64,
+    sample_rate: u32,
+) -> ProcessContext {
     let mut context: ProcessContext = unsafe { zeroed() };
     context.state = states_and_flags_to_ffi(
         ProcessContext_::StatesAndFlags_::kPlaying
             | ProcessContext_::StatesAndFlags_::kTempoValid
             | ProcessContext_::StatesAndFlags_::kProjectTimeMusicValid,
     );
-    context.sampleRate = 48000.;
+    context.sampleRate = f64::from(sample_rate);
     context.projectTimeSamples = sample;
     context.projectTimeMusic = music;
     context.tempo = tempo;
     context
+}
+
+fn continuous_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessContext {
+    continuous_transport_context_at_rate(sample, music, tempo, 48000)
 }
 
 fn stopped_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessContext {
@@ -17792,8 +17801,12 @@ fn stopped_transport_context(sample: i64, music: f64, tempo: f64) -> ProcessCont
     context
 }
 
+fn transport_music_at_rate(sample: i64, tempo: f64, sample_rate: u32) -> f64 {
+    sample as f64 * tempo / (60. * f64::from(sample_rate))
+}
+
 fn transport_music_at(sample: i64, tempo: f64) -> f64 {
-    sample as f64 * tempo / (60. * 48000.)
+    transport_music_at_rate(sample, tempo, 48000)
 }
 
 fn cycled_transport_context(
@@ -17921,11 +17934,16 @@ fn continuous_transport_blocks() -> [(i64, i32); 3] {
     [(28_800, 1200), (30_000, 3120), (33_120, 960)]
 }
 
-fn direct_synced_lfo_render(raw: &str, blocks: &[(i64, i32)], retrigger_at_wrap: bool) -> Stereo {
+fn direct_synced_lfo_render_at_rate(
+    raw: &str,
+    blocks: &[(i64, i32)],
+    retrigger_at_wrap: bool,
+    sample_rate: u32,
+) -> Stereo {
     let mut banks = RecipeBanks::default();
     let patch = banks.bind(raw).unwrap();
     let tempo = TempoBpm::new(100.).unwrap();
-    let map = ConstantTempoMap::new(tempo, 48000).unwrap();
+    let map = ConstantTempoMap::new(tempo, sample_rate).unwrap();
     let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
     let mut direct_l = Vec::new();
     let mut direct_r = Vec::new();
@@ -17963,6 +17981,10 @@ fn direct_synced_lfo_render(raw: &str, blocks: &[(i64, i32)], retrigger_at_wrap:
         direct_r.extend(right);
     }
     (direct_l, direct_r)
+}
+
+fn direct_synced_lfo_render(raw: &str, blocks: &[(i64, i32)], retrigger_at_wrap: bool) -> Stereo {
+    direct_synced_lfo_render_at_rate(raw, blocks, retrigger_at_wrap, 48000)
 }
 
 fn plugin_synced_lfo_render(raw: &str, blocks: &[(i64, i32)]) -> Stereo {
@@ -18291,6 +18313,278 @@ fn host_project_position_matches_shared_transport_bit_exactly() {
         assert_eq!(c.setActive(0), kResultOk);
         assert_eq!(c.terminate(), kResultOk);
     }
+}
+
+fn dual_rate_jump_blocks(sample_rate: u32) -> [(i64, i32); 4] {
+    let rate = i64::from(sample_rate);
+    let anchor = rate * 3 / 5;
+    let jump = rate * 8 / 15;
+    [
+        (anchor, 256),
+        (jump, 384),
+        (anchor, 256),
+        (anchor + 256, 256),
+    ]
+}
+
+fn dual_rate_continuous_blocks(sample_rate: u32) -> [(i64, i32); 4] {
+    let rate = i64::from(sample_rate);
+    let anchor = rate * 3 / 5;
+    [
+        (anchor, 256),
+        (anchor + 256, 384),
+        (anchor + 640, 256),
+        (anchor + 896, 256),
+    ]
+}
+
+fn concat_stereo_blocks(blocks: &[Stereo]) -> Stereo {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for (block_left, block_right) in blocks {
+        left.extend_from_slice(block_left);
+        right.extend_from_slice(block_right);
+    }
+    (left, right)
+}
+
+fn render_dual_rate_block(
+    processor: &ComPtr<IAudioProcessor>,
+    sample_rate: u32,
+    base: i64,
+    frames: i32,
+    with_note: bool,
+) -> Stereo {
+    let events = if with_note {
+        vec![note_on_id(1, 69, 1, 1.)]
+    } else {
+        Vec::new()
+    };
+    let input = ComWrapper::new(Events(events))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let mut context = continuous_transport_context_at_rate(
+        base,
+        transport_music_at_rate(base, 100., sample_rate),
+        100.,
+        sample_rate,
+    );
+    process_with_context(processor, input.as_ptr(), frames, &mut context)
+}
+
+fn saved_patch_preset_name(component: &ComPtr<IComponent>) -> String {
+    let state: serde_json::Value = serde_json::from_slice(&save_state_bytes(component)).unwrap();
+    let patch: serde_json::Value = serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+    patch["preset"].as_str().unwrap().to_owned()
+}
+
+struct DualRateValidation {
+    subject_jump_exact: bool,
+    peer_jump_exact: bool,
+    peer_postchange_exact: bool,
+    subject_jump_sensitive: bool,
+    peer_jump_sensitive: bool,
+    subject_wet: bool,
+    peer_wet: bool,
+    peer_postchange_wet: bool,
+    subject_program_applied: bool,
+    peer_program_untouched: bool,
+    subject_postchange_finite: bool,
+    subject_jump_fingerprint: String,
+    peer_jump_fingerprint: String,
+    peer_postchange_fingerprint: String,
+}
+
+fn validate_dual_rate_instances() -> DualRateValidation {
+    unsafe {
+        let patch = synced_lfo_wrap_patch();
+        let subject_rate = 44100;
+        let peer_rate = 96000;
+        let subject_blocks = dual_rate_jump_blocks(subject_rate);
+        let peer_blocks = dual_rate_jump_blocks(peer_rate);
+
+        let subject = instance();
+        let peer = instance();
+        restore_patch_on_instance(&subject, &patch);
+        restore_patch_on_instance(&peer, &patch);
+        let subject_processor = subject.cast::<IAudioProcessor>().unwrap();
+        let peer_processor = peer.cast::<IAudioProcessor>().unwrap();
+        prepare_custom(
+            &subject,
+            &subject_processor,
+            384,
+            f64::from(subject_rate),
+            ProcessModes_::kRealtime,
+        );
+        prepare_custom(
+            &peer,
+            &peer_processor,
+            384,
+            f64::from(peer_rate),
+            ProcessModes_::kRealtime,
+        );
+        let subject_edit = subject.cast::<IEditController>().unwrap();
+        let peer_edit = peer.cast::<IEditController>().unwrap();
+        let peer_program_before = peer_edit.getParamNormalized(ID_PROGRAM_CHANGE).to_bits();
+        let peer_preset_before = saved_patch_preset_name(&peer);
+        let rain = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let rain_normalized = normalized_program(rain);
+
+        let mut subject_render = Vec::with_capacity(subject_blocks.len());
+        let mut peer_render = Vec::with_capacity(peer_blocks.len());
+        for block_index in 0..3 {
+            let (subject_base, subject_frames) = subject_blocks[block_index];
+            subject_render.push(render_dual_rate_block(
+                &subject_processor,
+                subject_rate,
+                subject_base,
+                subject_frames,
+                block_index == 0,
+            ));
+            let (peer_base, peer_frames) = peer_blocks[block_index];
+            peer_render.push(render_dual_rate_block(
+                &peer_processor,
+                peer_rate,
+                peer_base,
+                peer_frames,
+                block_index == 0,
+            ));
+        }
+        assert_eq!(
+            subject_edit.setParamNormalized(ID_PROGRAM_CHANGE, rain_normalized),
+            kResultOk
+        );
+        let (subject_base, subject_frames) = subject_blocks[3];
+        subject_render.push(render_dual_rate_block(
+            &subject_processor,
+            subject_rate,
+            subject_base,
+            subject_frames,
+            false,
+        ));
+        let (peer_base, peer_frames) = peer_blocks[3];
+        peer_render.push(render_dual_rate_block(
+            &peer_processor,
+            peer_rate,
+            peer_base,
+            peer_frames,
+            false,
+        ));
+
+        let subject_jump = concat_stereo_blocks(&subject_render[..3]);
+        let peer_jump = concat_stereo_blocks(&peer_render[..3]);
+        let direct_subject_jump =
+            direct_synced_lfo_render_at_rate(&patch, &subject_blocks[..3], false, subject_rate);
+        let direct_peer_jump =
+            direct_synced_lfo_render_at_rate(&patch, &peer_blocks[..3], false, peer_rate);
+        let direct_peer_all =
+            direct_synced_lfo_render_at_rate(&patch, &peer_blocks, false, peer_rate);
+        let continuous_subject = direct_synced_lfo_render_at_rate(
+            &patch,
+            &dual_rate_continuous_blocks(subject_rate)[..3],
+            false,
+            subject_rate,
+        );
+        let continuous_peer = direct_synced_lfo_render_at_rate(
+            &patch,
+            &dual_rate_continuous_blocks(peer_rate)[..3],
+            false,
+            peer_rate,
+        );
+
+        let first_block_frames = 256;
+        let peer_prechange_frames: usize = peer_blocks[..3]
+            .iter()
+            .map(|(_, frames)| *frames as usize)
+            .sum();
+        let subject_program = subject_edit.getParamNormalized(ID_PROGRAM_CHANGE);
+        let peer_program = peer_edit.getParamNormalized(ID_PROGRAM_CHANGE);
+        let subject_preset = saved_patch_preset_name(&subject);
+        let peer_preset = saved_patch_preset_name(&peer);
+        let validation = DualRateValidation {
+            subject_jump_exact: stereo_bits(&subject_jump) == stereo_bits(&direct_subject_jump),
+            peer_jump_exact: stereo_bits(&peer_jump) == stereo_bits(&direct_peer_jump),
+            peer_postchange_exact: stereo_bits(&peer_render[3])
+                == stereo_bits_from(&direct_peer_all, peer_prechange_frames),
+            subject_jump_sensitive: stereo_bits_from(&direct_subject_jump, first_block_frames)
+                != stereo_bits_from(&continuous_subject, first_block_frames),
+            peer_jump_sensitive: stereo_bits_from(&direct_peer_jump, first_block_frames)
+                != stereo_bits_from(&continuous_peer, first_block_frames),
+            subject_wet: subject_jump
+                .0
+                .iter()
+                .chain(&subject_jump.1)
+                .any(|sample| sample.abs() > 0.001),
+            peer_wet: peer_jump
+                .0
+                .iter()
+                .chain(&peer_jump.1)
+                .any(|sample| sample.abs() > 0.001),
+            peer_postchange_wet: peer_render[3]
+                .0
+                .iter()
+                .chain(&peer_render[3].1)
+                .any(|sample| sample.abs() > 0.001),
+            subject_program_applied: subject_program.to_bits() == rain_normalized.to_bits()
+                && subject_preset == "Rain Chain",
+            peer_program_untouched: peer_program.to_bits() == peer_program_before
+                && peer_preset == peer_preset_before,
+            subject_postchange_finite: subject_render[3]
+                .0
+                .iter()
+                .chain(&subject_render[3].1)
+                .all(|sample| sample.is_finite()),
+            subject_jump_fingerprint: stereo_fingerprint(&subject_jump.0, &subject_jump.1),
+            peer_jump_fingerprint: stereo_fingerprint(&peer_jump.0, &peer_jump.1),
+            peer_postchange_fingerprint: stereo_fingerprint(&peer_render[3].0, &peer_render[3].1),
+        };
+
+        assert_eq!(subject_processor.setProcessing(0), kResultOk);
+        assert_eq!(peer_processor.setProcessing(0), kResultOk);
+        terminate_instance(&subject);
+        terminate_instance(&peer);
+        validation
+    }
+}
+
+#[test]
+fn dual_rate_wet_instances_isolate_program_change_and_track_transport_jumps() {
+    let validation = validate_dual_rate_instances();
+    assert!(
+        validation.subject_jump_exact,
+        "44.1 kHz instance diverged from the shared runtime across transport jumps"
+    );
+    assert!(
+        validation.peer_jump_exact,
+        "96 kHz instance diverged from the shared runtime across transport jumps"
+    );
+    assert!(
+        validation.subject_jump_sensitive && validation.peer_jump_sensitive,
+        "the transport-jump fixture is not sensitive to the clock discontinuity"
+    );
+    assert!(
+        validation.subject_wet && validation.peer_wet && validation.peer_postchange_wet,
+        "dual-rate fixture must keep both instances audibly wet"
+    );
+    assert!(
+        validation.subject_program_applied,
+        "subject program change was not applied"
+    );
+    assert!(
+        validation.peer_program_untouched,
+        "subject program change altered the peer program or patch identity"
+    );
+    assert!(
+        validation.peer_postchange_exact,
+        "peer post-change render diverged from its uninterrupted shared-runtime reference"
+    );
+    assert!(
+        validation.subject_postchange_finite,
+        "subject rendered non-finite output after the isolated program change"
+    );
 }
 
 #[test]
@@ -19295,6 +19589,44 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
     }
+
+    let dual_rate = validate_dual_rate_instances();
+    audio_comparisons.push(serde_json::json!({
+        "name": "dual_rate_wet_instances_program_isolation_transport_jumps",
+        "patch": "global 1/32 synced LFO to osc1.level probe derived from Wobble 1/8T",
+        "subject_sample_rate": 44100,
+        "peer_sample_rate": 96000,
+        "transport_blocks": "0.6s, jump to 0.533333s, jump to 0.6s, then continue; rates scale sample positions",
+        "execution": "first three blocks interleave subject and peer so both are wet before the subject-only program change; the fourth block follows the change",
+        "subject_jump_exact": dual_rate.subject_jump_exact,
+        "peer_jump_exact": dual_rate.peer_jump_exact,
+        "subject_jump_sensitive": dual_rate.subject_jump_sensitive,
+        "peer_jump_sensitive": dual_rate.peer_jump_sensitive,
+        "subject_wet": dual_rate.subject_wet,
+        "peer_wet": dual_rate.peer_wet,
+        "peer_postchange_wet": dual_rate.peer_postchange_wet,
+        "subject_program": "Rain Chain before the post-change block only",
+        "subject_program_applied": dual_rate.subject_program_applied,
+        "peer_program_untouched": dual_rate.peer_program_untouched,
+        "peer_postchange_exact": dual_rate.peer_postchange_exact,
+        "subject_postchange_finite": dual_rate.subject_postchange_finite,
+        "subject_jump_fingerprint": dual_rate.subject_jump_fingerprint,
+        "peer_jump_fingerprint": dual_rate.peer_jump_fingerprint,
+        "peer_postchange_fingerprint": dual_rate.peer_postchange_fingerprint,
+        "comparison": "each rate is bit-compared with its own shared ForgeNode live-position reference; the peer post-change block is bit-compared with the uninterrupted 96 kHz reference",
+        "passed": dual_rate.subject_jump_exact
+            && dual_rate.peer_jump_exact
+            && dual_rate.peer_postchange_exact
+            && dual_rate.subject_jump_sensitive
+            && dual_rate.peer_jump_sensitive
+            && dual_rate.subject_wet
+            && dual_rate.peer_wet
+            && dual_rate.peer_postchange_wet
+            && dual_rate.subject_program_applied
+            && dual_rate.peer_program_untouched
+            && dual_rate.subject_postchange_finite,
+        "max_abs_difference": 0.0
+    }));
 
     let host_undo = validate_host_undo_cancellation_traces();
     assert!(

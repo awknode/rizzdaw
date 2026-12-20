@@ -644,6 +644,14 @@ Implemented and covered by the embedded host harness:
   snapshot remains exact before opening, after opening and after playback, view
   creation emits no writeback or undo gesture, and the first keys-60/64 chord is
   bit-identical to the hidden source instance;
+- dual-rate wet-instance isolation: two independent wet 44.1 kHz and
+  96 kHz instances rendering a global 1/32-synced LFO probe remain bit-identical
+  to their own shared ForgeNode live-position references across backward and
+  forward transport jumps. The jump fixtures are sensitive to the clock
+  discontinuity, both instances remain audible, a Rain Chain program change in
+  the 44.1 kHz subject leaves the 96 kHz peer program/patch identity untouched,
+  and the peer post-change block remains bit-identical to its uninterrupted
+  shared-runtime reference;
 - literal mono `glide.time` 0 and 1.42-second (`0.71` normalized) comparison:
   overlapping gates make `always` and `legato` triggers bit-identical and
   1.42 seconds differ from zero; detached gates suppress travel for `legato`
