@@ -245,7 +245,14 @@ zero-frame parameter flushes and a 4096-frame render. Each row counts
 same-thread allocator calls inside one actual VST3 `process` callback after
 setup/input construction and before teardown; the expected count is zero. A
 teardown test verifies the retired state remains queued during the callback and
-is reclaimed by control-thread termination. This is necessary evidence but not
+is reclaimed by control-thread termination. A dense irregular burst regression
+additionally drives contiguous 17/127/512-frame blocks with 17, 127 and 128
+cutoff points respectively. The concatenated plugin output is bit-identical to
+the shared `ForgeNode` control-hook reference across those block boundaries,
+the final point at sample 655 becomes the persistent host parameter value, and
+all three actual `process` callbacks together perform zero allocator calls.
+The machine-readable parity report records the point counts, final host value,
+comparison result and allocator count. This is necessary evidence but not
 a substitute for external host stress validation or for measurements of any
 future deterministic program-transition implementation.
 
@@ -625,8 +632,9 @@ Implemented and covered by the embedded host harness:
   every canonical factory preset across deterministic key/velocity/sample-rate
   matrix cases, the five historical control tuples in fresh instances, all
   seven live matrix destinations across three representative routing presets
-  plus wheel/pressure/bend under sample-offset automation, dense 17-point and
-  irregular-block cutoff automation, host project position,
+  plus wheel/pressure/bend under sample-offset automation, dense 17-point,
+  irregular-block and dense irregular 17/127/512-block cutoff automation,
+  host project position,
   continuous-then-loopback transport across three preset/key/velocity
   combinations and realtime/prefetch/offline processing modes, focused
   low/mid/high key and velocity combinations, sustain retrigger/release,

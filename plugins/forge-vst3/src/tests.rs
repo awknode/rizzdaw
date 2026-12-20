@@ -12653,7 +12653,7 @@ fn compiled_shared_object_loads_and_renders_through_host_abi() {
     }
 }
 
-struct Queue(u32, &'static [(i32, f64)]);
+struct Queue(u32, Vec<(i32, f64)>);
 impl Class for Queue {
     type Interfaces = (IParamValueQueue,);
 }
@@ -12700,13 +12700,22 @@ impl IParameterChangesTrait for Changes {
 fn changes_many(queues: &[(u32, &'static [(i32, f64)])]) -> ComPtr<IParameterChanges> {
     let queues = queues
         .iter()
-        .map(|&(id, points)| ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap())
+        .map(|&(id, points)| {
+            ComWrapper::new(Queue(id, points.to_vec()))
+                .to_com_ptr()
+                .unwrap()
+        })
         .collect();
     ComWrapper::new(Changes(queues)).to_com_ptr().unwrap()
 }
 
 fn changes(id: u32, points: &'static [(i32, f64)]) -> ComPtr<IParameterChanges> {
     changes_many(&[(id, points)])
+}
+
+fn owned_changes(id: u32, points: Vec<(i32, f64)>) -> ComPtr<IParameterChanges> {
+    let queues = vec![ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap()];
+    ComWrapper::new(Changes(queues)).to_com_ptr().unwrap()
 }
 
 unsafe fn flush_zero_frame_param(
@@ -18582,6 +18591,32 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "max_abs_difference": 0.0
     }));
 
+    let dense_irregular = validate_dense_irregular_queues();
+    assert!(
+        dense_irregular.bit_exact,
+        "report dense irregular-block automation case failed"
+    );
+    assert_eq!(
+        dense_irregular.allocation_count, 0,
+        "report dense irregular-block automation allocated in the audio callback"
+    );
+    audio_comparisons.push(serde_json::json!({
+        "name": "dense_irregular_cutoff_automation_17_127_512",
+        "control": "filter1.cutoff",
+        "frames": dense_irregular.total_frames,
+        "sample_rate": 48000,
+        "block_frames": [17, 127, 512],
+        "automation_points": dense_irregular.point_counts,
+        "allocator_calls": dense_irregular.allocation_count,
+        "final_parameter_point": dense_irregular.expected_final,
+        "observed_final_parameter": dense_irregular.final_parameter,
+        "comparison": "bitwise stereo f32 against ForgeNode ControlHook across dense irregular block boundaries",
+        "passed": dense_irregular.bit_exact
+            && dense_irregular.allocation_count == 0
+            && dense_irregular.final_parameter.to_bits() == dense_irregular.expected_final.to_bits(),
+        "max_abs_difference": 0.0
+    }));
+
     let performance_results = render_performance_automation_batch();
     for (control, passed) in [WHEEL, PRESSURE, BEND].into_iter().zip(performance_results) {
         let key = [
@@ -18917,6 +18952,12 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 "control": "filter1.cutoff",
                 "block_frames": [64, 32, 128, 32],
                 "comparison": "bitwise stereo f32 against ForgeNode ControlHook across block boundaries, including one unqueued block"
+            },
+            "dense_irregular_block_automation": {
+                "control": "filter1.cutoff",
+                "block_frames": [17, 127, 512],
+                "points_per_block": [17, 127, 128],
+                "comparison": "bitwise stereo f32 against ForgeNode ControlHook across dense irregular block boundaries, with final host value and zero allocator calls"
             },
             "transport_loop": {
                 "case_count": 3,
@@ -24170,6 +24211,130 @@ fn render_irregular_block_automation_comparison() -> bool {
         );
         stereo_bits(&(plugin_left, plugin_right)) == stereo_bits(&direct)
     }
+}
+
+struct DenseIrregularQueueValidation {
+    bit_exact: bool,
+    allocation_count: u64,
+    final_parameter: f64,
+    expected_final: f64,
+    point_counts: [usize; 3],
+    total_frames: usize,
+}
+
+fn dense_irregular_points(frames: usize) -> Vec<(i32, f64)> {
+    let count = frames.min(MAX_POINTS);
+    let mut points: Vec<_> = (0..count)
+        .map(|index| {
+            let offset = if count == 1 {
+                0
+            } else {
+                (index * (frames - 1) / (count - 1)) as i32
+            };
+            let wave = ((index * 37 + frames * 11) % 97) as f64 / 96.;
+            (offset, 0.08 + 0.84 * wave)
+        })
+        .collect();
+    assert!(
+        points.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "dense irregular offsets must be strictly increasing"
+    );
+    assert_eq!(points.len(), count);
+    assert_eq!(points.last().unwrap().0, frames as i32 - 1);
+    points.shrink_to_fit();
+    points
+}
+
+fn validate_dense_irregular_queues() -> DenseIrregularQueueValidation {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        const BLOCKS: [usize; 3] = [17, 127, 512];
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        prepare(&c, &p, 512);
+        let point_vectors: Vec<_> = BLOCKS.into_iter().map(dense_irregular_points).collect();
+        let point_slices: Vec<&[(i32, f64)]> = point_vectors.iter().map(Vec::as_slice).collect();
+        let automations: Vec<_> = point_vectors
+            .iter()
+            .map(|points| owned_changes(ID_FILTER1_CUTOFF, points.clone()))
+            .collect();
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut blocks: Vec<_> = BLOCKS
+            .iter()
+            .map(|&frames| (vec![0.; frames], vec![0.; frames]))
+            .collect();
+        let ((), allocation_count) = rizz_engine::alloc_guard::count_allocations(|| {
+            for (index, &frames) in BLOCKS.iter().enumerate() {
+                let (left, right) = &mut blocks[index];
+                let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+                let mut output = bus(&mut channels);
+                let mut data = ProcessData {
+                    numSamples: frames as i32,
+                    numOutputs: 1,
+                    outputs: &mut output,
+                    inputEvents: if index == 0 { on.as_ptr() } else { null_mut() },
+                    inputParameterChanges: automations[index].as_ptr(),
+                    symbolicSampleSize: FLOAT,
+                    ..zeroed()
+                };
+                assert_eq!(p.process(&mut data), kResultOk);
+            }
+        });
+        let final_parameter = ctrl.getParamNormalized(ID_FILTER1_CUTOFF);
+        assert_eq!(p.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+
+        let mut plugin_left = Vec::new();
+        let mut plugin_right = Vec::new();
+        for (left, right) in blocks {
+            plugin_left.extend(left);
+            plugin_right.extend(right);
+        }
+        let mut specs = Vec::with_capacity(BLOCKS.len());
+        let mut base = 0i64;
+        for (&frames, points) in BLOCKS.iter().zip(&point_slices) {
+            specs.push((base, frames, *points));
+            base += frames as i64;
+        }
+        let direct = direct_automation_blocks(0, &specs);
+        let expected_final = point_slices
+            .last()
+            .and_then(|points| points.last())
+            .unwrap()
+            .1;
+        DenseIrregularQueueValidation {
+            bit_exact: stereo_bits(&(plugin_left, plugin_right)) == stereo_bits(&direct),
+            allocation_count,
+            final_parameter,
+            expected_final,
+            point_counts: BLOCKS.map(|frames| frames.min(MAX_POINTS)),
+            total_frames: BLOCKS.iter().sum(),
+        }
+    }
+}
+
+#[test]
+fn dense_irregular_host_queues_reach_final_point_without_callback_allocation() {
+    let validation = validate_dense_irregular_queues();
+    assert!(
+        validation.bit_exact,
+        "dense 17/127/512-block automation diverged from the shared control hook"
+    );
+    assert_eq!(
+        validation.allocation_count, 0,
+        "dense irregular host queues allocated in the audio callback"
+    );
+    assert_eq!(
+        validation.final_parameter.to_bits(),
+        validation.expected_final.to_bits(),
+        "final dense parameter point did not become the persistent host value"
+    );
+    assert_eq!(validation.point_counts, [17, 127, 128]);
+    assert_eq!(validation.total_frames, 656);
 }
 
 #[test]
