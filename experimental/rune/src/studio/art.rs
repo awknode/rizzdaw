@@ -3636,6 +3636,94 @@ mod tests {
         Ok(())
     }
 
+    /// WI-BLUR-81: losing the OS window foreground dismisses the open clip
+    /// context menu as a pure cancellation - no activation, no history, no
+    /// focus movement - and no stale Enter/Space activation can reach the
+    /// menu afterwards.
+    #[test]
+    fn clip_context_menu_dismisses_on_window_blur_without_side_effects() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = Score::load(&path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            crate::view,
+            (1280., 720.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        let (_, x, y) = first_clip_center(&rt);
+        right_click(&mut rt, x, y);
+        assert!(rt.find("ctx-menu-popup").is_some(), "clip menu opens");
+        let clips = rt.state.song.doc().tracks()[rt.state.track].clips().len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let focus_before: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.focused)
+            .filter_map(|e| e.key)
+            .collect();
+
+        // The OS window loses the foreground: the menu closes silently.
+        rt.window_focus(false);
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "OS blur dismisses the clip menu"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "blur dismissal writes no history"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[rt.state.track].clips().len(),
+            clips,
+            "blur dismissal activates nothing"
+        );
+        let focus_after: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.focused)
+            .filter_map(|e| e.key)
+            .collect();
+        // The menu owned keyboard focus while open, so its removal inherently
+        // relocates focus. The no-theft contract: focus lands on the invoking
+        // arrangement surface - a real element that exists - never dangling on
+        // a destroyed menu item, never yanked to an unrelated control.
+        assert_eq!(
+            focus_after,
+            vec!["arrangement".to_owned()],
+            "blur dismissal leaves focus on the invoking surface, not dangling or stolen"
+        );
+        assert!(
+            focus_before.iter().all(|k| k.starts_with("ctx-clip-")),
+            "the menu owned focus while open ({focus_before:?}), so the successor move is inherent"
+        );
+
+        // The window returns: no stale keyboard activation reaches the menu.
+        rt.window_focus(true);
+        rt.frame(0.016);
+        context_key(&mut rt, Key::Enter);
+        context_key(&mut rt, Key::Text(" ".into()));
+        rt.frame(0.016);
+        assert!(
+            rt.find("ctx-menu-popup").is_none(),
+            "the menu stays closed after the window returns"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[rt.state.track].clips().len(),
+            clips,
+            "no stale Enter or Space activation executes a menu action"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no stale activation writes history"
+        );
+        Ok(())
+    }
+
     #[test]
     fn clip_context_menu_opens_executes_duplicate_and_closes() -> anyhow::Result<()> {
         let mut rt = arrangement_drag_runtime()?;

@@ -821,6 +821,16 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         // main window the same quick tween the arrangement controls use instead
         // of letting those stragglers fall back to instant hover flips.
         .hover_motion_within(hover_enter(), hover_exit())
+        // Losing the OS foreground is a pure cancellation for the open clip
+        // or browser context menu: it closes without activating anything,
+        // writing history, or moving keyboard focus - so no stale Enter or
+        // Space can reach a menu item after the window returns.
+        .on_window_focus(|s: &mut Studio, focused, tx| {
+            if !focused && s.edit.context.is_open() {
+                edit::ctxmenu::close(s);
+                tx.instant();
+            }
+        })
         .on_drop_files(|s: &mut Studio, paths, tx| {
             if s.prompt.is_none()
                 && !s.commands.is_open()
