@@ -467,6 +467,12 @@ fn roving_item(
     element
 }
 
+/// Latch peaks during Devices/Notes performance too. Switching to the mixer
+/// cancels the keybed, so waiting for a strip redraw can miss the whole note.
+pub(super) fn measure(s: &mut Studio, frame: Option<&Telemetry>) {
+    s.mix.meters.get_mut().update(frame);
+}
+
 #[derive(Default)]
 struct Meters {
     last: Option<(u64, Instant)>,

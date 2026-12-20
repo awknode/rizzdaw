@@ -38,6 +38,30 @@ pub struct Telemetry {
 
 type Prepared = (EngineConfig, EngineHandle, RetireQueue);
 
+/// UI-side fold: each block contributes both channel maxima, even when a
+/// short transient is followed by silence before the next Studio poll.
+/// RMS is the last block's reading (the queue does not carry block lengths).
+#[derive(Default)]
+struct MeterWindow {
+    serial: u64,
+    frames: HashMap<MeterTarget, MeterFrame>,
+}
+
+impl MeterWindow {
+    fn drain(&mut self, mut frames: impl Iterator<Item = MeterFrame>) {
+        let Some(first) = frames.next() else { return };
+        self.serial = self.serial.wrapping_add(1);
+        self.frames.clear();
+        for frame in std::iter::once(first).chain(frames) {
+            let bus = self.frames.entry(frame.target).or_insert(frame);
+            bus.peak_l = bus.peak_l.max(frame.peak_l);
+            bus.peak_r = bus.peak_r.max(frame.peak_r);
+            bus.rms_l = frame.rms_l;
+            bus.rms_r = frame.rms_r;
+        }
+    }
+}
+
 struct Renderer {
     engine: Option<Engine>,
     positions: Vec<i64>,
@@ -170,9 +194,7 @@ pub(super) struct Audio {
     pub map: ConstantTempoMap,
     pub cache: Arc<MediaCache>,
     project: PathBuf,
-    master: Option<MeterFrame>,
-    tracks: HashMap<TrackId, MeterFrame>,
-    meter_serial: u64,
+    meters: MeterWindow,
     // Drop only after the engine, pinned plan and retire collector.
     pub(super) plugins: super::plugins::Rack,
 }
@@ -278,9 +300,7 @@ impl Audio {
             map,
             cache,
             project: path.to_path_buf(),
-            master: None,
-            tracks: HashMap::new(),
-            meter_serial: 0,
+            meters: MeterWindow::default(),
             plugins: Default::default(),
         })
     }
@@ -420,18 +440,13 @@ impl Audio {
         status.block_size = backend.block_size;
         status.xrun_count = status.xrun_count.saturating_add(backend.xrun_count);
         status.fault_reset |= backend.fault_reset;
-        let mut fresh = false;
-        while let Some(frame) = self.handle.pop_meter() {
-            fresh = true;
-            match frame.target {
-                MeterTarget::Track(id) => {
-                    self.tracks.insert(id, frame);
-                }
-                MeterTarget::Master => self.master = Some(frame),
+        self.meters
+            .drain(std::iter::from_fn(|| self.handle.pop_meter()));
+        let mut tracks = HashMap::with_capacity(self.meters.frames.len());
+        for &frame in self.meters.frames.values() {
+            if let MeterTarget::Track(id) = frame.target {
+                tracks.insert(id, frame);
             }
-        }
-        if fresh {
-            self.meter_serial = self.meter_serial.wrapping_add(1);
         }
         let mut scope = Vec::new();
         while let Some(sample) = self.handle.pop_scope() {
@@ -440,9 +455,9 @@ impl Audio {
         Telemetry {
             status,
             position_ticks,
-            tracks: self.tracks.clone(),
-            master: self.master,
-            meter_serial: self.meter_serial,
+            tracks,
+            master: self.meters.frames.get(&MeterTarget::Master).copied(),
+            meter_serial: self.meters.serial,
             scope,
             null_audio: !matches!(
                 self.io.as_ref().map(AudioIo::state),

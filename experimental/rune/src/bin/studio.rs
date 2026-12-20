@@ -730,6 +730,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
         return finished;
     }
     let info = s.song.ctl.telemetry();
+    mix::measure(s, Some(&info));
     if info.device_lost || info.status.fault_reset {
         typing::cancel(s);
         automation::cancel(s);

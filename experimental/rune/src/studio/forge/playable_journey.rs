@@ -88,6 +88,29 @@ fn runtime(source: &Path) -> anyhow::Result<Runtime<Studio>> {
     Ok(rt)
 }
 
+/// The keybed feeds a live MIDI slot before its inserts. `forge_project`
+/// intentionally creates compatibility prints, which have no such input.
+fn monitored_project() -> anyhow::Result<(CopyFolder, Runtime<Studio>)> {
+    let folder = CopyFolder(
+        std::env::temp_dir().join(format!("rune-wet-meter-{}", rizz_core::ProjectId::new())),
+    );
+    fs::create_dir(&folder.0)?;
+    let seed = Controller::create(&folder.0.join("Seed.rizz"))?;
+    let mut ctl = Controller::open(&seed, true)?;
+    let track = ctl.project().tracks()[0].id();
+    ctl.import_midi(track, &midi_file(&folder.0)?)?;
+    ctl.assign_live_preset(track, "Floor Pillow")?;
+    let source = folder.0.join("Monitor.rizz");
+    ctl.save_as(&source)?;
+    drop(ctl);
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    assert!(super::keybed::eligible(&rt.state));
+    assert_eq!(rt.state.song.doc().tracks()[0].id(), track);
+    assert!(!rt.state.playing);
+    Ok((folder, rt))
+}
+
 fn key(rt: &mut Runtime<Studio>, key: rune::Key) {
     let event = rune::KeyEvent {
         key,
@@ -136,18 +159,28 @@ fn pump_for(rt: &mut Runtime<Studio>, millis: u64) {
 /// out an envelope tail.
 #[test]
 fn monitored_peak_hold_persists_until_explicit_reset_on_track_and_master() -> anyhow::Result<()> {
-    let preset = rizz_dsp::forge::presets::ALL[0].name;
-    let (_cleanup, source) = forge_project("peak-hold", &[preset])?;
-    let mut rt = runtime(&source)?;
-    open_playable(&mut rt);
+    let (_cleanup, mut rt) = monitored_project()?;
     let track = rt.state.song.doc().tracks()[0].id();
     let track_peak_key = format!("mix-peak-{track}");
 
     let (x, y) = element_center(&rt, "forge-keybed-key-60");
     rt.pointer_down(x, y);
     rt.frame(0.016);
-    // Let the monitored note latch real measured peaks, then show the mixer.
-    pump_for(&mut rt, 700);
+    await_deadline(
+        &mut rt,
+        "track and master measurement before opening Mixer",
+        |s| {
+            s.frame.as_ref().is_some_and(|frame| {
+                frame
+                    .tracks
+                    .get(&track)
+                    .is_some_and(|m| m.peak_l.max(m.peak_r) > 0.001)
+                    && frame.master.is_some_and(|m| m.peak_l.max(m.peak_r) > 0.001)
+            })
+        },
+    );
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
     rt.click("bottom-tab-mixer");
     rt.frame(0.016);
     pump_for(&mut rt, 500);
@@ -197,8 +230,6 @@ fn monitored_peak_hold_persists_until_explicit_reset_on_track_and_master() -> an
             "{key} must clear on the explicit reset, got: {label}"
         );
     }
-    rt.pointer_up(x, y);
-    rt.frame(0.016);
     drop(rt);
     Ok(())
 }
@@ -234,10 +265,7 @@ fn element_center(rt: &Runtime<Studio>, key: &str) -> (f32, f32) {
 /// that bypasses those measured buses cannot satisfy this witness.
 #[test]
 fn keybed_monitor_peak_reaches_track_and_master_while_stopped() -> anyhow::Result<()> {
-    let preset = rizz_dsp::forge::presets::ALL[0].name;
-    let (_cleanup, source) = forge_project("monitor-meter", &[preset])?;
-    let mut rt = runtime(&source)?;
-    open_playable(&mut rt);
+    let (_cleanup, mut rt) = monitored_project()?;
     let track = rt.state.song.doc().tracks()[0].id();
     assert!(!rt.state.playing, "fixture transport starts stopped");
 

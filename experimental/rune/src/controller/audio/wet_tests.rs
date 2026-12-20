@@ -10,6 +10,45 @@ use rizz_engine::forge_score::LIVE_MIDI_KEY;
 use serde_json::json;
 
 const FRAMES: usize = 2048;
+
+#[test]
+fn meter_window_retains_short_overs_on_each_channel_only_until_the_next_drain() {
+    let mut window = MeterWindow::default();
+    let master = MeterTarget::Master;
+    let track = MeterTarget::Track(TrackId::new());
+    let frame = |target, peak_l, peak_r| MeterFrame {
+        target,
+        peak_l,
+        peak_r,
+        rms_l: peak_l / 2.,
+        rms_r: peak_r / 2.,
+    };
+    window.drain(
+        [
+            frame(master, 1.25, 0.),
+            frame(track, 0.25, 0.75),
+            frame(master, 0., 1.125),
+            frame(master, 0., 0.),
+        ]
+        .into_iter(),
+    );
+    assert_eq!(window.frames[&track], frame(track, 0.25, 0.75));
+    assert_eq!(
+        window.frames[&master],
+        MeterFrame {
+            peak_l: 1.25,
+            peak_r: 1.125,
+            ..frame(master, 0., 0.)
+        }
+    );
+    window.drain(std::iter::empty());
+    assert_eq!(window.serial, 1);
+    assert_eq!(window.frames[&master].peak_l, 1.25);
+    window.drain(std::iter::once(frame(master, 0., 0.)));
+    assert_eq!(window.serial, 2);
+    assert_eq!(window.frames[&master], frame(master, 0., 0.));
+    assert!(!window.frames.contains_key(&track));
+}
 const ON: Input = Input::NoteOn {
     sample: 0,
     channel: 0,
