@@ -131,8 +131,9 @@ fn cent_unit(unit: &str) -> bool {
 /// are accepted. Grouping-shaped commas are rejected in standalone amounts,
 /// where `1,000 cents` is ambiguous; inside a composite cents remainder they
 /// are decimal commas because thousands grouping has no remainder meaning.
-/// One leading sign applies to the complete composite value; signed component
-/// pieces are rejected as ambiguous.
+/// Composite cent remainders must be below one semitone. One leading sign
+/// applies to the complete composite value; signed component pieces are
+/// rejected as ambiguous.
 pub fn parse_pitch_cents(text: &str) -> Result<f64, String> {
     let invalid = || "Enter pitch as semitones/cents".to_owned();
     let text = text.trim().replace('−', "-");
@@ -169,6 +170,9 @@ pub fn parse_pitch_cents(text: &str) -> Result<f64, String> {
             if !semitone_unit(&semitone_unit_text.to_ascii_lowercase())
                 || !cent_unit(&cent_unit_text.to_ascii_lowercase())
             {
+                return Err(invalid());
+            }
+            if cents >= 100. {
                 return Err(invalid());
             }
             semitones * 100. + cents
@@ -212,6 +216,8 @@ mod tests {
         assert_eq!(parse_pitch_cents("25,00").unwrap(), 25.);
         assert_eq!(parse_pitch_cents("+0st25,125ct").unwrap(), 25.125);
         assert!(parse_pitch_cents("25,125 ct").is_err());
+        assert!(parse_pitch_cents("+0st100ct").is_err());
+        assert_eq!(parse_pitch_cents("+0st99,999ct").unwrap(), 99.999);
         assert_eq!(
             parse_pitch_cents("-0st0ct").unwrap().to_bits(),
             0.0f64.to_bits()
