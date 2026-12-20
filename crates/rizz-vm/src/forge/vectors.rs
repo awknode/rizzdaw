@@ -2712,7 +2712,7 @@ fn validate_pitch_exact_entry_vectors(
         commit_fresh_detune_entry(target, semitone_input)?;
     let maximum_input = "1 st";
     let (maximum_normalized, maximum_readout) = commit_fresh_detune_entry(target, maximum_input)?;
-    let localized_composite_input = "+0st25,00ct";
+    let localized_composite_input = "+0st25,125ct";
     let (localized_composite_normalized, _) =
         commit_fresh_detune_entry(target, localized_composite_input)?;
     let negative_rejected_nonmutating = rejected_detune_entry_nonmutating(target, "-0st1ct")?;
@@ -3192,7 +3192,7 @@ pub fn validate_oscillator_section_vectors(
         && pitch_exact_entry.semitone_readout == "+0st50.00ct"
         && pitch_exact_entry.maximum_normalized == 1.
         && pitch_exact_entry.maximum_readout == "+1st0.00ct"
-        && (pitch_exact_entry.localized_composite_normalized - 0.25).abs() <= VECTOR_EPSILON
+        && (pitch_exact_entry.localized_composite_normalized - 0.25125).abs() <= VECTOR_EPSILON
         && pitch_exact_entry.negative_rejected_nonmutating
         && pitch_exact_entry.ambiguous_grouping_rejected_nonmutating
         && pitch_exact_entry.malformed_rejected_nonmutating

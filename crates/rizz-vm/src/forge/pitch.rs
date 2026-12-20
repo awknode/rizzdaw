@@ -87,12 +87,12 @@ pub(crate) fn comma_grouping_candidate(text: &str) -> Option<String> {
     Some(format!("{sign}{}", parts.concat()))
 }
 
-fn pitch_number(text: &str) -> Option<f64> {
+fn pitch_number(text: &str, reject_grouping_shape: bool) -> Option<f64> {
     let text = text.trim();
     if text.is_empty() || text.contains('+') || text.contains('-') {
         return None;
     }
-    if comma_grouping_candidate(text).is_some() {
+    if reject_grouping_shape && comma_grouping_candidate(text).is_some() {
         return None;
     }
     text.replace(',', ".")
@@ -128,8 +128,11 @@ fn cent_unit(unit: &str) -> bool {
 /// Parse a signed pitch offset into cents. Accepted exact-entry forms are the
 /// canonical composite (`+0st25.00ct`), decimal semitones (`0.25 st`),
 /// cents (`25 ct` or `25 cents`) and bare cent numbers (`25`). Decimal commas
-/// are accepted. One leading sign applies to the complete composite value;
-/// signed component pieces are rejected as ambiguous.
+/// are accepted. Grouping-shaped commas are rejected in standalone amounts,
+/// where `1,000 cents` is ambiguous; inside a composite cents remainder they
+/// are decimal commas because thousands grouping has no remainder meaning.
+/// One leading sign applies to the complete composite value; signed component
+/// pieces are rejected as ambiguous.
 pub fn parse_pitch_cents(text: &str) -> Result<f64, String> {
     let invalid = || "Enter pitch as semitones/cents".to_owned();
     let text = text.trim().replace('−', "-");
@@ -148,9 +151,9 @@ pub fn parse_pitch_cents(text: &str) -> Result<f64, String> {
     }
     let tokens = spaced_pitch_tokens(body);
     let cents = match tokens.as_slice() {
-        [number] => pitch_number(number).ok_or_else(invalid)?,
+        [number] => pitch_number(number, true).ok_or_else(invalid)?,
         [number, unit] => {
-            let number = pitch_number(number).ok_or_else(invalid)?;
+            let number = pitch_number(number, true).ok_or_else(invalid)?;
             let unit = unit.to_ascii_lowercase();
             if semitone_unit(&unit) {
                 number * 100.
@@ -161,8 +164,8 @@ pub fn parse_pitch_cents(text: &str) -> Result<f64, String> {
             }
         }
         [semitones, semitone_unit_text, cents, cent_unit_text] => {
-            let semitones = pitch_number(semitones).ok_or_else(invalid)?;
-            let cents = pitch_number(cents).ok_or_else(invalid)?;
+            let semitones = pitch_number(semitones, true).ok_or_else(invalid)?;
+            let cents = pitch_number(cents, false).ok_or_else(invalid)?;
             if !semitone_unit(&semitone_unit_text.to_ascii_lowercase())
                 || !cent_unit(&cent_unit_text.to_ascii_lowercase())
             {
@@ -207,6 +210,8 @@ mod tests {
         assert!(parse_pitch_cents("1,000 cents").is_err());
         assert_eq!(parse_pitch_cents("0,500").unwrap(), 0.5);
         assert_eq!(parse_pitch_cents("25,00").unwrap(), 25.);
+        assert_eq!(parse_pitch_cents("+0st25,125ct").unwrap(), 25.125);
+        assert!(parse_pitch_cents("25,125 ct").is_err());
         assert_eq!(
             parse_pitch_cents("-0st0ct").unwrap().to_bits(),
             0.0f64.to_bits()
