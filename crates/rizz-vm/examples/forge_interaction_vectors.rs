@@ -184,6 +184,14 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let replacement_confirmation = match vectors::validate_replacement_confirmation_vectors(target)
+    {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -209,6 +217,7 @@ fn main() {
             "macro_base_case_count": macro_base.case_count,
             "portable_bank_case_count": portable_bank.provenance_case_count,
             "peak_indicator_reset_focus_order": peak_indicator.reset_focus_order,
+            "replacement_confirmation_case_count": replacement_confirmation.case_count,
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
@@ -232,6 +241,7 @@ fn main() {
             "macro_base": macro_base,
             "portable_bank": portable_bank,
             "peak_indicator": peak_indicator,
+            "replacement_confirmation": replacement_confirmation,
         }))
         .expect("serialize vector reports")
     );

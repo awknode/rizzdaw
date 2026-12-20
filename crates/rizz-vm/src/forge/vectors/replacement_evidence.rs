@@ -1,0 +1,198 @@
+//! Deterministic preset-replacement confirmation witnesses.
+
+use super::super::browser::PresetBrowser;
+use super::super::replacement::{
+    ReplacementAction, ReplacementConfirmation, ReplacementFocusTarget, ReplacementOriginKind,
+    assess_preset_replacement,
+};
+use super::super::{Draft, Preset, Target, json};
+use serde::Serialize;
+
+/// Machine-readable evidence for replacement confirmation decisions and cancellation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ReplacementConfirmationVectorReport {
+    pub case_count: usize,
+    pub clean_factory_action: ReplacementAction,
+    pub clean_factory_origin_kind: ReplacementOriginKind,
+    pub clean_factory_origin_missing: bool,
+    pub custom_available_action: ReplacementAction,
+    pub custom_available_origin_kind: ReplacementOriginKind,
+    pub custom_available_origin_missing: bool,
+    pub pristine_custom_action: ReplacementAction,
+    pub missing_origin_action: ReplacementAction,
+    pub missing_origin_kind: ReplacementOriginKind,
+    pub missing_origin_missing: bool,
+    pub missing_cancel_candidate: String,
+    pub missing_cancel_focus: ReplacementFocusTarget,
+    pub missing_cancel_preserves_patch: bool,
+    pub missing_cancel_consumed_once: bool,
+    pub pending_rejects_second_request: bool,
+    pub dirty_action: ReplacementAction,
+    pub dirty_origin_kind: ReplacementOriginKind,
+    pub dirty_cancel_preserves_patch: bool,
+    pub same_clean_action: ReplacementAction,
+    pub same_dirty_action: ReplacementAction,
+    pub same_dirty_candidate: String,
+    pub confirm_returns_candidate_once: bool,
+    pub confirmed_selection_applies_canonical_browser_choice: bool,
+    pub semantic_contract: &'static str,
+}
+
+fn factory(name: &str) -> Preset {
+    Preset::from_factory(rizz_dsp::forge::presets::find(name).unwrap()).unwrap()
+}
+
+fn custom(name: &str) -> Preset {
+    Preset {
+        name: name.into(),
+        patch: json!({"version":1,"preset":name,"set":{"osc1.pos":0.25},"route":[]}),
+        mappings: Vec::new(),
+    }
+}
+
+/// Validate clean factory, applied custom, missing-origin, dirty-draft,
+/// same-preset, confirmation consumption and cancellation/focus-return semantics.
+pub fn validate_replacement_confirmation_vectors(
+    target: Target,
+) -> Result<ReplacementConfirmationVectorReport, String> {
+    let wobble = factory("Wobble 1/8T");
+    let deep = factory("Deep Diction");
+
+    let clean_draft = Draft::new(target, wobble.patch.clone())?;
+    let clean = assess_preset_replacement(&clean_draft, &deep, std::slice::from_ref(&wobble))?;
+
+    let my_bass = custom("My Bass");
+    let custom_draft = Draft::new(target, my_bass.patch.clone())?;
+    let custom_available =
+        assess_preset_replacement(&custom_draft, &wobble, std::slice::from_ref(&my_bass))?;
+
+    let pristine = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let pristine_assessment = assess_preset_replacement(&pristine, &wobble, &[])?;
+
+    let mut missing_state = ReplacementConfirmation::new();
+    let missing_patch_before = custom_draft.patch().clone();
+    let focus = ReplacementFocusTarget::PresetRow {
+        match_index: Some(0),
+        preset_name: wobble.name.clone(),
+    };
+    let missing = missing_state.request(&custom_draft, &wobble, &[], focus.clone())?;
+    let missing_cancel_draft = Draft::new(target, my_bass.patch.clone())?;
+    let missing_cancel = missing_state
+        .cancel()
+        .ok_or("missing-origin replacement cancellation missing")?;
+    let missing_cancel_preserves_patch = missing_cancel_draft.patch() == &missing_patch_before;
+    let missing_cancel_consumed_once = missing_state.cancel().is_none();
+
+    let mut pending_guard_state = ReplacementConfirmation::new();
+    let _ = pending_guard_state.request(&custom_draft, &wobble, &[], focus.clone())?;
+    let pending_rejects_second_request = pending_guard_state
+        .request(&custom_draft, &deep, &[], focus.clone())
+        .is_err();
+
+    let mut dirty_draft = Draft::new(target, wobble.patch.clone())?;
+    dirty_draft.set_plain("filter1.cutoff", 8800.)?;
+    let dirty_before = dirty_draft.patch().clone();
+    let mut dirty_state = ReplacementConfirmation::new();
+    let dirty = dirty_state.request(
+        &dirty_draft,
+        &deep,
+        std::slice::from_ref(&wobble),
+        ReplacementFocusTarget::PresetRow {
+            match_index: Some(1),
+            preset_name: deep.name.clone(),
+        },
+    )?;
+    let dirty_cancel = dirty_state
+        .cancel()
+        .ok_or("dirty replacement cancellation missing")?;
+    let dirty_cancel_preserves_patch = dirty_draft.patch() == &dirty_before
+        && dirty_cancel.return_focus
+            == ReplacementFocusTarget::PresetRow {
+                match_index: Some(1),
+                preset_name: deep.name.clone(),
+            };
+
+    let same_clean =
+        assess_preset_replacement(&clean_draft, &wobble, std::slice::from_ref(&wobble))?;
+
+    let mut same_dirty_state = ReplacementConfirmation::new();
+    let same_dirty = same_dirty_state.request(
+        &dirty_draft,
+        &wobble,
+        std::slice::from_ref(&wobble),
+        ReplacementFocusTarget::PresetSearch,
+    )?;
+
+    let confirm_candidate = same_dirty_state
+        .confirm()
+        .ok_or("same-preset dirty confirmation missing")?;
+    let confirm_returns_candidate_once =
+        confirm_candidate.name == wobble.name && same_dirty_state.confirm().is_none();
+    let mut confirm_draft = Draft::new(target, dirty_draft.patch().clone())?;
+    confirm_draft.set_plain("osc1.pos", 0.75)?;
+    let mut browser = PresetBrowser::new();
+    browser.set_query("wobble");
+    browser.choose(&mut confirm_draft, &confirm_candidate)?;
+    let confirmed_selection_applies_canonical_browser_choice = confirm_draft.name() == wobble.name
+        && confirm_draft.patch() == &wobble.patch
+        && browser.query().is_empty();
+
+    let report = ReplacementConfirmationVectorReport {
+        case_count: 8,
+        clean_factory_action: clean.action,
+        clean_factory_origin_kind: clean.origin_kind,
+        clean_factory_origin_missing: clean.origin_missing,
+        custom_available_action: custom_available.action,
+        custom_available_origin_kind: custom_available.origin_kind,
+        custom_available_origin_missing: custom_available.origin_missing,
+        pristine_custom_action: pristine_assessment.action,
+        missing_origin_action: missing.action,
+        missing_origin_kind: missing.origin_kind,
+        missing_origin_missing: missing.origin_missing,
+        missing_cancel_candidate: missing_cancel.candidate_name,
+        missing_cancel_focus: missing_cancel.return_focus,
+        missing_cancel_preserves_patch,
+        missing_cancel_consumed_once,
+        pending_rejects_second_request,
+        dirty_action: dirty.action,
+        dirty_origin_kind: dirty.origin_kind,
+        dirty_cancel_preserves_patch,
+        same_clean_action: same_clean.action,
+        same_dirty_action: same_dirty.action,
+        same_dirty_candidate: same_dirty.candidate_name,
+        confirm_returns_candidate_once,
+        confirmed_selection_applies_canonical_browser_choice,
+        semantic_contract: "explicit preset activation is a no-op only for the same current sound; clean factory and library-backed custom origins select immediately, while dirty drafts and non-default custom patches with missing origin require confirmation; cancellation is nonmutating and returns the activating focus identity",
+    };
+
+    if report.clean_factory_action != ReplacementAction::SelectNow
+        || report.clean_factory_origin_kind != ReplacementOriginKind::CleanFactoryLoad
+        || report.clean_factory_origin_missing
+        || report.custom_available_action != ReplacementAction::SelectNow
+        || report.custom_available_origin_kind != ReplacementOriginKind::AppliedCustomPatch
+        || report.custom_available_origin_missing
+        || report.pristine_custom_action != ReplacementAction::SelectNow
+        || report.missing_origin_action != ReplacementAction::Confirm
+        || report.missing_origin_kind != ReplacementOriginKind::AppliedCustomPatch
+        || !report.missing_origin_missing
+        || report.missing_cancel_candidate != wobble.name
+        || report.missing_cancel_focus != focus
+        || !report.missing_cancel_preserves_patch
+        || !report.missing_cancel_consumed_once
+        || !report.pending_rejects_second_request
+        || report.dirty_action != ReplacementAction::Confirm
+        || report.dirty_origin_kind != ReplacementOriginKind::DirtyDraft
+        || !report.dirty_cancel_preserves_patch
+        || report.same_clean_action != ReplacementAction::NoopSamePreset
+        || report.same_dirty_action != ReplacementAction::Confirm
+        || report.same_dirty_candidate != wobble.name
+        || !report.confirm_returns_candidate_once
+        || !report.confirmed_selection_applies_canonical_browser_choice
+    {
+        return Err(format!(
+            "replacement confirmation vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
