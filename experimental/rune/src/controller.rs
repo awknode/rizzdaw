@@ -22,7 +22,7 @@ mod macro_lanes;
 mod mix;
 mod notes;
 pub use comp::{Overlap, overlaps};
-pub use notes::{Grid, Note};
+pub use notes::{Grid, Note, ratchet_strikes};
 pub mod plugins;
 mod project;
 pub mod record;

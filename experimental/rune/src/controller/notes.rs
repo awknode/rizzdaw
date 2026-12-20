@@ -38,6 +38,29 @@ pub struct Grid {
     pub notes: Vec<Note>,
     fields: Value,
 }
+/// The exact subdivision of one note's span into `count` ratchet strikes:
+/// `(attack, length)` pairs contiguous from the onset, ending exactly at
+/// the note end. The base length is `duration / count`; the residual
+/// `duration % count` ticks distribute one each to the first strikes, so
+/// nothing rounds away and the lengths always sum to the span exactly.
+/// `None` when the count cannot gate every strike - fewer than two strikes
+/// is no ratchet, more strikes than ticks forces a zero-length gate.
+pub fn ratchet_strikes(start: i64, duration: i64, count: usize) -> Option<Vec<(i64, i64)>> {
+    if count < 2 || count as i64 > duration {
+        return None;
+    }
+    let count = count as i64;
+    let base = duration / count;
+    let extra = duration % count;
+    let mut strikes = Vec::with_capacity(count as usize);
+    let mut attack = start;
+    for i in 0..count {
+        let len = base + i64::from(i < extra);
+        strikes.push((attack, len));
+        attack = attack.checked_add(len)?;
+    }
+    Some(strikes)
+}
 
 fn unlocked(fields: &Value) -> Result<()> {
     ensure!(
@@ -395,6 +418,45 @@ impl DocumentController {
         velocity: u8,
     ) -> Result<()> {
         self.set_note_velocities(source, &[(index, velocity)])
+    }
+
+    /// Ratchet one note into `count` strikes inside its own span: the
+    /// original is replaced by exact contiguous copies of itself, residual
+    /// ticks distributed to the first strikes. The batch validates as a
+    /// whole before anything writes - a subdivision forcing zero-length
+    /// strikes, breaking the note ceiling, or landing an attack inside a
+    /// stationary same-pitch note refuses entirely, one undo entry or none.
+    pub fn ratchet_note(&mut self, source: &Arc<Clip>, index: usize, count: usize) -> Result<()> {
+        self.change_midi(source, "Ratchet note", |grid| {
+            let Some(note) = grid.notes.get(index).copied() else {
+                bail!("Note moved · select it again");
+            };
+            let Some(strikes) = ratchet_strikes(note.start, note.duration, count) else {
+                bail!("Strikes would be zero-length - use a smaller count");
+            };
+            ensure!(
+                grid.notes.len() + count - 1 <= 4096,
+                "Pattern holds the 4096-note ceiling"
+            );
+            for (attack, _) in &strikes {
+                let collides = grid.notes.iter().enumerate().any(|(i, n)| {
+                    i != index
+                        && n.key == note.key
+                        && (n.start..n.start + n.duration).contains(attack)
+                });
+                ensure!(!collides, "Strike attacks collide with a stationary note");
+            }
+            grid.notes.remove(index);
+            for (attack, len) in strikes {
+                grid.notes.push(Note {
+                    start: attack,
+                    duration: len,
+                    key: note.key,
+                    velocity: note.velocity,
+                });
+            }
+            Ok(true)
+        })
     }
 
     /// One undo step and plan swap for an entire stroke. Reject duplicate

@@ -5,6 +5,7 @@ use super::{Controller, Page, Palette, Studio};
 #[cfg(test)]
 use rizz_core::PPQ;
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
+use rizzdaw_rune::controller::ratchet_strikes;
 use rizzdaw_rune::design::Direction;
 use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, el};
 use std::cell::Cell;
@@ -263,6 +264,7 @@ pub struct State {
     /// Repeat-entry draft for the selected note, open only while edited.
     /// The copies validate as a whole before anything writes.
     repeat_entry: Option<RepeatEntry>,
+    ratchet_entry: Option<RepeatEntry>,
     tiers: Cell<NotesTiers>,
     /// Sub-notch wheel remainders (keys, bars, zoom lines) so high-resolution
     /// trackpads scroll smoothly while notches keep their chunk.
@@ -543,6 +545,120 @@ fn parse_repeat(text: &str, beat: i64) -> Option<(usize, i64)> {
     Some((count, interval))
 }
 
+/// The parsed ratchet draft: one whole strike count. Subdividing into a
+/// single strike is no ratchet, so the count starts at two.
+fn parse_ratchet(text: &str) -> Option<usize> {
+    let mut parts = text.split_whitespace();
+    let count: usize = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || count < 2 {
+        return None;
+    }
+    Some(count)
+}
+
+fn ratchet_entry_text(s: &Studio) -> &str {
+    s.notes
+        .ratchet_entry
+        .as_ref()
+        .map_or("", |entry| entry.edit.text.trim())
+}
+
+/// The strikes a valid open ratchet draft would write - attack, key and
+/// length of each - or `None` whenever the subdivision cannot write as a
+/// whole, so the preview never promises a partial ratchet.
+fn ratchet_preview(
+    s: &Studio,
+    clip: &Arc<Clip>,
+    grid: &rizzdaw_rune::controller::Grid,
+) -> Option<Vec<(i64, u8, i64)>> {
+    s.notes.ratchet_entry.as_ref()?;
+    let i = selected_note_index(s, clip)?;
+    let note = grid.notes.get(i)?;
+    let count = parse_ratchet(ratchet_entry_text(s))?;
+    let strikes = ratchet_strikes(note.start, note.duration, count)?;
+    // The preview promises only what can write: the note ceiling holds and
+    // no attack collides with a stationary same-pitch note, exactly the
+    // controller's own validation.
+    if grid.notes.len() + count - 1 > 4096 {
+        return None;
+    }
+    for (attack, _) in &strikes {
+        let collides = grid.notes.iter().enumerate().any(|(other, n)| {
+            other != i && n.key == note.key && (n.start..n.start + n.duration).contains(attack)
+        });
+        if collides {
+            return None;
+        }
+    }
+    Some(
+        strikes
+            .iter()
+            .map(|(attack, len)| (*attack, note.key, *len))
+            .collect(),
+    )
+}
+
+/// Open the ratchet draft for the selected note: the musician types the
+/// strike count, the ghost previews the exact subdivision while the draft
+/// parses, and Enter validates the whole batch before anything writes.
+fn open_ratchet_entry(s: &mut Studio, tx: &mut Tx) -> bool {
+    if current(s)
+        .and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
+        .is_none()
+    {
+        return false;
+    }
+    s.notes.length_entry = None;
+    s.notes.repeat_entry = None;
+    s.notes.ratchet_entry = Some(RepeatEntry {
+        edit: TextEdit::new(String::new()),
+        error: false,
+    });
+    tx.focus("notes-ratchet-entry".to_owned(), false);
+    true
+}
+
+/// The ratchet writes every strike exactly or not at all: the batch
+/// validates as a whole in the controller, and malformed input never
+/// reaches it - the rejection names what the entry expects instead.
+fn submit_ratchet_entry(s: &mut Studio, tx: &mut Tx) {
+    let Some(entry) = s.notes.ratchet_entry.take() else {
+        return;
+    };
+    let resolved = current(s).and_then(|clip| {
+        let i = selected_note_index(s, clip)?;
+        Controller::midi_grid(clip).ok()?;
+        Some((clip.clone(), i))
+    });
+    let Some((source, i)) = resolved else {
+        return;
+    };
+    match parse_ratchet(entry.edit.text.trim()) {
+        Some(count) => {
+            edit(s, &source, Some(i), |ctl| {
+                ctl.ratchet_note(&source, i, count)
+            });
+            if s.notice.is_empty() {
+                tx.focus("notes-toolbar".to_owned(), false);
+            } else {
+                s.notes.ratchet_entry = Some(RepeatEntry {
+                    edit: entry.edit,
+                    error: true,
+                });
+                tx.focus("notes-ratchet-entry".to_owned(), false);
+            }
+        }
+        None => {
+            s.notice = "Ratchet is a strike count of two or more - like 3 or 16 - subdividing the note inside its own span · nothing was written".to_owned();
+            s.notes.ratchet_entry = Some(RepeatEntry {
+                edit: entry.edit,
+                error: true,
+            });
+            tx.focus("notes-ratchet-entry".to_owned(), false);
+        }
+    }
+}
+
 /// The copies a valid open repeat draft would write - start, key and
 /// duration of each - or `None` whenever the batch cannot write as a whole,
 /// so the preview never promises a partial repeat.
@@ -591,6 +707,7 @@ fn open_repeat_entry(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     }
     s.notes.length_entry = None;
+    s.notes.ratchet_entry = None;
     s.notes.repeat_entry = Some(RepeatEntry {
         edit: TextEdit::new(String::new()),
         error: false,
@@ -644,6 +761,7 @@ fn submit_repeat_entry(s: &mut Studio, tx: &mut Tx) {
 fn select(s: &mut Studio, index: usize) {
     s.notes.length_entry = None;
     s.notes.repeat_entry = None;
+    s.notes.ratchet_entry = None;
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
 
@@ -949,6 +1067,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "k" => return keep_step_config(s, tx),
         rune::Key::Text(ref key) if key == "r" => return open_repeat_entry(s, tx),
+        rune::Key::Text(ref key) if key == "t" => return open_ratchet_entry(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pickup_step_cursor(s, tx),
         rune::Key::Delete | rune::Key::Backspace => {
             let Some((weak, i)) = s.notes.selected.clone() else {
@@ -2406,7 +2525,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval; P picks the step cursor up at its onset.{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval; T ratchets it into strikes inside its span; P picks the step cursor up at its onset.{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -2819,6 +2938,31 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // The repeat preview: while the entry draft parses and the whole batch
     // fits, every copy position shows as a ghost keyed by its copy index -
     // the musician sees exactly where the repeats land before committing.
+    // The ratchet preview: while the draft parses, every strike of the
+    // subdivision shows as a ghost inside the original note's span - the
+    // musician sees the exact attacks and gates before committing.
+    if let Some(strikes) = ratchet_preview(s, clip, &grid) {
+        for (k, (attack, key, len)) in strikes.iter().enumerate() {
+            let row = key.wrapping_sub(low);
+            if *key < low || row >= rows {
+                continue;
+            }
+            let in_bars = (base..base + span).contains(attack);
+            if !in_bars {
+                continue;
+            }
+            let gx = ((*attack - base) as f32 / grid.step as f32 * cell_w)
+                .min(vis_cols as f32 * cell_w - 2.);
+            let gw = (*len as f32 / grid.step as f32 * cell_w - 2.).max(2.);
+            let gy = row_h * f32::from(rows - 1 - row);
+            note_grid = note_grid.child(
+                el().key(format!("notes-ratchet-ghost-{}", k + 1))
+                    .size(gw, (row_h - 2.).max(2.))
+                    .fill(p.accent.alpha(0.28))
+                    .absolute(gx + 1., gy + 1.),
+            );
+        }
+    }
     if let Some(copies) = repeat_preview(s, clip, &grid) {
         for (k, (start, key, duration)) in copies.iter().enumerate() {
             let in_bars = (base..base + span).contains(start);
@@ -3463,6 +3607,57 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
                         if event.key == rune::Key::Escape {
                             s.notes.repeat_entry = None;
+                            tx.focus("notes-toolbar".to_owned(), false);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .absolute(690. * u, y),
+            );
+        }
+        if let Some(entry) = &s.notes.ratchet_entry {
+            let error = entry.error;
+            let t = match s.style {
+                super::Style::Precision => Direction::Precision,
+                super::Style::Instrument => Direction::Instrument,
+                super::Style::Minimal => Direction::Technical,
+            }
+            .tokens();
+            panel = panel.child(
+                rune::text_input(&entry.edit, TextStyle::new(11., 600.).mono().lh(14.))
+                    .key("notes-ratchet-entry")
+                    .label("Ratchet strike count")
+                    .single_line()
+                    .size(120. * u, 22. * u)
+                    .padding(3.0)
+                    .color(t.text)
+                    .fill(t.background)
+                    .radius(3.0)
+                    .border(1.0, if error { t.danger } else { t.accent })
+                    .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
+                    .help(if error {
+                        "A strike count of two or more, like 3 or 16. Correct it, or press Escape to cancel."
+                    } else {
+                        "Type the strike count, then Enter. The ghosts show the exact subdivision inside the note."
+                    })
+                    .on_edit(|s: &mut Studio| {
+                        &mut s
+                            .notes
+                            .ratchet_entry
+                            .as_mut()
+                            .expect("ratchet entry field exists only while editing")
+                            .edit
+                    })
+                    .on_submit(submit_ratchet_entry)
+                    .on_focus_change(move |s: &mut Studio, focused, _| {
+                        if !focused {
+                            s.notes.ratchet_entry = None;
+                        }
+                    })
+                    .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
+                        if event.key == rune::Key::Escape {
+                            s.notes.ratchet_entry = None;
                             tx.focus("notes-toolbar".to_owned(), false);
                             true
                         } else {
@@ -7113,6 +7308,300 @@ mod tests {
             rt.state.song.ctl.undo_stack().undo_len(),
             undo_before,
             "no undo entries from cursor motion"
+        );
+        Ok(())
+    }
+    /// WI-RATCHET-79 pure math: the subdivision fills the span exactly, the
+    /// residual ticks distribute one each to the first strikes, and every
+    /// strike is contiguous with the next.
+    #[test]
+    fn ratchet_spacing_distributes_residual_exactly() {
+        // Even division: 360 into 3 is exactly 120 each.
+        let even = ratchet_strikes(240, 360, 3).expect("even subdivision");
+        assert_eq!(
+            even,
+            vec![(240, 120), (360, 120), (480, 120)],
+            "even strikes exact"
+        );
+        // Residual: 100 into 3 is 34, 33, 33 - first strikes longer by one.
+        let residual = ratchet_strikes(0, 100, 3).expect("residual subdivision");
+        assert_eq!(
+            residual,
+            vec![(0, 34), (34, 33), (67, 33)],
+            "residual distributes to the first strikes exactly"
+        );
+        // The general contract: contiguous, inside the span, summing exactly.
+        for (duration, count) in [(361, 7), (5, 5), (240, 16), (1000, 3)] {
+            let strikes = ratchet_strikes(100, duration, count).expect("subdivides");
+            assert_eq!(strikes.len(), count, "exactly count strikes");
+            assert_eq!(
+                strikes.iter().map(|(_, len)| len).sum::<i64>(),
+                duration,
+                "the lengths sum to the span exactly"
+            );
+            for pair in strikes.windows(2) {
+                assert_eq!(pair[0].0 + pair[0].1, pair[1].0, "strikes are contiguous");
+            }
+            assert_eq!(strikes[0].0, 100, "the first attack is the note onset");
+            assert_eq!(
+                strikes.last().expect("nonempty").0 + strikes.last().expect("nonempty").1,
+                100 + duration,
+                "the last strike ends exactly at the note end"
+            );
+            assert!(
+                strikes.iter().all(|(_, len)| *len >= 1),
+                "no zero-length strike"
+            );
+        }
+        // Refusals: a count past the span means zero-length strikes.
+        assert_eq!(ratchet_strikes(0, 4, 5), None, "zero-length strikes refuse");
+        assert_eq!(
+            ratchet_strikes(0, 100, 1),
+            None,
+            "a single strike is no ratchet"
+        );
+        assert_eq!(ratchet_strikes(0, 100, 0), None, "zero count refuses");
+    }
+
+    /// WI-RATCHET-79: t opens the ratchet entry; the typed count subdivides
+    /// the selected note into exact strikes as one undoable commit, with
+    /// the ghost preview showing the attacks before anything writes.
+    #[test]
+    fn ratchet_entry_subdivides_exactly_as_one_commit() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let (start, key0, duration, velocity) = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            let n = grid.notes[i];
+            (n.start, n.key, n.duration, n.velocity)
+        };
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("t".into()));
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-ratchet-entry").is_some(),
+            "the ratchet entry opens"
+        );
+        rt.paste("7");
+        rt.frame(0.016);
+        // The ghost preview shows the subdivision before committing: seven
+        // strikes with the residual distributed to the first attacks.
+        let strikes = ratchet_strikes(start, duration, 7).expect("preview subdivision");
+        assert!(
+            rt.find("notes-ratchet-ghost-1").is_some(),
+            "the preview shows the first strike"
+        );
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert_eq!(
+            grid.notes.len(),
+            before + 7 - 1,
+            "the original becomes seven strikes"
+        );
+        // The exact subdivision oracle, computed independently of the
+        // implementation: base plus one residual tick for the first strikes.
+        let base_len = duration / 7;
+        let residual = duration % 7;
+        let mut attack = start;
+        let mut expected = Vec::new();
+        for i in 0..7i64 {
+            let len = base_len + if i < residual { 1 } else { 0 };
+            expected.push((attack, len));
+            attack += len;
+        }
+        assert_eq!(strikes, expected, "the preview math is the spec math");
+        assert_eq!(
+            expected.iter().map(|(_, len)| len).sum::<i64>(),
+            duration,
+            "the strikes fill the span exactly"
+        );
+        for (attack, len) in &expected {
+            assert!(
+                grid.notes.iter().any(|n| {
+                    n.start == *attack
+                        && n.duration == *len
+                        && n.key == key0
+                        && n.velocity == velocity
+                }),
+                "strike at {attack} length {len} with the original key and velocity"
+            );
+        }
+        assert!(
+            !grid
+                .notes
+                .iter()
+                .any(|n| n.start == start && n.duration == duration),
+            "the original undivided note is gone"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole ratchet is exactly one undo entry"
+        );
+        assert!(
+            rt.find("notes-ratchet-ghost-1").is_none(),
+            "the preview clears after the commit"
+        );
+        assert!(rt.state.song.ctl.undo()?, "undo applies");
+        let grid = step_grid(&rt.state);
+        assert_eq!(grid.notes.len(), before, "one undo restores the original");
+        assert!(
+            grid.notes
+                .iter()
+                .any(|n| n.start == start && n.duration == duration && n.key == key0),
+            "the original note returns exactly"
+        );
+        Ok(())
+    }
+
+    /// WI-RATCHET-79: zero-length subdivisions and attacks colliding with
+    /// stationary notes refuse whole with an explanation - nothing partial,
+    /// no undo entry - and malformed input explains the format.
+    #[test]
+    fn ratchet_refuses_zero_length_collisions_and_bad_input() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let (start, key0, duration) = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            let n = grid.notes[i];
+            (n.start, n.key, n.duration)
+        };
+        let attempt = |rt: &mut Runtime<Studio>, input: &str| {
+            rt.update(|_, tx| tx.focus("notes-grid", true));
+            rt.frame(0.016);
+            key(rt, rune::Key::Text("t".into()));
+            rt.frame(0.016);
+            rt.paste(input);
+            rt.frame(0.016);
+            key(rt, rune::Key::Enter);
+            rt.frame(0.016);
+        };
+        let counts = |rt: &Runtime<Studio>| {
+            (
+                step_grid(&rt.state).notes.len(),
+                rt.state.song.ctl.undo_stack().undo_len(),
+            )
+        };
+        // Zero-length: a count past the span can never gate audibly.
+        let (notes_before, undo_before) = counts(&rt);
+        attempt(&mut rt, "400");
+        assert_eq!(
+            counts(&rt),
+            (notes_before, undo_before),
+            "a zero-length subdivision writes nothing"
+        );
+        assert!(
+            rt.state.notice.contains("zero-length")
+                || rt.state.notice.contains("too many")
+                || rt.state.notice.contains("strikes"),
+            "the refusal names the strikes: {}",
+            rt.state.notice
+        );
+        // Malformed input explains the format.
+        for input in ["x", "0", "1"] {
+            attempt(&mut rt, input);
+            assert_eq!(
+                counts(&rt),
+                (notes_before, undo_before),
+                "malformed {input} writes nothing"
+            );
+        }
+        // Collision: a stationary same-pitch note covering a middle attack.
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        let second_attack = start + duration / 3;
+        rt.state
+            .song
+            .ctl
+            .insert_note(&clip, second_attack - 10, key0, 20, 90)?;
+        rt.frame(0.016);
+        // The direct controller write replaced the clip Arc: re-select the
+        // note through its cell so the selection is live again.
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let (notes_blocking, undo_blocking) = counts(&rt);
+        // While the colliding draft parses the preview stays empty: the
+        // ghost never promises a write the controller would refuse.
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("t".into()));
+        rt.frame(0.016);
+        rt.paste("3");
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-ratchet-ghost-1").is_none(),
+            "a colliding draft previews nothing"
+        );
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            counts(&rt),
+            (notes_blocking, undo_blocking),
+            "a colliding attack refuses the whole ratchet"
+        );
+        assert!(
+            rt.state.notice.contains("collid") || rt.state.notice.contains("attack"),
+            "the refusal names the collision: {}",
+            rt.state.notice
+        );
+        // Escape the rejection state before the control case.
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        // Control: a stationary note on a different pitch never blocks.
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        rt.state.song.ctl.remove_note(
+            &clip,
+            step_grid(&rt.state)
+                .notes
+                .iter()
+                .position(|n| n.start == second_attack - 10 && n.key == key0)
+                .expect("the blocking note"),
+        )?;
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        rt.state
+            .song
+            .ctl
+            .insert_note(&clip, second_attack - 10, key0 + 1, 20, 90)?;
+        rt.frame(0.016);
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        attempt(&mut rt, "3");
+        assert!(
+            step_grid(&rt.state).notes.len() > notes_blocking,
+            "a different pitch never blocks the ratchet"
         );
         Ok(())
     }
