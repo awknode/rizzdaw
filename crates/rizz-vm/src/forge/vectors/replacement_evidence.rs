@@ -29,6 +29,9 @@ pub struct ReplacementConfirmationVectorReport {
     pub missing_cancel_preserves_patch: bool,
     pub missing_cancel_consumed_once: bool,
     pub pending_rejects_second_request: bool,
+    pub subject_reset_cancels_pending: bool,
+    pub subject_reset_consumes_candidate: bool,
+    pub subject_reset_accessibility_text: String,
     pub applied_factory_rate_action: ReplacementAction,
     pub applied_factory_rate_origin_kind: ReplacementOriginKind,
     pub dirty_action: ReplacementAction,
@@ -128,6 +131,25 @@ pub fn validate_replacement_confirmation_vectors(
     let applied_factory_rate =
         assess_preset_replacement(&applied_rate_draft, &deep, std::slice::from_ref(&wobble))?;
 
+    let mut resettable_draft = Draft::new(target, wobble.patch.clone())?;
+    resettable_draft.set_plain("filter1.cutoff", 7200.)?;
+    let mut reset_state = ReplacementConfirmation::new();
+    let reset_focus = ReplacementFocusTarget::PresetPicker;
+    let reset_assessment = reset_state.request(
+        &resettable_draft,
+        &deep,
+        std::slice::from_ref(&wobble),
+        reset_focus.clone(),
+    )?;
+    resettable_draft.cancel();
+    let subject_reset = reset_state
+        .cancel_if_subject_changed(&resettable_draft)
+        .ok_or("draft reset did not invalidate replacement confirmation")?;
+    let subject_reset_cancels_pending = reset_assessment.action == ReplacementAction::Confirm
+        && subject_reset.return_focus == reset_focus
+        && reset_state.pending_view().is_none();
+    let subject_reset_consumes_candidate = reset_state.confirm().is_none();
+
     let mut dirty_draft = Draft::new(target, wobble.patch.clone())?;
     dirty_draft.set_plain("filter1.cutoff", 8800.)?;
     let dirty_before = dirty_draft.patch().clone();
@@ -216,7 +238,7 @@ pub fn validate_replacement_confirmation_vectors(
     )?;
 
     let report = ReplacementConfirmationVectorReport {
-        case_count: 14,
+        case_count: 15,
         clean_factory_action: clean.action,
         clean_factory_origin_kind: clean.origin_kind,
         clean_factory_origin_missing: clean.origin_missing,
@@ -234,6 +256,9 @@ pub fn validate_replacement_confirmation_vectors(
         missing_cancel_preserves_patch,
         missing_cancel_consumed_once,
         pending_rejects_second_request,
+        subject_reset_cancels_pending,
+        subject_reset_consumes_candidate,
+        subject_reset_accessibility_text: subject_reset.accessibility_text,
         applied_factory_rate_action: applied_factory_rate.action,
         applied_factory_rate_origin_kind: applied_factory_rate.origin_kind,
         dirty_action: dirty.action,
@@ -268,6 +293,10 @@ pub fn validate_replacement_confirmation_vectors(
         || !report.missing_cancel_preserves_patch
         || !report.missing_cancel_consumed_once
         || !report.pending_rejects_second_request
+        || !report.subject_reset_cancels_pending
+        || !report.subject_reset_consumes_candidate
+        || report.subject_reset_accessibility_text
+            != "Replacement confirmation discarded because the draft changed; no replacement was applied."
         || report.applied_factory_rate_action != ReplacementAction::Confirm
         || report.applied_factory_rate_origin_kind != ReplacementOriginKind::DirtyDraft
         || report.dirty_action != ReplacementAction::Confirm

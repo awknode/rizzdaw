@@ -4932,6 +4932,45 @@ fn dirty_draft_replacement_confirmation_cancel_restores_row_focus_without_mutati
 }
 
 #[test]
+fn replacement_confirmation_is_discarded_when_the_draft_is_reset() {
+    let mut draft = fixture();
+    let original = draft.patch().clone();
+    draft.set_plain("osc1.pos", 0.62).unwrap();
+    let presets = bank(&fixture());
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Study 002")
+        .click();
+    h.run_steps(4);
+    assert!(h.query_all_by_label("Replace current sound").count() > 0);
+
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+
+    assert_eq!(h.state().1.patch(), &original);
+    assert_eq!(h.state().1.name(), "Wobble 1/8T");
+    assert_eq!(h.query_all_by_label("Replace current sound").count(), 0);
+    assert_eq!(h.query_all_by_label("Keep current sound").count(), 0);
+}
+
+#[test]
 fn dirty_draft_replacement_confirmation_confirm_applies_candidate() {
     let mut draft = fixture();
     draft.set_plain("osc1.pos", 0.62).unwrap();

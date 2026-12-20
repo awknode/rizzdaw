@@ -751,6 +751,12 @@ impl Editor {
         picker_id: Option<egui::Id>,
         escape_pressed: bool,
     ) {
+        // A host Apply/Cancel/undo or session rebind invalidates the decision
+        // subject. Drop the stale prompt before any presentation or confirm
+        // button can act on the discarded draft state.
+        let _ = self
+            .replacement_confirmation
+            .cancel_if_subject_changed(draft);
         let Some(assessment) = self.replacement_confirmation.pending_view().cloned() else {
             return;
         };

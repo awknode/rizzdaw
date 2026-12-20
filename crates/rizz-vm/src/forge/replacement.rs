@@ -61,6 +61,7 @@ pub struct ReplacementDraftSnapshot {
     current: serde_json::Value,
     name: String,
     dirty: bool,
+    edit_revision: u64,
 }
 
 impl ReplacementDraftSnapshot {
@@ -71,6 +72,7 @@ impl ReplacementDraftSnapshot {
             current: draft.patch().clone(),
             name: draft.name().to_owned(),
             dirty: draft.dirty(),
+            edit_revision: draft.edit_revision(),
         }
     }
 }
@@ -103,6 +105,8 @@ struct PendingReplacement {
     candidate: Preset,
     assessment: ReplacementAssessment,
     return_focus: ReplacementFocusTarget,
+    subject_target: super::Target,
+    subject_edit_revision: u64,
 }
 
 /// Session-local pending confirmation. A cancelled or confirmed prompt is
@@ -360,6 +364,40 @@ impl ReplacementConfirmation {
         self.pending.as_ref().map(|pending| &pending.assessment)
     }
 
+    fn cancel_pending(
+        pending: Option<PendingReplacement>,
+        accessibility_text: &'static str,
+    ) -> Option<ReplacementCancellation> {
+        pending.map(|pending| ReplacementCancellation {
+            candidate_name: pending.candidate.name,
+            return_focus: pending.return_focus,
+            accessibility_text: accessibility_text.into(),
+        })
+    }
+
+    /// Cancel a pending prompt when the live draft identity or mutation
+    /// revision no longer matches the activation-time subject. Hosts should
+    /// call this once per control-frame before presenting the prompt; Apply,
+    /// Cancel, undo/redo and session rebinding must never confirm a decision
+    /// made for discarded state.
+    pub fn cancel_if_subject_changed(
+        &mut self,
+        current: &Draft,
+    ) -> Option<ReplacementCancellation> {
+        let stale = self.pending.as_ref().is_some_and(|pending| {
+            pending.subject_target != current.target()
+                || pending.subject_edit_revision != current.edit_revision()
+        });
+        if stale {
+            Self::cancel_pending(
+                self.pending.take(),
+                "Replacement confirmation discarded because the draft changed; no replacement was applied.",
+            )
+        } else {
+            None
+        }
+    }
+
     /// Assess an explicit activation. Safe activations are returned for the
     /// caller's canonical browser selection path; destructive activations are
     /// stored pending without mutating the draft.
@@ -392,6 +430,8 @@ impl ReplacementConfirmation {
                 candidate: candidate.clone(),
                 assessment: assessment.clone(),
                 return_focus,
+                subject_target: snapshot.target,
+                subject_edit_revision: snapshot.edit_revision,
             });
         }
         Ok(assessment)
@@ -418,6 +458,8 @@ impl ReplacementConfirmation {
                 candidate: candidate.clone(),
                 assessment: assessment.clone(),
                 return_focus,
+                subject_target: current.target(),
+                subject_edit_revision: current.edit_revision(),
             });
         }
         Ok(assessment)
@@ -433,13 +475,10 @@ impl ReplacementConfirmation {
     /// Consume the pending prompt without selecting anything. The returned
     /// focus target is the same activation identity supplied to `request`.
     pub fn cancel(&mut self) -> Option<ReplacementCancellation> {
-        self.pending.take().map(|pending| ReplacementCancellation {
-            candidate_name: pending.candidate.name,
-            return_focus: pending.return_focus,
-            accessibility_text:
-                "Replacement cancelled. The draft is unchanged; focus returns to the activating preset control."
-                    .into(),
-        })
+        Self::cancel_pending(
+            self.pending.take(),
+            "Replacement cancelled. The draft is unchanged; focus returns to the activating preset control.",
+        )
     }
 
     /// Host focus loss or picker dismissal cancels replacement confirmation.
