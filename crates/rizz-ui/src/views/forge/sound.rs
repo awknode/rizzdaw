@@ -3,8 +3,9 @@ use crate::vm::forge::analysis::{EnvelopeShape, Frames, Response, ResponseCurve}
 use crate::vm::forge::envelope::handle_layout as envelope_handle_layout;
 use crate::vm::forge::filter::{
     FILTER_RESPONSE_COMPACT_WIDTH, FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyRulerView,
-    FilterResponseSectionView, FrequencyInspectionState, filter_frequency_axis_travel,
-    filter_response_required_height, filter_response_view, handle_layout as filter_handle_layout,
+    FilterPairIntervalState, FilterResponseSectionView, FrequencyInspectionState,
+    filter_frequency_axis_travel, filter_pair_interval_view, filter_response_required_height,
+    filter_response_view, handle_layout as filter_handle_layout,
 };
 use crate::vm::forge::oscillator::{
     OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
@@ -924,6 +925,27 @@ impl Editor {
 
     pub(super) fn sound_page(&mut self, ui: &mut Ui, d: &mut Draft) {
         let osc = self.page == Page::Oscillators;
+        if !osc && ui.available_width() >= FILTER_RESPONSE_MINIMUM_WIDTH {
+            let width = ui.available_width();
+            match filter_pair_interval_view(d, forge_control::LogicalRect::new(0., 0., width, 18.))
+            {
+                Ok(view) => {
+                    let color = match view.state {
+                        FilterPairIntervalState::Available => theme::TEXT_DIM,
+                        FilterPairIntervalState::Inactive => theme::TEXT_DIM.gamma_multiply(0.62),
+                        FilterPairIntervalState::Unavailable => theme::WARNING,
+                    };
+                    describe(
+                        ui.colored_label(color, &view.text),
+                        "Filter pair interval readout",
+                        &view.accessibility_text,
+                    );
+                }
+                Err(error) => {
+                    ui.colored_label(theme::WARNING, format!("Filter pair interval: {error}"));
+                }
+            }
+        }
         let mut section = |ui: &mut Ui, i: usize| {
             let number = i + 1;
             let prefix = if osc { "osc" } else { "filter" };

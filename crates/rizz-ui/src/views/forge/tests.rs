@@ -8217,6 +8217,82 @@ fn forge_filter_ruler_capture_compact() {
 }
 
 #[test]
+fn filter_pair_interval_accesskit_tracks_swaps_and_bypass_without_mutation() {
+    let mut draft = fixture();
+    draft.set("filter2.mode", json!("low")).unwrap();
+    draft.set_plain("filter1.cutoff", 1000.).unwrap();
+    draft.set_plain("filter2.cutoff", 2000.).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(ui, draft, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                draft,
+            ),
+        );
+    h.run_steps(5);
+    macro_rules! interval_node {
+        ($harness:expr) => {
+            $harness
+                .root()
+                .children_recursive()
+                .find(|node| {
+                    node.accesskit_node().label().as_deref() == Some("Filter pair interval readout")
+                })
+                .expect("filter pair interval readout")
+        };
+    }
+    let interval = interval_node!(h);
+    assert_eq!(
+        interval.accesskit_node().value().as_deref(),
+        Some("F2/F1 +1 oct · +12 st · ×2")
+    );
+    let description = interval
+        .accesskit_node()
+        .description()
+        .expect("filter pair interval description");
+    assert!(description.contains("plus 1 octave"));
+    assert!(description.contains("plus 12 semitones"));
+    assert!(description.contains("exactly 2 to 1"));
+    assert!(description.contains("presentation only"));
+    let opening_patch = h.state().1.patch().clone();
+    let opening_revision = h.state().1.edit_revision();
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &opening_patch);
+    assert_eq!(h.state().1.edit_revision(), opening_revision);
+
+    h.state_mut().1.set_plain("filter1.cutoff", 2000.).unwrap();
+    h.state_mut().1.set_plain("filter2.cutoff", 1000.).unwrap();
+    h.run_steps(4);
+    assert_eq!(
+        interval_node!(h).accesskit_node().value().as_deref(),
+        Some("F2/F1 -1 oct · -12 st · ×0.5")
+    );
+
+    h.state_mut().1.set("filter1.mode", json!("off")).unwrap();
+    h.run_steps(4);
+    let bypassed = interval_node!(h);
+    assert_eq!(
+        bypassed.accesskit_node().value().as_deref(),
+        Some("F2/F1 -1 oct · -12 st · ×0.5 · F1 bypassed")
+    );
+    assert!(
+        bypassed
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| description.contains("filter 1 is bypassed")
+                && description.contains("inactive mathematical comparison"))
+    );
+}
+
+#[test]
 fn filter_frequency_ruler_keyboard_cent_octave_and_accesskit_moves() {
     let d = fixture();
     let mut h = Harness::builder()

@@ -3251,6 +3251,17 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     assert!(report.frequency_ruler_contract.contains("scale-invariant"));
     assert_eq!(report.frequency_inspection_case_count, 12);
     assert!(report.frequency_inspection_cases_exact);
+    assert_eq!(report.pair_interval_case_count, 12);
+    assert!(report.pair_interval_cases_exact);
+    assert!(report.pair_interval_signed_explicit);
+    assert!(report.pair_interval_bypass_explicit);
+    assert!(report.pair_interval_unavailable_explicit);
+    assert!(report.pair_interval_nonmutating);
+    assert!(
+        report
+            .pair_interval_contract
+            .contains("filter 2 relative to filter 1")
+    );
     assert!(report.frequency_inspection_spoken_explicit);
     assert!(report.frequency_inspection_disabled_explicit);
     assert!(report.frequency_inspection_nonfinite_unavailable);

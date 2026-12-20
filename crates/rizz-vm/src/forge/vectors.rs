@@ -45,9 +45,10 @@ use super::envelope::{
     envelope_adsr_required_height, envelope_adsr_view,
 };
 use super::filter::{
-    FilterDrag, FilterFrequencyEdit, FilterResponseSectionView, FilterResponseTaper,
-    FrequencyInspectionState, filter_cutoff_axis_x_at_hz, filter_cutoff_hz_at_axis_x,
-    filter_cutoff_text_at_axis_x, filter_frequency_axis_travel, filter_response_frame,
+    FilterDrag, FilterFrequencyEdit, FilterPairIntervalState, FilterResponseSectionView,
+    FilterResponseTaper, FrequencyInspectionState, filter_cutoff_axis_x_at_hz,
+    filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x, filter_frequency_axis_travel,
+    filter_pair_interval, filter_pair_interval_view, filter_response_frame,
     filter_response_required_height, filter1_response_view, frequency_inspection,
 };
 use super::keybed::{
@@ -2271,6 +2272,94 @@ fn frequency_inspection_vector_case(
     }
 }
 
+/// One two-filter interval vector case. Invalid non-finite input is identified
+/// by `input` rather than serialized as a lossy floating-point value.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterPairIntervalVectorCase {
+    pub id: &'static str,
+    pub input: &'static str,
+    pub state: FilterPairIntervalState,
+    pub first_hz: Option<f64>,
+    pub second_hz: Option<f64>,
+    pub first_active: bool,
+    pub second_active: bool,
+    pub ratio: Option<f64>,
+    pub octaves: Option<f64>,
+    pub semitones: Option<f64>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub state_reason: Option<String>,
+    pub view_nonmutating: bool,
+}
+
+fn pair_interval_case_from_view(
+    id: &'static str,
+    input: &'static str,
+    view: super::filter::FilterPairIntervalView,
+    view_nonmutating: bool,
+) -> FilterPairIntervalVectorCase {
+    FilterPairIntervalVectorCase {
+        id,
+        input,
+        state: view.state,
+        first_hz: view.first_hz,
+        second_hz: view.second_hz,
+        first_active: view.first_active,
+        second_active: view.second_active,
+        ratio: view.ratio,
+        octaves: view.octaves,
+        semitones: view.semitones,
+        text: view.text,
+        accessibility_text: view.accessibility_text,
+        state_reason: view.state_reason,
+        view_nonmutating,
+    }
+}
+
+fn filter_pair_interval_draft_case(
+    target: Target,
+    id: &'static str,
+    input: &'static str,
+    first_hz: f64,
+    second_hz: f64,
+    first_mode: Option<&str>,
+    second_mode: Option<&str>,
+) -> Result<FilterPairIntervalVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    draft.set_plain("filter1.cutoff", first_hz)?;
+    draft.set_plain("filter2.cutoff", second_hz)?;
+    if let Some(mode) = first_mode {
+        draft.set("filter1.mode", json!(mode))?;
+    }
+    if let Some(mode) = second_mode {
+        draft.set("filter2.mode", json!(mode))?;
+    }
+    let before = draft.edit_revision();
+    let view = filter_pair_interval_view(&draft, LogicalRect::new(0., 0., 300., 18.))?;
+    let nonmutating = draft.edit_revision() == before;
+    Ok(pair_interval_case_from_view(id, input, view, nonmutating))
+}
+
+fn filter_pair_interval_pure_case(
+    id: &'static str,
+    input: &'static str,
+    first_hz: f64,
+    second_hz: f64,
+) -> FilterPairIntervalVectorCase {
+    pair_interval_case_from_view(
+        id,
+        input,
+        filter_pair_interval(
+            first_hz,
+            second_hz,
+            true,
+            true,
+            LogicalRect::new(0., 0., 300., 18.),
+        ),
+        true,
+    )
+}
+
 /// Canonical machine-readable result of the cohesive filter-response section
 /// vectors. The views are serializable host-neutral state; native painting,
 /// scrolling, focus delivery, undo and publication remain consumer-owned.
@@ -2321,6 +2410,14 @@ pub struct FilterResponseVectorReport {
     pub frequency_inspection_no_parameter_quantization: bool,
     pub frequency_inspection_contract: &'static str,
     pub frequency_inspection_cases: Vec<FrequencyInspectionVectorCase>,
+    pub pair_interval_case_count: usize,
+    pub pair_interval_cases_exact: bool,
+    pub pair_interval_signed_explicit: bool,
+    pub pair_interval_bypass_explicit: bool,
+    pub pair_interval_unavailable_explicit: bool,
+    pub pair_interval_nonmutating: bool,
+    pub pair_interval_contract: &'static str,
+    pub pair_interval_cases: Vec<FilterPairIntervalVectorCase>,
     pub pointer_min_cutoff_normalized: f64,
     pub pointer_min_cutoff_hz: f64,
     pub pointer_min_cutoff_text: String,
@@ -2727,6 +2824,172 @@ pub fn validate_filter_response_vectors(
         ));
     }
 
+    let pair_interval_cases = vec![
+        filter_pair_interval_draft_case(
+            target,
+            "unison",
+            "1000->1000",
+            1_000.,
+            1_000.,
+            Some("low"),
+            Some("low"),
+        )?,
+        filter_pair_interval_draft_case(
+            target,
+            "octave-up",
+            "1000->2000",
+            1_000.,
+            2_000.,
+            Some("low"),
+            Some("low"),
+        )?,
+        filter_pair_interval_draft_case(
+            target,
+            "swapped-octave-down",
+            "2000->1000",
+            2_000.,
+            1_000.,
+            Some("low"),
+            Some("low"),
+        )?,
+        filter_pair_interval_draft_case(
+            target,
+            "approximate-fifth",
+            "1000->1500",
+            1_000.,
+            1_500.,
+            Some("low"),
+            Some("low"),
+        )?,
+        filter_pair_interval_draft_case(
+            target,
+            "descriptor-extrema",
+            "20->20000",
+            20.,
+            20_000.,
+            Some("low"),
+            Some("low"),
+        )?,
+        filter_pair_interval_draft_case(
+            target,
+            "filter1-bypass",
+            "off:1000->2000",
+            1_000.,
+            2_000.,
+            Some("off"),
+            Some("low"),
+        )?,
+        filter_pair_interval_draft_case(
+            target,
+            "filter2-bypass",
+            "1000->off:2000",
+            1_000.,
+            2_000.,
+            Some("low"),
+            Some("off"),
+        )?,
+        filter_pair_interval_draft_case(
+            target,
+            "both-bypass",
+            "off:1000->off:2000",
+            1_000.,
+            2_000.,
+            Some("off"),
+            Some("off"),
+        )?,
+        filter_pair_interval_pure_case("nan-first", "NaN->1000", f64::NAN, 1_000.),
+        filter_pair_interval_pure_case("infinite-second", "1000->+inf", 1_000., f64::INFINITY),
+        filter_pair_interval_pure_case("zero-first", "0->1000", 0., 1_000.),
+        filter_pair_interval_pure_case("negative-second", "1000->-20", 1_000., -20.),
+    ];
+    let pair_close = |actual: Option<f64>, expected: f64| {
+        actual.is_some_and(|value| (value - expected).abs() < 1e-9)
+    };
+    let pair_interval_cases_exact = pair_interval_cases.len() == 12
+        && pair_interval_cases[0].state == FilterPairIntervalState::Available
+        && pair_interval_cases[0].ratio == Some(1.)
+        && pair_interval_cases[0].octaves == Some(0.)
+        && pair_interval_cases[0].semitones == Some(0.)
+        && pair_interval_cases[0].text == "F2/F1 +0 oct · +0 st · ×1"
+        && pair_close(pair_interval_cases[1].ratio, 2.)
+        && pair_close(pair_interval_cases[1].octaves, 1.)
+        && pair_close(pair_interval_cases[1].semitones, 12.)
+        && pair_interval_cases[1].text == "F2/F1 +1 oct · +12 st · ×2"
+        && pair_close(pair_interval_cases[2].ratio, 0.5)
+        && pair_close(pair_interval_cases[2].octaves, -1.)
+        && pair_close(pair_interval_cases[2].semitones, -12.)
+        && pair_interval_cases[2].text == "F2/F1 -1 oct · -12 st · ×0.5"
+        && pair_close(pair_interval_cases[3].ratio, 1.5)
+        && pair_close(pair_interval_cases[3].octaves, 0.5849625007211562)
+        && pair_close(pair_interval_cases[3].semitones, 7.019550008653874)
+        && pair_interval_cases[3].text == "F2/F1 ≈+0.585 oct · ≈+7.02 st · ×1.5"
+        && pair_close(pair_interval_cases[4].ratio, 1_000.)
+        && pair_close(pair_interval_cases[4].octaves, 9.965784284662087)
+        && pair_close(pair_interval_cases[4].semitones, 119.58941141594504)
+        && pair_interval_cases[4].text == "F2/F1 ≈+9.966 oct · ≈+119.59 st · ×1000";
+    let pair_interval_signed_explicit = pair_interval_cases[1]
+        .accessibility_text
+        .contains("plus 1 octave")
+        && pair_interval_cases[1]
+            .accessibility_text
+            .contains("plus 12 semitones")
+        && pair_interval_cases[1]
+            .accessibility_text
+            .contains("filter 2 is above filter 1")
+        && pair_interval_cases[2]
+            .accessibility_text
+            .contains("minus 1 octave")
+        && pair_interval_cases[2]
+            .accessibility_text
+            .contains("filter 2 is below filter 1")
+        && pair_interval_cases[0]
+            .accessibility_text
+            .contains("same frequency");
+    let pair_interval_bypass_explicit = pair_interval_cases[5].state
+        == FilterPairIntervalState::Inactive
+        && pair_interval_cases[5].state_reason.as_deref() == Some("filter 1 is bypassed")
+        && pair_interval_cases[5].text == "F2/F1 +1 oct · +12 st · ×2 · F1 bypassed"
+        && pair_close(pair_interval_cases[5].ratio, 2.)
+        && pair_interval_cases[6].state_reason.as_deref() == Some("filter 2 is bypassed")
+        && pair_interval_cases[6].text == "F2/F1 +1 oct · +12 st · ×2 · F2 bypassed"
+        && pair_interval_cases[7].state_reason.as_deref() == Some("filters 1 and 2 are bypassed")
+        && pair_interval_cases[7].text == "F2/F1 +1 oct · +12 st · ×2 · F1+F2 bypassed"
+        && pair_interval_cases[5..8].iter().all(|case| {
+            case.accessibility_text
+                .contains("inactive mathematical comparison")
+        });
+    let pair_interval_unavailable_explicit = pair_interval_cases[8..].iter().all(|case| {
+        case.state == FilterPairIntervalState::Unavailable
+            && case.ratio.is_none()
+            && case.octaves.is_none()
+            && case.semitones.is_none()
+            && case.text == "filter interval unavailable · invalid cutoff"
+            && case.state_reason.is_some()
+            && case.accessibility_text.contains("No frequency ratio")
+    }) && pair_interval_cases[8]
+        .state_reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("filter 1 cutoff is not finite"))
+        && pair_interval_cases[10]
+            .state_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("filter 1 cutoff is not positive"))
+        && pair_interval_cases[11]
+            .state_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("filter 2 cutoff is not positive"));
+    let pair_interval_nonmutating = pair_interval_cases.iter().all(|case| case.view_nonmutating);
+    if !pair_interval_cases_exact
+        || !pair_interval_signed_explicit
+        || !pair_interval_bypass_explicit
+        || !pair_interval_unavailable_explicit
+        || !pair_interval_nonmutating
+    {
+        return Err(format!(
+            "filter pair interval mismatch: exact={pair_interval_cases_exact} signed={pair_interval_signed_explicit} bypass={pair_interval_bypass_explicit} unavailable={pair_interval_unavailable_explicit} nonmutating={pair_interval_nonmutating} cases={pair_interval_cases:?}"
+        ));
+    }
+
     let frequency_ruler_scale_cases = [0.75, 1., 1.5, 2., 3.]
         .into_iter()
         .map(|scale| {
@@ -3035,6 +3298,14 @@ pub fn validate_filter_response_vectors(
         frequency_inspection_no_parameter_quantization,
         frequency_inspection_contract: "frequency inspection is derived presentation only: octave bands use exact powers of two around 1 kHz with geometric edges and deterministic upper-band edge ties, nearest pitch exposes the continuous MIDI position rounded to a note plus signed cents, disabled controls are explicitly inactive while retaining the mathematical readout, non-finite or non-positive input is unavailable rather than approximated, and inspection never writes or quantizes the source parameter",
         frequency_inspection_cases,
+        pair_interval_case_count: pair_interval_cases.len(),
+        pair_interval_cases_exact,
+        pair_interval_signed_explicit,
+        pair_interval_bypass_explicit,
+        pair_interval_unavailable_explicit,
+        pair_interval_nonmutating,
+        pair_interval_contract: "two-filter interval is read-only presentation of filter 2 relative to filter 1: ratio is second divided by first, signed octaves are log2(ratio), semitones are twelve times signed octaves, swapping filters negates the musical interval and inverts the ratio, bypassed filters remain mathematically inspectable but explicitly inactive, invalid frequencies are unavailable rather than approximated, and inspection never writes the patch",
+        pair_interval_cases,
         pointer_min_cutoff_normalized,
         pointer_min_cutoff_hz,
         pointer_min_cutoff_text,
