@@ -54,8 +54,8 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
     for (i, (route, t)) in routes.iter().zip(&plan.tracks).enumerate() {
         // Reserve exchanges a single block per plane. A pre-fader tap
         // requires a second, persistent half even after a successful swap.
-        if t.pre || route.sends.len() > 1 {
-            return Err("worker fixtures require at most one post-fader send per track");
+        if t.pre {
+            return Err("worker fixtures require post-fader sends");
         }
         if t.forge.is_some() {
             return Err("native instruments require serial voice state");
@@ -107,15 +107,18 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
         });
     }
     for (i, route) in routes.iter().enumerate() {
-        for j in route.destinations() {
+        // Preserve the compiled input order, including the distinction
+        // between the unity output and each individual send gain.
+        let direct = route.output.into_iter().map(|j| (j, 1.));
+        let sends = route
+            .sends
+            .iter()
+            .map(|&(j, s)| (j, volume_to_linear(s.db)));
+        for (j, gain) in direct.chain(sends) {
             if route.through || routes[j].needed {
                 tracks[j].inputs.push(Input {
                     source: i,
-                    gain: if route.send == Some(j) {
-                        volume_to_linear(route.patch.send_db)
-                    } else {
-                        1.
-                    },
+                    gain,
                     delay: StereoDelay::new(arrivals[j] - plan.tracks[i].departure),
                 });
             }

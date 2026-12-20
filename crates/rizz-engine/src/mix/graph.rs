@@ -15,9 +15,6 @@ pub(crate) struct Route {
     pub document_index: usize,
     pub patch: super::Patch,
     pub duck: super::v2::Duck,
-    // The serial scheduler's test fixture models one classic send.
-    #[cfg(test)]
-    pub send: Option<usize>,
     pub output: Option<usize>,
     pub sends: Vec<(usize, Send)>,
     pub keys: Vec<(usize, DeviceKey)>,
@@ -98,8 +95,6 @@ impl Graph {
             routes.push(Route {
                 document_index: i,
                 duck: p.duck,
-                #[cfg(test)]
-                send: sends.first().map(|s| s.0),
                 // Channel consumes the classic stage settings; Return has
                 // the same dry stage as Group. Routing uses resolved edges.
                 patch: super::Patch {
@@ -145,10 +140,6 @@ impl Graph {
             return Err("Routing cycle: check outputs, sends and duck sources".into());
         }
         for route in &mut routes {
-            #[cfg(test)]
-            if let Some(j) = &mut route.send {
-                *j = rank[*j];
-            }
             for edge in [&mut route.output, &mut route.side]
                 .into_iter()
                 .flatten()

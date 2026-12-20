@@ -177,8 +177,13 @@ fn tailcut_keeps_delayed_last_sample_and_automated_repeats_only() {
         let db = 20. * (silent.0[hit] / flat.0[hit]).log10();
         assert!((db + 12.).abs() < 0.001, "frame {hit}: {db} dB");
     }
+    compare_drain(&score, &plan, &silent);
+}
+
+fn compare_drain(score: &Fixture, plan: &RenderPlan, silent: &(Vec<f32>, Vec<f32>)) {
+    let frames = silent.0.len();
     for shapes in [&[BLOCK][..], &[1, 193, 31, 255, 128, 89][..]] {
-        let mut drain = Drain::new(&score, &plan, CUT as i64, TAIL).unwrap();
+        let mut drain = Drain::new(score, plan, CUT as i64, TAIL).unwrap();
         let mut out = [vec![0.; frames], vec![0.; frames]];
         let mut offset = 0;
         for &n in shapes.iter().cycle() {
@@ -198,36 +203,97 @@ fn tailcut_keeps_delayed_last_sample_and_automated_repeats_only() {
             offset += written;
         }
         assert_eq!(offset, frames);
-        exact(&out[0], &out[1], &silent);
+        exact(&out[0], &out[1], silent);
     }
 }
 
 #[test]
-fn tailcut_declines_pre_fader_and_multiple_send_planes_before_processing() {
-    for pre in [true, false] {
-        let mut f = session(true, true);
-        let mut tracks = f.doc.tracks().to_vec();
-        let mut patch = Patch::read(&tracks[0]).unwrap();
-        if pre {
-            patch.sends[0].tap = Tap::PreFader;
-        } else {
-            let another = Patch {
-                role: Role::Return,
-                ..Default::default()
-            }
-            .apply(&Track::new(TrackId::new(), "Room", Rgb::new(3, 2, 1)))
-            .unwrap();
-            patch.sends.push(Send {
-                target: another.id(),
-                db: -9.,
-                tap: Tap::PostFader,
-            });
-            tracks.push(Arc::new(another));
+fn tailcut_declines_pre_fader_planes_before_processing() {
+    let mut f = session(true, true);
+    let mut tracks = f.doc.tracks().to_vec();
+    let mut patch = Patch::read(&tracks[0]).unwrap();
+    patch.sends[0].tap = Tap::PreFader;
+    tracks[0] = Arc::new(patch.apply(&tracks[0]).unwrap());
+    f.doc = f.doc.with_tracks(tracks);
+    let plan = f.plan(BLOCK);
+    assert!(plan.report().is_clean(), "{:?}", plan.report());
+    assert!(Drain::new(&f, &plan, CUT as i64, TAIL).is_none());
+}
+
+// Keep only the last wanted sample. Each return has one echo with its
+// own ramp, and the longer path also carries a 128-frame technical delay.
+fn parallel(following: bool, shaped: bool) -> Fixture {
+    let mut f = session(following, false);
+    let mut source = Patch::default();
+    let mut buses = Vec::new();
+    for (division, pan, db, tick, from, to) in [
+        (0., -1., -6., 496, -18., -3.),
+        (2., 1., -9., 736, -2., -22.),
+    ] {
+        let delay = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay))
+            .with_params(
+                ParamValues::new()
+                    .with("sync", 1.)
+                    .with("division", division)
+                    .with("mix", 100.)
+                    .with("feedback", 0.),
+            );
+        let mut devices = vec![Arc::new(delay)];
+        if pan > 0. {
+            devices.push(super::super::device(BuiltinKind::Limiter));
         }
-        tracks[0] = Arc::new(patch.apply(&tracks[0]).unwrap());
-        f.doc = f.doc.with_tracks(tracks);
-        let plan = f.plan(BLOCK);
-        assert!(plan.report().is_clean(), "{:?}", plan.report());
-        assert!(Drain::new(&f, &plan, CUT as i64, TAIL).is_none());
+        let mut patch = Patch {
+            role: Role::Return,
+            ..Default::default()
+        };
+        if shaped {
+            patch.volume = vec![
+                Point { tick, value: from },
+                Point {
+                    tick: tick + 1,
+                    value: to,
+                },
+            ];
+        }
+        let bus = patch
+            .apply(&Track::new(TrackId::new(), "Echo", Rgb::new(1, 2, 3)))
+            .unwrap()
+            .with_pan(pan)
+            .unwrap()
+            .with_devices(devices);
+        source.sends.push(Send {
+            target: bus.id(),
+            db: if shaped { db } else { 0. },
+            tap: Tap::PostFader,
+        });
+        buses.push(Arc::new(bus));
     }
+    // Reverse document order so source-edge order cannot stand in for
+    // resolved destination indices. Both buses depend on the last track.
+    buses.reverse();
+    buses.push(Arc::new(source.apply(&f.doc.tracks()[0]).unwrap()));
+    f.doc = f.doc.with_tracks(buses);
+    f
+}
+
+#[test]
+fn tailcut_two_post_sends_follow_independent_wet_envelopes() {
+    let score = parallel(true, true);
+    let plan = score.plan(BLOCK);
+    assert!(plan.report().is_clean(), "{:?}", plan.report());
+    assert_eq!(plan.output_latency(), 256);
+    let frames = CUT + 256 + TAIL;
+    let silent = parallel(false, true).oracle(BLOCK).render(frames);
+    let unit = parallel(false, false).oracle(BLOCK).render(frames);
+    // Last source at 6424. Wet times 12424 and 18424 are both 24/25
+    // through a one-tick ramp. Exclude compensation from the fader clock.
+    for (actual, flat, hit, db) in [
+        (&silent.0, &unit.0, 12680, -9.6),
+        (&silent.1, &unit.1, 18680, -30.2),
+    ] {
+        assert!(flat[hit].abs() > 1e-3);
+        let measured = 20. * (actual[hit] / flat[hit]).log10();
+        assert!((measured - db).abs() < 0.001, "{hit}: {measured} dB");
+    }
+    compare_drain(&score, &plan, &silent);
 }
