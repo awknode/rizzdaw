@@ -11,6 +11,11 @@ Use each input independently on a compatible branch successor; report actual sou
 | P | `f95d6f4cf7b46c2a1a765a6e0954772746eddb9f` VST3 playable keybed |
 | S | `696ef6428b6600d020497300fa70dbf6bb699015` integrated Mixer automation and step entry |
 | J | `2f8459efbbcb3d04489aa24c494cf63eef7f7e67` S plus stopped return experiment |
+| B | `bf0f15f0c41d82f0bd6cee4a91f8f0153cfce015` combined dock, peak and step fixes |
+| K | `ecca697352cc984f4344c151ab86e9c48e4d7e50` Windows clip navigation |
+| U | `67a33986b2ce4c112d633e6017b493f076e45a5a` accessible LFO shape cycle |
+| I | `c791e4b68bac0f347d13b83dd1619593d19895d0` Studio navigation and delayed master witness |
+| Y | `b75f189093c5021e865ba333234bd2e8edf8758a` held/releasing Swell trial |
 | H | `3a452530d5156897fd35fd58c1068b24e546de14` Round 6 musician pin |
 | R | `9f0cb60068ab834f9fd9c180870c127e485bda24` combined Linux units and timing |
 | V | `78cba09bb96afe7670d914335ec4f0e01aec8a73` pitch trial and source integrity |
@@ -29,8 +34,8 @@ Native composition → precision editing → reopened arrangement. Own task/forg
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-EDGE-56 | ACTIVE | W | [Previous/next MIDI clip](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7887454117): preserve musical cursor, skip audio and show gaps. | QA |
-| WI-NOTECOUNT-57 | READY | G | Show actual note and selection counts, explain failed draws and rejected pasted notes. | QA |
+| WI-NOTECOUNT-57 | ACTIVE | K | [Note counts](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7887692127): show actual note and selection counts, explain failed draws and rejected pasted notes. | QA |
+| WI-STEPBACK-71 | READY | K | Move step cursor backward by the chosen duration without deletion, preserve pitch and clamp to origin; undo depth unchanged. | Linux |
 | WI-LENGTH-58 | READY | G | Exact selected note length entry in ticks; batch preserve onset, refuse partial writes at clip end. | Linux |
 | WI-CHORD-59 | READY | G | Piano roll chord stamp with minor/major/seventh choices and ghost preview; validate whole chord before one commit. | QA |
 | WI-REPEAT-60 | READY | G | Repeat selected note phrase N times at explicit beat interval; preview limits and reject overflow. | QA |
@@ -98,9 +103,9 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-SHAPE-13 | ACTIVE | E | [Existing claim](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7886591169) accessible shape chooser with compact cycle and disabled modes. | Hosts |
+| IF-MAP-40 | ACTIVE | U | [Mapped-value presentation](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7887705685) and rejection vectors for inverted Hz, glide, many targets and bypass. | Linux |
 | IF-INTERVAL-39 | READY | E | Half-open automation selection summary, pickup, selected extrema, duration and endpoint exclusions. | Linux |
-| IF-MAP-40 | READY | E | Macro mapped-value presentation and rejection vectors: inverted Hz, glide, many targets and bypass. | Linux |
+| IF-RATE-52 | READY | U | Add accessible tap-to-cycle fine/coarse LFO rate increments with explicit bounds, disabled state and reversible edits across sync mode. | Hosts |
 | IF-BANKERR-41 | READY | E | Specific portable-session vs raw patch import diagnostics with malformed envelope and empty-set vectors. | Hosts |
 | IF-PATCHDIFF-42 | READY | E | Filterable edited controls grouped by voice/oscillator/filter with canonical physical old and new values. | Plugin |
 | IF-BEND-43 | READY | E | Shared bend display from normalized input, center detent, semitones, cents and accessibility descriptions. | Hosts |
@@ -127,8 +132,10 @@ Independent source fixtures → sample comparisons → resource and failure meas
 | RE-GRAPH-267 | READY | N | Rune --lib --release studio_graph_scale -- --ignored --nocapture --test-threads=1. Measure 8/16/32, PDC, hashes, deadline bursts, setup wall and peak RSS. | Linux |
 | RE-MIP-269 | READY | D | Release rizz-dsp --lib moving_mip -- --include-ignored --nocapture --test-threads=1. Check exact stereo and level selection then compare restored margins at 1/3/7/16 lanes. | Linux |
 | RE-FREEZE-270 | READY | D | Rune --lib --release freeze_probe -- --include-ignored --nocapture --test-threads=1. Check verified source roundtrip, rollback, direct-vs-backing samples downstream of filter, pan and fader. | Linux |
-| RE-RETURNS-271 | READY | J | Release rizz-engine --lib monitor_tests::returns -- --include-ignored --nocapture --test-threads=1. Verify late stereo echoes, bounded retirement and allocator guard. | Linux |
-| RE-DELTA-272 | READY | J | Incremental verification after N: Studio step_entry, graphical_mixer and graphical_multi_point, Rune six_boundaries, raw_import and nested_group_pdc, engine unresolved_name, strict lint. | Linux |
+| RE-RETURNS-271 | READY | I | Release rizz-engine --lib monitor_tests::returns -- --include-ignored --nocapture --test-threads=1. Verify late echoes at 288000 and 288128, bounded retirement and allocator guard. | Linux |
+| RE-DELTA-272 | READY | B | [Incremental verification](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887709685): dock_preview_actions, keybed_monitor_peak, monitored_peak_hold, meter_window, step_entry, graphical_mixer, graphical_multi_point, six_boundaries, raw_import, nested_group_pdc, unresolved_name and strict lint. | Linux |
+| RE-SWELL-273 | READY | Y | Serialized release rizz-engine --lib swell_release -- --include-ignored --nocapture --test-threads=1. Held/releasing census, stereo bits, allocator, paired 8-part mean, p99 and deadline bursts. | Linux |
+| RE-NAV-274 | READY | I | Run combined Studio clip_navigation, slim_layout_geometry, toolbar_model_matches and toolbar_arrows. Confirm skipped clips, no history on jumps, title clearance and the carried note at tick 960. | Linux |
 | RE-FIXED-253 | READY | R | Odd-offset imported fixed PCM with end impulse: 120→118→114→132, separate source, played length and warnings. | Linux |
 | RE-EMPTY-254 | READY | R | Mutate known preset to unknown plus empty set, verify each mutation, classify info/validate/overview/render and Studio with anonymous control. | Linux |
 | RE-DELAY-249 | READY | R+T | Nested parallel group with Shaper on g1, assert nonzero PDC and compare compensated taps separately across pins. | Linux |
@@ -149,8 +156,8 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-TAIL-114 | ACTIVE | S | [Stopped monitor retirement](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7887527070): late returns versus rolling reference, finite retirement and controller-only isolation. | WI |
-| LX-VOICE-140 | READY | D | Attribute held versus releasing modulation and filter work at the actual Swell patch polyphony; isolate inactive envelope routes with a guarded benchmark. | RE |
+| LX-VOICE-140 | ACTIVE | I | [Swell attribution](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7887789143): separate held and releasing work, isolate shared cutoff under allocator guard. | RE |
+| LX-GAP-143 | READY | I | Derive silent-gap budget for consecutive fully wet delay inserts from graph routes. Test dual six-second returns, partial transport stops and feedback cap before any adoption. | RE |
 | LX-POOL-122 | READY | R | Model no-wait graph-level fallback against offline scheduler with stable ordered reduction. | RE |
 | LX-UNIFY-123 | READY | R | Compare shared score/live pedal and chase over non-divisor blocks; capture first edge divergence. | Plugin |
 | LX-FREEZE-124 | READY | D | Extend source prototype to versioned archive and independently verified thaw. Check project namespace collisions, edits and history before any UI mount. | RE |
