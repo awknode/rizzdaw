@@ -1,6 +1,10 @@
 # Round 7 · combined engineering inventory
 
-`task/rune-live-integration` at `5c2d0d19d2f33b2c5e74e14e5b61f03bfc3e8650` (tree `1a1b2dcc3e14b47a2751faa19b3fe781af22b40e`). Development integration. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+`task/rune-live-integration` at `8b7c5155d0dec432d9c35b72c820de99ed44846e` (tree `ca4be3b3986231f53f96a8f55c94e4f0de82da0c`). Development integration. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+
+Combined Studio: `f71f2b0c` estimated post-limiter ceiling for fixed final limiters, with separate bypass, automation and downstream processing states. `0a58c52b` / `94cfffa3` / `11094d64` add musical advances independent of Snap, focused N rest and I strike subdivision (T belongs to live typing). `8b7c5155` keeps duration stops from activating Import and reveals the playable cursor after partial rests. Independent arithmetic: 30 gate lengths, 298,800 rest/Back positions, 18,721 subdivisions and 449,304 stationary overlap checks. Combined Rust checks pending admission.
+
+Test only: `3a37fb11` serial pre-fader source-cut drain, `8e7eef20` crossing glides and `048c373a` single selection worker with replaceable pending work and retirement backpressure. Independent FFT on the input predicts 41/21 shared analysis frames at target 35,729 and 76/38 at 65,717 (hops 256/512). Rendered tracking and phase errors remain unmeasured.
 
 Combined, pending independent checks: `024c0776` / `5c2d0d19` mixer Move to loop with pinned parameter targets at rounded sample times; `a0af6627` / `b61d66eb` inversions and revalidation after changing a carried step; `7bceb5d3` exact clip titles guarded against selection changes, stale Undo and automatic crossfade staging. Test-only `671829a1` / `214a1e90`: linked cut taper, request-specific release and after-join cancellation. `dac4f4f2` removes the Studio lint finding.
 
@@ -10,9 +14,9 @@ Combined, pending independent checks: `024c0776` / `5c2d0d19` mixer Move to loop
 
 `df8434e1` adds test-only worker delivery through 44.1/48 kHz simulated devices, actual history change notification and transport command identity. `b9018ffc` corrects the [stale test-only send index](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7891982034) by sharing both rank rewrites. Neither the archive nor the worker is mounted for musician use.
 
-Branch-only: Windows release readout `f2abb593`, degrees `538a725d`, step presets `e34576db` and ratchet `7d5a83ca`; shared sync preview `3ad3fb36` and filter pair `7e512fd4`; VST3 rate controls `f14a6715` and filter inspector `7b37d027`. Windows [mixer](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7891469146) and [replacement](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7892142767) passed on `cd41c53f` in null-audio scope.
+Branch-only: Windows release readout `f2abb593`, degrees `538a725d`; shared sync preview `3ad3fb36`, filter pair `7e512fd4`, period entry `d4c8f04a` (VM `e45f81443a6df355fed0fae8f930202fbe04f0bb`); VST3 rate controls `f14a6715` and filter inspector `7b37d027`. Windows [mixer](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7891469146) and [replacement](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7892142767) passed on `cd41c53f` in null-audio scope.
 
-[QA-FADE-82](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7890696164): foreground loss left the menu open. WI fixed it at `d233f98f`, integrated at `16402127`. Five headless menu checks passed; [native HWND retest](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7892281729) passed at the WI pin.
+[QA-FADE-82](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7890696164): foreground loss left the menu open. WI fixed it at `d233f98f`, integrated at `16402127`. Five headless menu checks passed; [native HWND retest accepted](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7892507334) at the WI pin. [Native margin and repeat child pass](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7892764734) on `ea32c845` does not identify the historical cause of six missing notes.
 
 [RE editor retest at `94cb4c08`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7891364894): 9/9 library, 9/11 Studio, real Shift+End passed; remaining ruler and toolbar failures subsequently resolved. [RE engine at `94cb4c08`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890835602): 5/5 passed including original tail isolation and motion/hop probes, plus earlier parked rearm at `2dee26d8`.
 
