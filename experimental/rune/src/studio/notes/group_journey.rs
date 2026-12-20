@@ -107,6 +107,64 @@ fn notes_gather_keeps_primary_and_doubles_through_group_velocity_and_undo() -> a
 }
 
 #[test]
+fn notes_rehearsal_gap_scrolls_without_changing_primary_cursor_or_transport() -> anyhow::Result<()>
+{
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let cursor = Some((source.id(), 4320));
+    let position = rt.state.position;
+    for (a, b, expected) in [
+        (15601, 16274, "attack · project frame 390000"),
+        (15600, 15960, "attack · project frame 402000"),
+        (15600, 16273, "release · project frame 406850"),
+        (15600, 16274, "covers every played note"),
+    ] {
+        rt.state.song.ctl.set_loop(Some((a, b)), false)?;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|s, tx| {
+            s.notes.window = Some(super::Viewport {
+                clip: source.id(),
+                bar: 3,
+                low: 0,
+                zoom: 1,
+            });
+            s.notes.step_cursor = cursor;
+            tx.focus("notes-grid", true);
+        });
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: rune::Key::Home,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(rt.state.notice.contains(expected), "{}", rt.state.notice);
+        let view = rt.state.notes.window.unwrap();
+        if expected.starts_with("covers") {
+            assert_eq!((view.bar, view.low), (3, 0));
+        } else {
+            assert_eq!(view.bar, 0);
+            let pitch = if a == 15601 { 64 } else { 66 };
+            assert!((view.low..view.low + visible_rows(&rt.state)).contains(&pitch));
+        }
+        assert_pair_selected(&rt.state);
+        assert_eq!(selected_note_index(&rt.state, &source), Some(1));
+        assert_eq!(rt.state.position, position);
+        assert_eq!(rt.state.notes.step_cursor, cursor);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    }
+    Ok(())
+}
+
+#[test]
 fn notes_rehearsal_compares_both_edges_again_after_undo() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let initial = rt.state.position;

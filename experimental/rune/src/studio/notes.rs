@@ -850,6 +850,82 @@ fn compare_rehearsal(s: &Studio) -> anyhow::Result<String> {
     ))
 }
 
+// Reveal the first missed *sounding* edge. A held note spanning the head
+// can start inside an archived margin. Use source interpolation only for
+// scrolling after the exact frame comparison has picked a winner.
+fn reveal_loop_gap(s: &mut Studio) -> anyhow::Result<String> {
+    use anyhow::Context;
+    use rizz_core::{ConstantTempoMap, TimeMap};
+    anyhow::ensure!(
+        s.notes.drag.is_none() && s.notes.create.is_none() && s.notes.stroke.is_none(),
+        "Finish the note gesture first"
+    );
+    let source = current(s).context("Select a MIDI clip first")?;
+    let group = batch::indices(s, source);
+    anyhow::ensure!(!group.is_empty(), "Select notes to compare first");
+    let doc = s.song.doc();
+    let (a, b) = doc.loop_range().context("Set a rehearsal loop first")?;
+    let map = ConstantTempoMap::new(doc.tempo(), s.song.ctl.render_rate())?;
+    let window = map.ticks_to_samples(a).get()..map.ticks_to_samples(b).get();
+    let placement = s
+        .song
+        .ctl
+        .midi_placement(source)
+        .context("Missing playback clock")?;
+    let grid = Controller::midi_grid(source)?;
+    let mut first = None;
+    let mut played = 0;
+    for i in group {
+        let n = grid
+            .notes
+            .get(i)
+            .context("Selection changed · select the notes again")?;
+        let Some(span) = placement.scheduled_frames(n.start, n.duration) else {
+            continue;
+        };
+        played += 1;
+        // A start exactly at the exclusive loop end is already outside.
+        // A release exactly there, by contrast, is fully covered.
+        let edge = if !window.contains(&span.start) {
+            (span.start, false, n.key, i)
+        } else if span.end > window.end {
+            (span.end, true, n.key, i)
+        } else {
+            continue;
+        };
+        if first.is_none_or(|prior| edge < prior) {
+            first = Some(edge);
+        }
+    }
+    anyhow::ensure!(played != 0, "Selected notes are outside the played clip");
+    let Some((frame, release, key, index)) = first else {
+        return Ok("Loop covers every played note in the selection".into());
+    };
+    let n = grid.notes[index];
+    let visible = placement
+        .visible_source_ticks(n.start..n.start + n.duration)
+        .context("Missing source edge")?;
+    let (tick, label) = if release {
+        (visible.end.ceil() as i64 - 1, "release")
+    } else if visible.start > n.start as f64 {
+        (visible.start.floor() as i64, "sustain")
+    } else {
+        (n.start, "attack")
+    };
+    let mut vp = viewport(s, source, &grid);
+    vp.reveal(grid.bars, visible_rows(s), tick, key);
+    let state = if doc.loop_enabled() {
+        "Loop"
+    } else {
+        "Loop off"
+    };
+    s.notes.window = Some(vp);
+    Ok(format!(
+        "{state} misses {} {label} · project frame {frame}",
+        pitch(key)
+    ))
+}
+
 // WI-LOOPEDGE-87, extended to grouped attacks. Use the same outward-rounded
 // schedule as Shift+Enter, including any sustain already playing at a slip.
 fn loop_selection(s: &mut Studio) {
@@ -900,6 +976,9 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             rune::Key::Command('l' | 'L') => batch::legato(s),
             rune::Key::Command('p' | 'P') => {
                 s.notice = compare_rehearsal(s).unwrap_or_else(|e| e.to_string());
+            }
+            rune::Key::Home => {
+                s.notice = reveal_loop_gap(s).unwrap_or_else(|e| e.to_string());
             }
             rune::Key::Command('b' | 'B') => batch::split(s),
             rune::Key::Command('a' | 'A') => batch::select_placement(s, false),
@@ -2672,7 +2751,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .role("grid")
         .label(format!(
             concat!(
-                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+P compares the played selection to the stored loop without seeking. ",
+                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. ",
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
