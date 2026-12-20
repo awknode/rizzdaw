@@ -28,9 +28,9 @@ use rizz_vm::forge::{
         FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView, filter_response_required_height,
     },
     keybed::{
-        KEYBED_DEFAULT_OCTAVE, Keybed, KeybedFrame, KeybedHoldToken, KeybedIntent, KeybedOwner,
-        KeybedPhysicalKey, KeybedPointerButton, keybed_hit_key, keybed_required_height,
-        keybed_view,
+        KEYBED_DEFAULT_OCTAVE, Keybed, KeybedFrame, KeybedHoldToken, KeybedIntent, KeybedKeyMarker,
+        KeybedKeyVisualState, KeybedOwner, KeybedPhysicalKey, KeybedPointerButton, keybed_hit_key,
+        keybed_required_height, keybed_view,
     },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceOptionView, LfoPreviewKind,
@@ -1557,6 +1557,7 @@ pub(crate) struct AuditionTestGeometry {
     pub(crate) control_bounds: Vec<LogicalRect>,
     pub(crate) keybed_control_centers: Vec<LogicalPoint>,
     pub(crate) keybed_white_key_centers: Vec<LogicalPoint>,
+    pub(crate) keybed_white_key_bounds: Vec<LogicalRect>,
     pub(crate) keybed_black_key_centers: Vec<LogicalPoint>,
     pub(crate) viewport_bounds: LogicalRect,
     pub(crate) scroll: f32,
@@ -2645,13 +2646,14 @@ impl EditorView {
         if self.state.lock().unwrap().keybed_physical_pressed & bit != 0 {
             return true;
         }
-        let Some(count) = self.keybed_transact(|keybed| keybed.press_physical(physical)) else {
+        if self
+            .keybed_transact(|keybed| keybed.press_physical(physical))
+            .is_none()
+        {
             return false;
-        };
-        self.state.lock().unwrap().keybed_physical_pressed |= bit;
-        if count > 0 {
-            self.refresh_visual();
         }
+        self.state.lock().unwrap().keybed_physical_pressed |= bit;
+        self.refresh_visual();
         true
     }
 
@@ -2660,14 +2662,14 @@ impl EditorView {
         if self.state.lock().unwrap().keybed_physical_pressed & bit == 0 {
             return false;
         }
-        let Some(count) = self.keybed_transact(|keybed| Ok(keybed.release_physical(physical)))
-        else {
+        if self
+            .keybed_transact(|keybed| Ok(keybed.release_physical(physical)))
+            .is_none()
+        {
             return false;
-        };
-        self.state.lock().unwrap().keybed_physical_pressed &= !bit;
-        if count > 0 {
-            self.refresh_visual();
         }
+        self.state.lock().unwrap().keybed_physical_pressed &= !bit;
+        self.refresh_visual();
         true
     }
 
@@ -3984,20 +3986,57 @@ impl EditorView {
                 scale,
             );
         }
-        for key in &keybed_visual.white_keys {
+        for key in keybed_visual
+            .white_keys
+            .iter()
+            .chain(&keybed_visual.black_keys)
+        {
             let bounds = logical_offset_rect(key.bounds, keybed_origin);
-            let color = if key.held || key.sustained {
-                if key.sustained {
-                    0x0058_4774
-                } else {
-                    0x0075_c7aa
-                }
-            } else {
-                0x00d8_dde2
+            let color = match (key.black, key.visual_state) {
+                (false, KeybedKeyVisualState::Released) => 0x00d8_dde2,
+                (false, KeybedKeyVisualState::Physical) => 0x0075_c7aa,
+                (false, KeybedKeyVisualState::Latched) => 0x0058_4774,
+                (false, KeybedKeyVisualState::PhysicalAndLatched) => 0x004f_7786,
+                (true, KeybedKeyVisualState::Released) => 0x0010_1418,
+                (true, KeybedKeyVisualState::Physical) => 0x0027_8f78,
+                (true, KeybedKeyVisualState::Latched) => 0x00b7_95ff,
+                (true, KeybedKeyVisualState::PhysicalAndLatched) => 0x0067_5fa0,
             };
             push_logical_fill_rect(commands, bounds, color, scale);
-            Self::push_rect_outline(commands, bounds, 0x0010_1418, scale);
-            if key.note_name.starts_with('C') && !key.note_name.contains('#') && bounds.width >= 14.
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if key.black {
+                    if key.held || key.sustained {
+                        0x00e5_f0ea
+                    } else {
+                        0x0039_434e
+                    }
+                } else {
+                    0x0010_1418
+                },
+                scale,
+            );
+            for marker in &key.markers {
+                let marker_bounds = logical_offset_rect(marker.bounds, keybed_origin);
+                match marker.kind {
+                    KeybedKeyMarker::PhysicalPress => {
+                        let left = LogicalPoint::new(marker_bounds.x, marker_bounds.y);
+                        let middle =
+                            LogicalPoint::new(marker_bounds.center().x, marker_bounds.bottom());
+                        let right = LogicalPoint::new(marker_bounds.right(), marker_bounds.y);
+                        push_logical_line(commands, left, middle, 1.4, 0x00f2_f6f4, scale);
+                        push_logical_line(commands, middle, right, 1.4, 0x00f2_f6f4, scale);
+                    }
+                    KeybedKeyMarker::Latch => {
+                        push_logical_fill_rect(commands, marker_bounds, 0x00f2_f6f4, scale);
+                    }
+                }
+            }
+            if !key.black
+                && key.note_name.starts_with('C')
+                && !key.note_name.contains('#')
+                && bounds.width >= 14.
             {
                 Self::push_centered_text(
                     commands,
@@ -4012,29 +4051,6 @@ impl EditorView {
                     scale,
                 );
             }
-        }
-        for key in &keybed_visual.black_keys {
-            let bounds = logical_offset_rect(key.bounds, keybed_origin);
-            let color = if key.held || key.sustained {
-                if key.sustained {
-                    0x00b7_95ff
-                } else {
-                    0x0027_8f78
-                }
-            } else {
-                0x0010_1418
-            };
-            push_logical_fill_rect(commands, bounds, color, scale);
-            Self::push_rect_outline(
-                commands,
-                bounds,
-                if key.held || key.sustained {
-                    0x00e5_f0ea
-                } else {
-                    0x0039_434e
-                },
-                scale,
-            );
         }
         let keybed_status = logical_offset_rect(keybed_visual.frame.status_bounds, keybed_origin);
         push_left_text(
@@ -11138,6 +11154,11 @@ impl EditorView {
                         .map(|key| key.bounds.center())
                         .collect()
                 })
+                .unwrap_or_default(),
+            keybed_white_key_bounds: state
+                .keybed_frame
+                .as_ref()
+                .map(|frame| frame.white_keys.iter().map(|key| key.bounds).collect())
                 .unwrap_or_default(),
             keybed_black_key_centers: state
                 .keybed_frame

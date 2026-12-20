@@ -419,10 +419,19 @@ Implemented and covered by the embedded host harness:
   holds map to distinct bounded plug-in user-range note identities on channel
   15, overlapping host notes keep independent exact lifetime, pointer sliding
   transfers ownership through the exact old-token release and new-token press,
-  capture/focus-loss/close cancellation publishes deterministic exact releases,
-  and a 17-key press/release cycle remains two bounded 17-event batches with
-  zero audio-callback allocator calls, no patch
-  mutation and no host edit/undo events;
+  and capture/focus-loss/close cancellation publishes deterministic exact
+  releases. The editor pedal is owned by the shared keybed rather than the
+  host sustain parameter: keybed pedal-down release is latched, pedal-up
+  retires only sustained tokens exactly once, retriggered sustained keys keep
+  independent old/new user-range lanes, and the held/sustained/released
+  readout repaints even when the deferral publishes no note event. Keys use
+  non-color physical/latch indicators (a top press chevron plus bottom latch
+  bar) in addition to fill state. Host sustain remains scoped to host-owned
+  note identities: it neither captures nor reinterprets plug-in-generated
+  editor audition lanes, while overlapping host notes still defer and lift
+  normally. A 17-key press/release cycle remains two bounded 17-event batches
+  with zero audio-callback allocator calls, no patch mutation and no host
+  edit/undo events;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

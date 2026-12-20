@@ -20042,6 +20042,17 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && keybed.pointer_slide_order_exact
                 && keybed.focus_releases_exact
                 && keybed.close_release_exact
+                && keybed.host_sustain_editor_release_exact
+                && keybed.host_sustain_host_release_deferred
+                && keybed.host_sustain_host_lift_exact
+                && keybed.host_sustain_manual_audition_release_exact
+                && keybed.pedal_sustained_readout_exact
+                && keybed.pedal_retrigger_readout_exact
+                && keybed.pedal_markers_exact
+                && keybed.pedal_up_release_exact
+                && keybed.pedal_released_readout_exact
+                && keybed.pedal_patch_unchanged
+                && keybed.pedal_host_event_count == 0
                 && keybed.allocation_count == 0,
             "report keybed editor audition case failed"
         );
@@ -20078,6 +20089,39 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && keybed.allocation_count == 0
                 && keybed.patch_unchanged
                 && keybed.host_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+        audio_comparisons.push(serde_json::json!({
+            "name": "keybed_pedal_latch_host_sustain_isolation",
+            "interface_input": "IF-PEDALVIEW-32",
+            "interface_pin": "85d48ea855c873d85c02652f92543e043add8e8b",
+            "host_sustain_scope": "host sustain applies to host-owned note identities but not plug-in-generated editor audition identities in the VST3 user range",
+            "host_channel": 0,
+            "editor_audition_channel": 15,
+            "host_sustain_editor_release_exact": keybed.host_sustain_editor_release_exact,
+            "host_sustain_host_release_deferred": keybed.host_sustain_host_release_deferred,
+            "host_sustain_host_lift_exact": keybed.host_sustain_host_lift_exact,
+            "host_sustain_manual_audition_release_exact": keybed.host_sustain_manual_audition_release_exact,
+            "pedal_sustained_readout_exact": keybed.pedal_sustained_readout_exact,
+            "pedal_retrigger_readout_exact": keybed.pedal_retrigger_readout_exact,
+            "pedal_markers_exact": keybed.pedal_markers_exact,
+            "pedal_marker_contract": "physical press uses a top chevron and latch uses a bottom bar independently of key fill color",
+            "pedal_up_release_exact": keybed.pedal_up_release_exact,
+            "pedal_released_readout_exact": keybed.pedal_released_readout_exact,
+            "pedal_patch_unchanged": keybed.pedal_patch_unchanged,
+            "pedal_host_event_count": keybed.pedal_host_event_count,
+            "comparison": "editor pedal latches keybed-owned release exactly once while retrigger keeps the active token; held/released readout and non-color markers track physical, latched, combined and released states; host sustain remains independent and continues to defer host-owned notes",
+            "passed": keybed.host_sustain_editor_release_exact
+                && keybed.host_sustain_host_release_deferred
+                && keybed.host_sustain_host_lift_exact
+                && keybed.host_sustain_manual_audition_release_exact
+                && keybed.pedal_sustained_readout_exact
+                && keybed.pedal_retrigger_readout_exact
+                && keybed.pedal_markers_exact
+                && keybed.pedal_up_release_exact
+                && keybed.pedal_released_readout_exact
+                && keybed.pedal_patch_unchanged
+                && keybed.pedal_host_event_count == 0,
             "max_abs_difference": 0.0
         }));
     }
@@ -25065,6 +25109,149 @@ fn keybed_physical_and_pointer_same_pitch_have_independent_exact_owners() {
 }
 
 #[test]
+fn keybed_pedal_latch_markers_and_readout_survive_retrigger() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: view.test_audition_geometry().page_button.x.round() as i32,
+            y: view.test_audition_geometry().page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let geometry = view.test_audition_geometry();
+        assert_eq!(geometry.keybed_control_centers.len(), 3);
+        assert!(!geometry.keybed_white_key_bounds.is_empty());
+        let pedal_center = geometry.keybed_control_centers[2];
+        let key_bounds = geometry.keybed_white_key_bounds[0];
+        let in_key = |x: i32, y: i32| {
+            x >= key_bounds.x.floor() as i32 - 1
+                && x <= key_bounds.right().ceil() as i32 + 1
+                && y >= key_bounds.y.floor() as i32 - 1
+                && y <= key_bounds.bottom().ceil() as i32 + 1
+        };
+        let latch_bar_count = |view: &ComWrapper<editor::EditorView>| {
+            view.last_paint_commands()
+                .iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        crate::native_view::PaintCommand::FillRect {
+                            x,
+                            y,
+                            height: 2,
+                            color: 0x00f2_f6f4,
+                            ..
+                        } if in_key(*x, *y)
+                    )
+                })
+                .count()
+        };
+        let press_chevron_count = |view: &ComWrapper<editor::EditorView>| {
+            view.last_paint_commands()
+                .iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        crate::native_view::PaintCommand::Line {
+                            x1,
+                            y1,
+                            color: 0x00f2_f6f4,
+                            ..
+                        } if in_key(*x1, *y1)
+                    )
+                })
+                .count()
+        };
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: pedal_center.x.round() as i32,
+            y: pedal_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_keybed_state().4);
+        assert!(view.test_paint_has_text("Down"));
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+        assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+        assert_eq!(view.test_keybed_state(), (4, 100, 0, 1, true));
+        assert!(
+            rig.plugin.audition_router.test_pending_len() == 0,
+            "keybed pedal capture must defer the editor-owned note-off locally"
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+        assert!(view.test_paint_has_text("1 sustained"));
+        assert_eq!(latch_bar_count(&view), 1);
+        assert_eq!(press_chevron_count(&view), 0);
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        let mut ids = audition_lane_note_ids(&rig.plugin, 60);
+        ids.sort_unstable();
+        assert_eq!(ids, [-1001, -1000]);
+        assert_eq!(view.test_keybed_state(), (4, 100, 1, 1, true));
+        assert!(view.test_paint_has_text("1 held, 1 sustained"));
+        assert_eq!(latch_bar_count(&view), 1);
+        assert_eq!(
+            press_chevron_count(&view),
+            2,
+            "the retriggered key must show a non-color physical-press chevron in addition to its latch bar"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: pedal_center.x.round() as i32,
+            y: pedal_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(view.test_keybed_state(), (4, 100, 1, 0, false));
+        let pedal_up_commands = rig.plugin.audition_router.test_pending_commands();
+        assert!(
+            matches!(
+                pedal_up_commands.as_slice(),
+                [audition::AuditionCommand::NoteOff {
+                    key: 60,
+                    note_id: -1000,
+                    ..
+                }]
+            ),
+            "pedal-up must retire only the sustained token exactly once: {pedal_up_commands:?}"
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1001]);
+        assert!(view.test_paint_has_text("1 held"));
+        assert_eq!(latch_bar_count(&view), 0);
+        assert_eq!(press_chevron_count(&view), 2);
+
+        assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+        assert!(view.test_paint_has_text("Ready · C4 · velocity 100"));
+        assert_eq!(latch_bar_count(&view), 0);
+        assert_eq!(press_chevron_count(&view), 0);
+        rig.shutdown();
+    }
+}
+
+#[test]
 fn keybed_focus_loss_and_close_publish_bounded_exact_releases() {
     unsafe {
         let rig = plugin_rig(512);
@@ -25119,6 +25306,80 @@ fn keybed_focus_loss_and_close_publish_bounded_exact_releases() {
 }
 
 #[test]
+fn keybed_host_sustain_does_not_capture_editor_owned_note() {
+    unsafe {
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        view.test_open_audition_page();
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+
+        let host_on = ComWrapper::new(Events(vec![note_on_id_channel(0, 60, 7, 0.9, 0)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let sustain_on = changes(ID_SUSTAIN, &[(0, 1.)]);
+        let _ = process_with(&rig.processor, host_on.as_ptr(), sustain_on.as_ptr(), 64);
+        assert_eq!(lane_note_ids_for_channel(&rig.plugin, 60, 0), [7]);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+
+        assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(
+            audition_lane_note_ids(&rig.plugin, 60).is_empty(),
+            "host sustain must not capture the editor-owned user-range audition lane"
+        );
+        assert_eq!(
+            lane_note_ids_for_channel(&rig.plugin, 60, 0),
+            [7],
+            "the overlapping host note must still be held"
+        );
+
+        let host_off = ComWrapper::new(Events(vec![note_off_id_channel(0, 60, 7, 0)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let _ = process(&rig.processor, host_off.as_ptr(), 64);
+        assert_eq!(
+            lane_note_ids_for_channel(&rig.plugin, 60, 0),
+            [7],
+            "host sustain must continue to defer the host-owned note release"
+        );
+        let sustain_off = changes(ID_SUSTAIN, &[(0, 0.)]);
+        let _ = process_with(&rig.processor, null_mut(), sustain_off.as_ptr(), 64);
+        assert!(lane_note_ids_for_channel(&rig.plugin, 60, 0).is_empty());
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+        let sustain_on_again = changes(ID_SUSTAIN, &[(0, 1.)]);
+        let _ = process_with(&rig.processor, null_mut(), sustain_on_again.as_ptr(), 64);
+        let all_notes = changes(ID_ALL_NOTES_OFF, &[(0, 0.)]);
+        let _ = process_with(&rig.processor, null_mut(), all_notes.as_ptr(), 64);
+        assert!(
+            audition_lane_note_ids(&rig.plugin, 60).is_empty(),
+            "host all-notes-off must release the audition lane immediately rather than host-sustaining it"
+        );
+        assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+        let touch_token = view
+            .test_audition_begin_latch()
+            .expect("manual audition latch must allocate");
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+        assert!(view.test_audition_release_token(touch_token));
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(
+            audition_lane_note_ids(&rig.plugin, 60).is_empty(),
+            "host sustain must not capture manual audition playback either"
+        );
+        rig.shutdown();
+    }
+}
+
+#[test]
 fn keybed_chord_playback_is_bounded_and_audio_callback_allocation_free() {
     assert!(rizz_engine::alloc_guard::is_installed());
     unsafe {
@@ -25161,6 +25422,17 @@ struct KeybedEditorValidation {
     close_release_count: usize,
     close_release_exact: bool,
     pedal_cleared_on_focus_loss: bool,
+    host_sustain_editor_release_exact: bool,
+    host_sustain_host_release_deferred: bool,
+    host_sustain_host_lift_exact: bool,
+    host_sustain_manual_audition_release_exact: bool,
+    pedal_sustained_readout_exact: bool,
+    pedal_retrigger_readout_exact: bool,
+    pedal_markers_exact: bool,
+    pedal_up_release_exact: bool,
+    pedal_released_readout_exact: bool,
+    pedal_patch_unchanged: bool,
+    pedal_host_event_count: usize,
     chord_press_events: usize,
     chord_release_events: usize,
     allocation_count: u64,
@@ -25205,8 +25477,68 @@ fn validate_keybed_editor_contract() -> KeybedEditorValidation {
             (result, patch_unchanged, host_event_count)
         };
 
-        let (pointer_owner_independent, capture_cancel_exact, pointer_slide_order_exact) = {
+        let (
+            host_sustain_editor_release_exact,
+            host_sustain_host_release_deferred,
+            host_sustain_host_lift_exact,
+            host_sustain_manual_audition_release_exact,
+        ) = {
             let rig = plugin_rig(512);
+            let view = recording_editor(&rig.plugin);
+            view.test_open_audition_page();
+            let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+            assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let host_on = ComWrapper::new(Events(vec![note_on_id_channel(0, 60, 7, 0.9, 0)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let sustain_on = changes(ID_SUSTAIN, &[(0, 1.)]);
+            let _ = process_with(&rig.processor, host_on.as_ptr(), sustain_on.as_ptr(), 64);
+            assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let editor_release_exact = audition_lane_note_ids(&rig.plugin, 60).is_empty()
+                && lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+            let host_off = ComWrapper::new(Events(vec![note_off_id_channel(0, 60, 7, 0)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let _ = process(&rig.processor, host_off.as_ptr(), 64);
+            let host_release_deferred = lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+            let sustain_off = changes(ID_SUSTAIN, &[(0, 0.)]);
+            let _ = process_with(&rig.processor, null_mut(), sustain_off.as_ptr(), 64);
+            let host_lift_exact = lane_note_ids_for_channel(&rig.plugin, 60, 0).is_empty();
+            let sustain_on_again = changes(ID_SUSTAIN, &[(0, 1.)]);
+            let _ = process_with(&rig.processor, null_mut(), sustain_on_again.as_ptr(), 64);
+            let manual_token = view
+                .test_audition_begin_latch()
+                .expect("manual audition latch must allocate");
+            let _ = process(&rig.processor, null_mut(), 64);
+            assert!(view.test_audition_release_token(manual_token));
+            let _ = process(&rig.processor, null_mut(), 64);
+            let manual_audition_release_exact = audition_lane_note_ids(&rig.plugin, 60).is_empty();
+            rig.shutdown();
+            (
+                editor_release_exact,
+                host_release_deferred,
+                host_lift_exact,
+                manual_audition_release_exact,
+            )
+        };
+
+        let (
+            pointer_owner_independent,
+            capture_cancel_exact,
+            pointer_slide_order_exact,
+            pedal_sustained_readout_exact,
+            pedal_retrigger_readout_exact,
+            pedal_markers_exact,
+            pedal_up_release_exact,
+            pedal_released_readout_exact,
+            pedal_patch_unchanged,
+            pedal_host_event_count,
+        ) = {
+            let rig = plugin_rig(512);
+            rig.recorder.0.borrow_mut().clear();
+            let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
             let view = recording_editor(&rig.plugin);
             let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
             let parent = native_test_parent();
@@ -25286,9 +25618,110 @@ fn validate_keybed_editor_contract() -> KeybedEditorValidation {
                 state: 0,
             });
             let _ = process(&rig.processor, null_mut(), 64);
+
+            let geometry = view.test_audition_geometry();
+            let pedal_center = geometry.keybed_control_centers[2];
+            let key_bounds = geometry.keybed_white_key_bounds[0];
+            let in_key = |x: i32, y: i32| {
+                x >= key_bounds.x.floor() as i32 - 1
+                    && x <= key_bounds.right().ceil() as i32 + 1
+                    && y >= key_bounds.y.floor() as i32 - 1
+                    && y <= key_bounds.bottom().ceil() as i32 + 1
+            };
+            let latch_bar_count = |view: &ComWrapper<editor::EditorView>| {
+                view.last_paint_commands()
+                    .iter()
+                    .filter(|command| {
+                        matches!(
+                            command,
+                            crate::native_view::PaintCommand::FillRect {
+                                x,
+                                y,
+                                height: 2,
+                                color: 0x00f2_f6f4,
+                                ..
+                            } if in_key(*x, *y)
+                        )
+                    })
+                    .count()
+            };
+            let press_chevron_count = |view: &ComWrapper<editor::EditorView>| {
+                view.last_paint_commands()
+                    .iter()
+                    .filter(|command| {
+                        matches!(
+                            command,
+                            crate::native_view::PaintCommand::Line {
+                                x1,
+                                y1,
+                                color: 0x00f2_f6f4,
+                                ..
+                            } if in_key(*x1, *y1)
+                        )
+                    })
+                    .count()
+            };
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: pedal_center.x.round() as i32,
+                y: pedal_center.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+            assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+            let sustained_readout_exact = view.test_keybed_state() == (4, 100, 0, 1, true)
+                && view.test_paint_has_text("1 sustained")
+                && latch_bar_count(&view) == 1
+                && press_chevron_count(&view) == 0;
+            assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let retrigger_readout_exact = view.test_keybed_state() == (4, 100, 1, 1, true)
+                && view.test_paint_has_text("1 held, 1 sustained");
+            let markers_exact = latch_bar_count(&view) == 1 && press_chevron_count(&view) == 2;
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: pedal_center.x.round() as i32,
+                y: pedal_center.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+            let pedal_up_commands = rig.plugin.audition_router.test_pending_commands();
+            let pedal_up_exact = matches!(
+                pedal_up_commands.as_slice(),
+                [audition::AuditionCommand::NoteOff {
+                    key: 60,
+                    note_id: -1000,
+                    ..
+                }]
+            );
+            let _ = process(&rig.processor, null_mut(), 64);
+            let pedal_up_exact = pedal_up_exact
+                && audition_lane_note_ids(&rig.plugin, 60) == [-1001]
+                && latch_bar_count(&view) == 0
+                && press_chevron_count(&view) == 2;
+            assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let released_readout_exact = audition_lane_note_ids(&rig.plugin, 60).is_empty()
+                && view.test_paint_has_text("Ready · C4 · velocity 100")
+                && latch_bar_count(&view) == 0
+                && press_chevron_count(&view) == 0;
+            let pedal_patch_unchanged =
+                rig.plugin.control.lock().unwrap().patch_json == patch_before;
+            let pedal_host_event_count = rig.recorder.0.borrow().len();
             let _ = view_ptr.removed();
             rig.shutdown();
-            (independent, cancel_exact, slide_order_exact)
+            (
+                independent,
+                cancel_exact,
+                slide_order_exact,
+                sustained_readout_exact,
+                retrigger_readout_exact,
+                markers_exact,
+                pedal_up_exact,
+                released_readout_exact,
+                pedal_patch_unchanged,
+                pedal_host_event_count,
+            )
         };
 
         let (
@@ -25377,6 +25810,17 @@ fn validate_keybed_editor_contract() -> KeybedEditorValidation {
             close_release_count,
             close_release_exact,
             pedal_cleared_on_focus_loss,
+            host_sustain_editor_release_exact,
+            host_sustain_host_release_deferred,
+            host_sustain_host_lift_exact,
+            host_sustain_manual_audition_release_exact,
+            pedal_sustained_readout_exact,
+            pedal_retrigger_readout_exact,
+            pedal_markers_exact,
+            pedal_up_release_exact,
+            pedal_released_readout_exact,
+            pedal_patch_unchanged,
+            pedal_host_event_count,
             chord_press_events,
             chord_release_events,
             allocation_count,

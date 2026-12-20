@@ -339,6 +339,10 @@ impl Default for Lanes {
     }
 }
 
+fn plugin_generated_note_id(note_id: i32) -> bool {
+    (-10000..=-1000).contains(&note_id)
+}
+
 impl Lanes {
     pub fn new() -> Self {
         Self {
@@ -369,7 +373,7 @@ impl Lanes {
         // audition playback depends on the same exact matching there. Other
         // negative values remain the historical same-key wildcard behavior,
         // with -1 as the ordinary no-ID sentinel.
-        let exact_identity = note_id >= 0 || (-10000..=-1000).contains(&note_id);
+        let exact_identity = note_id >= 0 || plugin_generated_note_id(note_id);
         if exact_identity {
             return (0..32)
                 .find(|&lane| {
@@ -921,7 +925,14 @@ impl RenderState {
         if lane == u8::MAX {
             return;
         }
-        if self.lanes.sustain {
+        // Host sustain is host-owned performance input. Plug-in-generated
+        // user-range lanes belong to adapter-local audition playback, whose
+        // release lifetimes are owned explicitly by the editor audition
+        // controls/keybed; do not let the host pedal capture or reinterpret
+        // those exact lifetimes.
+        if self.lanes.sustain
+            && !plugin_generated_note_id(self.lanes.lane_note_id[usize::from(lane)])
+        {
             self.lanes.sustained[usize::from(lane)] = true;
             // The key is no longer held even though the lane's release is
             // deferred. Retriggering the same key must allocate another lane
@@ -962,7 +973,9 @@ impl RenderState {
             if self.lanes.lane_key[usize::from(lane)] == u16::MAX {
                 continue;
             }
-            if self.lanes.sustain {
+            if self.lanes.sustain
+                && !plugin_generated_note_id(self.lanes.lane_note_id[usize::from(lane)])
+            {
                 self.lanes.sustained[usize::from(lane)] = true;
                 let key = self.lanes.lane_key[usize::from(lane)];
                 if self.lanes.key_lane[usize::from(key).min(2047)] == lane {
