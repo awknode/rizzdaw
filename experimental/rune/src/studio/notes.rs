@@ -852,6 +852,11 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pick_step(s, tx),
         rune::Key::Text(ref key) if key == "o" => return pick_onset(s, tx),
+        rune::Key::Text(ref key) if key == "n" => {
+            step_rest(s);
+            tx.instant();
+            return true;
+        }
         rune::Key::Text(ref key) if key == "r" => {
             length::repeat(s, tx);
             tx.instant();
@@ -1281,6 +1286,35 @@ fn step_insert(s: &mut Studio) {
     // Store the full advance even if the shortened last note ends at the
     // clip cut. Display and carry use the clamped playable position.
     position_step(s, &source, &grid, tick + advance);
+}
+
+// WI-REST-70: an advance without an attack. Like a gated last note,
+// keep the full stride for Back but show only the playable distance.
+fn step_rest(s: &mut Studio) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return;
+    };
+    let end = s.song.ctl.midi_window(&source).end.min(grid.bars * BAR);
+    let at = step_tick(s, &source);
+    if at >= end {
+        s.notice = "At clip end · Shift+End to continue".into();
+        return;
+    }
+    let next = at + s.notes.step_duration.unwrap_or(480);
+    position_step(s, &source, &grid, next);
+    let rest = next.min(end) - at;
+    s.notice = if next >= end {
+        format!("Rest {rest} ticks · clip end · Shift+End to continue")
+    } else {
+        format!("Rest {rest} ticks · step at {next}")
+    };
 }
 
 fn step_back(s: &mut Studio) {
@@ -2323,7 +2357,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. P picks up the primary note's pitch and velocity for step entry. R repeats the selected phrase by count and beat interval. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
+            "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. P picks up the primary note's pitch and velocity for step entry. O picks up its onset. N rests one step. Shift+End continues at an adjacent clip. R repeats the selected phrase by count and beat interval. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(rows as usize)

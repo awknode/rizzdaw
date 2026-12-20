@@ -226,6 +226,42 @@ fn carry(rt: &mut rune::Runtime<Studio>) {
 }
 
 #[test]
+fn step_rest_stops_at_a_slipped_cut_without_writing_or_losing_back() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let clip = current(&rt.state).unwrap().id();
+    rt.state
+        .song
+        .ctl
+        .trim_clip(clip, rizz_core::edit::TrimEdge::End, -480)?;
+    rt.state.song.ctl.slip_clip(clip, 360)?;
+    rt.state.notes.step_cursor = Some((clip, 15120));
+    rt.state.notes.step_key = Some(79);
+    rt.state.notes.new_velocity = Some(91);
+    rt.state.notes.step_duration = Some(320);
+    rt.state.notes.gate = Gate::Half;
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("n".into()));
+    assert_eq!(step_tick(&rt.state, current(&rt.state).unwrap()), 15240);
+    assert!(rt.state.notice.contains("Rest 120 ticks"));
+    key(&mut rt, rune::Key::Text("n".into()));
+    assert!(rt.state.notice.contains("At clip end"));
+    rt.click("notes-step-back");
+    rt.settle_all();
+    assert_eq!(rt.state.notes.step_cursor, Some((clip, 15120)));
+    assert_eq!(
+        (rt.state.notes.step_key, rt.state.notes.new_velocity),
+        (Some(79), Some(91))
+    );
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(history(&rt.state), depth);
+    Ok(())
+}
+
+#[test]
 fn step_gate_dotted_and_triplet_carry_keep_snap_and_exact_advance() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     let clips = rt.state.song.doc().tracks()[0].clips();
