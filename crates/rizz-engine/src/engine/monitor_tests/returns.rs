@@ -8,7 +8,7 @@ const RATE: usize = 48_000;
 // chain, not the total number of inserts. Detector edges conservatively
 // count as dependencies. Global PDC already covers all lookahead once.
 // No claim for unknown plug-in storage or for an echo beyond the hard cap.
-fn echo_gap(plan: &crate::RenderPlan, doc: &Document, owner: TrackId) -> Option<usize> {
+pub(super) fn echo_gap(plan: &crate::RenderPlan, doc: &Document, owner: TrackId) -> Option<usize> {
     use crate::plan::DeviceSig;
     let rate = plan.config.sample_rate as usize;
     let mut gaps = Vec::<Option<usize>>::with_capacity(plan.nodes().len());
@@ -60,20 +60,24 @@ fn echo_gap(plan: &crate::RenderPlan, doc: &Document, owner: TrackId) -> Option<
 // through a full silent gap, even on a completely wet return. The absolute
 // budget never refreshes from output, even for a continuously noisy insert.
 #[derive(Default)]
-struct Drain {
+pub(super) struct Drain {
     quiet: usize,
     quiet_limit: usize,
     remaining: usize,
 }
 
 impl Drain {
-    fn arm(&mut self, rate: usize, quiet_limit: usize) {
+    pub(super) fn arm(&mut self, rate: usize, quiet_limit: usize) {
         self.remaining = 30 * rate;
         self.quiet_limit = quiet_limit;
         self.quiet = 0;
     }
 
-    fn observe(&mut self, rate: usize, left: &mut [f32], right: &mut [f32]) {
+    pub(super) fn finished(&self) -> bool {
+        self.remaining == 0
+    }
+
+    pub(super) fn observe(&mut self, rate: usize, left: &mut [f32], right: &mut [f32]) {
         let fade = (rate / 200).max(1);
         for (l, r) in left.iter_mut().zip(right) {
             if self.remaining == 0 {
@@ -164,7 +168,7 @@ impl TrackMonitor for Pulse {
     }
 }
 
-fn delay(feedback: f32) -> Arc<DeviceSlot> {
+pub(super) fn delay(feedback: f32) -> Arc<DeviceSlot> {
     Arc::new(
         DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay)).with_params(
             ParamValues::new()

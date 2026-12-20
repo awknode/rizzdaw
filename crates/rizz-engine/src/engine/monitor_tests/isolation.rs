@@ -3,6 +3,7 @@
 //! silent output only on fully parked blocks. No shared delay histories,
 //! processor handover, second device owner or mixing of two limited masters.
 //! Frozen clipless fixture only: no hosting, live edits or seek mirroring.
+use super::returns::{Drain, echo_gap};
 use super::*;
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,6 +16,9 @@ type Target = (TrackId, DeviceId);
 struct Prepared {
     epoch: u64,
     graph: Engine,
+    target: Target,
+    gap: usize,
+    drain: Drain,
 }
 
 struct Control {
@@ -66,20 +70,50 @@ impl Control {
 
     // Invalidate before starting worker preparation. A late result from a
     // superseded request is discarded by the producer, never by the callback.
-    fn publish(&mut self, epoch: u64, graph: Engine) -> bool {
+    fn publish(&mut self, epoch: u64, doc: &Document, target: Target) -> bool {
+        if self.epoch.load(Ordering::Acquire) != epoch {
+            return false;
+        }
+        let config = EngineConfig::new(48_000, 193);
+        let plan = compile(doc, &RampMedia, &DspProcessorFactory, &NoPlugins, config).unwrap();
+        let Some(gap) = echo_gap(&plan, doc, target.0) else {
+            return false;
+        };
+        let mut parts = Engine::create(config).unwrap();
+        parts.handle.submit_plan(Arc::new(plan)).unwrap();
         self.epoch.load(Ordering::Acquire) == epoch
             && self
                 .install
-                .push(Box::new(Prepared { epoch, graph }))
+                .push(Box::new(Prepared {
+                    epoch,
+                    graph: parts.engine,
+                    target,
+                    gap,
+                    drain: Drain::default(),
+                }))
                 .is_ok()
     }
 }
 
 impl Parked {
     fn process(&mut self, transport: &mut Engine, block: &mut Block, input: &mut Pulse) -> bool {
+        self.process_frames(transport, block, input, N)
+    }
+
+    fn process_frames(
+        &mut self,
+        transport: &mut Engine,
+        block: &mut Block,
+        input: &mut Pulse,
+        n: usize,
+    ) -> bool {
+        if n == 0 || n > N {
+            return false;
+        }
         let [l, r] = block;
+        let (l, r) = (&mut l[..n], &mut r[..n]);
         let mut positions = [-1; N];
-        transport.process_block_with_positions(&mut [l, r], N, &mut positions);
+        transport.process_block_with_positions(&mut [&mut *l, &mut *r], n, &mut positions[..n]);
         let epoch = self.epoch.load(Ordering::Acquire);
         if transport.is_faulted() || transport.is_playing() || positions.iter().any(|&at| at >= 0) {
             self.invalid_through = epoch;
@@ -102,12 +136,32 @@ impl Parked {
         let Some(p) = &mut self.active else {
             return false;
         };
-        if p.epoch != epoch || epoch <= self.invalid_through || input.epoch != epoch {
+        if p.epoch != epoch
+            || epoch <= self.invalid_through
+            || input.epoch != epoch
+            || input.target != p.target
+        {
             return false;
         }
-        if !p.graph.process_block_with_monitor(&mut [l, r], N, input) {
+        // This fixture's excitation is a one-sample pulse. An installed
+        // graph can sleep indefinitely before that first input. Only a new
+        // input renews the absolute budget; feedback only resets quiet time.
+        let rate = p.graph.config().sample_rate as usize;
+        if input.next.is_some() {
+            p.drain.arm(rate, p.gap);
+        } else if p.drain.finished() {
+            return false;
+        }
+        if !p
+            .graph
+            .process_block_with_monitor(&mut [&mut *l, &mut *r], n, input)
+        {
             self.invalid_through = epoch;
             return false;
+        }
+        p.drain.observe(rate, l, r);
+        if p.drain.finished() {
+            self.invalid_through = epoch;
         }
         true
     }
@@ -166,7 +220,7 @@ fn isolated_return_survives_rebind_without_replaying_transport_or_prior_key() {
         target,
         next: Some([0.5, 0.]),
     };
-    assert!(control.publish(key.epoch, prepare(&doc).engine));
+    assert!(control.publish(key.epoch, &doc, target));
     let render = |p: &mut Parked, t: &mut EngineParts, k: &mut Pulse, b: &mut Block| {
         alloc_guard::assert_no_alloc(|| p.process(&mut t.engine, b, k))
     };
@@ -185,13 +239,13 @@ fn isolated_return_survives_rebind_without_replaying_transport_or_prior_key() {
     assert!(!render(&mut parked, &mut transport, &mut key, &mut out));
     let first = key.epoch;
     key.epoch = control.cancel();
-    assert!(control.publish(key.epoch, prepare(&doc).engine));
+    assert!(control.publish(key.epoch, &doc, target));
     key.next = Some([0.25, 0.]);
     assert!(render(&mut parked, &mut transport, &mut key, &mut out));
     let second = key.epoch;
     key.epoch = control.cancel();
-    assert!(!control.publish(second, prepare(&doc).engine));
-    assert!(control.publish(key.epoch, prepare(&doc).engine));
+    assert!(!control.publish(second, &doc, target));
+    assert!(control.publish(key.epoch, &doc, target));
     key.next = Some([0., -0.5]);
     // The first retired graph still occupies the only credit. Hold the
     // second, leave the new attack unconsumed, and output no old samples.
@@ -227,6 +281,125 @@ fn isolated_return_survives_rebind_without_replaying_transport_or_prior_key() {
     assert_eq!(control.retired.pop().unwrap().epoch, key.epoch);
 }
 
+const SHAPES: [usize; 7] = [1, 257, 31, 192, 193, 194, 89];
+
+#[test]
+fn isolated_return_noise_expires_mid_callback_with_stereo_fade() {
+    assert!(alloc_guard::is_installed());
+    let mut drain = Drain::default();
+    drain.arm(48_000, 288_000);
+    let mut at = 0;
+    for n in SHAPES.into_iter().cycle() {
+        let mut l = [0.25; N];
+        let mut r = [-0.5; N];
+        alloc_guard::assert_no_alloc(|| drain.observe(48_000, &mut l[..n], &mut r[..n]));
+        // Exactly 30 seconds even for sustained output. Last 5 ms taper
+        // both channels together. The unused prefix/suffix cannot advance time.
+        for i in 0..n {
+            let gain = (1_439_999usize.saturating_sub(at + i).min(240) as f32) / 240.;
+            assert_eq!([l[i], r[i]], [0.25 * gain, -0.5 * gain]);
+        }
+        assert!(l[n..].iter().all(|&x| x == 0.25));
+        at += n;
+        assert_eq!(drain.finished(), at >= 1_440_000);
+        if at > 1_440_257 {
+            break;
+        }
+    }
+}
+
+#[test]
+#[ignore = "serialized release: compare six-second parked returns against rolling over irregular blocks"]
+fn isolated_return_retires_after_last_audible_echo() {
+    assert!(alloc_guard::is_installed());
+    for feedback in [0., 50.] {
+        let (live, source) = direct(track());
+        let target = source.target;
+        let doc = project()
+            .with_track(Arc::new(live))
+            .with_tempo(rizz_core::TempoBpm::new(20.).unwrap())
+            .with_master(Arc::new(
+                rizz_core::MasterBus::new().with_devices(vec![returns::delay(feedback)]),
+            ));
+        let mut transport = prepare(&doc);
+        let mut rolling = prepare(&doc);
+        rolling.engine.start_without_fade();
+        let (mut control, mut parked) = pair();
+        let epoch = control.cancel();
+        assert!(control.publish(epoch, &doc, target));
+        let mut key = Pulse {
+            epoch,
+            target,
+            next: None,
+        };
+        let mut out = [[0.; N]; 2];
+        let mut render = |parked: &mut Parked, key: &mut Pulse, out: &mut Block, n| {
+            alloc_guard::assert_no_alloc(|| {
+                parked.process_frames(&mut transport.engine, out, key, n)
+            })
+        };
+        // No key yet. Installation alone does not open a stopped master.
+        assert!(!render(&mut parked, &mut key, &mut out, 31));
+        assert_eq!(parked.active.as_ref().unwrap().gap, 288_000);
+        key.next = Some([0., -0.5]);
+        let mut input = Pulse { ..key };
+        let mut expected = [[0.; N]; 2];
+        let mut first = None;
+        let mut last = None;
+        let mut at = 0;
+        let mut peaks = [0f32; 3];
+        for n in SHAPES.into_iter().cycle() {
+            let [l, r] = &mut expected;
+            assert!(alloc_guard::assert_no_alloc(|| rolling
+                .engine
+                .process_block_with_monitor(
+                    &mut [&mut l[..n], &mut r[..n]],
+                    n,
+                    &mut input
+                )));
+            assert!(render(&mut parked, &mut key, &mut out, n));
+            for ch in 0..2 {
+                assert_eq!(
+                    &out[ch][..n],
+                    &expected[ch][..n],
+                    "frame {at}, channel {ch}"
+                );
+            }
+            for (i, &x) in out[1][..n].iter().enumerate() {
+                let frame = at + i;
+                if x.abs() > 1e-6 {
+                    first.get_or_insert(frame);
+                    last = Some(frame);
+                }
+                if frame >= 288_000 {
+                    let peak = &mut peaks[frame / 288_000 - 1];
+                    *peak = peak.max(x.abs());
+                }
+            }
+            at += n;
+            if parked.invalid_through == epoch || at >= 900_000 {
+                break;
+            }
+        }
+        assert_eq!(first, Some(288_000));
+        assert!(peaks[0] > 0.001);
+        if feedback == 0. {
+            let stop = last.unwrap() + 1 + 288_000 + 240;
+            assert!((stop..stop + N).contains(&at));
+            assert_eq!(parked.invalid_through, epoch);
+            key.next = Some([0.25, 0.]);
+            assert!(!render(&mut parked, &mut key, &mut out, N));
+            assert_eq!(out, [[0.; N]; 2]);
+            assert!(key.next.is_some());
+            assert_eq!(control.retired.pop().unwrap().epoch, epoch);
+        } else {
+            assert!(peaks[0] > peaks[1] && peaks[1] > peaks[2] && peaks[2] > 0.001);
+            assert!(parked.invalid_through < epoch);
+        }
+        println!("feedback={feedback} first={first:?} last={last:?} frames={at} peaks={peaks:?}");
+    }
+}
+
 fn rss_kib() -> Option<u64> {
     std::fs::read_to_string("/proc/self/status")
         .ok()?
@@ -251,7 +424,7 @@ fn isolated_return_service_cost() {
     let epoch = control.cancel();
     let before = rss_kib();
     let start = Instant::now();
-    assert!(control.publish(epoch, prepare(&doc).engine));
+    assert!(control.publish(epoch, &doc, target));
     let setup = start.elapsed();
     let prepared = rss_kib();
     let mut samples = [Vec::new(), Vec::new()];
