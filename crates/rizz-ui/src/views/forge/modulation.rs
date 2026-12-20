@@ -377,6 +377,11 @@ impl Editor {
                 &format!("{prefix} rate conversion display"),
                 &view.rate_display.accessibility_text,
             );
+            describe(
+                ui.colored_label(theme::TEXT_DIM, &view.rate_display.periods.text),
+                &format!("{prefix} paired period display"),
+                &view.rate_display.periods.accessibility_text,
+            );
             if !view.inactive_summary.is_empty() {
                 describe(
                     ui.colored_label(theme::TEXT_DIM, view.inactive_summary.join(" · ")),

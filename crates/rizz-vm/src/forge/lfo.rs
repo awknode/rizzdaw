@@ -16,6 +16,7 @@ use super::control::{
 use rizz_core::time::TempoBpm;
 use rizz_dsp::forge::params::Taper;
 use rizz_dsp::motion::division::Division;
+use rizz_dsp::motion::lfo::Rate as CanonicalLfoRate;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -24,6 +25,7 @@ pub const LFO_SECTION_COMPACT_WIDTH: f32 = 620.;
 pub const LFO_SECTION_TITLE_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_STATUS_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_RATE_HEIGHT: f32 = 18.;
+pub const LFO_SECTION_PERIOD_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_INCREMENT_HEIGHT: f32 = 28.;
 pub const LFO_SECTION_INCREMENT_BUTTON_WIDTH: f32 = 56.;
 pub const LFO_SECTION_INCREMENT_BUTTON_SPACING: f32 = 4.;
@@ -140,6 +142,8 @@ pub fn lfo_section_required_height(compact: bool) -> f32 {
         + LFO_SECTION_SPACING
         + LFO_SECTION_RATE_HEIGHT
         + LFO_SECTION_SPACING
+        + LFO_SECTION_PERIOD_HEIGHT
+        + LFO_SECTION_SPACING
         + LFO_SECTION_INCREMENT_HEIGHT
         + LFO_SECTION_SPACING
         + LFO_SECTION_CHOICE_HEIGHT
@@ -166,6 +170,7 @@ pub struct LfoSectionFrame {
     pub title_bounds: LogicalRect,
     pub status_bounds: LogicalRect,
     pub rate_bounds: LogicalRect,
+    pub period_bounds: LogicalRect,
     pub rate_increment_bounds: LogicalRect,
     pub shape_bounds: LogicalRect,
     pub sync_bounds: LogicalRect,
@@ -201,7 +206,9 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
     let status_bounds = LogicalRect::new(0., status_y, width, LFO_SECTION_STATUS_HEIGHT);
     let rate_y = status_bounds.bottom() + spacing;
     let rate_bounds = LogicalRect::new(0., rate_y, width, LFO_SECTION_RATE_HEIGHT);
-    let first_choice_y = rate_bounds.bottom() + spacing;
+    let period_y = rate_bounds.bottom() + spacing;
+    let period_bounds = LogicalRect::new(0., period_y, width, LFO_SECTION_PERIOD_HEIGHT);
+    let first_choice_y = period_bounds.bottom() + spacing;
     let first_choice_width = (width - LFO_SECTION_CHOICE_SPACING).max(0.) / 2.;
     let shape_bounds = LogicalRect::new(
         0.,
@@ -264,6 +271,7 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
         title_bounds,
         status_bounds,
         rate_bounds,
+        period_bounds,
         rate_increment_bounds,
         shape_bounds,
         sync_bounds,
@@ -382,6 +390,35 @@ pub enum LfoRateDisplayKind {
     Free,
 }
 
+/// Whether the effective musical period lands exactly on the canonical
+/// 960-PPQ grid at the host-supplied tempo. Free-rate periods are evaluated
+/// at that current tempo only; they do not become tempo locked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LfoPeriodRatioPrecision {
+    Exact,
+    Approximate,
+    Unavailable,
+}
+
+/// Host-neutral paired period presentation. The same effective LFO period is
+/// exposed in canonical 960-PPQ ticks and in time units. Both values include
+/// the canonical fine multiplier. `ratio_precision` describes the musical
+/// tick ratio, not whether the condensed decimal time text needed rounding.
+/// A structural rate pattern has no single period, so the values are absent
+/// rather than approximated.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoPeriodPairView {
+    pub ticks: Option<f64>,
+    pub seconds: Option<f64>,
+    pub ratio_precision: LfoPeriodRatioPrecision,
+    pub ratio_text: String,
+    pub unavailable_reason: Option<String>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
 /// Serializable host-neutral rate conversion row. Fixed-division values are
 /// exact host-tempo conversion evidence; `effective_hz` includes the canonical
 /// fine multiplier. A structural rate pattern has no single fixed rate, so its
@@ -398,6 +435,7 @@ pub struct LfoRateDisplayView {
     pub transport_state: LfoTransportState,
     pub text: String,
     pub accessibility_text: String,
+    pub periods: LfoPeriodPairView,
     pub bounds: LogicalRect,
 }
 
@@ -1429,6 +1467,156 @@ pub fn lfo_choice_cycle_view(
     })
 }
 
+fn trimmed_decimal(mut text: String) -> String {
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+fn decimal_text(value: f64, decimals: usize) -> (String, bool) {
+    let scale = 10_f64.powi(decimals as i32);
+    let rounded = (value * scale).round() / scale;
+    let exact = (value - rounded).abs() <= 1e-9;
+    (trimmed_decimal(format!("{:.*}", decimals, rounded)), exact)
+}
+
+fn exact_tick_ratio(ticks: f64) -> bool {
+    ticks.is_finite() && (ticks.round() - ticks).abs() <= 1e-9
+}
+
+fn period_tick_texts(ticks: f64) -> (String, String) {
+    if exact_tick_ratio(ticks) {
+        let exact = format!("{} ticks", ticks.round() as i64);
+        return (exact.clone(), exact);
+    }
+    let (digits, exact_display) = decimal_text(ticks, 2);
+    let visual = if exact_display {
+        format!("{digits} ticks")
+    } else {
+        format!("≈{digits} ticks")
+    };
+    let spoken = if exact_display {
+        format!("{digits} ticks")
+    } else {
+        format!("approximately {digits} ticks")
+    };
+    (visual, spoken)
+}
+
+fn period_time_texts(seconds: f64) -> (String, String) {
+    let (value, decimals, visual_unit, spoken_unit) = if seconds < 1. {
+        (seconds * 1000., 1, "ms", "milliseconds")
+    } else {
+        (seconds, 3, "s", "seconds")
+    };
+    let (digits, exact_display) = decimal_text(value, decimals);
+    let visual = if exact_display {
+        format!("{digits} {visual_unit}")
+    } else {
+        format!("≈{digits} {visual_unit}")
+    };
+    let spoken_unit = if digits == "1" {
+        spoken_unit.strip_suffix('s').unwrap_or(spoken_unit)
+    } else {
+        spoken_unit
+    };
+    let spoken = if exact_display {
+        format!("{digits} {spoken_unit}")
+    } else {
+        format!("approximately {digits} {spoken_unit}")
+    };
+    (visual, spoken)
+}
+
+fn period_pair_view(
+    base_ticks: f64,
+    base_seconds: f64,
+    fine: f64,
+    bpm: f64,
+    free_mode: bool,
+    bounds: LogicalRect,
+) -> Result<LfoPeriodPairView, String> {
+    if !base_ticks.is_finite()
+        || !base_seconds.is_finite()
+        || !fine.is_finite()
+        || base_ticks <= 0.
+        || base_seconds <= 0.
+        || fine <= 0.
+    {
+        return Err("Forge LFO period conversion requires finite positive input".into());
+    }
+    let ticks = base_ticks / fine;
+    let seconds = base_seconds / fine;
+    if !ticks.is_finite() || !seconds.is_finite() || ticks <= 0. || seconds <= 0. {
+        return Err("Forge LFO effective period must be finite and positive".into());
+    }
+    let ratio_precision = if exact_tick_ratio(ticks) {
+        LfoPeriodRatioPrecision::Exact
+    } else {
+        LfoPeriodRatioPrecision::Approximate
+    };
+    let ratio_text = match (ratio_precision, free_mode) {
+        (LfoPeriodRatioPrecision::Exact, false) => "exact grid",
+        (LfoPeriodRatioPrecision::Approximate, false) => "approximate grid",
+        (LfoPeriodRatioPrecision::Exact, true) => "exact at tempo",
+        (LfoPeriodRatioPrecision::Approximate, true) => "approximate at tempo",
+        (LfoPeriodRatioPrecision::Unavailable, _) => "unavailable",
+    }
+    .to_owned();
+    let (tick_text, spoken_ticks) = period_tick_texts(ticks);
+    let (time_text, spoken_time) = period_time_texts(seconds);
+    let bpm_text = format_bpm(bpm);
+    let ratio_sentence = match (ratio_precision, free_mode) {
+        (LfoPeriodRatioPrecision::Exact, false) => "an exact musical ratio on the 960-PPQ grid",
+        (LfoPeriodRatioPrecision::Approximate, false) => {
+            "an approximate musical ratio on the 960-PPQ grid"
+        }
+        (LfoPeriodRatioPrecision::Exact, true) => "an exact ratio at the current host tempo",
+        (LfoPeriodRatioPrecision::Approximate, true) => {
+            "an approximate ratio at the current host tempo"
+        }
+        (LfoPeriodRatioPrecision::Unavailable, _) => "an unavailable ratio",
+    };
+    let conversion_sentence = if free_mode {
+        format!(
+            "The time period comes from the free rate and is tempo independent; the tick period is evaluated at the host tempo of {bpm_text} BPM without becoming tempo locked."
+        )
+    } else {
+        format!(
+            "The tick period comes from the selected division; the time period uses the host tempo of {bpm_text} BPM."
+        )
+    };
+    Ok(LfoPeriodPairView {
+        ticks: Some(ticks),
+        seconds: Some(seconds),
+        ratio_precision,
+        ratio_text: ratio_text.clone(),
+        unavailable_reason: None,
+        text: format!("period {tick_text} · {time_text} · {ratio_text}"),
+        accessibility_text: format!(
+            "Effective LFO period is {spoken_ticks}, {spoken_time}, {ratio_sentence}. The canonical fine multiplier of {fine:.2} is included. {conversion_sentence}"
+        ),
+        bounds,
+    })
+}
+
+fn unavailable_period_pair_view(bounds: LogicalRect) -> LfoPeriodPairView {
+    LfoPeriodPairView {
+        ticks: None,
+        seconds: None,
+        ratio_precision: LfoPeriodRatioPrecision::Unavailable,
+        ratio_text: "unavailable".into(),
+        unavailable_reason: Some("rate pattern owns step timing".into()),
+        text: "period unavailable · rate pattern active".into(),
+        accessibility_text: "No single LFO period is available because the rate pattern owns step timing. The period is unavailable rather than approximated.".into(),
+        bounds,
+    }
+}
+
 fn rate_display_view(
     sync_value: &str,
     pattern_active: bool,
@@ -1436,6 +1624,7 @@ fn rate_display_view(
     fine: f64,
     rate_context: LfoRateContext,
     bounds: LogicalRect,
+    period_bounds: LogicalRect,
 ) -> Result<LfoRateDisplayView, String> {
     let bpm_text = format_bpm(rate_context.bpm);
     let transport = rate_context.transport_state.text();
@@ -1450,6 +1639,7 @@ fn rate_display_view(
             effective_hz: None,
             transport_state: rate_context.transport_state,
             text: format!("rate pattern active · no single fixed rate · {transport}"),
+            periods: unavailable_period_pair_view(period_bounds),
             accessibility_text: format!(
                 "A rate pattern is active, so no single fixed-division conversion describes the actual modulation phase. Division menu labels remain fixed-division equivalents at {bpm_text} BPM only. The transport is {}.",
                 if rate_context.transport_state == LfoTransportState::Playing {
@@ -1476,6 +1666,15 @@ fn rate_display_view(
                 format_hz(effective),
             )
         };
+        let base_ticks = CanonicalLfoRate::FreeHz(free_rate_hz).period_ticks(rate_context.bpm);
+        let periods = period_pair_view(
+            base_ticks,
+            1. / free_rate_hz,
+            fine,
+            rate_context.bpm,
+            true,
+            period_bounds,
+        )?;
         return Ok(LfoRateDisplayView {
             kind: LfoRateDisplayKind::Free,
             division: None,
@@ -1491,6 +1690,7 @@ fn rate_display_view(
                 fine,
                 format_hz(effective),
             ),
+            periods,
             text,
             bounds,
         });
@@ -1510,6 +1710,14 @@ fn rate_display_view(
             conversion.division, base, fine, effective_text, bpm_text,
         )
     };
+    let periods = period_pair_view(
+        conversion.ticks as f64,
+        1. / conversion.base_hz,
+        fine,
+        rate_context.bpm,
+        false,
+        period_bounds,
+    )?;
     Ok(LfoRateDisplayView {
         kind: LfoRateDisplayKind::FixedDivision,
         division: Some(conversion.division.clone()),
@@ -1533,6 +1741,7 @@ fn rate_display_view(
                 "stopped"
             },
         ),
+        periods,
         text,
         bounds,
     })
@@ -1666,6 +1875,7 @@ pub fn lfo_section_view(
         scalar_controls[1].physical_value,
         rate_context,
         frame.rate_bounds,
+        frame.period_bounds,
     )?;
 
     let analysis = LfoShape::read(draft, n).ok_or("Forge LFO analysis is unavailable")?;

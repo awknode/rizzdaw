@@ -2687,8 +2687,8 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
     let report = vectors::validate_lfo_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
     assert!(!report.expanded.frame.compact);
-    assert_eq!(report.compact.frame.required_height, 492.);
-    assert_eq!(report.expanded.frame.required_height, 386.);
+    assert_eq!(report.compact.frame.required_height, 516.);
+    assert_eq!(report.expanded.frame.required_height, 410.);
     assert!(report.narrow_width_rejected);
     assert!(report.short_height_rejected);
     assert_eq!(report.focus_order, (1..=16).collect::<Vec<_>>());
@@ -2729,6 +2729,21 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
         report.default_rate_display_text,
         "1/4 = 2.00 Hz at 120 BPM · transport stopped"
     );
+    assert_eq!(
+        report.default_period_text,
+        "period 960 ticks · 500 ms · exact grid"
+    );
+    assert!(
+        report
+            .default_period_accessibility
+            .contains("an exact musical ratio on the 960-PPQ grid")
+    );
+    assert_eq!(report.period_cases.len(), 7);
+    assert!(report.period_cases_exact);
+    assert!(report.period_spoken_readout_explicit);
+    assert!(report.period_tempo_context_explicit);
+    assert!(report.pattern_period_unavailable);
+    assert!(report.period_contract.contains("exact versus approximate"));
     assert!(report.division_choice_labels_include_hz);
     assert_eq!(
         report.free_rate_display_text,

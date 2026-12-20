@@ -1511,6 +1511,21 @@ fn lfo_section_synced_division_shows_labels_preview_and_inactive_scalars() {
             "Selected division 1/8T has a period of 320 ticks. At 120 BPM its base rate is 6.00 Hz; canonical fine 1.00 makes the effective rate 6.00 Hz. The transport is stopped. This conversion is presentation only and does not create a second clock."
         )
     );
+    let periods = h
+        .root()
+        .children_recursive()
+        .find(|node| node.accesskit_node().label().as_deref() == Some("lfo1 paired period display"))
+        .expect("lfo1 paired period display");
+    assert_eq!(
+        periods.accesskit_node().value().as_deref(),
+        Some("period 320 ticks · ≈166.7 ms · exact grid")
+    );
+    assert_eq!(
+        periods.accesskit_node().description().as_deref(),
+        Some(
+            "Effective LFO period is 320 ticks, approximately 166.7 milliseconds, an exact musical ratio on the 960-PPQ grid. The canonical fine multiplier of 1.00 is included. The tick period comes from the selected division; the time period uses the host tempo of 120 BPM."
+        )
+    );
     assert!(
         h.query_all_by_label_contains("Free rate is inactive while a musical division is selected")
             .count()
@@ -1558,6 +1573,21 @@ fn lfo_rate_conversion_uses_host_supplied_tempo_and_transport() {
     assert_eq!(
         conversion.accesskit_node().value().as_deref(),
         Some("1/8T = 3.00 Hz at 60 BPM · transport playing")
+    );
+    let periods = h
+        .root()
+        .children_recursive()
+        .find(|node| node.accesskit_node().label().as_deref() == Some("lfo1 paired period display"))
+        .expect("lfo1 paired period display");
+    assert_eq!(
+        periods.accesskit_node().value().as_deref(),
+        Some("period 320 ticks · ≈333.3 ms · exact grid")
+    );
+    assert!(
+        periods
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| description.contains("host tempo of 60 BPM"))
     );
     let division = h.get_by_label("Cycle division for LFO 1");
     let help = division.accesskit_node().description().unwrap();
@@ -1768,6 +1798,24 @@ fn lfo_section_free_rate_and_free_origin_are_active_when_canonically_compatible(
             "Free rate is 2.00 Hz before the canonical fine multiplier of 1.00, giving an effective rate of 2.00 Hz. Free rate is tempo independent."
         )
     );
+    let periods = h
+        .root()
+        .children_recursive()
+        .find(|node| node.accesskit_node().label().as_deref() == Some("lfo1 paired period display"))
+        .expect("lfo1 paired period display");
+    assert_eq!(
+        periods.accesskit_node().value().as_deref(),
+        Some("period 960 ticks · 500 ms · exact at tempo")
+    );
+    assert!(
+        periods
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| {
+                description.contains("an exact ratio at the current host tempo")
+                    && description.contains("without becoming tempo locked")
+            })
+    );
     assert!(
         !h.get_by_label("Free rate · lfo1.rate")
             .accesskit_node()
@@ -1782,6 +1830,57 @@ fn lfo_section_free_rate_and_free_origin_are_active_when_canonically_compatible(
         h.get_by_label("Width · lfo1.width")
             .accesskit_node()
             .is_disabled()
+    );
+}
+
+#[test]
+fn lfo_period_pair_distinguishes_approximate_and_pattern_unavailable() {
+    let mut approximate = fixture();
+    approximate.set_plain("lfo1.fine", 1.3).unwrap();
+    let mut h = mod_harness(approximate);
+    h.run_steps(4);
+    let periods = h
+        .root()
+        .children_recursive()
+        .find(|node| node.accesskit_node().label().as_deref() == Some("lfo1 paired period display"))
+        .expect("approximate paired period display");
+    assert_eq!(
+        periods.accesskit_node().value().as_deref(),
+        Some("period ≈246.15 ticks · ≈128.2 ms · approximate grid")
+    );
+    assert!(
+        periods
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| {
+                description.contains("approximately 246.15 ticks")
+                    && description.contains("an approximate musical ratio")
+            })
+    );
+
+    let mut patterned = fixture();
+    patterned
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/8"}]})),
+        )
+        .unwrap();
+    let mut h = mod_harness(patterned);
+    h.run_steps(4);
+    let periods = h
+        .root()
+        .children_recursive()
+        .find(|node| node.accesskit_node().label().as_deref() == Some("lfo1 paired period display"))
+        .expect("unavailable paired period display");
+    assert_eq!(
+        periods.accesskit_node().value().as_deref(),
+        Some("period unavailable · rate pattern active")
+    );
+    assert!(
+        periods
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| description.contains("unavailable rather than approximated"))
     );
 }
 

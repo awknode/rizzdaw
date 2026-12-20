@@ -57,10 +57,11 @@ use super::keybed::{
     keybed_required_height, keybed_view,
 };
 use super::lfo::{
-    LfoChoiceCycleDirection, LfoControlActivity, LfoPreviewKind, LfoRateContext,
-    LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane, LfoScalarTaper,
-    LfoSectionView, LfoTransportState, lfo_choice_cycle_view, lfo_division_rate_conversion,
-    lfo_section_frame, lfo_section_required_height, lfo_section_view, lfo1_section_view,
+    LfoChoiceCycleDirection, LfoControlActivity, LfoPeriodRatioPrecision, LfoPreviewKind,
+    LfoRateContext, LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane,
+    LfoScalarTaper, LfoSectionView, LfoTransportState, lfo_choice_cycle_view,
+    lfo_division_rate_conversion, lfo_section_frame, lfo_section_required_height, lfo_section_view,
+    lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -5044,6 +5045,21 @@ pub struct LfoRateConversionVectorCase {
     pub accessibility_text: String,
 }
 
+/// One paired musical/time period case. Values are effective periods after
+/// the canonical fine multiplier; pattern cases intentionally carry no
+/// numeric period rather than inventing one.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoPeriodPairVectorCase {
+    pub id: &'static str,
+    pub bpm: f64,
+    pub ticks: Option<f64>,
+    pub seconds: Option<f64>,
+    pub ratio_precision: LfoPeriodRatioPrecision,
+    pub ratio_text: String,
+    pub text: String,
+    pub accessibility_text: String,
+}
+
 /// Canonical machine-readable result of the cohesive LFO section vectors.
 /// Focused vector evidence for the accessible coarse/fine LFO rate increment
 /// strip. Targets are canonical patch wires; reversal means the opposite tap
@@ -5096,6 +5112,13 @@ pub struct LfoSectionVectorReport {
     pub default_rate_display_kind: LfoRateDisplayKind,
     pub default_rate_display_text: String,
     pub default_rate_display_accessibility: String,
+    pub default_period_text: String,
+    pub default_period_accessibility: String,
+    pub period_cases_exact: bool,
+    pub period_spoken_readout_explicit: bool,
+    pub period_tempo_context_explicit: bool,
+    pub pattern_period_unavailable: bool,
+    pub period_cases: Vec<LfoPeriodPairVectorCase>,
     pub division_choice_labels_include_hz: bool,
     pub compact_waveform_cycles: f64,
     pub compact_waveform_span_ticks: f64,
@@ -5155,6 +5178,7 @@ pub struct LfoSectionVectorReport {
     pub compact_hit_geometry_valid: bool,
     pub expanded_hit_geometry_valid: bool,
     pub preview_contract: &'static str,
+    pub period_contract: &'static str,
     pub entry_contract: &'static str,
     pub cycle_contract: &'static str,
     pub increment_contract: &'static str,
@@ -5278,6 +5302,7 @@ fn hit_geometry_valid(frame: &super::lfo::LfoSectionFrame, scalar_width: f32) ->
     let all_bounds = Vec::from_iter(
         [
             frame.rate_bounds,
+            frame.period_bounds,
             frame.rate_increment_bounds,
             frame.shape_bounds,
             frame.sync_bounds,
@@ -5337,6 +5362,44 @@ fn lfo_rate_conversion_case(
         text: display.text.clone(),
         choice_label: choice_option(&view.sync, division)?.label.clone(),
         accessibility_text: display.accessibility_text.clone(),
+    })
+}
+
+fn lfo_period_pair_case(
+    target: Target,
+    id: &'static str,
+    edits: &[(&str, &str)],
+    bpm: f64,
+    pattern: bool,
+) -> Result<LfoPeriodPairVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    for (key, text) in edits {
+        commit_scalar_type(&mut draft, key, text)?;
+    }
+    if pattern {
+        draft.pattern(
+            "lfo1.pattern",
+            Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/8"}]})),
+        )?;
+    }
+    let height = lfo_section_required_height(true);
+    let view = lfo_section_view(
+        &draft,
+        1,
+        300.,
+        height,
+        LfoRateContext::new(bpm, LfoTransportState::Stopped)?,
+    )?;
+    let periods = &view.rate_display.periods;
+    Ok(LfoPeriodPairVectorCase {
+        id,
+        bpm,
+        ticks: periods.ticks,
+        seconds: periods.seconds,
+        ratio_precision: periods.ratio_precision,
+        ratio_text: periods.ratio_text.clone(),
+        text: periods.text.clone(),
+        accessibility_text: periods.accessibility_text.clone(),
     })
 }
 
@@ -5661,12 +5724,17 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     let default_rate_display_kind = compact.rate_display.kind;
     let default_rate_display_text = compact.rate_display.text.clone();
     let default_rate_display_accessibility = compact.rate_display.accessibility_text.clone();
+    let default_period_text = compact.rate_display.periods.text.clone();
+    let default_period_accessibility = compact.rate_display.periods.accessibility_text.clone();
     let division_choice_labels_include_hz =
         choice_option(&compact.sync, "1/8T")?.label == "1/8T · 6.00 Hz";
     if default_rate_display_kind != LfoRateDisplayKind::FixedDivision
         || default_rate_display_text != "1/4 = 2.00 Hz at 120 BPM · transport stopped"
         || !default_rate_display_accessibility.contains("period of 960 ticks")
         || !default_rate_display_accessibility.contains("does not create a second clock")
+        || default_period_text != "period 960 ticks · 500 ms · exact grid"
+        || !default_period_accessibility.contains("an exact musical ratio on the 960-PPQ grid")
+        || !default_period_accessibility.contains("host tempo of 120 BPM")
         || !division_choice_labels_include_hz
     {
         return Err(format!(
@@ -6193,6 +6261,148 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             "free fixed LFO preview frequency mismatch: {fixed_preview_free_fine_accessibility_value}"
         ));
     }
+    let period_cases = vec![
+        lfo_period_pair_case(target, "fixed-exact-120", &[], 120., false)?,
+        lfo_period_pair_case(
+            target,
+            "fixed-fine-approximate-120",
+            &[("lfo1.fine", "1.3")],
+            120.,
+            false,
+        )?,
+        lfo_period_pair_case(
+            target,
+            "free-exact-120",
+            &[("lfo1.sync", "free"), ("lfo1.rate", "2 Hz")],
+            120.,
+            false,
+        )?,
+        lfo_period_pair_case(
+            target,
+            "free-approximate-120",
+            &[("lfo1.sync", "free"), ("lfo1.rate", "2.7 Hz")],
+            120.,
+            false,
+        )?,
+        lfo_period_pair_case(
+            target,
+            "free-exact-60",
+            &[("lfo1.sync", "free"), ("lfo1.rate", "2 Hz")],
+            60.,
+            false,
+        )?,
+        lfo_period_pair_case(target, "fixed-exact-60", &[], 60., false)?,
+        lfo_period_pair_case(target, "pattern-unavailable", &[], 120., true)?,
+    ];
+    let expected_period_cases = [
+        (
+            "fixed-exact-120",
+            120.,
+            Some(960.),
+            Some(0.5),
+            LfoPeriodRatioPrecision::Exact,
+            "period 960 ticks · 500 ms · exact grid",
+        ),
+        (
+            "fixed-fine-approximate-120",
+            120.,
+            Some(960. / 1.3),
+            Some(0.5 / 1.3),
+            LfoPeriodRatioPrecision::Approximate,
+            "period ≈738.46 ticks · ≈384.6 ms · approximate grid",
+        ),
+        (
+            "free-exact-120",
+            120.,
+            Some(960.),
+            Some(0.5),
+            LfoPeriodRatioPrecision::Exact,
+            "period 960 ticks · 500 ms · exact at tempo",
+        ),
+        (
+            "free-approximate-120",
+            120.,
+            Some(1920. / 2.7),
+            Some(1. / 2.7),
+            LfoPeriodRatioPrecision::Approximate,
+            "period ≈711.11 ticks · ≈370.4 ms · approximate at tempo",
+        ),
+        (
+            "free-exact-60",
+            60.,
+            Some(480.),
+            Some(0.5),
+            LfoPeriodRatioPrecision::Exact,
+            "period 480 ticks · 500 ms · exact at tempo",
+        ),
+        (
+            "fixed-exact-60",
+            60.,
+            Some(960.),
+            Some(1.),
+            LfoPeriodRatioPrecision::Exact,
+            "period 960 ticks · 1 s · exact grid",
+        ),
+        (
+            "pattern-unavailable",
+            120.,
+            None,
+            None,
+            LfoPeriodRatioPrecision::Unavailable,
+            "period unavailable · rate pattern active",
+        ),
+    ];
+    let option_close = |actual: Option<f64>, expected: Option<f64>| match (actual, expected) {
+        (Some(actual), Some(expected)) => (actual - expected).abs() <= VECTOR_EPSILON,
+        (None, None) => true,
+        _ => false,
+    };
+    let period_cases_exact = period_cases.len() == expected_period_cases.len()
+        && period_cases.iter().zip(expected_period_cases).all(
+            |(case, (id, bpm, ticks, seconds, precision, text))| {
+                case.id == id
+                    && case.bpm == bpm
+                    && option_close(case.ticks, ticks)
+                    && option_close(case.seconds, seconds)
+                    && case.ratio_precision == precision
+                    && case.text == text
+            },
+        );
+    let period_spoken_readout_explicit = period_cases[..6].iter().all(|case| {
+        case.accessibility_text.contains("Effective LFO period is")
+            && case
+                .accessibility_text
+                .contains("canonical fine multiplier")
+            && (case.accessibility_text.contains(" millisecond")
+                || case.accessibility_text.contains(" second"))
+    }) && period_cases[6]
+        .accessibility_text
+        .contains("No single LFO period is available");
+    let period_tempo_context_explicit = [0, 1, 5].into_iter().all(|index| {
+        period_cases[index]
+            .accessibility_text
+            .contains("tick period comes from the selected division")
+    }) && [2, 3, 4].into_iter().all(|index| {
+        let text = &period_cases[index].accessibility_text;
+        text.contains("time period comes from the free rate and is tempo independent")
+            && text.contains("without becoming tempo locked")
+    });
+    let pattern_period_unavailable = period_cases[6].ticks.is_none()
+        && period_cases[6].seconds.is_none()
+        && period_cases[6].ratio_precision == LfoPeriodRatioPrecision::Unavailable
+        && period_cases[6]
+            .accessibility_text
+            .contains("unavailable rather than approximated");
+    if !period_cases_exact
+        || !period_spoken_readout_explicit
+        || !period_tempo_context_explicit
+        || !pattern_period_unavailable
+    {
+        return Err(format!(
+            "LFO paired period vector mismatch: exact {period_cases_exact} spoken {period_spoken_readout_explicit} tempo {period_tempo_context_explicit} unavailable {pattern_period_unavailable} cases {period_cases:?}"
+        ));
+    }
+
     if !conversion_cases_exact
         || !invalid_rate_tempo_rejected
         || !invalid_rate_division_rejected
@@ -6236,6 +6446,13 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         default_rate_display_kind,
         default_rate_display_text,
         default_rate_display_accessibility,
+        default_period_text,
+        default_period_accessibility,
+        period_cases_exact,
+        period_spoken_readout_explicit,
+        period_tempo_context_explicit,
+        pattern_period_unavailable,
+        period_cases,
         division_choice_labels_include_hz,
         compact_waveform_cycles,
         compact_waveform_span_ticks,
@@ -6295,6 +6512,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         compact_hit_geometry_valid,
         expanded_hit_geometry_valid,
         preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; compact waveform metadata exposes exact cycle count and tick span, accessibility text speaks free-running or synced-rate state, and structural rate patterns hide the waveform rather than approximating a second clock",
+        period_contract: "the paired period row exposes the same effective period in canonical 960-PPQ ticks and time units, includes canonical fine, uses host tempo for fixed divisions and for free-rate tick context, marks exact versus approximate current musical ratios without tempo-locking free rates, and leaves rate-pattern periods unavailable rather than approximated",
         entry_contract: "exact entry is canonical scalar input; coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
         cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
         increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
