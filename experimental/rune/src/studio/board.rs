@@ -1037,6 +1037,26 @@ fn node(
                 .border(0.9, Color::BLACK.alpha(0.55))
                 .a11y_hidden(),
         );
+    if bypassed {
+        // The darkened enclosure and dead LED read as a powered-down pedal at
+        // full scale, but shrink to noise in the compact rack. The OFF tag is
+        // the compact chain's unmissable bypass state, mirroring the CLAP
+        // badge's enclosure-corner idiom on the opposite corner.
+        face = face.child(
+            el().key(format!("board-node-off-{id}"))
+                .size(22.0 * k, 9.5 * k)
+                .absolute(5.0 * k, m.node_h - 15.5 * k)
+                .radius(2.5 * k)
+                .fill(Color::BLACK.alpha(0.48))
+                .center()
+                .a11y_hidden()
+                .child(
+                    text("OFF")
+                        .font(TextStyle::new((7.0 * k).max(5.2), 800.0).lh((9.0 * k).max(6.2)))
+                        .color(colors.accent.mix(Color::WHITE, 0.25)),
+                ),
+        );
+    }
     if external {
         face = face.child(
             el().size(26.0 * k, 9.0 * k)
@@ -1190,6 +1210,99 @@ mod tests {
         assert_eq!(insertion_at(-50.0, 2), 0);
         assert_eq!(Metrics::standard().stride(), STRIDE);
         assert!(content_width(3) > content_width(2));
+    }
+
+    #[test]
+    fn compact_bypassed_node_carries_a_clear_off_badge() -> anyhow::Result<()> {
+        let mut rt = compact_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-saturation");
+        rt.click("fx-add-delay");
+        let original = ids(&rt);
+        let a = original[0];
+        assert!(
+            rt.elements()
+                .into_iter()
+                .all(|e| e.key.as_deref() != Some(format!("board-node-off-{a}").as_str())),
+            "enabled node has no off badge"
+        );
+        right_click(&mut rt, &format!("board-node-{a}"));
+        rt.click("board-menu-bypass");
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some(format!("board-node-off-{a}").as_str())),
+            "bypassed compact node carries a clear off badge"
+        );
+        right_click(&mut rt, &format!("board-node-{a}"));
+        rt.click("board-menu-bypass");
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.elements()
+                .into_iter()
+                .all(|e| e.key.as_deref() != Some(format!("board-node-off-{a}").as_str())),
+            "re-enabled node drops the badge"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn selection_identity_follows_reorder_through_undo_and_redo() -> anyhow::Result<()> {
+        let mut rt = page_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-saturation");
+        rt.click("fx-add-delay");
+        rt.click("fx-add-filter");
+        let original = ids(&rt);
+        let (a, b, c) = (original[0], original[1], original[2]);
+        rt.click(&format!("board-node-{b}"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.fx.device, Some(b), "click selects the pedal");
+
+        // Menu reorder: selection tracks the device, never the index.
+        right_click(&mut rt, &format!("board-node-{b}"));
+        rt.click("board-menu-right");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), vec![a, c, b]);
+        assert_eq!(rt.state.fx.device, Some(b), "menu reorder keeps selection");
+        assert!(rt.state.song.ctl.undo()?, "undo applies");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), original, "undo restores the order");
+        assert_eq!(
+            rt.state.fx.device,
+            Some(b),
+            "undo keeps the device selection"
+        );
+        assert!(rt.state.song.ctl.redo()?, "redo applies");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), vec![a, c, b]);
+        assert_eq!(
+            rt.state.fx.device,
+            Some(b),
+            "redo keeps the device selection"
+        );
+
+        // Inspector button reorder: same identity through undo.
+        rt.click("fx-down");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), vec![a, c, b], "already last: down is inert");
+        rt.click("fx-up");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt), vec![a, b, c], "up reorders once");
+        assert_eq!(
+            rt.state.fx.device,
+            Some(b),
+            "button reorder keeps selection"
+        );
+        assert!(rt.state.song.ctl.undo()?, "undo applies");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.fx.device,
+            Some(b),
+            "undo again keeps the selection"
+        );
+        Ok(())
     }
 
     #[test]

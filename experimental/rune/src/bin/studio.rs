@@ -1294,6 +1294,31 @@ fn main() -> anyhow::Result<()> {
                 s.forge.open = false;
                 s.switch(Page::Devices);
             }),
+            ("devices-bypass", |s| {
+                // Bypass rendering witness: two pedals with the first one off,
+                // so the compact chain's bypass treatment sits beside an
+                // enabled pedal for direct comparison.
+                let target = s
+                    .song
+                    .doc()
+                    .tracks()
+                    .first()
+                    .map(|track| rizz_core::edit::DeviceTarget::Track(track.id()));
+                if let Some(target) = target {
+                    let mut first = None;
+                    s.run(|c| {
+                        first =
+                            Some(c.insert_builtin(target, 0, rizz_core::BuiltinKind::Reverb)?);
+                        c.insert_builtin(target, 1, rizz_core::BuiltinKind::Delay)?;
+                        Ok(())
+                    });
+                    if let Some(device) = first {
+                        s.run(|c| c.set_builtin_enabled(target, device, false));
+                    }
+                }
+                s.forge.open = false;
+                s.switch(Page::Devices);
+            }),
             ("forge-editor", forge::open_first_editor),
             ("forge-playable", forge::open_first_playable),
             ("forge-filter1", |s| {
