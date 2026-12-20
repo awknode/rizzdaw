@@ -2604,11 +2604,18 @@ pub fn validate_oscillator_section_vectors(
         && compact.stack.lanes[0].centre
         && compact.stack.lanes[0].detune_cents == 0.
         && compact.stack.lanes[0].pan == 0.
+        && compact.stack.lanes[0].gain == 1.
         && compact.stack.lanes[0].tuning_text == "+0.00 ct"
         && compact.stack.lanes[0].pan_text == "centre";
     if !default_stack_single_centered {
         return Err("single-lane oscillator stack is not centered".into());
     }
+    commit_type_normalized(&mut draft, "osc1.blend", "1")?;
+    let single_full_blend = osc1_section_view(&draft, 300., compact_height)?;
+    if single_full_blend.stack.lanes[0].gain != 1. {
+        return Err("single-lane oscillator stack display lost canonical unity gain".into());
+    }
+    commit_scalar_reset(&mut draft, "osc1.blend")?;
 
     let default_position = compact.primary_controls[0].normalized;
     let mut fine = rotary_control_begin(&draft, "osc1.pos")

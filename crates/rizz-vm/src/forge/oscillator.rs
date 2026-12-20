@@ -383,7 +383,13 @@ fn stack_lane_values(
     } else {
         offset_integer.abs() <= 1
     };
-    let gain = if centre { 1. - blend } else { blend };
+    let gain = if lanes == 1 {
+        1.
+    } else if centre {
+        1. - blend
+    } else {
+        blend
+    };
     let pan = offset * unit_ratio(spread);
     let pan = if pan == 0. { 0. } else { pan };
     (offset, detune, pan, centre, gain)
