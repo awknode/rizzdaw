@@ -7869,7 +7869,7 @@ fn editor_audition_short_viewport_clips_input_and_scrolls_focus() {
             view.test_audition_geometry().scroll > 0.,
             "wheel input inside the audition viewport must scroll logical content"
         );
-        for _ in 0..6 {
+        for _ in 0..9 {
             assert_eq!(
                 view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
                 kResultOk
@@ -20033,6 +20033,55 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "max_abs_difference": 0.0
     }));
 
+    #[cfg(target_os = "linux")]
+    {
+        let keybed = validate_keybed_editor_contract();
+        assert!(
+            keybed.host_overlap_independent
+                && keybed.pointer_owner_independent
+                && keybed.pointer_slide_order_exact
+                && keybed.focus_releases_exact
+                && keybed.close_release_exact
+                && keybed.allocation_count == 0,
+            "report keybed editor audition case failed"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "keybed_editor_audition_overlap_cancellation_allocation",
+            "host_overlap": "host pitch 60 note ID 7 channel 0 overlapping physical-A keybed pitch 60 on plug-in channel 15",
+            "host_overlap_independent": keybed.host_overlap_independent,
+            "mixed_owner_overlap": "physical A plus primary pointer on the same keybed pitch receive distinct bounded user-range note identities",
+            "pointer_owner_independent": keybed.pointer_owner_independent,
+            "capture_cancel_exact": keybed.capture_cancel_exact,
+            "pointer_slide_order_exact": keybed.pointer_slide_order_exact,
+            "focus_release_count": keybed.focus_release_count,
+            "focus_releases_exact": keybed.focus_releases_exact,
+            "close_release_count": keybed.close_release_count,
+            "close_release_exact": keybed.close_release_exact,
+            "pedal_cleared_on_focus_loss": keybed.pedal_cleared_on_focus_loss,
+            "chord_press_events": keybed.chord_press_events,
+            "chord_release_events": keybed.chord_release_events,
+            "allocator_calls": keybed.allocation_count,
+            "patch_unchanged": keybed.patch_unchanged,
+            "host_event_count": keybed.host_event_count,
+            "comparison": "exact VST3 user-range note identities on channel 15 against overlapping native host notes; exact release counts across focus loss and close; 17-key bounded press/release batches; zero allocator calls in the audio callback; no patch mutation or host edit events",
+            "passed": keybed.host_overlap_independent
+                && keybed.pointer_owner_independent
+                && keybed.capture_cancel_exact
+                && keybed.pointer_slide_order_exact
+                && keybed.focus_release_count == 2
+                && keybed.focus_releases_exact
+                && keybed.close_release_count == 1
+                && keybed.close_release_exact
+                && keybed.pedal_cleared_on_focus_loss
+                && keybed.chord_press_events == 17
+                && keybed.chord_release_events == 17
+                && keybed.allocation_count == 0
+                && keybed.patch_unchanged
+                && keybed.host_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+    }
+
     let host_undo = validate_host_undo_cancellation_traces();
     assert!(
         host_undo.complete_traces.iter().all(|complete| *complete),
@@ -24834,6 +24883,507 @@ fn mixed_host_audition_same_pitch_owner_releases_match_combined_studio_projectio
         "mixed-owner audition playback must not mutate the host patch"
     );
     rig.shutdown();
+}
+
+#[test]
+fn keybed_physical_note_overlaps_host_note_without_stealing_release() {
+    unsafe {
+        let rig = plugin_rig(512);
+        rig.recorder.0.borrow_mut().clear();
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let view = recording_editor(&rig.plugin);
+        view.test_open_audition_page();
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+
+        let host_on = ComWrapper::new(Events(vec![note_on_id_channel(0, 60, 7, 0.9, 0)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let _ = process(&rig.processor, host_on.as_ptr(), 64);
+        assert_eq!(lane_note_ids_for_channel(&rig.plugin, 60, 0), [7]);
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 1);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(lane_note_ids_for_channel(&rig.plugin, 60, 0), [7]);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+
+        assert_eq!(
+            view_ptr.onKeyUp(
+                0,
+                VirtualKeyCodes_::VKEY_FIRST_ASCII as int16 + int16::from(b'a'),
+                0
+            ),
+            kResultOk,
+            "VST3 ASCII key-code fallback must release the exact physical owner"
+        );
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 1);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(
+            audition_lane_note_ids(&rig.plugin, 60).is_empty(),
+            "the keybed release must retire only its exact editor-owned identity"
+        );
+        assert_eq!(
+            lane_note_ids_for_channel(&rig.plugin, 60, 0),
+            [7],
+            "the overlapping host note must remain held"
+        );
+
+        let host_off = ComWrapper::new(Events(vec![note_off_id_channel(0, 60, 7, 0)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let _ = process(&rig.processor, host_off.as_ptr(), 64);
+        assert!(lane_note_ids_for_channel(&rig.plugin, 60, 0).is_empty());
+        assert_eq!(rig.plugin.control.lock().unwrap().patch_json, patch_before);
+        assert!(rig.recorder.0.borrow().is_empty());
+        rig.shutdown();
+    }
+}
+
+#[test]
+fn keybed_physical_and_pointer_same_pitch_have_independent_exact_owners() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: view.test_audition_geometry().page_button.x.round() as i32,
+            y: view.test_audition_geometry().page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let geometry = view.test_audition_geometry();
+        assert_eq!(geometry.keybed_control_centers.len(), 3);
+        assert!(!geometry.keybed_black_key_centers.is_empty());
+        let key_center = geometry.keybed_white_key_centers[0];
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: key_center.x.round() as i32,
+            y: key_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 2);
+        let _ = process(&rig.processor, null_mut(), 64);
+        let mut ids = audition_lane_note_ids(&rig.plugin, 60);
+        ids.sort_unstable();
+        assert_eq!(ids, [-1001, -1000]);
+
+        assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(
+            audition_lane_note_ids(&rig.plugin, 60),
+            [-1001],
+            "releasing physical A must leave the independent pointer owner held"
+        );
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: key_center.x.round() as i32,
+            y: key_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: key_center.x.round() as i32,
+            y: key_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+        view.handle_native_event(native_view::NativeInputEvent::CaptureLost);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(
+            audition_lane_note_ids(&rig.plugin, 60).is_empty(),
+            "capture cancellation must retire the exact pointer token without a host key-up"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: key_center.x.round() as i32,
+            y: key_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+        let slide_target = view.test_audition_geometry().keybed_white_key_centers[1];
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: slide_target.x.round() as i32,
+            y: slide_target.y.round() as i32,
+            state: 1,
+        });
+        let slide_commands = rig.plugin.audition_router.test_pending_commands();
+        assert!(
+            matches!(
+                slide_commands.as_slice(),
+                [
+                    audition::AuditionCommand::NoteOff {
+                        key: 60,
+                        note_id: -1000,
+                        ..
+                    },
+                    audition::AuditionCommand::NoteOn {
+                        key: 62,
+                        note_id: -1001,
+                        ..
+                    }
+                ]
+            ),
+            "pointer key-edge transfer must publish exact old-token off before new-token on: {slide_commands:?}"
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 62), [-1001]);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: slide_target.x.round() as i32,
+            y: slide_target.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(audition_lane_note_ids(&rig.plugin, 62).is_empty());
+        assert!(rig.recorder.0.borrow().is_empty());
+        let _ = view_ptr.removed();
+        rig.shutdown();
+    }
+}
+
+#[test]
+fn keybed_focus_loss_and_close_publish_bounded_exact_releases() {
+    unsafe {
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        view.test_open_audition_page();
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        assert_eq!(view_ptr.onKeyDown(u16::from(b's'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        let mut ids = audition_lane_note_ids(&rig.plugin, 60);
+        ids.extend(audition_lane_note_ids(&rig.plugin, 62));
+        ids.sort_unstable();
+        assert_eq!(ids, [-1001, -1000]);
+
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        assert_eq!(
+            rig.plugin.audition_router.test_pending_len(),
+            2,
+            "focus loss must publish one bounded release batch for the exact held tokens"
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+        assert!(audition_lane_note_ids(&rig.plugin, 62).is_empty());
+        assert_eq!(view.test_keybed_state().2, 0);
+
+        assert_eq!(view_ptr.onFocus(1), kResultOk);
+        assert_eq!(
+            view_ptr.onKeyDown(char16::from(b' '), VirtualKeyCodes_::KEY_SPACE as int16, 0),
+            kResultOk
+        );
+        assert!(view.test_keybed_state().4);
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        assert!(
+            !view.test_keybed_state().4,
+            "focus-loss keybed cancellation must clear the editor-local pedal even without held notes"
+        );
+
+        assert_eq!(view_ptr.onFocus(1), kResultOk);
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+        let _ = view_ptr.removed();
+        assert_eq!(
+            rig.plugin.audition_router.test_pending_len(),
+            1,
+            "close must publish the held keybed token even when no host key-up arrives"
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+        rig.shutdown();
+    }
+}
+
+#[test]
+fn keybed_chord_playback_is_bounded_and_audio_callback_allocation_free() {
+    assert!(rizz_engine::alloc_guard::is_installed());
+    unsafe {
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        view.test_open_audition_page();
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let keys = *b"awsedftgyhujkolp";
+        for key in keys {
+            assert_eq!(view_ptr.onKeyDown(u16::from(key), 0, 0), kResultOk);
+        }
+        assert_eq!(view_ptr.onKeyDown(u16::from(b';'), 0, 0), kResultOk);
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 17);
+        let mut left = vec![0.; 256];
+        let mut right = vec![0.; 256];
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            process_into(&rig.processor, null_mut(), 256, &mut left, &mut right);
+        });
+        for key in keys {
+            assert_eq!(view_ptr.onKeyUp(u16::from(key), 0, 0), kResultOk);
+        }
+        assert_eq!(view_ptr.onKeyUp(u16::from(b';'), 0, 0), kResultOk);
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 17);
+        rizz_engine::alloc_guard::assert_no_alloc(|| {
+            process_into(&rig.processor, null_mut(), 256, &mut left, &mut right);
+        });
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 0);
+        rig.shutdown();
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct KeybedEditorValidation {
+    host_overlap_independent: bool,
+    pointer_owner_independent: bool,
+    capture_cancel_exact: bool,
+    pointer_slide_order_exact: bool,
+    focus_release_count: usize,
+    focus_releases_exact: bool,
+    close_release_count: usize,
+    close_release_exact: bool,
+    pedal_cleared_on_focus_loss: bool,
+    chord_press_events: usize,
+    chord_release_events: usize,
+    allocation_count: u64,
+    patch_unchanged: bool,
+    host_event_count: usize,
+}
+
+#[cfg(target_os = "linux")]
+fn validate_keybed_editor_contract() -> KeybedEditorValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+
+        let (host_overlap, patch_unchanged, host_event_count) = {
+            let rig = plugin_rig(512);
+            rig.recorder.0.borrow_mut().clear();
+            let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+            let view = recording_editor(&rig.plugin);
+            view.test_open_audition_page();
+            let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+            let host_on = ComWrapper::new(Events(vec![note_on_id_channel(0, 60, 7, 0.9, 0)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let _ = process(&rig.processor, host_on.as_ptr(), 64);
+            assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let overlap_active = lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7]
+                && audition_lane_note_ids(&rig.plugin, 60) == [-1000];
+            assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let host_off = ComWrapper::new(Events(vec![note_off_id_channel(0, 60, 7, 0)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+            let _ = process(&rig.processor, host_off.as_ptr(), 64);
+            let patch_unchanged = rig.plugin.control.lock().unwrap().patch_json == patch_before;
+            let host_event_count = rig.recorder.0.borrow().len();
+            let result = overlap_active
+                && audition_lane_note_ids(&rig.plugin, 60).is_empty()
+                && lane_note_ids_for_channel(&rig.plugin, 60, 0).is_empty()
+                && patch_unchanged
+                && host_event_count == 0;
+            rig.shutdown();
+            (result, patch_unchanged, host_event_count)
+        };
+
+        let (pointer_owner_independent, capture_cancel_exact, pointer_slide_order_exact) = {
+            let rig = plugin_rig(512);
+            let view = recording_editor(&rig.plugin);
+            let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+            let parent = native_test_parent();
+            assert_eq!(
+                view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+                kResultOk
+            );
+            let mut size = ViewRect {
+                left: 0,
+                top: 0,
+                right: 960,
+                bottom: 532,
+            };
+            assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: view.test_audition_geometry().page_button.x.round() as i32,
+                y: view.test_audition_geometry().page_button.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+            let key_center = view.test_audition_geometry().keybed_white_key_centers[0];
+            assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: key_center.x.round() as i32,
+                y: key_center.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+            let _ = process(&rig.processor, null_mut(), 64);
+            let mut overlap_ids = audition_lane_note_ids(&rig.plugin, 60);
+            overlap_ids.sort_unstable();
+            assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let independent =
+                overlap_ids == [-1001, -1000] && audition_lane_note_ids(&rig.plugin, 60) == [-1001];
+            view.handle_native_event(native_view::NativeInputEvent::CaptureLost);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let cancel_exact = audition_lane_note_ids(&rig.plugin, 60).is_empty();
+
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: key_center.x.round() as i32,
+                y: key_center.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+            let _ = process(&rig.processor, null_mut(), 64);
+            let slide_target = view.test_audition_geometry().keybed_white_key_centers[1];
+            view.handle_native_event(native_view::NativeInputEvent::Motion {
+                x: slide_target.x.round() as i32,
+                y: slide_target.y.round() as i32,
+                state: 1,
+            });
+            let slide_commands = rig.plugin.audition_router.test_pending_commands();
+            let slide_order_exact = matches!(
+                slide_commands.as_slice(),
+                [
+                    audition::AuditionCommand::NoteOff {
+                        key: 60,
+                        note_id: -1000,
+                        ..
+                    },
+                    audition::AuditionCommand::NoteOn {
+                        key: 62,
+                        note_id: -1001,
+                        ..
+                    }
+                ]
+            );
+            let _ = process(&rig.processor, null_mut(), 64);
+            let slide_order_exact = slide_order_exact
+                && audition_lane_note_ids(&rig.plugin, 60).is_empty()
+                && audition_lane_note_ids(&rig.plugin, 62) == [-1001];
+            view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+                x: slide_target.x.round() as i32,
+                y: slide_target.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+            let _ = process(&rig.processor, null_mut(), 64);
+            let _ = view_ptr.removed();
+            rig.shutdown();
+            (independent, cancel_exact, slide_order_exact)
+        };
+
+        let (
+            focus_release_count,
+            focus_releases_exact,
+            close_release_count,
+            close_release_exact,
+            pedal_cleared_on_focus_loss,
+        ) = {
+            let rig = plugin_rig(512);
+            let view = recording_editor(&rig.plugin);
+            view.test_open_audition_page();
+            let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+            assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+            assert_eq!(view_ptr.onKeyDown(u16::from(b's'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            assert_eq!(view_ptr.onFocus(0), kResultOk);
+            let focus_count = rig.plugin.audition_router.test_pending_len();
+            let _ = process(&rig.processor, null_mut(), 64);
+            let focus_exact = audition_lane_note_ids(&rig.plugin, 60).is_empty()
+                && audition_lane_note_ids(&rig.plugin, 62).is_empty()
+                && view.test_keybed_state().2 == 0;
+            assert_eq!(view_ptr.onFocus(1), kResultOk);
+            assert_eq!(
+                view_ptr.onKeyDown(char16::from(b' '), VirtualKeyCodes_::KEY_SPACE as int16, 0),
+                kResultOk
+            );
+            assert_eq!(view_ptr.onFocus(0), kResultOk);
+            let pedal_cleared = !view.test_keybed_state().4;
+            assert_eq!(view_ptr.onFocus(1), kResultOk);
+            assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+            let _ = process(&rig.processor, null_mut(), 64);
+            let _ = view_ptr.removed();
+            let close_count = rig.plugin.audition_router.test_pending_len();
+            let _ = process(&rig.processor, null_mut(), 64);
+            let close_exact = audition_lane_note_ids(&rig.plugin, 60).is_empty();
+            rig.shutdown();
+            (
+                focus_count,
+                focus_exact,
+                close_count,
+                close_exact,
+                pedal_cleared,
+            )
+        };
+
+        let (chord_press_events, chord_release_events, allocation_count) = {
+            let rig = plugin_rig(512);
+            let view = recording_editor(&rig.plugin);
+            view.test_open_audition_page();
+            let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+            let keys = *b"awsedftgyhujkolp";
+            for key in keys {
+                assert_eq!(view_ptr.onKeyDown(u16::from(key), 0, 0), kResultOk);
+            }
+            assert_eq!(view_ptr.onKeyDown(u16::from(b';'), 0, 0), kResultOk);
+            let press_events = rig.plugin.audition_router.test_pending_len();
+            let mut left = vec![0.; 256];
+            let mut right = vec![0.; 256];
+            let ((), press_allocations) = rizz_engine::alloc_guard::count_allocations(|| {
+                process_into(&rig.processor, null_mut(), 256, &mut left, &mut right);
+            });
+            for key in keys {
+                assert_eq!(view_ptr.onKeyUp(u16::from(key), 0, 0), kResultOk);
+            }
+            assert_eq!(view_ptr.onKeyUp(u16::from(b';'), 0, 0), kResultOk);
+            let release_events = rig.plugin.audition_router.test_pending_len();
+            let ((), release_allocations) = rizz_engine::alloc_guard::count_allocations(|| {
+                process_into(&rig.processor, null_mut(), 256, &mut left, &mut right);
+            });
+            rig.shutdown();
+            (
+                press_events,
+                release_events,
+                press_allocations + release_allocations,
+            )
+        };
+
+        KeybedEditorValidation {
+            host_overlap_independent: host_overlap,
+            pointer_owner_independent,
+            capture_cancel_exact,
+            pointer_slide_order_exact,
+            focus_release_count,
+            focus_releases_exact,
+            close_release_count,
+            close_release_exact,
+            pedal_cleared_on_focus_loss,
+            chord_press_events,
+            chord_release_events,
+            allocation_count,
+            patch_unchanged,
+            host_event_count,
+        }
+    }
 }
 
 #[test]

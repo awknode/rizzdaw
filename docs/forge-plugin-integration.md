@@ -414,6 +414,15 @@ Implemented and covered by the embedded host harness:
   lanes, the second host owner remains audible, and four sequential render
   blocks are bit-identical to the combined Studio lane projection without host
   automation or patch mutation;
+- editor audition keybed: the shared Forge keybed is mounted in the VST3
+  Audition page with physical keyboard and primary-pointer input. Per-owner
+  holds map to distinct bounded plug-in user-range note identities on channel
+  15, overlapping host notes keep independent exact lifetime, pointer sliding
+  transfers ownership through the exact old-token release and new-token press,
+  capture/focus-loss/close cancellation publishes deterministic exact releases,
+  and a 17-key press/release cycle remains two bounded 17-event batches with
+  zero audio-callback allocator calls, no patch
+  mutation and no host edit/undo events;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

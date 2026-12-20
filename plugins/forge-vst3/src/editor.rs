@@ -27,6 +27,11 @@ use rizz_vm::forge::{
     filter::{
         FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView, filter_response_required_height,
     },
+    keybed::{
+        KEYBED_DEFAULT_OCTAVE, Keybed, KeybedFrame, KeybedHoldToken, KeybedIntent, KeybedOwner,
+        KeybedPhysicalKey, KeybedPointerButton, keybed_hit_key, keybed_required_height,
+        keybed_view,
+    },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceOptionView, LfoPreviewKind,
         LfoSectionView, lfo_section_required_height, lfo_section_view,
@@ -118,11 +123,16 @@ const ENV_TARGET_SURFACE_COUNT: usize = 3;
 const ENV_RESET_CONTROL: usize = ENV_TARGET_CONTROL_OFFSET + ENV_TARGET_SURFACE_COUNT;
 const AUDITION_CONTROL_OFFSET: usize = ENV_RESET_CONTROL + 1;
 const AUDITION_SURFACE_COUNT: usize = 6;
-pub(crate) const COMPARE_ENTRY_CONTROL: usize = AUDITION_CONTROL_OFFSET + AUDITION_SURFACE_COUNT;
+const KEYBED_CONTROL_SURFACE_COUNT: usize = 3;
+const KEYBED_CONTROL_OFFSET: usize = AUDITION_CONTROL_OFFSET + AUDITION_SURFACE_COUNT;
+pub(crate) const COMPARE_ENTRY_CONTROL: usize =
+    KEYBED_CONTROL_OFFSET + KEYBED_CONTROL_SURFACE_COUNT;
 pub(crate) const COMPARE_RESTORE_CONTROL: usize = COMPARE_ENTRY_CONTROL + 1;
 const AUDITION_SECTION_SPACING: f32 = 8.;
 const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
 const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
+const KEYBED_SUBSECTION_TITLE_HEIGHT: f32 = 16.;
+const KEYBED_POINTER_ID: u64 = 1;
 const PERFORMANCE_ROW_HEIGHT: f32 = 58.;
 const PERFORM_SECTION_SPACING: f32 = 8.;
 const MOD_SECTION_SELECTOR_HEIGHT: f32 = 22.;
@@ -165,6 +175,57 @@ fn audition_control_parts(control: usize) -> Option<usize> {
     (AUDITION_CONTROL_OFFSET..AUDITION_CONTROL_OFFSET + AUDITION_SURFACE_COUNT)
         .contains(&control)
         .then(|| control - AUDITION_CONTROL_OFFSET)
+}
+
+fn keybed_control_index(index: usize) -> usize {
+    KEYBED_CONTROL_OFFSET + index
+}
+
+fn keybed_control_parts(control: usize) -> Option<usize> {
+    (KEYBED_CONTROL_OFFSET..KEYBED_CONTROL_OFFSET + KEYBED_CONTROL_SURFACE_COUNT)
+        .contains(&control)
+        .then(|| control - KEYBED_CONTROL_OFFSET)
+}
+
+fn keybed_input_character(key: char16, key_code: int16) -> Option<char> {
+    if let Some(character) = char::from_u32(u32::from(key))
+        && key != 0
+    {
+        return Some(character);
+    }
+    let ascii = i32::from(key_code) - VirtualKeyCodes_::VKEY_FIRST_ASCII as i32;
+    if (0..=0x7f).contains(&ascii) {
+        char::from_u32(ascii as u32)
+    } else {
+        None
+    }
+}
+
+fn keybed_physical_key_from_input(key: char16, key_code: int16) -> Option<KeybedPhysicalKey> {
+    match keybed_input_character(key, key_code)?.to_ascii_lowercase() {
+        'a' => Some(KeybedPhysicalKey::A),
+        'w' => Some(KeybedPhysicalKey::W),
+        's' => Some(KeybedPhysicalKey::S),
+        'e' => Some(KeybedPhysicalKey::E),
+        'd' => Some(KeybedPhysicalKey::D),
+        'f' => Some(KeybedPhysicalKey::F),
+        't' => Some(KeybedPhysicalKey::T),
+        'g' => Some(KeybedPhysicalKey::G),
+        'y' => Some(KeybedPhysicalKey::Y),
+        'h' => Some(KeybedPhysicalKey::H),
+        'u' => Some(KeybedPhysicalKey::U),
+        'j' => Some(KeybedPhysicalKey::J),
+        'k' => Some(KeybedPhysicalKey::K),
+        'o' => Some(KeybedPhysicalKey::O),
+        'l' => Some(KeybedPhysicalKey::L),
+        'p' => Some(KeybedPhysicalKey::P),
+        ';' => Some(KeybedPhysicalKey::Semicolon),
+        _ => None,
+    }
+}
+
+fn keybed_physical_bit(key: KeybedPhysicalKey) -> u32 {
+    1 << key.semitone_offset()
 }
 
 fn envelope_lane_key(selection: usize, lane: usize) -> Option<String> {
@@ -544,12 +605,18 @@ struct EditorViewState {
     peak_reset_key_consumed: Option<ConsumedKey>,
     audition_page_bounds: LogicalRect,
     audition_touch: AuditionTouch,
+    keybed: Keybed,
+    keybed_slots: [Option<(KeybedHoldToken, u8, i32, usize)>; AUDITION_MANUAL_SLOTS],
+    keybed_pointer_captured: bool,
+    keybed_physical_pressed: u32,
     audition_slots: [Option<(AuditionHoldToken, u8, i32, usize)>; AUDITION_MANUAL_SLOTS],
     audition_pointer_hold: Option<AuditionHoldToken>,
     audition_latched_hold: Option<AuditionHoldToken>,
     audition_touch_cancel_suppressed: bool,
     audition_key_consumed: Option<ConsumedKey>,
     audition_bounds: [LogicalRect; AUDITION_SURFACE_COUNT],
+    keybed_control_bounds: [LogicalRect; KEYBED_CONTROL_SURFACE_COUNT],
+    keybed_frame: Option<KeybedFrame>,
     audition_status_bounds: LogicalRect,
     audition_viewport_bounds: LogicalRect,
     audition_content_height: f32,
@@ -710,6 +777,8 @@ struct PaintedVisualScene {
     output_peak_revision: u64,
     audition_page_bounds: LogicalRect,
     audition_bounds: [LogicalRect; AUDITION_SURFACE_COUNT],
+    keybed_control_bounds: [LogicalRect; KEYBED_CONTROL_SURFACE_COUNT],
+    keybed_frame: Option<KeybedFrame>,
     audition_status_bounds: LogicalRect,
     audition_viewport_bounds: LogicalRect,
     audition_content_height: f32,
@@ -839,6 +908,23 @@ fn logical_offset_rect(rect: LogicalRect, origin: LogicalPoint) -> LogicalRect {
         rect.width,
         rect.height,
     )
+}
+
+fn translated_keybed_frame(frame: &KeybedFrame, origin: LogicalPoint) -> KeybedFrame {
+    let mut translated = frame.clone();
+    for control in &mut translated.controls {
+        control.bounds = logical_offset_rect(control.bounds, origin);
+    }
+    translated.keyboard_bounds = logical_offset_rect(translated.keyboard_bounds, origin);
+    for key in translated
+        .white_keys
+        .iter_mut()
+        .chain(translated.black_keys.iter_mut())
+    {
+        key.bounds = logical_offset_rect(key.bounds, origin);
+    }
+    translated.status_bounds = logical_offset_rect(translated.status_bounds, origin);
+    translated
 }
 
 fn push_logical_clip(commands: &mut Vec<PaintCommand>, rect: LogicalRect, scale: f32) {
@@ -1324,7 +1410,10 @@ fn audition_section_geometry(
     if width < 280. {
         return None;
     }
-    let content_height = audition_touch_required_height(width).ok()?;
+    let touch_height = audition_touch_required_height(width).ok()?;
+    let keybed_height = keybed_required_height(width, 4).ok()?;
+    let content_height =
+        touch_height + AUDITION_SECTION_SPACING + KEYBED_SUBSECTION_TITLE_HEIGHT + keybed_height;
     let available_content =
         (surface_height - AUDITION_SECTION_TITLE_HEIGHT - AUDITION_SECTION_SPACING * 2.).max(1.);
     let visible_content_height = content_height.min(available_content);
@@ -1466,6 +1555,9 @@ pub(crate) struct AuditionTestGeometry {
     pub(crate) page_button: LogicalPoint,
     pub(crate) control_centers: Vec<LogicalPoint>,
     pub(crate) control_bounds: Vec<LogicalRect>,
+    pub(crate) keybed_control_centers: Vec<LogicalPoint>,
+    pub(crate) keybed_white_key_centers: Vec<LogicalPoint>,
+    pub(crate) keybed_black_key_centers: Vec<LogicalPoint>,
     pub(crate) viewport_bounds: LogicalRect,
     pub(crate) scroll: f32,
     pub(crate) content_height: f32,
@@ -1548,12 +1640,18 @@ impl EditorView {
                 peak_reset_key_consumed: None,
                 audition_page_bounds: LogicalRect::new(0., 0., 0., 0.),
                 audition_touch: AuditionTouch::default(),
+                keybed: Keybed::default(),
+                keybed_slots: std::array::from_fn(|_| None),
+                keybed_pointer_captured: false,
+                keybed_physical_pressed: 0,
                 audition_slots: std::array::from_fn(|_| None),
                 audition_pointer_hold: None,
                 audition_latched_hold: None,
                 audition_touch_cancel_suppressed: false,
                 audition_key_consumed: None,
                 audition_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                keybed_control_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                keybed_frame: None,
                 audition_status_bounds: LogicalRect::new(0., 0., 0., 0.),
                 audition_viewport_bounds: LogicalRect::new(0., 0., 0., 0.),
                 audition_content_height: 0.,
@@ -2387,6 +2485,392 @@ impl EditorView {
         true
     }
 
+    fn keybed_slot_position(state: &EditorViewState, token: KeybedHoldToken) -> Option<usize> {
+        state
+            .keybed_slots
+            .iter()
+            .position(|slot| slot.is_some_and(|(held, _, _, _)| held == token))
+    }
+
+    /// Publish one shared keybed intent batch as an exact bounded host-event
+    /// batch. Manual slot allocation is rolled back if the batch cannot be
+    /// accepted whole; callers restore the shared model on failure.
+    fn keybed_publish_locked(&self, state: &mut EditorViewState, intents: &[KeybedIntent]) -> bool {
+        if intents.is_empty() {
+            return true;
+        }
+        let mut commands = Vec::with_capacity(intents.len());
+        let mut allocated = Vec::new();
+        let mut releases = Vec::new();
+        for intent in intents {
+            match *intent {
+                KeybedIntent::NoteOn {
+                    token,
+                    key,
+                    velocity,
+                    ..
+                } => {
+                    let Some(slot) = self.audition_router.allocate_manual_slot() else {
+                        for (_, _, _, allocated_slot) in &allocated {
+                            self.audition_router.release_manual_slot(*allocated_slot);
+                        }
+                        return false;
+                    };
+                    let note_id = self.audition_router.note_id(slot);
+                    commands.push(AuditionCommand::NoteOn {
+                        token: token.0,
+                        key,
+                        velocity,
+                        note_id,
+                    });
+                    allocated.push((token, key, note_id, slot));
+                }
+                KeybedIntent::NoteOff { token } => {
+                    if let Some(index) = Self::keybed_slot_position(state, token)
+                        && let Some((_, key, note_id, slot)) = state.keybed_slots[index]
+                    {
+                        commands.push(AuditionCommand::NoteOff {
+                            token: token.0,
+                            key,
+                            note_id,
+                        });
+                        releases.push((index, slot));
+                    }
+                }
+            }
+        }
+        if !self.audition_router.push_commands(&commands) {
+            for (_, _, _, slot) in &allocated {
+                self.audition_router.release_manual_slot(*slot);
+            }
+            return false;
+        }
+        for (index, slot) in releases {
+            if state.keybed_slots[index].take().is_some() {
+                self.audition_router.release_manual_slot(slot);
+            }
+        }
+        for (token, key, note_id, slot) in allocated {
+            state.keybed_slots[slot] = Some((token, key, note_id, slot));
+        }
+        true
+    }
+
+    /// Apply one keybed mutation transactionally with respect to bounded host
+    /// playback. A rejected note batch restores the shared model instead of
+    /// leaving editor state and sounding voices diverged.
+    fn keybed_transact(
+        &self,
+        action: impl FnOnce(&mut Keybed) -> Result<Vec<KeybedIntent>, String>,
+    ) -> Option<usize> {
+        let mut state = self.state.lock().unwrap();
+        let backup = state.keybed.clone();
+        let intents = action(&mut state.keybed).ok()?;
+        let count = intents.len();
+        if !self.keybed_publish_locked(&mut state, &intents) {
+            state.keybed = backup;
+            return None;
+        }
+        Some(count)
+    }
+
+    fn keybed_release_all(&self) -> bool {
+        let had_capture = self.state.lock().unwrap().keybed_pointer_captured;
+        let mut state = self.state.lock().unwrap();
+        if state.keybed.held_count() == 0 {
+            let _ = state.keybed.close();
+            state.keybed_pointer_captured = false;
+            state.keybed_physical_pressed = 0;
+            drop(state);
+            if had_capture {
+                self.release_pointer_capture();
+            }
+            return true;
+        }
+        let backup = state.keybed.clone();
+        let intents = state.keybed.close();
+        if !self.keybed_publish_locked(&mut state, &intents) {
+            state.keybed = backup;
+            return false;
+        }
+        state.keybed_pointer_captured = false;
+        state.keybed_physical_pressed = 0;
+        drop(state);
+        if had_capture {
+            self.release_pointer_capture();
+        }
+        true
+    }
+
+    fn release_all_audition_playback(&self) -> bool {
+        let keybed = self.keybed_release_all();
+        let touch = self.audition_release_all();
+        keybed && touch
+    }
+
+    fn keybed_step_octave(&self, delta: i8) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if delta < 0 {
+            state.keybed.octave_down()
+        } else if delta > 0 {
+            state.keybed.octave_up()
+        } else {
+            false
+        }
+    }
+
+    fn keybed_step_velocity(&self, delta: i16) -> bool {
+        self.state.lock().unwrap().keybed.step_velocity(delta)
+    }
+
+    fn keybed_reset_control(&self, index: usize) -> bool {
+        let mut state = self.state.lock().unwrap();
+        match index {
+            0 => state.keybed.select_octave(KEYBED_DEFAULT_OCTAVE).is_ok(),
+            1 => state
+                .keybed
+                .select_velocity(AUDITION_DEFAULT_VELOCITY)
+                .is_ok(),
+            _ => false,
+        }
+    }
+
+    fn keybed_set_pedal(&self, down: bool) -> bool {
+        self.keybed_transact(|keybed| Ok(keybed.set_pedal(down)))
+            .is_some()
+    }
+
+    fn keybed_physical_key_down(&self, physical: KeybedPhysicalKey) -> bool {
+        let bit = keybed_physical_bit(physical);
+        if self.state.lock().unwrap().keybed_physical_pressed & bit != 0 {
+            return true;
+        }
+        let Some(count) = self.keybed_transact(|keybed| keybed.press_physical(physical)) else {
+            return false;
+        };
+        self.state.lock().unwrap().keybed_physical_pressed |= bit;
+        if count > 0 {
+            self.refresh_visual();
+        }
+        true
+    }
+
+    fn keybed_physical_key_up(&self, physical: KeybedPhysicalKey) -> bool {
+        let bit = keybed_physical_bit(physical);
+        if self.state.lock().unwrap().keybed_physical_pressed & bit == 0 {
+            return false;
+        }
+        let Some(count) = self.keybed_transact(|keybed| Ok(keybed.release_physical(physical)))
+        else {
+            return false;
+        };
+        self.state.lock().unwrap().keybed_physical_pressed &= !bit;
+        if count > 0 {
+            self.refresh_visual();
+        }
+        true
+    }
+
+    fn keybed_space_pedal_down(&self) -> bool {
+        const SPACE_PEDAL_BIT: u32 = 1 << 31;
+        if self.state.lock().unwrap().keybed_physical_pressed & SPACE_PEDAL_BIT != 0 {
+            return true;
+        }
+        if !self.keybed_set_pedal(true) {
+            return false;
+        }
+        self.state.lock().unwrap().keybed_physical_pressed |= SPACE_PEDAL_BIT;
+        self.refresh_visual();
+        true
+    }
+
+    fn keybed_space_pedal_up(&self) -> bool {
+        const SPACE_PEDAL_BIT: u32 = 1 << 31;
+        if self.state.lock().unwrap().keybed_physical_pressed & SPACE_PEDAL_BIT == 0 {
+            return false;
+        }
+        if !self.keybed_set_pedal(false) {
+            return false;
+        }
+        self.state.lock().unwrap().keybed_physical_pressed &= !SPACE_PEDAL_BIT;
+        self.refresh_visual();
+        true
+    }
+
+    fn keybed_character_key_down(&self, key: char16, key_code: int16, modifiers: int16) -> bool {
+        let host_reserved = KeyModifier_::kControlKey as int16
+            | KeyModifier_::kCommandKey as int16
+            | KeyModifier_::kAlternateKey as int16;
+        if modifiers & host_reserved != 0 {
+            return false;
+        }
+        if self.state.lock().unwrap().page != EditorPage::Audition {
+            return false;
+        }
+        if key_code == VirtualKeyCodes_::KEY_SPACE as int16 || key == char16::from(b' ') {
+            return self.keybed_space_pedal_down();
+        }
+        let Some(character) = keybed_input_character(key, key_code) else {
+            return false;
+        };
+        match character.to_ascii_lowercase() {
+            'z' => {
+                let changed = self.keybed_step_octave(-1);
+                if changed {
+                    self.refresh_visual();
+                }
+                changed
+            }
+            'x' => {
+                let changed = self.keybed_step_octave(1);
+                if changed {
+                    self.refresh_visual();
+                }
+                changed
+            }
+            'c' => {
+                let changed = self.keybed_step_velocity(-1);
+                if changed {
+                    self.refresh_visual();
+                }
+                changed
+            }
+            'v' => {
+                let changed = self.keybed_step_velocity(1);
+                if changed {
+                    self.refresh_visual();
+                }
+                changed
+            }
+            _ => keybed_physical_key_from_input(key, key_code)
+                .is_some_and(|physical| self.keybed_physical_key_down(physical)),
+        }
+    }
+
+    fn keybed_character_key_up(&self, key: char16, key_code: int16) -> bool {
+        if (key_code == VirtualKeyCodes_::KEY_SPACE as int16 || key == char16::from(b' '))
+            && self.keybed_space_pedal_up()
+        {
+            return true;
+        }
+        keybed_physical_key_from_input(key, key_code)
+            .is_some_and(|physical| self.keybed_physical_key_up(physical))
+    }
+
+    fn keybed_hit_key_at(&self, point: LogicalPoint) -> Option<u8> {
+        let state = self.state.lock().unwrap();
+        state
+            .keybed_frame
+            .as_ref()
+            .and_then(|frame| keybed_hit_key(frame, point))
+            .map(|hit| hit.key)
+    }
+
+    fn keybed_pointer_press(&self, point: LogicalPoint, reverse: bool) -> bool {
+        let hit = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Audition
+                || (state.audition_viewport_bounds.width > 0.
+                    && !state.audition_viewport_bounds.contains(point))
+            {
+                return false;
+            }
+            state
+                .keybed_control_bounds
+                .iter()
+                .position(|bounds| bounds.width > 0. && bounds.contains(point))
+        };
+        if let Some(index) = hit {
+            let changed = match index {
+                0 => self.keybed_step_octave(if reverse { -1 } else { 1 }),
+                1 => self.keybed_step_velocity(if reverse { -1 } else { 1 }),
+                2 => {
+                    let down = !self.state.lock().unwrap().keybed.pedal();
+                    self.keybed_set_pedal(down)
+                }
+                _ => false,
+            };
+            self.state.lock().unwrap().focused_control = keybed_control_index(index);
+            if changed || index == 2 {
+                self.refresh_visual();
+            }
+            return true;
+        }
+        let Some(key) = self.keybed_hit_key_at(point) else {
+            return false;
+        };
+        if self.state.lock().unwrap().keybed_pointer_captured {
+            return true;
+        }
+        let native = self.state.lock().unwrap().native.clone();
+        if native.as_ref().is_some_and(|native| !native.grab_pointer()) {
+            return true;
+        }
+        let accepted = self.keybed_transact(|keybed| {
+            keybed.pointer_down(KEYBED_POINTER_ID, key, KeybedPointerButton::Primary)
+        });
+        if accepted.is_none() {
+            if let Some(native) = native {
+                native.ungrab_pointer();
+            }
+            return true;
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            state.keybed_pointer_captured = true;
+            state.pointer_grabbed = true;
+        }
+        self.refresh_visual();
+        true
+    }
+
+    fn keybed_pointer_move(&self, point: LogicalPoint) -> bool {
+        if !self.state.lock().unwrap().keybed_pointer_captured {
+            return false;
+        }
+        let Some(key) = self.keybed_hit_key_at(point) else {
+            return true;
+        };
+        let accepted = self.keybed_transact(|keybed| keybed.pointer_move(KEYBED_POINTER_ID, key));
+        if accepted.is_some_and(|count| count > 0) {
+            self.refresh_visual();
+        }
+        true
+    }
+
+    fn keybed_release_pointer(&self) -> bool {
+        if !self.state.lock().unwrap().keybed_pointer_captured {
+            return false;
+        }
+        let accepted = self.keybed_transact(|keybed| {
+            Ok(keybed.release_owner(KeybedOwner::Pointer(KEYBED_POINTER_ID)))
+        });
+        if accepted.is_none() {
+            return false;
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            state.keybed_pointer_captured = false;
+        }
+        self.release_pointer_capture();
+        self.refresh_visual();
+        true
+    }
+
+    fn keybed_cancel_pointer(&self) -> bool {
+        if !self.state.lock().unwrap().keybed_pointer_captured {
+            return false;
+        }
+        let _ = self.keybed_transact(|keybed| Ok(keybed.pointer_cancel(KEYBED_POINTER_ID)));
+        {
+            let mut state = self.state.lock().unwrap();
+            state.keybed_pointer_captured = false;
+        }
+        self.release_pointer_capture();
+        self.refresh_visual();
+        true
+    }
+
     fn audition_compare(&self) -> bool {
         let intent = self.state.lock().unwrap().audition_touch.compare();
         let AuditionIntent::CompareVelocities {
@@ -2461,6 +2945,63 @@ impl EditorView {
         };
         if page != EditorPage::Audition {
             return false;
+        }
+        if let Some(index) = keybed_control_parts(control) {
+            if repeat {
+                return true;
+            }
+            match key_code {
+                code if code == VirtualKeyCodes_::KEY_LEFT as int16
+                    || code == VirtualKeyCodes_::KEY_DOWN as int16 =>
+                {
+                    let changed = match index {
+                        0 => self.keybed_step_octave(-1),
+                        1 => self.keybed_step_velocity(-1),
+                        _ => false,
+                    };
+                    if changed {
+                        self.refresh_visual();
+                    }
+                    return changed;
+                }
+                code if code == VirtualKeyCodes_::KEY_RIGHT as int16
+                    || code == VirtualKeyCodes_::KEY_UP as int16 =>
+                {
+                    let changed = match index {
+                        0 => self.keybed_step_octave(1),
+                        1 => self.keybed_step_velocity(1),
+                        _ => false,
+                    };
+                    if changed {
+                        self.refresh_visual();
+                    }
+                    return changed;
+                }
+                code if code == VirtualKeyCodes_::KEY_HOME as int16
+                    || code == VirtualKeyCodes_::KEY_DELETE as int16 =>
+                {
+                    let changed = modifiers == 0 && self.keybed_reset_control(index);
+                    if changed {
+                        self.refresh_visual();
+                    }
+                    return changed;
+                }
+                code if code == VirtualKeyCodes_::KEY_ENTER as int16
+                    || code == VirtualKeyCodes_::KEY_RETURN as int16
+                    || code == VirtualKeyCodes_::KEY_SPACE as int16 =>
+                {
+                    if modifiers != 0 || index != 2 {
+                        return false;
+                    }
+                    let down = !self.state.lock().unwrap().keybed.pedal();
+                    let activated = self.keybed_set_pedal(down);
+                    if activated {
+                        self.refresh_visual();
+                    }
+                    return activated;
+                }
+                _ => return false,
+            }
         }
         let Some(index) = audition_control_parts(control) else {
             return false;
@@ -2599,10 +3140,13 @@ impl EditorView {
         if state.page != EditorPage::Audition || state.audition_viewport_bounds.height <= 0. {
             return false;
         }
-        let Some(index) = audition_control_parts(state.focused_control) else {
+        let bounds = if let Some(index) = audition_control_parts(state.focused_control) {
+            state.audition_bounds[index]
+        } else if let Some(index) = keybed_control_parts(state.focused_control) {
+            state.keybed_control_bounds[index]
+        } else {
             return false;
         };
-        let bounds = state.audition_bounds[index];
         if bounds.width <= 0. {
             return false;
         }
@@ -2630,6 +3174,14 @@ impl EditorView {
             .enumerate()
             .filter(|(_, bounds)| bounds.width > 0.)
             .map(|(index, _)| audition_control_index(index))
+            .chain(
+                state
+                    .keybed_control_bounds
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, bounds)| bounds.width > 0.)
+                    .map(|(index, _)| keybed_control_index(index)),
+            )
             .collect::<Vec<_>>();
         if visible.is_empty() {
             return false;
@@ -3278,11 +3830,14 @@ impl EditorView {
     fn push_audition_section_commands(
         commands: &mut Vec<PaintCommand>,
         touch: &AuditionTouch,
+        keybed: &Keybed,
         geometry: AuditionSectionGeometry,
         focused: bool,
         focused_control: usize,
         scale: f32,
         audition_bounds: &mut [LogicalRect; AUDITION_SURFACE_COUNT],
+        keybed_control_bounds: &mut [LogicalRect; KEYBED_CONTROL_SURFACE_COUNT],
+        keybed_frame_out: &mut Option<KeybedFrame>,
         status_bounds: &mut LogicalRect,
         scroll: f32,
     ) -> Option<(LogicalRect, f32)> {
@@ -3367,6 +3922,133 @@ impl EditorView {
                 scale,
             );
         }
+        let touch_height = audition_touch_required_height(geometry.width).ok()?;
+        let keybed_height = keybed_required_height(geometry.width, keybed.octave()).ok()?;
+        let keybed_title_y = content_origin.y + touch_height + AUDITION_SECTION_SPACING - scroll;
+        let keybed_visual = keybed_view(keybed, geometry.width, keybed_height).ok()?;
+        push_left_text(
+            commands,
+            &keybed_visual.title,
+            LogicalPoint::new(content_origin.x + 4., keybed_title_y),
+            8.,
+            0x0072_7f89,
+            scale,
+        );
+        let keybed_origin = LogicalPoint::new(
+            content_origin.x,
+            keybed_title_y + KEYBED_SUBSECTION_TITLE_HEIGHT,
+        );
+        let keybed_frame = translated_keybed_frame(&keybed_visual.frame, keybed_origin);
+        *keybed_frame_out = Some(keybed_frame.clone());
+        let keybed_controls = [
+            keybed_visual.octave_control.clone(),
+            keybed_visual.velocity_control.clone(),
+            keybed_visual.pedal_control.clone(),
+        ];
+        for (index, control) in keybed_controls.iter().enumerate() {
+            let bounds = logical_offset_rect(control.bounds, keybed_origin);
+            keybed_control_bounds[index] = bounds;
+            let active = control.active;
+            push_logical_fill_rect(
+                commands,
+                bounds,
+                if active { 0x0027_4a42 } else { 0x0027_313a },
+                scale,
+            );
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if focused && focused_control == keybed_control_index(index) {
+                    0x0075_c7aa
+                } else if active {
+                    0x00b7_95ff
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &clipped_text(&control.label, bounds.width - 6., 7.),
+                LogicalPoint::new(bounds.center().x, bounds.y + bounds.height * 0.34),
+                7.,
+                if active { 0x00e5_f0ea } else { 0x0072_7f89 },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                &clipped_text(&control.value_text, bounds.width - 6., 8.),
+                LogicalPoint::new(bounds.center().x, bounds.y + bounds.height * 0.72),
+                8.,
+                0x00e5_f0ea,
+                scale,
+            );
+        }
+        for key in &keybed_visual.white_keys {
+            let bounds = logical_offset_rect(key.bounds, keybed_origin);
+            let color = if key.held || key.sustained {
+                if key.sustained {
+                    0x0058_4774
+                } else {
+                    0x0075_c7aa
+                }
+            } else {
+                0x00d8_dde2
+            };
+            push_logical_fill_rect(commands, bounds, color, scale);
+            Self::push_rect_outline(commands, bounds, 0x0010_1418, scale);
+            if key.note_name.starts_with('C') && !key.note_name.contains('#') && bounds.width >= 14.
+            {
+                Self::push_centered_text(
+                    commands,
+                    &key.note_name,
+                    LogicalPoint::new(bounds.center().x, bounds.bottom() - 5.),
+                    5.5,
+                    if key.held || key.sustained {
+                        0x00f2_f6f4
+                    } else {
+                        0x0039_434e
+                    },
+                    scale,
+                );
+            }
+        }
+        for key in &keybed_visual.black_keys {
+            let bounds = logical_offset_rect(key.bounds, keybed_origin);
+            let color = if key.held || key.sustained {
+                if key.sustained {
+                    0x00b7_95ff
+                } else {
+                    0x0027_8f78
+                }
+            } else {
+                0x0010_1418
+            };
+            push_logical_fill_rect(commands, bounds, color, scale);
+            Self::push_rect_outline(
+                commands,
+                bounds,
+                if key.held || key.sustained {
+                    0x00e5_f0ea
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+        }
+        let keybed_status = logical_offset_rect(keybed_visual.frame.status_bounds, keybed_origin);
+        push_left_text(
+            commands,
+            &clipped_text(&keybed_visual.status_text, keybed_status.width - 8., 7.5),
+            LogicalPoint::new(keybed_status.x + 4., keybed_status.y + 2.),
+            7.5,
+            if keybed_visual.held_count > 0 {
+                0x00b7_95ff
+            } else {
+                0x0072_7f89
+            },
+            scale,
+        );
         let status = LogicalRect::new(
             content_origin.x + view.frame.status_bounds.x,
             content_origin.y + view.frame.status_bounds.y - scroll,
@@ -5940,7 +6622,10 @@ impl EditorView {
         } else {
             None
         };
-        let audition_touch = self.state.lock().unwrap().audition_touch.clone();
+        let (audition_touch, keybed) = {
+            let state = self.state.lock().unwrap();
+            (state.audition_touch.clone(), state.keybed.clone())
+        };
         // Read the revision before copying the meter. A concurrent update then
         // leaves the scene intentionally stale and the next timer repaints it;
         // the opposite order could acknowledge a newer revision with older pixels.
@@ -6181,6 +6866,8 @@ impl EditorView {
         let mut audition_viewport_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut audition_scroll = 0.;
         let mut audition_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut keybed_control_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut keybed_frame = None;
         let mut audition_status_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut revisions = [0; SCALAR_SURFACE_COUNT];
         let mut values = [0.; SCALAR_SURFACE_COUNT];
@@ -7159,11 +7846,14 @@ impl EditorView {
             if let Some((viewport, applied_scroll)) = Self::push_audition_section_commands(
                 &mut commands,
                 &audition_touch,
+                &keybed,
                 geometry,
                 focused,
                 focused_control,
                 scale,
                 &mut audition_bounds,
+                &mut keybed_control_bounds,
+                &mut keybed_frame,
                 &mut audition_status_bounds,
                 stored_audition_scroll,
             ) {
@@ -7378,6 +8068,8 @@ impl EditorView {
             output_peak_revision,
             audition_page_bounds,
             audition_bounds,
+            keybed_control_bounds,
+            keybed_frame,
             audition_status_bounds,
             audition_viewport_bounds,
             audition_content_height: audition_geometry
@@ -7563,6 +8255,8 @@ impl EditorView {
         state.output_peak_revision = scene.output_peak_revision;
         state.audition_page_bounds = scene.audition_page_bounds;
         state.audition_bounds = scene.audition_bounds;
+        state.keybed_control_bounds = scene.keybed_control_bounds;
+        state.keybed_frame = scene.keybed_frame;
         state.audition_status_bounds = scene.audition_status_bounds;
         state.audition_viewport_bounds = scene.audition_viewport_bounds;
         state.audition_content_height = scene.audition_content_height;
@@ -8688,7 +9382,7 @@ impl EditorView {
             return false;
         }
         if self.state.lock().unwrap().page != EditorPage::Audition {
-            let _ = self.audition_release_all();
+            let _ = self.release_all_audition_playback();
         }
         self.refresh_visual();
         if self.ensure_visible_modulation_focus() {
@@ -8866,7 +9560,7 @@ impl EditorView {
             }
         };
         if browser_opened {
-            let _ = self.audition_release_all();
+            let _ = self.release_all_audition_playback();
         }
         match action {
             BrowserPress::None => false,
@@ -9096,6 +9790,9 @@ impl EditorView {
                     return;
                 }
                 if self.browser_pointer_press(point) {
+                    return;
+                }
+                if self.keybed_pointer_press(point, modifiers & SHIFT_MASK != 0) {
                     return;
                 }
                 if self.audition_pointer_press(point) {
@@ -9797,6 +10494,9 @@ impl EditorView {
             }
             NativeInputEvent::Motion { x, y, state } => {
                 let point = self.logical_point(x, y);
+                if self.keybed_pointer_move(point) {
+                    return;
+                }
                 let drag = {
                     let view_state = self.state.lock().unwrap();
                     let Some(drag) = view_state.pointer_drag else {
@@ -9896,6 +10596,12 @@ impl EditorView {
             NativeInputEvent::ButtonRelease {
                 button: LEFT_BUTTON,
                 ..
+            } if self.state.lock().unwrap().keybed_pointer_captured => {
+                let _ = self.keybed_release_pointer();
+            }
+            NativeInputEvent::ButtonRelease {
+                button: LEFT_BUTTON,
+                ..
             } if self.state.lock().unwrap().audition_pointer_hold.is_some() => {
                 let _ = self.audition_release_pointer_hold();
             }
@@ -9941,6 +10647,9 @@ impl EditorView {
                     let _ = self.commit_scalar();
                 }
                 self.refresh_visual();
+            }
+            NativeInputEvent::CaptureLost if self.state.lock().unwrap().keybed_pointer_captured => {
+                let _ = self.keybed_cancel_pointer();
             }
             NativeInputEvent::CaptureLost
                 if self.state.lock().unwrap().audition_pointer_hold.is_some() =>
@@ -10413,10 +11122,43 @@ impl EditorView {
                 .filter(|bounds| bounds.width > 0.)
                 .copied()
                 .collect(),
+            keybed_control_centers: state
+                .keybed_control_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            keybed_white_key_centers: state
+                .keybed_frame
+                .as_ref()
+                .map(|frame| {
+                    frame
+                        .white_keys
+                        .iter()
+                        .map(|key| key.bounds.center())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            keybed_black_key_centers: state
+                .keybed_frame
+                .as_ref()
+                .map(|frame| {
+                    frame
+                        .black_keys
+                        .iter()
+                        .map(|key| key.bounds.center())
+                        .collect()
+                })
+                .unwrap_or_default(),
             viewport_bounds: state.audition_viewport_bounds,
             scroll: state.audition_scroll,
             content_height: state.audition_content_height,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_open_audition_page(&self) {
+        self.state.lock().unwrap().page = EditorPage::Audition;
     }
 
     #[cfg(test)]
@@ -10426,6 +11168,18 @@ impl EditorView {
             state.audition_touch.key(),
             state.audition_touch.velocity(),
             state.audition_touch.held_count(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_keybed_state(&self) -> (i8, u8, usize, usize, bool) {
+        let state = self.state.lock().unwrap();
+        (
+            state.keybed.octave(),
+            state.keybed.velocity(),
+            state.keybed.active_held_count(),
+            state.keybed.sustained_count(),
+            state.keybed.pedal(),
         )
     }
 
@@ -10558,7 +11312,7 @@ impl Drop for EditorView {
         // Host teardown paths differ in whether `removed` is delivered before
         // the final reference is dropped. Exact-token release is idempotent,
         // so this close fallback cannot duplicate an already-published note-off.
-        let _ = self.audition_release_all();
+        let _ = self.release_all_audition_playback();
     }
 }
 
@@ -10703,7 +11457,7 @@ impl IPlugViewTrait for EditorView {
             let _ = state.cancel_browser_replacement();
         }
         self.release_pointer_capture();
-        let _ = self.audition_release_all();
+        let _ = self.release_all_audition_playback();
         self.close_gesture_without_writeback();
         self.unregister_run_loop();
         let mut state = self.state.lock().unwrap();
@@ -10729,6 +11483,8 @@ impl IPlugViewTrait for EditorView {
         state.filter_direct_enabled = [false; 2];
         state.audition_page_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.keybed_control_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.keybed_frame = None;
         state.audition_status_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_viewport_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_content_height = 0.;
@@ -10838,6 +11594,9 @@ impl IPlugViewTrait for EditorView {
                     modifiers,
                 });
             }
+            return kResultOk;
+        }
+        if self.keybed_character_key_down(key, key_code, modifiers) {
             return kResultOk;
         }
         if (key_code == VirtualKeyCodes_::KEY_ENTER as int16
@@ -10951,9 +11710,12 @@ impl IPlugViewTrait for EditorView {
         result
     }
 
-    unsafe fn onKeyUp(&self, _: char16, key_code: int16, modifiers: int16) -> tresult {
+    unsafe fn onKeyUp(&self, key: char16, key_code: int16, modifiers: int16) -> tresult {
         if !self.on_ui_thread() {
             return kResultFalse;
+        }
+        if self.keybed_character_key_up(key, key_code) {
+            return kResultOk;
         }
         let peak_reset_consumed = {
             let mut state = self.state.lock().unwrap();
@@ -11078,7 +11840,7 @@ impl IPlugViewTrait for EditorView {
             }
         };
         if focused == 0 {
-            let _ = self.audition_release_all();
+            let _ = self.release_all_audition_playback();
         }
         if cancel_exact {
             let _ = self.finish_gesture(true, false);

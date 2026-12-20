@@ -338,6 +338,15 @@ impl AuditionRouter {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_pending_commands(&self) -> Vec<AuditionCommand> {
+        let head = self.queue.head.load(Acquire);
+        let tail = self.queue.tail.load(Acquire);
+        (tail..head)
+            .map(|index| unsafe { *self.queue.slots[index % AUDITION_QUEUE_CAPACITY].get() })
+            .collect()
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_compare_active(&self) -> bool {
         unsafe { &*self.audio.get() }.compare.is_some()
     }
