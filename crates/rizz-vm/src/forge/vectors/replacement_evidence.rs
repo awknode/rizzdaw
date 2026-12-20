@@ -209,7 +209,7 @@ pub fn validate_replacement_confirmation_vectors(
         audition_current_same_action: audition_current_same.action,
         confirm_returns_candidate_once,
         confirmed_selection_applies_canonical_browser_choice,
-        semantic_contract: "explicit preset activation is a no-op only for the same current sound; clean factory and library-backed custom origins select immediately, while dirty drafts and non-default custom patches with missing origin require confirmation; cancellation is nonmutating and returns the activating focus identity",
+        semantic_contract: "explicit preset activation is a no-op only for the same live working sound; the pre-interaction snapshot determines origin and dirtiness, so clean factory and library-backed custom origins select immediately even after clean audition preview, while dirty drafts and non-default custom patches with missing origin require confirmation; cancellation is nonmutating and returns the activating focus identity",
     };
 
     if report.clean_factory_action != ReplacementAction::SelectNow
