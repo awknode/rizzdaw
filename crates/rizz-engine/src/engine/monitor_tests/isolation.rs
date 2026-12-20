@@ -288,6 +288,113 @@ fn isolated_return_survives_rebind_without_replaying_transport_or_prior_key() {
 const SHAPES: [usize; 7] = [1, 257, 31, 192, 193, 194, 89];
 
 #[test]
+fn isolated_return_rearm_at_last_fade_sample_requires_live_ownership() {
+    assert!(alloc_guard::is_installed());
+    let (doc, target) = delay_project();
+    for late in [false, true] {
+        let (mut control, mut parked) = pair();
+        let mut transport = prepare(&doc);
+        let mut out = [[0.; N]; 2];
+        let mut render = |p: &mut Parked, key: &mut Pulse, block: &mut Block, n| {
+            alloc_guard::assert_no_alloc(|| p.process_frames(&mut transport.engine, block, key, n))
+        };
+        // Leave a previous graph in the only off-thread retirement slot.
+        let old = control.cancel();
+        assert!(control.publish(old, &doc, target));
+        let mut key = Pulse {
+            epoch: old,
+            target,
+            next: Some([0.5, 0.]),
+        };
+        assert!(render(&mut parked, &mut key, &mut out, N));
+        let active = control.cancel();
+        assert!(control.publish(active, &doc, target));
+        key.epoch = active;
+        key.next = Some([0.5, 0.]);
+        // Measure the actual first echo and the last above-threshold sample.
+        // Use those observations, not the drain's internal countdown, to
+        // place a new attack either one sample before expiry or exactly at it.
+        let mut at = 0;
+        let mut first = None;
+        let mut last = None;
+        let mut response = [0.; 64];
+        for n in SHAPES.into_iter().cycle() {
+            assert!(render(&mut parked, &mut key, &mut out, n));
+            for (i, &x) in out[0][..n].iter().enumerate() {
+                let frame = at + i;
+                assert_eq!(out[1][i], 0.);
+                if x.abs() > 1e-6 {
+                    first.get_or_insert(frame);
+                    last = Some(frame);
+                }
+                if (6000..6064).contains(&frame) {
+                    response[frame - 6000] = x;
+                }
+            }
+            at += n;
+            if at >= 6400 {
+                break;
+            }
+        }
+        assert_eq!(first, Some(6000));
+        assert!(response[0] > 0.001);
+        let expiry = last.unwrap() + 1 + 288_000 + 240;
+        let arrival = expiry - usize::from(!late);
+        while at < arrival {
+            let n = N.min(arrival - at);
+            assert!(render(&mut parked, &mut key, &mut out, n));
+            at += n;
+        }
+        assert_eq!(parked.invalid_through == active, late);
+        key.next = Some([0., -0.5]);
+        if late {
+            // A full queue must not let an already expired graph resume.
+            // Even after the slot opens, the pulse belongs to the old epoch.
+            for _ in 0..25 {
+                out = [[f32::NAN; N]; 2];
+                assert!(!render(&mut parked, &mut key, &mut out, N));
+                assert_eq!(out, [[0.; N]; 2]);
+                assert_eq!(key.next, Some([0., -0.5]));
+            }
+            let fresh = control.cancel();
+            assert!(control.publish(fresh, &doc, target));
+            assert_eq!(control.retired.pop().unwrap().epoch, old);
+            assert!(!render(&mut parked, &mut key, &mut out, N));
+            assert_eq!(key.next, Some([0., -0.5]));
+            assert_eq!(control.retired.pop().unwrap().epoch, active);
+            key = Pulse {
+                epoch: fresh,
+                target,
+                next: Some([0., -0.5]),
+            };
+        }
+        // Both legitimate attacks must yield the same full-level impulse,
+        // including its filter tail, regardless of the old fade position.
+        let mut offset = 0;
+        for n in SHAPES.into_iter().cycle() {
+            assert!(render(&mut parked, &mut key, &mut out, n));
+            assert_eq!(key.next, None);
+            for i in 0..n {
+                let frame = offset + i;
+                assert_eq!(out[0][i], 0.);
+                if frame < 6000 {
+                    assert_eq!(out[1][i], 0.);
+                } else if frame < 6064 {
+                    assert_eq!(out[1][i], -response[frame - 6000]);
+                }
+            }
+            offset += n;
+            if offset >= 6064 {
+                break;
+            }
+        }
+        if !late {
+            assert_eq!(control.retired.pop().unwrap().epoch, old);
+        }
+    }
+}
+
+#[test]
 fn isolated_return_mismatched_input_revokes_pending_delay() {
     assert!(alloc_guard::is_installed());
     let (doc, target) = delay_project();
