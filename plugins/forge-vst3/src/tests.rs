@@ -366,8 +366,8 @@ impl PluginRig {
     }
 }
 
-fn audition_lane_note_ids(plugin: &ComWrapper<Plugin>, pitch: u8) -> Vec<i32> {
-    let key = usize::from(pitch) + 15 * 128;
+fn lane_note_ids_for_channel(plugin: &ComWrapper<Plugin>, pitch: u8, channel: u8) -> Vec<i32> {
+    let key = usize::from(pitch) + usize::from(channel) * 128;
     let render = unsafe { &(*plugin.exchange.generation_ptr()).render };
     render
         .lanes
@@ -377,6 +377,10 @@ fn audition_lane_note_ids(plugin: &ComWrapper<Plugin>, pitch: u8) -> Vec<i32> {
         .filter(|(lane_key, _)| usize::from(**lane_key) == key)
         .map(|(_, note_id)| *note_id)
         .collect()
+}
+
+fn audition_lane_note_ids(plugin: &ComWrapper<Plugin>, pitch: u8) -> Vec<i32> {
+    lane_note_ids_for_channel(plugin, pitch, 15)
 }
 
 fn render_drop_count(plugin: &ComWrapper<Plugin>) -> u64 {
@@ -21787,6 +21791,89 @@ fn audition_focus_loss_repeated_note_ids_preserve_simultaneous_second_view() {
         assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
         assert_eq!(rig.plugin.control.lock().unwrap().patch_json, patch_before);
         assert!(rig.recorder.0.borrow().is_empty());
+        rig.shutdown();
+    }
+}
+
+#[test]
+fn rapid_program_recall_while_audition_held_publishes_final_without_leaking_off() {
+    unsafe {
+        let rig = plugin_rig(256);
+        let ctrl = rig.component.cast::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let token = view
+            .test_audition_begin_latch()
+            .expect("held audition must allocate before rapid program recall");
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(audition_lane_note_ids(&rig.plugin, 60), [-1000]);
+
+        let first = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Rain Chain")
+            .unwrap();
+        let second = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Cloud Map")
+            .unwrap();
+        let final_program = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Copper Kite")
+            .unwrap();
+        assert!(first != second && second != final_program && first != final_program);
+        rig.plugin.program_worker_gate.store(false, SeqCst);
+        for program in [first, second, final_program] {
+            let points = Box::leak(Box::new([(0, normalized_program(program))]));
+            let automation = changes(ID_PROGRAM_CHANGE, points);
+            let _ = process_with(&rig.processor, null_mut(), automation.as_ptr(), 64);
+        }
+        assert_eq!(
+            audition_lane_note_ids(&rig.plugin, 60),
+            [-1000],
+            "blocked program preparation must not replace the generation early"
+        );
+        rig.plugin.program_worker_gate.store(true, SeqCst);
+        let final_normalized = normalized_program(final_program);
+        assert!(
+            wait_for_program(&ctrl, final_normalized),
+            "rapid queue-only recalls must converge on the final program"
+        );
+        assert!(rig.plugin.exchange.has_published());
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(ctrl.getParamNormalized(ID_PROGRAM_CHANGE), final_normalized);
+        let patch: serde_json::Value =
+            serde_json::from_str(&rig.plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(patch["preset"], presets::ALL[final_program].name);
+        assert!(
+            audition_lane_note_ids(&rig.plugin, 60).is_empty(),
+            "the pre-recall audition lane belongs to the outgoing generation and must not transfer"
+        );
+
+        let host_on = ComWrapper::new(Events(vec![note_on_id_channel(0, 60, 7, 0.9, 0)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let _ = process(&rig.processor, host_on.as_ptr(), 64);
+        assert_eq!(lane_note_ids_for_channel(&rig.plugin, 60, 0), [7]);
+        assert!(view.test_audition_release_token(token));
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 1);
+        let _ = process(&rig.processor, null_mut(), 64);
+        assert_eq!(
+            rig.plugin.audition_router.test_pending_len(),
+            0,
+            "the held audition's exact release must be consumed rather than leaked"
+        );
+        assert!(audition_lane_note_ids(&rig.plugin, 60).is_empty());
+        assert_eq!(
+            lane_note_ids_for_channel(&rig.plugin, 60, 0),
+            [7],
+            "the stale audition release must not retire an independent final-generation host note"
+        );
+        assert_eq!(render_drop_count(&rig.plugin), 0);
+        assert!(view.test_audition_release_token(token));
+        assert_eq!(rig.plugin.audition_router.test_pending_len(), 0);
+        let patch_after: serde_json::Value =
+            serde_json::from_str(&rig.plugin.control.lock().unwrap().patch_json).unwrap();
+        assert_eq!(patch_after["preset"], presets::ALL[final_program].name);
+        assert!(rig.plugin.exchange.retired_count() <= 2);
         rig.shutdown();
     }
 }

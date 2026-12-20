@@ -251,6 +251,15 @@ generation replacement so the pair cannot become partial; a host processing
 reset cancels the remainder with an exact note-off because the reset itself
 must not be followed by newly triggered audition audio.
 
+Rapid queue-only factory-program recall is coalesced by sequence: stale
+prepared programs never publish after the newest completed request. A manual
+audition lane rendered before the replacement belongs to the outgoing
+generation and is not voice-tail adopted into the final program. The held
+canonical token remains editor-owned, so its eventual exact release is still
+consumed once in the final generation, is idempotent on duplicate cleanup, and
+cannot retire an independent host note merely because both use the same
+pitch.
+
 Primary-pointer Hold activation is momentary and primary-button-only.
 Keyboard/assistive Enter/Space activation may latch, but repeated key-down
 without key-up does not toggle repeatedly. Pointer activation of Hold while a
