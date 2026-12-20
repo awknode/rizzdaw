@@ -9,6 +9,8 @@ Use each input independently on a compatible branch successor; report actual sou
 | G | `cd41c53f559518f10e44cdec0e2eb25438d5418e` Windows Studio |
 | H | `3a452530d5156897fd35fd58c1068b24e546de14` Round 6 musician pin |
 | R | `9f0cb60068ab834f9fd9c180870c127e485bda24` combined Linux units and timing |
+| V | `78cba09bb96afe7670d914335ec4f0e01aec8a73` pitch trial and source integrity |
+| N | `e85da7cdb026e8ed6738bc06b184fabbae2db972` [engineering inventory](091-round7-engineering.md), includes restored Studio control API and session benchmark |
 | F | `c4399b3f339c0f1afb3e3800f036c222e4f2f160` VST3 |
 | E | `c284c6bf10e59226d66a2072e2a32a941cca919e` shared VM through matrix |
 | A | `790a4be3f1523a3abbb592c3f2eba4d774eb5b34` Lantern generator |
@@ -22,7 +24,7 @@ Native composition → precision editing → reopened arrangement. Own task/forg
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-STEP-55 | ACTIVE | G | [Step entry](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7886899800) strip, insert/advance with explicit clip-end stop, single undo and reopen. | Linux |
+| WI-STEP-55 | ACTIVE | G | [Step entry](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7887048360) strip, insert/advance with explicit clip-end stop, single undo and reopen. | Linux |
 | WI-EDGE-56 | READY | G | Add previous/next editable MIDI clip navigation preserving musical cursor, skip audio and show gaps. | QA |
 | WI-NOTECOUNT-57 | READY | G | Show actual note and selection counts, explain failed draws and rejected pasted notes. | QA |
 | WI-LENGTH-58 | READY | G | Exact selected note length entry in ticks; batch preserve onset, refuse partial writes at clip end. | Linux |
@@ -113,7 +115,11 @@ Independent source fixtures → sample comparisons → resource and failure meas
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-LANTERN-250 | ACTIVE | A+L | [Independent reference](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7886899817) archived Lab worker, seven pre-mix tracks, release bar 32 and bar 0, repeat hashes and full provenance. | WI |
+| RE-LANTERN-250 | ACTIVE | A+L | [Independent reference](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887138061) archived Lab worker, seven pre-mix tracks, release bar 32 and bar 0, repeat hashes and full provenance. | WI |
+| RE-COMBINE-264 | READY | N | Cumulative warm Studio check, send compile diagnostics first; Studio suites, lib fixed_audio_tempo, live_preset_identity_survives, six_boundaries, prints::tests and master_gain_after_limiter, CLI direct_midi_requires_embedded_settings and agent::batch::forge, strict lint. N restores control_tx absent on V. | Linux |
+| RE-WSOLA-265 | READY | V | Release rizz-media --lib stretch::experiment -- --include-ignored --nocapture --test-threads=1, capture attack and chord metrics plus cost pairs. | Linux |
+| RE-PITCH-266 | READY | V | Release rizz-engine --lib pitch_memo -- --include-ignored --nocapture --test-threads=1, exact stereo, allocation guard and timing including misses. | Linux |
+| RE-GRAPH-267 | READY | N | Rune --lib --release studio_graph_scale -- --ignored --nocapture --test-threads=1. Measure 8/16/32, PDC, hashes, deadline bursts, setup wall and peak RSS. | Linux |
 | RE-NOTES-251 | READY | R | Build deterministic 975-note witness with six straddlers; count events, imported notes, reopened clips, score attacks/releases, duplicates. | Linux |
 | RE-CEIL-252 | READY | R | Sweep master ±6 dB around limiter, capture pre/post peaks and Float32 vs integer saturation. | Linux |
 | RE-FIXED-253 | READY | R | Odd-offset imported fixed PCM with end impulse: 120→118→114→132, separate source, played length and warnings. | Linux |
@@ -137,18 +143,18 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | LX-R7-134 | ACTIVE | R+G | [Round 7](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7886914472): reconcile overnight Studio changes and repair source identity, note boundaries, absolute audio and output metering. | QA |
-| LX-BEND-135 | READY | R | Localize moving-pitch cost; prototype exact reusable pitch/mip work with paired guard and realistic tails. | RE |
+| LX-MIP-137 | READY | V | Isolate per-lane moving wavetable level calculation at 1/3/7 voices; check bitwise fractional blend over bends and stereo phase transitions. | RE |
 | LX-POOL-122 | READY | R | Model no-wait graph-level fallback against offline scheduler with stable ordered reduction. | RE |
 | LX-UNIFY-123 | READY | R | Compare shared score/live pedal and chase over non-divisor blocks; capture first edge divergence. | Plugin |
 | LX-FREEZE-124 | READY | R | Verified direct Forge source freeze and thaw design with rack and routing intact. | RE |
-| LX-WARP-125 | READY | R | Isolated stereo-linked normalized WSOLA and transient protection with paired quality metrics. | RE |
+| LX-ANCHOR-138 | READY | V | Stress onset detector with adjacent transients and marker-boundary attacks; quantify duplicate hits and discontinuities versus production. | RE |
 | LX-PDC-127 | READY | R | Compare changing latency across nested buses, duck and parallel returns; correct time mapping. | RE |
 | LX-RESIDENT-128 | READY | R | Compute media reachability across historical snapshots and collection; bound memory without deleting originals. | RE |
 | LX-TAIL-114 | READY | R | Replace fixed stopped-return cut with bounded activity-based retirement prototype. | WI |
 | LX-CARRIER-132 | READY | R | Surface legacy mix-offset units distinct from editable effect lanes and verify bus readback. | WI |
 | LX-DENSITY-133 | READY | R | Bound envelope projection across sparse zoom without losing step changes or clip hits. | WI |
 | LX-SPLICE-129 | READY | G | Inspect split and slip continuity under reverse and gain, compare sample boundaries and retained media. | WI |
-| LX-SCALE-136 | READY | R | Extend capacity to full graph with inserts, active returns and automation under realistic block sizes. | RE |
+| LX-REPLAY-139 | READY | N | Compare graph fixture output across controller reopen, fresh compile and variable render blocks; capture first sample differing on automation or return tails. | RE |
 | LX-BOUNDS-130 | FALLBACK | R | Verify RIFF and frame arithmetic at 96 kHz with partial last blocks and memory writers. | RE |
 | LX-ROLL-09 | FALLBACK | R | Reproduce pointer capture cancellation after viewport scroll and clip changes; preserve original selection. | WI |
 | LX-GRID-13 | BLOCKED | A | Preserve first difference at sample 69, requires paired intermediate signals. | Plugin |
