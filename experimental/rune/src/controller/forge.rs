@@ -6,6 +6,8 @@
 //! publishes cache entries, rebuilds the engine and pushes one undo entry.
 //! The CR-014 wrapper owns the editable MIDI source, exposed by `forge_midi_sources`.
 
+#[cfg(test)]
+mod freeze_probe;
 mod live;
 mod retained;
 pub mod user_bank;

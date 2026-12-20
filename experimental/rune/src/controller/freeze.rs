@@ -185,6 +185,14 @@ impl DocumentController {
             .find(|t| t.id() == id)
             .context("Select a track")?;
         check(track.passthrough(), self.extensions.tracks.get(&id))?;
+        // A direct instrument owns the pattern even with its macro rack
+        // bypassed. The ordinary pattern renderer cannot reproduce Forge.
+        ensure!(
+            !super::forge::has_forge(track)
+                && !rizz_engine::forge_score::checked_live_midi(track)
+                    .map_err(anyhow::Error::msg)?,
+            "Forge requires a verified instrument freeze · keep the editable MIDI or export a stem"
+        );
         ensure!(
             map_fields(&v2::Patch::read(track).map_err(anyhow::Error::msg)?).role == Role::Track
                 && track
