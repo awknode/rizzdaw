@@ -5,13 +5,14 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | Work | Existing implementation → next decision → adoption evidence |
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
-| LX-CARRY-155 | Step-entry across a real seam → explicit next placement action → first fully playable tick or no move. |
+| LX-LEGATO-160 | Find each pitch’s next attack across the entire pattern, then apply bounded length changes to the selected set atomically. |
 | LX-RANGESEEK-153 | Map grouped note selection to audible frames including slipped sustain and truncated release. Audition without changing the saved loop. |
-| LX-SPAN-156 | Preview a cross-clip paste before publication. Bind the destination census to selection, clipboard and revision. |
+| LX-CHOOSE-161 | Build selection sets from scheduled sample intervals. Verify shortened attacks, hidden members and edit scope. |
 | LX-JITTER-157 | Pace the one-credit source experiment independently of the serial control. Compare real deadline reliability, late bursts and worker overhead. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-FREEZE-124 | Follow existing thaw metadata and direct rack ownership → determine dependency closure and tail span → offline parity, lower active work and original MIDI on thaw. |
-| LX-WARP-125 | Compare current linked WSOLA with normalized stereo alignment, transient protection and locked-phase tonal experiment. Require attack timing, pitch, stereo, cost and level-matched listening. |
+| LX-LANDMARK-159 | Test moving tonal landmarks and final-window interference. Align phase near the last cut without shifting the marker. |
+| LX-FANOUT-162 | Derive impulse paths for nested delay fanout with unequal lookahead, then test absolute timing after a fractional range cut. |
 | LX-PWM-126 | Use existing lab oracle and corpus → test segment-local warp slope and junction smoothing → alias, retained harmonics and cost, no historical sound migration. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
