@@ -1451,9 +1451,15 @@ fn draw_waveform(p: &Palette, data: &PreviewData, width: f32, height: f32, posit
 }
 
 fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El {
+    // WI-LAYOUT-06: this panel serves both the full browser page and the
+    // original dock, where the zone is a height-capped fraction of the side
+    // panel. The layout therefore anchors the action stack — transport,
+    // volume and drop target — to the bottom so the controls can never be
+    // clipped or spilled into the editor below, while the waveform takes
+    // whatever room remains. Long file names elide to the inner width
+    // instead of running across the panel edge.
     let u = p.scale;
     let inner = width - 24. * u;
-    let wave_h = 148. * u;
     let name = s
         .browser
         .selected_forge
@@ -1494,63 +1500,126 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
     };
     let playing = s.browser.preview.is_playing();
     let position = s.browser.preview.position_fraction();
+
+    // Bottom-up sticky action chain. Every section y derives from the panel
+    // height, so the chain is complete and inside the zone at any height;
+    // section captions yield first when the zone runs short. The full browser
+    // page gives the panel far more height than the content needs: cap the
+    // layout envelope at the natural content height so the chain keeps its
+    // canonical position instead of sinking into dead space.
+    let layout_h = height.min(376. * u);
+    let captions = layout_h >= 150. * u;
+    let mut cursor = layout_h - 6. * u;
+    cursor -= 28. * u;
+    let target_btns_y = cursor;
+    cursor -= 2. * u;
+    let target_label_y = if captions {
+        cursor -= 12. * u;
+        Some(cursor)
+    } else {
+        None
+    };
+    cursor -= 8. * u;
+    cursor -= 14. * u;
+    let volume_y = cursor;
+    let volume_label_y = if captions {
+        cursor -= 14. * u;
+        Some(cursor)
+    } else {
+        None
+    };
+    cursor -= 8. * u;
+    cursor -= 28. * u;
+    let controls_y = cursor;
+    let stack_top = cursor;
+
+    // Top-down header: captions compress out of short zones before the
+    // actions do. The waveform fills the gap between header and chain.
+    let slim = layout_h < 170. * u;
+    let show_name = layout_h >= 116. * u;
+    let (name_y, status_y, wave_y) = if slim {
+        (6. * u, None, 24. * u)
+    } else if layout_h < 330. * u {
+        (26. * u, Some(46. * u), 64. * u)
+    } else {
+        (38. * u, Some(60. * u), 82. * u)
+    };
+    let wave_room = (stack_top - wave_y - 6. * u).max(0.0);
+    let wave_h = wave_room.min(148. * u);
+    let show_wave = wave_h >= 20. * u;
+
     let mut panel = el()
         .key("browser-preview-panel")
         .size(width, height)
         .absolute(x, 0.)
         .fill(p.bg)
-        .child(
-            p.label("PREVIEW", 12., 780., p.accent)
-                .absolute(12. * u, 12. * u),
-        )
-        .child(
-            p.label(short(&name, 34), 13., 680., p.ink)
-                .absolute(12. * u, 38. * u),
-        )
-        .child(
-            p.label(short(&status, 46), 10.5, 520., p.dim)
-                .absolute(12. * u, 60. * u),
-        );
-    if let Some(data) = s.browser.preview.current() {
-        let wave = draw_waveform(p, data, inner, wave_h, position);
+        .clip_rounded(0.);
+    if !slim {
         panel = panel.child(
-            canvas(wave.view_box(inner, wave_h))
-                .size(inner, wave_h)
-                .absolute(12. * u, 82. * u)
-                .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    if let Some(point) = tx.press_point() {
-                        let fraction = if inner > 0.0 {
-                            f64::from((point.x / inner).clamp(0.0, 1.0))
+            p.label("PREVIEW", 12., 780., p.accent)
+                .absolute(12. * u, if layout_h < 330. * u { 8. * u } else { 12. * u }),
+        );
+    }
+    if show_name {
+        panel = panel.child(
+            p.label(name.as_str(), 13., 680., p.ink)
+                .max_lines(1)
+                .elide_middle()
+                .help_when_truncated(name.clone())
+                .size(inner, 18. * u)
+                .absolute(12. * u, name_y),
+        );
+    }
+    if let Some(status_y) = status_y {
+        panel = panel.child(
+            p.label(status.as_str(), 10.5, 520., p.dim)
+                .max_lines(1)
+                .truncate()
+                .size(inner, 14. * u)
+                .absolute(12. * u, status_y),
+        );
+    }
+    if show_wave {
+        if let Some(data) = s.browser.preview.current() {
+            let wave = draw_waveform(p, data, inner, wave_h, position);
+            panel = panel.child(
+                canvas(wave.view_box(inner, wave_h))
+                    .size(inner, wave_h)
+                    .absolute(12. * u, wave_y)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        if let Some(point) = tx.press_point() {
+                            let fraction = if inner > 0.0 {
+                                f64::from((point.x / inner).clamp(0.0, 1.0))
+                            } else {
+                                0.0
+                            };
+                            s.browser.preview.seek_fraction(fraction);
+                            tx.instant();
+                        }
+                    })
+                    .on_drag(move |s: &mut Studio, drag: &mut rune::Drag, tx: &mut Tx| {
+                        let fraction = if drag.w > 0.0 {
+                            f64::from((drag.x / drag.w).clamp(0.0, 1.0))
                         } else {
                             0.0
                         };
                         s.browser.preview.seek_fraction(fraction);
                         tx.instant();
-                    }
-                })
-                .on_drag(move |s: &mut Studio, drag: &mut rune::Drag, tx: &mut Tx| {
-                    let fraction = if drag.w > 0.0 {
-                        f64::from((drag.x / drag.w).clamp(0.0, 1.0))
-                    } else {
-                        0.0
-                    };
-                    s.browser.preview.seek_fraction(fraction);
-                    tx.instant();
-                }),
-        );
-    } else {
-        panel = panel.child(
-            el().size(inner, wave_h)
-                .absolute(12. * u, 82. * u)
-                .radius(5. * u)
-                .fill(p.panel)
-                .child(
-                    p.label("No waveform", 12., 520., p.dim)
-                        .absolute(12. * u, wave_h * 0.45),
-                ),
-        );
+                    }),
+            );
+        } else {
+            panel = panel.child(
+                el().size(inner, wave_h)
+                    .absolute(12. * u, wave_y)
+                    .radius(5. * u)
+                    .fill(p.panel)
+                    .child(
+                        p.label("No waveform", 12., 520., p.dim)
+                            .absolute(12. * u, wave_h * 0.35),
+                    ),
+            );
+        }
     }
-    let controls_y = 244. * u;
     panel = panel
         .child(
             p.control(
@@ -1584,45 +1653,48 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
             })
             .absolute(142. * u, controls_y),
         );
-    let volume_y = controls_y + 42. * u;
     let volume_w = inner.max(80. * u);
     let volume = s.browser.preview.volume().clamp(0.0, 1.0);
-    panel = panel
-        .child(
+    if let Some(volume_label_y) = volume_label_y {
+        panel = panel.child(
             p.label(format!("Volume {:.0}%", volume * 100.), 10.5, 560., p.dim)
-                .absolute(12. * u, volume_y - 18. * u),
-        )
-        .child(
-            el().key("browser-preview-volume")
-                .size(volume_w, 14. * u)
-                .absolute(12. * u, volume_y)
-                .radius(7. * u)
-                .fill(p.grid)
-                .role("slider")
-                .label("Preview volume")
-                .focusable(true)
-                .on_drag(move |s: &mut Studio, drag: &mut rune::Drag, tx: &mut Tx| {
-                    let value = if drag.w > 0.0 {
-                        (drag.x / drag.w).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    s.browser.preview.set_volume(value);
-                    persist_query(s);
-                    tx.instant();
-                })
-                .child(
-                    el().size(volume_w * volume, 14. * u)
-                        .radius(7. * u)
-                        .fill(p.accent),
-                ),
+                .max_lines(1)
+                .absolute(12. * u, volume_label_y),
         );
-    let destination_y = volume_y + 36. * u;
-    panel = panel
-        .child(
+    }
+    panel = panel.child(
+        el().key("browser-preview-volume")
+            .size(volume_w, 14. * u)
+            .absolute(12. * u, volume_y)
+            .radius(7. * u)
+            .fill(p.grid)
+            .role("slider")
+            .label("Preview volume")
+            .focusable(true)
+            .on_drag(move |s: &mut Studio, drag: &mut rune::Drag, tx: &mut Tx| {
+                let value = if drag.w > 0.0 {
+                    (drag.x / drag.w).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                s.browser.preview.set_volume(value);
+                persist_query(s);
+                tx.instant();
+            })
+            .child(
+                el().size(volume_w * volume, 14. * u)
+                    .radius(7. * u)
+                    .fill(p.accent),
+            ),
+    );
+    if let Some(target_label_y) = target_label_y {
+        panel = panel.child(
             p.label("DROP / DOUBLE-CLICK TARGET", 10., 720., p.dim)
-                .absolute(12. * u, destination_y),
-        )
+                .max_lines(1)
+                .absolute(12. * u, target_label_y),
+        );
+    }
+    panel = panel
         .child(
             p.control(
                 "browser-target-arrange",
@@ -1631,7 +1703,7 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                 s.browser.import_destination == ImportDestination::Arrange,
                 |s| s.browser.import_destination = ImportDestination::Arrange,
             )
-            .absolute(12. * u, destination_y + 20. * u),
+            .absolute(12. * u, target_btns_y),
         )
         .child(
             p.control(
@@ -1641,7 +1713,7 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                 s.browser.import_destination == ImportDestination::SelectedTrack,
                 |s| s.browser.import_destination = ImportDestination::SelectedTrack,
             )
-            .absolute(88. * u, destination_y + 20. * u),
+            .absolute(88. * u, target_btns_y),
         )
         .child(
             p.control(
@@ -1651,7 +1723,7 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                 s.browser.import_destination == ImportDestination::Sampler,
                 |s| s.browser.import_destination = ImportDestination::Sampler,
             )
-            .absolute(152. * u, destination_y + 20. * u),
+            .absolute(152. * u, target_btns_y),
         );
     if let Some(preset) = s.browser.selected_forge {
         let target = s
@@ -1663,7 +1735,7 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
             .unwrap_or_else(|| "No track".into());
         panel = panel.child(
             el().size(inner + 16. * u, 82. * u)
-                .absolute(8. * u, destination_y - 4. * u)
+                .absolute(8. * u, (layout_h - 88. * u).max(0.0))
                 .fill(p.bg)
                 .child(
                     p.label("APPLY FORGE PRESET", 10., 720., p.dim)
@@ -1703,7 +1775,10 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                 560.,
                 p.accent,
             )
-            .absolute(12. * u, destination_y + 58. * u),
+            .max_lines(1)
+            .truncate()
+            .size(inner, 14. * u)
+            .absolute(12. * u, controls_y - 16. * u),
         );
     }
     panel
@@ -2073,13 +2148,20 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let row_h = 34. * u;
     s.browser.row_height.set(row_h);
-    let preview_h = if s.browser.selected_path.is_some() || s.browser.preview.current().is_some() {
-        (232. * u).min(h * 0.38)
+    // Space allocation at short heights. The chrome compresses first; then
+    // the rows list — the dock's primary surface — keeps one interactive row
+    // and the preview zone takes what remains, hiding entirely rather than
+    // clipping its controls when even the compressed chain cannot fit.
+    let compact_chrome = h < 320. * u;
+    let rows_y = if compact_chrome { 94. * u } else { 158. * u };
+    let wants_preview = s.browser.selected_path.is_some() || s.browser.preview.current().is_some();
+    let after_rows = h - rows_y - 18. * u - row_h;
+    let preview_h = if wants_preview && after_rows >= 96. * u {
+        (232. * u).min(after_rows)
     } else {
         0.0
     };
-    let rows_y = 158. * u;
-    let rows_h = (h - rows_y - preview_h - 18. * u).max(row_h);
+    let rows_h = (h - rows_y - preview_h - 18. * u).max(0.0);
     let visible_rows = (rows_h / row_h).ceil().max(1.) as usize + 2;
     let first_row = (s.browser.row_scroll.get() / row_h).floor().max(0.) as usize;
     let (total_rows, rows) = collect_rows_window(s, first_row, visible_rows);
@@ -2203,190 +2285,194 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             })
             .absolute(8. * u, 60. * u),
     );
-    // Two compact filter rows.
+    // Two compact filter rows. Short docks cannot afford them beside the
+    // rows and the preview: they yield first and return when the dock grows.
     let fy1 = 96. * u;
     let fy2 = 126. * u;
-    tree = tree
-        .child(
-            p.control(
-                "browser-sort",
-                &format!("Sort: {}", sort_name(s.browser.query.sort)),
-                100.,
-                false,
-                |s| {
-                    s.browser.query.sort = cycle_sort(s.browser.query.sort);
-                    persist_query(s);
-                },
-            )
-            .absolute(8. * u, fy1),
-        )
-        .child(
-            p.control(
-                "browser-sort-dir",
-                if s.browser.query.ascending {
-                    "↑"
-                } else {
-                    "↓"
-                },
-                30.,
-                false,
-                |s| {
-                    s.browser.query.ascending = !s.browser.query.ascending;
-                    persist_query(s);
-                },
-            )
-            .absolute(112. * u, fy1),
-        );
-    if s.browser.mode == Mode::Forge {
+    if !compact_chrome {
         tree = tree
             .child(
                 p.control(
-                    "browser-forge-bank-filter",
-                    &if s.browser.forge_bank.is_empty() {
-                        "Bank: Any".into()
-                    } else {
-                        format!("Bank: {}", s.browser.forge_bank)
-                    },
+                    "browser-sort",
+                    &format!("Sort: {}", sort_name(s.browser.query.sort)),
                     100.,
                     false,
                     |s| {
-                        s.browser.forge_bank = super::browser_forge::cycle_option(
-                            &super::browser_forge::banks(),
-                            &s.browser.forge_bank,
-                        );
-                        s.browser.row_scroll.set(0.0);
-                        s.browser.polled_row = 0;
+                        s.browser.query.sort = cycle_sort(s.browser.query.sort);
+                        persist_query(s);
                     },
                 )
-                .absolute(146. * u, fy1),
+                .absolute(8. * u, fy1),
             )
             .child(
                 p.control(
-                    "browser-forge-genre-filter",
-                    &if s.browser.forge_genre.is_empty() {
-                        "Genre: Any".into()
+                    "browser-sort-dir",
+                    if s.browser.query.ascending {
+                        "↑"
                     } else {
-                        format!("Genre: {}", s.browser.forge_genre)
+                        "↓"
                     },
-                    96.,
+                    30.,
                     false,
                     |s| {
-                        s.browser.forge_genre = super::browser_forge::cycle_option(
-                            &super::browser_forge::genres(),
-                            &s.browser.forge_genre,
-                        );
-                        s.browser.row_scroll.set(0.0);
-                        s.browser.polled_row = 0;
-                    },
-                )
-                .absolute(8. * u, fy2),
-            )
-            .child(
-                p.control(
-                    "browser-forge-character-filter",
-                    &if s.browser.forge_character.is_empty() {
-                        "Char: Any".into()
-                    } else {
-                        format!("Char: {}", s.browser.forge_character)
-                    },
-                    100.,
-                    false,
-                    |s| {
-                        s.browser.forge_character = super::browser_forge::cycle_option(
-                            &super::browser_forge::characters(),
-                            &s.browser.forge_character,
-                        );
-                        s.browser.row_scroll.set(0.0);
-                        s.browser.polled_row = 0;
-                    },
-                )
-                .absolute(108. * u, fy2),
-            )
-            .child(
-                p.control(
-                    "browser-key-filter",
-                    &format!(
-                        "Key: {}",
-                        if s.browser.query.key.is_empty() {
-                            "Any"
-                        } else {
-                            s.browser.query.key.as_str()
-                        }
-                    ),
-                    64.,
-                    false,
-                    |s| {
-                        s.browser.query.key = cycle_key_filter(&s.browser.query.key);
+                        s.browser.query.ascending = !s.browser.query.ascending;
                         persist_query(s);
-                        s.browser.row_scroll.set(0.0);
-                        s.browser.polled_row = 0;
                     },
                 )
-                .absolute(212. * u, fy2),
+                .absolute(112. * u, fy1),
             );
-    } else {
-        tree = tree
-            .child(
-                p.control(
-                    "browser-type-filter",
-                    filter_name(s.browser.query.type_filter),
-                    76.,
-                    false,
-                    |s| {
-                        s.browser.query.type_filter = cycle_type(s.browser.query.type_filter);
-                        persist_query(s);
-                    },
-                )
-                .absolute(146. * u, fy1),
-            )
-            .child(
-                p.control(
-                    "browser-length-filter",
-                    length_name(s.browser.query.length_filter),
-                    76.,
-                    false,
-                    |s| {
-                        s.browser.query.length_filter = cycle_length(s.browser.query.length_filter);
-                        persist_query(s);
-                    },
-                )
-                .absolute(8. * u, fy2),
-            )
-            .child(
-                p.control(
-                    "browser-bpm-filter",
-                    bpm_name(s.browser.query.bpm_filter),
-                    72.,
-                    false,
-                    |s| {
-                        s.browser.query.bpm_filter = cycle_bpm(s.browser.query.bpm_filter);
-                        persist_query(s);
-                    },
-                )
-                .absolute(88. * u, fy2),
-            )
-            .child(
-                p.control(
-                    "browser-key-filter",
-                    &format!(
-                        "Key: {}",
-                        if s.browser.query.key.is_empty() {
-                            "Any"
+        if s.browser.mode == Mode::Forge {
+            tree = tree
+                .child(
+                    p.control(
+                        "browser-forge-bank-filter",
+                        &if s.browser.forge_bank.is_empty() {
+                            "Bank: Any".into()
                         } else {
-                            s.browser.query.key.as_str()
-                        }
-                    ),
-                    64.,
-                    false,
-                    |s| {
-                        s.browser.query.key = cycle_key_filter(&s.browser.query.key);
-                        persist_query(s);
-                        s.browser.row_scroll.set(0.0);
-                        s.browser.polled_row = 0;
-                    },
+                            format!("Bank: {}", s.browser.forge_bank)
+                        },
+                        100.,
+                        false,
+                        |s| {
+                            s.browser.forge_bank = super::browser_forge::cycle_option(
+                                &super::browser_forge::banks(),
+                                &s.browser.forge_bank,
+                            );
+                            s.browser.row_scroll.set(0.0);
+                            s.browser.polled_row = 0;
+                        },
+                    )
+                    .absolute(146. * u, fy1),
                 )
-                .absolute(164. * u, fy2),
-            );
+                .child(
+                    p.control(
+                        "browser-forge-genre-filter",
+                        &if s.browser.forge_genre.is_empty() {
+                            "Genre: Any".into()
+                        } else {
+                            format!("Genre: {}", s.browser.forge_genre)
+                        },
+                        96.,
+                        false,
+                        |s| {
+                            s.browser.forge_genre = super::browser_forge::cycle_option(
+                                &super::browser_forge::genres(),
+                                &s.browser.forge_genre,
+                            );
+                            s.browser.row_scroll.set(0.0);
+                            s.browser.polled_row = 0;
+                        },
+                    )
+                    .absolute(8. * u, fy2),
+                )
+                .child(
+                    p.control(
+                        "browser-forge-character-filter",
+                        &if s.browser.forge_character.is_empty() {
+                            "Char: Any".into()
+                        } else {
+                            format!("Char: {}", s.browser.forge_character)
+                        },
+                        100.,
+                        false,
+                        |s| {
+                            s.browser.forge_character = super::browser_forge::cycle_option(
+                                &super::browser_forge::characters(),
+                                &s.browser.forge_character,
+                            );
+                            s.browser.row_scroll.set(0.0);
+                            s.browser.polled_row = 0;
+                        },
+                    )
+                    .absolute(108. * u, fy2),
+                )
+                .child(
+                    p.control(
+                        "browser-key-filter",
+                        &format!(
+                            "Key: {}",
+                            if s.browser.query.key.is_empty() {
+                                "Any"
+                            } else {
+                                s.browser.query.key.as_str()
+                            }
+                        ),
+                        64.,
+                        false,
+                        |s| {
+                            s.browser.query.key = cycle_key_filter(&s.browser.query.key);
+                            persist_query(s);
+                            s.browser.row_scroll.set(0.0);
+                            s.browser.polled_row = 0;
+                        },
+                    )
+                    .absolute(212. * u, fy2),
+                );
+        } else {
+            tree = tree
+                .child(
+                    p.control(
+                        "browser-type-filter",
+                        filter_name(s.browser.query.type_filter),
+                        76.,
+                        false,
+                        |s| {
+                            s.browser.query.type_filter = cycle_type(s.browser.query.type_filter);
+                            persist_query(s);
+                        },
+                    )
+                    .absolute(146. * u, fy1),
+                )
+                .child(
+                    p.control(
+                        "browser-length-filter",
+                        length_name(s.browser.query.length_filter),
+                        76.,
+                        false,
+                        |s| {
+                            s.browser.query.length_filter =
+                                cycle_length(s.browser.query.length_filter);
+                            persist_query(s);
+                        },
+                    )
+                    .absolute(8. * u, fy2),
+                )
+                .child(
+                    p.control(
+                        "browser-bpm-filter",
+                        bpm_name(s.browser.query.bpm_filter),
+                        72.,
+                        false,
+                        |s| {
+                            s.browser.query.bpm_filter = cycle_bpm(s.browser.query.bpm_filter);
+                            persist_query(s);
+                        },
+                    )
+                    .absolute(88. * u, fy2),
+                )
+                .child(
+                    p.control(
+                        "browser-key-filter",
+                        &format!(
+                            "Key: {}",
+                            if s.browser.query.key.is_empty() {
+                                "Any"
+                            } else {
+                                s.browser.query.key.as_str()
+                            }
+                        ),
+                        64.,
+                        false,
+                        |s| {
+                            s.browser.query.key = cycle_key_filter(&s.browser.query.key);
+                            persist_query(s);
+                            s.browser.row_scroll.set(0.0);
+                            s.browser.polled_row = 0;
+                        },
+                    )
+                    .absolute(164. * u, fy2),
+                );
+        }
     }
     // Rows.
     let total_h = (total_rows as f32 * row_h).max(rows_h);
@@ -2907,6 +2993,100 @@ mod tests {
             rt.find("ctx-menu-popup").is_none(),
             "outside press light-dismisses the browser menu"
         );
+        Ok(())
+    }
+
+    fn rect_of(rt: &Runtime<Studio>, key: &str) -> Option<[f32; 4]> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.rect)
+    }
+
+    fn select_first_row(rt: &mut Runtime<Studio>) {
+        let (x, y) = rt.find("browser-row-0").expect("row visible");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..12 {
+            rt.frame(0.016);
+        }
+    }
+
+    #[test]
+    fn dock_preview_actions_stay_inside_the_zone_at_short_heights() -> anyhow::Result<()> {
+        // WI-LAYOUT-06: the docked preview pinned its contents at fixed
+        // offsets built for the full browser page. In the original dock the
+        // zone is a fraction of the side panel, so the transport, volume and
+        // target controls rendered past the dock bottom and into the editor.
+        for height in [720.0, 620.0, 560.0] {
+            let song_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples/afterglow/Afterglow.rizz.json");
+            let mut studio = Studio::new(crate::Score::load(&song_path, true)?);
+            let config = std::env::temp_dir().join(format!(
+                "rizzdaw-browser-layout-test-{}-{height}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&config)?;
+            studio.browser = State::new(&config);
+            studio.browser.mode = Mode::Project;
+            let mut rt = Runtime::new(studio, crate::view, (1280., height), Env::new(true, 1.));
+            rt.state.layout.browser_open = true;
+            rt.frame(0.);
+            select_first_row(&mut rt);
+
+            let dock = rect_of(&rt, "browser-dock").expect("dock renders");
+            let dock_bottom = dock[1] + dock[3];
+
+            // The rows viewport — the dock's primary surface — never spills
+            // into the editor, however short the window becomes.
+            let viewport = rect_of(&rt, "browser-rows-viewport").expect("rows viewport");
+            assert!(
+                viewport[1] + viewport[3] <= dock_bottom + 0.5,
+                "rows viewport stays inside the dock at {height}: {viewport:?} dock {dock:?}"
+            );
+
+            // Universal invariant: any preview control that renders anywhere
+            // is fully inside the dock — never clipped, never spilled.
+            let keys = [
+                "browser-play",
+                "browser-loop",
+                "browser-clear",
+                "browser-preview-volume",
+                "browser-target-arrange",
+                "browser-target-track",
+                "browser-target-sampler",
+            ];
+            for key in keys {
+                if let Some(rect) = rect_of(&rt, key) {
+                    assert!(
+                        rect[1] >= dock[1] - 0.5 && rect[1] + rect[3] <= dock_bottom + 0.5,
+                        "{key} never renders outside the dock at {height}: {rect:?} dock {dock:?}"
+                    );
+                }
+            }
+
+            if height >= 720. {
+                // Sticky actions: whenever the zone mounts at realistic
+                // heights every action is present and inside it — the
+                // waveform, captions and titles yield before the actions do.
+                let zone =
+                    rect_of(&rt, "browser-dock-preview").expect("preview zone mounts at 720");
+                assert!(
+                    zone[1] >= dock[1] && zone[1] + zone[3] <= dock_bottom + 0.5,
+                    "the preview zone itself stays inside the dock: {zone:?} dock {dock:?}"
+                );
+                for key in keys {
+                    let rect =
+                        rect_of(&rt, key).unwrap_or_else(|| panic!("{key} renders at {height}"));
+                    assert!(
+                        rect[1] >= zone[1] - 0.5 && rect[1] + rect[3] <= zone[1] + zone[3] + 0.5,
+                        "{key} stays inside the preview zone at {height}: rect {rect:?} zone {zone:?}"
+                    );
+                }
+            }
+            drop(rt);
+            std::fs::remove_dir_all(&config)?;
+        }
         Ok(())
     }
 

@@ -437,7 +437,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 mod tests {
     use super::*;
     use crate::score::Score;
-    use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     fn mock_endpoints(n: usize) -> Vec<DeviceInfo> {
         (1..=n)
