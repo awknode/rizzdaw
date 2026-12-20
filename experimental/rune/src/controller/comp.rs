@@ -26,6 +26,42 @@ fn crossings(clips: &[Arc<Clip>]) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
+/// The crossfade pair an incoming clip claims, if its passthrough carries
+/// well-formed transition metadata. Purely descriptive — no validation of the
+/// overlap geometry, which is what `overlaps` adds.
+fn xfade_target(clip: &Clip) -> Option<ClipId> {
+    let fields: Value = serde_json::from_str(clip.passthrough().as_json()?).ok()?;
+    fields.get(XFADE)?.as_str()?.parse().ok()
+}
+
+/// One isolated partial overlap between adjacent clips on a lane. The overlap
+/// span is derived geometry — nothing about its length is ever stored — and
+/// `paired` reflects whether the incoming clip's transition metadata points
+/// at the outgoing one.
+pub struct Overlap {
+    pub left: usize,
+    pub start: i64,
+    pub end: i64,
+    pub paired: bool,
+}
+
+/// Every isolated partial overlap on a lane, in clip order. Locked or frozen
+/// clips still report here: this is the honest geometry of the arrangement,
+/// and the editing guards live in the commands that act on it.
+pub fn overlaps(clips: &[Arc<Clip>]) -> Vec<Overlap> {
+    crossings(clips)
+        .map(|i| {
+            let (a, b) = (&clips[i], &clips[i + 1]);
+            Overlap {
+                left: i,
+                start: b.start().get(),
+                end: a.end().get(),
+                paired: xfade_target(b) == Some(a.id()),
+            }
+        })
+        .collect()
+}
+
 struct Crossing {
     track: usize,
     left: usize,

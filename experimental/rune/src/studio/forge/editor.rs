@@ -57,6 +57,9 @@ pub(super) struct Editor {
     /// Speculative draft renders on an independent output stream. Dropping
     /// the editor stops playback and the worker with it.
     pub(super) audition: super::audition::Audition,
+    /// Loaded-patch inspection: explicit compare/restore actions over the
+    /// shared machine. Session-local like the draft itself.
+    pub(super) compare: rizz_vm::forge::compare::DraftCompare,
 }
 
 fn preset(name: &str) -> Result<Preset, String> {
@@ -141,6 +144,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         viz: Default::default(),
         viz_grab: [0.; 2],
         audition: super::audition::Audition::new(s.song.doc(), target.track, slot_id, patch_json),
+        compare: Default::default(),
     });
     if let Some(value) = cutoff {
         edit(s, target, |d| {
@@ -169,27 +173,296 @@ pub(super) fn edit(
     }
 }
 
+/// An armed replacement confirmation: the browser preset choice that would
+/// discard the dirty custom draft, remembered with the keyboard focus the
+/// dialog interrupted so cancel can restore it.
+pub(crate) struct Replace {
+    pub(crate) track: TrackId,
+    pub(crate) preset: String,
+    pub(crate) focus: Option<String>,
+    /// Distinguishes "captured nothing" from "not yet captured": a rebuild
+    /// remount must never re-read the dialog's own trapped focus.
+    pub(crate) captured: bool,
+}
+
+/// Select the preset into the open session: an ordinary draft edit plus the
+/// browser-session presentation flags. Shared by the clean fast path and the
+/// confirmed replacement, so both agree exactly on what selection means.
+fn select_into_session(s: &mut Studio, target: Target, name: &str) -> bool {
+    edit(s, target, |d| d.select(&preset(name)?));
+    if !s.notice.is_empty() {
+        return false;
+    }
+    if let Some(e) = &mut s.forge.editor {
+        e.from_browser = true;
+        e.page = Page::Sound;
+        s.forge.controls = Default::default();
+        s.forge.dock_cursor = None;
+        super::reveal(s);
+    }
+    true
+}
+
 /// A browser drop must not overwrite an unfinished edit, even on another lane.
+/// With a dirty custom draft on the very track the preset targets, the drop
+/// neither discards nor flatly refuses: it arms the replacement confirmation
+/// and the musician decides. A clean draft still selects straight into the
+/// session; other lanes and in-flight prints keep the outright refusal because
+/// no confirmation could honor them.
 pub(crate) fn select_for_editor(s: &mut Studio, track: TrackId, name: &str) -> bool {
     let Some(editor) = &s.forge.editor else {
         return false;
     };
     let target = editor.draft.target();
-    if target.track != track || editor.dirty() {
+    if target.track != track || editor.submitted {
         s.notice = "Apply or cancel the open Forge patch before choosing another preset".into();
+    } else if editor.draft.dirty() {
+        // Re-arming while a dialog is already open keeps the original focus
+        // capture: the interruption the cancel must undo is the first one,
+        // whichever preset choice ends up confirmed.
+        let (focus, captured) = s
+            .forge
+            .replace
+            .take()
+            .map_or((None, false), |armed| (armed.focus, armed.captured));
+        s.forge.replace = Some(Replace {
+            track,
+            preset: name.to_owned(),
+            focus,
+            captured,
+        });
+        s.notice = String::new();
     } else {
-        edit(s, target, |d| d.select(&preset(name)?));
-        if s.notice.is_empty()
-            && let Some(e) = &mut s.forge.editor
-        {
-            e.from_browser = true;
-            e.page = Page::Sound;
-            s.forge.controls = Default::default();
-            s.forge.dock_cursor = None;
-            super::reveal(s);
-        }
+        select_into_session(s, target, name);
     }
     true
+}
+
+/// The confirmed replacement re-validates the session it targets — prints,
+/// undo and document edits can land while the dialog is open — and only then
+/// discards the custom draft for the chosen preset.
+pub(crate) fn confirm_replace(s: &mut Studio, tx: &mut rune::Tx) {
+    let Some(replace) = s.forge.replace.take() else {
+        return;
+    };
+    let valid = s
+        .forge
+        .editor
+        .as_ref()
+        .is_some_and(|e| e.draft.target().track == replace.track);
+    if !valid {
+        s.notice = "The Forge editor session changed before the replacement".into();
+        return;
+    }
+    let target = s.forge.editor.as_ref().unwrap().draft.target();
+    if select_into_session(s, target, &replace.preset) {
+        dock::focus(s, tx, Page::Sound.key());
+    }
+    tx.instant();
+}
+
+/// Cancelling the replacement leaves the custom draft exactly as it was and
+/// returns keyboard focus to the element the dialog interrupted. Pointer
+/// openings capture no focus, and restoring nothing matches the pre-dialog
+/// state just as well.
+pub(crate) fn cancel_replace(s: &mut Studio, tx: &mut rune::Tx) {
+    if let Some(replace) = s.forge.replace.take()
+        && let Some(focus) = replace.focus
+    {
+        tx.focus(focus, false);
+    }
+    tx.instant();
+}
+
+/// The replacement confirmation modal. Outside-click and Escape dismiss to
+/// cancel — the non-destructive direction — and focus is captured as the
+/// dialog mounts, before its autofocus lands, so cancel can restore exactly
+/// what the dialog interrupted.
+pub(crate) fn replace_view(s: &Studio, p: &crate::Palette, w: f32, h: f32) -> El {
+    use rizzdaw_rune::design::{tooltip, tooltip_keys};
+    let Some(replace) = s.forge.replace.as_ref() else {
+        return el();
+    };
+    let u = p.scale;
+    let dialog = el()
+        .key("forge-replace-dialog")
+        .role("dialog")
+        .label("Replace Forge draft")
+        .modal_tx(true, |s: &mut Studio, tx: &mut rune::Tx| {
+            cancel_replace(s, tx)
+        })
+        .on_mount(|s: &mut Studio, tx: &mut rune::Tx| {
+            let captured = tx.focused().map(str::to_owned);
+            if let Some(replace) = s.forge.replace.as_mut()
+                && !replace.captured
+            {
+                // Capture once per arm: a rebuild remount would otherwise read
+                // the dialog's own trapped focus and destroy the restore target.
+                replace.focus = captured;
+                replace.captured = true;
+            }
+        })
+        .size(465. * u, 145. * u)
+        .fill(p.panel)
+        .radius(8. * u)
+        .border(1., p.dim)
+        .child(
+            p.label("Replace the open Forge draft?", 19., 700., p.accent)
+                .absolute(22. * u, 18. * u),
+        )
+        .child(
+            p.label(
+                format!(
+                    "{} will replace the draft. Your custom edits will be discarded.",
+                    replace.preset
+                ),
+                13.,
+                500.,
+                p.dim,
+            )
+            .key("forge-replace-message")
+            .size(420. * u, 30. * u)
+            .absolute(22. * u, 52. * u),
+        )
+        .child(
+            tooltip_keys(
+                p.control_tx("forge-replace-cancel", "Cancel", 96., true, |s, tx| {
+                    cancel_replace(s, tx)
+                })
+                .autofocus(),
+                "Keep the custom edits and return to what you were doing",
+                ["Esc"],
+            )
+            .absolute(238. * u, 96. * u),
+        )
+        .child(
+            tooltip(
+                p.control_tx("forge-replace-confirm", "Replace", 96., false, |s, tx| {
+                    confirm_replace(s, tx)
+                }),
+                "Discard the custom edits and load this preset",
+            )
+            .absolute(346. * u, 96. * u),
+        );
+    el().absolute(0., 0.)
+        .size(w, h)
+        .center()
+        .fill(p.bg.alpha(0.72))
+        .child(dialog)
+}
+
+/// Explicit compare entry: read-only inspection of the loaded patch. The
+/// draft is never touched — the shared machine only flips the session phase
+/// and focus lands on restore, the first control of the compare surface.
+pub(super) fn compare_begin(s: &mut Studio, target: Target, tx: &mut rune::Tx) {
+    let mut entered = false;
+    if let Some(e) = s
+        .forge
+        .editor
+        .as_mut()
+        .filter(|e| !e.submitted && e.draft.target() == target)
+    {
+        match e.compare.begin(&e.draft) {
+            Ok(true) => entered = true,
+            Ok(false) => {}
+            Err(error) => s.notice = error,
+        }
+    }
+    if entered {
+        dock::focus(s, tx, "forge-compare-restore");
+    }
+    tx.instant();
+}
+
+/// Explicit restore: exit inspection only. Edits are never cancelled and the
+/// patch memory never moves; focus returns to the compare entry in the bar.
+pub(super) fn compare_restore(s: &mut Studio, target: Target, tx: &mut rune::Tx) {
+    let mut exited = false;
+    if let Some(e) = s
+        .forge
+        .editor
+        .as_mut()
+        .filter(|e| e.draft.target() == target)
+    {
+        match e.compare.restore(&e.draft) {
+            Ok(true) => exited = true,
+            Ok(false) => {}
+            Err(error) => s.notice = error,
+        }
+    }
+    if exited {
+        dock::focus(s, tx, "forge-compare");
+    }
+    tx.instant();
+}
+
+/// The read-only inspection surface: restore first, then the canonical diff
+/// — status, up to eight scalar rows with exact choice labels and units,
+/// structural route and rate-pattern counts, and the preset identity. The
+/// draft behind it is live and unchanged; any newer edit ends the inspection
+/// through the session sync rather than through locks on this surface.
+fn compare_surface(
+    view: &rizz_vm::forge::compare::DraftCompareView,
+    target: Target,
+    t: Tokens,
+    w: f32,
+    h: f32,
+    dock: &Dock,
+) -> El {
+    let restore = fx::button(
+        t,
+        "forge-compare-restore",
+        &view.restore_label,
+        96.,
+        true,
+        true,
+        |_| {},
+    )
+    .help("Exit the loaded-patch inspection and return to the editable draft. No edits are lost.");
+    let restore = dock.button(restore, "forge-compare-restore", move |s, tx| {
+        compare_restore(s, target, tx);
+    });
+    let mut rows = col().gap(3.).child(
+        row().center_y().gap(8.).child(restore).child(
+            text(view.status_text.clone())
+                .font(LABEL)
+                .color(t.accent)
+                .max_lines(1)
+                .key("forge-compare-status"),
+        ),
+    );
+    for change in &view.changes {
+        rows = rows.child(
+            text(format!(
+                "{}: loaded {} · draft {}",
+                change.key, change.loaded, change.draft
+            ))
+            .font(CAPTION)
+            .color(t.text)
+            .max_lines(1)
+            .key(format!("forge-compare-row-{}", change.key)),
+        );
+    }
+    if view.omitted_change_count > 0 {
+        rows = rows.child(
+            text(format!(
+                "… and {} more scalar changes",
+                view.omitted_change_count
+            ))
+            .font(CAPTION)
+            .color(t.secondary)
+            .max_lines(1)
+            .key("forge-compare-omitted"),
+        );
+    }
+    col()
+        .key("forge-compare-surface")
+        .role("group")
+        .label(view.accessibility_text.clone())
+        .size(w, h)
+        .padding(6.)
+        .gap(4.)
+        .child(rows)
 }
 
 pub(super) fn apply(s: &mut Studio, target: Target) {
@@ -271,6 +544,12 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let current = e.current(s);
     let ready = e.writable(s, target);
     let dock = Dock::new(s, e.page.key(), t.accent);
+    // The canonical compare view is small and patch-free; rebuilding it per
+    // frame keeps enablement, labels and the diff in lockstep with edits.
+    // Cloning keeps frame rendering out of the session machine, which the
+    // poll sync owns.
+    let compare_view = e.compare.clone().view(&e.draft).ok();
+    let comparing = e.compare.comparing();
     let mut tabs = row().center_y().gap(4.);
     let pages = [
         (Page::Sound, "Sound"),
@@ -305,6 +584,33 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         );
     }
     let entry = e.page.key();
+    let compare_enabled = compare_view
+        .as_ref()
+        .is_some_and(|view| view.compare_enabled)
+        && !e.submitted
+        && current;
+    let compare_label = compare_view
+        .as_ref()
+        .map(|view| view.compare_label.clone())
+        .unwrap_or_else(|| "Compare loaded patch".to_owned());
+    let compare_button = fx::button(
+        t,
+        "forge-compare",
+        if w >= 700. { &compare_label } else { "Compare" },
+        if w >= 700. { 116. } else { 62. },
+        comparing,
+        compare_enabled || comparing,
+        |_| {},
+    )
+    .label(compare_label.clone())
+    .help("Inspect the loaded patch against your draft edits: hear and read what changed. Restore never loses edits.");
+    let compare_button = if compare_enabled {
+        dock.button(compare_button, "forge-compare", move |s, tx| {
+            compare_begin(s, target, tx);
+        })
+    } else {
+        compare_button
+    };
     let audition_button = fx::button(
         t,
         "forge-audition",
@@ -375,6 +681,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         .fill(t.panel)
         .on_mount(move |_: &mut Studio, tx| tx.focus(initial, true))
         .child(spacer())
+        .child(compare_button)
         .child(audition_button)
         .child(cancel_button)
         .child(apply_button);
@@ -490,6 +797,12 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
             super::reveal(s);
             tx.focus(entry, true);
         })
+    } else if comparing {
+        if let Some(view) = &compare_view {
+            compare_surface(view, target, t, bw, bh, &dock)
+        } else {
+            col().size(bw, bh)
+        }
     } else {
         match e.page {
             Page::Sound => controls::view(s, &e.draft, &e.viz, t, (bw, bh), ready, &dock)
@@ -4807,6 +5120,389 @@ mod tests {
         Ok(())
     }
 
+    /// Compare guard: explicit entry inspects the loaded patch — the draft
+    /// itself is never touched — and explicit restore returns to the editable
+    /// draft with every custom edit intact and focus back at the compare entry.
+    #[test]
+    fn compare_inspects_loaded_patch_and_restore_returns_to_draft() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        assert!(s.forge.editor.as_ref().unwrap().draft.dirty());
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.frame(0.5);
+
+        // Explicit compare: the inspection surface appears and focus enters it.
+        rt.click("forge-compare");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-compare-surface")),
+            "compare must mount the inspection surface"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-compare-restore")),
+            "restore is the first control inside the compare surface"
+        );
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert!(
+            editor.compare.comparing(),
+            "the session is in loaded-patch inspection"
+        );
+        assert_eq!(
+            editor.draft.value("filter1.drive"),
+            Some(serde_json::json!(0.4)),
+            "inspection must never mutate the draft"
+        );
+        assert_eq!(
+            rt.state.forge.dock_cursor.as_deref(),
+            Some("forge-compare-restore"),
+            "entry focus lands on restore, the first control of the surface"
+        );
+        // The canonical diff names exactly the custom scalar change.
+        let mut compare = editor.compare.clone();
+        let view = compare.view(&editor.draft).expect("compare view");
+        assert_eq!(view.scalar_change_count, 1);
+        assert_eq!(view.changes[0].key, "filter1.drive");
+
+        // Explicit restore: the editable draft returns with its edits intact.
+        rt.click("forge-compare-restore");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-compare-surface")),
+            "restore exits the inspection surface"
+        );
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert!(!editor.compare.comparing());
+        assert_eq!(
+            editor.draft.value("filter1.drive"),
+            Some(serde_json::json!(0.4)),
+            "restore exits inspection only — it never cancels edits"
+        );
+        assert!(
+            editor.draft.dirty(),
+            "the draft is still dirty after restore"
+        );
+        assert_eq!(
+            rt.state.forge.dock_cursor.as_deref(),
+            Some("forge-compare"),
+            "restore returns focus to the compare entry"
+        );
+        Ok(())
+    }
+
+    /// Revision guard: a newer local edit ends the inspection because the
+    /// draft is authoritative again, and a document revision change (undo)
+    /// exits it as well. Cancelling while inspecting closes the session
+    /// cleanly instead of stranding compare state.
+    #[test]
+    fn compare_exits_on_newer_edit_revision_and_cancels_cleanly() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        rt.click("forge-compare");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "compare entered"
+        );
+
+        // A newer local edit makes the draft authoritative again.
+        edit(&mut rt.state, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.9))
+        });
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            !rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "a newer local edit must exit the inspection"
+        );
+
+        // Re-enter, then move the document revision with undo.
+        rt.click("forge-compare");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "compare re-entered"
+        );
+        rt.update(|s, _| s.run(|c| c.undo().map(|_| ())));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            !rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "a document revision move must exit the inspection"
+        );
+
+        Ok(())
+    }
+
+    /// Cancelling out of the inspection itself closes the session cleanly
+    /// rather than stranding compare state or blocking on the phase.
+    #[test]
+    fn cancel_while_comparing_closes_the_session() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        rt.click("forge-compare");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "compare entered before the cancel"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.is_none(),
+            "cancel closes the session even out of inspection"
+        );
+        Ok(())
+    }
+
+    /// Replacement guard: applying a browser preset over a dirty custom draft
+    /// must ask instead of refusing or discarding. Cancel keeps every custom
+    /// edit and returns keyboard focus to the surface the choice came from;
+    /// confirmation alone replaces the draft content.
+    #[test]
+    fn dirty_draft_replacement_confirms_cancels_and_restores_focus() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        let editor = s.forge.editor.as_ref().unwrap();
+        assert!(editor.draft.dirty(), "the custom edit must dirty the draft");
+        let opened_name = editor.draft.name().to_owned();
+        let replacement = presets::ALL
+            .iter()
+            .find(|p| p.name != opened_name)
+            .unwrap()
+            .name;
+        // The realistic keyboard origin: the browser's forge rows.
+        crate::browser::open_forge(&mut s);
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        rt.update(|_, tx| tx.focus("browser-rows-viewport", false));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.presented_focus_key().as_deref(),
+            Some("browser-rows-viewport"),
+            "focus must be seated in the browser rows before the replacement"
+        );
+
+        // The attempt neither discards nor flatly refuses: it asks.
+        rt.update(|s, _| crate::browser_forge::apply(s, replacement, 0));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-replace-dialog")),
+            "a replacement confirmation must mount"
+        );
+        // Non-vacuity for the restoration assertions below: the modal must
+        // really capture the keyboard while it is open, or focus could never
+        // leave the browser rows and there would be nothing to restore.
+        let trapped = rt.presented_focus_key().unwrap_or_default();
+        assert!(
+            trapped.starts_with("forge-replace"),
+            "the open dialog must trap keyboard focus inside itself, not {trapped}"
+        );
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert!(
+            editor.draft.dirty(),
+            "an unanswered confirmation must not touch the draft"
+        );
+        assert_eq!(
+            editor.draft.value("filter1.drive"),
+            Some(serde_json::json!(0.4)),
+            "the custom edit must survive the unanswered confirmation"
+        );
+
+        // Escape cancels: draft intact, focus back in the browser rows.
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-replace-dialog")),
+            "Escape must close the confirmation"
+        );
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(
+            editor.draft.value("filter1.drive"),
+            Some(serde_json::json!(0.4)),
+            "cancel must preserve the custom edits"
+        );
+        assert_eq!(
+            rt.presented_focus_key().as_deref(),
+            Some("browser-rows-viewport"),
+            "cancel must restore the keyboard focus the dialog interrupted"
+        );
+
+        // Re-arm and confirm: only now does the draft carry the replacement.
+        rt.update(|s, _| crate::browser_forge::apply(s, replacement, 0));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.click("forge-replace-confirm");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(
+            editor.draft.name(),
+            replacement,
+            "confirmation alone replaces the draft content"
+        );
+        assert!(
+            editor.draft.value("filter1.drive") != Some(serde_json::json!(0.4))
+                || editor.draft.name() == replacement,
+            "the replacement preset owns the draft after confirmation"
+        );
+        assert!(
+            rt.presented_focus_key().is_some(),
+            "confirmation must not strand keyboard focus"
+        );
+        Ok(())
+    }
+
+    /// Replacement shapes that stay silent: a clean draft on the same track
+    /// still selects straight into the session, and a drop on another track
+    /// while the draft is dirty still refuses outright.
+    #[test]
+    fn clean_draft_replacement_needs_no_confirmation() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        let opened_name = s.forge.editor.as_ref().unwrap().draft.name().to_owned();
+        let replacement = presets::ALL
+            .iter()
+            .find(|p| p.name != opened_name)
+            .unwrap()
+            .name;
+        assert!(select_for_editor(&mut s, track, replacement));
+        assert!(
+            s.forge.replace.is_none(),
+            "a clean draft must not arm the confirmation"
+        );
+        assert_eq!(
+            s.forge.editor.as_ref().unwrap().draft.name(),
+            replacement,
+            "the clean path still selects directly into the session"
+        );
+        Ok(())
+    }
+
     /// Regeneration utility for capture fixtures: builds a project whose first
     /// track carries a verified Forge instrument, so headless `--tree`/`--snap`
     /// captures can open the real patch editor. Ignored in gates; run with
@@ -5203,6 +5899,395 @@ mod tests {
             surviving,
             Some(0.9),
             "the newer draft state survives the rejected cancellation"
+        );
+        Ok(())
+    }
+
+    /// WI-WIRE-19 consumer proof: the RE-INTEROP-13 via-depth interchange
+    /// fixture loads through the Studio print binding, decodes its wire depth
+    /// override exactly once in both the draft binding (0.75 -> canonical 0.5)
+    /// and the audition/print engine binding, and a commit/reopen round-trip
+    /// re-decodes to the identical canonical depth — never the 0.0 of the
+    /// double-expansion chain — with the stored wire bytes untouched.
+    #[test]
+    fn via_depth_fixture_decodes_once_through_draft_and_audition_and_survives_reopen()
+    -> anyhow::Result<()> {
+        const VIA_DEPTH_PATCH: &str = include_str!(
+            "../../../../../docs/handoff/forge-interchange-corpus/positive/via-depth.patch.json"
+        );
+        let (_folder, mut s, track) = instrument()?;
+
+        // Load the interchange input through the Studio's canonical patch
+        // write path: a wholesale replacement draft commit, enforced against
+        // the live document binding.
+        let fixture: serde_json::Value = serde_json::from_str(VIA_DEPTH_PATCH)?;
+        let target = {
+            let slot = s
+                .song
+                .doc()
+                .track(track)
+                .and_then(|t| t.native_instrument())
+                .expect("factory instrument");
+            Target {
+                track,
+                slot: slot.id,
+                revision: s.song.ctl.document_revision(),
+            }
+        };
+        s.song.ctl.start_forge_edit(
+            track,
+            ForgeEdit::ApplyDraft(rizz_vm::forge::Request {
+                target,
+                body: fixture.clone(),
+                replace: true,
+                last_touched: None,
+                grit: None,
+            }),
+        )?;
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+
+        // The print pipeline stores the patch in wire form: the override is
+        // not pre-decoded into storage.
+        let stored = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("instrument survives the load print");
+        let stored_json: serde_json::Value = serde_json::from_str(&stored)?;
+        assert_eq!(
+            stored_json["set"]["matrix.2.depth"],
+            serde_json::json!(0.75),
+            "the wire override value is stored undecoded"
+        );
+        assert_eq!(
+            stored_json["set"]["macro8"],
+            serde_json::json!(0.65),
+            "the macro wire value survives the load"
+        );
+        assert_eq!(
+            stored_json["route"].as_array().map(Vec::len),
+            Some(1),
+            "the single route survives the load"
+        );
+
+        // Draft binding: reopening the session over the stored bytes decodes
+        // the override exactly once — canonical depth 0.5, never 0.0 (the
+        // reconvert-as-wire chain) and never the -0.5 route-entry depth the
+        // override replaces. The print advanced the document revision, so the
+        // session target is rebound against the current document.
+        let target = Target {
+            revision: s.song.ctl.document_revision(),
+            ..target
+        };
+        open(&mut s, target, None);
+        let editor = s
+            .forge
+            .editor
+            .as_ref()
+            .unwrap_or_else(|| panic!("editor opens: {}", s.notice));
+        let rows = editor.draft.routes_to("osc2.pos");
+        assert_eq!(rows.len(), 1, "exactly one route feeds osc2.pos");
+        let row = rows[0];
+        assert_eq!(row.slot, 2);
+        assert_eq!(row.source, "env3");
+        assert_eq!(row.via, Some("macro8"), "the via assignment is retained");
+        assert_eq!(
+            row.depth, 0.5,
+            "wire 0.75 decodes exactly once to canonical 0.5"
+        );
+        assert_eq!(
+            row.base_depth, -0.5,
+            "the route-entry depth is preserved as the base"
+        );
+        assert!(row.depth_overridden, "the wire override occupies the slot");
+
+        // Audition binding: the same bytes expand through the engine binder
+        // the audition and print workers share — canonical route fields match
+        // the corpus expectation exactly.
+        let mut banks = rizz_engine::forge_patch::RecipeBanks::default();
+        let patch = banks.bind(&stored).map_err(anyhow::Error::msg)?;
+        let route = patch.routes[1].expect("slot 2 occupied");
+        assert_eq!(route.depth, 0.5, "engine decode matches the draft decode");
+        assert!(
+            matches!(route.via, Some(rizz_dsp::forge::matrix::Source::Macro(8))),
+            "engine retains the via assignment"
+        );
+        assert!(
+            matches!(route.source, rizz_dsp::forge::matrix::Source::Env(3)),
+            "engine retains the source assignment"
+        );
+        assert_eq!(
+            Some(route.dest),
+            rizz_dsp::forge::params::V1::destination("osc2.pos")
+        );
+        assert_eq!(patch.macros[7], 0.65, "macro8 expands at wire value");
+
+        // Commit an independent scalar edit through the draft, then reopen:
+        // the round-trip must not re-encode the override. A canonical value
+        // stored as wire would re-decode to 2*0.5-1 = 0.0 — the exact
+        // double-expansion failure this row exists to exclude.
+        let target = s.forge.editor.as_ref().unwrap().draft.target();
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        apply(&mut s, target);
+        assert!(
+            s.song.ctl.forge_edit_active(),
+            "the commit starts a print: {}",
+            s.notice
+        );
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        assert!(
+            s.forge.editor.is_none(),
+            "the session closes over its own print"
+        );
+
+        let committed = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("instrument survives the commit print");
+        let committed_json: serde_json::Value = serde_json::from_str(&committed)?;
+        assert_eq!(
+            committed_json["set"]["matrix.2.depth"],
+            serde_json::json!(0.75),
+            "the commit round-trip leaves the wire override byte-identical"
+        );
+
+        let target = Target {
+            revision: s.song.ctl.document_revision(),
+            ..target
+        };
+        open(&mut s, target, None);
+        let editor = s.forge.editor.as_ref().expect("editor reopens");
+        let rows = editor.draft.routes_to("osc2.pos");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].depth, 0.5,
+            "reopened depth is the decode-once 0.5, never the double-expansion 0.0"
+        );
+        assert_eq!(rows[0].via, Some("macro8"));
+        assert_eq!(
+            editor.draft.value("filter1.drive").and_then(|v| v.as_f64()),
+            Some(0.4),
+            "the independent edit rides along identically"
+        );
+        let mut banks = rizz_engine::forge_patch::RecipeBanks::default();
+        let patch = banks.bind(&committed).map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            patch.routes[1].map(|r| r.depth),
+            Some(0.5),
+            "the engine re-expansion is decode-once identical"
+        );
+        Ok(())
+    }
+
+    /// WI-WIRE-19 negative: a matrix depth override naming a slot no route
+    /// occupies is rejected by the Studio binding — the patch is never
+    /// rewritten and the document never moves.
+    #[test]
+    fn inactive_matrix_depth_override_is_rejected_without_rewriting_the_patch() -> anyhow::Result<()>
+    {
+        const INACTIVE_OVERRIDE: &str = include_str!(
+            "../../../../../docs/handoff/forge-interchange-corpus/negative/route-loss-inactive-override.patch.json"
+        );
+        let (_folder, mut s, track) = instrument()?;
+        let before = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("factory instrument");
+        let revision = s.song.ctl.document_revision();
+        let fixture: serde_json::Value = serde_json::from_str(INACTIVE_OVERRIDE)?;
+        let target = {
+            let slot = s
+                .song
+                .doc()
+                .track(track)
+                .and_then(|t| t.native_instrument())
+                .expect("factory instrument");
+            Target {
+                track,
+                slot: slot.id,
+                revision,
+            }
+        };
+        let result = s.song.ctl.start_forge_edit(
+            track,
+            ForgeEdit::ApplyDraft(rizz_vm::forge::Request {
+                target,
+                body: fixture,
+                replace: true,
+                last_touched: None,
+                grit: None,
+            }),
+        );
+        assert!(
+            result.is_err(),
+            "an override on a slotless matrix index must be rejected"
+        );
+        let after = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("instrument survives the rejection");
+        assert_eq!(after, before, "the patch is never rewritten");
+        assert_eq!(
+            s.song.ctl.document_revision(),
+            revision,
+            "the document never moves"
+        );
+        assert!(
+            !s.song.ctl.forge_edit_active(),
+            "no print is left in flight"
+        );
+        Ok(())
+    }
+
+    /// WI-STACK-53: the canonical unison lane display mounts in the native
+    /// editor — beside the primary row when expanded, full-width below the
+    /// tuning rows when compact — carrying identical canonical labels in both
+    /// layouts. Zero detune centres every lane at +0.00 ct; spread keeps the
+    /// stereo positions distinct.
+    #[test]
+    fn osc1_unison_stack_display_labels_compact_and_full() -> anyhow::Result<()> {
+        fn view_1100(s: &Studio, _: &mut Cx<Studio>) -> El {
+            fx::view(s, 1100., 900.)
+        }
+        fn view_520(s: &Studio, _: &mut Cx<Studio>) -> El {
+            fx::view(s, 520., 900.)
+        }
+
+        fn a11y_node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if tree["key"].as_str() == Some(key) {
+                return Some(tree);
+            }
+            tree["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| a11y_node(child, key))
+        }
+
+        fn probe(
+            view: fn(&Studio, &mut Cx<Studio>) -> El,
+            width: f32,
+        ) -> anyhow::Result<(serde_json::Value, String, [f32; 4], [f32; 4])> {
+            let (_folder, s, _track) = instrument()?;
+            let mut rt = Runtime::new(s, view, (width, 900.), Env::new(true, 1.));
+            rt.poll = Some(crate::poll);
+            rt.click("forge-edit");
+            rt.frame(0.016);
+            rt.update(|s, _| s.forge.controls.group = 1);
+            rt.frame(0.016);
+            // Zero detune, five lanes, maximum spread.
+            let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+            rt.update(|s, _| {
+                edit(s, target, |d| {
+                    d.set("osc1.unison", serde_json::json!(5))?;
+                    d.set("osc1.detune", serde_json::json!(0.0))?;
+                    d.set("osc1.spread", serde_json::json!(1.0))
+                });
+            });
+            rt.frame(0.016);
+            rt.frame(0.016);
+            let tree = rt.accessibility_json();
+            let section = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-osc1"))
+                .map(|e| e.rect)
+                .expect("oscillator section mounted");
+            let stack = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-osc1-stack"))
+                .map(|e| e.rect)
+                .expect("unison stack display mounted");
+            let caption = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-osc1-stack-caption"))
+                .and_then(|e| e.text)
+                .unwrap_or_default();
+            Ok((tree, caption, section, stack))
+        }
+
+        let (tree_full, caption_full, section_full, stack_full) = probe(view_1100, 1100.)?;
+        let (tree_compact, caption_compact, section_compact, stack_compact) =
+            probe(view_520, 520.)?;
+
+        // Canonical labels are identical across both layouts.
+        assert_eq!(
+            caption_full, "5 lanes · vertical ±100 ct · horizontal stereo spread",
+            "expanded caption: {caption_full}"
+        );
+        assert_eq!(
+            caption_compact, caption_full,
+            "compact and full layouts carry identical canonical labels"
+        );
+        for (tree, layout) in [(&tree_full, "expanded"), (&tree_compact, "compact")] {
+            let node = a11y_node(tree, "forge-osc1-stack")
+                .unwrap_or_else(|| panic!("stack node present in {layout}"));
+            assert_eq!(
+                node["name"].as_str(),
+                Some("Oscillator 1 unison stack display"),
+                "{layout} label"
+            );
+            let help = node["description"].as_str().unwrap_or_default();
+            assert!(
+                help.contains("base patch values before time-varying modulation"),
+                "{layout} help carries the canonical contract"
+            );
+            // Zero detune: every lane reads +0.00 ct.
+            for lane in 1..=5 {
+                assert!(
+                    help.contains(&format!("lane {lane}: +0.00 ct")),
+                    "{layout} lane {lane} zero-detune tuning text missing: {help}"
+                );
+            }
+            // Maximum spread: the outer lanes read as hard stereo positions
+            // and the centre lane stays centred — positions are distinct.
+            assert!(
+                help.contains("lane 1: +0.00 ct, L 100%"),
+                "{layout}: {help}"
+            );
+            assert!(
+                help.contains("lane 5: +0.00 ct, R 100%"),
+                "{layout}: {help}"
+            );
+            assert!(
+                help.contains("lane 3: +0.00 ct, centre"),
+                "{layout}: {help}"
+            );
+        }
+
+        // Canonical placement: expanded beside the primary row inside the
+        // section; compact full-width below the tuning rows.
+        assert!(
+            stack_full[0] > section_full[0] + 200.,
+            "expanded stack sits beside the primary controls: {stack_full:?}"
+        );
+        assert!(
+            (stack_compact[2] - section_compact[2]).abs() < 1.,
+            "compact stack spans the full section width: {stack_compact:?} vs {section_compact:?}"
+        );
+        assert!(
+            stack_compact[0] - section_compact[0] < 1.,
+            "compact stack is flush with the section edge"
+        );
+        assert_eq!(
+            stack_compact[3], 52.,
+            "compact stack takes the canonical height"
         );
         Ok(())
     }

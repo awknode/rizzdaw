@@ -243,7 +243,7 @@ fn mixer_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
     // when this window repaints. The main window's playback loop updates the
     // shared telemetry but does not by itself repaint shared windows, so the
     // float must keep waking at console rate or its meters freeze mid-playback.
-    if s.playing || s.pending > 0 {
+    if s.playing || s.pending > 0 || crate::forge::monitor_live(s) {
         tx.wake_after(std::time::Duration::from_millis(16));
         return true;
     }

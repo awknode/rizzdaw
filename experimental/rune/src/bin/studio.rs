@@ -393,6 +393,7 @@ impl Studio {
     fn run(&mut self, cmd: impl FnOnce(&mut Controller) -> anyhow::Result<()>) {
         mix::cancel_gestures(self);
         self.link.local();
+        let lane_before = self.track;
         let before = self.song.doc().clone();
         self.notice = cmd(&mut self.song.ctl)
             .err()
@@ -445,6 +446,12 @@ impl Studio {
                     self.select_clip(self.track, self.clip);
                 }
                 self.scroll(0);
+                if self.track != lane_before {
+                    // Undo/redo and reorder re-anchor the selection by track
+                    // identity; when it lands on a lane outside the fold the
+                    // header would vanish while the inspector still shows it.
+                    self.reveal_track();
+                }
             }
         }
     }
@@ -537,6 +544,25 @@ impl Studio {
             .len()
             .saturating_sub(self.visible_rows.get());
         self.first = self.first.min(max).saturating_add_signed(rows).min(max);
+    }
+
+    /// Minimal vertical reveal of the selected track: scroll only as far as
+    /// needed to keep its header inside the fold, clamped to the scrollable
+    /// range. Selection-follow in run() and every explicit selection change
+    /// share this so the header and the inspector never disagree about which
+    /// track is visible.
+    fn reveal_track(&mut self) {
+        let max = self
+            .song
+            .doc()
+            .tracks()
+            .len()
+            .saturating_sub(self.visible_rows.get());
+        self.first = self
+            .first
+            .min(self.track)
+            .max((self.track + 1).saturating_sub(self.visible_rows.get()))
+            .min(max);
     }
 
     fn zoom_at(&mut self, inward: bool, fraction: Option<f32>) {
@@ -696,7 +722,14 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     }
     let was = s.playing;
     s.playing = info.status.playing;
-    if !was && !s.playing && s.pending == 0 && !s.automation.active() {
+    // A prepared keybed monitor can sound at any moment independent of the
+    // transport: its measured peaks belong on the track and master meters
+    // even while stopped, so telemetry publication must not idle out.
+    let monitoring = forge::monitor_live(s);
+    if !was && !s.playing && s.pending == 0 && !s.automation.active() && !monitoring {
+        // Even at idle the running engine measures silence: publish it, or
+        // strips would read a healthy engine as unavailable measurement.
+        s.frame = Some(info);
         if !s.null {
             tx.wake_after(std::time::Duration::from_millis(550));
         }
@@ -713,10 +746,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     }
     s.cursor_position();
     let beat = s.position / rizz_core::PPQ;
-    let levels = info
-        .master
-        .filter(|_| s.playing)
-        .map_or([0., 0.], |m| [m.peak_l, m.peak_r]);
+    let levels = info.master.map_or([0., 0.], |m| [m.peak_l, m.peak_r]);
     for (binding, amp) in s.master.iter().zip(levels) {
         let fraction = ((20. * amp.max(0.001).log10() + 60.) / 60.).clamp(0., 1.);
         binding.set([(fraction - 1.) * s.meter_width.get(), 0.]);
@@ -735,7 +765,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     ));
     s.pending = s.pending.saturating_sub(1);
     s.frame = Some(info);
-    if s.playing || s.pending > 0 {
+    if s.playing || s.pending > 0 || monitoring {
         tx.wake_after(std::time::Duration::from_millis(
             if s.page == Page::Mixer
                 || (s.bottom_tab_visible(layout::BottomTab::Mixer) && !s.layout.float_mixer)
@@ -753,7 +783,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     // full-page console already repaints unconditionally; the docked bottom
     // mixer on the arrange page needs the same treatment or its meters freeze
     // mid-playback. Floated mixers wake themselves (see float::mixer_poll).
-    let docked_mixer_playing = (s.playing || s.pending > 0)
+    let docked_mixer_playing = (s.playing || s.pending > 0 || monitoring)
         && s.bottom_tab_visible(layout::BottomTab::Mixer)
         && !s.layout.float_mixer;
     finished
@@ -998,23 +1028,27 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         );
     }
     tree = tree.child(footer_el);
-    if s.link.open && s.prompt.is_none() {
+    if s.link.open && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(link::view(s, &palette, w, h).absolute(0., 0.));
     }
-    if s.dock.modal() && s.prompt.is_none() {
+    if s.dock.modal() && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(dock::overlay(s, &palette, w, h));
     }
-    if s.commands.is_open() && s.prompt.is_none() {
+    if s.commands.is_open() && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(commands::view(s, &palette, w, h));
     }
-    if s.menus.is_open() && s.prompt.is_none() && !s.commands.is_open() {
+    if s.menus.is_open() && s.prompt.is_none() && !s.commands.is_open() && s.forge.replace.is_none()
+    {
         tree = tree.child(menus::overlay(s, &palette, w, h));
     }
-    if s.tour.is_some() && s.prompt.is_none() {
+    if s.tour.is_some() && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(tour::view(s, &palette, w, h, cx).absolute(0., 0.));
     }
     if s.prompt.is_some() {
         tree = tree.child(session::confirmation(&palette, w, h));
+    }
+    if s.forge.replace.is_some() && s.prompt.is_none() {
+        tree = tree.child(forge::replace_view(s, &palette, w, h));
     }
     tree
 }
@@ -1046,7 +1080,13 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
             return true;
         }
     }
-    if s.prompt.is_some() || s.link.open || s.dock.modal() || s.menus.is_open() {
+    if s.prompt.is_some()
+        || s.forge.replace.is_some()
+        || s.commands.is_open()
+        || s.link.open
+        || s.dock.modal()
+        || s.menus.is_open()
+    {
         return false;
     }
     match &event.key {
@@ -1092,6 +1132,7 @@ pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mu
     }
     if tx.text_focused()
         || s.prompt.is_some()
+        || s.forge.replace.is_some()
         || s.commands.is_open()
         || s.link.open
         || s.dock.modal()
@@ -1260,6 +1301,53 @@ fn main() -> anyhow::Result<()> {
                 s.layout.bottom_open = true;
             }),
             ("devices", |s| s.switch(Page::Devices)),
+            ("devices-reverb", |s| {
+                // The small-window layout regression scene: a Reverb pedal
+                // open on the first track's chain so the pedal chrome,
+                // control labels and footer are all exercised at once.
+                let target = s
+                    .song
+                    .doc()
+                    .tracks()
+                    .first()
+                    .map(|track| rizz_core::edit::DeviceTarget::Track(track.id()));
+                if let Some(target) = target {
+                    let mut added = None;
+                    s.run(|c| {
+                        added =
+                            Some(c.insert_builtin(target, 0, rizz_core::BuiltinKind::Reverb)?);
+                        Ok(())
+                    });
+                    s.fx.select(added);
+                }
+                s.forge.open = false;
+                s.switch(Page::Devices);
+            }),
+            ("devices-bypass", |s| {
+                // Bypass rendering witness: two pedals with the first one off,
+                // so the compact chain's bypass treatment sits beside an
+                // enabled pedal for direct comparison.
+                let target = s
+                    .song
+                    .doc()
+                    .tracks()
+                    .first()
+                    .map(|track| rizz_core::edit::DeviceTarget::Track(track.id()));
+                if let Some(target) = target {
+                    let mut first = None;
+                    s.run(|c| {
+                        first =
+                            Some(c.insert_builtin(target, 0, rizz_core::BuiltinKind::Reverb)?);
+                        c.insert_builtin(target, 1, rizz_core::BuiltinKind::Delay)?;
+                        Ok(())
+                    });
+                    if let Some(device) = first {
+                        s.run(|c| c.set_builtin_enabled(target, device, false));
+                    }
+                }
+                s.forge.open = false;
+                s.switch(Page::Devices);
+            }),
             ("forge-editor", forge::open_first_editor),
             ("forge-playable", forge::open_first_playable),
             ("forge-filter1", |s| {

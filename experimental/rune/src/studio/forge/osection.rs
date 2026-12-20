@@ -145,6 +145,60 @@ fn waveform_strip(
     out
 }
 
+/// The canonical unison lane display: per-lane tuning and stereo spread from
+/// base patch values before time-varying modulation. Presentation only — a
+/// readout, never an input surface — so it takes no keyboard stop; the tuning
+/// lanes carry the editing. Positive tuning is upward.
+fn stack_display(
+    view: &rizz_vm::forge::oscillator::OscillatorStackView,
+    n: usize,
+    t: Tokens,
+) -> El {
+    let width = view.bounds.width;
+    let height = view.bounds.height;
+    let ox = view.bounds.x;
+    let oy = view.bounds.y;
+    let px = view.plot_bounds.x - ox;
+    let py = view.plot_bounds.y - oy;
+    let pw = view.plot_bounds.width;
+    let ph = view.plot_bounds.height;
+    let mut shape = Shape::new().rect([px, py, pw, ph], t.text.alpha(0.10));
+    // Centre crosshair: zero tuning horizontal, centre pan vertical.
+    shape = shape.rect([px, py + ph * 0.5 - 0.5, pw, 1.], t.text.alpha(0.28));
+    shape = shape.rect([px + pw * 0.5 - 0.5, py, 1., ph], t.text.alpha(0.28));
+    let mut out = el()
+        .key(format!("forge-osc{n}-stack"))
+        .size(width, height)
+        .label(view.accessibility_label.clone())
+        .help(view.accessibility_help.clone())
+        .child(
+            canvas(shape.view_box(width, height))
+                .size(width, height)
+                .absolute(0., 0.)
+                .a11y_hidden(),
+        )
+        .child(
+            text(format!("{} · {}", view.lane_count_text, view.axis_text))
+                .font(CAPTION)
+                .color(t.secondary)
+                .max_lines(1)
+                .key(format!("forge-osc{n}-stack-caption"))
+                .absolute(2., 2.),
+        );
+    for lane in &view.lanes {
+        let r = lane.radius;
+        let alpha = 0.45 + 0.55 * lane.gain.clamp(0., 1.);
+        out = out.child(
+            el().size(r * 2., r * 2.)
+                .radius(r)
+                .fill(t.accent.alpha(alpha))
+                .absolute(lane.center.x - ox - r, lane.center.y - oy - r)
+                .a11y_hidden(),
+        );
+    }
+    out
+}
+
 /// The cohesive oscillator source section for oscillator `n`: table and warp
 /// choice lanes, the frame waveform with position sweep, three primary
 /// rotary lanes and six tuning lanes in canonical focus order.
@@ -245,6 +299,12 @@ pub(super) fn view(
     for cv in &view.primary_controls {
         primary = primary.child(rotary(cv));
     }
+    // Canonical placement: expanded geometry places the lane display beside
+    // the primary controls; compact geometry gives it the full width below
+    // the tuning rows.
+    if !compact {
+        primary = primary.child(stack_display(&view.stack, n, t));
+    }
     let tuning = if compact {
         let mut rows = col().gap(OSCILLATOR_SECTION_SPACING * 2.);
         for chunk in view.tuning_controls.chunks(3) {
@@ -263,7 +323,7 @@ pub(super) fn view(
         line.key(format!("forge-osc{n}-tuning"))
     };
 
-    col()
+    let section = col()
         .key(format!("forge-osc{n}"))
         .size(width, height)
         .gap(OSCILLATOR_SECTION_SPACING)
@@ -273,5 +333,10 @@ pub(super) fn view(
         .child(strip)
         .child(primary)
         .child(el().h(OSCILLATOR_SECTION_SPACING))
-        .child(tuning)
+        .child(tuning);
+    if compact {
+        section.child(stack_display(&view.stack, n, t))
+    } else {
+        section
+    }
 }

@@ -21,6 +21,7 @@ mod macro_lanes;
 mod mix;
 pub mod monitor;
 mod notes;
+pub use comp::{Overlap, overlaps};
 pub use notes::{Grid, MidiTransform, Note as MidiNote};
 pub mod plugins;
 mod project;

@@ -18,6 +18,13 @@ pub(super) fn hover_exit() -> Anim {
     Curve::tween(0.18, Easing::EASE_OUT).into()
 }
 
+/// A clip length's exact span in source frames at the media's native rate.
+/// The conversion is rounded once over the whole length — never accumulated
+/// per tick — so bar-aligned lengths stay exact at every sample rate.
+fn length_frames(ticks: i64, bpm: f64, rate: u32) -> u64 {
+    (ticks as f64 * rizzdaw_rune::timeline::frames_per_tick(bpm, rate)).round() as u64
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Style {
     Precision,
@@ -75,7 +82,16 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
             let can_split =
                 editable && !multi && clip.start().get() < position && position < clip.end().get();
             let step = s.drag_step_name();
-            vec![
+            // The overlap the clip participates in, as either member. Its
+            // length is derived geometry — the only length a crossfade can
+            // ever have — and the pair state reads off the incoming clip.
+            let overlap = rizzdaw_rune::controller::overlaps(track.clips())
+                .into_iter()
+                .find(|ov| {
+                    let clips = track.clips();
+                    clips[ov.left].id() == clip.id() || clips[ov.left + 1].id() == clip.id()
+                });
+            let mut entries = vec![
                 Menu::item("ctx-clip-cut", "Cut", "Ctrl+X", editable),
                 Menu::item("ctx-clip-copy", "Copy", "Ctrl+C", editable),
                 Menu::item("ctx-clip-duplicate", "Duplicate", "Ctrl+D", editable),
@@ -89,6 +105,24 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                     editable && multi,
                 ),
                 Menu::item("ctx-clip-loop", "Loop clip", "", editable),
+            ];
+            if let Some(ov) = overlap {
+                let length = ov.end - ov.start;
+                entries.push(Menu::item(
+                    "ctx-clip-crossfade",
+                    format!(
+                        "{}  ·  {length} ticks",
+                        if ov.paired {
+                            "Remove crossfade"
+                        } else {
+                            "Crossfade overlap"
+                        }
+                    ),
+                    "",
+                    editable,
+                ));
+            }
+            entries.extend([
                 Menu::separator(),
                 Menu::item(
                     "ctx-clip-start-earlier",
@@ -114,7 +148,8 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                     "",
                     editable,
                 ),
-            ]
+            ]);
+            entries
         }
         Some(ctxmenu::Target::Track) => {
             let Some(track) = s.song.doc().tracks().get(s.track) else {
@@ -217,6 +252,7 @@ fn arrangement_execute(s: &mut Studio, _tx: &mut rune::Tx, key: &str, target: &c
         "ctx-clip-split" => s.apply_action("split"),
         "ctx-clip-consolidate" => super::bounce::consolidate(s),
         "ctx-clip-loop" => s.apply_action("loop-clip"),
+        "ctx-clip-crossfade" => super::comp::crossfade(s),
         "ctx-clip-start-earlier" => s.apply_action("start-earlier"),
         "ctx-clip-start-later" => s.apply_action("start-later"),
         "ctx-clip-end-earlier" => s.apply_action("end-earlier"),
@@ -1188,7 +1224,44 @@ impl Palette {
                         tx.instant();
                         s.edit.ghost = None;
                         if d.phase == rune::Phase::Down {
-                            s.edit.drag = super::edit::ClipDrag::begin(s, clip_id, i);
+                            if d.press_mods().alt {
+                                // Alt-drag slips the source window inside the
+                                // media instead of moving the clip. Like every
+                                // arrangement gesture the document is never
+                                // written while the pointer travels; the
+                                // waveform itself slides with the pointer.
+                                s.edit.drag = None;
+                                s.edit.slip_drag = super::edit::ClipSlip::begin(s, clip_id, i);
+                            } else {
+                                s.edit.slip_drag = None;
+                                s.edit.drag = super::edit::ClipDrag::begin(s, clip_id, i);
+                            }
+                            return;
+                        }
+                        if s.edit.slip_drag.is_some() {
+                            let Some(mut slip) = s.edit.slip_drag.take() else {
+                                return;
+                            };
+                            if d.cancelled() || !slip.valid(s, clip_id) {
+                                return;
+                            }
+                            if d.dx.abs() <= 4. {
+                                if d.phase != rune::Phase::Up {
+                                    s.edit.slip_drag = Some(slip);
+                                }
+                                return;
+                            }
+                            // The content follows the pointer: dragging right
+                            // moves the audio later inside the fixed window,
+                            // which is earlier material — a negative delta.
+                            let raw = -((d.dx / ppt).round() as i64);
+                            slip.slide(raw);
+                            if d.phase == rune::Phase::Up {
+                                slip.commit(s);
+                                tx.focus("arrangement", false);
+                            } else {
+                                s.edit.slip_drag = Some(slip);
+                            }
                             return;
                         }
                         let Some(drag) = s.edit.drag.take() else {
@@ -1288,6 +1361,24 @@ impl Palette {
                     device_scale: self.device_scale,
                     fg,
                 };
+                // While a slip gesture travels, the waveform renders the
+                // preview window — the content visibly slides inside the
+                // fixed clip — without the document ever being written.
+                let slip = s
+                    .edit
+                    .slip_drag
+                    .as_ref()
+                    .filter(|drag| drag.clip() == clip_id);
+                let slipped;
+                let c: &Clip = if let Some(drag) = slip {
+                    slipped = (**c)
+                        .clone()
+                        .with_source_offset(rizz_core::Samples(drag.preview_offset()))
+                        .unwrap_or_else(|_| (**c).clone());
+                    &slipped
+                } else {
+                    c
+                };
                 let build = || {
                     let shape = marks(song, c, Shape::new(), plot, false);
                     canvas(shape.view_box(cw, ch_art))
@@ -1307,11 +1398,76 @@ impl Palette {
                     build()
                 };
                 item = item.child(leaf);
+                if let Some(drag) = slip {
+                    item = item.child(
+                        self.label(
+                            format!(
+                                "slip {:+} · at sample {}",
+                                drag.shift_samples(),
+                                drag.preview_offset()
+                            ),
+                            10.5,
+                            680.,
+                            self.accent,
+                        )
+                        .key(format!("clip-slip-feedback-{}", c.id()))
+                        .absolute(5. * u, ch - 15. * u),
+                    );
+                }
+                let grips_exposed = cw >= 24. * u && editable;
+                // Fade overlay: the committed fade regions are always drawn
+                // when present, and while a fade gesture travels the same
+                // drawing follows the preview lengths — what the pointer
+                // shows is exactly what release commits. Corner triangles
+                // mark the drag handles whenever the grips are exposed.
+                let preview_fades = s
+                    .edit
+                    .fade_drag
+                    .as_ref()
+                    .filter(|drag| drag.clip() == clip_id)
+                    .map(|drag| drag.lengths());
+                let (fade_in_len, fade_out_len) =
+                    preview_fades.unwrap_or((c.fade_in().get(), c.fade_out().get()));
+                if grips_exposed || fade_in_len > 0 || fade_out_len > 0 {
+                    let mut overlay = Shape::new();
+                    let plot_top = title;
+                    let plot_bottom = title + ch_art;
+                    let active = preview_fades.is_some();
+                    let zone = fg.alpha(0.16);
+                    let slope = if active { self.accent } else { fg.alpha(0.85) };
+                    if fade_in_len > 0 {
+                        let x0 = plot.offset;
+                        let x1 = fade_in_len as f32 * plot.ppt + plot.offset;
+                        overlay = overlay
+                            .fill([[x0, plot_top], [x1, plot_top], [x0, plot_bottom]], zone)
+                            .stroke([[x0, plot_bottom], [x1, plot_top]], 1.4 * u, slope);
+                    }
+                    if fade_out_len > 0 {
+                        let x2 = (c.length().get() - fade_out_len) as f32 * plot.ppt + plot.offset;
+                        let x3 = c.length().get() as f32 * plot.ppt + plot.offset;
+                        overlay = overlay
+                            .fill([[x2, plot_top], [x3, plot_top], [x3, plot_bottom]], zone)
+                            .stroke([[x2, plot_top], [x3, plot_bottom]], 1.4 * u, slope);
+                    }
+                    if grips_exposed {
+                        let tri = 7. * u;
+                        let hint = fg.alpha(0.55);
+                        overlay = overlay
+                            .fill([[0., 0.], [tri, 0.], [0., tri]], hint)
+                            .fill([[cw, 0.], [cw - tri, 0.], [cw, tri]], hint);
+                    }
+                    item = item.child(
+                        canvas(overlay.view_box(cw, ch))
+                            .key(format!("clip-fades-{}", c.id()))
+                            .size(cw, ch)
+                            .absolute(0., 0.),
+                    );
+                }
                 // Desktop edge trimming: the outer few points of a clip are
                 // resize grips. The move gesture still owns the middle of the
                 // clip; the grips preview one bounded trim and commit a single
                 // undoable trim command on release.
-                if cw >= 24. * u && editable {
+                if grips_exposed {
                     let grip = (8. * u).min(cw * 0.25);
                     let clip_name = c.name().to_owned();
                     let clip_row = i;
@@ -1403,8 +1559,128 @@ impl Palette {
                                 }),
                         );
                     }
+                    // Fade handles ride the top corners above the trim grips:
+                    // a short horizontal strip each, layered after the trim
+                    // grips so the overlap zone belongs to the fade. The
+                    // gesture never writes the document while travelling —
+                    // the overlay previews the bounded length linked to the
+                    // pointer, cancel drops the state with both ends exactly
+                    // as they were, and release commits one undoable fade
+                    // edit carrying both ends atomically.
+                    let fade_h = (12. * u).min(ch * 0.5);
+                    for (edge, suffix, edge_x) in [
+                        (super::edit::FadeEdge::In, "in", 0.),
+                        (super::edit::FadeEdge::Out, "out", cw - grip),
+                    ] {
+                        let grip_name = format!(
+                            "Fade {} of {}: {}, bar {:.2}",
+                            if suffix == "in" { "in" } else { "out" },
+                            t.name(),
+                            clip_name,
+                            1. + c.start().get() as f32 / BAR
+                        );
+                        item = item.child(
+                            el().key(format!("fade-clip-{}-{suffix}", c.id()))
+                                .absolute(edge_x, 0.)
+                                .size(grip, fade_h)
+                                .hit()
+                                .cursor(rune::Cursor::ResizeEw)
+                                .role("button")
+                                .label(format!(
+                                    "{grip_name}. Drag horizontally to adjust the fade length."
+                                ))
+                                .focusable(false)
+                                .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                                    s.select_clip(clip_row, clip_index);
+                                    tx.instant();
+                                    tx.focus("arrangement", false);
+                                })
+                                .pointer_buttons([rune::PointerButton::Primary])
+                                .on_drag(move |s: &mut Studio, d, tx| {
+                                    tx.instant();
+                                    s.edit.ghost = None;
+                                    if d.phase == rune::Phase::Down {
+                                        s.edit.drag = None;
+                                        s.edit.trim_drag = None;
+                                        s.edit.fade_drag = if editable {
+                                            super::edit::ClipFade::begin(s, clip_id, i, edge)
+                                        } else {
+                                            None
+                                        };
+                                        return;
+                                    }
+                                    let Some(mut fade) = s.edit.fade_drag.take() else {
+                                        return;
+                                    };
+                                    if d.cancelled() || !fade.valid(s, clip_id) {
+                                        return;
+                                    }
+                                    if d.dx.abs() <= 4. {
+                                        if d.phase != rune::Phase::Up {
+                                            s.edit.fade_drag = Some(fade);
+                                        }
+                                        return;
+                                    }
+                                    let ticks = (d.dx / ppt).round() as i64;
+                                    let delta = match edge {
+                                        super::edit::FadeEdge::In => ticks,
+                                        super::edit::FadeEdge::Out => -ticks,
+                                    };
+                                    fade.slide(delta);
+                                    if d.phase == rune::Phase::Up {
+                                        fade.commit(s);
+                                        tx.focus("arrangement", false);
+                                    } else {
+                                        s.edit.fade_drag = Some(fade);
+                                    }
+                                }),
+                        );
+                    }
                 }
                 body = body.child(item);
+            }
+            // Adjacent-overlap transitions: every isolated partial overlap on
+            // the lane marks its span once, above the clips. A plain dim zone
+            // is an unpaired overlap — the crossfade candidate — and the
+            // accent X is an active equal-power pair. The zone is passive:
+            // hit-testing stays with the clips beneath it, and the context
+            // menu carries the pair state and length textually.
+            for ov in rizzdaw_rune::controller::overlaps(t.clips()) {
+                let zl = ((ov.start as f32 - left) * ppt).clamp(0., width);
+                let zr = ((ov.end as f32 - left) * ppt).clamp(0., width);
+                if zr - zl < 1. {
+                    continue;
+                }
+                let zw = zr - zl;
+                let ch = rh - 6. * u;
+                let right = t.clips()[ov.left + 1].id();
+                let mut zone = Shape::new().rect(
+                    [0., 0., zw, ch],
+                    if ov.paired {
+                        self.accent.alpha(0.10)
+                    } else {
+                        self.ink.alpha(0.06)
+                    },
+                );
+                if ov.paired {
+                    let slope = self.accent.alpha(0.85);
+                    zone = zone.stroke([[0., 0.], [zw, ch]], 1.4 * u, slope).stroke(
+                        [[zw, 0.], [0., ch]],
+                        1.4 * u,
+                        slope,
+                    );
+                }
+                body = body.child(
+                    canvas(zone.view_box(zw, ch))
+                        .key(if ov.paired {
+                            format!("clip-xfade-{right}")
+                        } else {
+                            format!("clip-overlap-{right}")
+                        })
+                        .size(zw, ch)
+                        .absolute(x + zl, y + 3. * u)
+                        .a11y_hidden(),
+                );
             }
             body = strips.draw(body, self, t, y);
         }
@@ -1586,6 +1862,41 @@ impl Palette {
                 )
                 .absolute(14. * u, if compact { 34. } else { 48. } * u),
             );
+        if s.song.events(c).is_empty() {
+            // Sample-accurate metadata for audio clips, bottom-anchored in the
+            // inspector's text column: a footer below the gain rows that reads
+            // in explicitly labeled source units, distinct from the musical
+            // bars above. It yields when the panel is too short for it to sit
+            // clear of the rows.
+            let rows_bottom = (if compact { 56. + 34. } else { 77. + 34. } + 28.) * u;
+            let footer_y = h - 15. * u;
+            if footer_y >= rows_bottom + 4. * u {
+                let rate = s.song.doc().media()[&c.media()].native_rate();
+                let frames = length_frames(c.length().get(), s.song.doc().tempo().get(), rate);
+                let khz = rate as f64 / 1000.;
+                let rate_text = if khz.fract().abs() < 1e-9 {
+                    format!("{} kHz", khz as u32)
+                } else {
+                    format!("{khz:.1} kHz")
+                };
+                panel = panel.child(
+                    self.label(
+                        format!(
+                            "Length {} samples \u{00b7} offset {} \u{00b7} {}",
+                            frames,
+                            c.source_offset().get(),
+                            rate_text
+                        ),
+                        9.5,
+                        500.,
+                        self.dim,
+                    )
+                    .max_w((x - 22. * u).max(60.))
+                    .truncate()
+                    .absolute(14. * u, footer_y),
+                );
+            }
+        }
         let id = c.id();
         let track = t.id();
         for (row, (key, scope, db, floor)) in [
@@ -1984,6 +2295,162 @@ mod tests {
         assert_eq!(after.tick, 1360);
     }
 
+    fn inspector_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 900., 200., 1.);
+                el().size(900., 200.).child(p.detail(s, 900., 200.))
+            },
+            (900., 200.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    #[test]
+    fn inspector_sample_line_distinguishes_samples_from_bars() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let elements = rt.elements();
+        let text = |needle: &str| {
+            elements
+                .iter()
+                .find(|e| e.text.as_deref().is_some_and(|t| t.contains(needle)))
+        };
+        // The musical timing line is labeled in bars.
+        let bars = text("bars").expect("musical timing line");
+        assert!(
+            bars.text
+                .as_deref()
+                .is_some_and(|t| t.contains("2.00 bars")),
+            "clip length reads in bars: {:?}",
+            bars.text
+        );
+        // The sample-accurate line names its unit explicitly: at 120 bpm and
+        // 48 kHz the 7680-tick fixture clip consumes exactly 192000 frames.
+        let samples = text("samples").expect("sample-accurate line");
+        assert_eq!(
+            samples.text.as_deref(),
+            Some("Length 192000 samples \u{00b7} offset 0 \u{00b7} 48 kHz"),
+            "sample length, source offset and native rate are explicit"
+        );
+        assert!(
+            !samples.text.as_deref().unwrap().contains("bars"),
+            "the two unit systems never mix on one line"
+        );
+        assert!(
+            samples.rect[1] > bars.rect[1],
+            "sample detail reads below the musical timing"
+        );
+        // The sample line never overlaps any other text and stays inside the
+        // inspector panel even at compact heights.
+        for other in &elements {
+            if other.text.is_some() && !std::ptr::eq(other, samples) && other.rect[1] < 260. {
+                let overlap = samples.rect[0] < other.rect[0] + other.rect[2]
+                    && other.rect[0] < samples.rect[0] + samples.rect[2]
+                    && samples.rect[1] < other.rect[1] + other.rect[3]
+                    && other.rect[1] < samples.rect[1] + samples.rect[3];
+                assert!(
+                    !overlap,
+                    "sample line {:?} overlaps {:?}",
+                    samples.rect,
+                    (other.rect, other.text.as_deref())
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn inspector_sample_line_survives_compact_and_yields_when_short() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        // Compact inspector (h = 160): the sample line sits clear of the gain
+        // rows, inside the panel, still fully labeled.
+        let mut compact = Runtime::new(
+            Studio::new(Score::load(&path, true)?),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 900., 160., 1.);
+                el().size(900., 160.).child(p.detail(s, 900., 160.))
+            },
+            (900., 160.),
+            Env::new(true, 1.),
+        );
+        compact.frame(0.);
+        let elements = compact.elements();
+        let samples = elements
+            .iter()
+            .find(|e| e.text.as_deref().is_some_and(|t| t.contains("samples")))
+            .expect("compact inspector keeps the sample line");
+        assert_eq!(
+            samples.text.as_deref(),
+            Some("Length 192000 samples \u{00b7} offset 0 \u{00b7} 48 kHz")
+        );
+        let rows: Vec<_> = elements
+            .iter()
+            .filter(|e| {
+                e.text
+                    .as_deref()
+                    .is_some_and(|t| t.contains("dB") || t == "Clip gain" || t == "Track volume")
+            })
+            .collect();
+        assert!(!rows.is_empty(), "gain rows are mounted");
+        for row in &rows {
+            let overlap = samples.rect[0] < row.rect[0] + row.rect[2]
+                && row.rect[0] < samples.rect[0] + samples.rect[2]
+                && samples.rect[1] < row.rect[1] + row.rect[3]
+                && row.rect[1] < samples.rect[1] + samples.rect[3];
+            assert!(
+                !overlap,
+                "sample line {:?} overlaps row {:?}",
+                samples.rect,
+                (row.rect, row.text.as_deref())
+            );
+        }
+        assert!(
+            samples.rect[1] + samples.rect[3] <= 160.,
+            "sample line stays inside the compact panel: {:?}",
+            samples.rect
+        );
+        // Short inspector (h = 130): the rows crowd the bottom, so the
+        // supplementary sample line yields entirely instead of overlapping.
+        let mut short = Runtime::new(
+            Studio::new(Score::load(&path, true)?),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 900., 130., 1.);
+                el().size(900., 130.).child(p.detail(s, 900., 130.))
+            },
+            (900., 130.),
+            Env::new(true, 1.),
+        );
+        short.frame(0.);
+        assert!(
+            short
+                .elements()
+                .iter()
+                .all(|e| !e.text.as_deref().is_some_and(|t| t.contains("samples"))),
+            "the supplementary sample line yields when space runs out"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inspector_sample_math_is_exact_at_44k1_and_48k() {
+        // The 7680-tick fixture clip at 120 bpm: exactly four seconds.
+        assert_eq!(length_frames(7680, 120., 48_000), 192000);
+        assert_eq!(length_frames(7680, 120., 44_100), 176400);
+        // One tick is an exact integer at 48 kHz but not at 44.1 kHz, where
+        // the display rounds to the nearest frame instead of truncating.
+        assert_eq!(length_frames(1, 120., 48_000), 25);
+        assert_eq!(length_frames(1, 120., 44_100), 23);
+        // Rounding applies to the whole length, never accumulated per tick:
+        // two ticks at 44.1 kHz are 45.9375 frames and round to 46, not 2*23.
+        assert_eq!(length_frames(2, 120., 44_100), 46);
+    }
+
     fn arrangement_drag_runtime() -> anyhow::Result<Runtime<Studio>> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
@@ -2254,6 +2721,641 @@ mod tests {
         assert_eq!(
             rt.state.song.doc().tracks()[0].clips()[0].start(),
             before.start()
+        );
+        Ok(())
+    }
+
+    /// Fade grips ride the top corners of a wide clip: discoverable,
+    /// named and out of the tab order exactly like the trim grips.
+    #[test]
+    fn fade_grips_are_named_accessible_nonfocusable_buttons() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let clips: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("clip-") && !k.contains("trim"))
+                    && !e.exiting
+                    && e.rect[2] > 30.
+            })
+            .collect();
+        assert!(!clips.is_empty(), "wide fixture clips exist");
+        let elements = rt.elements();
+        let mut names = std::collections::HashSet::new();
+        for clip in &clips {
+            let id = clip.key.as_deref().unwrap().trim_start_matches("clip-");
+            for suffix in ["in", "out"] {
+                let key = format!("fade-clip-{id}-{suffix}");
+                let Some(grip) = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key.as_str()))
+                else {
+                    continue;
+                };
+                assert!(!grip.focusable, "{key} must stay out of the tab order");
+                let name = grip.label.clone().unwrap_or_default();
+                assert!(
+                    name.contains("Fade") && name.contains("bar"),
+                    "{key} carries a descriptive unique name, got {name:?}"
+                );
+                assert!(names.insert(name), "grip names must be unique");
+            }
+        }
+        assert!(!names.is_empty(), "at least one fade grip is exposed");
+        Ok(())
+    }
+
+    /// Dragging the fade-in handle right shows a linked preview on the clip
+    /// while the document stays untouched, then commits exactly one undoable
+    /// fade edit on release; the untouched end survives intact.
+    #[test]
+    fn fade_in_handle_drag_previews_then_commits_one_undo() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let id = clip.id();
+        let key = format!("fade-clip-{id}-in");
+        let grip = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting)
+            .expect("the fade-in grip is mounted on a wide clip");
+        let x = grip.rect[0] + grip.rect[2] * 0.5;
+        let y = grip.rect[1] + grip.rect[3] * 0.5;
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        assert!(
+            rt.state.edit.fade_drag.is_some(),
+            "the top-corner grip starts a fade gesture"
+        );
+        rt.pointer_move(x + 48., y);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].fade_in(),
+            clip.fade_in(),
+            "the document is untouched until pointer-up"
+        );
+        assert!(
+            rt.state
+                .edit
+                .fade_drag
+                .as_ref()
+                .is_some_and(|drag| drag.lengths().0 != clip.fade_in().get()),
+            "the drag previews a bounded fade length linked to the pointer"
+        );
+        rt.pointer_move(x + 48., y);
+        rt.pointer_up(x + 48., y);
+        rt.frame(0.016);
+        let after = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(rt.state.edit.fade_drag.is_none());
+        assert!(
+            after.fade_in() > clip.fade_in(),
+            "dragging the fade-in handle right lengthens the fade-in: {}",
+            rt.state.notice
+        );
+        assert_eq!(
+            after.fade_out(),
+            clip.fade_out(),
+            "the untouched end survives the commit intact"
+        );
+        assert_eq!(
+            after.fade_shape(),
+            clip.fade_shape(),
+            "the committed edit preserves the fade shape"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole drag is exactly one undo entry"
+        );
+        assert!(rt.state.song.ctl.undo()?, "one undo reverts the drag");
+        let reverted = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert_eq!(reverted.fade_in(), clip.fade_in());
+        assert_eq!(reverted.fade_out(), clip.fade_out());
+        Ok(())
+    }
+
+    /// Dragging the fade-out handle left lengthens the fade-out, clamped
+    /// against the other end, and cancelling mid-travel restores BOTH ends
+    /// exactly — no partial write, no undo entry.
+    #[test]
+    fn fade_out_drag_clamps_and_cancel_restores_both_ends() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let id = clip.id();
+        // Give the clip a real fade-out first so cancellation has something
+        // meaningful to preserve on the untouched end.
+        let existing_out = clip.length().get() / 4;
+        rt.state
+            .song
+            .ctl
+            .set_fade(id, 0, existing_out, clip.fade_shape())?;
+        rt.frame(0.016);
+        let key = format!("fade-clip-{id}-out");
+        let grip = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting)
+            .expect("the fade-out grip is mounted on a wide clip");
+        let x = grip.rect[0] + grip.rect[2] * 0.5;
+        let y = grip.rect[1] + grip.rect[3] * 0.5;
+
+        // A long leftward travel clamps against the clip length instead of
+        // crossing into the other end or going negative.
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 2000., y);
+        rt.frame(0.016);
+        rt.pointer_up(x - 2000., y);
+        rt.frame(0.016);
+        let faded = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(
+            faded.fade_out().get() <= faded.length().get() - faded.fade_in().get(),
+            "fade-out is clamped so both ends fit inside the clip"
+        );
+        assert!(
+            faded.fade_out().get() > existing_out,
+            "the leftward drag lengthened the fade-out"
+        );
+        assert_eq!(faded.fade_in().get(), 0, "the fade-in end is untouched");
+
+        // Cancel mid-travel: both ends stay exactly as committed above and
+        // the undo history gains nothing.
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 32., y);
+        rt.frame(0.016);
+        assert!(rt.state.edit.fade_drag.is_some());
+        rt.cancel_pointer();
+        rt.frame(0.016);
+        assert!(
+            rt.state.edit.fade_drag.is_none(),
+            "cancel drops the gesture"
+        );
+        let cancelled = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert_eq!(
+            cancelled.fade_in(),
+            faded.fade_in(),
+            "cancel restores the fade-in end exactly"
+        );
+        assert_eq!(
+            cancelled.fade_out(),
+            faded.fade_out(),
+            "cancel restores the fade-out end exactly"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "a cancelled drag never reaches the undo history"
+        );
+        Ok(())
+    }
+
+    /// Alt-drag slips the source window inside the media: the clip never
+    /// moves on the timeline, the waveform preview and sample feedback
+    /// follow the pointer while the document stays untouched, and release
+    /// commits exactly one undoable slip.
+    #[test]
+    fn alt_drag_slips_source_with_feedback_and_commits_one_undo() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        // The fixture clip exactly consumes its media — trim the end halfway
+        // so later material exists for the window to slip into.
+        let id = rt.state.song.doc().tracks()[0].clips()[0].id();
+        let full = rt.state.song.doc().tracks()[0].clips()[0].length().get();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -full / 2)?;
+        // Programmatic edits bypass the runtime's invalidation: without this
+        // the layout lags a frame behind the document.
+        rt.invalidate();
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(format!("clip-{id}").as_str()) && !e.exiting)
+            .expect("fixture clip is mounted");
+        let x = element.rect[0] + element.rect[2] * 0.5;
+        let y = element.rect[1] + element.rect[3] * 0.5;
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::ALT));
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        assert!(
+            rt.state.edit.slip_drag.is_some(),
+            "alt-drag starts a slip gesture"
+        );
+        assert!(
+            rt.state.edit.drag.is_none(),
+            "alt-drag never starts a clip move"
+        );
+        // Dragging left pulls the content left: the fixed window hears later
+        // material, so the source offset increases.
+        rt.pointer_move(x - 64., y);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].source_offset(),
+            clip.source_offset(),
+            "the document is untouched until pointer-up"
+        );
+        assert!(
+            rt.state
+                .edit
+                .slip_drag
+                .as_ref()
+                .is_some_and(|drag| drag.delta() > 0),
+            "the preview window slides with the pointer"
+        );
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting
+                && e.key.as_deref() == Some(format!("clip-slip-feedback-{id}").as_str())),
+            "the drag exposes live sample-offset feedback on the clip"
+        );
+        rt.pointer_up(x - 64., y);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+        rt.frame(0.016);
+        let after = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(rt.state.edit.slip_drag.is_none());
+        assert!(
+            after.source_offset() > clip.source_offset(),
+            "the slip commits a later source window: {}",
+            rt.state.notice
+        );
+        assert_eq!(after.start(), clip.start(), "the clip never moves");
+        assert_eq!(after.length(), clip.length(), "the window never resizes");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole slip is exactly one undo entry"
+        );
+        assert!(rt.state.song.ctl.undo()?, "one undo reverts the slip");
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].source_offset(),
+            clip.source_offset()
+        );
+        Ok(())
+    }
+
+    /// The window stops at the material bounds in both directions and a
+    /// cancelled slip writes nothing at all.
+    #[test]
+    fn slip_stops_at_material_bounds_and_cancel_writes_nothing() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let id = rt.state.song.doc().tracks()[0].clips()[0].id();
+        let full = rt.state.song.doc().tracks()[0].clips()[0].length().get();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -full / 2)?;
+        // Programmatic edits bypass the runtime's invalidation: without this
+        // the layout lags a frame behind the document.
+        rt.invalidate();
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let media = rt.state.song.doc().media()[&clip.media()].clone();
+        let frames = media.length_frames() as i64;
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(format!("clip-{id}").as_str()) && !e.exiting)
+            .expect("fixture clip is mounted");
+        let x = element.rect[0] + element.rect[2] * 0.5;
+        let y = element.rect[1] + element.rect[3] * 0.5;
+
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::ALT));
+        // A huge leftward travel clamps at the end of the material: the
+        // window never extends past the last frame.
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 4000., y);
+        rt.frame(0.016);
+        rt.pointer_up(x - 4000., y);
+        rt.frame(0.016);
+        let doc = rt.state.song.doc().clone();
+        let slipped = doc.tracks()[0].clips()[0].clone();
+        let map = rizz_core::ConstantTempoMap::new(doc.tempo(), media.native_rate())?;
+        let length_frames = rizz_core::TimeMap::ticks_to_samples(&map, slipped.length()).get();
+        assert!(
+            slipped.source_offset().get() >= 0
+                && slipped.source_offset().get() + length_frames <= frames,
+            "the window stays inside the material: offset {} len {} of {}",
+            slipped.source_offset().get(),
+            length_frames,
+            frames
+        );
+        assert!(
+            slipped.source_offset().get() > 0,
+            "the clamped slip still moved into the material"
+        );
+
+        // A huge rightward travel back clamps at the first frame — the
+        // offset never goes negative.
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x + 4000., y);
+        rt.frame(0.016);
+        rt.pointer_up(x + 4000., y);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0]
+                .source_offset()
+                .get(),
+            0,
+            "slipping back stops exactly at the first frame"
+        );
+
+        // Cancel mid-travel: the document and the history gain nothing.
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 64., y);
+        rt.frame(0.016);
+        assert!(rt.state.edit.slip_drag.is_some());
+        rt.cancel_pointer();
+        rt.frame(0.016);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+        assert!(
+            rt.state.edit.slip_drag.is_none(),
+            "cancel drops the gesture"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0]
+                .source_offset()
+                .get(),
+            0,
+            "cancel never writes the document"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "a cancelled slip never reaches the undo history"
+        );
+        Ok(())
+    }
+
+    /// The zoomed waveform oracle: the rendering follows the slipped window,
+    /// and after one undo the zoomed waveform is exactly the original again.
+    #[test]
+    fn zoomed_waveform_matches_original_after_slip_undo() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let id = rt.state.song.doc().tracks()[0].clips()[0].id();
+        let full = rt.state.song.doc().tracks()[0].clips()[0].length().get();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -full / 2)?;
+        // Programmatic edits bypass the runtime's invalidation: without this
+        // the layout lags a frame behind the document.
+        rt.invalidate();
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let zoomed = Plot {
+            width: 400.,
+            height: 60.,
+            ppt: 0.5,
+            offset: 0.,
+            device_scale: 1.,
+            fg: rune::Color::srgb(0x8099b3),
+        };
+        let before = marks(&rt.state.song, &clip, Shape::new(), zoomed, false);
+        assert!(
+            !before.is_empty(),
+            "the fixture clip renders waveform content when zoomed"
+        );
+
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(format!("clip-{id}").as_str()) && !e.exiting)
+            .expect("fixture clip is mounted");
+        let x = element.rect[0] + element.rect[2] * 0.5;
+        let y = element.rect[1] + element.rect[3] * 0.5;
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::ALT));
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 64., y);
+        rt.frame(0.016);
+        rt.pointer_up(x - 64., y);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+        rt.frame(0.016);
+
+        let slipped = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(
+            slipped.source_offset() > clip.source_offset(),
+            "the slip committed"
+        );
+        let during = marks(&rt.state.song, &slipped, Shape::new(), zoomed, false);
+        assert_ne!(
+            during, before,
+            "the zoomed waveform follows the slipped window"
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        rt.frame(0.016);
+        let reverted = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let restored = marks(&rt.state.song, &reverted, Shape::new(), zoomed, false);
+        assert_eq!(
+            restored, before,
+            "after one undo the zoomed waveform is exactly the original"
+        );
+        Ok(())
+    }
+
+    // Carbon break's second clip shifted left so it overlaps the first clip's
+    // tail by 1920 ticks — an isolated partial overlap, the only geometry a
+    // crossfade can ever attach to.
+    fn arrangement_overlap_runtime(
+        configure: impl FnOnce(&mut serde_json::Value),
+    ) -> anyhow::Result<Runtime<Studio>> {
+        let dir = std::env::temp_dir().join(format!("xfade-art-{}", rizz_core::ClipId::new()));
+        std::fs::create_dir(&dir)?;
+        let mut file: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../examples/afterglow/Afterglow.rizz.json"
+        ))?;
+        file["project"]["tracks"][0]["clips"][1]["start_ticks"] = serde_json::json!(5760);
+        configure(&mut file);
+        let path = dir.join("test.rizz.json");
+        std::fs::write(&path, serde_json::to_vec(&file)?)?;
+        for (wav, bytes) in [
+            (
+                "break.wav",
+                &include_bytes!("../../../../examples/afterglow/break.wav")[..],
+            ),
+            (
+                "sub.wav",
+                &include_bytes!("../../../../examples/afterglow/sub.wav")[..],
+            ),
+            (
+                "chords.wav",
+                &include_bytes!("../../../../examples/afterglow/chords.wav")[..],
+            ),
+            (
+                "glass.wav",
+                &include_bytes!("../../../../examples/afterglow/glass.wav")[..],
+            ),
+        ] {
+            std::fs::write(dir.join(wav), bytes)?;
+        }
+        let song = Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1100., 620., 1.);
+                el().size(1100., 620.)
+                    .child(p.arrangement(s, 1000., 620.).absolute(0., 0.))
+            },
+            (1100., 620.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn overlap_clip_center(rt: &Runtime<Studio>, index: usize) -> (f32, f32) {
+        let id = rt.state.song.doc().tracks()[0].clips()[index].id();
+        let key = format!("clip-{id}");
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key.as_str()))
+            .expect("overlap fixture clip is visible");
+        (
+            element.rect[0] + element.rect[2] * 0.5,
+            element.rect[1] + element.rect[3] * 0.5,
+        )
+    }
+
+    #[test]
+    fn overlap_zone_and_menu_expose_length_and_pair_state() -> anyhow::Result<()> {
+        let mut rt = arrangement_overlap_runtime(|_| {})?;
+        rt.frame(0.);
+        let clips = rt.state.song.doc().tracks()[0].clips();
+        let (a, b) = (clips[0].id(), clips[1].id());
+        let (overlap_key, xfade_key) = (format!("clip-overlap-{b}"), format!("clip-xfade-{b}"));
+        assert!(
+            rt.find(&overlap_key).is_some(),
+            "an unpaired isolated overlap marks its zone"
+        );
+        assert!(
+            rt.find(&xfade_key).is_none(),
+            "no crossfade marker before pairing"
+        );
+        let (x, y) = overlap_clip_center(&rt, 1);
+        right_click(&mut rt, x, y);
+        let item = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-clip-crossfade"))
+            .expect("clip menu carries the overlap crossfade entry");
+        let label = item.label.clone().unwrap_or_default();
+        assert!(
+            label.contains("Crossfade overlap"),
+            "unpaired state is named honestly: {label}"
+        );
+        assert!(
+            label.contains("1920"),
+            "the entry exposes the overlap length in ticks: {label}"
+        );
+        assert!(!item.disabled, "the pair can be created here");
+        rt.click("ctx-clip-crossfade");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let json = rt.state.song.doc().tracks()[0]
+            .clip(b)
+            .expect("clip b")
+            .passthrough()
+            .as_json()
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            json.contains(&a.to_string()),
+            "the incoming clip now points at the outgoing clip: {json}"
+        );
+        assert!(
+            rt.find(&xfade_key).is_some(),
+            "the paired overlap is marked as a crossfade"
+        );
+        assert!(
+            rt.find(&overlap_key).is_none(),
+            "the unpaired marking is gone once paired"
+        );
+        let (x, y) = overlap_clip_center(&rt, 1);
+        right_click(&mut rt, x, y);
+        let item = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-clip-crossfade"))
+            .expect("crossfade entry still present");
+        let label = item.label.clone().unwrap_or_default();
+        assert!(
+            label.contains("Remove crossfade") && label.contains("1920"),
+            "the paired state and length are exposed: {label}"
+        );
+        assert!(
+            rt.state.song.ctl.undo()?,
+            "exactly one undo reverses the pair"
+        );
+        rt.invalidate();
+        rt.frame(0.016);
+        assert!(
+            rt.find(&overlap_key).is_some(),
+            "undo returns the zone to its unpaired marking"
+        );
+        assert!(
+            !rt.state.song.ctl.undo_stack().can_undo(),
+            "the pair toggle is a single undo step"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn locked_overlap_clip_is_never_rewritten_by_the_menu_action() -> anyhow::Result<()> {
+        let mut rt = arrangement_overlap_runtime(|file| {
+            file["project"]["tracks"][0]["clips"][1]["locked"] = serde_json::json!(true);
+        })?;
+        rt.frame(0.);
+        let b = rt.state.song.doc().tracks()[0].clips()[1].id();
+        let original = rt.state.song.doc().tracks()[0]
+            .clip(b)
+            .expect("clip b")
+            .passthrough()
+            .clone();
+        let (x, y) = overlap_clip_center(&rt, 1);
+        right_click(&mut rt, x, y);
+        assert!(
+            rt.find("ctx-clip-crossfade").is_some(),
+            "the overlap entry is visible even when the pair is protected"
+        );
+        rt.click("ctx-clip-crossfade");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .clip(b)
+                .expect("clip b")
+                .passthrough(),
+            &original,
+            "a locked clip's metadata is byte-identical after the refused action"
+        );
+        assert!(
+            !rt.state.song.ctl.undo_stack().can_undo(),
+            "the refusal commits nothing"
+        );
+        assert!(
+            !rt.state.notice.is_empty(),
+            "the refusal is explained to the user"
+        );
+        assert!(
+            rt.find(&format!("clip-xfade-{b}")).is_none(),
+            "no crossfade is ever drawn on a protected pair"
         );
         Ok(())
     }

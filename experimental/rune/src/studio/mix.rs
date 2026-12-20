@@ -469,34 +469,36 @@ fn roving_item(
 
 #[derive(Default)]
 struct Meters {
-    last: Option<(i64, Instant)>,
+    last: Option<(u64, Instant)>,
     buses: HashMap<Option<TrackId>, Meter>,
 }
 
 impl Meters {
     fn update(&mut self, frame: Option<&Telemetry>) {
         let Some(f) = frame.filter(|f| !f.device_lost && !f.status.fault_reset) else {
-            *self = Self::default();
+            // Measurement is gone, not silent: drop every stale trace and let
+            // the strips identify the signal as unavailable.
+            for meter in self.buses.values_mut() {
+                meter.mark_unavailable();
+            }
+            self.last = None;
             return;
         };
-        if !f.status.playing {
-            // The controller retains last measurements after stop. Clear the
-            // moving bars but keep clip latches until explicitly acknowledged.
-            if self.last.take().is_some() {
-                for meter in self.buses.values_mut() {
-                    meter.update([0.; 2], [0.; 2], 10.);
-                }
-            }
-            return;
+        if self
+            .last
+            .is_some_and(|(serial, _)| serial == f.meter_serial)
+        {
+            return; // e.g. a latch clear redrew before the next measurement
         }
-        let sample = f.status.position_samples;
-        if self.last.is_some_and(|(pos, _)| pos == sample) {
-            return; // e.g. a latch clear redrew the same playback frame
-        }
+        // Measurements flow whenever the engine runs, independent of the
+        // transport: live monitor input is measured on its track and the
+        // master while stopped, and silence is itself a measured zero that
+        // advances the bar decay. The serial is the only honest freshness
+        // key — the transport position freezes when the transport does.
         let now = Instant::now();
         let dt = self
             .last
-            .replace((sample, now))
+            .replace((f.meter_serial, now))
             .map_or(0., |(_, at)| (now - at).as_secs_f32());
         for (id, m) in f
             .tracks
@@ -1579,22 +1581,23 @@ fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tok
             },
         );
     }
+    let hold_db = meter.hold_db();
     for side in 0..2 {
         let x = x0 + side as f32 * (g.meter_w + g.meter_gap);
         shape = paint_meter_level(shape, g, side, meter.peak_db[side], 0.27, 0.0, t);
         shape = paint_meter_level(shape, g, side, meter.rms_db[side], 0.88, 1.0, t);
-        if meter.hold_db[side] > -60.0 {
-            let y = meter_y(meter.hold_db[side], top, height);
+        if hold_db[side] > -60.0 {
+            let y = meter_y(hold_db[side], top, height);
             shape = shape.rect([x - 0.5, y - 0.7, g.meter_w + 1.0, 1.4], t.text);
         }
     }
-    let clip_color = if meter.clipped {
+    let clip_color = if meter.clipped() {
         t.danger
     } else {
         t.stroke.alpha(0.55)
     };
     shape = shape.rounded_rect([x0 - 1.0, top - 6.0, pair_w + 2.0, 4.0], 1.5, clip_color);
-    if meter.clipped {
+    if meter.clipped() {
         shape = shape.line(
             [x0 + 2.0, top - 5.2],
             [x0 + pair_w - 2.0, top - 2.9],
@@ -1951,6 +1954,11 @@ struct ValueControlSpec {
     compact: bool,
     row: MixerControlRow,
     item: MixerControlItem,
+    /// Transient exact-entry placement when it should span more than the
+    /// readout it replaces — on a narrow strip the pan readout leaves room for
+    /// the knob, but while the entry holds focus the knob is inert and the
+    /// draft deserves the full row.
+    entry_rect: Option<[f32; 4]>,
 }
 
 fn value_control(
@@ -1967,9 +1975,13 @@ fn value_control(
         compact,
         row,
         item,
+        entry_rect,
     } = spec;
-    if let Some(field) = entry_field(s, target, rect[2], rect[3], label.clone(), t) {
-        return field.absolute(rect[0], rect[1]);
+    // The widened placement only applies while the transient entry actually
+    // replaces the readout; `entry_field` is empty otherwise.
+    let place = entry_rect.unwrap_or(rect);
+    if let Some(field) = entry_field(s, target, place[2], place[3], label.clone(), t) {
+        return field.absolute(place[0], place[1]);
     }
     let readout = control.readout();
     let face = el()
@@ -3409,6 +3421,7 @@ fn strip(
                     target,
                     readout: true,
                 },
+                entry_rect: Some([9.0, PAN_Y + 10.0, width - 18.0, 24.0]),
             },
             &roving,
             t,
@@ -3462,21 +3475,30 @@ fn strip(
                     target: volume_target,
                     readout: true,
                 },
+                entry_rect: None,
             },
             &roving,
             t,
         ));
     }
 
-    let peak = meter.hold_db[0].max(meter.hold_db[1]);
-    let value = if meter.clipped {
+    let hold_db = meter.hold_db();
+    let peak = hold_db[0].max(hold_db[1]);
+    let value = if !meter.available() {
+        "N/A".to_owned()
+    } else if meter.clipped() {
         "CLIP".to_owned()
     } else if peak > -60.0 {
         format!("{peak:+.1}")
     } else {
         "—".to_owned()
     };
-    let clear_label = if meter.clipped || peak > -60.0 {
+    let clear_label = if !meter.available() {
+        format!(
+            "{name} peak measurement unavailable · {}",
+            rizz_vm::forge::peak::ClippingHoldState::Unavailable.accessibility_caption()
+        )
+    } else if meter.clipped() || peak > -60.0 {
         format!("Clear {name} peak hold and clip indicator: {value} dBFS")
     } else {
         format!("Clear {name} peak hold and clip indicator: no peak held")
@@ -3490,7 +3512,7 @@ fn strip(
         .radius(3.0)
         .border(
             HAIRLINE,
-            if meter.clipped {
+            if meter.clipped() {
                 t.danger
             } else {
                 t.stroke.alpha(0.58)
@@ -3499,16 +3521,22 @@ fn strip(
         .fill(t.background.alpha(0.24))
         .hover_fill(t.text.alpha(0.04))
         .focus_ring(2.0, 1.0, t.text)
-        .help("Clear the peak-hold markers and acknowledge the clip indicator.")
+        .help(if meter.available() {
+            "Clear the peak-hold markers and acknowledge the clip indicator."
+        } else {
+            "Peak measurement is unavailable on this bus; there is nothing stale to clear."
+        })
         .child(
             row()
                 .center()
                 .gap(4.0)
                 .child(text("PK").font(MICRO).color(t.secondary))
-                .child(text(value).font(SMALL_NUMBER).color(if meter.clipped {
+                .child(text(value).font(SMALL_NUMBER).color(if meter.clipped() {
                     t.danger
-                } else {
+                } else if meter.available() {
                     t.text
+                } else {
+                    t.secondary
                 })),
         );
     if g.sections.peak_visible {
@@ -3516,7 +3544,9 @@ fn strip(
             roving_item(
                 s,
                 t.interactive_roving(clear).on_press(move |s: &mut Studio| {
-                    s.mix.meters.get_mut().buses.remove(&id);
+                    if let Some(meter) = s.mix.meters.get_mut().buses.get_mut(&id) {
+                        meter.reset();
+                    }
                 }),
                 MixerControlRow::Peak,
                 MixerControlItem::Peak { bus: id },
@@ -3653,7 +3683,7 @@ fn move_mixer_cursor(s: &mut Studio, strip: MixerStrip, tx: &mut Tx) {
     tx.instant();
 }
 
-fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx) {
+fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx, strip_height: f32) {
     match item {
         MixerControlItem::AddReturn => open_routing_popup(s, RoutingPopup::AddReturn, tx),
         MixerControlItem::Select(track) => {
@@ -3673,7 +3703,23 @@ fn activate_mixer_item(s: &mut Studio, item: MixerControlItem, tx: &mut Tx) {
             }
         }
         MixerControlItem::Pan { target, .. } | MixerControlItem::Volume { target, .. } => {
-            dispatch_input(s, target, Input::Enter, tx);
+            // Exact entry replaces the readout in place, so it can only open
+            // where that readout is actually mounted: the pan row hides below
+            // 240 pt and the volume readout below 123 pt. Opening anyway
+            // would seed an entry no field ever hosts — focus stranded on the
+            // bank with every bank key swallowed by the entry guard. Arrows
+            // still adjust the control blindly, which is the honest compact
+            // interaction; typing a value is not.
+            let sections = Sections::for_height(strip_height);
+            let mountable = match target {
+                Target::Pan(_) => sections.pan_visible,
+                Target::Volume(_) => sections.readout_visible,
+            };
+            if mountable {
+                dispatch_input(s, target, Input::Enter, tx);
+            } else {
+                s.notice = "Exact entry needs a taller mixer strip".into();
+            }
         }
         MixerControlItem::Mute(track) => {
             if let Some(track) = s.song.doc().track(track) {
@@ -3819,7 +3865,7 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx, strip_height: f
             true
         }
         Key::Enter => {
-            activate_mixer_item(s, active.item, tx);
+            activate_mixer_item(s, active.item, tx, strip_height);
             true
         }
         Key::PageUp | Key::PageDown => {
@@ -4340,30 +4386,132 @@ mod tests {
     }
 
     #[test]
-    fn acknowledgements_ignore_repeat_frames_and_stop_silences_bars() {
+    fn measurements_flow_while_stopped_and_repeat_serials_are_ignored() {
         let mut meters = Meters::default();
         let mut f = Telemetry::default();
-        f.status.playing = true;
+        // The transport never plays in this test: live monitor measurement
+        // must still reach the bus, because the engine measures regardless.
         f.master = Some(MeterFrame {
             target: MeterTarget::Master,
-            peak_l: 1.,
+            peak_l: 1.2,
             peak_r: 0.5,
             rms_l: 0.2,
             rms_r: 0.1,
         });
         meters.update(Some(&f));
-        assert!(meters.buses[&None].clipped);
+        assert!(
+            meters.buses[&None].clipped(),
+            "stopped transport never blocks measured over-range"
+        );
+        assert!(meters.buses[&None].peak_db[0] > -60.);
+        // A redraw of the same measurement batch is not a new measurement.
         meters.buses.remove(&None);
         meters.update(Some(&f));
-        assert!(meters.buses.is_empty());
-        f.status.position_samples += 2400;
+        assert!(
+            meters.buses.is_empty(),
+            "repeat serial must not resurrect the cleared bus"
+        );
+        // The next batch is fresh even though the position never advanced.
+        f.meter_serial += 1;
         meters.update(Some(&f));
-        f.status.playing = false;
+        assert!(meters.buses.contains_key(&None));
+        let before = meters.buses[&None].hold_db()[0];
+        assert!(before > -60., "peak hold latched without playback");
+        // Reset while the over-range measurement is current truthfully keeps
+        // the latch; once the measured input itself is clean, the same reset
+        // clears it. Silence never releases the hold on its own.
+        meters.buses.get_mut(&None).unwrap().reset();
+        assert!(
+            meters.buses[&None].clipped(),
+            "reset during an ongoing over-range measurement stays truthful"
+        );
+        f.meter_serial += 1;
+        f.master = Some(MeterFrame {
+            target: MeterTarget::Master,
+            peak_l: 0.,
+            peak_r: 0.,
+            rms_l: 0.,
+            rms_r: 0.,
+        });
         meters.update(Some(&f));
-        let m = meters.buses[&None];
-        assert!(m.clipped);
-        assert_eq!(m.peak_db, [-60.; 2]);
-        assert_eq!(m.rms_db, [-60.; 2]);
+        assert!(
+            meters.buses[&None].clipped(),
+            "the latch is sticky through measured silence"
+        );
+        assert_eq!(
+            meters.buses[&None].hold_db()[0],
+            before,
+            "held peak never decays"
+        );
+        meters.buses.get_mut(&None).unwrap().reset();
+        assert!(
+            !meters.buses[&None].clipped(),
+            "reset in measured silence clears the latch"
+        );
+    }
+
+    #[test]
+    fn unavailable_measurement_is_identified_on_the_peak_row() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        // Seed measured evidence first: the wipe must be a wipe, not a default.
+        {
+            let mut meters = rt.state.mix.meters.borrow_mut();
+            let mut meter = Meter::default();
+            meter.update([1.2, 1.2], [0.5, 0.5], 0.0);
+            meters.buses.insert(None, meter);
+        }
+        // Device loss: no telemetry reaches the strips at all.
+        rt.state.lost = true;
+        rt.state.frame = None;
+        rt.frame(0.016);
+        let tree = rt.accessibility_json();
+        let node = accessibility_node(&tree, "mix-peak-master").expect("master peak row mounted");
+        let label = node["name"].as_str().unwrap_or_default();
+        assert!(
+            label.contains("measurement unavailable"),
+            "unavailable measurement must be identified, not shown as silence: {label}"
+        );
+        assert!(
+            !label.contains("dBFS"),
+            "no stale held peak survives as current evidence: {label}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn device_loss_marks_buses_unavailable_instead_of_showing_stale_levels() {
+        let mut meters = Meters::default();
+        let mut f = Telemetry::default();
+        f.master = Some(MeterFrame {
+            target: MeterTarget::Master,
+            peak_l: 1.2,
+            peak_r: 0.5,
+            rms_l: 0.2,
+            rms_r: 0.1,
+        });
+        meters.update(Some(&f));
+        assert!(meters.buses[&None].available());
+        assert!(meters.buses[&None].clipped());
+        f.meter_serial += 1;
+        f.device_lost = true;
+        meters.update(Some(&f));
+        let meter = &meters.buses[&None];
+        assert!(
+            !meter.available(),
+            "loss is identified, not displayed as zero"
+        );
+        assert!(
+            !meter.clipped(),
+            "no stale latch survives as current evidence"
+        );
+        assert_eq!(meter.hold_db(), [-60.; 2]);
+        assert_eq!(meter.peak_db, [-60.; 2]);
+        // Recovery: fresh measurements repopulate availability on their own.
+        f.device_lost = false;
+        f.meter_serial += 1;
+        meters.update(Some(&f));
+        assert!(meters.buses[&None].available());
     }
 
     #[test]
@@ -4459,6 +4607,214 @@ mod tests {
         Ok(())
     }
 
+    // Ten strips in a 500-wide console: the channel bank scrolls for real and
+    // the virtualization overscan cannot keep every strip mounted.
+    fn narrow_scroll_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let mut song = super::super::score::Score::load(&path, true)?;
+        for extra in 0..6 {
+            song.ctl.add_track(&format!("Overflow {extra}"))?;
+        }
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut rune::Cx<Studio>| view(s, 500.0, 430.0),
+            (500.0, 430.0),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn scroll_channel_bank(rt: &mut Runtime<Studio>, dx: f32) {
+        let Some((x, y)) = rt.find("mix-channel-scroll") else {
+            return;
+        };
+        rt.wheel_xy(x + 120.0, y + 120.0, dx, 0.0);
+        rt.frame(0.016);
+    }
+
+    fn scroll_strip_out(rt: &mut Runtime<Studio>, key: &str) {
+        for _ in 0..40 {
+            if rt.find(key).is_none() {
+                return;
+            }
+            scroll_channel_bank(rt, -220.0);
+        }
+    }
+
+    #[test]
+    fn narrow_pan_entry_field_spans_the_strip_row() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let id = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        rt.click(&format!("mix-readout-pan-{id}"));
+        rt.frame(0.016);
+        let key = format!("mix-entry-pan-{id}");
+        let field = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key.as_str()))
+            .expect("the pan entry mounts in place of the readout");
+        assert!(
+            field.rect[2] >= 80.0,
+            "a narrow strip is 104 wide; the transient entry must span the row rather than the readout's tail: {:.1}",
+            field.rect[2]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pan_entry_draft_and_focus_survive_strip_scroll() -> anyhow::Result<()> {
+        let mut rt = narrow_scroll_runtime()?;
+        let id = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        rt.click(&format!("mix-readout-pan-{id}"));
+        rt.frame(0.016);
+        assert!(
+            rt.state
+                .mix
+                .entry
+                .as_ref()
+                .is_some_and(|entry| entry.target == Target::Pan(id)),
+            "the pan entry opens"
+        );
+        rt.paste("25L");
+        rt.frame(0.016);
+        let strip = format!("mix-strip-{id}");
+        assert!(rt.find(&strip).is_some());
+        scroll_strip_out(&mut rt, &strip);
+        assert!(
+            rt.find(&strip).is_none(),
+            "the strip really left the virtualization window"
+        );
+        assert!(
+            rt.state
+                .mix
+                .entry
+                .as_ref()
+                .is_some_and(|entry| entry.target == Target::Pan(id) && entry.edit.text == "25L"),
+            "scrolling a strip away must not destroy an in-progress draft: {:?}",
+            rt.state.mix.entry.as_ref().map(|entry| &entry.edit.text)
+        );
+        for _ in 0..40 {
+            if rt.find(&strip).is_some() {
+                break;
+            }
+            scroll_channel_bank(&mut rt, 220.0);
+        }
+        assert!(rt.find(&strip).is_some(), "the strip returns");
+        rt.frame(0.016);
+        let entry = format!("mix-entry-pan-{id}");
+        assert!(
+            rt.find(&entry).is_some(),
+            "the entry field remounts with its draft"
+        );
+        assert_eq!(
+            rt.state
+                .mix
+                .entry
+                .as_ref()
+                .map(|entry| entry.edit.text.as_str()),
+            Some("25L"),
+            "the draft text itself survives the round trip"
+        );
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some(entry.as_str()),
+            "focus returns to the draft the user was typing"
+        );
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.song.doc().tracks()[0].pan(), -0.25);
+        Ok(())
+    }
+
+    #[test]
+    fn solo_state_repaints_after_strip_scroll_cycle() -> anyhow::Result<()> {
+        let mut rt = narrow_scroll_runtime()?;
+        let id = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        rt.click(&format!("mix-solo-{id}"));
+        rt.frame(0.016);
+        assert!(rt.state.song.doc().tracks()[0].solo());
+        let strip = format!("mix-strip-{id}");
+        scroll_strip_out(&mut rt, &strip);
+        assert!(rt.find(&strip).is_none());
+        assert!(
+            rt.state.song.doc().tracks()[0].solo(),
+            "a hidden strip's solo keeps acting on the mix"
+        );
+        for _ in 0..40 {
+            if rt.find(&strip).is_some() {
+                break;
+            }
+            scroll_channel_bank(&mut rt, 220.0);
+        }
+        assert!(rt.find(&strip).is_some());
+        let tree = rt.accessibility_json();
+        let node = accessibility_node(&tree, &format!("mix-solo-{id}")).expect("solo repaints");
+        let states: Vec<&str> = node
+            .get("states")
+            .and_then(|states| states.as_array())
+            .map(|states| states.iter().filter_map(|state| state.as_str()).collect())
+            .unwrap_or_default();
+        assert!(
+            states.contains(&"checked"),
+            "the repainted strip shows the solo state it never lost: {states:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compact_enter_on_a_hidden_row_is_refused_without_trapping_keys() -> anyhow::Result<()> {
+        // A 220-tall strip hides the pan row entirely. Enter there used to
+        // seed an exact entry no field ever hosted: focus stayed on the bank
+        // while the entry guard swallowed every bank key — a silent keyboard
+        // trap with no way out. The refusal must be explained and the keys
+        // must keep roving.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = super::super::score::Score::load(&path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut rune::Cx<Studio>| view(s, 1100.0, 220.0),
+            (1100.0, 220.0),
+            Env::new(true, 1.),
+        );
+        let first = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        assert!(
+            rt.find(&format!("mix-pan-{first}")).is_none(),
+            "the pan row is genuinely hidden at this height"
+        );
+        rt.click(&format!("mix-select-{first}"));
+        rt.frame(0.016);
+        key(&mut rt, Key::Down);
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Pan);
+        key(&mut rt, Key::Enter);
+        assert!(
+            rt.state.mix.entry.is_none(),
+            "no phantom entry opens for a row that cannot host it"
+        );
+        assert!(
+            !rt.state.notice.is_empty(),
+            "the refusal is explained rather than silent"
+        );
+        key(&mut rt, Key::Down);
+        assert_eq!(
+            rt.state.mix.control_row,
+            MixerControlRow::Switches,
+            "bank keys keep roving after the refusal"
+        );
+        key(&mut rt, Key::Up);
+        assert_eq!(rt.state.mix.control_row, MixerControlRow::Pan);
+        let pan_before = rt.state.song.doc().tracks()[0].pan();
+        key(&mut rt, Key::PageDown);
+        assert_ne!(
+            rt.state.song.doc().tracks()[0].pan(),
+            pan_before,
+            "keys still adjust the hidden control blindly — the honest compact interaction"
+        );
+        Ok(())
+    }
     #[test]
     fn compact_bottom_slot_hides_routing_instead_of_overlapping_fader() -> anyhow::Result<()> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
