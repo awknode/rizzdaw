@@ -377,20 +377,6 @@ impl Editor {
                 &format!("{prefix} rate conversion display"),
                 &view.rate_display.accessibility_text,
             );
-            ui.horizontal_wrapped(|ui| {
-                self.lfo_rate_increment_control(ui, d, &view.rate_increments.coarse_decrease);
-                self.lfo_rate_increment_control(ui, d, &view.rate_increments.coarse_increase);
-                ui.add_space(6.);
-                self.lfo_rate_increment_control(ui, d, &view.rate_increments.fine_decrease);
-                self.lfo_rate_increment_control(ui, d, &view.rate_increments.fine_increase);
-                if !view.frame.compact {
-                    describe(
-                        ui.colored_label(theme::TEXT_DIM, &view.rate_increments.summary),
-                        &format!("{prefix} rate increment state"),
-                        &view.rate_increments.accessibility_summary,
-                    );
-                }
-            });
             if !view.inactive_summary.is_empty() {
                 describe(
                     ui.colored_label(theme::TEXT_DIM, view.inactive_summary.join(" · ")),
@@ -484,6 +470,21 @@ impl Editor {
                     ui.colored_label(theme::TEXT_DIM, "Modulation preview unavailable");
                 }
             }
+
+            ui.horizontal_wrapped(|ui| {
+                self.lfo_rate_increment_control(ui, d, &view.rate_increments.coarse_decrease);
+                self.lfo_rate_increment_control(ui, d, &view.rate_increments.coarse_increase);
+                ui.add_space(6.);
+                self.lfo_rate_increment_control(ui, d, &view.rate_increments.fine_decrease);
+                self.lfo_rate_increment_control(ui, d, &view.rate_increments.fine_increase);
+                if !view.frame.compact {
+                    describe(
+                        ui.colored_label(theme::TEXT_DIM, &view.rate_increments.summary),
+                        &format!("{prefix} rate increment state"),
+                        &view.rate_increments.accessibility_summary,
+                    );
+                }
+            });
 
             if view.frame.compact {
                 ui.horizontal_wrapped(|ui| {

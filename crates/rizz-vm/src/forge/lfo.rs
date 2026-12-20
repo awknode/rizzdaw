@@ -201,10 +201,7 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
     let status_bounds = LogicalRect::new(0., status_y, width, LFO_SECTION_STATUS_HEIGHT);
     let rate_y = status_bounds.bottom() + spacing;
     let rate_bounds = LogicalRect::new(0., rate_y, width, LFO_SECTION_RATE_HEIGHT);
-    let increment_y = rate_bounds.bottom() + spacing;
-    let rate_increment_bounds =
-        LogicalRect::new(0., increment_y, width, LFO_SECTION_INCREMENT_HEIGHT);
-    let first_choice_y = rate_increment_bounds.bottom() + spacing;
+    let first_choice_y = rate_bounds.bottom() + spacing;
     let first_choice_width = (width - LFO_SECTION_CHOICE_SPACING).max(0.) / 2.;
     let shape_bounds = LogicalRect::new(
         0.,
@@ -240,7 +237,10 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
     );
     let preview_y = origin_bounds.bottom() + spacing;
     let preview_bounds = LogicalRect::new(0., preview_y, width, preview_height(compact));
-    let scalar_y = preview_bounds.bottom() + spacing;
+    let increment_y = preview_bounds.bottom() + spacing;
+    let rate_increment_bounds =
+        LogicalRect::new(0., increment_y, width, LFO_SECTION_INCREMENT_HEIGHT);
+    let scalar_y = rate_increment_bounds.bottom() + spacing;
     let size = control_size(compact);
     let control_spacing = super::control::ROTARY_CONTROL_FLOW_SPACING;
     let scalar_control_bounds = std::array::from_fn(|index| {
@@ -531,9 +531,10 @@ pub enum LfoRateIncrementDirection {
 
 /// One accessible tap increment. `target_wire` is the exact canonical patch
 /// wire a host may write through its normal edit/undo path. No target is
-/// exposed at an explicit bound, when every further division is disabled by
-/// the current origin/global state, or while a structural rate pattern owns
-/// the actual step timing.
+/// exposed at an explicit bound, when less than one reversible continuous
+/// increment remains before that bound, when every further division is
+/// disabled by the current origin/global state, or while a structural rate
+/// pattern owns the actual step timing.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LfoRateIncrementView {
     pub lane: LfoRateIncrementLane,
