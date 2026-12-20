@@ -3,11 +3,72 @@ use super::DocumentController;
 use crate::mixer::{Intent, ReturnKind, Strip};
 use anyhow::{Context, Error, Result, bail, ensure};
 use rizz_core::{BuiltinKind, DeviceKind, DeviceSlot, Document, ParamValues, Rgb, Track, TrackId};
-use rizz_engine::mix::{Role, v2, validate_graph};
+use rizz_engine::mix::{Point as MixPoint, Role, v2, validate_graph};
 use serde_json::Value;
 use std::sync::Arc;
 
 pub use rizz_vm::mixer::routing::map_fields;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixAutomationLane {
+    Volume,
+    Pan,
+    Filter,
+}
+
+impl MixAutomationLane {
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            Self::Volume => (-60., 12.),
+            Self::Pan => (-1., 1.),
+            Self::Filter => (20., 20_000.),
+        }
+    }
+
+    pub fn normalize(self, value: f32) -> f32 {
+        let (min, max) = self.range();
+        let value = value.clamp(min, max);
+        match self {
+            Self::Filter => (value / min).ln() / (max / min).ln(),
+            _ => (value - min) / (max - min),
+        }
+        .clamp(0., 1.)
+    }
+
+    pub fn denormalize(self, normalized: f32) -> f32 {
+        let (min, max) = self.range();
+        let n = if normalized.is_finite() {
+            normalized.clamp(0., 1.)
+        } else {
+            0.
+        };
+        match self {
+            Self::Filter => min * (max / min).powf(n),
+            _ => min + n * (max - min),
+        }
+    }
+}
+
+fn mix_points_mut(patch: &mut v2::Patch, lane: MixAutomationLane) -> &mut Vec<MixPoint> {
+    match lane {
+        MixAutomationLane::Volume => &mut patch.volume,
+        MixAutomationLane::Pan => &mut patch.pan,
+        MixAutomationLane::Filter => &mut patch.cutoff,
+    }
+}
+
+fn put_mix_point(points: &mut Vec<MixPoint>, point: MixPoint) -> Result<()> {
+    ensure!(
+        point.tick >= 0 && point.value.is_finite(),
+        "Invalid automation point"
+    );
+    match points.binary_search_by_key(&point.tick, |p| p.tick) {
+        Ok(i) => points[i] = point,
+        Err(_) if points.len() >= 1024 => bail!("Automation lane is full"),
+        Err(i) => points.insert(i, point),
+    }
+    Ok(())
+}
 
 impl DocumentController {
     fn commit_routing(&mut self, label: &str, next: Document) -> Result<()> {
@@ -154,6 +215,43 @@ impl DocumentController {
         Ok(id)
     }
 
+    pub fn edit_mix_automation(
+        &mut self,
+        id: TrackId,
+        lane: MixAutomationLane,
+        old: Option<MixPoint>,
+        new: Option<MixPoint>,
+    ) -> Result<()> {
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let doc = self.project().clone();
+        let index = self.editable_route_track(id)?;
+        let track = &doc.tracks()[index];
+        let original = v2::Patch::read(track).map_err(Error::msg)?;
+        let mut patch = original.clone();
+        let before = mix_points_mut(&mut patch, lane).clone();
+        let points = mix_points_mut(&mut patch, lane);
+        if let Some(point) = old {
+            let i = points
+                .iter()
+                .position(|p| *p == point)
+                .context("Point changed · select again")?;
+            points.remove(i);
+        }
+        if let Some(point) = new {
+            put_mix_point(points, point)?;
+        }
+        if *points == before {
+            return self.audio.ensure_ready();
+        }
+        let mut tracks = doc.tracks().to_vec();
+        tracks[index] = patch.apply(track).map_err(Error::msg)?.into();
+        let next = doc.as_ref().clone().with_tracks(tracks);
+        self.commit_routing("Edit mixer automation", next)
+    }
+
     fn change_route(
         &mut self,
         id: TrackId,
@@ -249,6 +347,53 @@ mod tests {
         let ctl = DocumentController::open(file, true)?;
         let id = ctl.project().tracks()[0].id();
         Ok((dir, ctl, id))
+    }
+
+    #[test]
+    fn mixer_point_edits_validate_stale_originals_and_round_trip() -> Result<()> {
+        let (_dir, mut c, id) = song()?;
+        let point = |tick, value| Point { tick, value };
+        let first = point(240, -6.);
+        c.edit_mix_automation(id, MixAutomationLane::Volume, None, Some(first))?;
+        let moved = point(480, -2.);
+        c.edit_mix_automation(id, MixAutomationLane::Volume, Some(first), Some(moved))?;
+        let lane = |ctl: &DocumentController| {
+            v2::Patch::read(ctl.project().track(id).unwrap())
+                .unwrap()
+                .volume
+        };
+        assert_eq!(lane(&c), vec![moved]);
+        let before = c.project().clone();
+        let undo_depth = c.undo_stack().undo_len();
+        assert!(
+            c.edit_mix_automation(id, MixAutomationLane::Volume, Some(first), None)
+                .is_err(),
+            "the original point must match exactly"
+        );
+        assert!(
+            c.edit_mix_automation(id, MixAutomationLane::Volume, None, Some(point(720, 12.1)))
+                .is_err(),
+            "the patch's persisted range is enforced"
+        );
+        assert!(
+            c.edit_mix_automation(
+                id,
+                MixAutomationLane::Volume,
+                None,
+                Some(point(720, f32::NAN)),
+            )
+            .is_err(),
+            "non-finite values are rejected"
+        );
+        assert!(Arc::ptr_eq(&before, c.project()));
+        assert_eq!(c.undo_stack().undo_len(), undo_depth);
+        c.edit_mix_automation(id, MixAutomationLane::Volume, Some(moved), None)?;
+        assert!(lane(&c).is_empty());
+        assert!(c.undo()?);
+        assert_eq!(lane(&c), vec![moved]);
+        let reopened = DocumentController::open(c.save_copy()?, true)?;
+        assert_eq!(lane(&reopened), vec![moved]);
+        Ok(())
     }
 
     #[test]

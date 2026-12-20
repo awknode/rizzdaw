@@ -2,8 +2,10 @@
 use super::{Page, Palette, Studio};
 use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, ParamUnit};
-use rizz_core::{DeviceId, DeviceKind, Document, PPQ};
+use rizz_core::{DeviceId, DeviceKind, Document, PPQ, TrackId};
 use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+use rizz_engine::mix::{Point as MixPoint, v2};
+use rizzdaw_rune::controller::routing::MixAutomationLane;
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
 
@@ -11,6 +13,7 @@ use std::sync::Arc;
 pub struct State {
     master: bool,
     pub(super) rack: bool,
+    mixer: bool,
     selected: Option<Control>,
     tick: Option<i64>,
     start: i64,
@@ -35,7 +38,7 @@ enum Mode {
 
 struct Pass {
     doc: Arc<Document>,
-    control: Control,
+    control: EffectControl,
     mode: Mode,
     written: Lane,
     value: f64,
@@ -122,7 +125,7 @@ fn poll_effect(s: &mut Studio, tx: &mut Tx) -> bool {
     if s.page != Page::Automation
         || s.lost
         || !Arc::ptr_eq(&pass.doc, s.song.doc())
-        || s.automation.selected != Some(pass.control)
+        || s.automation.selected != Some(Control::Effect(pass.control))
         || matches!(pass.control.target, DeviceTarget::Track(id) if s.song.doc().tracks().get(s.track).is_none_or(|t| t.id() != id))
     {
         cancel(s);
@@ -160,10 +163,22 @@ struct Drag {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Control {
+struct EffectControl {
     target: DeviceTarget,
     device: DeviceId,
     desc: &'static ParamDesc,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct MixerControl {
+    track: TrackId,
+    lane: MixAutomationLane,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Control {
+    Effect(EffectControl),
+    Mixer(MixerControl),
 }
 
 impl Control {
@@ -171,56 +186,143 @@ impl Control {
         if s.automation.active() {
             return;
         }
-        s.run(|c| c.edit_automation(self.target, self.device, self.desc.key, old, new));
+        match self {
+            Self::Effect(control) => s.run(|c| {
+                c.edit_automation(control.target, control.device, control.desc.key, old, new)
+            }),
+            Self::Mixer(control) => {
+                let convert = |point: Point| MixPoint {
+                    tick: point.tick,
+                    value: point.value as f32,
+                };
+                s.run(|c| {
+                    c.edit_mix_automation(
+                        control.track,
+                        control.lane,
+                        old.map(convert),
+                        new.map(convert),
+                    )
+                });
+            }
+        }
         if s.notice.is_empty() {
             s.automation.selected = Some(self);
             s.automation.tick = new.map(|p| p.tick);
         }
     }
 
+    fn points(self, s: &Studio) -> Result<Vec<Point>, String> {
+        match self {
+            Self::Effect(control) => s
+                .song
+                .ctl
+                .automation_lane(control.target, control.device, control.desc.key)
+                .map(|lane| lane.points)
+                .map_err(|e| e.to_string()),
+            Self::Mixer(control) => {
+                let Some(track) = s
+                    .song
+                    .doc()
+                    .tracks()
+                    .iter()
+                    .find(|track| track.id() == control.track)
+                else {
+                    return Err("Track is missing".into());
+                };
+                let patch = v2::Patch::read(track).map_err(|e| e.to_string())?;
+                let points = match control.lane {
+                    MixAutomationLane::Volume => patch.volume,
+                    MixAutomationLane::Pan => patch.pan,
+                    MixAutomationLane::Filter => patch.cutoff,
+                };
+                Ok(points
+                    .into_iter()
+                    .map(|p| Point {
+                        tick: p.tick,
+                        value: f64::from(p.value),
+                        shape: Shape::Linear,
+                    })
+                    .collect())
+            }
+        }
+    }
+
+    fn effect(self) -> Option<EffectControl> {
+        match self {
+            Self::Effect(control) => Some(control),
+            Self::Mixer(_) => None,
+        }
+    }
+
+    fn supports_shapes(self) -> bool {
+        matches!(self, Self::Effect(_))
+    }
+
+    fn normalize(self, value: f64) -> f32 {
+        match self {
+            Self::Effect(control) => control.desc.normalize(value as f32),
+            Self::Mixer(control) => control.lane.normalize(value as f32),
+        }
+    }
+
+    fn denormalize(self, normalized: f32) -> f64 {
+        match self {
+            Self::Effect(control) => f64::from(control.desc.denormalize(normalized)),
+            Self::Mixer(control) => f64::from(control.lane.denormalize(normalized)),
+        }
+    }
+
     fn value(self, v: f64) -> String {
-        let unit = match self.desc.unit {
-            ParamUnit::Db => " dB",
-            ParamUnit::Hz => " Hz",
-            ParamUnit::Ratio => ":1",
-            ParamUnit::Ms => " ms",
-            ParamUnit::Percent => "%",
-            ParamUnit::Pan | ParamUnit::None => "",
+        let unit = match self {
+            Self::Effect(control) => match control.desc.unit {
+                ParamUnit::Db => " dB",
+                ParamUnit::Hz => " Hz",
+                ParamUnit::Ratio => ":1",
+                ParamUnit::Ms => " ms",
+                ParamUnit::Percent => "%",
+                ParamUnit::Pan | ParamUnit::None => "",
+            },
+            Self::Mixer(control) => match control.lane {
+                MixAutomationLane::Volume => " dB",
+                MixAutomationLane::Pan => "",
+                MixAutomationLane::Filter => " Hz",
+            },
         };
         format!("{v:.2}{unit}")
     }
 }
 
-/// Surface switch shared by the effect-lane and rack-macro editors. The rack
-/// state is deliberately preserved while switching effect owners; passes disable
-/// all three buttons before a selection change can invalidate their snapshot.
 pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
     let state = &s.automation;
     let track_exists = s.song.doc().tracks().get(s.track).is_some();
     let mut out = Vec::new();
-    for (key, title, x, surface) in [
-        ("auto-track", "Track FX", 24., 0),
-        ("auto-master", "Master FX", 102., 1),
-        ("auto-rack", "Rack", 180., 2),
+    for (key, title, width, x, surface) in [
+        ("auto-track", "Track FX", 54., 24., 0),
+        ("auto-master", "Master FX", 62., 82., 1),
+        ("auto-rack", "Rack", 42., 148., 2),
+        ("auto-mixer", "Mixer", 48., 194., 3),
     ] {
         let selected = match surface {
-            0 => !state.master && !state.rack,
-            1 => state.master && !state.rack,
-            _ => state.rack,
+            0 => !state.master && !state.rack && !state.mixer,
+            1 => state.master && !state.rack && !state.mixer,
+            2 => state.rack,
+            _ => state.mixer && !state.rack,
         };
         out.push(
-            p.control(key, title, 72., selected, move |s| match surface {
-                0 | 1 => {
+            p.control(key, title, width, selected, move |s| match surface {
+                0 | 1 | 3 => {
                     let lanes = std::mem::take(&mut s.automation.macro_lanes);
                     s.automation = State {
                         master: surface == 1,
                         rack: false,
+                        mixer: surface == 3,
                         macro_lanes: lanes,
                         ..Default::default()
                     };
                 }
                 _ => {
                     s.automation.rack = true;
+                    s.automation.mixer = false;
                     s.automation.selected = None;
                     s.automation.tick = None;
                     s.automation.drag = None;
@@ -231,6 +333,62 @@ pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
         );
     }
     out
+}
+
+#[derive(Clone)]
+struct Curve {
+    points: Vec<Point>,
+    log_interpolation: bool,
+}
+
+impl Curve {
+    fn at(&self, tick: i64) -> Option<f64> {
+        if !self.log_interpolation {
+            return rizz_engine::automation::evaluate(&self.points, tick);
+        }
+        if self.points.is_empty() {
+            return None;
+        }
+        let before = self.points.iter().rfind(|p| p.tick <= tick);
+        let after = self.points.iter().find(|p| p.tick >= tick);
+        match (before, after) {
+            (Some(a), Some(b)) if a.tick != b.tick => {
+                let f = (tick - a.tick) as f64 / (b.tick - a.tick) as f64;
+                Some(a.value * (b.value / a.value).powf(f))
+            }
+            (Some(a), _) => Some(a.value),
+            (None, Some(b)) => Some(b.value),
+            (None, None) => None,
+        }
+    }
+
+    fn put(&mut self, point: Point) {
+        match self.points.binary_search_by_key(&point.tick, |p| p.tick) {
+            Ok(i) => self.points[i] = point,
+            Err(i) => self.points.insert(i, point),
+        }
+    }
+}
+
+fn mix_value_at(lane: MixAutomationLane, points: &[MixPoint], tick: i64) -> Option<f32> {
+    if points.is_empty() {
+        return None;
+    }
+    let before = points.iter().rfind(|p| p.tick <= tick);
+    let after = points.iter().find(|p| p.tick >= tick);
+    match (before, after) {
+        (Some(a), Some(b)) if a.tick != b.tick => {
+            let span = (b.tick - a.tick) as f32;
+            let f = (tick - a.tick) as f32 / span;
+            Some(match lane {
+                MixAutomationLane::Filter => a.value * (b.value / a.value).powf(f),
+                _ => a.value + (b.value - a.value) * f,
+            })
+        }
+        (Some(a), _) => Some(a.value),
+        (None, Some(b)) => Some(b.value),
+        (None, None) => None,
+    }
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
@@ -272,13 +430,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
     }
     let track = doc.tracks().get(s.track);
-    let (target, slots, name) = match track.filter(|_| !state.master) {
+    let (target, slots, name) = match track.filter(|_| state.mixer || !state.master) {
         Some(t) => (DeviceTarget::Track(t.id()), t.devices(), t.name()),
         None => (
             DeviceTarget::Master,
             doc.master().devices(),
             "Master output",
         ),
+    };
+    let name = if state.mixer {
+        track.map_or("Mixer", |track| track.name())
+    } else {
+        name
     };
     let mut panel = el()
         .key("automation-panel")
@@ -328,36 +491,83 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             }
         }
     }
-    let mut choices = Vec::new();
-    for (i, slot) in slots.iter().enumerate() {
-        let DeviceKind::Builtin(kind) = slot.kind() else {
-            continue;
-        };
-        for desc in rizz_dsp::builtin_params(*kind)
-            .iter()
-            .filter(|d| !d.is_discrete() && d.key != "bpm")
-        {
-            let control = Control {
-                target,
-                device: slot.id(),
-                desc,
-            };
-            let marked = active
-                .iter()
-                .any(|(id, key)| *id == slot.id() && key == desc.key);
-            let title = format!(
-                "{}{:02}  {} / {}",
-                if marked { "• " } else { "" },
-                i + 1,
-                kind.label(),
-                desc.name
+    let mut choices: Vec<(Control, String, bool, f64)> = Vec::new();
+    if state.mixer {
+        let Some(track) = track else {
+            return panel.child(
+                p.label(
+                    "Add or select a track to edit mixer automation.",
+                    15.,
+                    600.,
+                    p.dim,
+                )
+                .absolute(300. * u, 42. * u),
             );
+        };
+        let patch = match v2::Patch::read(track) {
+            Ok(patch) => patch,
+            Err(e) => {
+                return panel.child(p.label(&e, 14., 600., p.dim).absolute(288. * u, 75. * u));
+            }
+        };
+        for (lane, title, points, fallback) in [
+            (MixAutomationLane::Volume, "Volume", &patch.volume, 0.),
+            (MixAutomationLane::Pan, "Pan", &patch.pan, 0.),
+            (
+                MixAutomationLane::Filter,
+                "Filter cutoff",
+                &patch.cutoff,
+                1000.,
+            ),
+        ] {
+            let base = mix_value_at(lane, points, s.position.max(0)).unwrap_or(fallback);
+            let marked = !points.is_empty();
             choices.push((
-                control,
-                title,
+                Control::Mixer(MixerControl {
+                    track: track.id(),
+                    lane,
+                }),
+                format!(
+                    "{}{}  ·  {} pts",
+                    if marked { "• " } else { "" },
+                    title,
+                    points.len()
+                ),
                 marked,
-                slot.params().get(desc.key).unwrap_or(desc.default),
+                f64::from(base),
             ));
+        }
+    } else {
+        for (i, slot) in slots.iter().enumerate() {
+            let DeviceKind::Builtin(kind) = slot.kind() else {
+                continue;
+            };
+            for desc in rizz_dsp::builtin_params(*kind)
+                .iter()
+                .filter(|d| !d.is_discrete() && d.key != "bpm")
+            {
+                let control = Control::Effect(EffectControl {
+                    target,
+                    device: slot.id(),
+                    desc,
+                });
+                let marked = active
+                    .iter()
+                    .any(|(id, key)| *id == slot.id() && key == desc.key);
+                let title = format!(
+                    "{}{:02}  {} / {}",
+                    if marked { "• " } else { "" },
+                    i + 1,
+                    kind.label(),
+                    desc.name
+                );
+                choices.push((
+                    control,
+                    title,
+                    marked,
+                    f64::from(slot.params().get(desc.key).unwrap_or(desc.default)),
+                ));
+            }
         }
     }
     if choices.is_empty() {
@@ -419,14 +629,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         p.label(title, 16., 700., p.accent)
             .absolute(288. * u, 25. * u),
     );
-    let mut lane = match s.song.ctl.automation_lane(target, c.device, c.desc.key) {
-        Ok(lane) => lane,
-        Err(e) => {
-            return panel.child(
-                p.label(e.to_string(), 14., 600., p.dim)
-                    .absolute(288. * u, 75. * u),
-            );
-        }
+    let mut lane = Curve {
+        points: match c.points(s) {
+            Ok(points) => points,
+            Err(e) => {
+                return panel.child(p.label(e, 14., 600., p.dim).absolute(288. * u, 75. * u));
+            }
+        },
+        log_interpolation: matches!(
+            c,
+            Control::Mixer(MixerControl {
+                lane: MixAutomationLane::Filter,
+                ..
+            })
+        ),
     };
     let has_lane = !lane.points.is_empty();
     let span = (16 * PPQ) >> state.zoom;
@@ -446,7 +662,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let mut tick = state.tick;
     if let Some(d) = drag {
         lane.points.retain(|x| Some(*x) != d.old);
-        let _ = lane.put(d.point);
+        lane.put(d.point);
         tick = Some(d.point.tick);
     }
     let selected = lane.points.iter().find(|p| Some(p.tick) == tick).copied();
@@ -502,29 +718,39 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(x * u, 62. * u),
         );
     }
-    let base = f64::from(*base);
+    let base = *base;
     panel = panel.child(
-        p.control("auto-capture", "+ At playhead", 130., false, move |s| {
-            let tick = s.position.max(0);
-            s.automation.start = tick / PPQ * PPQ;
-            c.commit(
-                s,
-                None,
-                Some(Point {
-                    tick,
-                    value: base,
-                    shape: Shape::Linear,
-                }),
-            );
-        })
+        p.control(
+            "auto-capture",
+            if has_lane {
+                "+ At playhead"
+            } else {
+                "Create lane"
+            },
+            130.,
+            false,
+            move |s| {
+                let tick = s.position.max(0);
+                s.automation.start = tick / PPQ * PPQ;
+                c.commit(
+                    s,
+                    None,
+                    Some(Point {
+                        tick,
+                        value: base,
+                        shape: Shape::Linear,
+                    }),
+                );
+            },
+        )
         .disabled(state.active())
         .absolute(w - 154. * u, 62. * u),
     );
     for i in 0..=4 {
         let y = graph.pad + (graph.h - 2. * graph.pad) * i as f32 / 4.;
-        let value = c.desc.denormalize(1. - i as f32 / 4.);
+        let value = c.denormalize(1. - i as f32 / 4.);
         panel = panel.child(
-            p.label(c.value(value.into()), 11., 550., p.dim)
+            p.label(c.value(value), 11., 550., p.dim)
                 .absolute(284. * u, 120. * u + y),
         );
     }
@@ -541,7 +767,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         lane.points
             .retain(|pt| pt.tick < a.tick || pt.tick > b.tick);
         for pt in &pass.written.points {
-            let _ = lane.put(*pt);
+            lane.put(*pt);
         }
     }
     panel = panel.child(
@@ -551,127 +777,138 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(370. * u, 126. * u),
     );
     let y = h - 104. * u;
-    panel = panel.child(
-        p.control("auto-read", "Read", 72., !state.active(), finish)
-            .absolute(288. * u, y),
-    );
-    for (key, label, x, mode) in [
-        ("auto-touch", "Touch", 366., Mode::Touch),
-        ("auto-latch", "Latch", 444., Mode::Latch),
-        ("auto-write", "Write", 522., Mode::Write),
-    ] {
-        let snapshot = doc.clone();
+    if let Some(effect) = c.effect() {
         panel = panel.child(
-            p.control(
-                key,
-                label,
-                72.,
-                state.pass.as_ref().is_some_and(|a| a.mode == mode),
-                move |s| {
-                    if s.lost || s.automation.active() || !Arc::ptr_eq(&snapshot, s.song.doc()) {
-                        return;
-                    }
-                    let Ok(mut written) =
-                        s.song.ctl.automation_lane(c.target, c.device, c.desc.key)
-                    else {
-                        return;
-                    };
-                    let Some(value) = written.at(s.position.max(0)) else {
-                        return;
-                    };
-                    written.points.clear();
-                    s.automation.selected = Some(c);
-                    s.automation.tick = None;
-                    s.automation.drag = None;
-                    s.automation.pass = Some(Pass {
-                        doc: snapshot.clone(),
-                        control: c,
-                        mode,
-                        written,
-                        value,
-                        touching: false,
-                        played: false,
-                        failure: None,
-                    });
-                    s.notice.clear();
-                },
-            )
-            .disabled(!has_lane || s.lost || state.active())
-            .absolute(x * u, y),
+            p.control("auto-read", "Read", 72., !state.active(), finish)
+                .absolute(288. * u, y),
         );
-    }
-    if let Some(pass) = &state.pass {
-        let width = (w - 630. * u).max(80. * u);
-        let fill = c.desc.normalize(pass.value as f32) * width;
-        return panel
-            .child(
-                p.control("auto-discard", "Discard pass", 120., false, cancel)
-                    .absolute(288. * u, h - 60. * u),
-            )
-            .child(
-                p.label("Read or stop to finish", 13., 550., p.dim)
-                    .absolute(420. * u, h - 54. * u),
-            )
-            .child(
-                el().key("auto-value")
-                    .size(width, 32. * u)
-                    .fill(p.panel)
-                    .radius(5. * u)
-                    .child(
-                        el().size(fill, 32. * u)
-                            .fill(p.accent.alpha(0.35))
-                            .absolute(0., 0.),
-                    )
-                    .child(
-                        p.label(
-                            format!("Write value   {}", c.value(pass.value)),
-                            13.,
-                            600.,
-                            p.accent,
-                        )
-                        .absolute(8. * u, 7. * u),
-                    )
-                    .absolute(606. * u, y)
-                    .on_drag(move |s: &mut Studio, d, tx| {
-                        tx.instant();
-                        if s.automation
-                            .pass
-                            .as_ref()
-                            .is_some_and(|pass| pass.failure.is_some())
+        for (key, label, x, mode) in [
+            ("auto-touch", "Touch", 366., Mode::Touch),
+            ("auto-latch", "Latch", 444., Mode::Latch),
+            ("auto-write", "Write", 522., Mode::Write),
+        ] {
+            let snapshot = doc.clone();
+            panel = panel.child(
+                p.control(
+                    key,
+                    label,
+                    72.,
+                    state.pass.as_ref().is_some_and(|a| a.mode == mode),
+                    move |s| {
+                        if s.lost || s.automation.active() || !Arc::ptr_eq(&snapshot, s.song.doc())
                         {
                             return;
                         }
-                        if d.cancelled() {
-                            cancel(s);
-                            return;
-                        }
-                        let Some(pass) = &mut s.automation.pass else {
+                        let Ok(mut written) = s.song.ctl.automation_lane(
+                            effect.target,
+                            effect.device,
+                            effect.desc.key,
+                        ) else {
                             return;
                         };
-                        if pass.control != c || (d.phase != Phase::Down && !pass.touching) {
+                        let Some(value) = written.at(s.position.max(0)) else {
                             return;
-                        }
-                        pass.value = c.desc.denormalize((d.x / width).clamp(0., 1.)).into();
-                        pass.touching = true;
-                        poll(s, tx);
-                        if d.phase == Phase::Up
-                            && let Some(pass) = &mut s.automation.pass
-                            && pass.failure.is_none()
-                        {
-                            pass.touching = false;
-                            if pass.mode == Mode::Touch && !pass.written.points.is_empty() {
-                                finish(s);
-                            }
-                        }
-                    }),
+                        };
+                        written.points.clear();
+                        s.automation.selected = Some(c);
+                        s.automation.tick = None;
+                        s.automation.drag = None;
+                        s.automation.pass = Some(Pass {
+                            doc: snapshot.clone(),
+                            control: effect,
+                            mode,
+                            written,
+                            value,
+                            touching: false,
+                            played: false,
+                            failure: None,
+                        });
+                        s.notice.clear();
+                    },
+                )
+                .disabled(!has_lane || s.lost || state.active())
+                .absolute(x * u, y),
             );
+        }
+        if let Some(pass) = &state.pass {
+            let width = (w - 630. * u).max(80. * u);
+            let fill = effect.desc.normalize(pass.value as f32) * width;
+            return panel
+                .child(
+                    p.control("auto-discard", "Discard pass", 120., false, cancel)
+                        .absolute(288. * u, h - 60. * u),
+                )
+                .child(
+                    p.label("Read or stop to finish", 13., 550., p.dim)
+                        .absolute(420. * u, h - 54. * u),
+                )
+                .child(
+                    el().key("auto-value")
+                        .size(width, 32. * u)
+                        .fill(p.panel)
+                        .radius(5. * u)
+                        .child(
+                            el().size(fill, 32. * u)
+                                .fill(p.accent.alpha(0.35))
+                                .absolute(0., 0.),
+                        )
+                        .child(
+                            p.label(
+                                format!("Write value   {}", c.value(pass.value)),
+                                13.,
+                                600.,
+                                p.accent,
+                            )
+                            .absolute(8. * u, 7. * u),
+                        )
+                        .absolute(606. * u, y)
+                        .on_drag(move |s: &mut Studio, d, tx| {
+                            tx.instant();
+                            if s.automation
+                                .pass
+                                .as_ref()
+                                .is_some_and(|pass| pass.failure.is_some())
+                            {
+                                return;
+                            }
+                            if d.cancelled() {
+                                cancel(s);
+                                return;
+                            }
+                            let Some(pass) = &mut s.automation.pass else {
+                                return;
+                            };
+                            if pass.control != effect || (d.phase != Phase::Down && !pass.touching)
+                            {
+                                return;
+                            }
+                            pass.value =
+                                effect.desc.denormalize((d.x / width).clamp(0., 1.)).into();
+                            pass.touching = true;
+                            poll(s, tx);
+                            if d.phase == Phase::Up
+                                && let Some(pass) = &mut s.automation.pass
+                                && pass.failure.is_none()
+                            {
+                                pass.touching = false;
+                                if pass.mode == Mode::Touch && !pass.written.points.is_empty() {
+                                    finish(s);
+                                }
+                            }
+                        }),
+                );
+        }
     }
     panel = panel.child(
         p.label(
-            if has_lane {
-                "Arm a mode to record"
+            if c.effect().is_some() {
+                if has_lane {
+                    "Arm a mode to record"
+                } else {
+                    "Create a point to arm"
+                }
             } else {
-                "Create a point to arm"
+                "Mixer automation is graphical; recording is effect-only"
             },
             13.,
             550.,
@@ -680,16 +917,23 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .absolute(606. * u, y + 6. * u),
     );
     if let Some(pt) = selected {
-        for (key, label, x, shape) in [
-            ("auto-step", "Step", 288., Shape::Step),
-            ("auto-linear", "Linear", 376., Shape::Linear),
-            ("auto-curve", "Curved", 464., Shape::Curved),
-        ] {
+        if c.supports_shapes() {
+            for (key, label, x, shape) in [
+                ("auto-step", "Step", 288., Shape::Step),
+                ("auto-linear", "Linear", 376., Shape::Linear),
+                ("auto-curve", "Curved", 464., Shape::Curved),
+            ] {
+                panel = panel.child(
+                    p.control(key, label, 82., pt.shape == shape, move |s| {
+                        c.commit(s, Some(pt), Some(Point { shape, ..pt }))
+                    })
+                    .absolute(x * u, h - 60. * u),
+                );
+            }
+        } else {
             panel = panel.child(
-                p.control(key, label, 82., pt.shape == shape, move |s| {
-                    c.commit(s, Some(pt), Some(Point { shape, ..pt }))
-                })
-                .absolute(x * u, h - 60. * u),
+                p.label("Linear mixer ramps", 13., 600., p.dim)
+                    .absolute(288. * u, h - 54. * u),
             );
         }
         panel = panel.child(
@@ -730,7 +974,7 @@ impl Graph {
     fn xy(self, tick: i64, value: f64) -> [f32; 2] {
         [
             self.pad + (tick - self.start) as f32 / self.span as f32 * (self.w - 2. * self.pad),
-            self.pad + (1. - self.control.desc.normalize(value as f32)) * (self.h - 2. * self.pad),
+            self.pad + (1. - self.control.normalize(value)) * (self.h - 2. * self.pad),
         ]
     }
 
@@ -740,14 +984,12 @@ impl Graph {
             tick: self.start + (frac * self.span as f32).round() as i64,
             value: self
                 .control
-                .desc
-                .denormalize(1. - (y - self.pad) / (self.h - 2. * self.pad))
-                .into(),
+                .denormalize(1. - (y - self.pad) / (self.h - 2. * self.pad)),
             shape,
         }
     }
 
-    fn draw(self, p: &Palette, lane: Lane, selected: Option<Point>, base: f64) -> El {
+    fn draw(self, p: &Palette, lane: Curve, selected: Option<Point>, base: f64) -> El {
         let u = p.scale;
         let mut art = rune::Shape::new();
         for i in 0..=16 {
@@ -878,7 +1120,7 @@ mod tests {
                 "1",
             ))
             .into(),
-            control: Control {
+            control: EffectControl {
                 target: DeviceTarget::Master,
                 device,
                 desc,
@@ -897,6 +1139,359 @@ mod tests {
             played: false,
             failure: None,
         }
+    }
+
+    fn element_rect(rt: &rune::Runtime<Studio>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is mounted"))
+            .rect
+    }
+
+    fn graph_rect(rt: &rune::Runtime<Studio>) -> [f32; 4] {
+        element_rect(rt, "automation-graph")
+    }
+
+    fn graph_pos(rect: [f32; 4], x_fraction: f32, normalized_value: f32) -> (f32, f32) {
+        let pad = 10.;
+        (
+            rect[0] + pad + x_fraction * (rect[2] - 2. * pad),
+            rect[1] + pad + (1. - normalized_value) * (rect[3] - 2. * pad),
+        )
+    }
+
+    fn click_pos(rt: &mut rune::Runtime<Studio>, pos: (f32, f32)) {
+        rt.pointer_down(pos.0, pos.1);
+        rt.pointer_up(pos.0, pos.1);
+        rt.frame(0.016);
+    }
+
+    fn settle_forge_print(rt: &mut rune::Runtime<Studio>) {
+        for _ in 0..5_000 {
+            rt.frame(0.016);
+            if !rt.state.song.ctl.forge_edit_active() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(!rt.state.song.ctl.forge_edit_active());
+        assert!(
+            rt.state.notice.contains("verified print ready"),
+            "Forge print failed: {}",
+            rt.state.notice
+        );
+        rt.state.notice.clear();
+        rt.frame(0.016);
+    }
+
+    fn drag_pos(rt: &mut rune::Runtime<Studio>, from: (f32, f32), to: (f32, f32)) {
+        rt.pointer_down(from.0, from.1);
+        rt.pointer_move((from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5);
+        rt.frame(0.016);
+        rt.pointer_move(to.0, to.1);
+        rt.frame(0.016);
+        rt.pointer_up(to.0, to.1);
+        rt.frame(0.016);
+    }
+
+    fn mix_points(rt: &rune::Runtime<Studio>, lane: usize) -> Vec<rizz_engine::mix::Point> {
+        let track = rt.state.song.doc().tracks()[0].as_ref();
+        let patch = rizz_engine::mix::v2::Patch::read(track).unwrap();
+        match lane {
+            0 => patch.volume,
+            1 => patch.pan,
+            2 => patch.cutoff,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn filter_lane_interpolation_is_logarithmic_in_time() {
+        let curve = Curve {
+            points: vec![
+                Point {
+                    tick: 0,
+                    value: 100.,
+                    shape: Shape::Linear,
+                },
+                Point {
+                    tick: 100,
+                    value: 10_000.,
+                    shape: Shape::Linear,
+                },
+            ],
+            log_interpolation: true,
+        };
+        assert!((curve.at(50).unwrap() - 1000.).abs() < 1e-9);
+        let mix_midpoint = mix_value_at(
+            MixAutomationLane::Filter,
+            &[
+                MixPoint {
+                    tick: 0,
+                    value: 100.,
+                },
+                MixPoint {
+                    tick: 100,
+                    value: 10_000.,
+                },
+            ],
+            50,
+        );
+        assert!((mix_midpoint.unwrap() - 1000.).abs() < 1e-4);
+    }
+
+    #[test]
+    fn graphical_mixer_lanes_create_move_delete_undo_and_reopen() -> anyhow::Result<()> {
+        use crate::{Controller, Score};
+        use rune::{Env, Runtime};
+        let folder = std::env::temp_dir().join(format!("mix-points-{}", ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        let file = Controller::create(&folder.join("Song.rizz"))?;
+        let mut studio = Studio::new(Score::load(&file, true)?);
+        studio.switch(Page::Automation);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.state.notice.clear();
+        rt.click("auto-mixer");
+        rt.frame(0.016);
+        let mut expected = Vec::new();
+        for lane in 0..3 {
+            rt.click(&format!("auto-param-{lane}"));
+            rt.frame(0.016);
+            assert!(rt.state.notice.is_empty(), "{}", rt.state.notice);
+            let rect = graph_rect(&rt);
+            let create = graph_pos(rect, 0.25 + lane as f32 * 0.05, 0.50);
+            click_pos(&mut rt, create);
+            assert!(rt.state.notice.is_empty(), "create: {}", rt.state.notice);
+            let created = mix_points(&rt, lane);
+            assert_eq!(created.len(), 1, "lane {lane} creates one point");
+            let undo_before_move = rt.state.song.ctl.undo_stack().undo_len();
+
+            let target = graph_pos(rect, 0.55 + lane as f32 * 0.04, 0.72);
+            drag_pos(&mut rt, create, target);
+            assert!(rt.state.notice.is_empty(), "move: {}", rt.state.notice);
+            let moved = mix_points(&rt, lane);
+            assert_eq!(moved.len(), 1, "lane {lane} move replaces the point");
+            assert_ne!(created[0], moved[0], "lane {lane} move changes the point");
+            assert!(moved[0].tick > created[0].tick);
+            assert_eq!(
+                rt.state.song.ctl.undo_stack().undo_len(),
+                undo_before_move + 1,
+                "one completed graphical move is one undo entry"
+            );
+
+            click_pos(&mut rt, target);
+            rt.click("auto-delete");
+            rt.frame(0.016);
+            assert!(mix_points(&rt, lane).is_empty(), "lane {lane} deletes");
+            assert!(rt.state.song.ctl.undo()?);
+            assert_eq!(mix_points(&rt, lane), moved, "undo restores lane {lane}");
+            expected.push(moved);
+        }
+        let copy = rt.state.song.ctl.save_copy()?;
+        let reopened = Controller::open(copy, true)?;
+        let patch = rizz_engine::mix::v2::Patch::read(reopened.project().tracks()[0].as_ref())
+            .map_err(anyhow::Error::msg)?;
+        assert_eq!(patch.volume, expected[0]);
+        assert_eq!(patch.pan, expected[1]);
+        assert_eq!(patch.cutoff, expected[2]);
+        drop(rt);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    fn effect_points(
+        rt: &rune::Runtime<Studio>,
+        target: DeviceTarget,
+        device: DeviceId,
+        key: &str,
+    ) -> Vec<Point> {
+        rt.state
+            .song
+            .ctl
+            .automation_lane(target, device, key)
+            .unwrap()
+            .points
+    }
+
+    #[test]
+    fn graphical_effect_volume_pan_filter_curves_move_delete_undo_and_reopen() -> anyhow::Result<()>
+    {
+        use crate::{Controller, Score};
+        use rune::{Env, Runtime};
+        let folder = std::env::temp_dir().join(format!("effect-points-{}", ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        let file = Controller::create(&folder.join("Song.rizz"))?;
+        let mut studio = Studio::new(Score::load(&file, true)?);
+        let target = DeviceTarget::Track(studio.song.doc().tracks()[0].id());
+        let gain = studio
+            .song
+            .ctl
+            .insert_builtin(target, 0, BuiltinKind::GainPan)?;
+        let filter = studio
+            .song
+            .ctl
+            .insert_builtin(target, 1, BuiltinKind::Filter)?;
+        studio.switch(Page::Automation);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.state.notice.clear();
+        let mut expected = Vec::new();
+        for (lane, choice, key, device) in [
+            (0, 0, "gain_db", gain),
+            (1, 1, "pan", gain),
+            (2, 2, "freq_hz", filter),
+        ] {
+            rt.click(&format!("auto-param-{choice}"));
+            rt.frame(0.016);
+            let rect = graph_rect(&rt);
+            let create = graph_pos(rect, 0.22 + lane as f32 * 0.04, 0.48);
+            click_pos(&mut rt, create);
+            let created = effect_points(&rt, target, device, key);
+            assert_eq!(created.len(), 1, "{key} creates one point");
+
+            rt.click("auto-curve");
+            rt.frame(0.016);
+            let curved = effect_points(&rt, target, device, key);
+            assert_eq!(curved[0].shape, Shape::Curved, "{key} curve commits");
+
+            let target_pos = graph_pos(rect, 0.56 + lane as f32 * 0.04, 0.70);
+            let undo_before_move = rt.state.song.ctl.undo_stack().undo_len();
+            drag_pos(&mut rt, create, target_pos);
+            let moved = effect_points(&rt, target, device, key);
+            assert_eq!(moved.len(), 1, "{key} move replaces the point");
+            assert_eq!(moved[0].shape, Shape::Curved, "{key} move keeps the curve");
+            assert_ne!(curved, moved, "{key} move changes the point");
+            assert_eq!(
+                rt.state.song.ctl.undo_stack().undo_len(),
+                undo_before_move + 1,
+                "{key} graphical move is one undo entry"
+            );
+            assert!(rt.state.song.ctl.undo()?);
+            assert_eq!(effect_points(&rt, target, device, key), curved);
+            assert!(rt.state.song.ctl.redo()?);
+            assert_eq!(effect_points(&rt, target, device, key), moved);
+
+            click_pos(&mut rt, target_pos);
+            rt.click("auto-delete");
+            rt.frame(0.016);
+            assert!(
+                effect_points(&rt, target, device, key).is_empty(),
+                "{key} deletes"
+            );
+            assert!(rt.state.song.ctl.undo()?);
+            assert_eq!(
+                effect_points(&rt, target, device, key),
+                moved,
+                "undo restores {key}"
+            );
+            expected.push((device, key, moved));
+        }
+        let copy = rt.state.song.ctl.save_copy()?;
+        let reopened = Controller::open(copy, true)?;
+        for (device, key, points) in expected {
+            assert_eq!(
+                reopened.automation_lane(target, device, key)?.points,
+                points,
+                "{key} survives reopen"
+            );
+        }
+        drop(rt);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    #[test]
+    fn graphical_forge_macro_points_curve_move_delete_undo_and_reopen() -> anyhow::Result<()> {
+        use crate::{Controller, Score};
+        use rizzdaw_rune::controller::forge::ForgeEditPoll;
+        use rune::{Env, Runtime};
+        use std::time::Duration;
+        let folder = std::env::temp_dir().join(format!("forge-points-{}", ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        let file = Controller::create(&folder.join("Song.rizz"))?;
+        let mut studio = Studio::new(Score::load(&file, true)?);
+        let track = studio.song.doc().tracks()[0].id();
+        let midi = folder.join("note.mid");
+        std::fs::write(
+            &midi,
+            b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0",
+        )?;
+        studio.song.ctl.import_midi(track, &midi)?;
+        crate::browser_forge::apply(&mut studio, rizz_dsp::forge::presets::ALL[0].name, 0);
+        let mut applied = None;
+        for _ in 0..5_000 {
+            match studio.song.ctl.poll_forge_edit() {
+                ForgeEditPoll::Running => std::thread::sleep(Duration::from_millis(2)),
+                ForgeEditPoll::None => anyhow::bail!("missing Forge print"),
+                ForgeEditPoll::Finished(result) => {
+                    applied = Some(result.map(|done| done.track).map_err(anyhow::Error::msg)?);
+                    break;
+                }
+            }
+        }
+        anyhow::ensure!(applied == Some(track), "Forge print timed out");
+        studio.switch(Page::Automation);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.);
+        rt.state.notice.clear();
+        rt.click("auto-rack");
+        rt.frame(0.016);
+        rt.click("macro-lane-1");
+        rt.frame(0.016);
+        let rect = element_rect(&rt, "macro-lane-graph");
+        let create = graph_pos(rect, 0.25, 0.45);
+        click_pos(&mut rt, create);
+        settle_forge_print(&mut rt);
+        let lane = |rt: &rune::Runtime<Studio>| {
+            rt.state.song.ctl.rack_macro_lane(track, 1).unwrap().points
+        };
+        let created = lane(&rt);
+        assert_eq!(created.len(), 1, "Forge macro graph creates one point");
+
+        rt.click("macro-curve");
+        rt.frame(0.016);
+        settle_forge_print(&mut rt);
+        let curved = lane(&rt);
+        assert_eq!(curved[0].shape, Shape::Curved);
+
+        let target_pos = graph_pos(rect, 0.58, 0.72);
+        let undo_before_move = rt.state.song.ctl.undo_stack().undo_len();
+        drag_pos(&mut rt, create, target_pos);
+        settle_forge_print(&mut rt);
+        let moved = lane(&rt);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].shape, Shape::Curved);
+        assert_ne!(curved, moved);
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before_move + 1,
+            "one completed Forge macro move is one undo entry"
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(lane(&rt), curved);
+        assert!(rt.state.song.ctl.redo()?);
+        assert_eq!(lane(&rt), moved);
+
+        click_pos(&mut rt, target_pos);
+        rt.click("macro-delete");
+        rt.frame(0.016);
+        settle_forge_print(&mut rt);
+        assert!(lane(&rt).is_empty());
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(lane(&rt), moved);
+        let copy = rt.state.song.ctl.save_copy()?;
+        let reopened = Controller::open(copy, true)?;
+        assert_eq!(
+            reopened.rack_macro_lane(track, 1)?.points,
+            moved,
+            "Forge macro lane survives reopen"
+        );
+        drop(rt);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
     }
 
     #[test]

@@ -135,6 +135,33 @@ impl DocumentController {
         self.store_macro_lane(track, lane, "Edit rack macro automation")
     }
 
+    pub(super) fn macro_lane_edit_document(
+        &self,
+        track: TrackId,
+        index: usize,
+        old: Option<Point>,
+        new: Option<Point>,
+    ) -> Result<Option<Document>> {
+        let Resolved { mut lane, .. } = self.resolve_macro_lane(track, index)?;
+        let before = lane.points.clone();
+        if let Some(point) = old {
+            let i = lane
+                .points
+                .iter()
+                .position(|p| *p == point)
+                .context("Point changed · select again")?;
+            lane.points.remove(i);
+        }
+        if let Some(point) = new {
+            ensure!(valid_point(&point), "Invalid macro automation point");
+            lane.put(point).map_err(Error::msg)?;
+        }
+        if lane.points == before {
+            return Ok(None);
+        }
+        self.macro_lane_document(track, lane)
+    }
+
     /// Delete the whole lane in one undoable edit. An already absent lane is a
     /// validated no-op, matching the other controller edit entry points.
     pub fn clear_rack_macro_lane(&mut self, track: TrackId, index: usize) -> Result<()> {
@@ -194,7 +221,7 @@ impl DocumentController {
         self.store_macro_lane(track, merged.clone(), "Record rack macro automation")
     }
 
-    fn store_macro_lane(&mut self, id: TrackId, lane: Lane, label: &'static str) -> Result<()> {
+    fn macro_lane_document(&self, id: TrackId, lane: Lane) -> Result<Option<Document>> {
         let mut tracks = self.project().tracks().to_vec();
         let track = tracks
             .iter_mut()
@@ -210,12 +237,18 @@ impl DocumentController {
         } else if !lane.points.is_empty() {
             lanes.lanes.push(lane);
         } else {
-            return self.audio.ensure_ready();
+            return Ok(None);
         }
         lanes.validate().map_err(Error::msg)?;
         let payload = lanes.apply(track).map_err(Error::msg)?;
         *track = track.as_ref().clone().with_passthrough(payload).into();
-        let next = self.project().as_ref().clone().with_tracks(tracks);
+        Ok(Some(self.project().as_ref().clone().with_tracks(tracks)))
+    }
+
+    fn store_macro_lane(&mut self, id: TrackId, lane: Lane, label: &'static str) -> Result<()> {
+        let Some(next) = self.macro_lane_document(id, lane)? else {
+            return self.audio.ensure_ready();
+        };
         self.audio.rebuild(&next)?;
         self.history.push(label, next.into());
         Ok(())

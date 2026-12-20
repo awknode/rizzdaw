@@ -9,6 +9,7 @@ use rizz_engine::{
         capture::{self, Outcome},
     },
 };
+use rizzdaw_rune::controller::forge::{self, ForgeEdit};
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
 
@@ -209,10 +210,15 @@ fn commit(s: &mut Studio, index: usize, old: Option<Point>, new: Option<Point>) 
     if s.automation.active() {
         return;
     }
-    let Some(track) = s.song.doc().tracks().get(s.track).map(|t| t.id()) else {
+    let Some(owner) = s.song.doc().tracks().get(s.track) else {
         return;
     };
-    s.run(|c| c.edit_rack_macro_lane(track, index, old, new));
+    let track = owner.id();
+    if forge::has_forge(owner) {
+        s.run(|c| c.start_forge_edit(track, ForgeEdit::EditMacroLane { index, old, new }));
+    } else {
+        s.run(|c| c.edit_rack_macro_lane(track, index, old, new));
+    }
     if s.notice.is_empty() {
         s.automation.macro_lanes.index = index - 1;
         s.automation.macro_lanes.tick = new.map(|p| p.tick);

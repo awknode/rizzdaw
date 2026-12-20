@@ -24,9 +24,22 @@ const PRINT_LIMIT: u64 = 64 << 20;
 #[derive(Clone, Debug)]
 pub enum ForgeEdit {
     ApplyDraft(rizz_vm::forge::Request),
-    ApplyPreset { preset: String },
-    SetPatchValue { key: String, value: f64 },
-    SetMacro { index: usize, value: f32 },
+    ApplyPreset {
+        preset: String,
+    },
+    SetPatchValue {
+        key: String,
+        value: f64,
+    },
+    SetMacro {
+        index: usize,
+        value: f32,
+    },
+    EditMacroLane {
+        index: usize,
+        old: Option<rizz_engine::automation::Point>,
+        new: Option<rizz_engine::automation::Point>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -594,6 +607,20 @@ impl DocumentController {
                     Some(slot.slot()),
                     slot.slot(),
                     format!("Adjust Forge macro {}", index + 1),
+                )
+            }
+            ForgeEdit::EditMacroLane { index, old, new } => {
+                let slot = current.context("Track has no Forge instrument")?;
+                ensure!(slot.enabled, "Enable Forge before editing macros");
+                ensure!(!slot.opaque, "Unverified Forge sources cannot be reprinted");
+                let Some(next) = self.macro_lane_edit_document(track, index, old, new)? else {
+                    return self.audio.ensure_ready();
+                };
+                edited = next;
+                (
+                    Some(slot.slot()),
+                    slot.slot(),
+                    "Edit rack macro automation".to_owned(),
                 )
             }
         };
