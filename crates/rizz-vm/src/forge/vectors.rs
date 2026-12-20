@@ -16,9 +16,11 @@ use super::automation::{
     parse_automation_value, serialized_forge_target,
 };
 use super::bank::{
-    PortableBank, PortableBankEntryInput, PortableBankSet, PortableEntryKind, PortablePatch,
-    PortablePatchProvenance, PortableReferenceTarget, portable_entry_identity_key,
-    portable_entry_matches_text, portable_sound_semantically_equal,
+    PortableBank, PortableBankEntryInput, PortableBankSet, PortableEntryKind, PortableImportIssue,
+    PortableImportIssueKind, PortableImportSeverity, PortablePatch, PortablePatchImportReport,
+    PortablePatchProvenance, PortableReferenceTarget, diagnose_forge_import_session,
+    diagnose_portable_patch_import, portable_entry_identity_key, portable_entry_matches_text,
+    portable_sound_semantically_equal,
 };
 use super::browser::{
     factory_browser_frame, factory_browser_view, factory_session_status,
@@ -6902,6 +6904,14 @@ pub struct PortableBankVectorReport {
     pub invalid_patch_rejected: bool,
     pub invalid_provenance_rejected: bool,
     pub implicit_default_digest_differs: bool,
+    pub import_diagnostic_case_count: usize,
+    pub import_diagnostics_exact: bool,
+    pub unsupported_version_import: PortablePatchImportReport,
+    pub invalid_recipe_import: PortablePatchImportReport,
+    pub absent_origin_import: PortablePatchImportReport,
+    pub absent_origin_sound_digest: String,
+    pub malformed_session_issue: PortableImportIssue,
+    pub valid_session_diagnostic_absent: bool,
 }
 
 fn portable_vector_patch(
@@ -7159,8 +7169,99 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         })
         .is_err();
 
+    let unsupported_version_import =
+        diagnose_portable_patch_import(br#"{"version":2,"set":{},"route":[]}"#);
+    let invalid_recipe_import = diagnose_portable_patch_import(
+        br#"{"version":1,"set":{"osc1.table":"Not a recipe"},"route":[]}"#,
+    );
+    let absent_origin_bytes = serde_json::to_vec(gamma_patch.patch())
+        .map_err(|error| format!("portable bank absent-origin encode: {error}"))?;
+    let absent_origin_import = diagnose_portable_patch_import(&absent_origin_bytes);
+    let absent_origin_sound_digest = absent_origin_import
+        .patch()
+        .map(|patch| patch.sound_digest().to_owned())
+        .unwrap_or_default();
+    let session_target = Target {
+        track: rizz_core::TrackId::new(),
+        slot: DeviceId::new(),
+        revision: 91,
+    };
+    let malformed_session_track = workflow_track(session_target, "not json".into());
+    let malformed_session_issue = diagnose_forge_import_session(&malformed_session_track, 91)
+        .ok_or("portable bank diagnostic accepted a malformed session")?;
+    let valid_session_patch = rizz_dsp::forge::presets::find("Rain Chain")
+        .ok_or("portable bank diagnostic missing Rain Chain")?
+        .patch_json();
+    let valid_session_track = workflow_track(session_target, valid_session_patch);
+    let valid_session_diagnostic_absent =
+        diagnose_forge_import_session(&valid_session_track, 91).is_none();
+    let import_issue = |issue: Option<&PortableImportIssue>,
+                        kind: PortableImportIssueKind,
+                        severity: PortableImportSeverity,
+                        visual: &str,
+                        blocked: bool| {
+        issue.is_some_and(|issue| {
+            issue.kind == kind
+                && issue.severity == severity
+                && issue.visual_text == visual
+                && issue.accessibility_text.contains(match kind {
+                    PortableImportIssueKind::UnsupportedVersion => {
+                        "Unsupported portable Forge patch version"
+                    }
+                    PortableImportIssueKind::InvalidRecipe => "Invalid portable Forge patch recipe",
+                    PortableImportIssueKind::AbsentOrigin => "no origin metadata",
+                    PortableImportIssueKind::MalformedSession => "Malformed Forge editor session",
+                })
+                && issue.import_blocked == blocked
+                && issue.nonmutating
+        })
+    };
+    let unsupported_issue = unsupported_version_import.issues.first();
+    let invalid_recipe_issue = invalid_recipe_import.issues.first();
+    let absent_origin_issue = absent_origin_import.issues.first();
+    let import_diagnostics_exact = unsupported_version_import.issues.len() == 1
+        && !unsupported_version_import.can_import
+        && unsupported_version_import.patch().is_none()
+        && import_issue(
+            unsupported_issue,
+            PortableImportIssueKind::UnsupportedVersion,
+            PortableImportSeverity::Error,
+            "Unsupported Forge patch version · import blocked",
+            true,
+        )
+        && invalid_recipe_import.issues.len() == 1
+        && !invalid_recipe_import.can_import
+        && invalid_recipe_import.patch().is_none()
+        && import_issue(
+            invalid_recipe_issue,
+            PortableImportIssueKind::InvalidRecipe,
+            PortableImportSeverity::Error,
+            "Invalid Forge patch recipe · import blocked",
+            true,
+        )
+        && absent_origin_import.issues.len() == 1
+        && absent_origin_import.can_import
+        && absent_origin_import.patch().is_some()
+        && absent_origin_sound_digest.len() == 48
+        && import_issue(
+            absent_origin_issue,
+            PortableImportIssueKind::AbsentOrigin,
+            PortableImportSeverity::Warning,
+            "No origin metadata · embedded custom sound",
+            false,
+        )
+        && malformed_session_issue.kind == PortableImportIssueKind::MalformedSession
+        && malformed_session_issue.severity == PortableImportSeverity::Error
+        && malformed_session_issue.visual_text == "Malformed Forge editor session · import blocked"
+        && malformed_session_issue
+            .accessibility_text
+            .contains("Malformed Forge editor session")
+        && malformed_session_issue.import_blocked
+        && malformed_session_issue.nonmutating
+        && valid_session_diagnostic_absent;
+
     let report = PortableBankVectorReport {
-        contract: "portable patches are self-contained; hosts supply durable bank and entry keys while the shared contract fingerprints ordered bank content, never uses display names as identity, disambiguates duplicate labels deterministically, preserves missing favourites as missing, and distinguishes embedded custom, exact/modified references, ambiguous duplicate references and missing references without claiming the embedded sound is unavailable",
+        contract: "portable patches are self-contained; hosts supply durable bank and entry keys while the shared contract fingerprints ordered bank content, never uses display names as identity, disambiguates duplicate labels deterministically, preserves missing favourites as missing, and distinguishes embedded custom, exact/modified references, ambiguous duplicate references and missing references without claiming the embedded sound is unavailable; import diagnostics distinguish unsupported versions, invalid recipes, absent origin metadata and malformed editor sessions without mutating the current sound",
         factory_entry_count: factory_bank.entry_count(),
         factory_fingerprint: factory_bank.fingerprint.clone(),
         factory_fingerprint_len: factory_bank.fingerprint.len(),
@@ -7193,6 +7294,14 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         invalid_provenance_rejected: invalid_provenance,
         implicit_default_digest_differs: implicit_exact_patch.sound_digest()
             != gamma_patch.sound_digest(),
+        import_diagnostic_case_count: 4,
+        import_diagnostics_exact,
+        unsupported_version_import,
+        invalid_recipe_import,
+        absent_origin_import,
+        absent_origin_sound_digest,
+        malformed_session_issue,
+        valid_session_diagnostic_absent,
     };
 
     let case = |id: &str| {
@@ -7299,6 +7408,9 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         || !report.duplicate_json_key_rejected
         || !report.invalid_patch_rejected
         || !report.invalid_provenance_rejected
+        || report.import_diagnostic_case_count != 4
+        || !report.import_diagnostics_exact
+        || !report.valid_session_diagnostic_absent
     {
         return Err(format!(
             "portable bank vector semantic mismatch: {}",

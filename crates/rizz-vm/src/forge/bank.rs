@@ -6,10 +6,15 @@
 //! decodes/validates patch JSON without inventing a container format, gives
 //! banks and entries stable host-supplied identities plus content fingerprints,
 //! disambiguates duplicate display names, and classifies embedded patches as
-//! referenced, missing-reference or embedded-custom sounds. Everything here is
-//! control-thread presentation data; no DSP or synthesis behavior is duplicated.
+//! referenced, missing-reference or embedded-custom sounds. Import diagnostics
+//! classify unsupported versions, invalid recipes, absent origin metadata and
+//! malformed editor sessions without mutating the current sound. Everything
+//! here is control-thread presentation data; no DSP or synthesis behavior is
+//! duplicated.
 
+use super::editor::SlotEditor;
 use super::{Draft, Mapping, Target, validate};
+use rizz_core::Track;
 use rizz_dsp::forge::params::DESCRIPTORS;
 use serde::Serialize;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -299,6 +304,15 @@ pub struct PortablePatch {
     sound_digest: String,
 }
 
+fn decode_strict_patch_json(bytes: &[u8]) -> Result<Value, String> {
+    if bytes.len() > PORTABLE_PATCH_JSON_LIMIT {
+        return Err("Portable Forge patch JSON exceeds 128 KiB".into());
+    }
+    Ok(serde_json::from_slice::<StrictJson>(bytes)
+        .map_err(|e| format!("Invalid portable Forge patch JSON: {e}"))?
+        .0)
+}
+
 impl PortablePatch {
     /// Validate an already decoded canonical patch value. Hosts that decode
     /// through a stricter shared runtime path may use this directly; no
@@ -333,13 +347,7 @@ impl PortablePatch {
     /// This is patch decoding only: host container/session formats remain
     /// owned by the host and shared runtime adapters.
     pub fn decode_json(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() > PORTABLE_PATCH_JSON_LIMIT {
-            return Err("Portable Forge patch JSON exceeds 128 KiB".into());
-        }
-        let patch = serde_json::from_slice::<StrictJson>(bytes)
-            .map_err(|e| format!("Invalid portable Forge patch JSON: {e}"))?
-            .0;
-        Self::from_patch(patch)
+        Self::from_patch(decode_strict_patch_json(bytes)?)
     }
 
     pub fn patch(&self) -> &Value {
@@ -360,6 +368,199 @@ impl PortablePatch {
     pub fn sound_digest(&self) -> &str {
         &self.sound_digest
     }
+}
+
+/// Machine-stable category for portable Forge patch/session import
+/// diagnostics. These categories classify validation only; they do not define
+/// a container format or authorize mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortableImportIssueKind {
+    UnsupportedVersion,
+    InvalidRecipe,
+    AbsentOrigin,
+    MalformedSession,
+}
+
+/// Whether the diagnostic blocks the import. An absent origin is deliberately
+/// a warning because portable patches are self-contained embedded sounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortableImportSeverity {
+    Error,
+    Warning,
+}
+
+/// Canonical visual/accessibility diagnostic for one nonmutating import
+/// validation failure or warning. Hosts own dialog chrome, file identity and
+/// focus recovery, but must preserve the machine kind and blocked/available
+/// distinction.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortableImportIssue {
+    pub kind: PortableImportIssueKind,
+    pub severity: PortableImportSeverity,
+    pub detail: String,
+    pub visual_text: String,
+    pub accessibility_text: String,
+    pub import_blocked: bool,
+    pub nonmutating: bool,
+}
+
+fn portable_import_issue(
+    kind: PortableImportIssueKind,
+    detail: impl Into<String>,
+) -> PortableImportIssue {
+    let detail = detail.into();
+    let (severity, visual_text, spoken) = match kind {
+        PortableImportIssueKind::UnsupportedVersion => (
+            PortableImportSeverity::Error,
+            "Unsupported Forge patch version · import blocked",
+            format!(
+                "Unsupported portable Forge patch version. {detail}. Import is blocked; the current sound remains unchanged."
+            ),
+        ),
+        PortableImportIssueKind::InvalidRecipe => (
+            PortableImportSeverity::Error,
+            "Invalid Forge patch recipe · import blocked",
+            format!(
+                "Invalid portable Forge patch recipe. {detail}. Import is blocked; the current sound remains unchanged."
+            ),
+        ),
+        PortableImportIssueKind::AbsentOrigin => (
+            PortableImportSeverity::Warning,
+            "No origin metadata · embedded custom sound",
+            format!(
+                "Portable Forge patch has no origin metadata. {detail}. It can import as a self-contained embedded custom sound."
+            ),
+        ),
+        PortableImportIssueKind::MalformedSession => (
+            PortableImportSeverity::Error,
+            "Malformed Forge editor session · import blocked",
+            format!(
+                "Malformed Forge editor session. {detail}. Import is blocked; the current sound remains unchanged."
+            ),
+        ),
+    };
+    PortableImportIssue {
+        kind,
+        severity,
+        detail,
+        visual_text: visual_text.into(),
+        accessibility_text: spoken,
+        import_blocked: severity == PortableImportSeverity::Error,
+        nonmutating: true,
+    }
+}
+
+/// Nonmutating diagnostic result for one portable patch payload. The decoded
+/// patch is available to consumers but omitted from serialized vector reports
+/// so diagnostics do not duplicate the complete sound payload.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortablePatchImportReport {
+    #[serde(skip)]
+    patch: Option<PortablePatch>,
+    pub issues: Vec<PortableImportIssue>,
+    pub can_import: bool,
+}
+
+impl PortablePatchImportReport {
+    pub fn patch(&self) -> Option<&PortablePatch> {
+        self.patch.as_ref()
+    }
+
+    pub fn into_patch(self) -> Option<PortablePatch> {
+        self.patch
+    }
+}
+
+/// Classify portable patch JSON without mutating editor or host state. This
+/// uses the same strict duplicate-key decode and canonical patch validation
+/// as [`PortablePatch::decode_json`], but exposes stable machine categories
+/// for consistent host error presentation. Container envelopes remain
+/// host-owned and are not interpreted here.
+pub fn diagnose_portable_patch_import(bytes: &[u8]) -> PortablePatchImportReport {
+    let finish = |patch: Option<PortablePatch>, issues: Vec<PortableImportIssue>| {
+        let can_import = patch.is_some()
+            && issues
+                .iter()
+                .all(|issue| issue.severity != PortableImportSeverity::Error);
+        PortablePatchImportReport {
+            patch,
+            issues,
+            can_import,
+        }
+    };
+    let patch = match decode_strict_patch_json(bytes) {
+        Ok(patch) => patch,
+        Err(error) => {
+            return finish(
+                None,
+                vec![portable_import_issue(
+                    PortableImportIssueKind::InvalidRecipe,
+                    error,
+                )],
+            );
+        }
+    };
+    let Some(object) = patch.as_object() else {
+        return finish(
+            None,
+            vec![portable_import_issue(
+                PortableImportIssueKind::InvalidRecipe,
+                "Portable Forge patch must be a JSON object",
+            )],
+        );
+    };
+    match object.get("version") {
+        Some(version) if version.as_u64() == Some(1) => {}
+        Some(version) => {
+            return finish(
+                None,
+                vec![portable_import_issue(
+                    PortableImportIssueKind::UnsupportedVersion,
+                    format!("Expected Forge patch version 1; found {version}"),
+                )],
+            );
+        }
+        None => {
+            return finish(
+                None,
+                vec![portable_import_issue(
+                    PortableImportIssueKind::InvalidRecipe,
+                    "Portable Forge patch is missing its version field",
+                )],
+            );
+        }
+    }
+    match PortablePatch::from_patch(patch) {
+        Err(error) => finish(
+            None,
+            vec![portable_import_issue(
+                PortableImportIssueKind::InvalidRecipe,
+                error,
+            )],
+        ),
+        Ok(patch) => {
+            let mut issues = Vec::new();
+            if patch.provenance().is_none() {
+                issues.push(portable_import_issue(
+                    PortableImportIssueKind::AbsentOrigin,
+                    "The patch has no preset provenance token",
+                ));
+            }
+            finish(Some(patch), issues)
+        }
+    }
+}
+
+/// Preflight whether the current typed native Forge slot can open an editor
+/// session for an import. This is a read-only diagnostic only; consumers must
+/// still use exact `SlotEditor` validation at publication because host state
+/// can change after preflight.
+pub fn diagnose_forge_import_session(track: &Track, revision: u64) -> Option<PortableImportIssue> {
+    SlotEditor::open(track, revision)
+        .err()
+        .map(|error| portable_import_issue(PortableImportIssueKind::MalformedSession, error))
 }
 
 fn valid_identity_component(text: &str, what: &str) -> Result<String, String> {

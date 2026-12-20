@@ -3250,6 +3250,12 @@ fn portable_bank_vectors_cover_identity_duplicates_provenance_and_favourites() {
     );
     assert!(report.duplicate_json_key_rejected);
     assert!(report.invalid_patch_rejected);
+    assert!(report.import_diagnostics_exact);
+    assert!(!report.unsupported_version_import.can_import);
+    assert!(!report.invalid_recipe_import.can_import);
+    assert!(report.absent_origin_import.can_import);
+    assert_eq!(report.absent_origin_sound_digest.len(), 48);
+    assert!(report.valid_session_diagnostic_absent);
 }
 
 #[test]
