@@ -18,6 +18,7 @@ pub struct State {
     pub ghost: Option<Vec<[f32; 4]>>,
     pub(super) drag: Option<ClipDrag>,
     pub(super) trim_drag: Option<ClipTrim>,
+    pub(super) fade_drag: Option<ClipFade>,
     /// Open arrangement/browser context menu, if any.
     pub(super) context: ctxmenu::State,
     /// Arrangement insertion point while a browser file drag is overhead.
@@ -190,6 +191,98 @@ impl ClipTrim {
     pub fn commit(self, s: &mut Studio, delta: i64) {
         if delta != 0 {
             s.run(|ctl| ctl.trim_clip(self.clip, self.edge, delta));
+        }
+    }
+}
+
+/// Which end of a clip a fade handle governs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FadeEdge {
+    In,
+    Out,
+}
+
+/// One fade-handle gesture. Like trims and moves, the document is not edited
+/// while the pointer travels: the clip overlay previews the bounded fade
+/// length live and one undoable `SetFade` command commits on release. The
+/// shared fade edit carries both ends atomically, so the end the pointer
+/// never touched — and the curve shape — survive every commit intact, and a
+/// cancelled gesture restores both ends exactly by never having written.
+pub(super) struct ClipFade {
+    doc: Arc<rizz_core::Document>,
+    clip: rizz_core::ClipId,
+    edge: FadeEdge,
+    fade_in: i64,
+    fade_out: i64,
+    shape: FadeShape,
+    length: i64,
+    preview: i64,
+}
+
+impl ClipFade {
+    pub fn begin(s: &Studio, clip: rizz_core::ClipId, row: usize, edge: FadeEdge) -> Option<Self> {
+        let doc = s.song.doc().clone();
+        let clip_ref = doc.tracks().get(row)?.clip(clip)?;
+        let fade_in = clip_ref.fade_in().get();
+        let fade_out = clip_ref.fade_out().get();
+        let shape = clip_ref.fade_shape();
+        let length = clip_ref.length().get();
+        Some(Self {
+            doc,
+            clip,
+            edge,
+            fade_in,
+            fade_out,
+            shape,
+            length,
+            preview: match edge {
+                FadeEdge::In => fade_in,
+                FadeEdge::Out => fade_out,
+            },
+        })
+    }
+
+    pub fn valid(&self, s: &Studio, clip: rizz_core::ClipId) -> bool {
+        self.clip == clip && Arc::ptr_eq(&self.doc, s.song.doc())
+    }
+
+    pub fn clip(&self) -> rizz_core::ClipId {
+        self.clip
+    }
+
+    /// The effective fade lengths shown while the gesture travels: the
+    /// dragged end follows the preview, the other end never moves.
+    pub fn lengths(&self) -> (i64, i64) {
+        match self.edge {
+            FadeEdge::In => (self.preview, self.fade_out),
+            FadeEdge::Out => (self.fade_in, self.preview),
+        }
+    }
+
+    /// Bound a requested fade length by silence and the shared contract:
+    /// both ends together never exceed the clip length.
+    pub fn bounded(&self, raw: i64) -> i64 {
+        let other = match self.edge {
+            FadeEdge::In => self.fade_out,
+            FadeEdge::Out => self.fade_in,
+        };
+        raw.clamp(0, (self.length - other).max(0))
+    }
+
+    /// Move the preview by a signed delta from the length the dragged end
+    /// had when the gesture began, bounded by silence and the other end.
+    pub fn slide(&mut self, delta: i64) {
+        let base = match self.edge {
+            FadeEdge::In => self.fade_in,
+            FadeEdge::Out => self.fade_out,
+        };
+        self.preview = self.bounded(base + delta);
+    }
+
+    pub fn commit(self, s: &mut Studio) {
+        let (fade_in, fade_out) = self.lengths();
+        if (fade_in, fade_out) != (self.fade_in, self.fade_out) {
+            s.run(|ctl| ctl.set_fade(self.clip, fade_in, fade_out, self.shape));
         }
     }
 }

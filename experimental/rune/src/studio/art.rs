@@ -1303,11 +1303,60 @@ impl Palette {
                     build()
                 };
                 item = item.child(leaf);
+                let grips_exposed = cw >= 24. * u && editable;
+                // Fade overlay: the committed fade regions are always drawn
+                // when present, and while a fade gesture travels the same
+                // drawing follows the preview lengths — what the pointer
+                // shows is exactly what release commits. Corner triangles
+                // mark the drag handles whenever the grips are exposed.
+                let preview_fades = s
+                    .edit
+                    .fade_drag
+                    .as_ref()
+                    .filter(|drag| drag.clip() == clip_id)
+                    .map(|drag| drag.lengths());
+                let (fade_in_len, fade_out_len) =
+                    preview_fades.unwrap_or((c.fade_in().get(), c.fade_out().get()));
+                if grips_exposed || fade_in_len > 0 || fade_out_len > 0 {
+                    let mut overlay = Shape::new();
+                    let plot_top = title;
+                    let plot_bottom = title + ch_art;
+                    let active = preview_fades.is_some();
+                    let zone = fg.alpha(0.16);
+                    let slope = if active { self.accent } else { fg.alpha(0.85) };
+                    if fade_in_len > 0 {
+                        let x0 = plot.offset;
+                        let x1 = fade_in_len as f32 * plot.ppt + plot.offset;
+                        overlay = overlay
+                            .fill([[x0, plot_top], [x1, plot_top], [x0, plot_bottom]], zone)
+                            .stroke([[x0, plot_bottom], [x1, plot_top]], 1.4 * u, slope);
+                    }
+                    if fade_out_len > 0 {
+                        let x2 = (c.length().get() - fade_out_len) as f32 * plot.ppt + plot.offset;
+                        let x3 = c.length().get() as f32 * plot.ppt + plot.offset;
+                        overlay = overlay
+                            .fill([[x2, plot_top], [x3, plot_top], [x3, plot_bottom]], zone)
+                            .stroke([[x2, plot_top], [x3, plot_bottom]], 1.4 * u, slope);
+                    }
+                    if grips_exposed {
+                        let tri = 7. * u;
+                        let hint = fg.alpha(0.55);
+                        overlay = overlay
+                            .fill([[0., 0.], [tri, 0.], [0., tri]], hint)
+                            .fill([[cw, 0.], [cw - tri, 0.], [cw, tri]], hint);
+                    }
+                    item = item.child(
+                        canvas(overlay.view_box(cw, ch))
+                            .key(format!("clip-fades-{}", c.id()))
+                            .size(cw, ch)
+                            .absolute(0., 0.),
+                    );
+                }
                 // Desktop edge trimming: the outer few points of a clip are
                 // resize grips. The move gesture still owns the middle of the
                 // clip; the grips preview one bounded trim and commit a single
                 // undoable trim command on release.
-                if cw >= 24. * u && editable {
+                if grips_exposed {
                     let grip = (8. * u).min(cw * 0.25);
                     let clip_name = c.name().to_owned();
                     let clip_row = i;
@@ -1395,6 +1444,83 @@ impl Palette {
                                                 Some(Vec::new())
                                             };
                                         s.edit.trim_drag = Some(trim);
+                                    }
+                                }),
+                        );
+                    }
+                    // Fade handles ride the top corners above the trim grips:
+                    // a short horizontal strip each, layered after the trim
+                    // grips so the overlap zone belongs to the fade. The
+                    // gesture never writes the document while travelling —
+                    // the overlay previews the bounded length linked to the
+                    // pointer, cancel drops the state with both ends exactly
+                    // as they were, and release commits one undoable fade
+                    // edit carrying both ends atomically.
+                    let fade_h = (12. * u).min(ch * 0.5);
+                    for (edge, suffix, edge_x) in [
+                        (super::edit::FadeEdge::In, "in", 0.),
+                        (super::edit::FadeEdge::Out, "out", cw - grip),
+                    ] {
+                        let grip_name = format!(
+                            "Fade {} of {}: {}, bar {:.2}",
+                            if suffix == "in" { "in" } else { "out" },
+                            t.name(),
+                            clip_name,
+                            1. + c.start().get() as f32 / BAR
+                        );
+                        item = item.child(
+                            el().key(format!("fade-clip-{}-{suffix}", c.id()))
+                                .absolute(edge_x, 0.)
+                                .size(grip, fade_h)
+                                .hit()
+                                .cursor(rune::Cursor::ResizeEw)
+                                .role("button")
+                                .label(format!(
+                                    "{grip_name}. Drag horizontally to adjust the fade length."
+                                ))
+                                .focusable(false)
+                                .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                                    s.select_clip(clip_row, clip_index);
+                                    tx.instant();
+                                    tx.focus("arrangement", false);
+                                })
+                                .pointer_buttons([rune::PointerButton::Primary])
+                                .on_drag(move |s: &mut Studio, d, tx| {
+                                    tx.instant();
+                                    s.edit.ghost = None;
+                                    if d.phase == rune::Phase::Down {
+                                        s.edit.drag = None;
+                                        s.edit.trim_drag = None;
+                                        s.edit.fade_drag = if editable {
+                                            super::edit::ClipFade::begin(s, clip_id, i, edge)
+                                        } else {
+                                            None
+                                        };
+                                        return;
+                                    }
+                                    let Some(mut fade) = s.edit.fade_drag.take() else {
+                                        return;
+                                    };
+                                    if d.cancelled() || !fade.valid(s, clip_id) {
+                                        return;
+                                    }
+                                    if d.dx.abs() <= 4. {
+                                        if d.phase != rune::Phase::Up {
+                                            s.edit.fade_drag = Some(fade);
+                                        }
+                                        return;
+                                    }
+                                    let ticks = (d.dx / ppt).round() as i64;
+                                    let delta = match edge {
+                                        super::edit::FadeEdge::In => ticks,
+                                        super::edit::FadeEdge::Out => -ticks,
+                                    };
+                                    fade.slide(delta);
+                                    if d.phase == rune::Phase::Up {
+                                        fade.commit(s);
+                                        tx.focus("arrangement", false);
+                                    } else {
+                                        s.edit.fade_drag = Some(fade);
                                     }
                                 }),
                         );
@@ -2249,6 +2375,199 @@ mod tests {
         assert_eq!(
             rt.state.song.doc().tracks()[0].clips()[0].start(),
             before.start()
+        );
+        Ok(())
+    }
+
+    /// Fade grips ride the top corners of a wide clip: discoverable,
+    /// named and out of the tab order exactly like the trim grips.
+    #[test]
+    fn fade_grips_are_named_accessible_nonfocusable_buttons() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let clips: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("clip-") && !k.contains("trim"))
+                    && !e.exiting
+                    && e.rect[2] > 30.
+            })
+            .collect();
+        assert!(!clips.is_empty(), "wide fixture clips exist");
+        let elements = rt.elements();
+        let mut names = std::collections::HashSet::new();
+        for clip in &clips {
+            let id = clip.key.as_deref().unwrap().trim_start_matches("clip-");
+            for suffix in ["in", "out"] {
+                let key = format!("fade-clip-{id}-{suffix}");
+                let Some(grip) = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key.as_str()))
+                else {
+                    continue;
+                };
+                assert!(!grip.focusable, "{key} must stay out of the tab order");
+                let name = grip.label.clone().unwrap_or_default();
+                assert!(
+                    name.contains("Fade") && name.contains("bar"),
+                    "{key} carries a descriptive unique name, got {name:?}"
+                );
+                assert!(names.insert(name), "grip names must be unique");
+            }
+        }
+        assert!(!names.is_empty(), "at least one fade grip is exposed");
+        Ok(())
+    }
+
+    /// Dragging the fade-in handle right shows a linked preview on the clip
+    /// while the document stays untouched, then commits exactly one undoable
+    /// fade edit on release; the untouched end survives intact.
+    #[test]
+    fn fade_in_handle_drag_previews_then_commits_one_undo() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let id = clip.id();
+        let key = format!("fade-clip-{id}-in");
+        let grip = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting)
+            .expect("the fade-in grip is mounted on a wide clip");
+        let x = grip.rect[0] + grip.rect[2] * 0.5;
+        let y = grip.rect[1] + grip.rect[3] * 0.5;
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        assert!(
+            rt.state.edit.fade_drag.is_some(),
+            "the top-corner grip starts a fade gesture"
+        );
+        rt.pointer_move(x + 48., y);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].fade_in(),
+            clip.fade_in(),
+            "the document is untouched until pointer-up"
+        );
+        assert!(
+            rt.state
+                .edit
+                .fade_drag
+                .as_ref()
+                .is_some_and(|drag| drag.lengths().0 != clip.fade_in().get()),
+            "the drag previews a bounded fade length linked to the pointer"
+        );
+        rt.pointer_move(x + 48., y);
+        rt.pointer_up(x + 48., y);
+        rt.frame(0.016);
+        let after = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(rt.state.edit.fade_drag.is_none());
+        assert!(
+            after.fade_in() > clip.fade_in(),
+            "dragging the fade-in handle right lengthens the fade-in: {}",
+            rt.state.notice
+        );
+        assert_eq!(
+            after.fade_out(),
+            clip.fade_out(),
+            "the untouched end survives the commit intact"
+        );
+        assert_eq!(
+            after.fade_shape(),
+            clip.fade_shape(),
+            "the committed edit preserves the fade shape"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole drag is exactly one undo entry"
+        );
+        assert!(rt.state.song.ctl.undo()?, "one undo reverts the drag");
+        let reverted = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert_eq!(reverted.fade_in(), clip.fade_in());
+        assert_eq!(reverted.fade_out(), clip.fade_out());
+        Ok(())
+    }
+
+    /// Dragging the fade-out handle left lengthens the fade-out, clamped
+    /// against the other end, and cancelling mid-travel restores BOTH ends
+    /// exactly — no partial write, no undo entry.
+    #[test]
+    fn fade_out_drag_clamps_and_cancel_restores_both_ends() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let id = clip.id();
+        // Give the clip a real fade-out first so cancellation has something
+        // meaningful to preserve on the untouched end.
+        let existing_out = clip.length().get() / 4;
+        rt.state
+            .song
+            .ctl
+            .set_fade(id, 0, existing_out, clip.fade_shape())?;
+        rt.frame(0.016);
+        let key = format!("fade-clip-{id}-out");
+        let grip = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting)
+            .expect("the fade-out grip is mounted on a wide clip");
+        let x = grip.rect[0] + grip.rect[2] * 0.5;
+        let y = grip.rect[1] + grip.rect[3] * 0.5;
+
+        // A long leftward travel clamps against the clip length instead of
+        // crossing into the other end or going negative.
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 2000., y);
+        rt.frame(0.016);
+        rt.pointer_up(x - 2000., y);
+        rt.frame(0.016);
+        let faded = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(
+            faded.fade_out().get() <= faded.length().get() - faded.fade_in().get(),
+            "fade-out is clamped so both ends fit inside the clip"
+        );
+        assert!(
+            faded.fade_out().get() > existing_out,
+            "the leftward drag lengthened the fade-out"
+        );
+        assert_eq!(faded.fade_in().get(), 0, "the fade-in end is untouched");
+
+        // Cancel mid-travel: both ends stay exactly as committed above and
+        // the undo history gains nothing.
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 32., y);
+        rt.frame(0.016);
+        assert!(rt.state.edit.fade_drag.is_some());
+        rt.cancel_pointer();
+        rt.frame(0.016);
+        assert!(
+            rt.state.edit.fade_drag.is_none(),
+            "cancel drops the gesture"
+        );
+        let cancelled = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert_eq!(
+            cancelled.fade_in(),
+            faded.fade_in(),
+            "cancel restores the fade-in end exactly"
+        );
+        assert_eq!(
+            cancelled.fade_out(),
+            faded.fade_out(),
+            "cancel restores the fade-out end exactly"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "a cancelled drag never reaches the undo history"
         );
         Ok(())
     }
