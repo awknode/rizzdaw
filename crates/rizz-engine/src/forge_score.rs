@@ -19,6 +19,73 @@ const PATTERN: &str = "org.rizzdaw.pattern";
 const FORGE: &str = "org.rizzdaw.forge";
 const MAX_NOTES: usize = 4096;
 
+/// Fully playable source ticks for a pattern placement. An onset may be at
+/// `start`; a release may equal `end`. Do not round a partial edge outward.
+/// This is an editing bound, not a reason to discard archived notes.
+#[must_use]
+pub fn midi_tick_window(
+    clip: &Clip,
+    map: &ConstantTempoMap,
+    native_rate: u32,
+    ticks: i64,
+) -> Option<std::ops::Range<i64>> {
+    if native_rate == 0 || ticks <= 0 {
+        return None;
+    }
+    let src = rescale(clip.source_offset().get(), map.sample_rate(), native_rate);
+    let duration = map
+        .ticks_to_samples(clip.end())
+        .get()
+        .checked_sub(map.ticks_to_samples(clip.start()).get())?;
+    let end = src.checked_add(duration)?;
+    if duration <= 0 {
+        return None;
+    }
+    if src == 0 {
+        return Some(0..ticks.min(clip.length().get()));
+    }
+    let clock = crate::synth::PatternClock::new(clip, map, src)?;
+    // Monotonic endpoint searches, including offsets between tick edges.
+    let lower = |frame: i64| -> Option<i64> {
+        let (mut lo, mut hi) = (0, ticks);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if clock.frame(mid)? < frame {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(lo)
+    };
+    let first = lower(src)?;
+    let mut last = lower(end)?;
+    if clock.frame(last)? > end {
+        last = last.checked_sub(1)?;
+    }
+    (first < last).then_some(first..last)
+}
+
+#[test]
+fn midi_tick_window_preserves_sub_tick_slips_across_rates() {
+    let map = ConstantTempoMap::new(rizz_core::TempoBpm::new(120.).unwrap(), 48_000).unwrap();
+    // 44,100 native frames are 1,920 ticks. The adjacent native frames
+    // become +/- one playback sample, insufficient for one more whole tick.
+    let clip = Clip::new(ClipId::new(), MediaId::new(), Ticks(3000), Ticks(960)).unwrap();
+    for (src, expected) in [
+        (44_099, 1920..2879),
+        (44_100, 1920..2880),
+        (44_101, 1921..2880),
+    ] {
+        let slipped = clip.clone().with_source_offset(Samples(src)).unwrap();
+        assert_eq!(
+            midi_tick_window(&slipped, &map, 44_100, 3840),
+            Some(expected)
+        );
+        assert_eq!(midi_tick_window(&slipped, &map, 44_100, 960), None);
+    }
+}
+
 /// Absolute trimmed half-open frame interval; note_tick is the *original*
 /// project tick before trimming. Lanes are zero-based; velocity is MIDI 1–127.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]

@@ -394,12 +394,15 @@ fn selected_note_index(s: &Studio, clip: &Arc<Clip>) -> Option<usize> {
         .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i))
 }
 
-/// The step-entry cursor position for `clip`: zero until the first insert.
+/// Default to the first fully playable tick, including sub-tick source slips.
 fn step_tick(s: &Studio, clip: &Arc<Clip>) -> i64 {
+    let window = s.song.ctl.midi_window(clip);
     s.notes
         .step_cursor
         .filter(|(id, _)| *id == clip.id())
-        .map_or(0, |(_, tick)| tick)
+        .map_or(window.start, |(_, tick)| {
+            tick.clamp(window.start, window.end)
+        })
 }
 
 fn choose_note(s: &mut Studio, tx: &mut rune::Tx, index: usize) -> bool {
@@ -718,7 +721,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         ));
         items.push((
             "notes-step-insert".to_owned(),
-            grid.step_fits(clip, tick, duration),
+            grid.step_fits(&s.song.ctl.midi_window(clip), tick, duration),
         ));
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
@@ -854,7 +857,7 @@ fn step_insert(s: &mut Studio) {
     let tick = step_tick(s, &source);
     let key = s.notes.step_key.unwrap_or(60);
     let duration = s.notes.step_duration.unwrap_or(480);
-    if !grid.step_fits(&source, tick, duration) {
+    if !grid.step_fits(&s.song.ctl.midi_window(&source), tick, duration) {
         s.notice = "Step cannot fit in the playable clip · adjust the duration or trim".into();
         return;
     }
@@ -1203,10 +1206,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // put. In slim mode Snap sits directly beside the right-anchored append.
     let slim = w < 850. * u;
     let snap_x = w - if slim { 456. } else { 678. } * u;
-    let summary_x = w - 772. * u;
+    let summary_x = (w - 1036. * u).max(160. * u);
     // At intermediate widths the clip arrows and Snap fit, but showing
     // the selection summary as well would leave no room for the title.
-    let show_summary = !slim && summary_x >= 160. * u;
+    let show_summary = !slim && snap_x - summary_x >= 168. * u;
     let title_end = if show_summary { summary_x } else { snap_x };
     let clip_nav = !rizz_engine::freeze::is_frozen(track)
         && current(s).is_some_and(|clip| Controller::midi_grid(clip).is_ok());
@@ -1390,19 +1393,35 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(w - 400. * u, 10. * u),
         );
     }
+    if show_summary {
+        let selection = if selected.is_some() {
+            format!(" · {} selected", s.notes.batch.count())
+        } else {
+            String::new()
+        };
+        let right = if selected.is_some() {
+            snap_x
+        } else {
+            w - 500. * u
+        };
+        let available = right - summary_x - 4. * u;
+        let count = format!("{} notes{selection}", grid.notes.len());
+        let label = if available >= 330. * u {
+            format!("{} · {count} · {} ticks / step", grid.tone, grid.step)
+        } else if selected.is_some() && available < 210. * u {
+            format!("{} / {} selected", s.notes.batch.count(), grid.notes.len())
+        } else {
+            count
+        };
+        panel = panel.child(
+            p.label(label, 12., 600., p.accent)
+                .size(available, 18. * u)
+                .truncate()
+                .absolute(summary_x, 17. * u),
+        );
+    }
     if let Some(primary) = selected {
         // Keep both selection snap actions beside the file controls at all widths.
-        if show_summary {
-            panel = panel.child(
-                p.label(
-                    format!("{} selected", s.notes.batch.count()),
-                    12.,
-                    600.,
-                    p.accent,
-                )
-                .absolute(summary_x, 17. * u),
-            );
-        }
         for (j, (key, strength)) in SNAP_ACTIONS.into_iter().enumerate() {
             let source = clip.clone();
             let width = if tiers.slim { 72. } else { 82. };
@@ -1423,21 +1442,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(snap_x + j as f32 * (width + 4.) * u, 10. * u),
             );
         }
-    } else if show_summary {
-        panel = panel.child(
-            p.label(
-                format!(
-                    "{}    ·    {} notes    ·    {} ticks / step",
-                    grid.tone,
-                    grid.notes.len(),
-                    grid.step
-                ),
-                12.,
-                550.,
-                p.dim,
-            )
-            .absolute(summary_x, 17. * u),
-        );
     }
     // Viewport navigation: scrolling moves one bar or octave per press and
     // zoom steps the visible bar count through the canonical powers of two.
@@ -1653,6 +1657,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // zooming never rewrite the music.
     let cols = BAR / grid.step;
     let vis_cols = cols * zoom.min(grid.bars);
+    let playable = s.song.ctl.midi_window(clip);
     // The nav ends at 76. Leave a gap and a 22pt ruler band unless cramped.
     // Work up from the strip's upper row, dropping the lane before the
     // grid would fall below 2pt per key.
@@ -1890,11 +1895,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let slot = (i64::from(row) * vis_cols + col) as usize;
             let hit = hits[slot];
             let tick = base + col * grid.step;
+            let writable = playable.contains(&tick) && tick < grid.bars * BAR;
             let active = hit.is_some_and(|i| s.notes.batch.contains(selected, i));
             let preview = preview_cells[slot]
                 || create.is_some_and(|c| {
                     let last = c.marquee_to.unwrap_or(c.key);
-                    (c.key.min(last)..=c.key.max(last)).contains(&key)
+                    (writable || c.marquee_to.is_some())
+                        && (c.key.min(last)..=c.key.max(last)).contains(&key)
                         && (c.span.0..=c.span.1).contains(&(col as usize))
                 });
             let fill = if preview {
@@ -1908,6 +1915,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.panel.mix(p.accent, 0.32)
             } else if tails[slot] {
                 p.panel.mix(p.accent, 0.24)
+            } else if !writable {
+                p.bg
             } else {
                 p.panel.mix(
                     p.dim,
@@ -1931,7 +1940,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .size(cell_width, cell_height)
                 .radius(2.)
                 .fill(fill)
-                .hover_fill(fill.mix(p.accent, 0.5))
+                .hover_fill(if writable || hit.is_some() {
+                    fill.mix(p.accent, 0.5)
+                } else {
+                    fill
+                })
                 .role("gridcell")
                 .focusable(false)
                 .focus_selected(active)
@@ -1942,6 +1955,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     pitch(key),
                     if hit.is_some() {
                         "Select or move · Shift-click to toggle · Shift-drag to resize"
+                    } else if !writable {
+                        "Outside the playable clip · adjust the clip trim to add a note here"
                     } else {
                         "Add note · Shift-click to place paste · Shift-drag to select"
                     }
@@ -1969,7 +1984,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             if hit.is_none() {
                 let source = clip.clone();
                 let step = grid.step;
-                let length = grid.bars * BAR;
+                let length = (grid.bars * BAR).min(playable.end);
+                let first_tick = playable.start;
                 cell = cell.on_drag(move |s: &mut Studio, d, tx| {
                     tx.instant();
                     if d.cancelled() || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source)) {
@@ -2014,31 +2030,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                                 tx.focus("notes-grid", false);
                                 return;
                             }
-                            let duration = ((sketch.span.1 - sketch.span.0 + 1) as i64 * step)
-                                .min(length - start);
-                            let same = current(s)
-                                .and_then(|c| Controller::midi_grid(c).ok())
-                                .is_some_and(|grid| grid.notes.len() == count);
-                            if same && duration >= 1 {
-                                edit(s, &source, Some(count), |ctl| {
-                                    ctl.begin_gesture("Add note");
-                                    let added = ctl.add_note(&source, start, key, velocity);
-                                    // add_note republishes the clip, so the
-                                    // resize must re-resolve the fresh Arc.
-                                    if added.is_ok() && duration != step {
-                                        let fresh = ctl
-                                            .project()
-                                            .tracks()
-                                            .iter()
-                                            .find_map(|t| t.clip(source.id()))
-                                            .cloned();
-                                        if let Some(fresh) = fresh {
-                                            let _ = ctl.resize_note(&fresh, count, duration);
-                                        }
-                                    }
-                                    ctl.end_gesture();
-                                    added
-                                });
+                            let requested = (sketch.span.1 - sketch.span.0 + 1) as i64 * step;
+                            let duration = requested.min(length - start);
+                            if start < first_tick || duration <= 0 {
+                                s.notice = "Nothing written · draw starts outside the clip".into();
+                                return;
+                            }
+                            // Publish the final duration once. Adding a short note and
+                            // resizing it could leave a partial write if resize failed.
+                            edit(s, &source, Some(count), |ctl| {
+                                ctl.insert_note(&source, start, key, duration, velocity)
+                            });
+                            if duration < requested && s.notice.is_empty() {
+                                s.notice = "Note trimmed at the clip end".into();
                             }
                         }
                     } else {
@@ -2167,7 +2171,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let duration = s.notes.step_duration.unwrap_or(480);
         // The ghost only ever promises a write that fits: past the clip end
         // the bare cursor line remains as the visible stop.
-        if step_key >= low && row < rows && grid.step_fits(clip, cursor, duration) {
+        if step_key >= low && row < rows && grid.step_fits(&playable, cursor, duration) {
             let gw = (duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
             let gy = row_h * f32::from(rows - 1 - row);
             note_grid = note_grid.child(
@@ -2324,7 +2328,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let step_key = s.notes.step_key.unwrap_or(60);
         let step_duration = s.notes.step_duration.unwrap_or(480);
         let cursor = step_tick(s, clip);
-        let fits = grid.step_fits(clip, cursor, step_duration);
+        let fits = grid.step_fits(&playable, cursor, step_duration);
         panel = panel.child(
             p.label("Step", 12., 650., p.dim)
                 .absolute(176. * u, y - 30. * u),
@@ -2423,8 +2427,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.label(
                 if fits {
                     format!("at {bar}.{beat}")
-                } else if clip.source_offset().get() != 0 {
-                    "slipped clip".to_owned()
+                } else if playable.is_empty() {
+                    "no full tick".to_owned()
                 } else if grid.notes.len() >= 4096 {
                     "pattern full".to_owned()
                 } else {
@@ -2916,6 +2920,46 @@ mod tests {
         assert_eq!(duration, 4 * step, "four columns sized by the sweep");
         assert!(rt.state.song.ctl.undo()?, "one undo for the whole create");
         assert_eq!(grid_len(&rt.state), before);
+        Ok(())
+    }
+
+    #[test]
+    fn drawn_notes_respect_the_placed_end_and_report_refusal_or_trim() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.);
+        let source = current(&rt.state).unwrap().clone();
+        rt.state.song.ctl.trim_clip(
+            source.id(),
+            rizz_core::edit::TrimEdge::End,
+            600 - source.length().get(),
+        )?;
+        rt.frame(0.016);
+        let original = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let cell = |tick| rt.find(&cell_key(&rt.state, 60, tick)).unwrap();
+        let (first, outside, last) = (cell(0), cell(720), cell(960));
+        rt.click(&cell_key(&rt.state, 60, 720));
+        rt.frame(0.016);
+        assert!(rt.state.notice.contains("outside the clip"));
+        for start in [outside, first] {
+            rt.state.notice.clear();
+            rt.pointer_down(start.0, start.1);
+            rt.frame(0.016);
+            rt.pointer_move(last.0, last.1);
+            rt.frame(0.016);
+            rt.pointer_up(last.0, last.1);
+            rt.frame(0.016);
+            if start == outside {
+                assert!(rt.state.notice.contains("outside the clip"));
+                assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+                assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+            }
+        }
+        assert!(rt.state.notice.contains("trimmed"));
+        assert_eq!(note_shape(&rt.state, 60, 0), Some((600, 240)));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
         Ok(())
     }
 
@@ -3648,6 +3692,35 @@ mod tests {
 
     fn step_grid(s: &Studio) -> rizzdaw_rune::controller::Grid {
         Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip]).expect("midi clip")
+    }
+
+    #[test]
+    fn note_count_readout_tracks_selection_delete_and_undo() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let total = step_grid(&rt.state).notes.len();
+        let readout = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| !e.exiting)
+                .filter_map(|e| e.text)
+                .find(|text| text.contains("notes") && text.contains("ticks / step"))
+                .expect("wide note count and step readout")
+        };
+        assert!(readout(&rt).contains(&format!("{total} notes")));
+        assert!(!readout(&rt).contains("selected"));
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        assert!(readout(&rt).contains(&format!("{total} notes · 1 selected")));
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Delete);
+        assert!(readout(&rt).contains(&format!("{} notes", total - 1)));
+        assert!(!readout(&rt).contains("selected"));
+        assert!(rt.state.song.ctl.undo()?);
+        rt.frame(0.016);
+        assert!(readout(&rt).contains(&format!("{total} notes")));
+        Ok(())
     }
 
     /// WI-STEP-55: the step-entry strip writes exactly the configured pitch,

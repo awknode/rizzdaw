@@ -14,6 +14,36 @@ const MAX_NOTES: usize = 4096;
 const MAX_LANES: usize = 32;
 const PLAN_LANES: usize = 256;
 
+/// Both schedule compilation and source editing round absolute tick
+/// endpoints, then subtract the frame at the recovered pattern origin.
+pub(crate) struct PatternClock<'a> {
+    map: &'a ConstantTempoMap,
+    origin: i64,
+    base: i64,
+}
+
+impl<'a> PatternClock<'a> {
+    pub(crate) fn new(clip: &Clip, map: &'a ConstantTempoMap, src: i64) -> Option<Self> {
+        let origin = clip
+            .start()
+            .get()
+            .checked_sub(map.samples_to_ticks(Samples(src)).get())?;
+        Some(Self {
+            map,
+            origin,
+            base: map.ticks_to_samples(Ticks(origin)).get(),
+        })
+    }
+
+    pub(crate) fn frame(&self, tick: i64) -> Option<i64> {
+        let absolute = self.origin.checked_add(tick)?;
+        self.map
+            .ticks_to_samples(Ticks(absolute))
+            .get()
+            .checked_sub(self.base)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Note {
     pub start: i64,
@@ -95,19 +125,9 @@ impl SynthBudget {
         let tone = serde_json::from_value(midi.get("tone")?.clone()).ok()?;
         // A trim is a sample offset. Recover the original tick anchor for
         // rounding, but retain the exact offset (including sub-tick trims).
-        let origin = clip
-            .start()
-            .get()
-            .checked_sub(map.samples_to_ticks(Samples(src)).get())?;
-        let base = map.ticks_to_samples(Ticks(origin)).get();
-        let frame = |tick| {
-            let absolute = origin.checked_add(tick)?;
-            map.ticks_to_samples(Ticks(absolute))
-                .get()
-                .checked_sub(base)
-        };
+        let clock = PatternClock::new(clip, map, src)?;
         let ticks = bars as i64 * TICKS_PER_BAR;
-        let frames = frame(ticks)?;
+        let frames = clock.frame(ticks)?;
         let mut voices = Vec::with_capacity(notes.len());
         for note in notes {
             let on = note.get("start")?.as_i64()?;
@@ -122,12 +142,12 @@ impl SynthBudget {
             {
                 return None;
             }
-            let start = frame(on)?;
-            let off = frame(on + duration)?;
+            let start = clock.frame(on)?;
+            let off = clock.frame(on + duration)?;
             voices.push(Note {
                 start,
                 off,
-                note_tick: origin.checked_add(on)?,
+                note_tick: clock.origin.checked_add(on)?,
                 key: key as u8,
                 velocity: velocity as u8,
             });

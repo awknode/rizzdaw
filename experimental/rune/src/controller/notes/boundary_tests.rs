@@ -117,6 +117,26 @@ fn six_boundaries_distinguish_rejected_placements_from_trimmed_attacks() -> Resu
     // trim. The underlying pattern still has room for all of these notes.
     let before = ctl.project().clone();
     let id = ids[0];
+    let trimmed_clip = clip(&ctl, id);
+    assert_eq!(ctl.midi_window(&trimmed_clip), 0..CUT);
+    let depth = ctl.undo_stack().undo_len();
+    assert!(ctl.add_note(&trimmed_clip, CUT, 78, 100).is_err());
+    let first = Note {
+        key: 79,
+        duration: 1,
+        ..pickup
+    };
+    let hidden = Note {
+        start: 1,
+        key: 80,
+        ..first
+    };
+    assert!(
+        ctl.paste_notes(&trimmed_clip, &[first, hidden], CUT - 1)
+            .is_err()
+    );
+    assert_eq!(depth, ctl.undo_stack().undo_len());
+    assert!(Arc::ptr_eq(&before, ctl.project()));
     for (start, length) in [(CUT, 1), (CUT - 1, 2), (1, i64::MAX)] {
         assert!(
             ctl.insert_note(&clip(&ctl, id), start, 77, length, 100)
@@ -131,6 +151,18 @@ fn six_boundaries_distinguish_rejected_placements_from_trimmed_attacks() -> Resu
             .any(|n| n.key == 77 && n.start == (CUT - 1) * 25 && n.off == CUT * 25)
     );
     assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    ctl.slip_clip(id, 60)?;
+    let slipped = clip(&ctl, id);
+    assert_eq!(ctl.midi_window(&slipped), 60..CUT + 60);
+    assert!(ctl.insert_note(&slipped, 59, 77, 1, 100).is_err());
+    ctl.insert_note(&slipped, 60, 77, 1, 100)?;
+    assert!(
+        schedule(&ctl, track)?
+            .iter()
+            .any(|n| n.key == 77 && n.start == 0 && n.off == 25)
+    );
+    assert!(ctl.undo()? && ctl.undo()?);
     assert!(Arc::ptr_eq(&before, ctl.project()));
     let reopened = DocumentController::open(ctl.save_copy()?, true)?;
     let trimmed = schedule(&reopened, track)?;

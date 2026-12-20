@@ -91,8 +91,9 @@ pub(super) fn jump(s: &mut Studio, forward: bool) {
     let Ok(next) = Controller::editable_midi_grid(track, dest) else {
         return;
     };
-    let end = (next.bars * BAR).min(dest.length().get());
-    let tick = step_tick(s, source).clamp(0, end);
+    let playable = s.song.ctl.midi_window(dest);
+    let end = (next.bars * BAR).min(playable.end);
+    let tick = step_tick(s, source).clamp(playable.start.min(end), end);
     window.clip = dest.id();
     window.reveal(
         next.bars,

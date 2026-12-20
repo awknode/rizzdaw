@@ -68,13 +68,11 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// Step entry starts at the pattern origin. A slipped placement may
-    /// start between ticks, so do not promise to insert at a hidden origin.
-    pub fn step_fits(&self, clip: &Clip, tick: i64, duration: i64) -> bool {
-        let end = (self.bars * BAR).min(clip.length().get());
-        clip.source_offset().get() == 0
-            && self.notes.len() < MAX_NOTES
-            && (0..end).contains(&tick)
+    /// Bound the write by both the pattern and the placement on the timeline.
+    pub fn step_fits(&self, window: &std::ops::Range<i64>, tick: i64, duration: i64) -> bool {
+        let end = (self.bars * BAR).min(window.end);
+        self.notes.len() < MAX_NOTES
+            && (window.start..end).contains(&tick)
             && (1..=end - tick).contains(&duration)
     }
 
@@ -154,6 +152,21 @@ fn decode(fields: Value) -> Option<Grid> {
 }
 
 impl DocumentController {
+    /// Whole source ticks that survive sample-accurate placement. The grid
+    /// separately bounds the pattern; this query does not parse the score.
+    pub fn midi_window(&self, clip: &Clip) -> std::ops::Range<i64> {
+        let Some(media) = self.project().media().get(&clip.media()) else {
+            return 0..0;
+        };
+        rizz_engine::forge_score::midi_tick_window(
+            clip,
+            &self.audio.map,
+            media.native_rate(),
+            MAX_BARS * BAR,
+        )
+        .unwrap_or(0..0)
+    }
+
     pub fn midi_grid(clip: &Clip) -> Result<Grid> {
         let raw = clip
             .passthrough()
@@ -252,13 +265,15 @@ impl DocumentController {
         key: u8,
         velocity: u8,
     ) -> Result<()> {
+        let window = self.midi_window(source);
         self.change_midi(source, "Add note", |grid| {
-            let length = grid.bars * BAR;
+            let length = (grid.bars * BAR).min(window.end);
             ensure!(
-                grid.notes.len() < MAX_NOTES
-                    && (0..length).contains(&start)
-                    && key <= 127
-                    && (1..=127).contains(&velocity),
+                (window.start..length).contains(&start),
+                "Nothing written · note starts outside the clip"
+            );
+            ensure!(
+                grid.notes.len() < MAX_NOTES && key <= 127 && (1..=127).contains(&velocity),
                 "Invalid note or pattern full"
             );
             grid.notes.push(Note {
@@ -285,9 +300,10 @@ impl DocumentController {
         velocity: u8,
     ) -> Result<()> {
         self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
         self.change_midi(source, "Insert note", |grid| {
             ensure!(
-                grid.step_fits(source, start, duration)
+                grid.step_fits(&window, start, duration)
                     && key <= 127
                     && (1..=127).contains(&velocity),
                 "Note does not fit inside the clip"
@@ -332,6 +348,7 @@ impl DocumentController {
     ) -> Result<std::ops::Range<usize>> {
         self.ensure_midi_batch_ready()?;
         let mut inserted = 0..0;
+        let window = self.midi_window(source);
         self.change_midi(source, "Paste notes", |grid| {
             let first = grid.notes.len();
             ensure!(
@@ -356,6 +373,10 @@ impl DocumentController {
             for mut note in notes.iter().copied() {
                 note.start = at + (note.start - earliest);
                 ensure!(note.fits(length), "Paste outside pattern");
+                ensure!(
+                    note.start >= window.start && note.fits(window.end),
+                    "Nothing pasted · phrase extends outside the trimmed clip"
+                );
                 ensure!(
                     !existing.contains(&(note.start, note.key)),
                     "A note already starts here at this pitch"
