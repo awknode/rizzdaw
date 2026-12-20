@@ -299,7 +299,13 @@ pub fn overlay(
         .as_ref()
         .filter(|open| open.surface == surface)
     else {
-        return el();
+        // Keep the closed layer keyed with the same identity it carries
+        // while open: as an unkeyed sibling it would shift positional
+        // identity onto whatever mounts ahead of it.
+        return el().key(match surface {
+            Surface::Arrange => "ctx-arrange-layer",
+            Surface::Browser => "ctx-browser-layer",
+        });
     };
     let u = p.scale;
     let anchor_key = match surface {

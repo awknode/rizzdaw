@@ -2092,7 +2092,8 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .size(w, h)
         .fill(p.panel)
         .child(
-            el().size(1., h)
+            el().key("browser-dock-divider")
+                .size(1., h)
                 .fill(p.dim)
                 .absolute(w - 1., 0.)
                 .a11y_hidden(),
@@ -2181,6 +2182,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             560.,
             p.dim,
         )
+        .key("browser-dock-location")
         .absolute(10. * u, 40. * u),
     );
     tree = tree.child(
@@ -2453,11 +2455,13 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     };
     tree = tree.child(
         p.label(short(&status, 40), 10., 560., p.dim)
+            .key("browser-dock-status")
             .absolute(8. * u, h - preview_h - 15. * u),
     );
     if preview_h > 0.0 {
         tree = tree.child(
-            el().size(w, preview_h)
+            el().key("browser-dock-preview")
+                .size(w, preview_h)
                 .absolute(0., h - preview_h)
                 .child(preview_panel(s, p, 0., w, preview_h)),
         );
@@ -2902,6 +2906,108 @@ mod tests {
         assert!(
             rt.find("ctx-menu-popup").is_none(),
             "outside press light-dismisses the browser menu"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dock_children_stay_keyed_through_search_and_preview_changes() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        rt.enable_key_warnings();
+        rt.state.layout.browser_open = true;
+        rt.frame(0.);
+        assert!(
+            rt.find("browser-row-0").is_some(),
+            "compact project rows render"
+        );
+        assert!(
+            rt.find("browser-preview-panel").is_none(),
+            "no preview before a selection"
+        );
+
+        // `begin_commit` clears the diagnostics vec every frame, so warnings
+        // must be collected after each frame rather than once at the end.
+        let mut warnings = Vec::new();
+        let mut collect = |rt: &Runtime<Studio>| {
+            if let Some(new) = rt.key_warnings() {
+                warnings.extend(new.iter().cloned());
+            }
+        };
+
+        // Select a row: the preview panel mounts below the list, inserting a
+        // child into the dock ahead of the trailing siblings.
+        let (x, y) = rt.find("browser-row-0").expect("row visible");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..12 {
+            rt.frame(0.016);
+            collect(&rt);
+        }
+        assert!(
+            rt.find("browser-preview-panel").is_some(),
+            "selecting a row mounts the preview panel"
+        );
+        let selected_before = rt.state.browser.selected_path.clone();
+        assert!(selected_before.is_some(), "the click selects the row");
+
+        // Open and light-dismiss the row context menu with the preview
+        // mounted: the menu layer swaps structure at the tail of the dock.
+        right_click(&mut rt, "browser-row-0");
+        collect(&rt);
+        assert!(rt.find("ctx-menu-popup").is_some(), "row menu opens");
+        rt.pointer_down(1200., 690.);
+        rt.pointer_up(1200., 690.);
+        for _ in 0..6 {
+            rt.frame(0.016);
+            collect(&rt);
+        }
+        assert!(rt.find("ctx-menu-popup").is_none(), "menu dismissed");
+
+        // Type into the search field: the text caret lives inside the dock
+        // while the row set re-filters underneath it.
+        let (sx, sy) = rt.find("browser-search").expect("search field renders");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.016);
+        collect(&rt);
+        key(&mut rt, rune::Key::Text("a".into()));
+        collect(&rt);
+        key(&mut rt, rune::Key::Text("u".into()));
+        collect(&rt);
+        for _ in 0..6 {
+            rt.frame(0.016);
+            collect(&rt);
+        }
+        key(&mut rt, rune::Key::Down);
+        for _ in 0..4 {
+            rt.frame(0.016);
+            collect(&rt);
+        }
+
+        // Switch the mode cycle so the filter-row set swaps as well.
+        if let Some((mx, my)) = rt.find("browser-mode-cycle") {
+            rt.pointer_down(mx, my);
+            rt.pointer_up(mx, my);
+            for _ in 0..8 {
+                rt.frame(0.016);
+                collect(&rt);
+            }
+        }
+
+        assert!(
+            warnings.iter().all(|w| !w.contains("browser-dock")),
+            "no unkeyed sibling-shift diagnostics under the browser dock: {warnings:?}"
+        );
+
+        // Behavioral identity through the churn: the typed caret text is
+        // intact in the search field and the row selection never migrated.
+        assert_eq!(
+            rt.state.browser.search.text, "au",
+            "search text survives row and mode changes underneath it"
+        );
+        assert_eq!(
+            rt.state.browser.selected_path, selected_before,
+            "selection identity survives re-filtering and mode switches"
         );
         Ok(())
     }
