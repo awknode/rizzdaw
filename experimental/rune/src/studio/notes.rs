@@ -1148,7 +1148,30 @@ fn pitch(key: u8) -> String {
 // sync. `toolbar_model` is the one ordered map shared by construction, the key
 // handler and tests — spatial order, top row first, rows left to right.
 
-const GRID_STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
+const GRID_STEPS: [i64; 10] = [1440, 960, 720, 480, 360, 320, 240, 180, 160, 120];
+/// The snap cluster's resolutions: the editing grid the notes align to,
+/// a separate concern from the step-entry advance presets above.
+const SNAP_STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
+
+/// The short musical label of a canonical grid step: dotted values carry a
+/// `D`, triplets a `T`, in the sequencer notation musicians read elsewhere.
+/// Non-canonical durations - which the cycling controls never produce -
+/// have no label and fall back to raw ticks in the readout.
+fn grid_step_label(ticks: i64) -> Option<&'static str> {
+    Some(match ticks {
+        1440 => "1/4D",
+        960 => "1/4",
+        720 => "1/8D",
+        480 => "1/8",
+        360 => "1/16D",
+        320 => "1/8T",
+        240 => "1/16",
+        180 => "1/32D",
+        160 => "1/16T",
+        120 => "1/32",
+        _ => return None,
+    })
+}
 const PATTERN_DELTAS: [i8; 3] = [0, -1, 1];
 const VELOCITY_DELTAS: [i8; 4] = [-10, -1, 1, 10];
 /// (shift, resize, pitch) tuples mirroring the edit-row construction order.
@@ -1216,7 +1239,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         items.push(("notes-scale-root".to_owned(), true));
     }
     if !tiers.slim {
-        for step in GRID_STEPS {
+        for step in SNAP_STEPS {
             items.push((format!("notes-grid-{step}"), true));
         }
     }
@@ -3037,8 +3060,21 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute((292. + j as f32 * 128.) * u, y - 36. * u),
             );
         }
+        // The readout names the advance musically and states exactly how
+        // many ticks the next note sounds after the gate - the two numbers
+        // a musician needs to write deliberately. Non-canonical durations
+        // fall back to raw ticks; a gate that cannot land on whole ticks
+        // says so instead of showing a rounded number.
+        let gate_now = s.notes.step_gate.unwrap_or(StepGate::Full);
+        let sounding = gate_ticks(step_duration, gate_now);
+        let length_text = match (grid_step_label(step_duration), sounding) {
+            (Some(musical), Some(exact)) => format!("{musical} \u{b7} {exact}"),
+            (Some(musical), None) => format!("{musical} \u{b7} fractional"),
+            (None, Some(exact)) => format!("{step_duration} \u{b7} {exact}"),
+            (None, None) => format!("{step_duration} \u{b7} fractional"),
+        };
         panel = panel.child(
-            p.label(format!("{step_duration} ticks"), 12., 600., p.dim)
+            p.label(length_text, 12., 600., p.dim)
                 .absolute(326. * u, y - 30. * u),
         );
         toolbar = toolbar.child(
@@ -3046,7 +3082,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.control("notes-step-insert", "Insert", 64., false, move |s| {
                     step_insert(s)
                 })
-                .label("Insert note at the step cursor and advance")
+                .label(match sounding {
+                    Some(exact) => format!(
+                        "Insert note at the step cursor and advance - the note sounds exactly {exact} of {step_duration} ticks"
+                    ),
+                    None => "Step insert unavailable - the gate does not land on whole ticks".to_owned(),
+                })
                 .disabled(tones.is_none()),
                 "notes-step-insert",
                 cursor_key.as_deref() == Some("notes-step-insert"),
@@ -5735,7 +5776,7 @@ mod tests {
             "back mounts disabled at the origin"
         );
         // Build a phrase: two eighth inserts then a longer third - the
-        // cursor lands at 960+960=1920 with duration 960 configured.
+        // cursor lands at 480+480+720=1680 with the dotted eighth configured.
         rt.click("notes-step-insert");
         rt.frame(0.016);
         rt.click("notes-step-insert");
@@ -5749,10 +5790,10 @@ mod tests {
         let pitch_before = rt.state.notes.step_key;
         assert_eq!(
             rt.state.notes.step_cursor.map(|(_, tick)| tick),
-            Some(1920),
+            Some(1680),
             "three inserts advance the cursor by their durations"
         );
-        // One back retreats by the chosen duration - 960 - exactly.
+        // One back retreats by the chosen duration - 720 - exactly.
         assert_eq!(
             back_disabled(&mut rt),
             Some(false),
@@ -5787,7 +5828,7 @@ mod tests {
         assert!(
             grid.notes
                 .iter()
-                .any(|n| n.start == 960 && n.duration == 960),
+                .any(|n| n.start == 960 && n.duration == 720),
             "the re-insert lands at the retreated cursor"
         );
         Ok(())
@@ -5803,6 +5844,8 @@ mod tests {
         // One default eighth insert leaves the cursor at 480 with duration
         // 480; a longer configured duration then retreats past the origin.
         rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-dur-up");
         rt.frame(0.016);
         rt.click("notes-step-dur-up");
         rt.frame(0.016);
@@ -5857,6 +5900,8 @@ mod tests {
         rt.click("notes-step-insert");
         rt.frame(0.016);
         rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-dur-up");
         rt.frame(0.016);
         rt.click("notes-step-dur-up");
         rt.frame(0.016);
@@ -5916,6 +5961,8 @@ mod tests {
         let len = step_grid(&rt.state).bars * BAR;
         // Quarter notes to the exact end: len / 960 inserts, the last of
         // which ends exactly on the clip end and must still write.
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
         rt.click("notes-step-dur-up");
         rt.frame(0.016);
         let writes = (len / 960) as usize;
@@ -6025,7 +6072,7 @@ mod tests {
         assert!(
             grid.notes
                 .iter()
-                .any(|n| n.start == 480 && n.duration == 960 && n.key == 61),
+                .any(|n| n.start == 480 && n.duration == 720 && n.key == 61),
             "the advanced cursor position persists with the note: {:?}",
             grid.notes
         );
@@ -6784,6 +6831,288 @@ mod tests {
             !rt.state.notice.contains("pattern full"),
             "a boundary rejection never blames fullness: {}",
             rt.state.notice
+        );
+        Ok(())
+    }
+    /// WI-STEPGRID-82 pure exactness: every preset is exactly its musical
+    /// value at the project PPQ, strictly descending, and every duration
+    /// combined with every gate lands on a whole tick.
+    #[test]
+    fn grid_steps_are_exact_musical_presets() {
+        let expected: [(i64, &str); 10] = [
+            (1440, "1/4D"),
+            (960, "1/4"),
+            (720, "1/8D"),
+            (480, "1/8"),
+            (360, "1/16D"),
+            (320, "1/8T"),
+            (240, "1/16"),
+            (180, "1/32D"),
+            (160, "1/16T"),
+            (120, "1/32"),
+        ];
+        assert_eq!(GRID_STEPS.len(), expected.len(), "the full preset table");
+        for (i, (ticks, musical)) in expected.iter().enumerate() {
+            assert_eq!(
+                grid_step_label(*ticks).expect("a label"),
+                *musical,
+                "preset {ticks} carries its short musical label"
+            );
+            assert_eq!(GRID_STEPS[i], *ticks, "descending table order holds");
+            // The spec numbers, independently: a quarter is exactly PPQ,
+            // dotted is three halves of the base, triplet two thirds.
+            let base = match musical.trim_end_matches(['D', 'T']) {
+                "1/4" => rizz_core::PPQ,
+                "1/8" => rizz_core::PPQ / 2,
+                "1/16" => rizz_core::PPQ / 4,
+                "1/32" => rizz_core::PPQ / 8,
+                other => panic!("unexpected preset {other}"),
+            };
+            let exact = if musical.ends_with('D') {
+                base * 3 / 2
+            } else if musical.ends_with('T') {
+                base * 2 / 3
+            } else {
+                base
+            };
+            assert_eq!(*ticks, exact, "{musical} is exactly its musical value");
+            if i + 1 < GRID_STEPS.len() {
+                assert!(
+                    *ticks > GRID_STEPS[i + 1],
+                    "strictly descending so cycling is monotonic"
+                );
+            }
+            for gate in [StepGate::Half, StepGate::ThreeQuarter, StepGate::Full] {
+                assert!(
+                    gate_ticks(*ticks, gate).is_some(),
+                    "{musical} at {gate:?} lands on whole ticks"
+                );
+            }
+        }
+    }
+
+    /// WI-STEPGRID-82: fractional combinations refuse rather than round.
+    #[test]
+    fn gate_ticks_refuses_fractions_exactly() {
+        assert_eq!(gate_ticks(480, StepGate::Half), Some(240));
+        assert_eq!(gate_ticks(720, StepGate::ThreeQuarter), Some(540));
+        assert_eq!(
+            gate_ticks(7, StepGate::Half),
+            None,
+            "3.5 ticks never rounds"
+        );
+        assert_eq!(
+            gate_ticks(9, StepGate::ThreeQuarter),
+            None,
+            "6.75 never rounds"
+        );
+        assert_eq!(gate_ticks(1, StepGate::Half), None);
+    }
+
+    /// WI-STEPGRID-82: the readout carries the short musical label and the
+    /// exact sounding ticks of the next note; dotted and triplet presets
+    /// stamp exactly their musical lengths.
+    #[test]
+    fn stepgrid_presets_stamp_exact_lengths_with_musical_readout() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let readout = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .filter_map(|e| e.text)
+                .find(|t| t.contains('\u{b7}') && t.contains("1/"))
+        };
+        let first = readout(&rt).expect("a duration readout");
+        assert!(
+            first.contains("1/8"),
+            "the default eighth reads as its musical label: {first}"
+        );
+        assert!(
+            first.contains("480"),
+            "the exact sounding ticks are visible: {first}"
+        );
+        assert!(
+            !first.contains("ticks"),
+            "raw tick units give way to the musical label: {first}"
+        );
+        // Lengthen once: 1/8 -> 1/8D. The dotted eighth stamps exactly 720.
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        let dotted = readout(&rt).expect("dotted readout");
+        assert!(
+            dotted.contains("1/8D") && dotted.contains("720"),
+            "the dotted eighth reads exactly: {dotted}"
+        );
+        let before = step_grid(&rt.state).notes.len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert_eq!(grid.notes.len(), before + 1, "one note written");
+        let written = grid
+            .notes
+            .iter()
+            .filter(|n| n.start == 0)
+            .last()
+            .expect("the stamped note");
+        assert_eq!(
+            written.duration, 720,
+            "a dotted eighth is exactly 720 ticks"
+        );
+        // Shorten three steps: 1/8D -> 1/8 -> 1/16D -> 1/8T.
+        for _ in 0..3 {
+            rt.click("notes-step-dur-down");
+            rt.frame(0.016);
+        }
+        let triplet = readout(&rt).expect("triplet readout");
+        assert!(
+            triplet.contains("1/8T"),
+            "the eighth triplet reads musically: {triplet}"
+        );
+        // Cycle the gate once from full to three quarters.
+        rt.click("notes-step-gate");
+        rt.frame(0.016);
+        let gated = readout(&rt).expect("gated readout");
+        assert!(
+            gated.contains("240"),
+            "the exact gate indication shows the sounding ticks: {gated}"
+        );
+        let cursor_before = rt.state.notes.step_cursor.expect("cursor").1;
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        let written = grid
+            .notes
+            .iter()
+            .filter(|n| n.start == cursor_before)
+            .last()
+            .expect("the triplet note");
+        assert_eq!(
+            written.duration, 240,
+            "three quarters of 320 is exactly 240"
+        );
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            cursor_before + 320,
+            "the advance is the full triplet even gated"
+        );
+        Ok(())
+    }
+
+    /// WI-STEPGRID-82: a gate that cannot land on whole ticks disables the
+    /// write up front - never a rounded write, never a dead press.
+    #[test]
+    fn fractional_gate_disables_insert_and_writes_nothing() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // Canonical presets never reach this state, so set it directly:
+        // seven ticks at half gate would sound 3.5 ticks.
+        rt.update(|s, _| {
+            s.notes.step_duration = Some(7);
+            s.notes.step_gate = Some(StepGate::Half);
+        });
+        rt.frame(0.016);
+        let insert = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-step-insert"))
+            .expect("insert control");
+        assert!(insert.disabled, "the fractional write is disabled up front");
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        assert_eq!(step_grid(&rt.state).notes.len(), before, "nothing writes");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no undo entry appears"
+        );
+        Ok(())
+    }
+
+    /// WI-STEPGRID-82: pickup and Back stay exact on a slipped roll - the
+    /// cursor lives in material time, which the slip never disturbs, and
+    /// dotted and triplet retreats land exactly with clamping at zero.
+    #[test]
+    fn pickup_and_back_stay_exact_on_a_slipped_roll() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // Slip the edited clip later into its material: the roll keeps
+        // material time either way.
+        let id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        // Trim the end in first so material slack exists past the window.
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -1920)?;
+        rt.state.song.ctl.slip_clip(id, 960)?;
+        rt.frame(0.016);
+        // Pickup at the first note's onset - material time, slip-free.
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let onset = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("selected");
+            grid.notes[i].start
+        };
+        key(&mut rt, rune::Key::Text("p".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor"),
+            (id, onset),
+            "pickup lands exactly at the material onset"
+        );
+        // Retreat by the dotted eighth: exactly 720 back, no writes.
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let notes_before = step_grid(&rt.state).notes.len();
+        rt.click("notes-step-back");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            (onset - 720).max(0),
+            "the dotted retreat is exact or clamped at zero"
+        );
+        // Down to the eighth triplet: 320 exactly per press.
+        for _ in 0..3 {
+            rt.click("notes-step-dur-down");
+            rt.frame(0.016);
+        }
+        let at = rt.state.notes.step_cursor.expect("cursor").1;
+        rt.click("notes-step-back");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            (at - 320).max(0),
+            "the triplet retreat is exact or clamped"
+        );
+        // Lean on Back until the origin: clamped exactly, never negative.
+        for _ in 0..40 {
+            rt.click("notes-step-back");
+            rt.frame(0.016);
+        }
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            0,
+            "clamped home"
+        );
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            notes_before,
+            "back never writes"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no undo entries from cursor motion"
         );
         Ok(())
     }
