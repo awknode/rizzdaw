@@ -594,17 +594,32 @@ fn not_applicable_sync_preview(
 /// an explicit unavailable view; invalid supplied tempo, rate or fine values
 /// are rejected rather than clamped because canonical patch descriptors already
 /// enforce those ranges.
+fn canonical_physical_range(key: &'static str) -> Result<(f64, f64), String> {
+    let descriptor = V1::get(key).ok_or_else(|| format!("Missing canonical {key} descriptor"))?;
+    let minimum = f64::from(descriptor.min);
+    let maximum = f64::from(descriptor.max);
+    if !minimum.is_finite() || !maximum.is_finite() || minimum >= maximum {
+        return Err(format!("Canonical {key} descriptor range is invalid"));
+    }
+    Ok((minimum, maximum))
+}
+
 pub fn lfo_nearest_sync_preview(
     free_rate_hz: f64,
     fine: f64,
     bpm: Option<f64>,
     bounds: LogicalRect,
 ) -> Result<LfoSyncPreviewView, String> {
-    if !free_rate_hz.is_finite() || !(0.01..=40.).contains(&free_rate_hz) {
-        return Err("Forge sync preview free rate must be finite and within 0.01..=40 Hz".into());
+    let (rate_minimum, rate_maximum) = canonical_physical_range("lfo1.rate")?;
+    if !free_rate_hz.is_finite() || !(rate_minimum..=rate_maximum).contains(&free_rate_hz) {
+        return Err(
+            "Forge sync preview free rate must be finite and within the canonical descriptor range"
+                .into(),
+        );
     }
-    if !fine.is_finite() || !(0.5..=2.).contains(&fine) {
-        return Err("Forge sync preview fine multiplier must be finite and within 0.5..=2".into());
+    let (fine_minimum, fine_maximum) = canonical_physical_range("lfo1.fine")?;
+    if !fine.is_finite() || !(fine_minimum..=fine_maximum).contains(&fine) {
+        return Err("Forge sync preview fine multiplier must be finite and within the canonical descriptor range".into());
     }
     let Some(bpm) = bpm else {
         return Ok(unavailable_sync_preview(
@@ -616,11 +631,16 @@ pub fn lfo_nearest_sync_preview(
     if TempoBpm::new(bpm).is_err() {
         return Err("Forge sync preview tempo must be finite and within 20..=999 BPM".into());
     }
-    let effective_hz = free_rate_hz * fine;
+    let seconds_per_tick = 60. / (bpm * 960.);
+    let base_ticks = CanonicalLfoRate::FreeHz(free_rate_hz).period_ticks(bpm);
+    if !base_ticks.is_finite() || base_ticks <= 0. {
+        return Err("Forge sync preview base period must be finite and positive".into());
+    }
+    let canonical_base_hz = 1. / (base_ticks * seconds_per_tick);
+    let effective_hz = canonical_base_hz * fine;
     if !effective_hz.is_finite() || effective_hz <= 0. {
         return Err("Forge sync preview effective rate must be finite and positive".into());
     }
-    let base_ticks = CanonicalLfoRate::FreeHz(free_rate_hz).period_ticks(bpm);
     let free_period_ticks = base_ticks / fine;
     let free_period_seconds = 1. / effective_hz;
     if !free_period_ticks.is_finite() || free_period_ticks <= 0. {
@@ -645,7 +665,6 @@ pub fn lfo_nearest_sync_preview(
     let (division, division_ticks) = &divisions[best_index];
     let division_ticks = *division_ticks;
     let division_hz = bpm * 16. / division_ticks as f64;
-    let seconds_per_tick = 60. / (bpm * 960.);
     let division_seconds = division_ticks as f64 * seconds_per_tick;
     let raw_error_ticks = division_ticks as f64 - free_period_ticks;
     let raw_error_seconds = division_seconds - free_period_seconds;

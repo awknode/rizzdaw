@@ -2744,7 +2744,7 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
     assert!(report.period_tempo_context_explicit);
     assert!(report.pattern_period_unavailable);
     assert!(report.period_contract.contains("exact versus approximate"));
-    assert_eq!(report.sync_preview_case_count, 10);
+    assert_eq!(report.sync_preview_case_count, 11);
     assert!(report.sync_preview_cases_exact);
     assert!(report.sync_preview_signed_error_explicit);
     assert!(report.sync_preview_deterministic_tie_explicit);

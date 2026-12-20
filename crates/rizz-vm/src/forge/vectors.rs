@@ -5681,6 +5681,27 @@ fn lfo_sync_preview_case(
     ))
 }
 
+fn lfo_sync_preview_minimum_wire_case(target: Target) -> Result<LfoSyncPreviewVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    commit_scalar_type(&mut draft, "lfo1.sync", "free")?;
+    draft.set("lfo1.rate", json!(0.))?;
+    let before = draft.edit_revision();
+    let height = lfo_section_required_height(true);
+    let view = lfo_section_view(
+        &draft,
+        1,
+        300.,
+        height,
+        LfoRateContext::new(120., LfoTransportState::Stopped)?,
+    )?;
+    let nonmutating = draft.edit_revision() == before;
+    Ok(sync_preview_case_from_view(
+        "free-minimum-rate-descriptor-endpoint",
+        &view.rate_display.sync_preview,
+        nonmutating,
+    ))
+}
+
 fn lfo_sync_preview_tempo_unavailable_case(
     target: Target,
 ) -> Result<LfoSyncPreviewVectorCase, String> {
@@ -6760,8 +6781,9 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         lfo_sync_preview_tempo_unavailable_case(target)?,
         lfo_sync_preview_case(target, "fixed-not-applicable", &[], 120., false)?,
         lfo_sync_preview_case(target, "pattern-not-applicable", &[], 120., true)?,
+        lfo_sync_preview_minimum_wire_case(target)?,
     ];
-    let sync_preview_cases_exact = sync_preview_cases.len() == 10
+    let sync_preview_cases_exact = sync_preview_cases.len() == 11
         && sync_preview_cases[0].id == "free-exact-quarter"
         && sync_preview_cases[0].division.as_deref() == Some("1/4")
         && sync_preview_cases[0].division_ticks == Some(960)
@@ -6817,7 +6839,15 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         && sync_preview_cases[8].text == "sync preview n/a · division active"
         && sync_preview_cases[9].id == "pattern-not-applicable"
         && sync_preview_cases[9].state == LfoSyncPreviewState::NotApplicable
-        && sync_preview_cases[9].text == "sync preview n/a · rate pattern active";
+        && sync_preview_cases[9].text == "sync preview n/a · rate pattern active"
+        && sync_preview_cases[10].id == "free-minimum-rate-descriptor-endpoint"
+        && sync_preview_cases[10].state == LfoSyncPreviewState::Available
+        && sync_preview_cases[10].division.as_deref() == Some("1/1D")
+        && sync_preview_cases[10].division_ticks == Some(5_760)
+        && option_close(sync_preview_cases[10].error_ticks, Some(-186_240.))
+        && option_close(sync_preview_cases[10].error_seconds, Some(-97.))
+        && sync_preview_cases[10].error_text.as_deref() == Some("-97 s")
+        && sync_preview_cases[10].text == "nearest sync 1/1D · -97 s faster";
     let sync_preview_signed_error_explicit = [1, 2, 3, 6].into_iter().all(|index| {
         let case = &sync_preview_cases[index];
         case.error_ticks.is_some()
