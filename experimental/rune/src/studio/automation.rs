@@ -2,7 +2,7 @@
 use super::{Page, Palette, Studio};
 use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, ParamUnit};
-use rizz_core::{DeviceId, DeviceKind, Document, PPQ};
+use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Document, PPQ};
 use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
@@ -196,12 +196,18 @@ impl Control {
 /// all three buttons before a selection change can invalidate their snapshot.
 pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
     let state = &s.automation;
-    let track_exists = s.song.doc().tracks().get(s.track).is_some();
+    let track = s.song.doc().tracks().get(s.track);
+    let track_exists = track.is_some();
+    let rack_label = if track.is_some_and(|t| t.native_instrument().is_some()) {
+        "Forge"
+    } else {
+        "Rack"
+    };
     let mut out = Vec::new();
     for (key, title, x, surface) in [
         ("auto-track", "Track FX", 24., 0),
         ("auto-master", "Master FX", 102., 1),
-        ("auto-rack", "Rack", 180., 2),
+        ("auto-rack", rack_label, 180., 2),
     ] {
         let selected = match surface {
             0 => !state.master && !state.rack,
@@ -231,6 +237,55 @@ pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
         );
     }
     out
+}
+
+/// Reuse the last matching insert (closest to the fader). The button
+/// explicitly advertises an insertion when a device is missing. Recheck
+/// both chain and identity so stale clicks never add or retarget a device.
+fn shortcut(
+    s: &mut Studio,
+    target: DeviceTarget,
+    kind: BuiltinKind,
+    key: &'static str,
+    expected: Option<DeviceId>,
+) {
+    if s.automation.active() || s.lost || s.automation.rack {
+        return;
+    }
+    let doc = s.song.doc();
+    let slots = match doc.tracks().get(s.track).filter(|_| !s.automation.master) {
+        Some(t) if target == DeviceTarget::Track(t.id()) => t.devices(),
+        None if target == DeviceTarget::Master => doc.master().devices(),
+        _ => return,
+    };
+    let current = slots
+        .iter()
+        .rev()
+        .find(|slot| slot.kind() == &DeviceKind::Builtin(kind))
+        .map(|d| d.id());
+    if current != expected {
+        return;
+    }
+    let Some((_, desc)) = rizz_core::params::find_param(rizz_dsp::builtin_params(kind), key) else {
+        return;
+    };
+    let mut chosen = current;
+    if current.is_none() {
+        let index = slots.len();
+        s.run(|ctl| {
+            chosen = Some(ctl.insert_builtin(target, index, kind)?);
+            Ok(())
+        });
+    }
+    if let Some(device) = chosen {
+        s.automation.selected = Some(Control {
+            target,
+            device,
+            desc,
+        });
+        s.automation.tick = None;
+        s.automation.drag = None;
+    }
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
@@ -360,23 +415,75 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             ));
         }
     }
+    for (button, kind, param, title, add, x, y, width) in [
+        (
+            "auto-volume",
+            BuiltinKind::GainPan,
+            "gain_db",
+            "Volume",
+            "+ Volume",
+            24.,
+            98.,
+            112.,
+        ),
+        (
+            "auto-pan",
+            BuiltinKind::GainPan,
+            "pan",
+            "Pan",
+            "+ Pan",
+            142.,
+            98.,
+            112.,
+        ),
+        (
+            "auto-cutoff",
+            BuiltinKind::Filter,
+            "freq_hz",
+            "Filter cutoff",
+            "+ Filter cutoff",
+            24.,
+            132.,
+            230.,
+        ),
+    ] {
+        let existing = slots
+            .iter()
+            .rev()
+            .find(|d| d.kind() == &DeviceKind::Builtin(kind))
+            .map(|d| d.id());
+        let selected = state.selected.is_some_and(|c| {
+            Some(c.device) == existing && c.target == target && c.desc.key == param
+        });
+        panel = panel.child(
+            p.control(
+                button,
+                if existing.is_some() { title } else { add },
+                width,
+                selected,
+                move |s| shortcut(s, target, kind, param, existing),
+            )
+            .disabled(state.active() || s.lost)
+            .absolute(x * u, y * u),
+        );
+    }
     if choices.is_empty() {
         return panel.child(
             p.label(
-                "Add a built-in effect in the FX rack to automate this channel.",
+                "Choose + Volume or + Pan to add Gain/Pan, or + Filter cutoff to add a filter.",
                 15.,
                 600.,
                 p.dim,
             )
             .absolute(300. * u, 42. * u),
-        );
+        ).child(p.label("Click the graph to add points. Drag to move. Select a point to change its curve.",14.,550.,p.dim).absolute(300.*u,78.*u));
     }
     let index = choices
         .iter()
         .position(|c| Some(c.0) == state.selected)
         .or_else(|| choices.iter().position(|c| c.2))
         .unwrap_or(0);
-    let rows = ((h / u - 200.) / 34.).floor().max(1.) as usize;
+    let rows = ((h / u - 268.) / 34.).floor().max(1.) as usize;
     let offset = index / rows * rows;
     for (i, (control, title, _, _)) in choices.iter().enumerate().skip(offset).take(rows) {
         let control = *control;
@@ -393,7 +500,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 },
             )
             .disabled(state.active())
-            .absolute(24. * u, (100. + (i - offset) as f32 * 34.) * u),
+            .absolute(24. * u, (168. + (i - offset) as f32 * 34.) * u),
         );
     }
     if choices.len() > rows {
@@ -711,7 +818,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
     } else {
-        panel=panel.child(p.label("Select a point to edit its outgoing curve or delete it.   •   Marks an automated parameter.",13.,550.,p.dim).absolute(288.*u,h-54.*u));
+        panel = panel.child(
+            p.label(
+                "Click to add · Drag to move · Select a point to edit its curve or delete it.",
+                13.,
+                550.,
+                p.dim,
+            )
+            .absolute(288. * u, h - 54. * u),
+        );
     }
     panel
 }
@@ -897,6 +1012,89 @@ mod tests {
             played: false,
             failure: None,
         }
+    }
+
+    #[test]
+    fn graphical_shortcuts_share_gain_pan_and_reopen_effect_and_forge_curves() -> anyhow::Result<()>
+    {
+        use crate::{Controller, Score};
+        use rune::{Env, Runtime};
+        let dir = std::env::temp_dir().join(format!("auto-{}", ProjectId::new()));
+        std::fs::create_dir(&dir)?;
+        let file = Controller::create(&dir.join("song.rizz"))?;
+        let mut score = Score::load(&file, true)?;
+        let track = score.ctl.add_forge_track("Ballast")?;
+        let mut studio = Studio::new(score);
+        studio.select_track(
+            studio
+                .song
+                .doc()
+                .tracks()
+                .iter()
+                .position(|t| t.id() == track)
+                .unwrap(),
+        );
+        studio.switch(Page::Automation);
+        let mut rt = Runtime::new(studio, crate::view, (1920., 1080.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.settle_all();
+        let mut expected = Vec::new();
+        for (button, key) in [
+            ("auto-volume", "gain_db"),
+            ("auto-pan", "pan"),
+            ("auto-cutoff", "freq_hz"),
+        ] {
+            rt.click(button);
+            rt.settle_all();
+            let ctrl = rt.state.automation.selected.unwrap();
+            assert_eq!(ctrl.desc.key, key);
+            let (x, y) = rt.find("automation-graph").unwrap();
+            rt.pointer_down(x, y);
+            rt.frame(0.016);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            let lane = |s: &Studio| s.song.ctl.automation_lane(ctrl.target, ctrl.device, key);
+            let before = lane(&rt.state)?.points[0];
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 48., y - 18.);
+            rt.frame(0.016);
+            rt.pointer_up(x + 48., y - 18.);
+            rt.frame(0.016);
+            rt.click("auto-curve");
+            let moved = lane(&rt.state)?.points[0];
+            assert!(moved.tick > before.tick && moved.value > before.value);
+            assert_eq!(moved.shape, Shape::Curved);
+            rt.click("auto-delete");
+            assert!(lane(&rt.state)?.points.is_empty());
+            rt.click("Undo");
+            assert_eq!(lane(&rt.state)?.points, [moved]);
+            expected.push((ctrl, moved));
+        }
+        assert_eq!(expected[0].0.device, expected[1].0.device);
+        assert_ne!(expected[0].0.device, expected[2].0.device);
+        rt.click("auto-rack");
+        rt.click("macro-lane-1");
+        rt.click("macro-lane-graph");
+        rt.click("macro-curve");
+        let copy = dir.join("curves.rizz");
+        rt.state.song.ctl.save_as(&copy)?;
+        drop(rt);
+        let reopened = Score::load(&copy, true)?;
+        for (ctrl, pt) in expected {
+            assert_eq!(
+                reopened
+                    .ctl
+                    .automation_lane(ctrl.target, ctrl.device, ctrl.desc.key)?
+                    .points,
+                [pt]
+            );
+        }
+        let macro_lane = reopened.ctl.rack_macro_lane(track, 1)?;
+        assert_eq!(macro_lane.points.len(), 1);
+        assert_eq!(macro_lane.points[0].shape, Shape::Curved);
+        drop(reopened);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]
