@@ -2,7 +2,7 @@
 //! for the same state transition so an accepted cancel can never publish.
 use anyhow::{Result, ensure};
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicU8, Ordering::Relaxed},
 };
 use std::time::{Duration, Instant};
@@ -16,6 +16,11 @@ const CANCELLED: u8 = 5;
 
 struct State {
     start: Instant,
+    // Single export worker, one write per transition. No per-block clocks.
+    rendering: OnceLock<Duration>,
+    saving: OnceLock<Duration>,
+    publishing: OnceLock<Duration>,
+    finished: OnceLock<Duration>,
     stage: AtomicU8,
     percent: AtomicU8,
 }
@@ -28,6 +33,10 @@ impl Default for ExportProgress {
     fn default() -> Self {
         Self(Arc::new(State {
             start: Instant::now(),
+            rendering: OnceLock::new(),
+            saving: OnceLock::new(),
+            publishing: OnceLock::new(),
+            finished: OnceLock::new(),
             stage: AtomicU8::new(PREPARING),
             percent: AtomicU8::new(0),
         }))
@@ -36,7 +45,25 @@ impl Default for ExportProgress {
 
 impl ExportProgress {
     pub fn elapsed(&self) -> Duration {
-        self.0.start.elapsed()
+        self.0
+            .finished
+            .get()
+            .copied()
+            .unwrap_or_else(|| self.0.start.elapsed())
+    }
+    /// Completed worker wall time: setup, render including encoding, sync,
+    /// publication. Excludes any wait for the next Studio poll or page change.
+    pub fn completed_phases(&self) -> Option<[Duration; 4]> {
+        let done = *self.0.finished.get()?;
+        let render = *self.0.rendering.get()?;
+        let save = *self.0.saving.get()?;
+        let publish = *self.0.publishing.get()?;
+        Some([
+            render,
+            save.checked_sub(render)?,
+            publish.checked_sub(save)?,
+            done.checked_sub(publish)?,
+        ])
     }
     pub fn percent(&self) -> u8 {
         self.0.percent.load(Relaxed)
@@ -81,7 +108,9 @@ impl ExportProgress {
         Ok(())
     }
     pub(super) fn begin(&self) -> Result<()> {
-        self.advance(PREPARING, RENDERING)
+        self.advance(PREPARING, RENDERING)?;
+        let _ = self.0.rendering.set(self.0.start.elapsed());
+        Ok(())
     }
     pub(super) fn rendered(&self, frames: usize, total: usize) {
         self.0
@@ -89,12 +118,17 @@ impl ExportProgress {
             .store(((frames as u64 * 99) / total as u64) as u8, Relaxed);
     }
     pub(super) fn flush(&self) -> Result<()> {
-        self.advance(RENDERING, FLUSHING)
+        self.advance(RENDERING, FLUSHING)?;
+        let _ = self.0.saving.set(self.0.start.elapsed());
+        Ok(())
     }
     pub(super) fn commit(&self) -> Result<()> {
-        self.advance(FLUSHING, PUBLISHING)
+        self.advance(FLUSHING, PUBLISHING)?;
+        let _ = self.0.publishing.set(self.0.start.elapsed());
+        Ok(())
     }
     pub(super) fn complete(&self) {
+        let _ = self.0.finished.set(self.0.start.elapsed());
         self.0.stage.store(COMPLETE, Relaxed);
         self.0.percent.store(100, Relaxed);
     }

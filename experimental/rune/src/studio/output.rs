@@ -338,7 +338,10 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
                 .to_string_lossy()
                 .into_owned();
             s.output.last = Some(path);
-            format!("Rendered  {name}")
+            format!(
+                "Rendered in {:.2} s  ·  {name}",
+                s.output.progress.elapsed().as_secs_f64()
+            )
         }
         Ok(Err(e)) => format!("Export failed · check folder access and free space: {e:#}"),
         Err(_) => "Export worker failed".into(),
@@ -468,13 +471,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
     let available = (w - 64. * u).max(0.);
     if !s.output.message.is_empty() {
-        panel = panel.child(
-            p.label(s.output.message.clone(), 14., 650., p.accent)
-                .key("export-status")
-                .w(available)
-                .max_lines(2)
-                .absolute(32. * u, 346. * u),
-        );
+        let mut status = p
+            .label(s.output.message.clone(), 14., 650., p.accent)
+            .key("export-status")
+            .w(available)
+            .max_lines(2)
+            .absolute(32. * u, 346. * u);
+        if s.output.message.starts_with("Rendered in ")
+            && let Some(phases) = s.output.progress.completed_phases()
+        {
+            let [setup, render, save, publish] = phases.map(|d| d.as_secs_f64());
+            status = status.help(format!("Setup {setup:.3} s · Render and encode {render:.3} s · Save {save:.3} s · Publish {publish:.3} s"));
+        }
+        panel = panel.child(status);
     }
     if let Some(entry) = &s.output.manual {
         let (hint, action) = match s.output.product {

@@ -96,7 +96,16 @@ fn cancel_keeps_session_guarded_until_join_and_retry_has_fresh_progress() -> any
     finish(&mut rt);
     assert!(token.cancelled() && !rt.state.output.progress.cancelled());
     assert_eq!(rt.state.output.last.as_ref(), Some(&path));
-    assert!(rt.state.output.message.starts_with("Rendered"));
+    assert!(token.completed_phases().is_none());
+    let progress = &rt.state.output.progress;
+    let total: Duration = progress.completed_phases().unwrap().into_iter().sum();
+    assert_eq!(progress.elapsed(), total);
+    assert!(
+        rt.state
+            .output
+            .message
+            .starts_with(&format!("Rendered in {:.2} s", total.as_secs_f64()))
+    );
     std::fs::remove_file(path)?;
     Ok(())
 }
