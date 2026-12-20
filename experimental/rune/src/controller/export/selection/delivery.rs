@@ -22,6 +22,37 @@ fn callback(backend: &FakeBackend) -> [f32; 1024] {
 }
 
 #[test]
+fn selected_mix_cue_rehearsal_rounds_both_edges_with_transport_loop_enabled() -> Result<()> {
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Loop clock.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip, 0, 64, 960, 96)?;
+    ctl.set_loop(Some((241, 462)), true)?;
+    let doc = ctl.project().clone();
+    let backend = device();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), backend.clone(), 44_100, None)?;
+    assert_eq!(ctl.render_rate(), 44_100);
+    let job = Job::rehearsal(&ctl, edges::Cut::Exact)?;
+    // 44,100/1920 frames per tick. Rounding 221 ticks as a single
+    // duration produces 5076 frames and drops the last sounding sample.
+    assert_eq!((job.first, job.end), (5535, 10612));
+    let cue = job.render(|_| {})?;
+    let wav = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let reference = rizz_media::decode_file(&wav)?.buffer;
+    for (ch, samples) in cue.samples.iter().enumerate() {
+        assert_eq!(samples.len(), 5077);
+        assert!(samples.iter().any(|x| x.abs() > 1e-4));
+        assert_eq!(samples.as_slice(), &reference.channel(ch)[5535..10612]);
+    }
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    assert!(ctl.project().loop_enabled());
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_rehearsal_preserves_history_and_revokes_after_loop_undo() -> Result<()> {
     use rizz_core::{BuiltinKind, edit::DeviceTarget};
     assert!(alloc_guard::is_installed());
