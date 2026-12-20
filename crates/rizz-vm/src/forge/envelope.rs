@@ -13,6 +13,10 @@ use super::control::{
 use super::direct::{
     DirectScalar as DragParam, restore_representation as restore_scalar_representation, write_wires,
 };
+use super::modulation::{
+    modulation_depth_accessibility_text, modulation_depth_display_text,
+    modulation_depth_signed_text,
+};
 use super::{Draft, Target};
 use rizz_dsp::forge::{env::Retrigger, params::Taper};
 use serde::Serialize;
@@ -578,20 +582,13 @@ fn envelope_assigned_route(
     role: EnvelopeRouteRole,
     envelope: &str,
 ) -> EnvelopeAssignedRouteView {
-    let sign_depth = if route.depth >= 0. {
-        format!("+{:.2}", route.depth)
-    } else {
-        format!("{:.2}", route.depth)
-    };
-    let override_text = if route.depth_overridden {
-        format!(" (base {:+.2})", route.base_depth)
-    } else {
-        String::new()
-    };
+    let sign_depth = modulation_depth_signed_text(route.depth);
+    let depth_text =
+        modulation_depth_display_text(route.base_depth, route.depth, route.depth_overridden);
     let (summary, compact_summary, action) = match role {
         EnvelopeRouteRole::Source => (
             format!(
-                "{} → {} depth {sign_depth}{override_text}",
+                "{} → {} depth {depth_text}",
                 route.source, route.destination
             ),
             format!("{} {sign_depth}", route.destination),
@@ -599,7 +596,7 @@ fn envelope_assigned_route(
         ),
         EnvelopeRouteRole::Via => (
             format!(
-                "{} scales {} → {} depth {sign_depth}{override_text}",
+                "{} scales {} → {} depth {depth_text}",
                 envelope, route.source, route.destination
             ),
             format!("via {} {sign_depth}", route.destination),
@@ -617,17 +614,16 @@ fn envelope_assigned_route(
         summary: summary.clone(),
         compact_summary,
         accessibility_label: format!(
-            "Matrix slot {}: envelope {} {} target {} with depth {:.2}{}",
+            "Matrix slot {}: envelope {} {} target {} with {}",
             route.slot,
             envelope,
             action,
             route.destination,
-            route.depth,
-            if route.depth_overridden {
-                format!(", overriding base depth {:.2}", route.base_depth)
-            } else {
-                String::new()
-            }
+            modulation_depth_accessibility_text(
+                route.base_depth,
+                route.depth,
+                route.depth_overridden,
+            ),
         ),
     }
 }

@@ -573,11 +573,7 @@ impl Editor {
                                 );
                                 ui.label(source);
                                 ui.label(format!("→ {}", row.destination));
-                                let mut depth = feedback_depth(row);
-                                if row.depth >= 0. && !depth.starts_with('+') {
-                                    depth = format!("+{depth}");
-                                }
-                                ui.colored_label(LILAC, depth);
+                                ui.colored_label(LILAC, feedback_depth(row));
                                 ui.end_row();
                             }
                         });
@@ -2459,11 +2455,11 @@ fn preset_enter_pressed(ui: &Ui) -> bool {
 }
 
 fn feedback_depth(route: &crate::vm::forge::modulation::RouteFeedback<'_>) -> String {
-    if route.depth_overridden {
-        format!("{:.2} (base {:.2})", route.depth, route.base_depth)
-    } else {
-        format!("{:.2}", route.depth)
-    }
+    crate::vm::forge::modulation::modulation_depth_display_text(
+        route.base_depth,
+        route.depth,
+        route.depth_overridden,
+    )
 }
 
 fn destination_feedback(ui: &mut Ui, draft: &Draft, key: &str) {

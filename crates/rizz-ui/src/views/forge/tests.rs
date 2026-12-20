@@ -624,6 +624,17 @@ fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
         );
     h.run_steps(4);
 
+    let depth_control = h.get_by_label("Matrix slot 1 · Depth");
+    assert_eq!(
+        depth_control.value().as_deref(),
+        Some("depth plus 0.320, same as preset depth")
+    );
+    let depth_comparison = h.get_by_label("Matrix slot 1 · Depth preset comparison");
+    assert_eq!(
+        depth_comparison.accesskit_node().description().as_deref(),
+        Some("+0.320 · same as preset")
+    );
+
     h.get_by_label("Matrix slot 1 · Source").click();
     h.run_steps(3);
     h.get_by_label("lfo2").click();
@@ -643,12 +654,23 @@ fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
     assert_eq!(h.state().1.routes()[0]["dest"], json!("osc1.pos"));
 
     let depth_before = h.state().1.plain("matrix.1.depth").unwrap();
-    h.get_by_label("Depth · matrix.1.depth").focus();
+    h.get_by_label("Matrix slot 1 · Depth").focus();
     h.run_steps(2);
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(3);
     assert!(h.state().1.plain("matrix.1.depth").unwrap() > depth_before);
     assert!(h.state().1.patch()["set"].get("matrix.1.depth").is_some());
+    assert_eq!(
+        h.get_by_label("Matrix slot 1 · Depth").value().as_deref(),
+        Some("effective depth plus 0.340, preset depth plus 0.320")
+    );
+    assert_eq!(
+        h.get_by_label("Matrix slot 1 · Depth preset comparison")
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some("effective +0.340 · preset +0.320")
+    );
 
     h.get_by_label("Matrix slot 1 · Remove route").click();
     h.run_steps(3);
@@ -2172,7 +2194,7 @@ fn production_rotary_controls_cover_macro_envelope_and_lfo_scalars() {
     assert_eq!(h.state().1.patch()["set"]["lfo1.step.1.glide"], json!(0.01));
 
     let depth_before = h.state().1.plain("matrix.1.depth").unwrap();
-    h.get_by_label("Depth · matrix.1.depth").focus();
+    h.get_by_label("Matrix slot 1 · Depth").focus();
     h.run_steps(2);
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(3);

@@ -158,7 +158,13 @@ pub fn validate_matrix_section_vectors(
         || first.via.value != "none"
         || first.destination.value != "filter1.cutoff"
         || first.depth.value_text != "0.000"
-        || first.depth.accessibility_label != "Depth · matrix.1.depth"
+        || first.depth.preset_depth_text != "+0.000"
+        || first.depth.effective_depth_text != "+0.000"
+        || first.depth.display_text != "+0.000 · same as preset"
+        || first.depth.effective_line_text != "effective +0.000"
+        || first.depth.preset_line_text != "same as preset"
+        || first.depth.accessibility_label != "Matrix slot 1 · Depth"
+        || first.depth.accessibility_value != "depth plus 0.000, same as preset depth"
     {
         return Err(format!("matrix neutral route mismatch: {first:?}"));
     }
@@ -186,6 +192,19 @@ pub fn validate_matrix_section_vectors(
     if exact_edit_values != ["lfo2", "macro1", "osc1.pos", "-0.250"] {
         return Err(format!(
             "matrix exact edit values mismatch: {exact_edit_values:?}"
+        ));
+    }
+    if edited_row.depth.preset_depth_text != "+0.000"
+        || edited_row.depth.effective_depth_text != "-0.250"
+        || edited_row.depth.display_text != "effective -0.250 · preset +0.000"
+        || edited_row.depth.effective_line_text != "effective -0.250"
+        || edited_row.depth.preset_line_text != "preset +0.000"
+        || edited_row.depth.accessibility_value
+            != "effective depth minus 0.250, preset depth plus 0.000"
+    {
+        return Err(format!(
+            "matrix depth presentation mismatch: {:?}",
+            edited_row.depth
         ));
     }
     let negative_depth_normalized = edited_row.depth.normalized;

@@ -8,7 +8,7 @@ use crate::vm::forge::{
     },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonView,
-        MatrixChoiceView, matrix_section_required_height, matrix_section_view,
+        MatrixChoiceView, MatrixDepthView, matrix_section_required_height, matrix_section_view,
     },
     modulation::{RatePatternEdit, divisions},
 };
@@ -68,6 +68,46 @@ fn pattern_strip(ui: &mut Ui, pattern: &LfoRatePatternView, height: f32) -> egui
         x = end;
     }
     response
+}
+
+fn matrix_depth_detail(ui: &mut Ui, depth: &MatrixDepthView) {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(104., depth.bounds.height), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter_at(rect);
+        let line_height = 12.;
+        let top = rect.top() + ((rect.height() - line_height * 2.) * 0.5).max(0.);
+        painter.text(
+            pos2(rect.left(), top),
+            egui::Align2::LEFT_TOP,
+            &depth.effective_line_text,
+            theme::mono(9.),
+            theme::TEXT,
+        );
+        painter.text(
+            pos2(rect.left(), top + line_height),
+            egui::Align2::LEFT_TOP,
+            &depth.preset_line_text,
+            theme::mono(9.),
+            theme::TEXT_DIM,
+        );
+    }
+    describe(
+        response,
+        &format!("{} preset comparison", depth.accessibility_label),
+        &depth.display_text,
+    );
+}
+
+fn apply_matrix_depth_accessibility(ui: &mut Ui, depth: &MatrixDepthView) {
+    let stored = egui::Id::unique(("forge-playable-rotary-id", depth.key.as_str()));
+    if let Some(id) = ui.data_mut(|data| data.get_persisted::<egui::Id>(stored)) {
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_label(depth.accessibility_label.clone());
+            node.set_value(depth.accessibility_value.clone());
+            node.set_description(depth.accessibility_help.clone());
+        });
+    }
 }
 
 impl Editor {
@@ -651,6 +691,8 @@ impl Editor {
                             &row.depth.caption,
                             row.depth.bounds.width,
                         );
+                        apply_matrix_depth_accessibility(ui, &row.depth);
+                        matrix_depth_detail(ui, &row.depth);
                         if self.matrix_button(ui, &row.remove) {
                             self.error = d.set_route_present(row.slot, false).err();
                         }
@@ -668,6 +710,8 @@ impl Editor {
                             &row.depth.caption,
                             row.depth.bounds.width,
                         );
+                        apply_matrix_depth_accessibility(ui, &row.depth);
+                        matrix_depth_detail(ui, &row.depth);
                         if self.matrix_button(ui, &row.remove) {
                             self.error = d.set_route_present(row.slot, false).err();
                         }
