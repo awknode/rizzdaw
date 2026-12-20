@@ -943,7 +943,7 @@ fn marker_frames(
 ) -> Vec<KeybedKeyMarkerFrame> {
     let mut markers = Vec::new();
     if physical {
-        let width = (frame.bounds.width - 8.).min(12.).max(6.);
+        let width = (frame.bounds.width - 8.).clamp(6., 12.);
         markers.push(KeybedKeyMarkerFrame {
             kind: KeybedKeyMarker::PhysicalPress,
             bounds: LogicalRect::new(
