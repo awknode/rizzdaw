@@ -80,6 +80,74 @@ fn scale_key_keeps_group_and_chromatic_input_after_draft_blur() -> anyhow::Resul
 }
 
 #[test]
+fn ratchet_note_uneven_gates_keep_last_release_and_one_undo() -> anyhow::Result<()> {
+    let mut rt = studio_runtime()?;
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    assert_eq!(expected[1], (66, 720, 194, 96));
+    expected[1] = (66, 720, 65, 96);
+    expected.extend([(66, 785, 65, 96), (66, 850, 64, 96)]);
+    rt.click(&cell_key(&rt.state, 66, 720));
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("i".into()));
+    assert!(rt.find("notes-ratchet-entry").is_some());
+    for bad in ["0", "1", "195", "2.5", "3 1", "18446744073709551615"] {
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(bad);
+        rt.frame(0.016);
+        assert!(rt.find("roll-repeat-ghost-0").is_none());
+        key(&mut rt, rune::Key::Enter);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    }
+    key(&mut rt, rune::Key::Command('a'));
+    rt.paste("3");
+    rt.frame(0.016);
+    for i in 0..3 {
+        assert!(rt.find(&format!("roll-repeat-ghost-{i}")).is_some());
+    }
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(published(&rt.state), expected);
+    assert_eq!(
+        selected_note_index(&rt.state, current(&rt.state).unwrap()),
+        Some(1)
+    );
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn ratchet_note_preflight_protects_slips_capacity_and_stationary_releases() -> anyhow::Result<()> {
+    let rt = studio_runtime()?;
+    let mut grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+    let note = grid.notes[1];
+    grid.notes = vec![note];
+    assert!(grid.ratchet_plan(0, 721..914, 3).is_err());
+    assert!(grid.ratchet_plan(0, 720..913, 3).is_err());
+    assert!(grid.ratchet_plan(0, 720..914, usize::MAX).is_err());
+    grid.notes.push(super::MidiNote {
+        start: 780,
+        duration: 6,
+        ..note
+    });
+    assert!(grid.ratchet_plan(0, 720..914, 3).is_err());
+    grid.notes[1].duration = 5;
+    assert_eq!(grid.ratchet_plan(0, 720..914, 3)?.len(), 3);
+    grid.notes[1].start = 719;
+    assert!(grid.ratchet_plan(0, 720..914, 3).is_err());
+    grid.notes[1].key = 65;
+    grid.notes.resize(4095, super::MidiNote { key: 65, ..note });
+    assert!(grid.ratchet_plan(0, 720..914, 3).is_err());
+    assert_eq!(grid.ratchet_plan(0, 720..914, 2)?.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn repeat_notes_previews_only_writable_groups_and_expires_on_undo() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let before = rt.state.song.doc().clone();

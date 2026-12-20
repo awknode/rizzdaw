@@ -14,6 +14,14 @@ struct Target {
 enum Command {
     Length(i64),
     Repeat,
+    Ratchet,
+}
+
+fn strike_count(text: &str) -> Option<usize> {
+    let digits = text.trim();
+    (digits.len() <= 4 && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| digits.parse().ok())
+        .flatten()
 }
 
 // Interpret decimal beats exactly; pasted text must not overflow or round
@@ -137,13 +145,17 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
     tx.select_all_text("notes-length-entry");
 }
 
-pub(super) fn repeat(s: &mut Studio, tx: &mut Tx) {
+pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
     if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
         s.notice = "Finish the note gesture first".into();
         return;
     }
     let Some(clip) = current(s) else { return };
     let group = batch::indices(s, clip);
+    if ratchet && group.len() != 1 {
+        s.notice = "Select one note to subdivide".into();
+        return;
+    }
     if group.is_empty() {
         s.notice = "Select notes to repeat".into();
         return;
@@ -162,28 +174,52 @@ pub(super) fn repeat(s: &mut Studio, tx: &mut Tx) {
         clip: Arc::downgrade(clip),
         revision: s.song.ctl.document_revision(),
         group,
-        command: Command::Repeat,
+        command: if ratchet {
+            Command::Ratchet
+        } else {
+            Command::Repeat
+        },
     };
-    s.notice = format!(
-        "Repeat {} notes · count and beats, e.g. 3 1 or 2 0.5 · Enter applies",
-        target.group.len()
-    );
+    s.notice = if ratchet {
+        "Ratchet · enter the total strike count · Enter applies".into()
+    } else {
+        format!(
+            "Repeat {} notes · count and beats, e.g. 3 1 or 2 0.5 · Enter applies",
+            target.group.len()
+        )
+    };
     s.notes.length = Entry {
         target: Some(target),
         message: s.notice.clone(),
         ..Default::default()
     };
-    tx.focus("notes-repeat-entry", false);
+    tx.focus(
+        if ratchet {
+            "notes-ratchet-entry"
+        } else {
+            "notes-repeat-entry"
+        },
+        false,
+    );
 }
 
 pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Option<Vec<MidiNote>> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
-    if !matches!(target.command, Command::Repeat) {
+    if matches!(target.command, Command::Length(_)) {
         return None;
     }
     let source = target.resolve(s)?;
     s.song.ctl.ensure_midi_batch_ready().ok()?;
+    if matches!(target.command, Command::Ratchet) {
+        return grid
+            .ratchet_plan(
+                *target.group.first()?,
+                s.song.ctl.midi_window(&source),
+                strike_count(&entry.edit.text)?,
+            )
+            .ok();
+    }
     let (count, interval) = parse_repeat(&entry.edit.text)?;
     grid.repeat_plan(
         &target.group,
@@ -203,6 +239,28 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
         s.notice = "Selection changed · reopen the entry".into();
         return;
     };
+    if let Command::Ratchet = target.command {
+        if let Some(count) = strike_count(&s.notes.length.edit.text) {
+            batch::edit_selection(s, &source, |ctl, group| {
+                let [index] = group else {
+                    anyhow::bail!("Select one note to subdivide")
+                };
+                ctl.ratchet_note(&source, *index, count)
+            });
+            if s.notice.is_empty() {
+                cancel(s);
+                s.notice = format!("Ratchet · {count} strikes");
+                tx.focus("notes-grid", false);
+                return;
+            }
+        } else {
+            s.notice = "Enter a whole strike count".into();
+        }
+        s.notes.length.error = true;
+        s.notes.length.message.clone_from(&s.notice);
+        tx.focus("notes-ratchet-entry", false);
+        return;
+    }
     let Command::Length(max) = target.command else {
         if let Some((count, interval)) = parse_repeat(&s.notes.length.edit.text) {
             let mut added = 0;
@@ -255,6 +313,12 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
             "notes-repeat-entry",
             format!("Repeat {count} selected notes: count and beat interval"),
             "Type 3 1 for three copies a beat apart. Enter applies. Escape cancels.",
+            "notes-grid",
+        ),
+        Command::Ratchet if repeat => (
+            "notes-ratchet-entry",
+            "Subdivide the selection into this many strikes".into(),
+            "Type a whole count. Earlier strikes take residual ticks. Enter applies. Escape cancels.",
             "notes-grid",
         ),
         _ => return None,

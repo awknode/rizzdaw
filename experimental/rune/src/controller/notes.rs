@@ -149,6 +149,57 @@ impl Grid {
         Ok(mask)
     }
 
+    /// Split a single played note, distributing residual ticks from the
+    /// first strike. Bound allocation before converting the requested count.
+    pub fn ratchet_plan(
+        &self,
+        index: usize,
+        window: std::ops::Range<i64>,
+        count: usize,
+    ) -> Result<Vec<Note>> {
+        let note = *self.notes.get(index).context("Select a note again")?;
+        ensure!(
+            note.start >= window.start && note.fits(window.end.min(self.bars * BAR)),
+            "Reveal the entire note before subdividing"
+        );
+        ensure!(
+            count >= 2 && count - 1 <= MAX_NOTES.saturating_sub(self.notes.len()),
+            "Enter at least two strikes within the pattern limit"
+        );
+        let n = count as i64;
+        ensure!(
+            n <= note.duration,
+            "Too many strikes · each needs a whole tick"
+        );
+        let mut strikes = Vec::with_capacity(count);
+        let mut start = note.start;
+        for i in 0..n {
+            let duration = note.duration / n + i64::from(i < note.duration % n);
+            strikes.push(Note {
+                start,
+                duration,
+                ..note
+            });
+            start += duration;
+        }
+        // Check the first attack at or after each stationary onset. This
+        // includes notes sustained across the slipped head of a clip.
+        for (i, other) in self.notes.iter().enumerate() {
+            if i == index || other.key != note.key {
+                continue;
+            }
+            let at = strikes.partition_point(|s| s.start < other.start);
+            if let Some(hit) = strikes.get(at) {
+                ensure!(
+                    hit.start - other.start >= other.duration,
+                    "Pitch occupied at tick {}",
+                    hit.start
+                );
+            }
+        }
+        Ok(strikes)
+    }
+
     /// Plan every repeat before preview or publication. Preserve doubles
     /// belonging to one phrase, but never combine attacks from two copies.
     pub fn repeat_plan(
@@ -573,6 +624,18 @@ impl DocumentController {
             Ok(true)
         })?;
         Ok(inserted)
+    }
+
+    pub fn ratchet_note(&mut self, source: &Arc<Clip>, index: usize, count: usize) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
+        self.change_midi(source, "Ratchet note", |grid| {
+            let strikes = grid.ratchet_plan(index, window, count)?;
+            // Preserve the primary and all stationary indices.
+            grid.notes[index] = strikes[0];
+            grid.notes.extend(strikes.into_iter().skip(1));
+            Ok(true)
+        })
     }
 
     pub fn repeat_notes(
