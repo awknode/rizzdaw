@@ -2123,6 +2123,11 @@ fn lfo_period_exact_entry_uses_reciprocal_free_rate_and_refuses_owned_timing() {
     assert!(control::parse(rate, "101 s").is_err());
     assert!(control::parse(rate, "500 msec").is_err());
     assert!(control::parse(rate, "0 ms").is_err());
+    let ambiguous = control::parse(rate, "30,000 ms").unwrap_err();
+    assert!(
+        ambiguous.contains("Ambiguous comma grouping"),
+        "{ambiguous}"
+    );
     let ordinary = control::parse(rate, "2 Hz").unwrap();
     assert!(
         (rate.denormalize(ordinary.as_f64().unwrap()).unwrap() - 2.).abs() < 1e-9,

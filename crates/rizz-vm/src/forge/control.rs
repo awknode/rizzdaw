@@ -752,11 +752,9 @@ pub fn parse_plain(d: &Descriptor, text: &str) -> Result<f64, String> {
     let period_entry = explicit_lfo_period_entry(d.key, text);
     if period_entry && lower.ends_with("ms") {
         factor = 0.001;
-        scaled_unit = true;
         body = body[..body.len() - 2].trim();
     } else if period_entry && lower.ends_with('s') {
         factor = 1.;
-        scaled_unit = true;
         body = body[..body.len() - 1].trim();
     } else if d.unit == "Hz" && lower.ends_with("khz") {
         factor = 1000.;

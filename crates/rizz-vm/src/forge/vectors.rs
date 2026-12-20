@@ -5701,6 +5701,7 @@ pub struct LfoSectionVectorReport {
     pub period_entry_reciprocal_range_explicit: bool,
     pub period_entry_roundtrip_precision_exact: bool,
     pub period_entry_invalid_suffix_rejected: bool,
+    pub period_entry_ambiguous_comma_rejected: bool,
     pub period_entry_sync_mode_refused: bool,
     pub period_entry_pattern_refused: bool,
     pub period_entry_rejections_nonmutating: bool,
@@ -7360,6 +7361,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         ("zero-period-rejected", "0 ms", "free", false, None),
         ("fixed-sync-refused", "500 ms", "1/4", false, Some(0.5)),
         ("rate-pattern-refused", "500 ms", "1/4", true, Some(0.5)),
+        ("ambiguous-comma-rejected", "30,000 ms", "free", false, None),
     ];
     let mut period_entry_cases = Vec::with_capacity(period_entry_specs.len());
     for (id, input, sync_mode, pattern_active, expected_period) in period_entry_specs {
@@ -7372,7 +7374,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             expected_period,
         )?);
     }
-    let period_entry_cases_exact = period_entry_cases.len() == 12
+    let period_entry_cases_exact = period_entry_cases.len() == 13
         && period_entry_cases[0].id == "milliseconds-mid"
         && period_entry_cases[0].accepted
         && period_entry_cases[0].changed
@@ -7421,6 +7423,15 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         let case = &period_entry_cases[8];
         !case.accepted && case.error.is_some() && case.nonmutating
     };
+    let period_entry_ambiguous_comma_rejected = {
+        let case = &period_entry_cases[12];
+        !case.accepted
+            && case
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Ambiguous comma grouping"))
+            && case.nonmutating
+    };
     let period_entry_sync_mode_refused = {
         let case = &period_entry_cases[10];
         !case.accepted
@@ -7446,12 +7457,13 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         || !period_entry_reciprocal_range_explicit
         || !period_entry_roundtrip_precision_exact
         || !period_entry_invalid_suffix_rejected
+        || !period_entry_ambiguous_comma_rejected
         || !period_entry_sync_mode_refused
         || !period_entry_pattern_refused
         || !period_entry_rejections_nonmutating
     {
         return Err(format!(
-            "LFO period entry vector mismatch: exact {period_entry_cases_exact} range {period_entry_reciprocal_range_explicit} precision {period_entry_roundtrip_precision_exact} suffix {period_entry_invalid_suffix_rejected} sync {period_entry_sync_mode_refused} pattern {period_entry_pattern_refused} nonmutating {period_entry_rejections_nonmutating} cases {period_entry_cases:?}"
+            "LFO period entry vector mismatch: exact {period_entry_cases_exact} range {period_entry_reciprocal_range_explicit} precision {period_entry_roundtrip_precision_exact} suffix {period_entry_invalid_suffix_rejected} comma {period_entry_ambiguous_comma_rejected} sync {period_entry_sync_mode_refused} pattern {period_entry_pattern_refused} nonmutating {period_entry_rejections_nonmutating} cases {period_entry_cases:?}"
         ));
     }
 
@@ -7519,6 +7531,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         period_entry_reciprocal_range_explicit,
         period_entry_roundtrip_precision_exact,
         period_entry_invalid_suffix_rejected,
+        period_entry_ambiguous_comma_rejected,
         period_entry_sync_mode_refused,
         period_entry_pattern_refused,
         period_entry_rejections_nonmutating,
@@ -7584,7 +7597,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; compact waveform metadata exposes exact cycle count and tick span, accessibility text speaks free-running or synced-rate state, and structural rate patterns hide the waveform rather than approximating a second clock",
         period_contract: "the paired period row exposes the same effective period in canonical 960-PPQ ticks and time units, includes canonical fine, uses host tempo for fixed divisions and for free-rate tick context, marks exact versus approximate current musical ratios without tempo-locking free rates, and leaves rate-pattern periods unavailable rather than approximated",
         sync_preview_contract: "nearest division minimizes absolute 960-PPQ tick-period error from the effective free rate after fine; exact ties select the longer/slower division; positive signed error means slower/longer and negative means faster/shorter; missing host tempo, fixed divisions and rate patterns are explicit and never write the patch",
-        entry_contract: "exact entry is canonical scalar input; bare lfo rate values remain hertz, explicit ms/s suffixes on free lfo rate entries are parsed as reciprocal periods through the same canonical physical-value path, descriptor endpoints reject periods outside 25 ms through 100 s, invalid suffixes and synchronized or pattern-owned timing refuse mutation, and coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
+        entry_contract: "exact entry is canonical scalar input; bare lfo rate values remain hertz, explicit ms/s suffixes on free lfo rate entries are parsed as reciprocal periods through the same canonical physical-value path, descriptor endpoints reject periods outside 25 ms through 100 s, invalid suffixes, ambiguous comma grouping and synchronized or pattern-owned timing refuse mutation, and coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
         cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
         increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
     })
