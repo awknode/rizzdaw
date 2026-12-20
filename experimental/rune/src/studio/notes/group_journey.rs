@@ -244,6 +244,68 @@ fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Res
 }
 
 #[test]
+fn notes_loop_extend_keeps_outer_margins_and_enablement_in_one_edit() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let position = rt.state.position;
+    let cursor = Some((source.id(), 4800));
+    let extend = |rt: &mut Runtime<Studio>| {
+        let event = rune::KeyEvent {
+            key: rune::Key::End,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    rt.state.song.ctl.set_loop(None, false)?;
+    rt.update(|s, tx| {
+        s.notes.step_cursor = cursor;
+        tx.focus("notes-grid", true);
+    });
+    rt.frame(0.016);
+    let empty = rt.state.song.doc().clone();
+    extend(&mut rt);
+    assert!(rt.state.notice.contains("No stored loop"));
+    assert!(Arc::ptr_eq(&empty, rt.state.song.doc()));
+    for (a, b, enabled, start, end) in [
+        (15601, 17000, false, 15600, 17000),
+        (15000, 16273, true, 15000, 16274),
+        (15800, 15900, false, 15600, 16274),
+        (17000, 18000, true, 15600, 18000),
+    ] {
+        rt.state.song.ctl.set_loop(Some((a, b)), enabled)?;
+        rt.frame(0.016);
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        extend(&mut rt);
+        assert_eq!(
+            rt.state.song.doc().loop_range(),
+            Some((Ticks(start), Ticks(end)))
+        );
+        assert_eq!(rt.state.song.doc().loop_enabled(), enabled);
+        let expanded = rt.state.song.doc().clone();
+        extend(&mut rt);
+        assert!(rt.state.notice.contains("already covers"));
+        assert!(Arc::ptr_eq(&expanded, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert_eq!(rt.state.position, position);
+        assert_eq!(rt.state.notes.step_cursor, cursor);
+        assert_eq!(selected_note_index(&rt.state, &source), Some(1));
+        assert_pair_selected(&rt.state);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    }
+    Ok(())
+}
+
+#[test]
 fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> anyhow::Result<()> {
     use rizz_core::{Ticks, edit::TrimEdge};
     let mut rt = studio_runtime()?;
@@ -264,6 +326,8 @@ fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> any
     let depth = rt.state.song.ctl.undo_stack().undo_len();
     key(&mut rt, rune::Key::Text("l".into()));
     assert!(rt.state.notice.contains("outside the played clip"));
+    super::loop_selection(&mut rt.state, true);
+    assert!(rt.state.notice.contains("outside the played clip"));
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
     rt.update(|s, _| {
@@ -271,6 +335,14 @@ fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> any
         batch::toggle(s, &source, 0);
     });
     rt.frame(0.016);
+    super::loop_selection(&mut rt.state, true);
+    assert_eq!(
+        rt.state.song.doc().loop_range(),
+        Some((Ticks(120), Ticks(15600)))
+    );
+    assert!(!rt.state.song.doc().loop_enabled());
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     key(&mut rt, rune::Key::Text("l".into()));
     // Source [360,660) intersects [240,600) only. The attack at 720
     // must not stretch the loop to the full placement.
