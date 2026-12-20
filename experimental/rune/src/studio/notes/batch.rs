@@ -133,6 +133,39 @@ pub(super) fn edit_selection(
     }
 }
 
+// WI-UNISON-90. Unlike a range search this must keep the player's exact
+// anchor, even if another voice is lower or an earlier duplicate exists.
+pub(super) fn gather(s: &mut Studio) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(source) = current(s) else { return };
+    let Some(primary) = selected_note_index(s, source) else {
+        s.notice = "Select a note to gather its chord".into();
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(source) else {
+        return;
+    };
+    let Some(anchor) = grid.notes.get(primary) else {
+        return;
+    };
+    let tick = anchor.start;
+    let others = grid
+        .notes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| (i != primary && n.start == tick).then_some(i));
+    replace(s, std::iter::once(primary).chain(others));
+    let count = s.notes.batch.count();
+    s.notice = if count == 1 {
+        format!("Single attack at source tick {tick}")
+    } else {
+        format!("{count} simultaneous attacks selected · source tick {tick}")
+    };
+}
+
 /// Both sets include shortened sustains: they play, but also touch a trim.
 /// Indices always refer to the full archived pattern, including after a slip.
 pub(super) fn select_placement(s: &mut Studio, trimmed: bool) {

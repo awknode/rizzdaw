@@ -43,6 +43,70 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn notes_gather_keeps_primary_and_doubles_through_group_velocity_and_undo() -> anyhow::Result<()> {
+    let mut rt = studio_runtime()?;
+    let n = published(&rt.state).len();
+    // Exact duplicate pitch, offscreen voice, held note and one tick late.
+    for (start, pitch, length) in [
+        (240, 64, 111),
+        (240, 120, 240),
+        (239, 59, 300),
+        (241, 60, 120),
+    ] {
+        let source = current(&rt.state).unwrap().clone();
+        rt.state
+            .song
+            .ctl
+            .insert_note(&source, start, pitch, length, 60)?;
+    }
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        super::select(s, 1);
+        let source = current(s).unwrap().clone();
+        batch::toggle(s, &source, n);
+        tx.focus("notes-grid", true);
+    });
+    rt.frame(0.016);
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let position = rt.state.position;
+    let event = rune::KeyEvent {
+        key: rune::Key::Command('u'),
+        mods: Mods {
+            ctrl: true,
+            cmd: true,
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+    let gathered = |s: &Studio| {
+        let clip = current(s).unwrap();
+        assert_eq!(selected_note_index(s, clip), Some(n));
+        assert_eq!(batch::indices(s, clip), [0, n, n + 1]);
+    };
+    gathered(&rt.state);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(rt.state.position, position);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    let mut expected = published(&rt.state);
+    expected[0].3 = 97;
+    expected[n].3 = 70;
+    expected[n + 1].3 = 70;
+    rt.click("notes-velocity-10");
+    rt.frame(0.016);
+    gathered(&rt.state);
+    assert_eq!(published(&rt.state), expected);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert!(batch::indices(&rt.state, current(&rt.state).unwrap()).is_empty());
+    Ok(())
+}
+
+#[test]
 fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Result<()> {
     use rizz_core::Ticks;
     let mut rt = selected_pair()?;
