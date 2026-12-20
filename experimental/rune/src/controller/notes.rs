@@ -58,6 +58,8 @@ pub struct NoteSpan {
     pub frames: std::ops::Range<i64>,
     pub ticks: std::ops::Range<i64>,
     pub playing: usize,
+    /// Scheduled notes cut at either placement edge (excludes hidden notes).
+    pub shortened: usize,
 }
 
 impl Note {
@@ -461,6 +463,9 @@ impl DocumentController {
             let Some(frames) = placement.scheduled_frames(note.start, note.duration) else {
                 continue;
             };
+            let (_, shortened) = placement
+                .played(note.start, note.duration)
+                .context("Missing note coverage")?;
             let first = placement
                 .seek_tick(note.start, note.duration)
                 .context("Missing onset")?;
@@ -473,11 +478,13 @@ impl DocumentController {
                 s.ticks.start = s.ticks.start.min(first);
                 s.ticks.end = s.ticks.end.max(end);
                 s.playing += 1;
+                s.shortened += usize::from(shortened);
             } else {
                 span = Some(NoteSpan {
                     frames,
                     ticks: first..end,
                     playing: 1,
+                    shortened: usize::from(shortened),
                 });
             }
         }

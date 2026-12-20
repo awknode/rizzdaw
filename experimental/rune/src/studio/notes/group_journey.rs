@@ -43,6 +43,83 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Result<()> {
+    use rizz_core::Ticks;
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let cursor = Some((source.id(), 3840));
+    rt.update(|s, tx| {
+        s.notes.step_cursor = cursor;
+        s.notes.step_octave = -1;
+        tx.focus("notes-grid", true);
+    });
+    rt.frame(0.016);
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let position = rt.state.position;
+    assert_eq!(selected_note_index(&rt.state, &source), Some(1));
+    for _ in 0..2 {
+        key(&mut rt, rune::Key::Text("l".into()));
+        assert!(rt.state.song.doc().loop_enabled());
+        assert_eq!(
+            rt.state.song.doc().loop_range(),
+            Some((Ticks(15600), Ticks(16274)))
+        );
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(Arc::ptr_eq(&source, current(&rt.state).unwrap()));
+        assert_pair_selected(&rt.state);
+        assert_eq!(rt.state.notes.step_cursor, cursor);
+        assert_eq!(rt.state.notes.step_octave, -1);
+        assert_eq!(rt.state.position, position);
+    }
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> anyhow::Result<()> {
+    use rizz_core::{Ticks, edit::TrimEdge};
+    let mut rt = studio_runtime()?;
+    let clip = current(&rt.state).unwrap().clone();
+    rt.state
+        .song
+        .ctl
+        .trim_clip(clip.id(), TrimEdge::End, 300 - clip.length().get())?;
+    rt.state.song.ctl.slip_clip(clip.id(), 360)?;
+    rt.state.song.ctl.set_loop(Some((120, 480)), false)?;
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        super::select(s, 1);
+        tx.focus("notes-grid", true);
+    });
+    rt.frame(0.016);
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    key(&mut rt, rune::Key::Text("l".into()));
+    assert!(rt.state.notice.contains("outside the played clip"));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    rt.update(|s, _| {
+        let source = current(s).unwrap().clone();
+        batch::toggle(s, &source, 0);
+    });
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("l".into()));
+    // Source [360,660) intersects [240,600) only. The attack at 720
+    // must not stretch the loop to the full placement.
+    assert!(rt.state.notice.contains("1/2 notes played · 1 shortened"));
+    assert_eq!(
+        rt.state.song.doc().loop_range(),
+        Some((Ticks(15360), Ticks(15600)))
+    );
+    assert!(rt.state.song.doc().loop_enabled());
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn scale_key_keeps_group_and_chromatic_input_after_draft_blur() -> anyhow::Result<()> {
     use super::Scale;
     let mut rt = select_pair_in(super::tests::studio_runtime_sized(1280., 620.)?)?;
