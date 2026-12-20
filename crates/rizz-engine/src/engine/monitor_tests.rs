@@ -12,6 +12,8 @@ use rizz_core::{
 };
 use std::sync::Arc;
 
+mod returns;
+
 const FRAMES: usize = 86;
 type Stereo = ([f32; FRAMES], [f32; FRAMES]);
 const SILENCE: Stereo = ([0.; FRAMES], [0.; FRAMES]);
