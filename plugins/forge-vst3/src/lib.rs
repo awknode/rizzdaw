@@ -67,6 +67,10 @@ const ID_PROGRAM_CHANGE: ParamID = 0x4647_0107;
 const PROGRAM_LIST_ID: ProgramListID = 0;
 
 const TRACKED_EDITOR_ECHOES: usize = 8;
+// Presentation-only tempo evidence sentinel. Valid host tempo is stored as its
+// ordinary f64 bit pattern; this distinct NaN bit pattern preserves whether an
+// invalid value was explicitly supplied instead of erasing that evidence.
+const HOST_TEMPO_INVALID_SUPPLIED_BITS: u64 = 0x7ff8_0000_0000_0001;
 // End-of-gesture synchronization is only recognizable in the few host process
 // callbacks immediately surrounding endEdit and for a short control-thread
 // interval while stopped. Outside both bounds, the same baseline value is an

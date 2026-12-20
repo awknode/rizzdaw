@@ -174,16 +174,25 @@ fn process_context_state_to_ffi(flags: ProcessContext_::StatesAndFlags) -> u32 {
 
 impl Plugin {
     fn publish_host_tempo_context(&self, context: Option<&ProcessContext>) {
+        let tempo_supplied = context.is_some_and(|context| {
+            context.state
+                & process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kTempoValid)
+                != 0
+        });
         let valid = context
             .filter(|context| {
-                context.state
-                    & process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kTempoValid)
-                    != 0
+                tempo_supplied
                     && context.tempo.is_finite()
                     && TempoBpm::new(context.tempo).is_ok()
             })
             .map(|context| context.tempo);
-        let bits = valid.map_or(f64::NAN.to_bits(), f64::to_bits);
+        let bits = if let Some(valid) = valid {
+            valid.to_bits()
+        } else if tempo_supplied {
+            HOST_TEMPO_INVALID_SUPPLIED_BITS
+        } else {
+            f64::NAN.to_bits()
+        };
         let transport_state = if context.is_some() {
             if context.is_some_and(|context| {
                 context.state

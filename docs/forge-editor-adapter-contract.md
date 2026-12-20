@@ -437,6 +437,26 @@ undo/publication path; it only explains the existing canonical depth control.
 Shared spoken accessibility text uses explicit `plus`/`minus` wording instead
 of relying on punctuation.
 
+The matrix section also mounts the shared exact synchronized-LFO pair ratio as
+a fixed read-only status row between the matrix status and scrollable rows.
+Pair selection and pixels are host-owned: the adapter scans ordered distinct
+pairs `(1,2)`, `(1,3)`, `(1,4)`, `(2,3)`, `(2,4)`, `(3,4)`, uses the first
+available ratio and otherwise retains the first explicit not-applicable view.
+The shared model alone computes reduced first-LFO-effective-period to
+second-LFO-effective-period ratios, exact canonical fine through binary
+rational arithmetic, decimal-string integer components, first shared cycles in
+ticks/beats and accessibility evidence. Synchronized ratios are tempo
+independent, so missing host tempo does not block them. Explicitly supplied
+invalid host tempo is preserved as invalid evidence and rejects/omits the
+ratio rather than being erased into missing tempo or replaced with a
+fabricated fallback. Free-running
+or rate-pattern-owned LFOs are explicitly not applicable rather than
+approximated. The row has no hit target, transaction, patch write, undo step,
+host parameter ID or automation gesture. It must repaint from the mirrored
+canonical draft after incoming host/session replacements and local structural
+edits, in both wide side-by-side and narrow selector matrix layouts, without
+itself generating a parameter gesture.
+
 Add/remove are topology edits through `Draft::set_route_present`: Add uses the
 first free slot at zero depth, removal clears only that slot's depth override,
 and a full 16-route matrix hides Add. These operations publish one complete replacement

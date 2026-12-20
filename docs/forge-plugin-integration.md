@@ -602,6 +602,26 @@ Implemented and covered by the embedded host harness:
   label/value/help/error strings for inspection evidence but does not claim OS
   screen-reader objects. LFO rate/sync remain structural patch state outside
   the append-only 14-ID host automation table;
+- synchronized-LFO ratio readout: the VST3 Modulation matrix consumes the
+  selective exact ratio model and 15-case vector block from IF-SYNCRATIO-62
+  input D (`8514a11e2c49e51e3e03314b9a17cacbc8dfa423`, consumable VM tree
+  `842592cd0700dab68d170b6d645d9d5136e2a991`, vector SHA-256
+  `6b008522f23fa4dc907fe5e1045b5cd0c70d00c60d62466b61fc4e72b1c2c480`);
+  unrelated interface scope and the evidence-only reference UI tree remain
+  unconsumed. The host scans ordered distinct LFO pairs and mounts the first
+  available shared ratio as a fixed read-only row between matrix status and
+  the scrollable rows in both wide side-by-side and narrow selector layouts.
+  The concise row exposes the exact reduced first-LFO-period:second-LFO-period
+  ratio plus first shared cycle in ticks/beats; canonical fine participates
+  through exact binary rational arithmetic without converting large integer
+  components through lossy floats. Missing host tempo does not block the
+  tempo-independent beat ratio; explicitly supplied invalid host tempo remains
+  rejection evidence and omits the ratio rather than being erased or replaced
+  with a fallback. Free-running
+  or rate-pattern-owned LFOs are explicitly not applicable, and incoming host
+  state replacements refresh the readout without a parameter gesture. The row
+  has no hit target, patch write, undo transaction, host parameter ID or host
+  automation event; OS screen-reader plumbing is not claimed;
 - filter frequency inspection: the VST3 filter inspector consumes the
   byte-exact standalone frequency-inspection block from IF-BANDS-55
   (`f45fa8433c8ce653f54d6d3f7ebcf20c1298b037`, consumable VM tree

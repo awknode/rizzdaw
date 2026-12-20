@@ -50,9 +50,10 @@ use super::keybed::{
 use super::lfo::{
     LfoChoiceCycleDirection, LfoControlActivity, LfoPeriodRatioPrecision, LfoPreviewKind,
     LfoRateContext, LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane,
-    LfoScalarTaper, LfoSectionView, LfoSyncPreviewState, LfoSyncToFreeConversion,
-    LfoTransportState, lfo_choice_cycle_view, lfo_division_rate_conversion,
-    lfo_nearest_sync_preview, lfo_section_frame, lfo_section_required_height, lfo_section_view,
+    LfoScalarTaper, LfoSectionView, LfoSyncPreviewState, LfoSyncRatioState,
+    LfoSyncToFreeConversion, LfoTransportState, lfo_choice_cycle_view,
+    lfo_division_rate_conversion, lfo_nearest_sync_preview, lfo_section_frame,
+    lfo_section_required_height, lfo_section_view, lfo_sync_ratio_pair_view, lfo_sync_ratio_view,
     lfo1_section_view,
 };
 use super::macro_base::{
@@ -5504,6 +5505,484 @@ pub struct LfoSyncToFreeVectorEvidence {
     pub cases: Vec<LfoSyncToFreeVectorCase>,
 }
 
+/// One exact synchronized-LFO period-ratio case. Exact integers are decimal
+/// strings so the serialized vector never rounds large rational components.
+/// `view_nonmutating` is measured after fixture arrangement, immediately
+/// around host-neutral view construction.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncRatioVectorCase {
+    pub id: &'static str,
+    pub lfo_a: usize,
+    pub lfo_b: usize,
+    pub bpm: Option<f64>,
+    pub state: Option<LfoSyncRatioState>,
+    pub division_a: Option<String>,
+    pub division_b: Option<String>,
+    pub fine_a: Option<f64>,
+    pub fine_b: Option<f64>,
+    pub effective_period_ticks_a: Option<String>,
+    pub effective_period_ticks_b: Option<String>,
+    pub ratio_numerator: Option<String>,
+    pub ratio_denominator: Option<String>,
+    pub ratio_text: Option<String>,
+    pub first_common_cycle_ticks: Option<String>,
+    pub first_common_cycle_beats: Option<String>,
+    pub first_common_cycle_beats_text: Option<String>,
+    pub cycles_a: Option<String>,
+    pub cycles_b: Option<String>,
+    pub tempo_supplied: Option<bool>,
+    pub tempo_independent: Option<bool>,
+    pub text: Option<String>,
+    pub state_reason: Option<String>,
+    pub accessibility_text: Option<String>,
+    pub error: Option<String>,
+    pub view_nonmutating: bool,
+}
+
+impl LfoSyncRatioVectorCase {
+    fn from_view(
+        id: &'static str,
+        bpm: Option<f64>,
+        view: super::lfo::LfoSyncRatioView,
+        view_nonmutating: bool,
+    ) -> Self {
+        Self {
+            id,
+            lfo_a: view.lfo_a,
+            lfo_b: view.lfo_b,
+            bpm,
+            state: Some(view.state),
+            division_a: view.division_a,
+            division_b: view.division_b,
+            fine_a: view.fine_a,
+            fine_b: view.fine_b,
+            effective_period_ticks_a: view.effective_period_ticks_a,
+            effective_period_ticks_b: view.effective_period_ticks_b,
+            ratio_numerator: view.ratio_numerator,
+            ratio_denominator: view.ratio_denominator,
+            ratio_text: view.ratio_text,
+            first_common_cycle_ticks: view.first_common_cycle_ticks,
+            first_common_cycle_beats: view.first_common_cycle_beats,
+            first_common_cycle_beats_text: view.first_common_cycle_beats_text,
+            cycles_a: view.cycles_a,
+            cycles_b: view.cycles_b,
+            tempo_supplied: Some(view.tempo_supplied),
+            tempo_independent: Some(view.tempo_independent),
+            text: Some(view.text),
+            state_reason: view.state_reason,
+            accessibility_text: Some(view.accessibility_text),
+            error: None,
+            view_nonmutating,
+        }
+    }
+
+    fn rejected(id: &'static str, bpm: Option<f64>, error: String) -> Self {
+        Self {
+            id,
+            lfo_a: 1,
+            lfo_b: 2,
+            bpm,
+            state: None,
+            division_a: None,
+            division_b: None,
+            fine_a: None,
+            fine_b: None,
+            effective_period_ticks_a: None,
+            effective_period_ticks_b: None,
+            ratio_numerator: None,
+            ratio_denominator: None,
+            ratio_text: None,
+            first_common_cycle_ticks: None,
+            first_common_cycle_beats: None,
+            first_common_cycle_beats_text: None,
+            cycles_a: None,
+            cycles_b: None,
+            tempo_supplied: None,
+            tempo_independent: None,
+            text: None,
+            state_reason: None,
+            accessibility_text: None,
+            error: Some(error),
+            view_nonmutating: true,
+        }
+    }
+}
+
+/// Machine-readable evidence for exact synchronized-LFO period ratios.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncRatioVectorEvidence {
+    pub case_count: usize,
+    pub cases_exact: bool,
+    pub reduced_ratios_exact: bool,
+    pub first_common_cycles_exact: bool,
+    pub straight_dotted_triplet_covered: bool,
+    pub orientation_explicit: bool,
+    pub fine_multiplier_included_exact: bool,
+    pub free_modes_not_applicable: bool,
+    pub rate_pattern_not_applicable: bool,
+    pub unavailable_tempo_remains_tempo_independent: bool,
+    pub invalid_inputs_rejected: bool,
+    pub views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub cases: Vec<LfoSyncRatioVectorCase>,
+}
+
+fn lfo_sync_ratio_draft_case(
+    target: Target,
+    id: &'static str,
+    division_a: &'static str,
+    division_b: &'static str,
+    bpm: Option<f64>,
+    mode: &'static str,
+) -> Result<LfoSyncRatioVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    match mode {
+        "fixed" => {
+            draft.set("lfo1.sync", json!(division_a))?;
+            draft.set("lfo2.sync", json!(division_b))?;
+        }
+        "free-first" => {
+            draft.set("lfo1.sync", json!("free"))?;
+            draft.set("lfo2.sync", json!(division_b))?;
+        }
+        "free-second" => {
+            draft.set("lfo1.sync", json!(division_a))?;
+            draft.set("lfo2.sync", json!("free"))?;
+        }
+        "pattern-first" => {
+            draft.set("lfo1.sync", json!(division_a))?;
+            draft.set("lfo2.sync", json!(division_b))?;
+            draft.pattern(
+                "lfo1.pattern",
+                Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":division_a}]})),
+            )?;
+        }
+        _ => return Err(format!("unknown synchronized ratio vector mode {mode}")),
+    }
+    let before = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    match lfo_sync_ratio_view(
+        &draft,
+        1,
+        2,
+        bpm,
+        super::control::LogicalRect::new(0., 0., 300., 18.),
+    ) {
+        Ok(view) => {
+            let nonmutating = draft.patch() == &before && draft.edit_revision() == before_revision;
+            Ok(LfoSyncRatioVectorCase::from_view(
+                id,
+                bpm,
+                view,
+                nonmutating,
+            ))
+        }
+        Err(error) => {
+            let nonmutating = draft.patch() == &before && draft.edit_revision() == before_revision;
+            let mut case = LfoSyncRatioVectorCase::rejected(id, bpm, error);
+            case.view_nonmutating = nonmutating;
+            Ok(case)
+        }
+    }
+}
+
+fn lfo_sync_ratio_pure_case(
+    id: &'static str,
+    division_a: &'static str,
+    fine_a: f64,
+    division_b: &'static str,
+    fine_b: f64,
+    bpm: Option<f64>,
+) -> LfoSyncRatioVectorCase {
+    match lfo_sync_ratio_pair_view(
+        1,
+        division_a,
+        fine_a,
+        2,
+        division_b,
+        fine_b,
+        bpm,
+        super::control::LogicalRect::new(0., 0., 300., 18.),
+    ) {
+        Ok(view) => LfoSyncRatioVectorCase::from_view(id, bpm, view, true),
+        Err(error) => LfoSyncRatioVectorCase::rejected(id, bpm, error),
+    }
+}
+
+fn validate_lfo_sync_ratio_vectors(target: Target) -> Result<LfoSyncRatioVectorEvidence, String> {
+    let mut cases = vec![
+        lfo_sync_ratio_draft_case(
+            target,
+            "straight-straight",
+            "1/4",
+            "1/8",
+            Some(120.),
+            "fixed",
+        )?,
+        lfo_sync_ratio_draft_case(
+            target,
+            "dotted-straight",
+            "1/4D",
+            "1/8",
+            Some(120.),
+            "fixed",
+        )?,
+        lfo_sync_ratio_draft_case(
+            target,
+            "triplet-straight",
+            "1/4T",
+            "1/8",
+            Some(120.),
+            "fixed",
+        )?,
+        lfo_sync_ratio_draft_case(
+            target,
+            "dotted-triplet",
+            "1/2D",
+            "1/4T",
+            Some(120.),
+            "fixed",
+        )?,
+        lfo_sync_ratio_draft_case(
+            target,
+            "reversed-orientation",
+            "1/8",
+            "1/4",
+            Some(120.),
+            "fixed",
+        )?,
+        lfo_sync_ratio_draft_case(target, "equal-triplet", "1/4T", "1/4T", Some(120.), "fixed")?,
+        lfo_sync_ratio_pure_case("fine-included-exact", "1/4", 1.5, "1/8", 1., Some(120.)),
+        lfo_sync_ratio_pure_case("fine-binary-exact", "1/4", 1.1, "1/8", 1., Some(120.)),
+        lfo_sync_ratio_draft_case(target, "tempo-unavailable", "1/4", "1/8", None, "fixed")?,
+        lfo_sync_ratio_draft_case(
+            target,
+            "free-first-not-applicable",
+            "1/4",
+            "1/8",
+            Some(120.),
+            "free-first",
+        )?,
+        lfo_sync_ratio_draft_case(
+            target,
+            "free-second-not-applicable",
+            "1/4",
+            "1/8",
+            Some(120.),
+            "free-second",
+        )?,
+        lfo_sync_ratio_draft_case(
+            target,
+            "rate-pattern-not-applicable",
+            "1/4",
+            "1/8",
+            Some(120.),
+            "pattern-first",
+        )?,
+        lfo_sync_ratio_draft_case(
+            target,
+            "invalid-tempo-rejected",
+            "1/4",
+            "1/8",
+            Some(19.),
+            "fixed",
+        )?,
+        lfo_sync_ratio_pure_case(
+            "invalid-division-rejected",
+            "1/3",
+            1.,
+            "1/8",
+            1.,
+            Some(120.),
+        ),
+    ];
+    cases.push(
+        match lfo_sync_ratio_pair_view(
+            1,
+            "1/4",
+            1.,
+            1,
+            "1/4",
+            1.,
+            Some(120.),
+            super::control::LogicalRect::new(0., 0., 300., 18.),
+        ) {
+            Ok(view) => {
+                LfoSyncRatioVectorCase::from_view("same-lfo-rejected", Some(120.), view, true)
+            }
+            Err(error) => LfoSyncRatioVectorCase::rejected("same-lfo-rejected", Some(120.), error),
+        },
+    );
+    let expected_ids = [
+        "straight-straight",
+        "dotted-straight",
+        "triplet-straight",
+        "dotted-triplet",
+        "reversed-orientation",
+        "equal-triplet",
+        "fine-included-exact",
+        "fine-binary-exact",
+        "tempo-unavailable",
+        "free-first-not-applicable",
+        "free-second-not-applicable",
+        "rate-pattern-not-applicable",
+        "invalid-tempo-rejected",
+        "invalid-division-rejected",
+        "same-lfo-rejected",
+    ];
+    let cases_exact = cases.len() == expected_ids.len()
+        && cases
+            .iter()
+            .zip(expected_ids)
+            .all(|(case, expected)| case.id == expected);
+    let case = |id: &str| {
+        cases
+            .iter()
+            .find(|case| case.id == id)
+            .ok_or_else(|| format!("missing synchronized ratio vector case {id}"))
+    };
+    let available = |id: &str, ratio: &str, beats: &str, cycles_a: &str, cycles_b: &str| {
+        case(id).map(|case| {
+            case.state == Some(LfoSyncRatioState::Available)
+                && case.ratio_text.as_deref() == Some(ratio)
+                && case.first_common_cycle_beats.as_deref() == Some(beats)
+                && case.cycles_a.as_deref() == Some(cycles_a)
+                && case.cycles_b.as_deref() == Some(cycles_b)
+        })
+    };
+    let reduced_ratios_exact = available("straight-straight", "2:1", "1", "1", "2")?
+        && available("dotted-straight", "3:1", "3/2", "1", "3")?
+        && available("triplet-straight", "4:3", "2", "3", "4")?
+        && available("dotted-triplet", "9:2", "6", "2", "9")?
+        && available("equal-triplet", "1:1", "2/3", "1", "1")?;
+    let first_common_cycles_exact = case("straight-straight")?
+        .first_common_cycle_ticks
+        .as_deref()
+        == Some("960")
+        && case("dotted-straight")?.first_common_cycle_ticks.as_deref() == Some("1440")
+        && case("triplet-straight")?
+            .first_common_cycle_ticks
+            .as_deref()
+            == Some("1920")
+        && case("dotted-triplet")?.first_common_cycle_ticks.as_deref() == Some("5760")
+        && case("equal-triplet")?.first_common_cycle_ticks.as_deref() == Some("640");
+    let straight_dotted_triplet_covered = reduced_ratios_exact;
+    let orientation_explicit = case("reversed-orientation")?.ratio_text.as_deref() == Some("1:2")
+        && case("reversed-orientation")?
+            .first_common_cycle_beats
+            .as_deref()
+            == Some("1")
+        && case("reversed-orientation")?.cycles_a.as_deref() == Some("2")
+        && case("reversed-orientation")?.cycles_b.as_deref() == Some("1");
+    let fine_multiplier_included_exact = {
+        let fine = case("fine-included-exact")?;
+        let binary = case("fine-binary-exact")?;
+        fine.state == Some(LfoSyncRatioState::Available)
+            && fine.effective_period_ticks_a.as_deref() == Some("640")
+            && fine.effective_period_ticks_b.as_deref() == Some("480")
+            && fine.ratio_text.as_deref() == Some("4:3")
+            && fine.first_common_cycle_beats.as_deref() == Some("2")
+            && fine.cycles_a.as_deref() == Some("3")
+            && fine.cycles_b.as_deref() == Some("4")
+            && binary.state == Some(LfoSyncRatioState::Available)
+            && binary.effective_period_ticks_a.as_deref()
+                == Some("720575940379279360/825659931684591")
+            && binary.effective_period_ticks_b.as_deref() == Some("480")
+            && binary.ratio_text.as_deref() == Some("4503599627370496:2476979795053773")
+            && binary.first_common_cycle_ticks.as_deref() == Some("2161727821137838080")
+            && binary.first_common_cycle_beats.as_deref() == Some("2251799813685248")
+            && binary.cycles_a.as_deref() == Some("2476979795053773")
+            && binary.cycles_b.as_deref() == Some("4503599627370496")
+    };
+    let not_applicable = |id: &str, text: &str| {
+        case(id).map(|case| {
+            case.state == Some(LfoSyncRatioState::NotApplicable)
+                && case.ratio_text.is_none()
+                && case
+                    .state_reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains(text))
+                && case
+                    .accessibility_text
+                    .as_deref()
+                    .is_some_and(|accessibility| accessibility.contains("read-only"))
+        })
+    };
+    let free_modes_not_applicable = not_applicable("free-first-not-applicable", "free-running")?
+        && not_applicable("free-second-not-applicable", "free-running")?;
+    let rate_pattern_not_applicable = not_applicable(
+        "rate-pattern-not-applicable",
+        "rate pattern owns step timing",
+    )?;
+    let unavailable_tempo_remains_tempo_independent = {
+        let tempo = case("tempo-unavailable")?;
+        tempo.state == Some(LfoSyncRatioState::Available)
+            && tempo.tempo_supplied == Some(false)
+            && tempo.tempo_independent == Some(true)
+            && tempo.ratio_text.as_deref() == Some("2:1")
+            && tempo.accessibility_text.as_deref().is_some_and(|text| {
+                text.contains("Host tempo is unavailable") && text.contains("does not need it")
+            })
+    };
+    let invalid_inputs_rejected = case("invalid-tempo-rejected")?
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("20..=999 BPM"))
+        && case("invalid-division-rejected")?
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("division 1/3 is unavailable"))
+        && case("same-lfo-rejected")?
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("two distinct LFOs"));
+    let views_nonmutating = cases.iter().all(|case| case.view_nonmutating);
+    let accessibility_explicit = cases
+        .iter()
+        .filter(|case| case.state.is_some())
+        .all(|case| {
+            case.accessibility_text
+                .as_deref()
+                .is_some_and(|text| text.contains("does not modify the patch"))
+        });
+    let evidence = LfoSyncRatioVectorEvidence {
+        case_count: cases.len(),
+        cases_exact,
+        reduced_ratios_exact,
+        first_common_cycles_exact,
+        straight_dotted_triplet_covered,
+        orientation_explicit,
+        fine_multiplier_included_exact,
+        free_modes_not_applicable,
+        rate_pattern_not_applicable,
+        unavailable_tempo_remains_tempo_independent,
+        invalid_inputs_rejected,
+        views_nonmutating,
+        accessibility_explicit,
+        contract: "synchronized pair ratios are exact effective-period ratios ordered first LFO to second LFO, include canonical fine through exact binary rational arithmetic, reduce by exact greatest common divisor, expose the first shared cycle in canonical ticks and beats with exact cycle counts, remain tempo independent when host tempo is unavailable, reject invalid supplied tempo or divisions, treat free-running and rate-pattern-owned LFOs as not applicable rather than inventing a grid relationship, and never mutate the patch",
+        cases: std::mem::take(&mut cases),
+    };
+    if !evidence.cases_exact
+        || !evidence.reduced_ratios_exact
+        || !evidence.first_common_cycles_exact
+        || !evidence.straight_dotted_triplet_covered
+        || !evidence.orientation_explicit
+        || !evidence.fine_multiplier_included_exact
+        || !evidence.free_modes_not_applicable
+        || !evidence.rate_pattern_not_applicable
+        || !evidence.unavailable_tempo_remains_tempo_independent
+        || !evidence.invalid_inputs_rejected
+        || !evidence.views_nonmutating
+        || !evidence.accessibility_explicit
+    {
+        return Err(format!(
+            "LFO synchronized ratio vector mismatch: {evidence:?}"
+        ));
+    }
+    Ok(evidence)
+}
+
 /// Focused vector evidence for the accessible coarse/fine LFO rate increment
 /// strip. Targets are canonical patch wires; reversal means the opposite tap
 /// exposes the original wire exactly when no unrelated edit intervenes.
@@ -5543,6 +6022,7 @@ pub struct LfoSectionVectorReport {
     pub focus_keys: Vec<String>,
     pub rate_increments: LfoRateIncrementVectorEvidence,
     pub sync_to_free: LfoSyncToFreeVectorEvidence,
+    pub sync_ratio: LfoSyncRatioVectorEvidence,
     pub default_rate_label: String,
     pub default_division_label: Option<String>,
     pub default_inactive_summary: Vec<String>,
@@ -5647,6 +6127,7 @@ pub struct LfoSectionVectorReport {
     pub cycle_contract: &'static str,
     pub increment_contract: &'static str,
     pub sync_to_free_contract: &'static str,
+    pub sync_ratio_contract: &'static str,
 }
 
 fn choice_option<'a>(
@@ -7676,6 +8157,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     }
 
     let sync_to_free = validate_lfo_sync_to_free_vectors(target)?;
+    let sync_ratio = validate_lfo_sync_ratio_vectors(target)?;
 
     let compact_hit_geometry_valid = hit_geometry_valid(
         &compact.frame,
@@ -7698,6 +8180,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         focus_keys,
         rate_increments,
         sync_to_free,
+        sync_ratio,
         default_rate_label,
         default_division_label,
         default_inactive_summary,
@@ -7802,6 +8285,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
         increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
         sync_to_free_contract: "synchronized-to-free conversion is a captured nonmutating preview using the division base rate at the exact host tempo while canonical fine remains unchanged; missing or invalid tempo, tempo change, stale synchronized state, active rate ownership and free-rate range overflow reject before writing, successful explicit activation writes sync=free plus the paired rate atomically in one draft revision, and every rejection remains synchronized and patch-identical",
+        sync_ratio_contract: "synchronized pair ratios are exact effective-period ratios ordered first LFO to second LFO, include canonical fine through exact binary rational arithmetic, expose reduced ratios plus first shared cycles in ticks and beats, remain tempo independent when host tempo is unavailable, make free-running and rate-pattern-owned LFOs explicitly not applicable, and never mutate the patch",
     })
 }
 

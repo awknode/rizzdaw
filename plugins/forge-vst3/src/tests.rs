@@ -21374,6 +21374,72 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let lfo_sync_ratio = validate_lfo_sync_ratio_contract();
+        assert!(
+            lfo_sync_ratio.full_layout_exact
+                && lfo_sync_ratio.narrow_layout_exact
+                && lfo_sync_ratio.exact_ratio_fields_exact
+                && lfo_sync_ratio.fine_exact_ratio_exact
+                && lfo_sync_ratio.missing_tempo_nonblocking_exact
+                && lfo_sync_ratio.invalid_tempo_rejected_exact
+                && lfo_sync_ratio.valid_tempo_supplied_exact
+                && lfo_sync_ratio.incoming_restore_refresh_exact
+                && lfo_sync_ratio.ordered_pair_scan_exact
+                && lfo_sync_ratio.free_not_applicable_exact
+                && lfo_sync_ratio.accessibility_contract_exact
+                && lfo_sync_ratio.inspection_nonmutation_exact
+                && lfo_sync_ratio.automation_ids_unchanged_exact
+                && lfo_sync_ratio.host_parameter_event_count == 0,
+            "report LFO synchronized-ratio case failed: {lfo_sync_ratio:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_sync_ratio_host_contract",
+            "queue_item": "PL-RATIO-96",
+            "interface_input": "IF-SYNCRATIO-62 carried by PL-RATIO input D",
+            "interface_pin": "8514a11e2c49e51e3e03314b9a17cacbc8dfa423",
+            "consumable_vm_tree": "842592cd0700dab68d170b6d645d9d5136e2a991",
+            "vectors_sha256": "6b008522f23fa4dc907fe5e1045b5cd0c70d00c60d62466b61fc4e72b1c2c480",
+            "shared_consumption": "selective exact synchronized-ratio model and 15-case vector block are consumed from input D; unrelated interface scope and the evidence-only reference UI tree remain unconsumed",
+            "full_layout_exact": lfo_sync_ratio.full_layout_exact,
+            "narrow_layout_exact": lfo_sync_ratio.narrow_layout_exact,
+            "exact_ratio_fields_exact": lfo_sync_ratio.exact_ratio_fields_exact,
+            "fine_exact_ratio_exact": lfo_sync_ratio.fine_exact_ratio_exact,
+            "missing_tempo_nonblocking_exact": lfo_sync_ratio.missing_tempo_nonblocking_exact,
+            "invalid_tempo_rejected_exact": lfo_sync_ratio.invalid_tempo_rejected_exact,
+            "valid_tempo_supplied_exact": lfo_sync_ratio.valid_tempo_supplied_exact,
+            "incoming_restore_refresh_exact": lfo_sync_ratio.incoming_restore_refresh_exact,
+            "ordered_pair_scan_exact": lfo_sync_ratio.ordered_pair_scan_exact,
+            "free_not_applicable_exact": lfo_sync_ratio.free_not_applicable_exact,
+            "accessibility_contract_exact": lfo_sync_ratio.accessibility_contract_exact,
+            "inspection_nonmutation_exact": lfo_sync_ratio.inspection_nonmutation_exact,
+            "automation_ids_unchanged_exact": lfo_sync_ratio.automation_ids_unchanged_exact,
+            "host_parameter_event_count": lfo_sync_ratio.host_parameter_event_count,
+            "fixtures": {
+                "straight": "LFO1/LFO2 2:1 · common 1 beat",
+                "fine_1_5": "LFO1/LFO2 4:3 · common 2 beats",
+                "scanned_pair": "LFO2/LFO3 2:1 · common 1 beat",
+                "free_pair": "LFO1/LFO2 ratio n/a · free-running"
+            },
+            "accessibility_surface": "the native host stores exact shared concise/accessibility text and paints the concise host-owned row; OS screen-reader plumbing is not claimed",
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "the VST3 host scans ordered distinct LFO pairs, mounts the first exact shared synchronized ratio in the modulation matrix across full two-column and narrow selector layouts, exposes reduced first-LFO-period:second-LFO-period ratios plus exact first shared cycles in ticks/beats, includes canonical fine through exact binary rational arithmetic without lossy float serialization, keeps missing host tempo nonblocking because synchronized ratios are tempo-independent while preserving explicitly invalid supplied tempo as rejection evidence that hides rather than fabricates a ratio, refreshes when incoming host state replacements change structural LFO state, explicitly reports free-running pairs as not applicable, and performs no patch write, parameter gesture or host automation write; append-only host automation IDs remain unchanged",
+            "passed": lfo_sync_ratio.full_layout_exact
+                && lfo_sync_ratio.narrow_layout_exact
+                && lfo_sync_ratio.exact_ratio_fields_exact
+                && lfo_sync_ratio.fine_exact_ratio_exact
+                && lfo_sync_ratio.missing_tempo_nonblocking_exact
+                && lfo_sync_ratio.invalid_tempo_rejected_exact
+                && lfo_sync_ratio.valid_tempo_supplied_exact
+                && lfo_sync_ratio.incoming_restore_refresh_exact
+                && lfo_sync_ratio.ordered_pair_scan_exact
+                && lfo_sync_ratio.free_not_applicable_exact
+                && lfo_sync_ratio.accessibility_contract_exact
+                && lfo_sync_ratio.inspection_nonmutation_exact
+                && lfo_sync_ratio.automation_ids_unchanged_exact
+                && lfo_sync_ratio.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let lfo_period = validate_lfo_period_entry_contract();
         assert!(
             lfo_period.mounted_free_control_exact
@@ -27213,6 +27279,24 @@ struct LfoPeriodEntryValidation {
 }
 
 #[derive(Debug)]
+struct LfoSyncRatioValidation {
+    full_layout_exact: bool,
+    narrow_layout_exact: bool,
+    exact_ratio_fields_exact: bool,
+    fine_exact_ratio_exact: bool,
+    missing_tempo_nonblocking_exact: bool,
+    invalid_tempo_rejected_exact: bool,
+    valid_tempo_supplied_exact: bool,
+    incoming_restore_refresh_exact: bool,
+    ordered_pair_scan_exact: bool,
+    free_not_applicable_exact: bool,
+    accessibility_contract_exact: bool,
+    inspection_nonmutation_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+}
+
+#[derive(Debug)]
 struct LfoSyncToFreeValidation {
     mounted_geometry_exact: bool,
     missing_tempo_disabled_exact: bool,
@@ -28939,6 +29023,343 @@ fn editor_lfo_sync_to_free_conversion_host_contract() {
             && validation.automation_ids_unchanged_exact
             && validation.host_parameter_event_count == 0,
         "LFO synchronized-to-free validation failed: {validation:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_sync_ratio_contract() -> LfoSyncRatioValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let automation_count_before = edit.getParameterCount();
+        let mut host_parameter_event_count = 0;
+        let fine15_wire = {
+            let descriptor = rizz_dsp::forge::params::V1::get("lfo1.fine")
+                .expect("canonical LFO fine descriptor");
+            let normalized = descriptor.normalize(1.5).expect("1.5x fine is canonical");
+            [
+                normalized,
+                f64::from_bits(normalized.to_bits() - 1),
+                f64::from_bits(normalized.to_bits() + 1),
+            ]
+            .into_iter()
+            .find(|wire| descriptor.denormalize(*wire) == Some(1.5))
+            .expect("canonical fine wire must round-trip exactly")
+        };
+        let restore_patch_values = |values: &[(&str, serde_json::Value)]| {
+            let saved = save_state_bytes(&rig.component);
+            let mut state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+            let mut patch: serde_json::Value =
+                serde_json::from_str(state["patch"].as_str().unwrap()).unwrap();
+            for (key, value) in values {
+                patch["set"][*key] = value.clone();
+            }
+            state["patch"] = serde_json::Value::String(patch.to_string());
+            assert_eq!(
+                restore_state_bytes(&rig.component, &serde_json::to_vec(&state).unwrap()),
+                kResultOk
+            );
+        };
+
+        click(view.test_matrix_geometry().page_button);
+        edit_scalar("lfo1.sync", "1/4");
+        edit_scalar("lfo2.sync", "1/8");
+        view.test_process_visual_timer();
+        let state_straight = save_state_bytes(&rig.component);
+        rig.recorder.0.borrow_mut().clear();
+        let base_geometry = view.test_matrix_geometry();
+        let base_ratio = base_geometry
+            .sync_ratio
+            .clone()
+            .expect("synchronized LFO ratio must mount");
+        let exact_ratio_fields_exact = base_ratio.state
+            == rizz_vm::forge::lfo::LfoSyncRatioState::Available
+            && base_ratio.lfo_a == 1
+            && base_ratio.lfo_b == 2
+            && base_ratio.division_a.as_deref() == Some("1/4")
+            && base_ratio.division_b.as_deref() == Some("1/8")
+            && base_ratio.division_ticks_a == Some(960)
+            && base_ratio.division_ticks_b == Some(480)
+            && base_ratio.effective_period_ticks_a.as_deref() == Some("960")
+            && base_ratio.effective_period_ticks_b.as_deref() == Some("480")
+            && base_ratio.ratio_numerator.as_deref() == Some("2")
+            && base_ratio.ratio_denominator.as_deref() == Some("1")
+            && base_ratio.ratio_text.as_deref() == Some("2:1")
+            && base_ratio.first_common_cycle_ticks.as_deref() == Some("960")
+            && base_ratio.first_common_cycle_beats.as_deref() == Some("1")
+            && base_ratio.first_common_cycle_beats_text.as_deref() == Some("1 beat")
+            && base_ratio.cycles_a.as_deref() == Some("1")
+            && base_ratio.cycles_b.as_deref() == Some("2")
+            && !base_ratio.tempo_supplied
+            && base_ratio.tempo_independent
+            && base_ratio.text == "LFO1/LFO2 2:1 · common 1 beat";
+        let full_layout_exact = base_geometry.section_selector_centers.is_empty()
+            && base_geometry.sync_ratio_bounds.width > 200.
+            && base_geometry.sync_ratio_bounds.height >= 12.
+            && view.test_paint_has_text("LFO 1 / RATE + PHASE")
+            && view.test_paint_has_text("Modulation matrix")
+            && view.test_paint_has_text("LFO1/LFO2 2:1 · common 1 beat");
+        let accessibility_contract_exact = base_ratio
+            .accessibility_text
+            .contains("LFO 1 to LFO 2 synchronized period ratio is exactly 2:1")
+            && base_ratio
+                .accessibility_text
+                .contains("first shared cycle is exactly 1 beat (960 ticks)")
+            && base_ratio
+                .accessibility_text
+                .contains("Host tempo is unavailable, but this ratio does not need it")
+            && base_ratio
+                .accessibility_text
+                .contains("read-only and does not modify the patch");
+
+        let mut tempo120 = continuous_transport_context(0, 0., 120.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo120);
+        view.test_process_visual_timer();
+        let valid_ratio = view
+            .test_matrix_geometry()
+            .sync_ratio
+            .clone()
+            .expect("valid host tempo must not remove synchronized ratio");
+        let valid_tempo_supplied_exact = valid_ratio.tempo_supplied
+            && valid_ratio.tempo_independent
+            && valid_ratio.ratio_text.as_deref() == Some("2:1")
+            && valid_ratio.first_common_cycle_ticks.as_deref() == Some("960")
+            && valid_ratio.text == base_ratio.text;
+
+        let mut tempo10 = continuous_transport_context(8, 0.1, 10.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo10);
+        view.test_process_visual_timer();
+        let invalid_geometry = view.test_matrix_geometry();
+        let invalid_tempo_rejected_exact = invalid_geometry.sync_ratio.is_none()
+            && invalid_geometry.sync_ratio_bounds.width == 0.
+            && !view.test_paint_has_text("LFO1/LFO2 2:1 · common 1 beat");
+        let missing_tempo_nonblocking_exact = !base_ratio.tempo_supplied
+            && base_ratio.tempo_independent
+            && base_ratio.state == rizz_vm::forge::lfo::LfoSyncRatioState::Available
+            && base_ratio.ratio_text.as_deref() == Some("2:1")
+            && base_ratio.first_common_cycle_ticks.as_deref() == Some("960");
+
+        let mut tempo120_again = continuous_transport_context(16, 0.2, 120.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo120_again);
+        view.test_process_visual_timer();
+        restore_patch_values(&[("lfo1.fine", serde_json::json!(fine15_wire))]);
+        view.test_process_visual_timer();
+        let state_fine = save_state_bytes(&rig.component);
+        let fine_ratio = view
+            .test_matrix_geometry()
+            .sync_ratio
+            .clone()
+            .expect("fine-adjusted synchronized ratio must mount");
+        let fine_exact_ratio_exact = fine_ratio.effective_period_ticks_a.as_deref() == Some("640")
+            && fine_ratio.effective_period_ticks_b.as_deref() == Some("480")
+            && fine_ratio.ratio_text.as_deref() == Some("4:3")
+            && fine_ratio.first_common_cycle_ticks.as_deref() == Some("1920")
+            && fine_ratio.first_common_cycle_beats.as_deref() == Some("2")
+            && fine_ratio.cycles_a.as_deref() == Some("3")
+            && fine_ratio.cycles_b.as_deref() == Some("4")
+            && fine_ratio.text == "LFO1/LFO2 4:3 · common 2 beats"
+            && view.test_paint_has_text("LFO1/LFO2 4:3 · common 2 beats");
+
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            restore_state_bytes(&rig.component, &state_straight),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let restored_straight = view
+            .test_matrix_geometry()
+            .sync_ratio
+            .clone()
+            .expect("incoming host state restore must refresh ratio");
+        assert_eq!(restore_state_bytes(&rig.component, &state_fine), kResultOk);
+        view.test_process_visual_timer();
+        let restored_fine = view
+            .test_matrix_geometry()
+            .sync_ratio
+            .clone()
+            .expect("second incoming host state restore must refresh ratio");
+        let restore_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&restore_events);
+        let incoming_restore_refresh_exact = restored_straight.ratio_text.as_deref() == Some("2:1")
+            && restored_straight.first_common_cycle_ticks.as_deref() == Some("960")
+            && restored_fine.ratio_text.as_deref() == Some("4:3")
+            && restored_fine.effective_period_ticks_a.as_deref() == Some("640")
+            && restored_fine.first_common_cycle_ticks.as_deref() == Some("1920")
+            && view.test_paint_has_text("LFO1/LFO2 4:3 · common 2 beats")
+            && host_parameter_events(&restore_events) == 0;
+
+        let mut narrow = ViewRect {
+            left: 0,
+            top: 0,
+            right: 520,
+            bottom: 600,
+        };
+        assert_eq!(view_ptr.onSize(&mut narrow), kResultOk);
+        view.test_process_visual_timer();
+        let narrow_selector = view.test_matrix_geometry();
+        let narrow_selector_exact = narrow_selector.section_selector_centers.len() == 2;
+        click(narrow_selector.section_selector_centers[1]);
+        view.test_process_visual_timer();
+        let narrow_geometry = view.test_matrix_geometry();
+        let narrow_ratio = narrow_geometry
+            .sync_ratio
+            .clone()
+            .expect("narrow matrix layout must mount synchronized ratio");
+        let narrow_layout_exact = narrow_selector_exact
+            && narrow_geometry.sync_ratio_bounds.width > 200.
+            && narrow_ratio.ratio_text.as_deref() == Some("4:3")
+            && narrow_ratio.first_common_cycle_ticks.as_deref() == Some("1920")
+            && view.test_paint_has_text("Modulation matrix")
+            && view.test_paint_has_text("LFO1/LFO2 4:3 · common 2 beats");
+
+        restore_patch_values(&[
+            ("lfo1.sync", serde_json::json!("free")),
+            ("lfo2.sync", serde_json::json!("free")),
+            ("lfo3.sync", serde_json::json!("free")),
+            ("lfo4.sync", serde_json::json!("free")),
+        ]);
+        view.test_process_visual_timer();
+        let free_ratio = view
+            .test_matrix_geometry()
+            .sync_ratio
+            .clone()
+            .expect("free-running pair must remain explicit");
+        let free_not_applicable_exact = free_ratio.state
+            == rizz_vm::forge::lfo::LfoSyncRatioState::NotApplicable
+            && free_ratio.state_reason.as_deref()
+                == Some(
+                    "LFO 1 is free-running, not synchronized; LFO 2 is free-running, not synchronized",
+                )
+            && free_ratio.ratio_text.is_none()
+            && free_ratio.first_common_cycle_ticks.is_none()
+            && free_ratio.text == "LFO1/LFO2 ratio n/a · free-running"
+            && view.test_paint_has_text("LFO1/LFO2 ratio n/a · free-running");
+
+        restore_patch_values(&[
+            ("lfo2.sync", serde_json::json!("1/4")),
+            ("lfo3.sync", serde_json::json!("1/8")),
+        ]);
+        view.test_process_visual_timer();
+        let scan_patch = patch_json();
+        rig.recorder.0.borrow_mut().clear();
+        view.test_process_visual_timer();
+        let scan_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&scan_events);
+        let scanned_ratio = view
+            .test_matrix_geometry()
+            .sync_ratio
+            .clone()
+            .expect("ordered scan must find the first synchronized pair");
+        let ordered_pair_scan_exact = scanned_ratio.state
+            == rizz_vm::forge::lfo::LfoSyncRatioState::Available
+            && scanned_ratio.lfo_a == 2
+            && scanned_ratio.lfo_b == 3
+            && scanned_ratio.ratio_text.as_deref() == Some("2:1")
+            && scanned_ratio.text == "LFO2/LFO3 2:1 · common 1 beat"
+            && view.test_paint_has_text("LFO2/LFO3 2:1 · common 1 beat");
+        let inspection_nonmutation_exact = patch_json() == scan_patch
+            && host_parameter_events(&scan_events) == 0
+            && scanned_ratio.tempo_independent;
+
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && PARAM_IDS == exact_automation_ids
+            && automation_count_before == exact_automation_ids.len() as i32
+            && edit.getParameterCount() == automation_count_before;
+
+        let validation = LfoSyncRatioValidation {
+            full_layout_exact,
+            narrow_layout_exact,
+            exact_ratio_fields_exact,
+            fine_exact_ratio_exact,
+            missing_tempo_nonblocking_exact,
+            invalid_tempo_rejected_exact,
+            valid_tempo_supplied_exact,
+            incoming_restore_refresh_exact,
+            ordered_pair_scan_exact,
+            free_not_applicable_exact,
+            accessibility_contract_exact,
+            inspection_nonmutation_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_sync_ratio_contract() -> LfoSyncRatioValidation {
+    unreachable!("native synchronized LFO ratio validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lfo_sync_ratio_host_contract() {
+    let validation = validate_lfo_sync_ratio_contract();
+    assert!(
+        validation.full_layout_exact
+            && validation.narrow_layout_exact
+            && validation.exact_ratio_fields_exact
+            && validation.fine_exact_ratio_exact
+            && validation.missing_tempo_nonblocking_exact
+            && validation.invalid_tempo_rejected_exact
+            && validation.valid_tempo_supplied_exact
+            && validation.incoming_restore_refresh_exact
+            && validation.ordered_pair_scan_exact
+            && validation.free_not_applicable_exact
+            && validation.accessibility_contract_exact
+            && validation.inspection_nonmutation_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "LFO synchronized ratio validation failed: {validation:?}"
     );
 }
 
