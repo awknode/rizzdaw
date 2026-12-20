@@ -1,6 +1,8 @@
 # Round 7 · combined engineering inventory
 
-`task/rune-live-integration` at `14bfa80dbc1a22f8ad41bcc95c2cb3d1c8cb8ba8` (tree `9e41c95091dd325dedab3c09fd1d6659b8e8f7ca`). Development integration. [RE-MUSIC-313](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895526346) is the focused Studio gate. Carry the independent Round 6 musician results on `3a452530`. Publication HOLD.
+`task/rune-live-integration` at `302ca335afd2ef5d706b452d556c501e0b0ff8a6` (tree `c441a8e7a9409d27d03c15a53d8e821d3f5913bb`). Development integration. Carry the independent Round 6 musician results on `3a452530`. Publication HOLD.
+
+[RE-MUSIC-313](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895952231) on parent `14bfa80d` confirmed both compiler corrections, 11/11 library and 17/19 Studio passes. The two failures concern inspector feedback. The [corrective](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895988363) retains rejected text independently of focus and selection synchronization. The rename regression commits a frame and asserts focus and pasted text before exercising stale Undo. Focused recheck requested. The [VST3 common-cycle readout](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7895970448) stays plugin-only.
 
 **Admission scope:** production Studio build, focused Rune and Studio functional cases and strict lint. Preserve earlier accepted results below. Engine scheduling, time-stretching, PWM, cue playback and freeze trials are separate. [QA attachment cleanup](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7895552927) independently checked both current reports in three public representations; verdicts and hashes retained.
 

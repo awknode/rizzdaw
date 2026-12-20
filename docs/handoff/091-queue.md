@@ -8,7 +8,7 @@ Use each input independently on a compatible branch successor; report actual sou
 |---|---|
 | G | `cd41c53f559518f10e44cdec0e2eb25438d5418e` Windows Studio |
 | W | `f8053bafe23d2da66b9de05755a6b92098f614d4` combined release alignment, Room, bypass, stereo PWM and beat slicing trials |
-| P | `b15b109e2926cde41b91c491eb6d80440b441869` VST3 host tempo captions |
+| P | `781ac70a699e921b86a42fd2cb9fea8988879a27` VST3 host tempo and common-cycle captions |
 | S | `a64d64eacaea4c056b1edaf845c94537e6e3b270` Windows chord inversion, degrees and release times |
 | O | `0d57db3bbaca5c42f00fd52dd21e1994b9ac1048` task/rune-r7-editor only: selected vs rehearsal frame comparison and split preview |
 | J | `14bfa80dbc1a22f8ad41bcc95c2cb3d1c8cb8ba8` combined Studio, backward search, corrected fade clamp, floating focus and cue prefix |
@@ -18,7 +18,7 @@ Use each input independently on a compatible branch successor; report actual sou
 | I | `17c773fce5b82a2a2e27f03a931a8f2dbffd8cf9` Windows Lantern comparison harness |
 | Y | `9b2a79dda332e9d83fac32ee109ff902d78b5a5d` combined octave shifts, repeat dynamics, phrase move, PWM and room trial |
 | X | `fd75b859f3db8674445b69f6a2fa6295235a671e` task/rune-r7-research only: marked program clock, zero-run glide, raw seam cells, joint warp edits, slice insertion and one-pass loop cues |
-| Z | `ac4c07f79de563e94096938f446b2c267ac67e45` combined Notes Escape corrective |
+| Z | `302ca335afd2ef5d706b452d556c501e0b0ff8a6` combined inspector corrective on J, Studio gate only |
 | V | `d505935bee69d53016855c0f0f1cc83d22376d09` Windows previous empty step and split fade preview |
 | Q | `b60416eea5b2ede1f41bc0bb01993154c274b698` combined master prediction and render identity, selection by source range, detector mismatch guard |
 | M | `ea32c845b385184a2134f97090076a4961b28053` combined loop copy, cue bridge, stricter tail admission and margin release |
@@ -88,8 +88,8 @@ VST3 playable controls → host-state integrity → native expression. Own task/
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-RATIO-96 | ACTIVE | P+D | [Install shared two-LFO ratio](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7895645708) and common-cycle readout across narrow and full layouts. Refresh on incoming host edits with no parameter gesture. | IF |
-| PL-CUTOFFUNDO-98 | READY | P+L | Mount cutoff rollback in host gesture termination. Restore implicit defaults without materializing an explicit override, ignore stale replacements and balance begin/end on cancel. | IF |
+| PL-CUTOFFUNDO-98 | ACTIVE | P+L | [Mount cutoff rollback](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7895993341) in host gesture termination. Restore implicit defaults without materializing an explicit override, ignore stale replacements and balance begin/end on cancel. | IF |
+| PL-FITCYCLE-99 | READY | P+L | Offer exact beat-span and cycle-count entry for a synced LFO using the shared fit query. Show adjacent alternatives without writing on a miss; commit one explicit division with a single host gesture. | IF |
 | PL-STATERETURN-97 | READY | P | Invalidate pending synchronized conversion when host state is restored with matching displayed controls but a different patch generation. Exercise stale confirmation and fresh retry. | QA |
 | PL-PITCH-72 | READY | F+E | Install composite pitch entry with signed cents and one host gesture per commit. | QA |
 | PL-RULER-73 | READY | F+E | Render envelope time ruler from shared geometry across resize; preserve drag bounds. | IF |
@@ -134,7 +134,7 @@ Independent source fixtures → sample comparisons → resource and failure meas
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-MUSIC-313 | ACTIVE | J | [Admitted](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895526346) production Studio build, focused lib and Studio checks and strict lint. Includes RHYTHM-309, SESSION-311 and CUECACHE-303 corrective in the same invocation. Report research separately. | Linux |
+| RE-MUSIC-313 | ACTIVE | Z | [Inspector corrective dispatch](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895988363): Studio inspector_fade inspector_name, release build and strict lint. Carry [11/11 lib and 17 Studio passes](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895952231) at J including cue compilation. | Linux |
 | RE-ANCHOR-277 | READY | B | Follow [drum RMS failure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888432450). Release rizz-media --lib stretch::experiment -- --include-ignored --nocapture --test-threads=1; both ratios, close pair, marker, stereo pitch, scalar/reused bits and paired costs. | Linux |
 | RE-BEATCUT-307 | READY | X | Media beatcut legacy short-slice parity, reversed virtual silence, true sinc file clock, joint edits and insertion. If already run through `03a23382`, focus on beatcut_split, beatcut_joint_drag, beatcut_source_move and beatcut_retime. | Linux |
 | RE-CUEWINDOW-314 | READY | X | Rune --lib selected_mix_cue_rehearsal: compare disabled rehearsal edges against master plus Shaper delay, mark stale completion after Undo, check last partial device callback and retirement. | Linux |
