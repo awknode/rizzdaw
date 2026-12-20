@@ -5800,4 +5800,255 @@ mod tests {
         );
         Ok(())
     }
+
+    /// WI-WIRE-19 consumer proof: the RE-INTEROP-13 via-depth interchange
+    /// fixture loads through the Studio print binding, decodes its wire depth
+    /// override exactly once in both the draft binding (0.75 -> canonical 0.5)
+    /// and the audition/print engine binding, and a commit/reopen round-trip
+    /// re-decodes to the identical canonical depth — never the 0.0 of the
+    /// double-expansion chain — with the stored wire bytes untouched.
+    #[test]
+    fn via_depth_fixture_decodes_once_through_draft_and_audition_and_survives_reopen()
+    -> anyhow::Result<()> {
+        const VIA_DEPTH_PATCH: &str = include_str!(
+            "../../../../../docs/handoff/forge-interchange-corpus/positive/via-depth.patch.json"
+        );
+        let (_folder, mut s, track) = instrument()?;
+
+        // Load the interchange input through the Studio's canonical patch
+        // write path: a wholesale replacement draft commit, enforced against
+        // the live document binding.
+        let fixture: serde_json::Value = serde_json::from_str(VIA_DEPTH_PATCH)?;
+        let target = {
+            let slot = s
+                .song
+                .doc()
+                .track(track)
+                .and_then(|t| t.native_instrument())
+                .expect("factory instrument");
+            Target {
+                track,
+                slot: slot.id,
+                revision: s.song.ctl.document_revision(),
+            }
+        };
+        s.song.ctl.start_forge_edit(
+            track,
+            ForgeEdit::ApplyDraft(rizz_vm::forge::Request {
+                target,
+                body: fixture.clone(),
+                replace: true,
+                last_touched: None,
+                grit: None,
+            }),
+        )?;
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+
+        // The print pipeline stores the patch in wire form: the override is
+        // not pre-decoded into storage.
+        let stored = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("instrument survives the load print");
+        let stored_json: serde_json::Value = serde_json::from_str(&stored)?;
+        assert_eq!(
+            stored_json["set"]["matrix.2.depth"],
+            serde_json::json!(0.75),
+            "the wire override value is stored undecoded"
+        );
+        assert_eq!(
+            stored_json["set"]["macro8"],
+            serde_json::json!(0.65),
+            "the macro wire value survives the load"
+        );
+        assert_eq!(
+            stored_json["route"].as_array().map(Vec::len),
+            Some(1),
+            "the single route survives the load"
+        );
+
+        // Draft binding: reopening the session over the stored bytes decodes
+        // the override exactly once — canonical depth 0.5, never 0.0 (the
+        // reconvert-as-wire chain) and never the -0.5 route-entry depth the
+        // override replaces. The print advanced the document revision, so the
+        // session target is rebound against the current document.
+        let target = Target {
+            revision: s.song.ctl.document_revision(),
+            ..target
+        };
+        open(&mut s, target, None);
+        let editor = s
+            .forge
+            .editor
+            .as_ref()
+            .unwrap_or_else(|| panic!("editor opens: {}", s.notice));
+        let rows = editor.draft.routes_to("osc2.pos");
+        assert_eq!(rows.len(), 1, "exactly one route feeds osc2.pos");
+        let row = rows[0];
+        assert_eq!(row.slot, 2);
+        assert_eq!(row.source, "env3");
+        assert_eq!(row.via, Some("macro8"), "the via assignment is retained");
+        assert_eq!(
+            row.depth, 0.5,
+            "wire 0.75 decodes exactly once to canonical 0.5"
+        );
+        assert_eq!(
+            row.base_depth, -0.5,
+            "the route-entry depth is preserved as the base"
+        );
+        assert!(row.depth_overridden, "the wire override occupies the slot");
+
+        // Audition binding: the same bytes expand through the engine binder
+        // the audition and print workers share — canonical route fields match
+        // the corpus expectation exactly.
+        let mut banks = rizz_engine::forge_patch::RecipeBanks::default();
+        let patch = banks.bind(&stored).map_err(anyhow::Error::msg)?;
+        let route = patch.routes[1].expect("slot 2 occupied");
+        assert_eq!(route.depth, 0.5, "engine decode matches the draft decode");
+        assert!(
+            matches!(route.via, Some(rizz_dsp::forge::matrix::Source::Macro(8))),
+            "engine retains the via assignment"
+        );
+        assert!(
+            matches!(route.source, rizz_dsp::forge::matrix::Source::Env(3)),
+            "engine retains the source assignment"
+        );
+        assert_eq!(
+            Some(route.dest),
+            rizz_dsp::forge::params::V1::destination("osc2.pos")
+        );
+        assert_eq!(patch.macros[7], 0.65, "macro8 expands at wire value");
+
+        // Commit an independent scalar edit through the draft, then reopen:
+        // the round-trip must not re-encode the override. A canonical value
+        // stored as wire would re-decode to 2*0.5-1 = 0.0 — the exact
+        // double-expansion failure this row exists to exclude.
+        let target = s.forge.editor.as_ref().unwrap().draft.target();
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        apply(&mut s, target);
+        assert!(
+            s.song.ctl.forge_edit_active(),
+            "the commit starts a print: {}",
+            s.notice
+        );
+        assert_eq!(wait(&mut s)?, track);
+        s.song.reindex();
+        assert!(
+            s.forge.editor.is_none(),
+            "the session closes over its own print"
+        );
+
+        let committed = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("instrument survives the commit print");
+        let committed_json: serde_json::Value = serde_json::from_str(&committed)?;
+        assert_eq!(
+            committed_json["set"]["matrix.2.depth"],
+            serde_json::json!(0.75),
+            "the commit round-trip leaves the wire override byte-identical"
+        );
+
+        let target = Target {
+            revision: s.song.ctl.document_revision(),
+            ..target
+        };
+        open(&mut s, target, None);
+        let editor = s.forge.editor.as_ref().expect("editor reopens");
+        let rows = editor.draft.routes_to("osc2.pos");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].depth, 0.5,
+            "reopened depth is the decode-once 0.5, never the double-expansion 0.0"
+        );
+        assert_eq!(rows[0].via, Some("macro8"));
+        assert_eq!(
+            editor.draft.value("filter1.drive").and_then(|v| v.as_f64()),
+            Some(0.4),
+            "the independent edit rides along identically"
+        );
+        let mut banks = rizz_engine::forge_patch::RecipeBanks::default();
+        let patch = banks.bind(&committed).map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            patch.routes[1].map(|r| r.depth),
+            Some(0.5),
+            "the engine re-expansion is decode-once identical"
+        );
+        Ok(())
+    }
+
+    /// WI-WIRE-19 negative: a matrix depth override naming a slot no route
+    /// occupies is rejected by the Studio binding — the patch is never
+    /// rewritten and the document never moves.
+    #[test]
+    fn inactive_matrix_depth_override_is_rejected_without_rewriting_the_patch() -> anyhow::Result<()>
+    {
+        const INACTIVE_OVERRIDE: &str = include_str!(
+            "../../../../../docs/handoff/forge-interchange-corpus/negative/route-loss-inactive-override.patch.json"
+        );
+        let (_folder, mut s, track) = instrument()?;
+        let before = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("factory instrument");
+        let revision = s.song.ctl.document_revision();
+        let fixture: serde_json::Value = serde_json::from_str(INACTIVE_OVERRIDE)?;
+        let target = {
+            let slot = s
+                .song
+                .doc()
+                .track(track)
+                .and_then(|t| t.native_instrument())
+                .expect("factory instrument");
+            Target {
+                track,
+                slot: slot.id,
+                revision,
+            }
+        };
+        let result = s.song.ctl.start_forge_edit(
+            track,
+            ForgeEdit::ApplyDraft(rizz_vm::forge::Request {
+                target,
+                body: fixture,
+                replace: true,
+                last_touched: None,
+                grit: None,
+            }),
+        );
+        assert!(
+            result.is_err(),
+            "an override on a slotless matrix index must be rejected"
+        );
+        let after = s
+            .song
+            .doc()
+            .track(track)
+            .and_then(|t| t.native_instrument())
+            .map(|slot| slot.patch_json.clone())
+            .expect("instrument survives the rejection");
+        assert_eq!(after, before, "the patch is never rewritten");
+        assert_eq!(
+            s.song.ctl.document_revision(),
+            revision,
+            "the document never moves"
+        );
+        assert!(
+            !s.song.ctl.forge_edit_active(),
+            "no print is left in flight"
+        );
+        Ok(())
+    }
 }
