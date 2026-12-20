@@ -837,6 +837,108 @@ mod tests {
     }
 
     #[test]
+    fn fanout_pdc_aligns_dry_stem_and_keeps_two_wet_clocks_after_reopen() -> Result<()> {
+        use crate::mixer::{Action, ReturnKind, SendSlot};
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        let dir = Folder::new()?;
+        let path = DocumentController::create(&dir.0.join("Parallel.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        assert_eq!(ctl.render_rate(), 48_000);
+        ctl.set_tempo(120.)?;
+        let source = ctl.project().tracks()[0].id();
+        ctl.rename_track(source, "Pulse")?;
+        // A signed stereo impulse away from any clip or block edge makes
+        // channel swaps, double compensation and trimming before DSP visible.
+        let wav = dir.0.join("Impulse.wav");
+        let mut writer = hound::WavWriter::create(
+            &wav,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 48_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        for frame in 0..24_000 {
+            writer.write_sample(if frame == 137 { 8192i16 } else { 0 })?;
+            writer.write_sample(if frame == 137 { -4096i16 } else { 0 })?;
+        }
+        writer.finalize()?;
+        ctl.import_audio(&wav, source, 0)?;
+        let bus = ctl.add_return(ReturnKind::Group)?;
+        ctl.set_mix_output(source, Some(bus))?;
+        let left = ctl.add_return(ReturnKind::Delay)?;
+        let right = ctl.add_return(ReturnKind::Delay)?;
+        for (index, target) in [left, right].into_iter().enumerate() {
+            let track = DeviceTarget::Track(target);
+            let delay = ctl.project().track(target).unwrap().devices()[0].id();
+            ctl.set_builtin_param(track, delay, "division", if index == 0 { 0. } else { 2. })?;
+            ctl.set_builtin_param(track, delay, "feedback", 0.)?;
+            ctl.set_pan(target, if index == 0 { -1. } else { 1. })?;
+            let intent = ctl
+                .mixer_strips()
+                .iter()
+                .find(|strip| strip.track == bus)
+                .unwrap()
+                .intent(Action::Send {
+                    index,
+                    value: Some(SendSlot {
+                        target,
+                        db: 0.,
+                        pre: false,
+                    }),
+                })
+                .expect("independent post-fader sends");
+            ctl.apply_mixer_intent(intent)?;
+        }
+        let bounce = |ctl: &DocumentController, range| {
+            ctl.export_delivery_async_to(&dir.0, range, WavDepth::Float32)?
+                .join()
+                .expect("delivery worker")
+        };
+        let reference = bounce(&ctl, WavRange::Song)?;
+        // Group costs 120 frames before the fork. Only the right delay has
+        // another 120 frames; compensation must delay both remaining paths.
+        for (id, index) in [(bus, 0), (right, 1)] {
+            let track = DeviceTarget::Track(id);
+            let shaper = ctl.insert_builtin(track, index, BuiltinKind::Shaper)?;
+            ctl.set_builtin_param(track, shaper, "mix", 0.)?;
+        }
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        let plan = reopened.wav_snapshot().plan(None)?;
+        assert_eq!(plan.output_latency(), 240);
+        for (id, delay) in [(source, 240), (bus, 120), (left, 120), (right, 0)] {
+            assert_eq!(plan.post_fader_delay(id), Some(delay));
+        }
+        let full = bounce(&reopened, WavRange::Song)?;
+        // Start 152 frames before the first wet hit, after all dry signal.
+        let trim = bounce(&reopened, WavRange::Ticks(249, 502))?;
+        for name in ["Master.wav", "01 - Pulse.wav"] {
+            let original = decode_file(&reference.join(name))?.buffer;
+            let rendered = decode_file(&full.join(name))?.buffer;
+            let cut = decode_file(&trim.join(name))?.buffer;
+            assert_eq!(rendered.frames(), 24_000);
+            for ch in 0..2 {
+                let data = rendered.channel(ch);
+                assert!(data[..240].iter().all(|&x| x == 0.));
+                assert_eq!(&data[240..], &original.channel(ch)[..23_760]);
+                assert_eq!(cut.channel(ch), &data[6225..12_550]);
+                let sign = if ch == 0 { 1. } else { -1. };
+                assert!(data[377] * sign > 0.01);
+                let first = cut.channel(ch).iter().position(|x| x.abs() > 1e-5);
+                if name == "Master.wav" {
+                    let onset = if ch == 0 { 152 } else { 6152 };
+                    assert_eq!(first, Some(onset));
+                    assert!(cut.channel(ch)[onset] * sign > 0.001);
+                } else {
+                    assert!(first.is_none(), "wet return leaked into source tap");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn stem_limits_include_pre_roll_and_failures_leave_no_set() -> Result<()> {
         let folder = Folder::new()?;
         let ctl = folder.open()?;
