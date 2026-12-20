@@ -1288,11 +1288,11 @@ impl ForgeNode {
                     let fast = work <= 1
                         && !self.dependencies.local.contains(&true)
                         && state.last_targets[0].is_some();
-                    hooks.voice_work(slot.released, work, self.patch.filter_enabled, fast);
                     if hooks.specialize_cutoff()
                         && fast
                         && let Some(target) = state.last_targets[0]
                     {
+                        hooks.voice_work(slot.released, work, self.patch.filter_enabled, true);
                         slot.sources.env[0] = slot.env[0].next(self.patch.envelopes[0], frame.rate);
                         if work != 0 {
                             let dest = &self.targets[0];
@@ -1301,6 +1301,7 @@ impl ForgeNode {
                         }
                         continue;
                     }
+                    hooks.voice_work(slot.released, work, self.patch.filter_enabled, false);
                 }
                 slot.modulate(
                     &self.patch,

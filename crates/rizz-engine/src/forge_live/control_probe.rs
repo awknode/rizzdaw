@@ -76,7 +76,7 @@ struct Work {
     samples: u64,
     destinations: u64,
     filters: u64,
-    eligible: u64,
+    specialized: u64,
 }
 
 // Gather voice-samples separately from service timing. The const branch
@@ -96,7 +96,7 @@ impl<const CENSUS: bool> Hooks for Swell<'_, CENSUS> {
     }
 
     fn specialize_cutoff(&self) -> bool {
-        !CENSUS
+        true
     }
 
     fn voice_work(&mut self, released: bool, work: u32, filters: [bool; 2], fast: bool) {
@@ -105,7 +105,7 @@ impl<const CENSUS: bool> Hooks for Swell<'_, CENSUS> {
             row.samples += 1;
             row.destinations += u64::from(work.count_ones());
             row.filters += u64::from(filters[0]) + u64::from(filters[1]);
-            row.eligible += u64::from(fast);
+            row.specialized += u64::from(fast);
         }
     }
 }
@@ -335,7 +335,11 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
                 if irregular && block == 7 {
                     part.generation.params.values[2].store(0.125f64.to_bits(), Relaxed);
                 }
-                let moving = if irregular { block % 3 == 0 } else { dense };
+                let moving = if irregular {
+                    block.is_multiple_of(3)
+                } else {
+                    dense
+                };
                 part.prepare(
                     base,
                     frames,
@@ -386,12 +390,12 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
             assert!(releasing.samples > 0);
             for row in &part.work {
                 assert!(row.filters >= row.samples);
-                assert!(row.eligible <= row.samples);
+                assert!(row.specialized <= row.samples);
                 // Continuous multi-destination ramps may correctly keep
                 // every sample on the general path. Require a positive
                 // witness on the unedited pad score instead.
                 if !dense && !irregular {
-                    assert!(row.eligible > 0);
+                    assert!(row.specialized > 0);
                 }
             }
             println!(
@@ -441,6 +445,7 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
 #[test]
 fn swell_release_census_and_fast_path_match_irregular_edits() {
     compare(2, 125, false, false, Trial::Census);
+    compare(2, 256, false, false, Trial::Swell);
     compare(2, 560, false, true, Trial::Census);
     compare(2, 560, false, true, Trial::Swell);
 }
