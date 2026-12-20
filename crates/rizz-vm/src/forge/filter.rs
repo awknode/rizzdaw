@@ -86,11 +86,7 @@ pub fn filter_cutoff_axis_x_at_hz(key: &str, hz: f64) -> Result<f64, String> {
 /// descriptor's Hz/kHz presentation rules.
 pub fn filter_cutoff_text_at_axis_x(key: &str, x: f64) -> Result<String, String> {
     let x = cutoff_axis_x(x)?;
-    let descriptor = cutoff_descriptor(key)?;
-    if descriptor.denormalize(x).is_none() {
-        return Err(format!("Missing Forge cutoff conversion for {key}"));
-    }
-    Ok(readout(descriptor, &serde_json::json!(x)))
+    Ok(readout(cutoff_descriptor(key)?, &serde_json::json!(x)))
 }
 
 pub const FILTER_RESPONSE_MINIMUM_WIDTH: f32 = 280.;
@@ -455,8 +451,11 @@ fn on_off(value: bool) -> &'static str {
     if value { "on" } else { "off" }
 }
 
-fn frequency_text(x: f32) -> String {
-    let Ok(hz) = filter_cutoff_hz_at_axis_x("filter1.cutoff", f64::from(x)) else {
+fn frequency_text(n: usize, x: f32) -> String {
+    let Some(key) = FilterKeys::for_filter(n).map(|keys| keys.cutoff) else {
+        return "outside response axis".into();
+    };
+    let Ok(hz) = filter_cutoff_hz_at_axis_x(key, f64::from(x)) else {
         return "outside response axis".into();
     };
     if hz >= 1000. {
@@ -548,7 +547,10 @@ pub fn filter_response_view(
         on_off(response.cascade()),
     );
     let gain_text = if let Some(peak_db) = curve.peak_db {
-        let where_text = curve.peak_x.map(frequency_text).unwrap_or_default();
+        let where_text = curve
+            .peak_x
+            .map(|x| frequency_text(n, x))
+            .unwrap_or_default();
         if curve.positive_peak_clamped {
             format!(
                 "Small-signal response peak {peak_db:+.1} dB at {where_text} · display clamps above +36 dB"
