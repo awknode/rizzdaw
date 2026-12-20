@@ -11,6 +11,7 @@ const N: usize = 4096;
 const HALF: usize = N / 2;
 const HOP: usize = 512;
 type Pair = [Vec<f32>; 2];
+mod closing;
 
 struct Link {
     previous: [Vec<C>; 2],
@@ -82,7 +83,7 @@ impl Link {
     }
 }
 
-fn stretch_pair(input: &Pair, target: usize) -> Pair {
+fn synthesize(input: &Pair, target: usize) -> Pair {
     let frames = input[0].len();
     assert_eq!(frames, input[1].len());
     assert!((N..=16_000_000).contains(&frames));
@@ -134,22 +135,28 @@ fn stretch_pair(input: &Pair, target: usize) -> Pair {
             }
         }
     }
-    // Restore the actual cut samples with a short raised-cosine blend.
+    // Restore the first cut with a short raised-cosine blend. Retain the
+    // normalized synthesis tail for the closing alignment experiment.
     // No look across marker boundaries, even for the first and last FFT.
     std::array::from_fn(|ch| {
         (0..target)
             .map(|i| {
                 let y = out[ch][i] / (N as f64 * weights[i]);
-                let edge = i.min(target - 1 - i);
-                if edge >= HOP {
+                if i >= HOP {
                     return y as f32;
                 }
-                let x = input[ch][if i == edge { i } else { frames - 1 - edge }];
-                let t = 0.5 - 0.5 * (std::f64::consts::PI * edge as f64 / HOP as f64).cos();
+                let x = input[ch][i];
+                let t = 0.5 - 0.5 * (std::f64::consts::PI * i as f64 / HOP as f64).cos();
                 (f64::from(x) * (1. - t) + y * t) as f32
             })
             .collect()
     })
+}
+
+fn stretch_pair(input: &Pair, target: usize) -> Pair {
+    let mut output = synthesize(input, target);
+    closing::finish(input, &mut output, true);
+    output
 }
 
 fn tone(hz: f64, phase: f64) -> Vec<f32> {
@@ -290,7 +297,12 @@ fn tonal_chord_cost_and_image() {
     for target in [25_600, 57_600] {
         let render = |trial| -> Pair {
             if trial {
-                return stretch_pair(&input, target);
+                // Include the same trim copy and finite scans as the worker.
+                let trim = input.clone();
+                assert!(trim.iter().flatten().all(|x| x.is_finite()));
+                let result = stretch_pair(&trim, target);
+                assert!(result.iter().flatten().all(|x| x.is_finite()));
+                return result;
             }
             let settings = stretch::Transform {
                 mode: stretch::Mode::Tonal,
