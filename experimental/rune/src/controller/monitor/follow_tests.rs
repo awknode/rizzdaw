@@ -128,10 +128,12 @@ fn stopped_transport_lfo_keeps_modulating_a_held_note() -> Result<()> {
     // A synced 1/32 takes 3600 frames. After attack, each cycle should
     // contain a deep trough and a crest regardless of the starting phase.
     let [left, _] = mix(&mut audio, &vec![-1; 8400], OPEN, [0.; 2]);
-    for cycle in left[1200..].chunks_exact(3600) {
+    for cycle in left[1200..].as_chunks::<3600>().0 {
         let quiet = cycle
-            .chunks_exact(240)
-            .map(peak)
+            .as_chunks::<240>()
+            .0
+            .iter()
+            .map(|chunk| peak(chunk))
             .fold(f32::INFINITY, f32::min);
         assert!(quiet > 1e-4 && peak(cycle) > 3. * quiet, "stalled LFO");
     }

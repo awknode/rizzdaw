@@ -129,12 +129,14 @@ impl Drop for Stage {
 
 fn publish_set(parent: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
     let path = parent.join(format!(".rune-{}.tmp", rizz_core::ProjectId::new()));
-    let mut builder = fs::DirBuilder::new();
+    let builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
         builder.mode(0o700);
-    }
+        builder
+    };
     builder
         .create(&path)
         .context("creating temporary stem folder")?;
