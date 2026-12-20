@@ -141,6 +141,7 @@ struct Node {
 #[derive(Debug, Default)]
 pub struct ClipIndex {
     nodes: Vec<Node>,
+    edges: Vec<i64>,
 }
 
 impl ClipIndex {
@@ -157,7 +158,28 @@ impl ClipIndex {
         // Stable for equal starts: the last clip in document order wins.
         nodes.sort_by_key(|n| (n.span.track, n.span.start));
         Self::build(&mut nodes);
-        Self { nodes }
+        // Painter order is track-major. Keep the exact musical stops in
+        // timeline order so a held key never scans the entire session.
+        let mut edges: Vec<_> = nodes
+            .iter()
+            .flat_map(|n| [n.span.start, n.span.end])
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        Self { nodes, edges }
+    }
+
+    /// Strict predecessor or successor across all lanes. Several clip
+    /// boundaries at the same tick form a single transport stop.
+    pub fn adjacent_edge(&self, from: i64, forward: bool) -> Option<i64> {
+        let index = if forward {
+            self.edges.partition_point(|&tick| tick <= from)
+        } else {
+            self.edges
+                .partition_point(|&tick| tick < from)
+                .checked_sub(1)?
+        };
+        self.edges.get(index).copied()
     }
 
     fn build(nodes: &mut [Node]) {
@@ -347,6 +369,25 @@ mod tests {
             start,
             end,
         }
+    }
+
+    #[test]
+    fn adjacent_edge_handles_nested_clips_ties_and_unrepresentable_screen_ticks() {
+        let start = 1_i64 << 27;
+        let index = ClipIndex::new([
+            span(1, 0, start, start + 100),
+            span(0, 1, start + 1, start + 2),
+            span(0, 2, start + 2, start + 4),
+            span(2, 1, start + 3, start + 3),
+            span(3, 0, start + 4, i64::MAX),
+        ]);
+        assert_eq!(index.adjacent_edge(start, false), None);
+        assert_eq!(index.adjacent_edge(start, true), Some(start + 1));
+        assert_eq!(index.adjacent_edge(start + 2, true), Some(start + 4));
+        assert_eq!(index.adjacent_edge(start + 3, false), Some(start + 2));
+        assert_eq!(index.adjacent_edge(i64::MAX, false), Some(start + 100));
+        assert_eq!(index.adjacent_edge(i64::MAX, true), None);
+        assert_eq!(ClipIndex::default().adjacent_edge(0, true), None);
     }
 
     #[test]

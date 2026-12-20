@@ -9,6 +9,38 @@ use rune::{Anim, Color, Curve, Easing, El, Shape, TextStyle, canvas, el, text};
 #[path = "art/envelopes.rs"]
 mod envelopes;
 
+fn seek_edge(s: &mut Studio, forward: bool, tx: &mut rune::Tx) {
+    if s.lost
+        || tx.text_focused()
+        || s.edit.context.is_open()
+        || s.edit.tempo_entry.is_some()
+        || s.edit.rename_entry.is_some()
+        || s.edit.drag.is_some()
+        || s.edit.trim_drag.is_some()
+        || s.edit.fade_drag.is_some()
+        || s.edit.slip_drag.is_some()
+        || s.edit.file_drop.is_some()
+        || s.song.ctl.undo_stack().in_gesture()
+        || s.record.active()
+        || s.midiin.active()
+        || s.automation.active()
+    {
+        return;
+    }
+    let Some(tick) = s.song.index.adjacent_edge(s.position, forward) else {
+        return;
+    };
+    // Use the normal transport path, including cue invalidation. Project
+    // an accepted seek for quick repeats; telemetry remains authoritative.
+    s.seek(tick);
+    if s.notice.is_empty() {
+        s.position = tick;
+        s.follow_tick(tx);
+        s.cursor_position();
+        tx.instant();
+    }
+}
+
 /// Quick ease-out hovers: fast enough to feel immediate, smooth enough that
 /// the interface reads as alive rather than binary. Enter is snappier than exit.
 pub(super) fn hover_enter() -> Anim {
@@ -748,7 +780,7 @@ impl Palette {
             .key("arrangement")
             .hit()
             .role("listbox")
-            .label("Arrangement: arrows select clips and tracks; Enter seeks to selection")
+            .label("Arrangement: arrows select clips and tracks; Enter seeks to selection; Ctrl+Left and Ctrl+Right seek between clip edges")
             .focusable(true)
             .on_mount(|_: &mut Studio, tx| tx.focus("arrangement", false))
             .focus_ring(2., -2., self.accent)
@@ -812,6 +844,17 @@ impl Palette {
                     super::bottom::toggle(s);
                     tx.instant();
                     return true;
+                }
+                // Rune can report cmd together with physical Ctrl. Intercept
+                // before Edit's nudge handling, including a blocked seek.
+                if matches!(ev.key, rune::Key::Left | rune::Key::Right)
+                    && (ev.mods.ctrl || ev.mods.cmd || ev.mods.logo)
+                {
+                    if ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && !ev.mods.logo {
+                        seek_edge(s, ev.key == rune::Key::Right, tx);
+                        return true;
+                    }
+                    return false;
                 }
                 let tracks = s.song.doc().tracks();
                 if tracks.is_empty() {
@@ -2633,6 +2676,49 @@ mod tests {
             (1100., 620.),
             Env::new(true, 1.),
         ))
+    }
+
+    #[test]
+    fn arrangement_clip_edges_walk_ties_without_nudging_in_edit() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let first = rt.state.song.doc().tracks()[0].clips()[0].id();
+        rt.update(|s, tx| {
+            s.run(|ctl| ctl.trim_clip(first, rizz_core::edit::TrimEdge::End, -1920));
+            assert!(s.notice.is_empty(), "{}", s.notice);
+            s.switch(super::super::Page::Edit);
+            tx.focus("arrangement", true);
+        });
+        rt.frame(0.016);
+        let before = rt.state.song.doc().clone();
+        let revision = rt.state.song.ctl.document_revision();
+        let selected = (rt.state.track, rt.state.clip);
+        let walk = |rt: &mut Runtime<Studio>, key, cmd| {
+            let event = KeyEvent {
+                key,
+                mods: rune::Mods {
+                    ctrl: true,
+                    cmd,
+                    ..Default::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+            rt.state.position
+        };
+        assert_eq!(walk(&mut rt, Key::Left, false), 0);
+        assert_eq!(walk(&mut rt, Key::Right, true), 5760);
+        assert_eq!(walk(&mut rt, Key::Right, false), 7680);
+        assert_eq!(walk(&mut rt, Key::Right, true), 15360);
+        assert_eq!(walk(&mut rt, Key::Right, false), 15360);
+        assert_eq!(walk(&mut rt, Key::Left, true), 7680);
+        rt.state.lost = true;
+        assert_eq!(walk(&mut rt, Key::Left, false), 7680);
+        assert_eq!(selected, (rt.state.track, rt.state.clip));
+        assert_eq!(revision, rt.state.song.ctl.document_revision());
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
     }
 
     #[test]
