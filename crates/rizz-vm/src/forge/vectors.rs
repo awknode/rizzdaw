@@ -4853,6 +4853,7 @@ pub struct LfoRateIncrementVectorEvidence {
     pub division_fastest_bound_disabled: bool,
     pub free_lower_bound_disabled: bool,
     pub free_upper_bound_disabled: bool,
+    pub free_partial_steps_disabled_explicit: bool,
     pub fine_lower_bound_disabled: bool,
     pub fine_upper_bound_disabled: bool,
     pub pattern_coarse_disabled_explicit: bool,
@@ -5267,6 +5268,10 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "0.01 Hz")])?;
     let (_, free_highest) =
         increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "40 Hz")])?;
+    let (_, free_near_lowest) =
+        increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "0.0101 Hz")])?;
+    let (_, free_near_highest) =
+        increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "39.9 Hz")])?;
     let (_, fine_lowest) = increment_case_view(target, &[("lfo1.fine", "0.5×")])?;
     let (_, fine_highest) = increment_case_view(target, &[("lfo1.fine", "2×")])?;
     let (mut pattern_draft, _) = increment_case_view(target, &[])?;
@@ -5310,6 +5315,20 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             .coarse_increase
             .target_wire
             .is_none();
+    let free_partial_steps_disabled_explicit = [
+        &free_near_lowest.rate_increments.coarse_decrease,
+        &free_near_highest.rate_increments.coarse_increase,
+    ]
+    .into_iter()
+    .all(|button| {
+        !button.enabled
+            && !button.at_bound
+            && button.target_wire.is_none()
+            && button.disabled_reason.as_ref().is_some_and(|reason| {
+                reason.contains("less than one reversible canonical increment")
+            })
+            && button.accessibility_value.contains("Disabled:")
+    });
     let fine_lower_bound_disabled = !fine_lowest.rate_increments.fine_decrease.enabled
         && fine_lowest.rate_increments.fine_decrease.at_bound
         && fine_lowest
@@ -5368,7 +5387,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             && button.accessibility_help.contains("Explicit bounds")
             && button
                 .accessibility_help
-                .contains("opposite increment reverses")
+                .contains("opposite increment restores the prior value")
     });
     let rate_increment_hit_targets_valid =
         increment_hit_targets_valid(&compact) && increment_hit_targets_valid(&expanded);
@@ -5386,6 +5405,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         division_fastest_bound_disabled,
         free_lower_bound_disabled,
         free_upper_bound_disabled,
+        free_partial_steps_disabled_explicit,
         fine_lower_bound_disabled,
         fine_upper_bound_disabled,
         pattern_coarse_disabled_explicit,
@@ -5400,6 +5420,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         || !division_fastest_bound_disabled
         || !free_lower_bound_disabled
         || !free_upper_bound_disabled
+        || !free_partial_steps_disabled_explicit
         || !fine_lower_bound_disabled
         || !fine_upper_bound_disabled
         || !pattern_coarse_disabled_explicit

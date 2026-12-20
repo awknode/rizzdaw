@@ -2705,6 +2705,7 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
     assert!(report.rate_increments.division_fastest_bound_disabled);
     assert!(report.rate_increments.free_lower_bound_disabled);
     assert!(report.rate_increments.free_upper_bound_disabled);
+    assert!(report.rate_increments.free_partial_steps_disabled_explicit);
     assert!(report.rate_increments.fine_lower_bound_disabled);
     assert!(report.rate_increments.fine_upper_bound_disabled);
     assert!(report.rate_increments.pattern_coarse_disabled_explicit);

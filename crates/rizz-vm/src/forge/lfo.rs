@@ -667,32 +667,41 @@ fn continuous_increment_view(
         };
         (plain - endpoint).abs() <= f64::from(f32::EPSILON) * endpoint.abs()
     });
-    let target_wire = if at_endpoint {
+    let current_position = position(control.descriptor(), control.value())
+        .ok_or("Forge LFO rate increment requires a continuous control value")?;
+    let requested_position = current_position + delta * step;
+    let endpoint_tolerance = step * 1e-9;
+    let clipped_partial = !at_endpoint
+        && (requested_position < -endpoint_tolerance
+            || requested_position > 1. + endpoint_tolerance);
+    let target_wire = if at_endpoint || clipped_partial {
         None
     } else {
         control
             .change(control.step_gesture(delta, false))
             .ok()
-            .filter(|wire| {
-                position(control.descriptor(), wire)
-                    != position(control.descriptor(), control.value())
-            })
+            .filter(|wire| position(control.descriptor(), wire) != Some(current_position))
     };
-    let at_bound = target_wire.is_none();
+    let at_bound = at_endpoint;
     let current_text = control.readout();
     let target_text = target_wire
         .as_ref()
         .map(|wire| super::control::readout(control.descriptor(), wire));
-    let disabled_reason = at_bound.then(|| {
-        format!(
-            "already at the {} bound of {}",
-            match direction {
-                LfoRateIncrementDirection::Decrease => "lower",
-                LfoRateIncrementDirection::Increase => "upper",
-            },
-            bound_text
-        )
-    });
+    let boundary = match direction {
+        LfoRateIncrementDirection::Decrease => "lower",
+        LfoRateIncrementDirection::Increase => "upper",
+    };
+    let disabled_reason = if at_endpoint {
+        Some(format!("already at the {boundary} bound of {bound_text}"))
+    } else if clipped_partial {
+        Some(format!(
+            "less than one reversible canonical increment remains before the {boundary} bound of {bound_text}; use drag or numeric entry for the final distance"
+        ))
+    } else {
+        target_wire
+            .is_none()
+            .then(|| "increment would not change the canonical control value".into())
+    };
     let direction_text = increment_direction_text(direction);
     let accessibility_label = format!("{caption} {direction_text} {section_title}");
     let mut accessibility_value = format!("Current: {current_text}.");
@@ -702,9 +711,10 @@ fn continuous_increment_view(
         accessibility_value.push_str(&format!(" Disabled: {reason}."));
     }
     let accessibility_help = format!(
-        "Tap once for one canonical keyboard increment of {:.4} normalized units. Explicit bounds are {}. The opposite increment reverses the edit when the target state has not changed.",
+        "Tap once for one canonical keyboard increment of {:.4} normalized units. Explicit bounds are {}. The opposite increment restores the prior value when the target state has not changed; host undo restores exact document state.",
         step, bound_text,
     );
+    let enabled = target_wire.is_some();
     Ok(LfoRateIncrementView {
         lane,
         direction,
@@ -718,7 +728,7 @@ fn continuous_increment_view(
         target_wire,
         bound_text,
         canonical_step: step,
-        enabled: !at_bound,
+        enabled,
         at_bound,
         disabled_reason,
         accessibility_label,
@@ -806,7 +816,7 @@ fn sync_increment_view(
         accessibility_value.push_str(&format!(" Disabled: {reason}."));
     }
     let accessibility_help = format!(
-        "Tap once to move one canonical musical-rate step, skipping divisions disabled by the current patch. Explicit bounds are {}. The opposite increment reverses the edit when the target state has not changed.",
+        "Tap once to move one canonical musical-rate step, skipping divisions disabled by the current patch. Explicit bounds are {}. The opposite increment restores the prior value when the target state has not changed; host undo restores exact document state.",
         bound_text,
     );
     Ok(LfoRateIncrementView {
