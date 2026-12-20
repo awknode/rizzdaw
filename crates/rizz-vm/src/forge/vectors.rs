@@ -7634,7 +7634,7 @@ pub struct AutomationLaneVectorReport {
     pub continuous_nondestination_rejected: bool,
     pub discrete_target_rejected: bool,
     pub cutoff_khz_text: String,
-    cutoff_hz_text: String,
+    pub cutoff_hz_text: String,
     pub glide_ms_text: String,
     pub ratio_text: String,
     pub parsed_cutoff_hz: f64,
