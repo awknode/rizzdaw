@@ -52,8 +52,23 @@ fn missing_factory_selection_cannot_replace_an_embedded_custom_sound() {
     let output = dir.path().join("out.rizz");
     let mut data = project();
     let name = "User / Midnight Reed";
-    data["project"]["tracks"][0][SLOT]["patch"]["preset"] = json!(name);
+    // Start from an existing factory identity and replace exactly that field.
+    // An absent key or a no-op mutation must fail before exercising the loader.
+    let patch = &mut data["project"]["tracks"][0][SLOT]["patch"];
+    patch["preset"] = json!("Ballast");
+    let original = data.clone();
+    let preset = data["project"]["tracks"][0][SLOT]["patch"]
+        .get_mut("preset")
+        .unwrap();
+    assert_eq!(preset.as_str(), Some("Ballast"));
+    *preset = json!(name);
+    assert_ne!(original, data);
     fs::write(&source, data.to_string()).unwrap();
+    let mutated: Value = serde_json::from_slice(&fs::read(&source).unwrap()).unwrap();
+    assert_eq!(
+        mutated["project"]["tracks"][0][SLOT]["patch"]["preset"],
+        name
+    );
     let actions = json!({"version":1,"actions":[
         {"op":"forge","track":"Lead","preset":name,"set":{"osc1.pos":0.25}}
     ]});
@@ -69,7 +84,10 @@ fn missing_factory_selection_cannot_replace_an_embedded_custom_sound() {
 
     // The same ID is provenance in a saved patch, not a dependency.
     let mut edit = actions;
-    edit["actions"][0].as_object_mut().unwrap().remove("preset");
+    assert_eq!(
+        edit["actions"][0].as_object_mut().unwrap().remove("preset"),
+        Some(json!(name))
+    );
     fs::write(&recipe, edit.to_string()).unwrap();
     let result =
         execute(&source, &recipe, Some(&output)).unwrap_or_else(|e| panic!("{}", e.message));
