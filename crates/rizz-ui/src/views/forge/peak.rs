@@ -54,7 +54,7 @@ fn status_color(status: PeakIndicatorStatus) -> egui::Color32 {
 
 impl Editor {
     pub(super) fn output_peak_section(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
+        let width = ui.available_width().min(ui.clip_rect().width());
         if width < PEAK_INDICATOR_MINIMUM_WIDTH {
             ui.colored_label(
                 theme::WARNING,
