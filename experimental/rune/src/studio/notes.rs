@@ -1021,6 +1021,11 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             tx.instant();
             return true;
         }
+        rune::Key::Text(ref key) if key == "c" => {
+            navigation::chain_rest(s);
+            tx.instant();
+            return true;
+        }
         // T plays a live key on the combined keyboard. I subdivides
         // the selected note; R keeps its phrase-repeat meaning.
         rune::Key::Text(ref key) if key == "r" || key == "i" => {
@@ -2566,7 +2571,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .label(format!(
             concat!(
                 "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. ",
-                "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. N rests one step. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
+                "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. N rests one step. C finds the next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
                 "Ctrl+Shift+H accents every nth selected attack, counting chords once. ",

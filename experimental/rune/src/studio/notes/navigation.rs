@@ -172,6 +172,95 @@ fn clear_step(
     Ok(())
 }
 
+// WI-CHAINREST-91, extended to complete gated voicings. Walk occupied spans
+// once. A collision rules out every step up to (but not including) its end;
+// keep the original cursor's phase even when the release is off the grid.
+pub(super) fn next_free(
+    grid: &rizzdaw_rune::controller::Grid,
+    window: std::ops::Range<i64>,
+    at: i64,
+    advance: i64,
+    length: i64,
+    tones: &[u8],
+) -> Option<i64> {
+    if !(1..=advance).contains(&length) || !window.contains(&at) {
+        return None;
+    }
+    let mut tick = at.checked_add(advance)?;
+    if !grid.stamp_fits(&window, tick, length, tones) {
+        return None;
+    }
+    let mut occupied: Vec<_> = grid
+        .notes
+        .iter()
+        .filter(|n| tones.contains(&n.key) && n.start + n.duration > tick)
+        .map(|n| (n.start, n.start + n.duration))
+        .collect();
+    occupied.sort_unstable();
+    for (start, end) in occupied {
+        if start >= tick + length {
+            break;
+        }
+        if end > tick {
+            let steps = (end - tick - 1) / advance + 1;
+            tick = tick.checked_add(steps.checked_mul(advance)?)?;
+            if !grid.step_fits(&window, tick, length) {
+                return None;
+            }
+        }
+    }
+    Some(tick)
+}
+
+pub(super) fn chain_rest(s: &mut Studio) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let at = step_tick(s, &source);
+    let carried = s.notes.carried.filter(|&(id, _, _)| id == source.id());
+    if carried.is_some_and(|(_, tick, rev)| tick != at || rev != s.song.ctl.document_revision()) {
+        s.notice = "Project changed · position the step cursor again".into();
+        return;
+    }
+    let Ok(grid) = Controller::editable_midi_grid(&s.song.doc().tracks()[s.track], &source) else {
+        s.notice = "Select editable MIDI first".into();
+        return;
+    };
+    let advance = s.notes.step_duration.unwrap_or(480);
+    let Some(length) = s.notes.gate.ticks(advance) else {
+        s.notice = "Gate needs whole ticks".into();
+        return;
+    };
+    let tones = step_tones(s);
+    let Some(next) = next_free(
+        &grid,
+        s.song.ctl.midi_window(&source),
+        at,
+        advance,
+        length,
+        &tones,
+    ) else {
+        s.notice = "No later step fits the voicing · cursor unchanged".into();
+        return;
+    };
+    if carried.is_some()
+        && let Err(reason) = clear_step(s, &source, &grid, next, length, &tones)
+    {
+        s.notice = reason.into();
+        return;
+    }
+    position_step(s, &source, &grid, next);
+    s.notes.carried = carried.map(|(id, _, rev)| (id, next, rev));
+    let mut vp = viewport(s, &source, &grid);
+    vp.reveal_voicing(grid.bars, visible_rows(s), next, &tones);
+    s.notes.window = Some(vp);
+    s.notice = format!("Rest {} ticks · next free step at {next}", next - at);
+}
+
 pub(super) fn carry(s: &mut Studio) {
     match carry_target(s) {
         Ok((index, tick)) => {

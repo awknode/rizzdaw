@@ -226,6 +226,92 @@ fn carry(rt: &mut rune::Runtime<Studio>) {
 }
 
 #[test]
+fn chain_rest_jumps_sustains_in_all_voices_without_resnapping() -> anyhow::Result<()> {
+    let rt = step_runtime()?;
+    let mut grid = step_grid(&rt.state);
+    let note = |key, start, duration| MidiNote {
+        key,
+        start,
+        duration,
+        velocity: 90,
+    };
+    grid.notes = vec![
+        note(64, 1201, 239),
+        note(60, 320, 730),
+        note(55, 1900, 120),
+        note(48, 0, 3840),
+    ];
+    let next =
+        |end, length| navigation::next_free(&grid, 360..end, 360, 360, length, &[55, 60, 64]);
+    // The archived head sustains into 720. A full step at 1080 hits
+    // the top voice; 1440 abuts its release. Half gate still overlaps.
+    assert_eq!(next(1800, 360), Some(1440));
+    assert_eq!(next(1620, 180), Some(1440));
+    assert_eq!(next(1619, 180), None);
+    assert_eq!(next(1201, 121), Some(1080));
+    assert_eq!(
+        navigation::next_free(&grid, 360..1800, 361, 360, 120, &[55, 60, 64]),
+        Some(1081)
+    );
+    assert_eq!(
+        navigation::next_free(&grid, 360..1800, 360, 360, 120, &[119, 124, 128]),
+        None
+    );
+    Ok(())
+}
+
+#[test]
+fn chain_rest_respects_slip_gate_and_carried_revision() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let clips = rt.state.song.doc().tracks()[0].clips();
+    let (from, to) = (clips[1].id(), clips[2].id());
+    rt.state
+        .song
+        .ctl
+        .trim_clip(to, rizz_core::edit::TrimEdge::End, -480)?;
+    rt.state.song.ctl.slip_clip(to, 360)?;
+    rt.state.notes.step_cursor = Some((from, 15360));
+    rt.state.notes.step_key = Some(59);
+    rt.state.notes.stamp = Stamp::Major;
+    rt.state.notes.gate = Gate::ThreeQuarter;
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    carry(&mut rt);
+    let before = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    let position = rt.state.position;
+    let revision = rt.state.song.ctl.document_revision();
+    assert_eq!(rt.state.notes.carried, Some((to, 360, revision)));
+    let press = |rt: &mut Runtime<Studio>| key(rt, rune::Key::Text("c".into()));
+    press(&mut rt);
+    // 840 is under the 66 sustain from 720. Start at 1320, leaving the
+    // transport, clip selection and full-step rhythm intact.
+    assert_eq!(
+        rt.state.notes.step_cursor,
+        Some((to, 1320)),
+        "{}",
+        rt.state.notice
+    );
+    assert_eq!(rt.state.notes.carried, Some((to, 1320, revision)));
+    assert_eq!(rt.state.position, position);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(history(&rt.state), depth);
+    rt.state.song.ctl.set_loop(Some((0, 960)), true)?;
+    assert!(rt.state.song.ctl.undo()?);
+    rt.frame(0.016);
+    press(&mut rt);
+    assert!(
+        rt.state.notice.contains("Project changed"),
+        "{}",
+        rt.state.notice
+    );
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 1320)));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn step_rest_stops_at_a_slipped_cut_without_writing_or_losing_back() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     let clip = current(&rt.state).unwrap().id();
