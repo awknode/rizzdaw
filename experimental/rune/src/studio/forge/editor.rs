@@ -59,6 +59,9 @@ pub(super) struct Editor {
     /// Pointer keybed on the shared monitor: contract-owned holds, host-owned
     /// voice routing. Editor-local audition only — never draft state.
     pub(super) keybed: super::keybed::State,
+    /// Loaded-patch inspection: explicit compare/restore actions over the
+    /// shared machine. Session-local like the draft itself.
+    pub(super) compare: rizz_vm::forge::compare::DraftCompare,
 }
 
 fn preset(name: &str) -> Result<Preset, String> {
@@ -141,6 +144,7 @@ pub(super) fn open(s: &mut Studio, target: Target, cutoff: Option<f32>) {
         viz_grab: [0.; 2],
         audition: super::audition::Audition::new(s.song.doc(), target.track, slot_id, patch_json),
         keybed: Default::default(),
+        compare: Default::default(),
     });
     if let Some(value) = cutoff {
         edit(s, target, |d| {
@@ -347,6 +351,120 @@ pub(crate) fn replace_view(s: &Studio, p: &crate::Palette, w: f32, h: f32) -> El
         .child(dialog)
 }
 
+/// Explicit compare entry: read-only inspection of the loaded patch. The
+/// draft is never touched — the shared machine only flips the session phase
+/// and focus lands on restore, the first control of the compare surface.
+pub(super) fn compare_begin(s: &mut Studio, target: Target, tx: &mut rune::Tx) {
+    let mut entered = false;
+    if let Some(e) = s
+        .forge
+        .editor
+        .as_mut()
+        .filter(|e| !e.submitted && e.draft.target() == target)
+    {
+        match e.compare.begin(&e.draft) {
+            Ok(true) => entered = true,
+            Ok(false) => {}
+            Err(error) => s.notice = error,
+        }
+    }
+    if entered {
+        dock::focus(s, tx, "forge-compare-restore");
+    }
+    tx.instant();
+}
+
+/// Explicit restore: exit inspection only. Edits are never cancelled and the
+/// patch memory never moves; focus returns to the compare entry in the bar.
+pub(super) fn compare_restore(s: &mut Studio, target: Target, tx: &mut rune::Tx) {
+    let mut exited = false;
+    if let Some(e) = s
+        .forge
+        .editor
+        .as_mut()
+        .filter(|e| e.draft.target() == target)
+    {
+        match e.compare.restore(&e.draft) {
+            Ok(true) => exited = true,
+            Ok(false) => {}
+            Err(error) => s.notice = error,
+        }
+    }
+    if exited {
+        dock::focus(s, tx, "forge-compare");
+    }
+    tx.instant();
+}
+
+/// The read-only inspection surface: restore first, then the canonical diff
+/// — status, up to eight scalar rows with exact choice labels and units,
+/// structural route and rate-pattern counts, and the preset identity. The
+/// draft behind it is live and unchanged; any newer edit ends the inspection
+/// through the session sync rather than through locks on this surface.
+fn compare_surface(
+    view: &rizz_vm::forge::compare::DraftCompareView,
+    target: Target,
+    t: Tokens,
+    w: f32,
+    h: f32,
+    dock: &Dock,
+) -> El {
+    let restore = fx::button(
+        t,
+        "forge-compare-restore",
+        &view.restore_label,
+        96.,
+        true,
+        true,
+        |_| {},
+    )
+    .help("Exit the loaded-patch inspection and return to the editable draft. No edits are lost.");
+    let restore = dock.button(restore, "forge-compare-restore", move |s, tx| {
+        compare_restore(s, target, tx);
+    });
+    let mut rows = col().gap(3.).child(
+        row().center_y().gap(8.).child(restore).child(
+            text(view.status_text.clone())
+                .font(LABEL)
+                .color(t.accent)
+                .max_lines(1)
+                .key("forge-compare-status"),
+        ),
+    );
+    for change in &view.changes {
+        rows = rows.child(
+            text(format!(
+                "{}: loaded {} · draft {}",
+                change.key, change.loaded, change.draft
+            ))
+            .font(CAPTION)
+            .color(t.text)
+            .max_lines(1)
+            .key(format!("forge-compare-row-{}", change.key)),
+        );
+    }
+    if view.omitted_change_count > 0 {
+        rows = rows.child(
+            text(format!(
+                "… and {} more scalar changes",
+                view.omitted_change_count
+            ))
+            .font(CAPTION)
+            .color(t.secondary)
+            .max_lines(1)
+            .key("forge-compare-omitted"),
+        );
+    }
+    col()
+        .key("forge-compare-surface")
+        .role("group")
+        .label(view.accessibility_text.clone())
+        .size(w, h)
+        .padding(6.)
+        .gap(4.)
+        .child(rows)
+}
+
 pub(super) fn apply(s: &mut Studio, target: Target) {
     let Some(e) = s.forge.editor.as_ref().filter(|e| e.writable(s, target)) else {
         return;
@@ -424,6 +542,12 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     let current = e.current(s);
     let ready = e.writable(s, target);
     let dock = Dock::new(s, e.page.key(), t.accent);
+    // The canonical compare view is small and patch-free; rebuilding it per
+    // frame keeps enablement, labels and the diff in lockstep with edits.
+    // Cloning keeps frame rendering out of the session machine, which the
+    // poll sync owns.
+    let compare_view = e.compare.clone().view(&e.draft).ok();
+    let comparing = e.compare.comparing();
     let mut tabs = row().center_y().gap(4.);
     let pages = [
         (Page::Sound, "Sound"),
@@ -458,6 +582,33 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         );
     }
     let entry = e.page.key();
+    let compare_enabled = compare_view
+        .as_ref()
+        .is_some_and(|view| view.compare_enabled)
+        && !e.submitted
+        && current;
+    let compare_label = compare_view
+        .as_ref()
+        .map(|view| view.compare_label.clone())
+        .unwrap_or_else(|| "Compare loaded patch".to_owned());
+    let compare_button = fx::button(
+        t,
+        "forge-compare",
+        if w >= 700. { &compare_label } else { "Compare" },
+        if w >= 700. { 116. } else { 62. },
+        comparing,
+        compare_enabled || comparing,
+        |_| {},
+    )
+    .label(compare_label.clone())
+    .help("Inspect the loaded patch against your draft edits: hear and read what changed. Restore never loses edits.");
+    let compare_button = if compare_enabled {
+        dock.button(compare_button, "forge-compare", move |s, tx| {
+            compare_begin(s, target, tx);
+        })
+    } else {
+        compare_button
+    };
     let audition_button = fx::button(
         t,
         "forge-audition",
@@ -528,6 +679,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         .fill(t.panel)
         .on_mount(move |_: &mut Studio, tx| tx.focus(initial, true))
         .child(spacer())
+        .child(compare_button)
         .child(audition_button)
         .child(cancel_button)
         .child(apply_button);
@@ -643,6 +795,12 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
             super::reveal(s);
             tx.focus(entry, true);
         })
+    } else if comparing {
+        if let Some(view) = &compare_view {
+            compare_surface(view, target, t, bw, bh, &dock)
+        } else {
+            col().size(bw, bh)
+        }
     } else {
         match e.page {
             Page::Sound => {
@@ -4857,6 +5015,227 @@ mod tests {
         CLOSE_RESPONSES.with(|r| {
             assert_eq!(r.borrow().last().map(String::as_str), Some("Close"));
         });
+        Ok(())
+    }
+
+    /// Compare guard: explicit entry inspects the loaded patch — the draft
+    /// itself is never touched — and explicit restore returns to the editable
+    /// draft with every custom edit intact and focus back at the compare entry.
+    #[test]
+    fn compare_inspects_loaded_patch_and_restore_returns_to_draft() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        assert!(s.forge.editor.as_ref().unwrap().draft.dirty());
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.frame(0.5);
+
+        // Explicit compare: the inspection surface appears and focus enters it.
+        rt.click("forge-compare");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-compare-surface")),
+            "compare must mount the inspection surface"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-compare-restore")),
+            "restore is the first control inside the compare surface"
+        );
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert!(
+            editor.compare.comparing(),
+            "the session is in loaded-patch inspection"
+        );
+        assert_eq!(
+            editor.draft.value("filter1.drive"),
+            Some(serde_json::json!(0.4)),
+            "inspection must never mutate the draft"
+        );
+        assert_eq!(
+            rt.state.forge.dock_cursor.as_deref(),
+            Some("forge-compare-restore"),
+            "entry focus lands on restore, the first control of the surface"
+        );
+        // The canonical diff names exactly the custom scalar change.
+        let mut compare = editor.compare.clone();
+        let view = compare.view(&editor.draft).expect("compare view");
+        assert_eq!(view.scalar_change_count, 1);
+        assert_eq!(view.changes[0].key, "filter1.drive");
+
+        // Explicit restore: the editable draft returns with its edits intact.
+        rt.click("forge-compare-restore");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-compare-surface")),
+            "restore exits the inspection surface"
+        );
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert!(!editor.compare.comparing());
+        assert_eq!(
+            editor.draft.value("filter1.drive"),
+            Some(serde_json::json!(0.4)),
+            "restore exits inspection only — it never cancels edits"
+        );
+        assert!(
+            editor.draft.dirty(),
+            "the draft is still dirty after restore"
+        );
+        assert_eq!(
+            rt.state.forge.dock_cursor.as_deref(),
+            Some("forge-compare"),
+            "restore returns focus to the compare entry"
+        );
+        Ok(())
+    }
+
+    /// Revision guard: a newer local edit ends the inspection because the
+    /// draft is authoritative again, and a document revision change (undo)
+    /// exits it as well. Cancelling while inspecting closes the session
+    /// cleanly instead of stranding compare state.
+    #[test]
+    fn compare_exits_on_newer_edit_revision_and_cancels_cleanly() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        rt.click("forge-compare");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "compare entered"
+        );
+
+        // A newer local edit makes the draft authoritative again.
+        edit(&mut rt.state, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.9))
+        });
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            !rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "a newer local edit must exit the inspection"
+        );
+
+        // Re-enter, then move the document revision with undo.
+        rt.click("forge-compare");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "compare re-entered"
+        );
+        rt.update(|s, _| s.run(|c| c.undo().map(|_| ())));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            !rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "a document revision move must exit the inspection"
+        );
+
+        Ok(())
+    }
+
+    /// Cancelling out of the inspection itself closes the session cleanly
+    /// rather than stranding compare state or blocking on the phase.
+    #[test]
+    fn cancel_while_comparing_closes_the_session() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        s.switch(crate::Page::Arrange);
+        s.layout = Default::default();
+        s.layout.bottom_tab = crate::layout::BottomTab::Devices;
+        s.layout.bottom_open = true;
+        s.layout.bottom_height_devices = 360.;
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        rt.click("forge-compare");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.as_ref().unwrap().compare.comparing(),
+            "compare entered before the cancel"
+        );
+        rt.click("forge-cancel");
+        rt.frame(0.016);
+        assert!(
+            rt.state.forge.editor.is_none(),
+            "cancel closes the session even out of inspection"
+        );
         Ok(())
     }
 

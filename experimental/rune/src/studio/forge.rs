@@ -898,21 +898,43 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     if stale_playing && let Some(e) = &mut s.forge.editor {
         e.audition.set_enabled(false);
     }
+    // Currency is computed before the mutable session borrow: once the
+    // document moves on, the patch compare calls loaded is no longer loaded,
+    // so the inspection must end even though the draft itself never changed.
+    let editor_current = s.forge.editor.as_ref().is_some_and(|e| e.current(s));
     if let Some(e) = &mut s.forge.editor {
+        // Compare sync runs before anything that reads the session: a newer
+        // edit or a reopened revision makes the draft authoritative again.
+        // Target errors cannot occur — the machine binds this session's own
+        // draft — but a failure must never stall the poll.
+        let _ = e.compare.sync(&e.draft);
+        if !editor_current && e.compare.comparing() {
+            let _ = e.compare.restore(&e.draft);
+        }
+        // Entering or restoring inspection does not bump the draft's edit
+        // revision, yet the inspected patch flips; the compare revision joins
+        // the render key so the audition hears exactly what the surface shows.
+        let revision = e
+            .draft
+            .edit_revision()
+            .wrapping_add(e.compare.compare_revision() << 32);
         let draft = &e.draft;
-        let revision = draft.edit_revision();
+        let compare = &mut e.compare;
+        let audition = &mut e.audition;
         // The worker input is the whole validated canonical patch through
         // DraftPreview, never the Apply request body: that payload uses JSON
         // null deletions for inherited rate patterns and can misrender a
-        // perfectly valid draft. 64 KiB bounded, owned, immutable.
+        // perfectly valid draft. 64 KiB bounded, owned, immutable. Compare
+        // preview returns the draft patch outside inspection, so this one
+        // path serves both phases.
         let body = || {
-            draft
-                .preview()
-                .to_bounded_json()
+            compare
+                .preview(draft)
                 .ok()
+                .and_then(|preview| preview.to_bounded_json().ok())
                 .and_then(|bytes| String::from_utf8(bytes).ok())
         };
-        if e.audition.maintain(body, revision) {
+        if audition.maintain(body, revision) {
             tx.wake_after(std::time::Duration::from_millis(32));
         }
     }

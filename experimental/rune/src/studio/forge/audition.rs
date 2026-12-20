@@ -293,7 +293,7 @@ impl Audition {
     /// `body` serializes the draft's current sound when it differs from the
     /// original; the original patch is the correct fallback because a
     /// revision bump can still land back on the opened state.
-    pub fn maintain(&mut self, body: impl Fn() -> Option<String>, revision: u64) -> bool {
+    pub fn maintain(&mut self, mut body: impl FnMut() -> Option<String>, revision: u64) -> bool {
         while let Ok((generation, play, result)) = self.rx.try_recv() {
             self.in_flight = self.in_flight.saturating_sub(1);
             if generation != self.generation || self.terminal.is_some() || !play {
