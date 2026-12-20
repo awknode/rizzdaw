@@ -8,6 +8,8 @@ use rune::{Anim, Color, Curve, Easing, El, Shape, TextStyle, canvas, el, text};
 
 #[path = "art/envelopes.rs"]
 mod envelopes;
+#[path = "art/fade.rs"]
+mod fade;
 
 fn seek_edge(s: &mut Studio, forward: bool, tx: &mut rune::Tx) {
     if s.lost
@@ -15,6 +17,7 @@ fn seek_edge(s: &mut Studio, forward: bool, tx: &mut rune::Tx) {
         || s.edit.context.is_open()
         || s.edit.tempo_entry.is_some()
         || s.edit.rename_entry.is_some()
+        || s.edit.fade_entry.is_some()
         || s.edit.drag.is_some()
         || s.edit.trim_drag.is_some()
         || s.edit.fade_drag.is_some()
@@ -1911,6 +1914,7 @@ impl Palette {
         pitches.dedup();
         let x = 267. * u;
         let compact = h < 165. * u;
+        let show_fades = h >= 190. * u;
         panel = panel.child(el().size(3. * u, h).fill(color).absolute(0., 0.));
         let name_y = if compact { 9. } else { 20. } * u;
         let clip = c.id();
@@ -2014,7 +2018,13 @@ impl Palette {
             // in explicitly labeled source units, distinct from the musical
             // bars above. It yields when the panel is too short for it to sit
             // clear of the rows.
-            let rows_bottom = (if compact { 56. + 34. } else { 77. + 34. } + 28.) * u;
+            let rows_bottom = if show_fades {
+                173.
+            } else if compact {
+                118.
+            } else {
+                139.
+            } * u;
             let footer_y = h - 15. * u;
             if footer_y >= rows_bottom + 4. * u {
                 let rate = s.song.doc().media()[&c.media()].native_rate();
@@ -2128,6 +2138,9 @@ impl Palette {
                 );
             }
             panel = panel.child(rowctl.absolute(161. * u, y));
+        }
+        if show_fades {
+            panel = panel.child(fade::row(self, s, c).absolute(14. * u, 145. * u));
         }
         let area = w - x - 16. * u;
         let height = h - 30. * u;
@@ -2439,6 +2452,81 @@ mod tests {
         assert_eq!(before.tick, 960);
         let after = browser_file_drop_target(8, 5, 1200., 80., m);
         assert_eq!(after.tick, 1360);
+    }
+
+    #[test]
+    fn inspector_fade_entry_preserves_both_ends_and_rejects_stale_undo() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let press = |rt: &mut Runtime<Studio>, key| {
+            let event = rune::KeyEvent::from(key);
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+        let ends = |s: &Studio| {
+            let c = &s.song.doc().tracks()[s.track].clips()[s.clip];
+            (c.fade_in().get(), c.fade_out().get(), c.fade_shape())
+        };
+        let initial = rt.state.song.doc().clone();
+        let track = &initial.tracks()[rt.state.track];
+        let original = ends(&rt.state);
+        assert_eq!((original.0, original.1), (0, 0));
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("inspector-fade-out");
+        rt.frame(0.016);
+        rt.paste("101");
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref() == Some("194 ticks · 101.04 ms"))
+        );
+        assert!(std::sync::Arc::ptr_eq(&initial, rt.state.song.doc()));
+        press(&mut rt, rune::Key::Enter);
+        assert_eq!(ends(&rt.state), (0, 194, original.2));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        let out = rt.state.song.doc().clone();
+        rt.click("inspector-fade-in");
+        rt.frame(0.016);
+        for (input, reason) in [
+            ("-1", "milliseconds"),
+            ("4001", "Longer"),
+            ("3900", "Overlaps"),
+        ] {
+            press(&mut rt, rune::Key::Command('a'));
+            rt.paste(input);
+            rt.frame(0.016);
+            press(&mut rt, rune::Key::Enter);
+            assert!(rt.state.notice.contains(reason), "{}", rt.state.notice);
+            assert!(rt.state.edit.fade_entry.as_ref().unwrap().error);
+            assert!(std::sync::Arc::ptr_eq(&out, rt.state.song.doc()));
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        }
+        press(&mut rt, rune::Key::Escape);
+        assert!(rt.state.edit.fade_entry.is_none());
+        rt.click("inspector-fade-in");
+        rt.frame(0.016);
+        rt.paste("3899");
+        press(&mut rt, rune::Key::Enter);
+        assert_eq!(ends(&rt.state), (7486, 194, original.2));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 2);
+        rt.update(|s, _| assert!(s.song.ctl.undo().unwrap()));
+        rt.frame(0.016);
+        assert!(std::sync::Arc::ptr_eq(&out, rt.state.song.doc()));
+        rt.click("inspector-fade-in");
+        rt.frame(0.016);
+        rt.paste("100");
+        rt.update(|s, _| {
+            s.song.ctl.rename_track(track.id(), "Temporary").unwrap();
+            assert!(s.song.ctl.undo().unwrap());
+        });
+        rt.frame(0.016);
+        press(&mut rt, rune::Key::Enter);
+        assert!(rt.state.notice.contains("changed"), "{}", rt.state.notice);
+        assert!(rt.state.edit.fade_entry.is_none());
+        assert!(std::sync::Arc::ptr_eq(&out, rt.state.song.doc()));
+        Ok(())
     }
 
     #[test]

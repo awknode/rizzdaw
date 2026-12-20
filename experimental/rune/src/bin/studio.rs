@@ -545,6 +545,7 @@ impl Studio {
     fn select_clip(&mut self, track: usize, clip: usize) {
         if (track, clip) != (self.track, self.clip) {
             self.edit.rename_entry = None;
+            self.edit.fade_entry = None;
         }
         if track != self.track {
             typing::cancel(self);
@@ -875,10 +876,11 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .on_window_focus(|s: &mut Studio, focused, tx| {
             if !focused {
                 let editing = s.edit.rename_entry.take().is_some();
+                let fading = s.edit.fade_entry.take().is_some();
                 if s.edit.context.is_open() {
                     edit::ctxmenu::close(s);
                     tx.instant();
-                } else if editing {
+                } else if editing || fading {
                     tx.instant();
                 }
             }
@@ -947,6 +949,11 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     return true;
                 }
                 if notes::dismiss_entry(s, tx) {
+                    return true;
+                }
+                if s.edit.fade_entry.take().is_some() {
+                    tx.focus("arrangement", true);
+                    tx.instant();
                     return true;
                 }
                 s.switch(Page::Arrange);

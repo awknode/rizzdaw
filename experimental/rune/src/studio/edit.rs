@@ -24,6 +24,7 @@ pub struct State {
     /// Open arrangement/browser context menu, if any.
     pub(super) context: ctxmenu::State,
     pub(super) rename_entry: Option<RenameEntry>,
+    pub(super) fade_entry: Option<FadeEntry>,
     /// Arrangement insertion point while a browser file drag is overhead.
     pub file_drop: Option<FileDropTarget>,
 }
@@ -32,6 +33,16 @@ pub(super) struct RenameEntry {
     pub snapshot: Arc<rizz_core::Document>,
     pub revision: u64,
     pub clip: rizz_core::ClipId,
+    pub edit: rune::TextEdit,
+    pub error: bool,
+}
+
+pub(super) struct FadeEntry {
+    pub snapshot: Arc<rizz_core::Document>,
+    pub revision: u64,
+    pub rate: u32,
+    pub clip: rizz_core::ClipId,
+    pub edge: FadeEdge,
     pub edit: rune::TextEdit,
     pub error: bool,
 }
