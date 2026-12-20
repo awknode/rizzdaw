@@ -1,12 +1,15 @@
-//! Effect envelope editor. Graph drags and recorded passes stay local until commit.
+//! Automation editor. Graph drags and recorded passes stay local until commit.
 use super::{Page, Palette, Studio};
 use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, ParamUnit};
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Document, PPQ};
 use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+use rizzdaw_rune::controller::routing::MixAutomationLane;
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
 
+#[path = "automation/mix.rs"]
+mod mix;
 #[path = "automation/range.rs"]
 pub(super) mod range;
 
@@ -15,6 +18,7 @@ pub struct State {
     range: Option<range::Editor>,
     master: bool,
     pub(super) rack: bool,
+    pub(super) mixer: Option<MixAutomationLane>,
     selected: Option<Control>,
     tick: Option<i64>,
     start: i64,
@@ -27,6 +31,10 @@ pub struct State {
 impl State {
     pub(super) fn cancel_range(&mut self) {
         self.range = None;
+        self.drag = None;
+        if self.mixer.is_some() {
+            self.tick = None;
+        }
     }
 
     pub(super) fn open_effect(
@@ -102,6 +110,7 @@ impl Pass {
 }
 
 pub fn cancel(s: &mut Studio) {
+    s.automation.drag = None;
     if let Some(pass) = s.automation.pass.take() {
         s.song.ctl.monitor_automation(&pass.written, None);
     }
@@ -174,7 +183,7 @@ fn poll_effect(s: &mut Studio, tx: &mut Tx) -> bool {
 
 struct Drag {
     doc: Arc<Document>,
-    control: Control,
+    control: GraphControl,
     old: Option<Point>,
     point: Point,
     origin: [f32; 2],
@@ -212,9 +221,52 @@ impl Control {
     }
 }
 
-/// Surface switch shared by the effect-lane and rack-macro editors. The rack
-/// state is deliberately preserved while switching effect owners; passes disable
-/// all three buttons before a selection change can invalidate their snapshot.
+/// Effects and mix lanes share pointer semantics, but only effects have a
+/// device owner, editable shapes, a range editor and a recording pass.
+#[derive(Clone, Copy, PartialEq)]
+enum GraphControl {
+    Fx(Control),
+    Mix(mix::Control),
+}
+
+impl GraphControl {
+    fn normalize(self, value: f64) -> f32 {
+        match self {
+            Self::Fx(c) => c.desc.normalize(value as f32),
+            Self::Mix(c) => c.lane.normalize(value as f32),
+        }
+    }
+
+    fn denormalize(self, value: f32) -> f64 {
+        match self {
+            Self::Fx(c) => c.desc.denormalize(value).into(),
+            Self::Mix(c) => c.lane.denormalize(value).into(),
+        }
+    }
+
+    fn value(self, value: f64) -> String {
+        match self {
+            Self::Fx(c) => c.value(value),
+            Self::Mix(c) => c.value(value),
+        }
+    }
+
+    fn at(self, points: &[Point], tick: i64) -> Option<f64> {
+        match self {
+            Self::Fx(_) => rizz_engine::automation::evaluate(points, tick),
+            Self::Mix(c) => mix::value_at(c.lane, points, tick),
+        }
+    }
+
+    fn commit(self, s: &mut Studio, old: Option<Point>, new: Option<Point>) {
+        match self {
+            Self::Fx(c) => c.commit(s, old, new),
+            Self::Mix(c) => c.commit(s, old, new),
+        }
+    }
+}
+
+/// Preserve rack state while switching owners. Active passes disable switching.
 pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
     let state = &s.automation;
     let track = s.song.doc().tracks().get(s.track);
@@ -225,33 +277,30 @@ pub(super) fn surface_buttons(s: &Studio, p: &Palette) -> Vec<El> {
         "Rack"
     };
     let mut out = Vec::new();
-    for (key, title, x, surface) in [
-        ("auto-track", "Track FX", 24., 0),
-        ("auto-master", "Master FX", 102., 1),
-        ("auto-rack", rack_label, 180., 2),
+    for (key, title, x, width, surface) in [
+        ("auto-track", "Track FX", 24., 58., 0),
+        ("auto-master", "Master FX", 86., 66., 1),
+        ("auto-rack", rack_label, 156., 46., 2),
+        ("auto-mixer", "Mixer", 206., 48., 3),
     ] {
         let selected = match surface {
-            0 => !state.master && !state.rack,
+            0 => !state.master && !state.rack && state.mixer.is_none(),
             1 => state.master && !state.rack,
-            _ => state.rack,
+            2 => state.rack,
+            _ => state.mixer.is_some() && !state.rack,
         };
         out.push(
-            p.control(key, title, 72., selected, move |s| match surface {
-                0 | 1 => {
-                    let lanes = std::mem::take(&mut s.automation.macro_lanes);
-                    s.automation = State {
-                        master: surface == 1,
-                        rack: false,
-                        macro_lanes: lanes,
-                        ..Default::default()
-                    };
+            p.control(key, title, width, selected, move |s| {
+                if s.automation.active() {
+                    return;
                 }
-                _ => {
-                    s.automation.rack = true;
-                    s.automation.selected = None;
-                    s.automation.tick = None;
-                    s.automation.drag = None;
-                }
+                s.automation = State {
+                    master: surface == 1,
+                    rack: surface == 2,
+                    mixer: (surface == 3).then_some(MixAutomationLane::Volume),
+                    macro_lanes: std::mem::take(&mut s.automation.macro_lanes),
+                    ..Default::default()
+                };
             })
             .disabled(state.active() || surface != 1 && !track_exists)
             .absolute(x * p.scale, 24. * p.scale),
@@ -270,7 +319,7 @@ fn shortcut(
     key: &'static str,
     expected: Option<DeviceId>,
 ) {
-    if s.automation.active() || s.lost || s.automation.rack {
+    if s.automation.active() || s.lost || s.automation.rack || s.automation.mixer.is_some() {
         return;
     }
     let doc = s.song.doc();
@@ -390,12 +439,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.control(key, title, 112., false, move |s| {
                 if let Some(i) = dest.filter(|&i| i < s.song.doc().tracks().len()) {
                     s.select_track(i);
-                    s.automation = State::default();
+                    s.automation = State {
+                        mixer: s.automation.mixer,
+                        ..State::default()
+                    };
                 }
             })
             .disabled(state.active() || dest.is_none())
             .absolute(x * u, h - 52. * u),
         );
+    }
+    if let Some(lane) = state.mixer {
+        return mix::view(s, p, w, h, panel, lane);
     }
     let mut active = Vec::new();
     for t in doc.tracks() {
@@ -550,7 +605,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         p.label(title, 16., 700., p.accent)
             .absolute(288. * u, 25. * u),
     );
-    let mut lane = match s.song.ctl.automation_lane(target, c.device, c.desc.key) {
+    let lane = match s.song.ctl.automation_lane(target, c.device, c.desc.key) {
         Ok(lane) => lane,
         Err(e) => {
             return panel.child(
@@ -559,7 +614,30 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
     };
-    let has_lane = !lane.points.is_empty();
+    editor(
+        s,
+        p,
+        [w, h],
+        panel,
+        GraphControl::Fx(c),
+        lane.points,
+        f64::from(*base),
+    )
+}
+
+fn editor(
+    s: &Studio,
+    p: &Palette,
+    [w, h]: [f32; 2],
+    mut panel: El,
+    c: GraphControl,
+    mut points: Vec<Point>,
+    base: f64,
+) -> El {
+    let state = &s.automation;
+    let doc = s.song.doc();
+    let u = p.scale;
+    let has_lane = !points.is_empty();
     let span = (16 * PPQ) >> state.zoom;
     let start = state.start.min(i64::MAX - span);
     let graph = Graph {
@@ -576,27 +654,24 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .filter(|d| d.control == c && Arc::ptr_eq(&d.doc, doc));
     let mut tick = state.tick;
     if let Some(d) = drag {
-        lane.points.retain(|x| Some(*x) != d.old);
-        let _ = lane.put(d.point);
+        points.retain(|x| Some(*x) != d.old);
+        let _ = rizz_engine::automation::put_point(&mut points, d.point);
         tick = Some(d.point.tick);
     }
-    let selected = lane.points.iter().find(|p| Some(p.tick) == tick).copied();
-    panel = panel.child(range::button(
-        s,
-        p,
-        range::Owner::Fx(c),
-        selected,
-        start,
-        span,
-        w,
-    ));
+    let selected = points.iter().find(|p| Some(p.tick) == tick).copied();
+    if let GraphControl::Fx(fx) = c {
+        panel = panel.child(range::button(
+            s,
+            p,
+            range::Owner::Fx(fx),
+            selected,
+            start,
+            span,
+            w,
+        ));
+    }
     let hint = selected.map_or_else(
-        || {
-            format!(
-                "{} points   ·   Click to add, drag to move",
-                lane.points.len()
-            )
-        },
+        || format!("{} points   ·   Click to add, drag to move", points.len()),
         |pt| format!("Tick {}    /    {}", pt.tick, c.value(pt.value)),
     );
     let hint = match &state.pass {
@@ -609,9 +684,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         Some(_) => "Armed  ·  Drag Write value".into(),
         None => hint,
     };
-    if w >= 1100. * u {
+    if w >= 1100. * u && matches!(c, GraphControl::Fx(_)) {
         panel = panel.child(
-            p.label(hint, 13., 600., p.dim)
+            p.label(&hint, 13., 600., p.dim)
                 .absolute(w - 330. * u, 27. * u),
         );
     }
@@ -644,7 +719,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(x * u, 62. * u),
         );
     }
-    let base = f64::from(*base);
+    // The current mix offset, never the static fader, is captured. Evaluate
+    // at click time, which may differ from the last painted transport tick.
+    let capture = matches!(c, GraphControl::Mix(_)).then(|| points.clone());
     panel = panel.child(
         p.control("auto-capture", "+ At playhead", 130., false, move |s| {
             let tick = s.position.max(0);
@@ -654,19 +731,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 None,
                 Some(Point {
                     tick,
-                    value: base,
+                    value: capture
+                        .as_ref()
+                        .and_then(|pts| c.at(pts, tick))
+                        .unwrap_or(base),
                     shape: Shape::Linear,
                 }),
             );
         })
-        .disabled(state.active())
+        .disabled(state.active() || s.lost)
         .absolute(w - 154. * u, 62. * u),
     );
     for i in 0..=4 {
         let y = graph.pad + (graph.h - 2. * graph.pad) * i as f32 / 4.;
-        let value = c.desc.denormalize(1. - i as f32 / 4.);
+        let value = c.denormalize(1. - i as f32 / 4.);
         panel = panel.child(
-            p.label(c.value(value.into()), 11., 550., p.dim)
+            p.label(c.value(value), 11., 550., p.dim)
                 .absolute(284. * u, 120. * u + y),
         );
     }
@@ -680,19 +760,46 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     if let Some(pass) = &state.pass
         && let (Some(a), Some(b)) = (pass.written.points.first(), pass.written.points.last())
     {
-        lane.points
-            .retain(|pt| pt.tick < a.tick || pt.tick > b.tick);
+        points.retain(|pt| pt.tick < a.tick || pt.tick > b.tick);
         for pt in &pass.written.points {
-            let _ = lane.put(*pt);
+            let _ = rizz_engine::automation::put_point(&mut points, *pt);
         }
     }
     panel = panel.child(
         graph
-            .draw(p, lane, selected, base)
-            .disabled(state.active())
+            .draw(p, points, selected, base)
+            .disabled(state.active() || s.lost)
             .absolute(370. * u, 126. * u),
     );
     let y = h - 104. * u;
+    if let Some(pt) = selected.filter(|_| !state.active()) {
+        panel = panel.child(
+            p.control("auto-delete", "Delete point", 110., false, move |s| {
+                c.commit(s, Some(pt), None)
+            })
+            .disabled(s.lost)
+            .absolute(w - 140. * u, h - 60. * u),
+        );
+        for (key, label, x, delta) in [
+            ("auto-earlier", "−1 tick", 558., -1_i64),
+            ("auto-later", "+1 tick", 640., 1),
+        ] {
+            let tick = pt.tick.saturating_add(delta).max(0);
+            panel = panel.child(
+                p.control(key, label, 76., false, move |s| {
+                    c.commit(s, Some(pt), Some(Point { tick, ..pt }))
+                })
+                .disabled(s.lost)
+                .absolute(x * u, h - 60. * u),
+            );
+        }
+    }
+    let GraphControl::Fx(c) = c else {
+        return panel.child(
+            p.label(hint, 13., 600., p.dim)
+                .absolute(288. * u, y + 6. * u),
+        );
+    };
     panel = panel.child(
         p.control("auto-read", "Read", 72., !state.active(), finish)
             .absolute(288. * u, y),
@@ -834,24 +941,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(x * u, h - 60. * u),
             );
         }
-        panel = panel.child(
-            p.control("auto-delete", "Delete point", 110., false, move |s| {
-                c.commit(s, Some(pt), None)
-            })
-            .absolute(w - 140. * u, h - 60. * u),
-        );
-        for (key, label, x, delta) in [
-            ("auto-earlier", "−1 tick", 558., -1_i64),
-            ("auto-later", "+1 tick", 640., 1),
-        ] {
-            let tick = pt.tick.saturating_add(delta).max(0);
-            panel = panel.child(
-                p.control(key, label, 76., false, move |s| {
-                    c.commit(s, Some(pt), Some(Point { tick, ..pt }))
-                })
-                .absolute(x * u, h - 60. * u),
-            );
-        }
     } else {
         panel = panel.child(
             p.label(
@@ -868,7 +957,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 
 #[derive(Clone, Copy)]
 struct Graph {
-    control: Control,
+    control: GraphControl,
     start: i64,
     span: i64,
     w: f32,
@@ -880,7 +969,7 @@ impl Graph {
     fn xy(self, tick: i64, value: f64) -> [f32; 2] {
         [
             self.pad + (tick - self.start) as f32 / self.span as f32 * (self.w - 2. * self.pad),
-            self.pad + (1. - self.control.desc.normalize(value as f32)) * (self.h - 2. * self.pad),
+            self.pad + (1. - self.control.normalize(value)) * (self.h - 2. * self.pad),
         ]
     }
 
@@ -890,14 +979,12 @@ impl Graph {
             tick: self.start + (frac * self.span as f32).round() as i64,
             value: self
                 .control
-                .desc
-                .denormalize(1. - (y - self.pad) / (self.h - 2. * self.pad))
-                .into(),
+                .denormalize(1. - (y - self.pad) / (self.h - 2. * self.pad)),
             shape,
         }
     }
 
-    fn draw(self, p: &Palette, lane: Lane, selected: Option<Point>, base: f64) -> El {
+    fn draw(self, p: &Palette, points: Vec<Point>, selected: Option<Point>, base: f64) -> El {
         let u = p.scale;
         let mut art = rune::Shape::new();
         for i in 0..=16 {
@@ -911,22 +998,31 @@ impl Graph {
             let y = self.pad + (self.h - 2. * self.pad) * i as f32 / 4.;
             art = art.rect([self.pad, y, self.w - 2. * self.pad, 1.], p.dim.alpha(0.24));
         }
-        let path: Vec<_> = (0..=512)
-            .map(|i| {
-                let tick = self.start + self.span * i / 512;
-                self.xy(tick, lane.at(tick).unwrap_or(base))
-            })
-            .collect();
+        let at = |tick| self.xy(tick, self.control.at(&points, tick).unwrap_or(base));
+        let path: Vec<_> = if matches!(self.control, GraphControl::Mix(_)) {
+            // All three mix ramps are straight in screen coordinates. Keep
+            // each knot, even when two neighbouring ticks are a pixel apart.
+            let end = self.start + self.span;
+            std::iter::once(at(self.start))
+                .chain(
+                    points
+                        .iter()
+                        .filter(|p| self.start < p.tick && p.tick < end)
+                        .map(|p| self.xy(p.tick, p.value)),
+                )
+                .chain(std::iter::once(at(end)))
+                .collect()
+        } else {
+            (0..=512)
+                .map(|i| at(self.start + self.span * i / 512))
+                .collect()
+        };
         art = art.stroke(
             path,
             2. * u,
-            if lane.points.is_empty() {
-                p.dim
-            } else {
-                p.accent
-            },
+            if points.is_empty() { p.dim } else { p.accent },
         );
-        for pt in &lane.points {
+        for pt in &points {
             if !(self.start..=self.start + self.span).contains(&pt.tick) {
                 continue;
             }
@@ -947,16 +1043,17 @@ impl Graph {
             .child(canvas(art.view_box(self.w, self.h)).size(self.w, self.h))
             .on_drag(move |s: &mut Studio, d, tx| {
                 tx.instant();
-                if s.automation.active() {
-                    return;
-                }
-                if d.cancelled() {
+                if d.cancelled()
+                    || s.lost
+                    || s.automation.active()
+                    || s.page != Page::Automation
+                    || matches!(self.control, GraphControl::Mix(c) if !c.current(s))
+                {
                     s.automation.drag = None;
                     return;
                 }
                 if d.phase == Phase::Down {
-                    let old = lane
-                        .points
+                    let old = points
                         .iter()
                         .filter(|p| (self.start..=self.start + self.span).contains(&p.tick))
                         .filter_map(|p| {
@@ -997,7 +1094,9 @@ impl Graph {
                 };
                 if d.phase == Phase::Up {
                     if drag.old == Some(drag.point) {
-                        s.automation.selected = Some(self.control);
+                        if let GraphControl::Fx(c) = self.control {
+                            s.automation.selected = Some(c);
+                        }
                         s.automation.tick = Some(drag.point.tick);
                     } else {
                         self.control.commit(s, drag.old, Some(drag.point));

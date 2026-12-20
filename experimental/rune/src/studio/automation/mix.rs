@@ -1,0 +1,394 @@
+//! Mix Map offsets and low-pass automation. The graph uses physical values,
+//! including Hz, so selecting, nudging or deleting preserves the exact point.
+use super::{El, GraphControl, MixAutomationLane, Page, Palette, Point, Shape, Studio};
+use rizz_core::TrackId;
+use rizz_engine::mix::{Point as MixPoint, v2::Patch};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Control {
+    track: TrackId,
+    revision: u64,
+    pub(super) lane: MixAutomationLane,
+}
+
+impl Control {
+    pub(super) fn current(self, s: &Studio) -> bool {
+        s.page == Page::Automation
+            && !s.lost
+            && !s.automation.active()
+            && !s.automation.rack
+            && s.automation.range.is_none()
+            && s.automation.mixer == Some(self.lane)
+            && s.song.ctl.document_revision() == self.revision
+            && s.song
+                .doc()
+                .tracks()
+                .get(s.track)
+                .is_some_and(|t| t.id() == self.track)
+    }
+
+    pub(super) fn commit(self, s: &mut Studio, old: Option<Point>, new: Option<Point>) {
+        if !self.current(s) {
+            return;
+        }
+        let convert = |point: Point| MixPoint {
+            tick: point.tick,
+            value: point.value as f32,
+        };
+        s.run(|ctl| {
+            anyhow::ensure!(
+                ctl.document_revision() == self.revision,
+                "Project changed · select again"
+            );
+            ctl.edit_mix_automation(self.track, self.lane, old.map(convert), new.map(convert))
+        });
+        if s.notice.is_empty() {
+            s.automation.tick = new.map(|p| p.tick);
+        }
+    }
+
+    pub(super) fn value(self, value: f64) -> String {
+        match self.lane {
+            MixAutomationLane::Volume => format!("{value:+.2} dB"),
+            MixAutomationLane::Pan => format!("{value:+.2}"),
+            MixAutomationLane::Filter => format!("{value:.1} Hz"),
+        }
+    }
+}
+
+/// The mix filter interpolates in octaves. An insert Filter instead uses the
+/// normal effect evaluator in Hz, even though both axes are logarithmic.
+pub(super) fn value_at(lane: MixAutomationLane, points: &[Point], tick: i64) -> Option<f64> {
+    if lane != MixAutomationLane::Filter {
+        return rizz_engine::automation::evaluate(points, tick);
+    }
+    let i = points.partition_point(|p| p.tick <= tick);
+    let a = points.get(i.saturating_sub(1))?;
+    if i == 0 || i == points.len() {
+        return Some(a.value);
+    }
+    let b = points[i];
+    let f = (tick - a.tick) as f64 / (b.tick - a.tick) as f64;
+    Some(a.value * (b.value / a.value).powf(f))
+}
+
+pub(super) fn view(
+    s: &Studio,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    mut panel: El,
+    lane: MixAutomationLane,
+) -> El {
+    let u = p.scale;
+    let message = |text: &str| p.label(text, 14., 600., p.dim).absolute(288. * u, 75. * u);
+    let Some(track) = s.song.doc().tracks().get(s.track) else {
+        return panel.child(message("Select a track to edit mixer automation."));
+    };
+    let patch = match Patch::read(track) {
+        Ok(patch) => patch,
+        Err(e) => return panel.child(message(&e)),
+    };
+    let control = Control {
+        track: track.id(),
+        revision: s.song.ctl.document_revision(),
+        lane,
+    };
+    let mut selected = Vec::new();
+    for (i, (kind, title, points)) in [
+        (
+            MixAutomationLane::Volume,
+            "Volume offset · dB",
+            patch.volume,
+        ),
+        (MixAutomationLane::Pan, "Pan offset", patch.pan),
+        (
+            MixAutomationLane::Filter,
+            "Low-pass cutoff · Hz",
+            patch.cutoff,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let label = format!("{title}  ·  {}", points.len());
+        panel = panel.child(
+            p.control(
+                &format!("auto-param-{i}"),
+                &label,
+                230.,
+                kind == lane,
+                move |s| {
+                    if control.current(s) {
+                        s.automation.mixer = Some(kind);
+                        s.automation.tick = None;
+                        s.automation.drag = None;
+                    }
+                },
+            )
+            .absolute(24. * u, (98. + i as f32 * 34.) * u),
+        );
+        if kind == lane {
+            panel = panel.child(
+                p.label(format!("Mixer · {title}"), 16., 700., p.accent)
+                    .absolute(288. * u, 25. * u),
+            );
+            selected = points;
+        }
+    }
+    match s.song.ctl.track_locked(track.id()) {
+        Ok(false) => (),
+        Ok(true) => return panel.child(message("Unlock the track to edit mixer automation.")),
+        Err(e) => return panel.child(message(&e.to_string())),
+    }
+    let (base, help) = match lane {
+        MixAutomationLane::Filter => (20_000., "Log sweep · empty lane bypasses filter"),
+        _ => (0., "Linear offsets · faders stay fixed"),
+    };
+    panel = panel.child(
+        p.label(help, 13., 550., p.dim)
+            .absolute(288. * u, h - 54. * u),
+    );
+    let points = selected
+        .into_iter()
+        .map(|pt| Point {
+            tick: pt.tick,
+            value: pt.value.into(),
+            shape: Shape::Linear,
+        })
+        .collect();
+    super::editor(
+        s,
+        p,
+        [w, h],
+        panel,
+        GraphControl::Mix(control),
+        points,
+        base,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Controller, Score};
+    use rune::{Env, Runtime};
+    use std::{fs, path::PathBuf, sync::Arc};
+
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mixer() -> anyhow::Result<(Folder, Runtime<Studio>)> {
+        let dir = Folder(
+            std::env::temp_dir().join(format!("mix-points-{}", rizz_core::ProjectId::new())),
+        );
+        fs::create_dir(&dir.0)?;
+        let file = Controller::create(&dir.0.join("Song.rizz"))?;
+        let mut studio = Studio::new(Score::load(&file, true)?);
+        studio.switch(Page::Automation);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.state.notice.clear();
+        rt.click("auto-mixer");
+        rt.settle_all();
+        assert!(rt.find("auto-volume").is_none());
+        assert!(rt.find("auto-touch").is_none());
+        Ok((dir, rt))
+    }
+
+    fn graph_rect(rt: &Runtime<Studio>) -> [f32; 4] {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("automation-graph"))
+            .unwrap()
+            .rect
+    }
+
+    fn graph_pos(rect: [f32; 4], x: f32, normalized: f32) -> (f32, f32) {
+        let pad = 10.;
+        (
+            rect[0] + pad + x * (rect[2] - 2. * pad),
+            rect[1] + pad + (1. - normalized) * (rect[3] - 2. * pad),
+        )
+    }
+
+    fn click_pos(rt: &mut Runtime<Studio>, pos: (f32, f32)) {
+        rt.pointer_down(pos.0, pos.1);
+        rt.pointer_up(pos.0, pos.1);
+        rt.frame(0.016);
+    }
+
+    fn drag_pos(rt: &mut Runtime<Studio>, from: (f32, f32), to: (f32, f32)) {
+        rt.pointer_down(from.0, from.1);
+        rt.pointer_move((from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5);
+        rt.frame(0.016);
+        rt.pointer_move(to.0, to.1);
+        rt.frame(0.016);
+        rt.pointer_up(to.0, to.1);
+        rt.frame(0.016);
+    }
+
+    fn mix_points(rt: &Runtime<Studio>, lane: usize) -> Vec<MixPoint> {
+        let patch = Patch::read(&rt.state.song.doc().tracks()[0]).unwrap();
+        match lane {
+            0 => patch.volume,
+            1 => patch.pan,
+            2 => patch.cutoff,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn filter_lane_interpolation_is_logarithmic_in_time() {
+        let points = [
+            Point {
+                tick: 0,
+                value: 100.,
+                shape: Shape::Linear,
+            },
+            Point {
+                tick: 100,
+                value: 10_000.,
+                shape: Shape::Linear,
+            },
+        ];
+        let midpoint = value_at(MixAutomationLane::Filter, &points, 50).unwrap();
+        assert!((midpoint - 1000.).abs() < 1e-9);
+        assert_eq!(rizz_engine::automation::evaluate(&points, 50), Some(5050.));
+    }
+
+    #[test]
+    fn graphical_mixer_lanes_create_move_delete_undo_and_reopen() -> anyhow::Result<()> {
+        let (_dir, mut rt) = mixer()?;
+        let doc = rt.state.song.doc().clone();
+        let mut expected = Vec::new();
+        for (lane, midpoint) in [-24., 0., 632.4555].into_iter().enumerate() {
+            rt.click(&format!("auto-param-{lane}"));
+            rt.settle_all();
+            let rect = graph_rect(&rt);
+            let create = graph_pos(rect, 0.25 + lane as f32 * 0.05, 0.50);
+            click_pos(&mut rt, create);
+            assert!(rt.state.notice.is_empty(), "create: {}", rt.state.notice);
+            let created = mix_points(&rt, lane);
+            assert_eq!(created.len(), 1);
+            assert!(
+                (created[0].value - midpoint).abs() < 0.01,
+                "lane {lane}: {created:?}"
+            );
+            let undo_before_move = rt.state.song.ctl.undo_stack().undo_len();
+            let target = graph_pos(rect, 0.55 + lane as f32 * 0.04, 0.72);
+            drag_pos(&mut rt, create, target);
+            assert!(rt.state.notice.is_empty(), "move: {}", rt.state.notice);
+            let moved = mix_points(&rt, lane);
+            assert_eq!(moved.len(), 1);
+            assert!(moved[0].tick > created[0].tick && moved[0].value > created[0].value);
+            assert_eq!(
+                rt.state.song.ctl.undo_stack().undo_len(),
+                undo_before_move + 1
+            );
+            click_pos(&mut rt, target);
+            rt.click("auto-delete");
+            assert!(mix_points(&rt, lane).is_empty());
+            rt.click("Undo");
+            assert_eq!(mix_points(&rt, lane), moved);
+            expected.push(moved);
+        }
+        let reopened = Controller::open(rt.state.song.ctl.save_copy()?, true)?;
+        let track = &reopened.project().tracks()[0];
+        assert_eq!(track.volume_db(), doc.tracks()[0].volume_db());
+        assert_eq!(track.pan(), doc.tracks()[0].pan());
+        assert_eq!(track.devices().len(), doc.tracks()[0].devices().len());
+        let patch = Patch::read(track).map_err(anyhow::Error::msg)?;
+        assert_eq!(patch.volume, expected[0]);
+        assert_eq!(patch.pan, expected[1]);
+        assert_eq!(patch.cutoff, expected[2]);
+        Ok(())
+    }
+
+    #[test]
+    fn graphical_multi_point_selection_jitter_crossing_and_collision() -> anyhow::Result<()> {
+        // WI-POINT-43: exercise nearest-hit selection, jitter, crossing and
+        // exact-tick collisions through the mounted graph, including undo.
+        let (_dir, mut rt) = mixer()?;
+        let rect = graph_rect(&rt);
+        let pos_a = graph_pos(rect, 0.20, 0.30);
+        let pos_b = graph_pos(rect, 0.50, 0.55);
+        let pos_c = graph_pos(rect, 0.80, 0.80);
+        for pos in [pos_a, pos_b, pos_c] {
+            click_pos(&mut rt, pos);
+        }
+        let created = mix_points(&rt, 0);
+        assert_eq!(created.len(), 3);
+        let (a, b, c) = (created[0], created[1], created[2]);
+        assert!(a.tick < b.tick && b.tick < c.tick);
+        let undo = rt.state.song.ctl.undo_stack().undo_len();
+        click_pos(&mut rt, graph_pos(rect, 0.508, 0.565));
+        assert_eq!(
+            rt.state.automation.tick,
+            Some(b.tick),
+            "nearest hit selects B"
+        );
+        assert_eq!(mix_points(&rt, 0), created);
+        drag_pos(&mut rt, pos_b, (pos_b.0 + 1., pos_b.1 - 1.));
+        assert_eq!(mix_points(&rt, 0), created);
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo,
+            "jitter is not an edit"
+        );
+
+        drag_pos(&mut rt, pos_a, graph_pos(rect, 0.92, 0.30));
+        let crossed = mix_points(&rt, 0);
+        assert_eq!(crossed.len(), 3);
+        assert_eq!(crossed[..2], [b, c]);
+        assert!(crossed[2].tick > c.tick);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), undo + 1);
+        rt.click("Undo");
+        assert_eq!(mix_points(&rt, 0), created);
+
+        drag_pos(&mut rt, pos_b, pos_c);
+        let collided = mix_points(&rt, 0);
+        assert_eq!(
+            collided.len(),
+            2,
+            "exact-tick landing replaces the occupant: {collided:?}"
+        );
+        assert_eq!(collided[0], a);
+        assert_eq!(collided[1].tick, c.tick);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), undo + 1);
+        rt.click("Undo");
+        assert_eq!(mix_points(&rt, 0), created);
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_and_stale_graph_drags_never_commit() -> anyhow::Result<()> {
+        let (_dir, mut rt) = mixer()?;
+        let doc = rt.state.song.doc().clone();
+        let (x, y) = rt.find("automation-graph").unwrap();
+        for stale in [false, true] {
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 32., y);
+            rt.frame(0.016);
+            assert!(rt.state.automation.drag.is_some());
+            if stale {
+                rt.state
+                    .song
+                    .ctl
+                    .set_track_locked(doc.tracks()[0].id(), true)?;
+                assert!(rt.state.song.ctl.undo()?);
+            } else {
+                super::super::cancel(&mut rt.state);
+            }
+            rt.pointer_up(x + 32., y);
+            rt.frame(0.016);
+            assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+            assert!(rt.state.automation.drag.is_none());
+        }
+        Ok(())
+    }
+}

@@ -7,13 +7,14 @@ use rizz_engine::{
     mix::{MusicRack, v2::Patch},
     rack::macro_lanes,
 };
+use rizzdaw_rune::controller::routing::MixAutomationLane;
 use rune::{El, canvas, el};
 
 #[derive(Clone, Copy)]
 enum Source {
     Fx(rizz_core::DeviceId, &'static ParamDesc),
     Macro(usize),
-    Mix,
+    Mix(MixAutomationLane),
 }
 
 struct Lane {
@@ -82,31 +83,29 @@ fn lanes(track: &Track) -> Vec<Lane> {
             out[1..=fx_count].rotate_right(1);
         }
     }
-    // Mix offsets have no effect-editor target. Project them as plain labels.
-    // The mix filter interpolates in octaves, unlike a Filter insert in Hz.
+    // Normalize mix points before interpolation: cutoff ramps in octaves,
+    // unlike the Filter insert's interpolation in Hz.
     if json.contains("org.rizzdaw.mix")
         && let Ok(patch) = Patch::read(track)
     {
-        for (title, points, normalize) in [
+        for (title, points, kind) in [
             (
-                "Mix · Volume",
+                "Mix · Volume offset",
                 patch.volume,
-                (|v: f32| (v + 60.) / 72.) as fn(f32) -> f32,
+                MixAutomationLane::Volume,
             ),
-            ("Mix · Pan", patch.pan, |v: f32| (v + 1.) * 0.5),
-            ("Mix · Cutoff", patch.cutoff, |v: f32| {
-                (v / 20.).log10() / 3.
-            }),
+            ("Mix · Pan offset", patch.pan, MixAutomationLane::Pan),
+            ("Mix · Cutoff", patch.cutoff, MixAutomationLane::Filter),
         ] {
             if !points.is_empty() {
                 out.push(Lane {
                     title: title.into(),
-                    source: Source::Mix,
+                    source: Source::Mix(kind),
                     points: points
                         .into_iter()
                         .map(|pt| Point {
                             tick: pt.tick,
-                            value: normalize(pt.value).into(),
+                            value: kind.normalize(pt.value).into(),
                             shape: Shape::Linear,
                         })
                         .collect(),
@@ -255,7 +254,7 @@ impl Strips {
             let color = match lane.source {
                 Source::Fx(..) => lift(tint(track), 0.42),
                 Source::Macro(_) => lift(p.accent, 0.42),
-                Source::Mix => p.ink,
+                Source::Mix(_) => p.ink,
             };
             let top = i as f32 * self.pitch;
             let (path, markers) = lane.trace(m, top, self.pitch, 2. * u);
@@ -283,29 +282,22 @@ impl Strips {
                     p.label(format!("{title}{suffix}"), 10., 650., color)
                         .absolute(4. * u, u),
                 );
-            let rack = matches!(lane.source, Source::Macro(_));
             let name = format!(
                 "{}: {} automation, {} points",
                 track.name(),
                 lane.title,
                 lane.points.len()
             );
-            if matches!(lane.source, Source::Mix) {
-                body = body.child(label.label(name));
-                continue;
-            }
-            let focus = match lane.source {
-                Source::Macro(index) => format!("macro-lane-{index}"),
-                _ => "auto-track".into(),
+            let (editor, focus) = match lane.source {
+                Source::Macro(index) => ("rack", format!("macro-lane-{index}")),
+                Source::Mix(_) => ("mixer", "auto-mixer".into()),
+                Source::Fx(..) => ("track FX", "auto-track".into()),
             };
             let source = lane.source;
             body = body.child(
                 label
                     .role("button")
-                    .label(format!(
-                        "{name}. Open {} automation",
-                        if rack { "rack" } else { "track FX" }
-                    ))
+                    .label(format!("{name}. Open {editor} automation"))
                     .focusable(false)
                     .hover_motion(hover_enter(), hover_exit())
                     .fill(color.alpha(0.08))
@@ -326,7 +318,7 @@ impl Strips {
                                 s.automation.rack = true;
                                 s.automation.macro_lanes.index = index - 1;
                             }
-                            Source::Mix => return,
+                            Source::Mix(kind) => s.automation.mixer = Some(kind),
                         }
                         s.switch(crate::Page::Automation);
                         tx.instant();
@@ -422,6 +414,16 @@ mod tests {
         let clip = song.doc().track(rack).unwrap().clips()[0].id();
         song.ctl
             .edit_rack_macro_lane(rack, 3, None, Some(point(480, 0.25, Shape::Curved)))?;
+        let group = song.ctl.add_mix_bus(rizz_engine::mix::Role::Group)?;
+        song.ctl.edit_mix_automation(
+            group,
+            MixAutomationLane::Filter,
+            None,
+            Some(rizz_engine::mix::Point {
+                tick: 240,
+                value: 800.,
+            }),
+        )?;
         song.reindex();
         let h = 30. + 38. * song.doc().tracks().len() as f32;
         let doc = song.doc().clone();
@@ -451,6 +453,11 @@ mod tests {
         rt.click(&format!("envelope-{track}-0"));
         assert!(rt.state.page == crate::Page::Automation && !rt.state.automation.rack);
         assert_eq!(rt.state.track, 0);
+        rt.state.switch(crate::Page::Arrange);
+        rt.click(&format!("envelope-{group}-0"));
+        assert!(rt.state.page == crate::Page::Automation);
+        assert_eq!(rt.state.song.doc().tracks()[rt.state.track].id(), group);
+        assert_eq!(rt.state.automation.mixer, Some(MixAutomationLane::Filter));
         assert!(std::sync::Arc::ptr_eq(&doc, rt.state.song.doc()));
         drop(rt);
         std::fs::remove_dir_all(dir)?;
