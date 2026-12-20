@@ -952,29 +952,29 @@ impl Editor {
                                 }
                             }
                         }
-                    } else if search_focused && !picker_open && enter_pressed {
-                        if !replacement_pending
-                            && let Some(match_index) =
-                                self.browser.submission_index(matches.len())
-                        {
-                            let preset = matches[match_index];
-                            match self.request_preset_activation(
-                                draft,
-                                preset,
-                                inputs.presets,
-                                ReplacementFocusTarget::PresetSearch,
-                                Some(search_id),
-                            ) {
-                                Ok(ReplacementAction::SelectNow) => {
-                                    self.error = self
-                                        .browser
-                                        .preview_key(draft, inputs.presets, PresetBrowseKey::Submit)
-                                        .err();
-                                }
-                                Ok(ReplacementAction::NoopSamePreset)
-                                | Ok(ReplacementAction::Confirm) => {}
-                                Err(error) => self.error = Some(error),
+                    } else if search_focused
+                        && !picker_open
+                        && enter_pressed
+                        && !replacement_pending
+                        && let Some(match_index) = self.browser.submission_index(matches.len())
+                    {
+                        let preset = matches[match_index];
+                        match self.request_preset_activation(
+                            draft,
+                            preset,
+                            inputs.presets,
+                            ReplacementFocusTarget::PresetSearch,
+                            Some(search_id),
+                        ) {
+                            Ok(ReplacementAction::SelectNow) => {
+                                self.error = self
+                                    .browser
+                                    .preview_key(draft, inputs.presets, PresetBrowseKey::Submit)
+                                    .err();
                             }
+                            Ok(ReplacementAction::NoopSamePreset)
+                            | Ok(ReplacementAction::Confirm) => {}
+                            Err(error) => self.error = Some(error),
                         }
                     }
                     let mut preset_row_focused = false;
