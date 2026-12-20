@@ -465,13 +465,17 @@ process callbacks, the service marks the meter unavailable after a bounded
 stale cadence rather than presenting stale measurements as current evidence.
 
 The indicator uses `peak_indicator_view` logical y-down geometry. Over-range
-is strictly a measured magnitude greater than `1.0`; resonance, cascade,
+is strictly a measured magnitude greater than `1.0`; exact `1.0` is
+`AtFullScale` while the clipping latch remains idle. Resonance, cascade,
 gain or other patch state are never inferred. `Reset held peak` calls only
 `OutputPeakMeter::reset_held`, so it clears indicator history/latch according
 to the shared semantics and must never write patch/document state or emit host
 automation gestures. In particular, reset during an over-range measurement
 keeps that measured value as truthful post-reset held evidence; reset after
-the measurement has fallen clears the older overload normally.
+the measurement has fallen clears the older overload normally. Reset state is
+per plugin instance: one instance's reset never clears another instance's
+held overload. The visible editor width, not expanded scroll-content width,
+is the width supplied to the shared geometry.
 
 ## Framework-free interaction model
 

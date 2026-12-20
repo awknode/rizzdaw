@@ -4194,10 +4194,35 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     let peak = rizz_vm::forge::vectors::validate_peak_indicator_vectors()
         .unwrap_or_else(|error| panic!("peak indicator vectors: {error}"));
     assert!(peak.over_latch_survives_lower_current);
+    assert_eq!(
+        peak.over_then_low_clipping,
+        rizz_vm::forge::peak::ClippingHoldState::Clipping
+    );
+    assert_eq!(peak.over_then_low_clipping_text, "clip held");
     assert!(peak.reset_cleared_over_latch);
+    assert!(peak.reset_does_not_hide_current_over);
     assert!(peak.reset_over_baseline_survives_quieter_input);
+    assert_eq!(
+        peak.full_scale_status,
+        rizz_vm::forge::peak::PeakIndicatorStatus::AtFullScale
+    );
+    assert_eq!(
+        peak.full_scale_clipping,
+        rizz_vm::forge::peak::ClippingHoldState::Idle
+    );
+    assert_eq!(
+        peak.full_scale_status_text,
+        "held +0.0 dBFS · at full scale"
+    );
+    assert!(peak.invalid_negative_rejected);
+    assert!(peak.invalid_nonfinite_rejected);
     assert!(peak.invalid_input_preserved_state);
     assert!(peak.unavailable_after_mark);
+    assert!(peak.unavailable_positions_zero);
+    assert!(peak.narrow_width_rejected);
+    assert!(peak.short_height_rejected);
+    assert!(peak.compact_hit_geometry_valid);
+    assert!(peak.expanded_hit_geometry_valid);
     assert_eq!(peak.reset_focus_order, 1);
     let accessibility = rizz_vm::forge::vectors::validate_accessibility_vectors(target)
         .unwrap_or_else(|error| panic!("accessibility vectors: {error}"));
@@ -8064,6 +8089,29 @@ fn measured_plugin_output_reaches_one_per_instance_peak_meter() {
 }
 
 #[test]
+fn measured_exact_full_scale_is_at_full_scale_without_clip_latch() {
+    let rig = plugin_rig(64);
+    rig.plugin
+        .output_peak_feed
+        .publish_output_block(&[1.0, -1.0], &[1.0, 0.5]);
+    let meter = wait_for_peak_meter(&rig.plugin, "exact full-scale measurement", |meter| {
+        meter
+            .current()
+            .is_some_and(|current| current.left_peak == 1.0 && current.right_peak == 1.0)
+    });
+    assert_eq!(
+        meter.status(),
+        rizz_vm::forge::peak::PeakIndicatorStatus::AtFullScale
+    );
+    assert_eq!(
+        meter.clipping_hold_state(),
+        rizz_vm::forge::peak::ClippingHoldState::Idle,
+        "exact full scale is a boundary measurement, not an over-range latch"
+    );
+    rig.shutdown();
+}
+
+#[test]
 fn editor_output_peak_page_paints_measurements_and_reset_is_indicator_only() {
     unsafe {
         let _native_window_serial = native_window_test_guard();
@@ -8177,6 +8225,20 @@ fn editor_output_peak_page_paints_measurements_and_reset_is_indicator_only() {
             meter.held()
         );
         assert!(rig.recorder.0.borrow().is_empty());
+
+        let mut compact = ViewRect {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 540,
+        };
+        assert_eq!(view_ptr.onSize(&mut compact), kResultOk);
+        let geometry = view.test_output_peak_geometry();
+        assert!(geometry.reset_bounds.width > 0.);
+        assert!(
+            geometry.reset_bounds.right() <= 640.,
+            "the reset control must remain inside the visible editor width rather than expanded content width"
+        );
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(rig.plugin.terminate(), kResultOk);
     }
@@ -8204,6 +8266,46 @@ fn output_peak_meters_are_independent_per_plugin_instance() {
             .current()
             .is_none(),
         "the second instance must not observe the first instance's measured output"
+    );
+
+    first
+        .plugin
+        .output_peak_feed
+        .publish_output_block(&[1.2], &[0.5]);
+    second
+        .plugin
+        .output_peak_feed
+        .publish_output_block(&[1.1], &[0.5]);
+    wait_for_peak_meter(
+        &first.plugin,
+        "first instance over-range measurement",
+        |meter| meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale,
+    );
+    wait_for_peak_meter(
+        &second.plugin,
+        "second instance over-range measurement",
+        |meter| meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale,
+    );
+    first
+        .plugin
+        .output_peak_feed
+        .publish_output_block(&[0.2], &[0.1]);
+    wait_for_peak_meter(&first.plugin, "first instance quieter current", |meter| {
+        meter
+            .current()
+            .is_some_and(|current| current.left_peak == 0.2 && current.right_peak == 0.1)
+            && meter.status() == rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale
+    });
+
+    first.plugin.output_peak_meter.lock().unwrap().reset_held();
+    assert_eq!(
+        first.plugin.output_peak_meter.lock().unwrap().status(),
+        rizz_vm::forge::peak::PeakIndicatorStatus::WithinFullScale
+    );
+    assert_eq!(
+        second.plugin.output_peak_meter.lock().unwrap().status(),
+        rizz_vm::forge::peak::PeakIndicatorStatus::OverFullScale,
+        "reset on one instance must not clear another instance's clipping hold"
     );
     first.shutdown();
     second.shutdown();

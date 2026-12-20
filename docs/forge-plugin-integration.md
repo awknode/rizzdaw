@@ -440,6 +440,14 @@ Implemented and covered by the embedded host harness:
   shared pending candidate once through the canonical browser selection path,
   and mutation-sensitive subject invalidation preserves
   host-initiated automation, session restore and preset recall ownership;
+- measured clipping hold/reset parity: the native per-instance output meter
+  keeps exact `1.0` at full scale without latching clip, strictly over-range
+  measured output holds `clip held` through quieter current output until
+  explicit reset, and reset during continuing over-range measurement keeps a
+  truthful corrected baseline rather than hiding it. Reset writes no patch,
+  gain, host automation or audio state; one instance's reset does not clear
+  another instance's held overload, and the reset control remains inside the
+  visible editor width at compact geometry;
 - 124 BPM D minor short-hook dry float fingerprint: the deterministic `hook`
   draft (root 62/D, natural minor, one bar, seed zero, positive note IDs
   40 through 45) is converted with the exact 960-PPQ constant-tempo map and
