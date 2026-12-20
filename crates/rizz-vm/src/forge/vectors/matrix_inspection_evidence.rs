@@ -2,8 +2,9 @@
 
 use super::super::matrix::MATRIX_SECTION_MAX_ROWS;
 use super::super::matrix_inspection::{
-    MatrixDestinationInspectionView, MatrixRemovalFocusRecovery, MatrixRowJumpTarget,
-    matrix_destination_inspection_view, matrix_removal_focus_recovery, matrix_row_jump_target,
+    MatrixDestinationInspectionView, MatrixRemovalFocusRecovery, MatrixRemovalFocusTarget,
+    MatrixRowJumpTarget, matrix_destination_inspection_view, matrix_removal_focus_recovery,
+    matrix_row_jump_target,
 };
 use super::super::{Draft, Target, json};
 use serde::Serialize;
@@ -151,14 +152,14 @@ pub fn validate_matrix_inspection_vectors(
 
     let removal_cases = vec![
         removal_case(
-            "delete-middle-recovers-next-remove",
+            "delete-middle-recovers-next-row-source",
             &[1, 5, 8],
             5,
             &[1, 8],
             Some(2),
         )?,
         removal_case(
-            "delete-last-recovers-previous-remove",
+            "delete-last-recovers-previous-row-source",
             &[1, 5, 8],
             8,
             &[1, 5],
@@ -215,7 +216,7 @@ pub fn validate_matrix_inspection_vectors(
         occupied_add_slot_rejected,
         full_matrix_first_jump_focus_order,
         full_matrix_last_jump_focus_order,
-        semantic_contract: "destination inspection is read-only, groups occupied destinations in canonical descriptor order and keeps entries in matrix-slot order; every entry carries its original canonical row target so jumping does not reorder routes or lose via/depth override state; deleting a focused remove action recovers to the next surviving remove action, or previous at the end, or Add route when no rows remain; hosts own pixels, scrolling, activation input, native focus objects and platform accessibility",
+        semantic_contract: "destination inspection is read-only, groups occupied destinations in canonical descriptor order and keeps entries in matrix-slot order; every entry carries its original canonical row target so jumping does not reorder routes or lose via/depth override state; deleting a focused remove action recovers to the next surviving row source control, or previous row source at the end, or Add route when no rows remain, so repeated activation cannot erase a chain of routes; hosts own pixels, scrolling, activation input, native focus objects and platform accessibility",
     };
 
     let slot5_effective = report
@@ -254,22 +255,26 @@ pub fn validate_matrix_inspection_vectors(
             .recovery
             .as_ref()
             .map(|r| r.focus_id.as_str())
-            != Some("matrix.8.remove")
+            != Some("matrix.8.source")
         || report.removal_cases[0]
             .recovery
             .as_ref()
             .map(|r| r.focus_order)
-            != Some(10)
+            != Some(6)
+        || report.removal_cases[0].recovery.as_ref().map(|r| r.target)
+            != Some(MatrixRemovalFocusTarget::RowSource)
         || report.removal_cases[1]
             .recovery
             .as_ref()
             .map(|r| r.focus_id.as_str())
-            != Some("matrix.5.remove")
+            != Some("matrix.5.source")
         || report.removal_cases[2]
             .recovery
             .as_ref()
             .map(|r| r.focus_id.as_str())
             != Some("matrix.1.add")
+        || report.removal_cases[2].recovery.as_ref().map(|r| r.target)
+            != Some(MatrixRemovalFocusTarget::AddRoute)
         || !report.membership_mismatch_rejected
         || !report.removed_still_present_rejected
         || !report.duplicate_slots_rejected

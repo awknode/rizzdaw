@@ -7,7 +7,7 @@
 //! recovery after route deletion.
 
 use super::Draft;
-use super::matrix::{MATRIX_SECTION_MAX_ROWS, MatrixButtonAction};
+use super::matrix::MATRIX_SECTION_MAX_ROWS;
 use super::modulation::{
     RouteField, destinations, modulation_depth_accessibility_text, modulation_depth_display_text,
 };
@@ -263,14 +263,26 @@ pub fn matrix_destination_inspection_view(
     })
 }
 
+/// Kind of control receiving focus after a matrix route removal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum MatrixRemovalFocusTarget {
+    /// First control in the surviving row. This is deliberately not the row's
+    /// destructive remove action, so a repeated activation key cannot erase a
+    /// chain of routes while focus recovery is settling.
+    RowSource,
+    /// Add-route action when no matrix rows survive.
+    AddRoute,
+}
+
 /// Deterministic focus target after removing a route whose remove action had
-/// focus. The next surviving row's remove action is preferred; at the end the
+/// focus. The next surviving row's first control is preferred; at the end the
 /// previous surviving row is used, and deleting the only row lands on Add
-/// route. This avoids both focus loss and an arbitrary jump to the top.
+/// route. This avoids focus loss, an arbitrary jump to the top and accidental
+/// repeated-key deletion of further routes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MatrixRemovalFocusRecovery {
     pub focus_id: String,
-    pub action: MatrixButtonAction,
+    pub target: MatrixRemovalFocusTarget,
     pub slot: u64,
     pub row_index: Option<usize>,
     pub focus_order: usize,
@@ -350,16 +362,16 @@ pub fn matrix_removal_focus_recovery(
             .position(|candidate| *candidate == slot)
             .ok_or("matrix removal focus target row is unavailable")?;
         return Ok(Some(MatrixRemovalFocusRecovery {
-            focus_id: matrix_row_remove_focus_id(slot),
-            action: MatrixButtonAction::RemoveRoute,
+            focus_id: matrix_row_first_focus_id(slot),
+            target: MatrixRemovalFocusTarget::RowSource,
             slot,
             row_index: Some(row_index),
-            focus_order: row_index * 5 + 5,
+            focus_order: row_index * 5 + 1,
         }));
     }
     Ok(add_slot.map(|slot| MatrixRemovalFocusRecovery {
         focus_id: matrix_add_focus_id(slot),
-        action: MatrixButtonAction::AddRoute,
+        target: MatrixRemovalFocusTarget::AddRoute,
         slot,
         row_index: None,
         focus_order: after.len() * 5 + 1,

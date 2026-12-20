@@ -907,7 +907,7 @@ fn matrix_remove_recovers_keyboard_focus_without_losing_remaining_overrides() {
     assert!(h.get_by_label("Matrix slot 5 · Remove route").is_focused());
     h.key_press(egui::Key::Enter);
     h.run_steps(5);
-    assert!(h.get_by_label("Matrix slot 8 · Remove route").is_focused());
+    assert!(h.get_by_label("Matrix slot 8 · Source").is_focused());
     assert_eq!(
         h.state()
             .1
@@ -929,11 +929,34 @@ fn matrix_remove_recovers_keyboard_focus_without_losing_remaining_overrides() {
         Some(json!("env1"))
     );
 
+    h.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: Some(egui::Key::Enter),
+        pressed: true,
+        repeat: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(3);
+    h.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: Some(egui::Key::Enter),
+        pressed: false,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.state().1.routes().len(), 2);
+
+    h.get_by_label("Matrix slot 8 · Remove route").focus();
+    h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(5);
-    assert!(h.get_by_label("Matrix slot 1 · Remove route").is_focused());
+    assert!(h.get_by_label("Matrix slot 1 · Source").is_focused());
     assert_eq!(h.state().1.routes().len(), 1);
 
+    h.get_by_label("Matrix slot 1 · Remove route").focus();
+    h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(5);
     assert!(h.get_by_label("Matrix slot 1 · Add route").is_focused());

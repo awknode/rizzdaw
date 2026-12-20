@@ -3271,14 +3271,14 @@ fn matrix_inspection_vectors_cover_grouping_jump_overrides_and_delete_focus() {
             .recovery
             .as_ref()
             .map(|recovery| recovery.focus_id.as_str()),
-        Some("matrix.8.remove")
+        Some("matrix.8.source")
     );
     assert_eq!(
         report.removal_cases[1]
             .recovery
             .as_ref()
             .map(|recovery| recovery.focus_id.as_str()),
-        Some("matrix.5.remove")
+        Some("matrix.5.source")
     );
     assert_eq!(
         report.removal_cases[2]
