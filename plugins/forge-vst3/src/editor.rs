@@ -609,6 +609,8 @@ struct EditorViewState {
     keybed: Keybed,
     keybed_slots: [Option<(KeybedHoldToken, u8, i32, usize)>; AUDITION_MANUAL_SLOTS],
     keybed_pointer_captured: bool,
+    keybed_pointer_last_y: Option<f32>,
+    keybed_pressure: Option<(u64, f32)>,
     keybed_physical_pressed: u32,
     keybed_error: Option<String>,
     audition_slots: [Option<(AuditionHoldToken, u8, i32, usize)>; AUDITION_MANUAL_SLOTS],
@@ -1646,6 +1648,8 @@ impl EditorView {
                 keybed: Keybed::default(),
                 keybed_slots: std::array::from_fn(|_| None),
                 keybed_pointer_captured: false,
+                keybed_pointer_last_y: None,
+                keybed_pressure: None,
                 keybed_physical_pressed: 0,
                 keybed_error: None,
                 audition_slots: std::array::from_fn(|_| None),
@@ -2499,11 +2503,16 @@ impl EditorView {
     /// Publish one shared keybed intent batch as an exact bounded host-event
     /// batch. Manual slot allocation is rolled back if the batch cannot be
     /// accepted whole; callers restore the shared model on failure.
-    fn keybed_publish_locked(&self, state: &mut EditorViewState, intents: &[KeybedIntent]) -> bool {
-        if intents.is_empty() {
+    fn keybed_publish_locked(
+        &self,
+        state: &mut EditorViewState,
+        intents: &[KeybedIntent],
+        extra_commands: &[AuditionCommand],
+    ) -> bool {
+        if intents.is_empty() && extra_commands.is_empty() {
             return true;
         }
-        let mut commands = Vec::with_capacity(intents.len());
+        let mut commands = Vec::with_capacity(intents.len() + extra_commands.len());
         let mut allocated = Vec::new();
         let mut releases = Vec::new();
         for intent in intents {
@@ -2543,6 +2552,7 @@ impl EditorView {
                 }
             }
         }
+        commands.extend_from_slice(extra_commands);
         if !self.audition_router.push_commands(&commands) {
             for (_, _, _, slot) in &allocated {
                 self.audition_router.release_manual_slot(*slot);
@@ -2567,12 +2577,23 @@ impl EditorView {
         &self,
         action: impl FnOnce(&mut Keybed) -> Result<Vec<KeybedIntent>, String>,
     ) -> Option<usize> {
+        self.keybed_transact_with_extra(action, |_| Vec::new())
+    }
+
+    fn keybed_transact_with_extra(
+        &self,
+        action: impl FnOnce(&mut Keybed) -> Result<Vec<KeybedIntent>, String>,
+        extra: impl FnOnce(&mut EditorViewState) -> Vec<AuditionCommand>,
+    ) -> Option<usize> {
         let mut state = self.state.lock().unwrap();
         let backup = state.keybed.clone();
+        let pressure_backup = state.keybed_pressure;
         let intents = action(&mut state.keybed).ok()?;
-        let count = intents.len();
-        if !self.keybed_publish_locked(&mut state, &intents) {
+        let extra_commands = extra(&mut state);
+        let count = intents.len() + extra_commands.len();
+        if !self.keybed_publish_locked(&mut state, &intents, &extra_commands) {
             state.keybed = backup;
+            state.keybed_pressure = pressure_backup;
             return None;
         }
         Some(count)
@@ -2581,9 +2602,19 @@ impl EditorView {
     fn keybed_release_all(&self) -> bool {
         let had_capture = self.state.lock().unwrap().keybed_pointer_captured;
         let mut state = self.state.lock().unwrap();
+        let pressure_reset = state
+            .keybed_pressure
+            .map(|(token, _)| AuditionCommand::PressureReset { token })
+            .into_iter()
+            .collect::<Vec<_>>();
         if state.keybed.held_count() == 0 {
+            if !self.keybed_publish_locked(&mut state, &[], &pressure_reset) {
+                return false;
+            }
             let _ = state.keybed.close();
             state.keybed_pointer_captured = false;
+            state.keybed_pointer_last_y = None;
+            state.keybed_pressure = None;
             state.keybed_physical_pressed = 0;
             drop(state);
             if had_capture {
@@ -2593,11 +2624,13 @@ impl EditorView {
         }
         let backup = state.keybed.clone();
         let intents = state.keybed.close();
-        if !self.keybed_publish_locked(&mut state, &intents) {
+        if !self.keybed_publish_locked(&mut state, &intents, &pressure_reset) {
             state.keybed = backup;
             return false;
         }
         state.keybed_pointer_captured = false;
+        state.keybed_pointer_last_y = None;
+        state.keybed_pressure = None;
         state.keybed_physical_pressed = 0;
         drop(state);
         if had_capture {
@@ -2779,13 +2812,17 @@ impl EditorView {
             .is_some_and(|physical| self.keybed_physical_key_up(physical))
     }
 
-    fn keybed_hit_key_at(&self, point: LogicalPoint) -> Option<u8> {
+    fn keybed_hit_key_at(&self, point: LogicalPoint) -> Option<(u8, f32)> {
         let state = self.state.lock().unwrap();
         state
             .keybed_frame
             .as_ref()
             .and_then(|frame| keybed_hit_key(frame, point))
-            .map(|hit| hit.key)
+            .map(|hit| {
+                let pressure = ((point.y - hit.bounds.y) / hit.bounds.height.max(f32::EPSILON))
+                    .clamp(0., 1.);
+                (hit.key, pressure)
+            })
     }
 
     fn keybed_pointer_press(&self, point: LogicalPoint, reverse: bool) -> bool {
@@ -2818,7 +2855,7 @@ impl EditorView {
             }
             return true;
         }
-        let Some(key) = self.keybed_hit_key_at(point) else {
+        let Some((key, _)) = self.keybed_hit_key_at(point) else {
             return false;
         };
         if self.state.lock().unwrap().keybed_pointer_captured {
@@ -2840,6 +2877,7 @@ impl EditorView {
         {
             let mut state = self.state.lock().unwrap();
             state.keybed_pointer_captured = true;
+            state.keybed_pointer_last_y = Some(point.y);
             state.pointer_grabbed = true;
         }
         self.refresh_visual();
@@ -2850,10 +2888,39 @@ impl EditorView {
         if !self.state.lock().unwrap().keybed_pointer_captured {
             return false;
         }
-        let Some(key) = self.keybed_hit_key_at(point) else {
+        let vertical_moved = {
+            let mut state = self.state.lock().unwrap();
+            let previous = state.keybed_pointer_last_y.replace(point.y);
+            previous.is_some_and(|previous| previous.to_bits() != point.y.to_bits())
+        };
+        let Some((key, pressure)) = self.keybed_hit_key_at(point) else {
             return true;
         };
-        let accepted = self.keybed_transact(|keybed| keybed.pointer_move(KEYBED_POINTER_ID, key));
+        let accepted = self.keybed_transact_with_extra(
+            |keybed| keybed.pointer_move(KEYBED_POINTER_ID, key),
+            move |state| {
+                let Some(active_token) = state
+                    .keybed
+                    .active_held_for_owner(KeybedOwner::Pointer(KEYBED_POINTER_ID))
+                    .map(|held| held.token.0)
+                else {
+                    return Vec::new();
+                };
+                let next = if vertical_moved {
+                    Some((active_token, pressure))
+                } else {
+                    state.keybed_pressure.and_then(|(token, value)| {
+                        (token != active_token).then_some((active_token, value))
+                    })
+                };
+                if let Some((token, value)) = next {
+                    state.keybed_pressure = Some((token, value));
+                    vec![AuditionCommand::Pressure { token, value }]
+                } else {
+                    Vec::new()
+                }
+            },
+        );
         if accepted.is_some_and(|count| count > 0) {
             self.refresh_visual();
         }
@@ -2864,15 +2931,20 @@ impl EditorView {
         if !self.state.lock().unwrap().keybed_pointer_captured {
             return false;
         }
-        let accepted = self.keybed_transact(|keybed| {
-            Ok(keybed.release_owner(KeybedOwner::Pointer(KEYBED_POINTER_ID)))
-        });
+        let accepted = self.keybed_transact_with_extra(
+            |keybed| Ok(keybed.release_owner(KeybedOwner::Pointer(KEYBED_POINTER_ID))),
+            |state| match state.keybed_pressure.take() {
+                Some((token, _)) => vec![AuditionCommand::PressureReset { token }],
+                None => Vec::new(),
+            },
+        );
         if accepted.is_none() {
             return false;
         }
         {
             let mut state = self.state.lock().unwrap();
             state.keybed_pointer_captured = false;
+            state.keybed_pointer_last_y = None;
         }
         self.release_pointer_capture();
         self.refresh_visual();
@@ -2883,10 +2955,17 @@ impl EditorView {
         if !self.state.lock().unwrap().keybed_pointer_captured {
             return false;
         }
-        let _ = self.keybed_transact(|keybed| Ok(keybed.pointer_cancel(KEYBED_POINTER_ID)));
+        let _ = self.keybed_transact_with_extra(
+            |keybed| Ok(keybed.pointer_cancel(KEYBED_POINTER_ID)),
+            |state| match state.keybed_pressure.take() {
+                Some((token, _)) => vec![AuditionCommand::PressureReset { token }],
+                None => Vec::new(),
+            },
+        );
         {
             let mut state = self.state.lock().unwrap();
             state.keybed_pointer_captured = false;
+            state.keybed_pointer_last_y = None;
         }
         self.release_pointer_capture();
         self.refresh_visual();

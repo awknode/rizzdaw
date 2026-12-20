@@ -32,11 +32,18 @@ pub(crate) enum AuditionCommand {
         hard_velocity: u8,
         note_id: i32,
     },
+    Pressure {
+        token: u64,
+        value: f32,
+    },
+    PressureReset {
+        token: u64,
+    },
 }
 
 impl AuditionCommand {
     fn is_release(self) -> bool {
-        matches!(self, Self::NoteOff { .. })
+        matches!(self, Self::NoteOff { .. } | Self::PressureReset { .. })
     }
 }
 
@@ -76,6 +83,7 @@ struct AuditionAudioState {
     clock: u64,
     reset_generation: u64,
     compare: Option<CompareState>,
+    pressure: Option<(u64, f32)>,
 }
 
 const AUDITION_NOTE_ID_BASE: i32 = NoteIDUserRange_::kNoteIDUserRangeUpperBound;
@@ -116,6 +124,7 @@ impl AuditionRouter {
                 clock: 0,
                 reset_generation: 0,
                 compare: None,
+                pressure: None,
             }),
         }
     }
@@ -204,6 +213,7 @@ impl AuditionRouter {
     /// are retired by the canonical host-requested reset path.
     pub(crate) fn discard_pending_audio(&self) {
         while self.pop_audio_command().is_some() {}
+        unsafe { &mut *self.audio.get() }.pressure = None;
     }
 
     fn push_note_on(render: &mut RenderState, sample: u32, key: u8, velocity: u8, note_id: i32) {
@@ -247,14 +257,15 @@ impl AuditionRouter {
         render: &mut RenderState,
         frames: i32,
         reset_generation: u64,
-    ) {
+    ) -> Option<f32> {
         if frames <= 0 {
-            return;
+            return None;
         }
         let frames_u64 = frames as u64;
         let audio = unsafe { &mut *self.audio.get() };
         if audio.reset_generation != reset_generation {
             audio.reset_generation = reset_generation;
+            audio.pressure = None;
             if let Some(compare) = audio.compare.take() {
                 Self::push_note_off(render, 0, compare.key, compare.note_id);
             }
@@ -292,6 +303,14 @@ impl AuditionRouter {
                         });
                     }
                 }
+                AuditionCommand::Pressure { token, value } => {
+                    audio.pressure = Some((token, value.clamp(0., 1.)));
+                }
+                AuditionCommand::PressureReset { token } => {
+                    if audio.pressure.is_some_and(|(active, _)| active == token) {
+                        audio.pressure = None;
+                    }
+                }
             }
         }
         if let Some(mut compare) = audio.compare {
@@ -327,6 +346,7 @@ impl AuditionRouter {
             }
         }
         audio.clock = block_end;
+        audio.pressure.map(|(_, value)| value)
     }
 
     #[cfg(test)]

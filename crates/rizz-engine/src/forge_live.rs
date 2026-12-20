@@ -165,6 +165,10 @@ pub struct AutomationBlock {
     pub points: [[(i32, f64); MAX_POINTS]; PARAM_COUNT],
     pub count: [usize; PARAM_COUNT],
     pub initial: [f64; PARAM_COUNT],
+    /// Serialized adapter-local channel-pressure overlay for one block. This
+    /// is performance input parallel to host automation, never a parameter
+    /// writeback value; `None` preserves the host automation lane exactly.
+    pub pressure_override: Option<f64>,
 }
 
 impl Default for AutomationBlock {
@@ -179,12 +183,14 @@ impl AutomationBlock {
             points: [[(0, 0.); MAX_POINTS]; PARAM_COUNT],
             count: [0; PARAM_COUNT],
             initial: [0.; PARAM_COUNT],
+            pressure_override: None,
         }
     }
 
     pub fn reset(&mut self, params: &[AtomicU64; PARAM_COUNT]) {
         self.count = [0; PARAM_COUNT];
         self.initial = std::array::from_fn(|i| f64::from_bits(params[i].load(Relaxed)));
+        self.pressure_override = None;
     }
 
     pub fn push(&mut self, index: usize, offset: i32, value: f64, frames: i32) {
@@ -281,6 +287,10 @@ impl Hooks for ControlHook<'_> {
             (self.value(BEND, frame) * 2. - 1.) as f32,
             self.value(PRESSURE, frame) as f32,
         ]
+    }
+
+    fn pressure_override(&mut self) -> Option<f32> {
+        self.automation.pressure_override.map(|value| value as f32)
     }
 }
 
@@ -890,6 +900,9 @@ impl RenderState {
         let existing = self.lanes.lane_for(key, note_id);
         if existing != u8::MAX {
             let lane = existing;
+            if let Some(node) = &mut self.node {
+                node.set_live_pressure_override_lane(lane, plugin_generated_note_id(note_id));
+            }
             push_live(self, sample, LiveGate::NoteOff { lane });
             self.lanes.sustained[usize::from(lane)] = false;
             push_live(
@@ -904,6 +917,9 @@ impl RenderState {
             return;
         }
         let (lane, victim) = self.lanes.allocate(key, note_id);
+        if let Some(node) = &mut self.node {
+            node.set_live_pressure_override_lane(lane, plugin_generated_note_id(note_id));
+        }
         if victim == Some(lane) {
             push_live(self, sample, LiveGate::NoteOff { lane });
         }

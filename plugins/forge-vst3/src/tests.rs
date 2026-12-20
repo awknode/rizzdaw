@@ -20461,6 +20461,56 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let keybed_pressure = validate_keybed_pressure_contract();
+        assert!(
+            keybed_pressure.host_editor_overlap_active
+                && keybed_pressure.initial_override_absent
+                && keybed_pressure.pressure_command_exact
+                && keybed_pressure.pressure_value_exact
+                && keybed_pressure.pressure_override_exact
+                && keybed_pressure.pressure_reset_command_exact
+                && keybed_pressure.pressure_reset_exact
+                && keybed_pressure.host_note_preserved
+                && keybed_pressure.host_pressure_parameter_unchanged
+                && keybed_pressure.patch_unchanged
+                && keybed_pressure.host_event_count == 0,
+            "report keybed pressure case failed: {keybed_pressure:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "keybed_pressure_audition_only_focus_reset",
+            "pressure_gesture": "vertical primary-pointer movement within the held shared keybed key, normalized 0 at the top to 1 at the bottom; initial press leaves pressure inherited from the host lane",
+            "pressure_value": keybed_pressure.pressure_value,
+            "host_channel": 0,
+            "host_note_id": 7,
+            "host_pressure_automation": 0.25,
+            "editor_audition_channel": 15,
+            "editor_note_id": -1000,
+            "host_editor_overlap_active": keybed_pressure.host_editor_overlap_active,
+            "initial_override_absent": keybed_pressure.initial_override_absent,
+            "pressure_command_exact": keybed_pressure.pressure_command_exact,
+            "pressure_value_exact": keybed_pressure.pressure_value_exact,
+            "pressure_override_exact": keybed_pressure.pressure_override_exact,
+            "pressure_reset_command_exact": keybed_pressure.pressure_reset_command_exact,
+            "pressure_reset_exact": keybed_pressure.pressure_reset_exact,
+            "host_note_preserved": keybed_pressure.host_note_preserved,
+            "host_pressure_parameter_unchanged": keybed_pressure.host_pressure_parameter_unchanged,
+            "patch_unchanged": keybed_pressure.patch_unchanged,
+            "host_event_count": keybed_pressure.host_event_count,
+            "comparison": "editor pressure is serialized as adapter-local performance input parallel to host pressure automation; only bounded plug-in-generated live lanes consume the override, host lanes continue consuming the host automation lane, focus loss publishes exact note release plus pressure reset, and no host parameter/patch/undo write occurs",
+            "passed": keybed_pressure.host_editor_overlap_active
+                && keybed_pressure.initial_override_absent
+                && keybed_pressure.pressure_command_exact
+                && keybed_pressure.pressure_value_exact
+                && keybed_pressure.pressure_override_exact
+                && keybed_pressure.pressure_reset_command_exact
+                && keybed_pressure.pressure_reset_exact
+                && keybed_pressure.host_note_preserved
+                && keybed_pressure.host_pressure_parameter_unchanged
+                && keybed_pressure.patch_unchanged
+                && keybed_pressure.host_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let lfo_cycle = validate_lfo_compact_cycle_spoken_preview();
         assert!(
             lfo_cycle.compact_shape_preview_visible_exact
@@ -25503,6 +25553,26 @@ fn keybed_physical_and_pointer_same_pitch_have_independent_exact_owners() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn keybed_pressure_is_audition_only_and_resets_on_focus_loss() {
+    let validation = validate_keybed_pressure_contract();
+    assert!(
+        validation.host_editor_overlap_active
+            && validation.initial_override_absent
+            && validation.pressure_command_exact
+            && validation.pressure_value_exact
+            && validation.pressure_override_exact
+            && validation.pressure_reset_command_exact
+            && validation.pressure_reset_exact
+            && validation.host_note_preserved
+            && validation.host_pressure_parameter_unchanged
+            && validation.patch_unchanged
+            && validation.host_event_count == 0,
+        "keybed pressure contract failed: {validation:?}"
+    );
+}
+
 #[test]
 fn keybed_pedal_latch_markers_and_readout_survive_retrigger() {
     unsafe {
@@ -25819,6 +25889,22 @@ struct AuditionVelocityAccentValidation {
     host_note_preserved: bool,
     patch_unchanged: bool,
     host_event_count: usize,
+}
+
+#[derive(Debug)]
+struct KeybedPressureValidation {
+    host_editor_overlap_active: bool,
+    initial_override_absent: bool,
+    pressure_command_exact: bool,
+    pressure_value_exact: bool,
+    pressure_override_exact: bool,
+    pressure_reset_command_exact: bool,
+    pressure_reset_exact: bool,
+    host_note_preserved: bool,
+    host_pressure_parameter_unchanged: bool,
+    patch_unchanged: bool,
+    host_event_count: usize,
+    pressure_value: f32,
 }
 
 #[derive(Debug)]
@@ -26522,6 +26608,136 @@ fn keybed_octave_shift_preserves_noteoff_identity_and_clips_midi_endpoints() {
             && validation.host_event_count == 0,
         "keybed octave range contract failed: {validation:?}"
     );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_keybed_pressure_contract() -> KeybedPressureValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        rig.recorder.0.borrow_mut().clear();
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: view.test_audition_geometry().page_button.x.round() as i32,
+            y: view.test_audition_geometry().page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let geometry = view.test_audition_geometry();
+        let key_center = geometry.keybed_white_key_centers[0];
+        let key_bounds = geometry.keybed_white_key_bounds[0];
+
+        let host_on = ComWrapper::new(Events(vec![note_on_id_channel(0, 60, 7, 0.9, 0)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let host_pressure = changes(ID_PRESSURE, &[(0, 0.25)]);
+        let _ = process_with(&rig.processor, host_on.as_ptr(), host_pressure.as_ptr(), 64);
+        let host_pressure_before = rig.plugin.value(PRESSURE);
+
+        let press_x = key_center.x.round() as i32;
+        let press_y = key_center.y.round() as i32;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: press_x,
+            y: press_y,
+            button: 1,
+            state: 0,
+        });
+        let _ = process(&rig.processor, null_mut(), 64);
+        let host_editor_overlap_active = lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7]
+            && audition_lane_note_ids(&rig.plugin, 60) == [-1000];
+        let initial_override_absent = (*rig.plugin.exchange.generation_ptr())
+            .render
+            .automation
+            .pressure_override
+        .is_none();
+
+        let bottom_target = (key_bounds.bottom() - 1.).round() as i32;
+        let top_target = (key_bounds.y + 1.).round() as i32;
+        let target_y = if bottom_target != press_y {
+            bottom_target
+        } else {
+            top_target
+        };
+        let expected_pressure = ((target_y as f32 - key_bounds.y)
+            / key_bounds.height.max(f32::EPSILON))
+        .clamp(0., 1.);
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: press_x,
+            y: target_y,
+            state: 1,
+        });
+        let pressure_commands = rig.plugin.audition_router.test_pending_commands();
+        let (pressure_command_exact, pressure_token, command_value) = match pressure_commands
+            .as_slice()
+        {
+            [audition::AuditionCommand::Pressure { token, value }] => (true, *token, *value),
+            _ => (false, 0, 0.),
+        };
+        let pressure_value_exact = command_value.to_bits() == expected_pressure.to_bits();
+        let _ = process(&rig.processor, null_mut(), 64);
+        let pressure_override = (*rig.plugin.exchange.generation_ptr())
+            .render
+            .automation
+            .pressure_override;
+        let pressure_override_exact =
+            pressure_override == Some(f64::from(expected_pressure));
+
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        let reset_commands = rig.plugin.audition_router.test_pending_commands();
+        let pressure_reset_command_exact = match reset_commands.as_slice() {
+            [
+                audition::AuditionCommand::NoteOff {
+                    token: note_token,
+                    key: 60,
+                    note_id: -1000,
+                },
+                audition::AuditionCommand::PressureReset { token: reset_token },
+            ] => *note_token == pressure_token && *reset_token == pressure_token,
+            _ => false,
+        };
+        let _ = process(&rig.processor, null_mut(), 64);
+        let pressure_reset_exact = (*rig.plugin.exchange.generation_ptr())
+            .render
+            .automation
+            .pressure_override
+        .is_none() && audition_lane_note_ids(&rig.plugin, 60).is_empty();
+        let host_note_preserved = lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+        let host_pressure_parameter_unchanged =
+            rig.plugin.value(PRESSURE).to_bits() == host_pressure_before.to_bits();
+        let patch_unchanged = rig.plugin.control.lock().unwrap().patch_json == patch_before;
+        let host_event_count = rig.recorder.0.borrow().len();
+        let _ = view_ptr.removed();
+        rig.shutdown();
+
+        KeybedPressureValidation {
+            host_editor_overlap_active,
+            initial_override_absent,
+            pressure_command_exact,
+            pressure_value_exact,
+            pressure_override_exact,
+            pressure_reset_command_exact,
+            pressure_reset_exact,
+            host_note_preserved,
+            host_pressure_parameter_unchanged,
+            patch_unchanged,
+            host_event_count,
+            pressure_value: expected_pressure,
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

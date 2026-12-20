@@ -453,6 +453,7 @@ struct Slot {
     fade: Fade,
     last: Stereo,
     released: bool,
+    pressure_override_lane: bool,
 }
 
 struct State {
@@ -577,6 +578,7 @@ pub struct ForgeNode {
     transport_anchor_tick: f64,
     transport_anchor_music: f64,
     transport_anchor_valid: bool,
+    live_pressure_override_lanes: [bool; 32],
     state: Box<State>,
 }
 
@@ -683,6 +685,7 @@ impl ForgeNode {
                 fade: Fade::default(),
                 last: [0.; 2],
                 released: false,
+                pressure_override_lane: false,
             })
             .collect();
         let state = Box::new(State {
@@ -710,6 +713,7 @@ impl ForgeNode {
             transport_anchor_tick: 0.,
             transport_anchor_music: 0.,
             transport_anchor_valid: false,
+            live_pressure_override_lanes: [false; 32],
             state,
         })
     }
@@ -817,6 +821,12 @@ pub trait Hooks {
     fn performance(&mut self) -> [f32; 3] {
         [0.; 3]
     }
+    /// Adapter-local pressure parallel to host channel pressure. Live lanes
+    /// explicitly marked plug-in-generated use this value while it is active;
+    /// host lanes always keep [`Hooks::performance`].
+    fn pressure_override(&mut self) -> Option<f32> {
+        None
+    }
     /// Supply exact plain automation bases and unclamped normalized offsets.
     fn controls(&mut self, _inputs: &mut [TrackInput; CONTROLS]) {}
     /// V6 may render oscillator two first, perform FM/ring and add sub/noise.
@@ -897,7 +907,11 @@ impl Slot {
         self.sources.lfo = frame.shared;
         self.sources.wheel = frame.performance[0];
         self.sources.bend = frame.performance[1];
-        self.sources.pressure = frame.performance[2];
+        self.sources.pressure = if self.pressure_override_lane {
+            frame.pressure_override.unwrap_or(frame.performance[2])
+        } else {
+            frame.performance[2]
+        };
         for i in 0..4 {
             if used.lfo[i] && !patch.global[i] {
                 self.sources.lfo[i] = patch.lfo(
@@ -976,6 +990,7 @@ struct ControlFrame {
     clock: Clock,
     rate: u32,
     performance: [f32; 3],
+    pressure_override: Option<f32>,
     inputs: [TrackInput; CONTROLS],
     shared: [f32; 4],
 }
@@ -1047,13 +1062,31 @@ impl ForgeNode {
         self.apply_gate(event, hooks);
     }
 
+    /// Mark one live adapter lane as plug-in-generated audition playback.
+    /// RenderState owns lane allocation; ForgeNode only carries the resulting
+    /// pressure-input ownership into the voice slot that receives the gate.
+    pub fn set_live_pressure_override_lane(&mut self, lane: u8, generated: bool) {
+        if let Some(slot) = self.live_pressure_override_lanes.get_mut(usize::from(lane)) {
+            *slot = generated;
+        }
+    }
+
     fn apply_gate(&mut self, event: Gate, hooks: &mut impl Hooks) {
+        let pressure_override_lane = match event {
+            Gate::Start { note, .. } | Gate::Retarget { note, .. } => {
+                Some(self.live_pressure_override_lanes[usize::from(note.lane).min(31)])
+            }
+            _ => None,
+        };
         let id = match event {
             Gate::Start { id, .. } | Gate::Retarget { id, .. } | Gate::Release(id) => id,
             Gate::None => return,
         };
         let index = usize::from(id.slot);
         self.state.used = self.state.used.max(index + 1);
+        if let Some(generated) = pressure_override_lane {
+            self.state.slots[index].pressure_override_lane = generated;
+        }
         self.state.slots[index].gate(event, &self.patch, self.map.sample_rate());
         hooks.gate(event);
     }
@@ -1106,10 +1139,12 @@ impl ForgeNode {
         state.transition.replace(state.last, rate);
         state.voices = Voices::prepare(rate, self.patch.voices);
         state.used = 0;
+        self.live_pressure_override_lanes = [false; 32];
         for slot in &mut state.slots {
             slot.id = None;
             slot.fade = Fade::default();
             slot.last = [0.; 2];
+            slot.pressure_override_lane = false;
         }
     }
 
@@ -1173,6 +1208,7 @@ impl ForgeNode {
             clock,
             rate,
             performance: hooks.performance(),
+            pressure_override: hooks.pressure_override(),
             inputs,
             shared,
         }
@@ -1876,6 +1912,51 @@ mod tests {
         plain.render_live(&positions, &on, &mut a, &mut ar, &mut ());
         bent.render_live(&positions, &on, &mut b, &mut br, &mut Bend);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn pressure_override_applies_only_to_marked_live_lanes_and_resets() {
+        struct Pressure(Option<f32>);
+        impl Hooks for Pressure {
+            fn performance(&mut self) -> [f32; 3] {
+                [0., 0., 0.25]
+            }
+            fn pressure_override(&mut self) -> Option<f32> {
+                self.0
+            }
+        }
+
+        let mut patch = Patch::wobble();
+        patch.routes.fill(None);
+        patch.routes[0] = Some(Route {
+            source: Source::Pressure,
+            via: None,
+            dest: ParamId(4),
+            depth: 1.,
+        });
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+        node.set_live_pressure_override_lane(1, true);
+        for (lane, key) in [(0, 60), (1, 64)] {
+            node.live_gate(
+                LiveGate::NoteOn {
+                    lane,
+                    key,
+                    velocity: 1.,
+                },
+                0,
+                &mut (),
+            );
+        }
+        let mut hook = Pressure(Some(0.75));
+        node.sample(0, &mut hook, ALL_TARGETS);
+        assert_eq!(node.state.slots[0].sources.pressure, 0.25);
+        assert_eq!(node.state.slots[1].sources.pressure, 0.75);
+
+        hook.0 = None;
+        node.sample(1, &mut hook, ALL_TARGETS);
+        assert_eq!(node.state.slots[0].sources.pressure, 0.25);
+        assert_eq!(node.state.slots[1].sources.pressure, 0.25);
     }
 
     #[test]

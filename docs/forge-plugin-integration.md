@@ -452,6 +452,20 @@ Implemented and covered by the embedded host harness:
   retires through its original exact token. These attacks/releases remain
   independent from overlapping host-owned notes and produce no patch mutation,
   host edit or undo event;
+- editor audition pressure: while the primary pointer holds a keybed key,
+  vertical movement inside that key is normalized as editor-local pressure
+  (top `0`, bottom `1`); the initial press itself leaves pressure inherited
+  from the host lane until an explicit vertical gesture. The value is
+  serialized beside audition note commands as adapter-local performance input
+  rather than host parameter automation:
+  plug-in-generated audition lanes consume the override, simultaneous
+  host-owned lanes continue consuming the host pressure automation lane, and
+  the shared engine remains the single DSP implementation. Pointer release,
+  capture cancellation, close and focus loss publish an explicit pressure
+  reset with the exact held-token release; after reset the audition lane again
+  follows host pressure. The interaction writes no host parameter, patch,
+  undo or edit event. This validates the adapter-local gesture only and does
+  not claim pressure-sensitive hardware or OS accessibility support;
 - compact LFO cycling and fixed spoken preview: the VST3 Modulation page uses
   the shared compact shape/division cycle projections rather than host-side
   scan logic. Compact controls visibly preview the next enabled canonical

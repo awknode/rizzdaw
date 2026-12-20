@@ -2,14 +2,19 @@
 mod common;
 
 use common::assert_no_alloc;
-use rizz_dsp::forge::matrix::TrackInput;
+use rizz_core::{ConstantTempoMap, TempoBpm};
+use rizz_dsp::forge::{
+    matrix::{Route, Source, TrackInput},
+    params::ParamId,
+};
 use rizz_engine::{
     forge_live::{
-        AdapterEvent, AutomationBlock, BEND, ControlHook, PANIC, PRESSURE, RenderState, SUSTAIN,
-        WHEEL, push_adapter,
+        AdapterEvent, AutomationBlock, BEND, ControlHook, PANIC, PARAM_COUNT, PRESSURE,
+        RenderState, SUSTAIN, WHEEL, push_adapter,
     },
-    forge_node::{Hooks, LiveGate},
+    forge_node::{ForgeNode, Hooks, LiveGate, Patch},
 };
+use std::sync::atomic::AtomicU64;
 
 fn note(sample: u32, channel: u8, note_id: i32, on: bool) -> AdapterEvent {
     if on {
@@ -147,6 +152,71 @@ fn full_pedal_queue() -> RenderState {
             .push(SUSTAIN, offset, if offset % 2 == 0 { 1. } else { 0. }, 256);
     }
     r
+}
+
+#[test]
+fn pressure_override_is_block_local_and_parallel_to_host_automation() {
+    let mut a = AutomationBlock::new();
+    a.push(PRESSURE, 0, 0.25, 8);
+    a.pressure_override = Some(0.75);
+    let mut tracks = [TrackInput {
+        sample: 0,
+        base_plain: 0.,
+        offset: 0.,
+    }; 7];
+    assert_no_alloc(|| {
+        let mut hook = ControlHook::new(&a);
+        hook.controls(&mut tracks);
+        assert_eq!(hook.performance()[2], 0.25);
+        assert_eq!(hook.pressure_override(), Some(0.75));
+    });
+
+    a.pressure_override = None;
+    let mut hook = ControlHook::new(&a);
+    hook.controls(&mut tracks);
+    assert_eq!(hook.performance()[2], 0.25);
+    assert_eq!(hook.pressure_override(), None);
+
+    let params: [AtomicU64; PARAM_COUNT] = std::array::from_fn(|_| AtomicU64::new(0));
+    a.pressure_override = Some(1.);
+    a.reset(&params);
+    assert_eq!(a.pressure_override, None);
+}
+
+#[test]
+fn plug_in_generated_live_lanes_use_pressure_override_and_host_lanes_do_not() {
+    let mut patch = Patch::wobble();
+    patch.routes.fill(None);
+    patch.routes[0] = Some(Route {
+        source: Source::Pressure,
+        via: None,
+        dest: ParamId(0),
+        depth: 1.,
+    });
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let mut render = RenderState::prepared(node, 512);
+    render.automation.push(PRESSURE, 0, 0.25, 64);
+    render.automation.pressure_override = Some(0.75);
+    push_adapter(&mut render, note(0, 0, 7, true));
+    push_adapter(&mut render, note(0, 15, -1000, true));
+    render.sort_adapter_events();
+    render.merge_and_convert(64);
+    let mut left = [0.; 64];
+    let mut right = [0.; 64];
+    assert!(render.render_live_block_with_cycle(0, &mut left, &mut right, None));
+    let node = render.node.as_ref().unwrap();
+    let host_cutoff = node.cutoff_hz(0);
+    let audition_cutoff = node.cutoff_hz(1);
+    assert!(audition_cutoff > host_cutoff);
+
+    render.live_events.clear();
+    render.automation.pressure_override = None;
+    let mut left = [0.; 512];
+    let mut right = [0.; 512];
+    assert!(render.render_live_block_with_cycle(64, &mut left, &mut right, None));
+    let node = render.node.as_ref().unwrap();
+    assert_eq!(node.cutoff_hz(0).to_bits(), node.cutoff_hz(1).to_bits());
 }
 
 #[test]

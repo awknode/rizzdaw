@@ -410,8 +410,10 @@ impl IAudioProcessorTrait for Plugin {
             return kResultOk;
         }
         render.adapter_events.clear();
-        self.audition_router
+        let audition_pressure = self
+            .audition_router
             .process_audio(render, frames, reset_generation);
+        render.automation.pressure_override = audition_pressure.map(f64::from);
         if self.events_in.load(Relaxed) {
             unsafe { collect_events(render, data.inputEvents, frames) };
         }
