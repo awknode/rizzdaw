@@ -24,7 +24,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | H | `3a452530d5156897fd35fd58c1068b24e546de14` combined Studio through focus, macro persistence, browser and lint repairs |
 | D | `0b91a25b01ec93a4d83bce4cce0e9ddd8d27798f` playable Studio including viewport and voice/glide |
 | V | `535310dd3dc3d0841e90a678c73fd5733d298d9c` [IF-PAIR final](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732), VM `2002fba1a83c2e4f3e42645e53472b283f469fe6` only |
-| E | `65257228900c3b30f2e15ed87a351ac4324429bd` [IF-STACK-11](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879938414) VM `811201201db3e7d8c58d225922a6c4a7b7018b76` |
+| E | `c6e8ff3e7117e3e3a907060856b1d6ad0ac3f629` [IF-LANE-27](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7880317981) VM `3c3f4e8344f6d2aa7afd7067a1200c79a420e821` |
 | Q | `a5048ffe32d82e83d9149a7f08ed623b6dac8d06` Low Tide, gate-counting score worker and two pressure recipes |
 | T | `74a13c755a6e95f081a236416aa33fc260d8164b` daily-driver integration through user bank snapshots and deferred drum publication |
 | L | `ac6dc72d36d6b96960cb0f28da7011120b21aae7` [Studio picker](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867199708), I VM verified |
@@ -125,8 +125,8 @@ Own `task/forge-shared-ui`, shared VM and reference harness. Ship compact/expand
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-LANE-27 | ACTIVE | E | [Shared automation units](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879950910), curve accessibility and discrete changes. | Both hosts |
-| IF-GATES-28 | READY | B | Shared held-note readout vectors: overlapping owners, sustain and blur. | Both hosts |
+| IF-GATES-28 | ACTIVE | E | [Shared held-note readout vectors](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7880325857): overlapping owners, sustain and blur. | Both hosts |
+| IF-INTERVAL-39 | READY | E | Use physical lane values to describe an automation selection: ticks and musical duration, actual point count, endpoint exclusions, empty pickups and range extrema. Verify against half-open host selections. | Both hosts |
 | IF-BANKERR-29 | READY | B | Import diagnostics: unsupported version, invalid recipe, absent origin and malformed session. | Both hosts |
 | IF-CUTOFF-30 | READY | B | Filter cutoff pointer-to-Hz and normalized mapping vectors, log scale and visible units. | Both hosts |
 | IF-PITCH-31 | READY | B | Shared pitch readout in semitones/cents with signed zero and exact-entry roundtrip for existing tuning controls. | Both hosts |
@@ -146,9 +146,9 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-MARKER-245 | ACTIVE | H | [Engineering successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880277310) `4a23ac7ee01899a7305d8dc6af3d4b721e869753`: malformed live markers, Studio admission and CLI refusal, source preservation. Carry [242](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880254287). | Linux |
+| RE-LATE-243 | ACTIVE | H | [After 245](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880318546): late drum onset at a non-integral bar offset, compare 44.1 vs 48 kHz over 32 placements at 118 and 114 BPM; quantify cumulative drift vs per-bar rounding. | Linux |
 | RE-PAIR-246 | READY | H | [Test-only successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880305574) `b946435e5fce16cfe726fe897494dc1d87689157`: alternating control cache vs canonical output, guarded stereo and release timing. Carry [244](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880284868). | Linux |
-| RE-LATE-243 | READY | H | Late drum onset at a non-integral bar offset: compare 44.1 vs 48 kHz over 32 placements; quantify cumulative drift vs per-bar rounding. | Linux |
+| RE-BEND-247 | READY | H | Example-only successor `5d7321b1c235222c50a64ec4cb2605b161eb6d3b`: warm serialized release forge_capacity --bend, 48 kHz / 256 / eight instruments. Compare flat, fixed offset, moving bend, wheel + pressure and full expression timing and per-pass hashes against 244. | Linux |
 | RE-NEST-229 | READY | K | Nested groups, parallel dry and PDC: compare single-pass output vs T for fractional-bar trim. | Linux |
 | RE-PULSE-230 | READY | K | Echo/reverb impulse across pre-roll, verify first and last 4096 master samples vs full render and each tap length. | Linux |
 | RE-ARCHIVE-231 | READY | T | Collect generated MIDI, imports and drums, relocate with old path unavailable; compare relative locations and rendered hashes. | QA |
