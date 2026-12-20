@@ -77,6 +77,31 @@ pub(super) struct Morph {
     mix: f32,
 }
 
+#[cfg(test)]
+impl Morph {
+    pub(super) fn frame_pair(self) -> (usize, f32) {
+        (self.base / LEVELS, self.mix)
+    }
+}
+
+#[cfg(test)]
+impl Tables {
+    pub(super) fn trial_frames(&self) -> usize {
+        self.last_frame as usize + 1
+    }
+
+    // Worker trial: read the actual integer cells. A normalized position
+    // computed from a frame index need not multiply back to that index.
+    // Do not flush subnormals until BOTH interpolation axes have run.
+    pub(super) fn trial_cell(&self, frame: usize, level: usize, cell: usize) -> f32 {
+        let base = frame * LEVELS + level;
+        match &self.storage {
+            Storage::Polynomials(rows) => rows[base * CYCLE + cell][0],
+            Storage::Samples(cycles) => cycles[base][cell],
+        }
+    }
+}
+
 // One coordinate per oscillator, shared by all its lanes. The default key
 // (position +0, last frame 0) really does map to base 0 and mix +0. No
 // sample data or references survive a change of bank.

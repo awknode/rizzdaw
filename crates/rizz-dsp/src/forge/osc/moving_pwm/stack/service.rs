@@ -2,6 +2,7 @@
 //! for every mip, once per immutable bank. The corrected scalar reader is
 //! the control; the uncorrected reader remains a separate timing baseline.
 use super::*;
+mod morph;
 
 const LEVELS: usize = CYCLE.ilog2() as usize;
 
@@ -45,31 +46,33 @@ impl<'a> Seams<'a> {
             return lane.sample::<true>(p);
         }
         let raw = lane.sample::<false>(p);
-        let width = 0.5 - 0.49 * p.amount;
-        let motion = width - lane.previous_width;
-        lane.previous_width = width;
-        let wrap = p.phase.min(1. - p.phase);
-        let junction = (p.phase - width).abs();
-        let rate = lane.rate.abs();
-        let relative = (lane.rate - motion).abs();
-        let at_wrap = wrap < RADIUS * rate;
-        let at_junction = junction < RADIUS * relative;
-        if !at_wrap && !at_junction {
-            return raw;
-        }
-        let jump = 0.5 / width - 0.5 / (1. - width);
-        let mut y = f64::from(raw);
-        if at_wrap {
-            y += self.derivative(lane.mip, 0) * jump * rate * lane.kernel.value(wrap / rate);
-        }
-        if at_junction {
-            y += self.derivative(lane.mip, 1)
-                * -jump
-                * relative
-                * lane.kernel.value(junction / relative);
-        }
-        y as f32
+        correct(lane, p, raw, |mip, seam| self.derivative(mip, seam))
     }
+}
+
+#[inline]
+fn correct(lane: &mut Lane<'_>, p: Point, raw: f32, derivative: impl Fn(Mip, usize) -> f64) -> f32 {
+    let width = 0.5 - 0.49 * p.amount;
+    let motion = width - lane.previous_width;
+    lane.previous_width = width;
+    let wrap = p.phase.min(1. - p.phase);
+    let junction = (p.phase - width).abs();
+    let rate = lane.rate.abs();
+    let relative = (lane.rate - motion).abs();
+    let at_wrap = wrap < RADIUS * rate;
+    let at_junction = junction < RADIUS * relative;
+    if !at_wrap && !at_junction {
+        return raw;
+    }
+    let jump = 0.5 / width - 0.5 / (1. - width);
+    let mut y = f64::from(raw);
+    if at_wrap {
+        y += derivative(lane.mip, 0) * jump * rate * lane.kernel.value(wrap / rate);
+    }
+    if at_junction {
+        y += derivative(lane.mip, 1) * -jump * relative * lane.kernel.value(junction / relative);
+    }
+    y as f32
 }
 
 #[test]

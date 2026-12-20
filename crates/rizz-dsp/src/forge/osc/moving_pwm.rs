@@ -59,13 +59,17 @@ struct Lane<'a> {
 
 impl Lane<'_> {
     fn sample<const CORRECT: bool>(&mut self, p: Point) -> f32 {
+        self.at_morph::<CORRECT>(p, Morph::default())
+    }
+
+    fn at_morph<const CORRECT: bool>(&mut self, p: Point, morph: Morph) -> f32 {
         let raw = read_warped(
             self.bank,
             p.phase,
             self.rate,
             Warp::PulseWidth,
             p.amount,
-            Morph::default(),
+            morph,
             &mut self.mip,
         );
         if !CORRECT {
@@ -85,12 +89,8 @@ impl Lane<'_> {
         ] {
             if distance < RADIUS * speed {
                 let h = 1. / CYCLE as f64;
-                let mut at = |x| {
-                    f64::from(
-                        self.bank
-                            .read(x, Morph::default(), self.rate * fast, &mut self.mip),
-                    )
-                };
+                let mut at =
+                    |x| f64::from(self.bank.read(x, morph, self.rate * fast, &mut self.mip));
                 let derivative = (at(seam + h) - at(seam - h)) / (2. * h);
                 y += derivative * change * speed * self.kernel.value(distance / speed);
             }
