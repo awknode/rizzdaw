@@ -818,6 +818,12 @@ impl ForgeNode {
 /// Preallocated host extensions. Methods run synchronously on the render thread.
 /// Keep one instance per node and transfer compatible extension state alongside it.
 pub trait Hooks {
+    // The experiment can replace only the conversion of a *changed* pitch.
+    // Production is still a direct call with no scratch or extra dispatch.
+    #[cfg(test)]
+    fn pitch_cycles(&mut self, pitch: f32, rate: u32) -> f64 {
+        canonical_cycles(pitch, rate)
+    }
     fn seek(&mut self, _frame: i64) {}
     fn gate(&mut self, _event: Gate) {}
     /// Current normalized performance controls: wheel [0,1], bend [-1,1],
@@ -850,6 +856,11 @@ pub trait Hooks {
     }
 }
 impl Hooks for () {}
+
+#[inline]
+pub(crate) fn canonical_cycles(pitch: f32, rate: u32) -> f64 {
+    440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(rate)
+}
 
 pub struct VoiceFrame<'a> {
     pub id: VoiceId,
@@ -1287,8 +1298,11 @@ impl ForgeNode {
             let slot = &mut state.slots[j];
             if slot.pitch != pitch {
                 slot.pitch = pitch;
-                slot.cycles =
-                    440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(frame.rate);
+                #[cfg(test)]
+                let cycles = hooks.pitch_cycles(pitch, frame.rate);
+                #[cfg(not(test))]
+                let cycles = canonical_cycles(pitch, frame.rate);
+                slot.cycles = cycles;
             }
             let raw = hooks.oscillators(VoiceFrame {
                 id,

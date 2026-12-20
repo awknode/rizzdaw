@@ -63,11 +63,55 @@ impl Hooks for BlockControls<'_> {
 const N: usize = 256;
 const BEAT: usize = 24_000;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trial {
+    Controls,
+    Pitch,
+}
+
+// Overlapping releases and new attacks can have the exact same bent pitch.
+// Reuse only the conversion: oscillators, filters, glides and envelopes must
+// stay independent. A collision (including gliding notes in one semitone)
+// costs a miss, never a quantized frequency. One hook lasts one block.
+struct PitchMemo<'a> {
+    live: ControlHook<'a>,
+    slots: [(u32, u32, f64); 16],
+    hits: usize,
+    misses: usize,
+}
+
+impl Hooks for PitchMemo<'_> {
+    fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+        self.live.controls(inputs);
+    }
+
+    fn performance(&mut self) -> [f32; 3] {
+        self.live.performance()
+    }
+
+    fn pitch_cycles(&mut self, pitch: f32, rate: u32) -> f64 {
+        let entry = &mut self.slots[(pitch as i32 as usize) & 15];
+        if entry.0 == pitch.to_bits() && entry.1 == rate {
+            self.hits += 1;
+        } else {
+            self.misses += 1;
+            *entry = (
+                pitch.to_bits(),
+                rate,
+                crate::forge_node::canonical_cycles(pitch, rate),
+            );
+        }
+        entry.2
+    }
+}
+
 struct Part {
     generation: Box<Generation>,
     root: u8,
     left: [f32; N],
     right: [f32; N],
+    hits: usize,
+    misses: usize,
 }
 
 impl Part {
@@ -85,16 +129,18 @@ impl Part {
             root: 36 + 12 * ((i / 2) % 3) as u8,
             left: [0.; N],
             right: [0.; N],
+            hits: 0,
+            misses: 0,
         }
     }
 
     // Prepare the same four-chord release score and automation density as
     // forge_capacity. The timed region below covers only the live renderer.
-    fn prepare(&mut self, base: usize, frames: usize, dense: bool) {
+    fn prepare(&mut self, base: usize, frames: usize, dense: bool, bend_only: bool) {
         let state = &mut self.generation.render;
         state.adapter_events.clear();
         state.automation.reset(&self.generation.params.values);
-        if dense {
+        if dense || bend_only {
             for start in (0..frames).step_by(8) {
                 let offset = (start + 8).min(frames) - 1;
                 let x = (((base + offset) % (2 * BEAT)) as f64 / BEAT as f64 - 1.).abs();
@@ -106,6 +152,11 @@ impl Part {
                     (PRESSURE, 1. - x),
                     (BEND, 0.46 + 0.08 * x),
                 ] {
+                    let value = if bend_only && i != BEND {
+                        state.automation.initial[i]
+                    } else {
+                        value
+                    };
                     state
                         .automation
                         .push(i, offset as i32, value, frames as i32);
@@ -147,10 +198,10 @@ impl Part {
         state.merge_and_convert(frames as i32);
     }
 
-    fn render(&mut self, base: usize, frames: usize, cached: bool) -> bool {
+    fn render(&mut self, base: usize, frames: usize, trial: Option<Trial>) -> bool {
         let state = &mut self.generation.render;
         let output = (&mut self.left[..frames], &mut self.right[..frames]);
-        if !cached {
+        if trial.is_none() {
             return state.render_live_block(base as i64, output.0, output.1);
         }
         let Some(node) = &mut state.node else {
@@ -161,6 +212,18 @@ impl Part {
             *at = (base + i) as i64;
         }
         state.frame = (base + frames) as i64;
+        if trial == Some(Trial::Pitch) {
+            let mut hook = PitchMemo {
+                live: ControlHook::new(&state.automation),
+                slots: [(0, 0, 0.); 16],
+                hits: 0,
+                misses: 0,
+            };
+            node.render_live(positions, &state.live_events, output.0, output.1, &mut hook);
+            self.hits += hook.hits;
+            self.misses += hook.misses;
+            return true;
+        }
         let mut hook = BlockControls::new(&state.automation);
         let mask = hook.queued;
         node.probe_live_controls(positions, &state.live_events, output, &mut hook, mask);
@@ -180,7 +243,7 @@ impl Part {
     }
 }
 
-fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool) {
+fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Trial) {
     let mut control = ControlState::new(Arc::new(ParameterBank::new(array::from_fn(
         default_normalized,
     ))));
@@ -207,13 +270,19 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool) {
                 if irregular && block == 7 {
                     part.generation.params.values[2].store(0.125f64.to_bits(), Relaxed);
                 }
-                part.prepare(base, frames, if irregular { block % 3 == 0 } else { dense });
+                let moving = if irregular { block % 3 == 0 } else { dense };
+                part.prepare(
+                    base,
+                    frames,
+                    moving,
+                    !moving && trial == Trial::Pitch && (!irregular || block % 3 == 1),
+                );
             }
             let (valid, elapsed) = alloc_guard::assert_no_alloc(|| {
                 let start = Instant::now();
                 let mut ok = true;
                 for part in &mut pair[side] {
-                    ok &= part.render(base, frames, side == 1);
+                    ok &= part.render(base, frames, (side == 1).then_some(trial));
                 }
                 (ok, start.elapsed().as_nanos())
             });
@@ -242,6 +311,12 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool) {
         base += frames;
     }
     assert!(sounded.into_iter().all(|active| active));
+    if trial == Trial::Pitch {
+        let hits = pair[1].iter().map(|p| p.hits).sum::<usize>();
+        let misses = pair[1].iter().map(|p| p.misses).sum::<usize>();
+        assert!(hits > 0 && misses > 0, "unexercised pitch cache");
+        println!("pitch conversions reused={hits} evaluated={misses} parts={parts}");
+    }
     if !irregular {
         for (side, mut samples) in times.into_iter().enumerate() {
             samples.sort_unstable();
@@ -253,7 +328,7 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool) {
                 .filter(|&&ns| ns * 48_000 > N as u128 * 1_000_000_000)
                 .count();
             println!(
-                "dense={dense} cached={} n={n} mean_us={mean:.2} p50={:.2} p95={:.2} p99={:.2} max={:.2} misses={misses}",
+                "trial={trial:?} parts={parts} dense={dense} cached={} n={n} mean_us={mean:.2} p50={:.2} p95={:.2} p99={:.2} max={:.2} misses={misses}",
                 side == 1,
                 us(50),
                 us(95),
@@ -266,13 +341,38 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool) {
 
 #[test]
 fn block_controls_match_across_edits_releases_and_irregular_callbacks() {
-    compare(2, 255, false, true);
+    compare(2, 255, false, true, Trial::Controls);
 }
 
 #[test]
 #[ignore = "serialized release measurement only"]
 fn paired_control_service_time() {
     for dense in [false, true] {
-        compare(8, 48_000usize.div_ceil(N) + 1125, dense, false);
+        compare(
+            8,
+            48_000usize.div_ceil(N) + 1125,
+            dense,
+            false,
+            Trial::Controls,
+        );
+    }
+}
+
+#[test]
+fn pitch_memo_matches_irregular_bend_and_release_overlap() {
+    compare(2, 560, false, true, Trial::Pitch);
+}
+
+#[test]
+#[ignore = "serialized paired release measurement; dense=false is bend only"]
+fn pitch_memo_service_time() {
+    for dense in [false, true] {
+        compare(
+            8,
+            48_000usize.div_ceil(N) + 1125,
+            dense,
+            false,
+            Trial::Pitch,
+        );
     }
 }
