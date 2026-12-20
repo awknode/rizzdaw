@@ -6515,7 +6515,13 @@ fn oscillator_sections_expose_independent_state_frames_and_pitch_labels() {
     assert_eq!(osc1.preview.position, 0.75);
     assert_eq!(osc2.preview.position, 0.25);
     assert_ne!(osc1.preview.samples, osc2.preview.samples);
-    assert!(osc1.tuning_text.contains("detune 25.00 cents"));
+    assert!(
+        h.query_all_by_label_contains("detune +0 st 25.00 ct")
+            .count()
+            >= 1,
+        "visible oscillator pitch readout is missing"
+    );
+    assert!(osc1.tuning_text.contains("detune +0 st 25.00 ct"));
     assert!(osc1.tuning_text.contains("curve 2.000 r"));
     assert_eq!(osc1.tuning_controls[1].unit, "cents");
     assert_eq!(osc1.tuning_controls[2].unit, "r");

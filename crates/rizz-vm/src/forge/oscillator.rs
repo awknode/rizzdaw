@@ -11,6 +11,7 @@ use super::control::{
     ControlSection, LogicalPoint, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
     ROTARY_CONTROL_EXPANDED_SIZE, Role, ScalarControl,
 };
+use super::pitch::pitch_readout;
 use rizz_dsp::forge::{params::Taper, recipes};
 use serde::Serialize;
 
@@ -395,10 +396,6 @@ fn stack_lane_values(
     (offset, detune, pan, centre, gain)
 }
 
-fn format_signed_cents(value: f32) -> String {
-    format!("{:+.2} ct", value)
-}
-
 fn format_stack_pan(value: f32) -> String {
     if value.abs() < 0.005 {
         "centre".into()
@@ -431,7 +428,9 @@ fn oscillator_stack_view(
             plot.x + inset + (plot.width - inset * 2.).max(0.) * stereo_position,
             plot.y + inset + (plot.height - inset * 2.).max(0.) * tuning_position,
         );
-        let tuning_text = format_signed_cents(detune);
+        let tuning_text = pitch_readout(f64::from(detune))
+            .map(|pitch| pitch.text)
+            .unwrap_or_else(|_| "pitch unavailable".into());
         let pan_text = format_stack_pan(pan);
         lanes.push(OscillatorStackLaneView {
             index,
@@ -472,7 +471,7 @@ fn oscillator_stack_view(
         plot_bounds: frame.stack_plot_bounds,
         lanes,
         lane_count_text,
-        axis_text: "vertical ±100 ct · horizontal stereo spread".into(),
+        axis_text: "vertical ±1 st · horizontal stereo spread".into(),
         accessibility_label: format!("Oscillator {oscillator} unison stack display"),
         accessibility_help: format!(
             "Per-lane unison tuning and stereo spread from base patch values before time-varying modulation. Positive tuning is upward; left and right show stereo position. {lane_text}."
@@ -662,18 +661,26 @@ pub fn oscillator_section_view_with_frames(
         primary_controls[1].value_text,
         tuning_controls[0].value_text,
     );
+    let detune_pitch = pitch_readout(tuning_controls[1].physical_value);
+    let detune_pitch_text = detune_pitch
+        .as_ref()
+        .map(|pitch| pitch.text.as_str())
+        .unwrap_or("pitch unavailable");
+    let detune_pitch_accessibility = detune_pitch
+        .as_ref()
+        .map(|pitch| pitch.accessibility_text.as_str())
+        .unwrap_or("pitch unavailable");
     let tuning_text = format!(
-        "detune {} · curve {} r · spread {}",
-        tuning_controls[1].value_text, tuning_controls[2].value_text, tuning_controls[3].value_text,
+        "detune {detune_pitch_text} · curve {} r · spread {}",
+        tuning_controls[2].value_text, tuning_controls[3].value_text,
     );
     let accessibility_status = format!(
-        "Oscillator {n}: table {table_name}, position {}, level {}. Warp mode {}, amount {}. Unison {}, detune {}, curve {} r.",
+        "Oscillator {n}: table {table_name}, position {}, level {}. Warp mode {}, amount {}. Unison {}, detune {detune_pitch_accessibility}, curve {} r.",
         primary_controls[0].value_text,
         primary_controls[1].value_text,
         warp_mode.value,
         primary_controls[2].value_text,
         tuning_controls[0].value_text,
-        tuning_controls[1].value_text,
         tuning_controls[2].value_text,
     );
     let direct_key = oscillator_key(n, "pos")

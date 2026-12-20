@@ -77,6 +77,7 @@ use super::performance::{
     performance_mapping_transaction_begin, performance_mapping_transaction_set_position,
     performance_mapping_type, performance_mapping_view,
 };
+use super::pitch::{parse_pitch_cents, pitch_readout};
 use super::touch::{
     AUDITION_DEFAULT_KEY, AUDITION_DEFAULT_VELOCITY, AUDITION_HARD_VELOCITY,
     AUDITION_SOFT_VELOCITY, AuditionHoldToken, AuditionIntent, AuditionTouch, audition_note_name,
@@ -2542,6 +2543,46 @@ pub fn validate_filter_response_vectors(
 
 /// Canonical machine-readable result of the cohesive oscillator section
 /// vectors. The views are serializable host-neutral state; native painting,
+/// One signed semitone/cent readout case. `roundtrip_cents` reparses the
+/// exact canonical visible text so hosts can compare presentation and exact
+/// entry without duplicating a formatter or parser.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PitchReadoutVector {
+    pub input_cents: f64,
+    pub negative: bool,
+    pub semitones: u64,
+    pub remainder_cents: f64,
+    pub text: String,
+    pub accessibility_text: String,
+    pub roundtrip_cents: f64,
+    pub roundtrip_error: f64,
+}
+
+/// Canonical detune exact-entry evidence. The base control remains the
+/// canonical nonnegative outer-unison detune amount; negative composite input
+/// is therefore rejected without mutation, while signed readouts remain
+/// available for per-lane pitch display.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PitchExactEntryVectorReport {
+    pub canonical_input: &'static str,
+    pub canonical_normalized: f64,
+    pub canonical_readout: String,
+    pub semitone_input: &'static str,
+    pub semitone_normalized: f64,
+    pub semitone_readout: String,
+    pub maximum_input: &'static str,
+    pub maximum_normalized: f64,
+    pub maximum_readout: String,
+    pub localized_composite_input: &'static str,
+    pub localized_composite_normalized: f64,
+    pub negative_rejected_nonmutating: bool,
+    pub malformed_rejected_nonmutating: bool,
+    pub retry_committed: bool,
+    pub retry_normalized: f64,
+    pub retry_readout: String,
+    pub visible_text_reparse_matches: bool,
+}
+
 /// scrolling, focus delivery, undo and publication remain consumer-owned.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct OscillatorSectionVectorReport {
@@ -2582,6 +2623,10 @@ pub struct OscillatorSectionVectorReport {
     pub pitch_feedback: String,
     pub pitch_detune_normalized: f64,
     pub pitch_curve_normalized: f64,
+    pub pitch_readout_cases: Vec<PitchReadoutVector>,
+    pub pitch_readout_exact: bool,
+    pub pitch_exact_entry: PitchExactEntryVectorReport,
+    pub pitch_exact_entry_exact: bool,
     pub stale_frame_bank_rejected: bool,
     pub default_stack_lane_count: usize,
     pub default_stack_single_centered: bool,
@@ -2614,6 +2659,108 @@ fn commit_scalar_reset(draft: &mut Draft, key: &str) -> Result<f64, String> {
     ScalarControl::bind(draft, key)
         .map(|control| control.normalized())
         .ok_or_else(|| format!("oscillator vector missing reset control {key}"))
+}
+
+fn pitch_readout_vector(cents: f64) -> Result<PitchReadoutVector, String> {
+    let readout = pitch_readout(cents)?;
+    let roundtrip_cents = parse_pitch_cents(&readout.text)?;
+    Ok(PitchReadoutVector {
+        input_cents: cents,
+        negative: readout.negative,
+        semitones: readout.semitones,
+        remainder_cents: readout.remainder_cents,
+        text: readout.text,
+        accessibility_text: readout.accessibility_text,
+        roundtrip_cents,
+        roundtrip_error: (roundtrip_cents - cents).abs(),
+    })
+}
+
+fn commit_fresh_detune_entry(target: Target, text: &str) -> Result<(f64, String), String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let normalized = commit_type_normalized(&mut draft, "osc1.detune", text)?;
+    let readout = ScalarControl::bind(&draft, "osc1.detune")
+        .ok_or("pitch vector missing exact-entry control")?
+        .readout();
+    Ok((normalized, readout))
+}
+
+fn rejected_detune_entry_nonmutating(target: Target, text: &str) -> Result<bool, String> {
+    let mut draft = fresh_vector_draft(target)?;
+    let opening = draft.patch().clone();
+    let mut transaction = ScalarTransaction::begin(&draft, "osc1.detune")
+        .ok_or("pitch vector missing rejected exact-entry transaction")?;
+    if transaction
+        .change(&mut draft, Gesture::Type(text.into()))
+        .is_ok()
+    {
+        return Err(format!("pitch exact entry unexpectedly accepted {text}"));
+    }
+    Ok(draft.patch() == &opening)
+}
+
+fn validate_pitch_exact_entry_vectors(
+    target: Target,
+) -> Result<PitchExactEntryVectorReport, String> {
+    let canonical_input = "+0 st 25.00 ct";
+    let (canonical_normalized, canonical_readout) =
+        commit_fresh_detune_entry(target, canonical_input)?;
+    let semitone_input = "0.5 st";
+    let (semitone_normalized, semitone_readout) =
+        commit_fresh_detune_entry(target, semitone_input)?;
+    let maximum_input = "1 st";
+    let (maximum_normalized, maximum_readout) = commit_fresh_detune_entry(target, maximum_input)?;
+    let localized_composite_input = "+0 st 25,00 ct";
+    let (localized_composite_normalized, _) =
+        commit_fresh_detune_entry(target, localized_composite_input)?;
+    let negative_rejected_nonmutating = rejected_detune_entry_nonmutating(target, "-0 st 1 ct")?;
+
+    let mut retry_draft = fresh_vector_draft(target)?;
+    let retry_opening = retry_draft.patch().clone();
+    let mut retry_transaction = ScalarTransaction::begin(&retry_draft, "osc1.detune")
+        .ok_or("pitch vector missing retry exact-entry transaction")?;
+    if retry_transaction
+        .change(&mut retry_draft, Gesture::Type("0 st bananas ct".into()))
+        .is_ok()
+    {
+        return Err("malformed pitch exact entry unexpectedly committed".into());
+    }
+    let malformed_rejected_nonmutating = retry_draft.patch() == &retry_opening;
+    retry_transaction.change(
+        &mut retry_draft,
+        Gesture::Type(semitone_input.replace("0.5", "0.25")),
+    )?;
+    let retry_end = retry_transaction.commit(&mut retry_draft)?;
+    let retry_control = ScalarControl::bind(&retry_draft, "osc1.detune")
+        .ok_or("pitch vector missing retry exact-entry control")?;
+    let retry_normalized = retry_control.normalized();
+    let retry_readout = retry_control.readout();
+    let retry_committed = matches!(retry_end, ScalarGestureEnd::Commit { changed: true });
+    let reparsed = parse_pitch_cents(&canonical_readout)?;
+    let visible_text_reparse_matches = (reparsed - 25.).abs() <= VECTOR_EPSILON
+        && rizz_dsp::forge::params::V1::get("osc1.detune")
+            .and_then(|descriptor| descriptor.normalize(reparsed))
+            .is_some_and(|x| (x - canonical_normalized) <= VECTOR_EPSILON);
+
+    Ok(PitchExactEntryVectorReport {
+        canonical_input,
+        canonical_normalized,
+        canonical_readout,
+        semitone_input,
+        semitone_normalized,
+        semitone_readout,
+        maximum_input,
+        maximum_normalized,
+        maximum_readout,
+        localized_composite_input,
+        localized_composite_normalized,
+        negative_rejected_nonmutating,
+        malformed_rejected_nonmutating,
+        retry_committed,
+        retry_normalized,
+        retry_readout,
+        visible_text_reparse_matches,
+    })
 }
 
 /// Validate compact/expanded geometry, focus order, canonical source/tuning
@@ -2788,7 +2935,7 @@ pub fn validate_oscillator_section_vectors(
         && compact.stack.lanes[0].detune_cents == 0.
         && compact.stack.lanes[0].pan == 0.
         && compact.stack.lanes[0].gain == 1.
-        && compact.stack.lanes[0].tuning_text == "+0.00 ct"
+        && compact.stack.lanes[0].tuning_text == "+0 st 0.00 ct"
         && compact.stack.lanes[0].pan_text == "centre";
     if !default_stack_single_centered {
         return Err("single-lane oscillator stack is not centered".into());
@@ -2912,7 +3059,7 @@ pub fn validate_oscillator_section_vectors(
     let pitch_feedback = pitch_view.tuning_text.clone();
     if (pitch_detune_normalized - 0.25).abs() > VECTOR_EPSILON
         || (pitch_curve_normalized - 0.75).abs() > VECTOR_EPSILON
-        || !pitch_feedback.contains("detune 25.00 cents")
+        || !pitch_feedback.contains("detune +0 st 25.00 ct")
         || !pitch_feedback.contains("curve 2.000 r")
     {
         return Err("oscillator pitch-unit feedback mismatch".into());
@@ -2948,11 +3095,11 @@ pub fn validate_oscillator_section_vectors(
     let stack_accessibility_lists_all_lanes = pitch_view
         .stack
         .accessibility_help
-        .contains("lane 1: -25.00 ct, L 50%")
+        .contains("lane 1: -0 st 25.00 ct, L 50%")
         && pitch_view
             .stack
             .accessibility_help
-            .contains("lane 16: +25.00 ct, R 50%")
+            .contains("lane 16: +0 st 25.00 ct, R 50%")
         && pitch_view
             .stack
             .accessibility_help
@@ -2965,7 +3112,7 @@ pub fn validate_oscillator_section_vectors(
     let zero_detune_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
     let zero_detune_all_centered = zero_detune_view.stack.lanes.iter().all(|lane| {
         lane.detune_cents == 0.
-            && lane.tuning_text == "+0.00 ct"
+            && lane.tuning_text == "+0 st 0.00 ct"
             && (lane.center.y - zero_detune_view.frame.stack_plot_bounds.center().y).abs()
                 < VECTOR_EPSILON as f32
     });
@@ -2999,6 +3146,47 @@ pub fn validate_oscillator_section_vectors(
         &canonical_frames,
     )
     .is_err();
+
+    let pitch_inputs = [-100., -25., 0., 10., 33.33, 100.];
+    let mut pitch_readout_cases = Vec::with_capacity(pitch_inputs.len());
+    for cents in pitch_inputs {
+        pitch_readout_cases.push(pitch_readout_vector(cents)?);
+    }
+    let pitch_readout_exact = pitch_readout_cases
+        .iter()
+        .map(|case| case.text.as_str())
+        .eq([
+            "-1 st 0.00 ct",
+            "-0 st 25.00 ct",
+            "+0 st 0.00 ct",
+            "+0 st 10.00 ct",
+            "+0 st 33.33 ct",
+            "+1 st 0.00 ct",
+        ])
+        && pitch_readout_cases
+            .iter()
+            .all(|case| case.roundtrip_error <= VECTOR_EPSILON);
+    if !pitch_readout_exact {
+        return Err("oscillator signed pitch readout vector mismatch".into());
+    }
+    let pitch_exact_entry = validate_pitch_exact_entry_vectors(target)?;
+    let pitch_exact_entry_exact = (pitch_exact_entry.canonical_normalized - 0.25).abs()
+        <= VECTOR_EPSILON
+        && pitch_exact_entry.canonical_readout == "25.00 cents"
+        && (pitch_exact_entry.semitone_normalized - 0.5).abs() <= VECTOR_EPSILON
+        && pitch_exact_entry.semitone_readout == "50.00 cents"
+        && pitch_exact_entry.maximum_normalized == 1.
+        && pitch_exact_entry.maximum_readout == "100.00 cents"
+        && (pitch_exact_entry.localized_composite_normalized - 0.25).abs() <= VECTOR_EPSILON
+        && pitch_exact_entry.negative_rejected_nonmutating
+        && pitch_exact_entry.malformed_rejected_nonmutating
+        && pitch_exact_entry.retry_committed
+        && (pitch_exact_entry.retry_normalized - 0.25).abs() <= VECTOR_EPSILON
+        && pitch_exact_entry.retry_readout == "25.00 cents"
+        && pitch_exact_entry.visible_text_reparse_matches;
+    if !pitch_exact_entry_exact {
+        return Err("oscillator pitch exact-entry vector mismatch".into());
+    }
 
     Ok(OscillatorSectionVectorReport {
         compact,
@@ -3038,6 +3226,10 @@ pub fn validate_oscillator_section_vectors(
         pitch_feedback,
         pitch_detune_normalized,
         pitch_curve_normalized,
+        pitch_readout_cases,
+        pitch_readout_exact,
+        pitch_exact_entry,
+        pitch_exact_entry_exact,
         stale_frame_bank_rejected,
         default_stack_lane_count,
         default_stack_single_centered,

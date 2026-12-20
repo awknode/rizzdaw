@@ -3,6 +3,7 @@
 //! The model owns canonical wire conversion, stepping, reset, formatting and
 //! accessibility text. Hosts still own drawing, focus, gestures, undo and
 //! publication.
+use super::pitch::parse_pitch_cents;
 use super::{Draft, Target, json};
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper, V1};
 use serde::Serialize;
@@ -705,6 +706,14 @@ pub fn parse_plain(d: &Descriptor, text: &str) -> Result<f64, String> {
         return Err(format!("Enter a continuous value for {}", d.key));
     }
     let text = text.trim();
+    if d.unit == "cents" {
+        let plain = parse_pitch_cents(text)
+            .map_err(|_| format!("Enter pitch as semitones/cents for {}", d.key))?;
+        if d.normalize(plain).is_none() {
+            return Err(format!("Outside control range: {}", d.key));
+        }
+        return Ok(plain.clamp(f64::from(d.min), f64::from(d.max)));
+    }
     let normalized = text.replace('−', "-").to_ascii_lowercase();
     let mut body = normalized.as_str();
     let mut factor = 1.;
