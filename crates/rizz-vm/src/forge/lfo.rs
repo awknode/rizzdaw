@@ -907,6 +907,50 @@ pub struct LfoRateIncrementView {
     pub focus_order: usize,
 }
 
+/// Whether host tempo is available for audible-duration conversion in the
+/// synchronized-division stepper. Ordering never depends on tempo because all
+/// canonical divisions share the same 960-PPQ musical grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncDivisionTempoState {
+    Available,
+    Unavailable,
+}
+
+/// One synchronized division in audible-duration order. `ticks` is the exact
+/// canonical musical period; `seconds` and `hz` are host-tempo conversion
+/// evidence and are absent rather than approximated when tempo is unavailable.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncDivisionStepView {
+    pub value: String,
+    pub wire: Value,
+    pub ticks: i64,
+    pub order_index: usize,
+    pub seconds: Option<f64>,
+    pub hz: Option<f64>,
+    pub duration_text: String,
+    pub duration_accessibility_text: String,
+    pub selected: bool,
+    pub enabled: bool,
+    pub disabled_reason: Option<String>,
+}
+
+/// Complete synchronized-division ordering used by the coarse division
+/// stepper. The order is slowest to fastest by exact canonical tick duration,
+/// interleaving straight, dotted and triplet choices. Equal durations would
+/// deterministically retain canonical descriptor order; the current canonical
+/// table has no duplicate durations.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncDivisionOrderView {
+    pub bpm: Option<f64>,
+    pub tempo_state: LfoSyncDivisionTempoState,
+    pub tempo_reason: Option<String>,
+    pub ordering: &'static str,
+    pub tie_policy: &'static str,
+    pub commit_policy: &'static str,
+    pub divisions: Vec<LfoSyncDivisionStepView>,
+}
+
 /// Four tap increments for the effective LFO rate: coarse down/up followed by
 /// fine down/up. Ordering and geometry are deterministic logical points.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -914,6 +958,7 @@ pub struct LfoRateIncrementStripView {
     pub coarse_mode: String,
     pub coarse_key: String,
     pub fine_key: String,
+    pub sync_divisions: LfoSyncDivisionOrderView,
     pub coarse_decrease: LfoRateIncrementView,
     pub coarse_increase: LfoRateIncrementView,
     pub fine_decrease: LfoRateIncrementView,
@@ -1086,23 +1131,108 @@ fn continuous_increment_view(
     })
 }
 
-fn ordered_division_choices(
-    sync_lane: &LfoChoiceView,
-) -> Result<Vec<&LfoChoiceOptionView>, String> {
-    let mut ordered = sync_lane
-        .choices
+fn ordered_division_choice_indexes(choices: &[LfoChoiceOptionView]) -> Result<Vec<usize>, String> {
+    let mut indexed = choices
         .iter()
-        .filter(|choice| choice.value != "free")
-        .map(|choice| {
+        .enumerate()
+        .filter(|(_, choice)| choice.value != "free")
+        .map(|(index, choice)| {
             choice
                 .value
                 .parse::<Division>()
-                .map(|division| (division.ticks(), choice))
+                .map(|division| (division.ticks(), index))
                 .map_err(|_| format!("Forge LFO division {} is unavailable", choice.value))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    ordered.sort_by(|(left, _), (right, _)| right.cmp(left));
-    Ok(ordered.into_iter().map(|(_, choice)| choice).collect())
+    indexed.sort_by(|(left_ticks, left_index), (right_ticks, right_index)| {
+        right_ticks
+            .cmp(left_ticks)
+            .then(left_index.cmp(right_index))
+    });
+    Ok(indexed.into_iter().map(|(_, index)| index).collect())
+}
+
+fn ordered_division_choices(
+    sync_lane: &LfoChoiceView,
+) -> Result<Vec<&LfoChoiceOptionView>, String> {
+    Ok(ordered_division_choice_indexes(&sync_lane.choices)?
+        .into_iter()
+        .map(|index| &sync_lane.choices[index])
+        .collect())
+}
+
+/// Build the complete synchronized-division ordering behind the coarse
+/// division stepper. `bpm=None` represents host tempo loss: audible seconds
+/// and Hz are explicitly unavailable, while stepping remains ordered by the
+/// tempo-independent canonical musical ratios. Invalid supplied tempo is
+/// rejected rather than clamped.
+pub fn lfo_sync_division_order_view(
+    sync_lane: &LfoChoiceView,
+    bpm: Option<f64>,
+) -> Result<LfoSyncDivisionOrderView, String> {
+    if let Some(bpm) = bpm
+        && TempoBpm::new(bpm).is_err()
+    {
+        return Err(
+            "Forge synchronized division stepper tempo must be finite and within 20..=999 BPM"
+                .into(),
+        );
+    }
+    let indexes = ordered_division_choice_indexes(&sync_lane.choices)?;
+    let mut divisions = Vec::with_capacity(indexes.len());
+    for (order_index, choice_index) in indexes.into_iter().enumerate() {
+        let choice = &sync_lane.choices[choice_index];
+        let ticks = choice
+            .value
+            .parse::<Division>()
+            .map_err(|_| format!("Forge LFO division {} is unavailable", choice.value))?
+            .ticks();
+        let seconds = bpm.map(|bpm| ticks as f64 * 60. / (bpm * 960.));
+        let hz = bpm.map(|bpm| bpm * 16. / ticks as f64);
+        let (duration_text, duration_accessibility_text) = if let (Some(seconds), Some(bpm)) =
+            (seconds, bpm)
+        {
+            let (visual, spoken) = period_time_texts(seconds);
+            (visual, format!("{spoken} at {} BPM", format_bpm(bpm)))
+        } else {
+            (
+                "tempo unavailable".into(),
+                "audible duration unavailable because the host tempo is unavailable; canonical musical ordering remains available".into(),
+            )
+        };
+        divisions.push(LfoSyncDivisionStepView {
+            value: choice.value.clone(),
+            wire: choice.wire.clone(),
+            ticks,
+            order_index,
+            seconds,
+            hz,
+            duration_text,
+            duration_accessibility_text,
+            selected: choice.selected,
+            enabled: choice.enabled,
+            disabled_reason: choice.disabled_reason.clone(),
+        });
+    }
+    if divisions.len() != 21
+        || divisions.first().map(|division| division.ticks) != Some(5_760)
+        || divisions.last().map(|division| division.ticks) != Some(40)
+    {
+        return Err("Canonical LFO synchronized division stepper table mismatch".into());
+    }
+    Ok(LfoSyncDivisionOrderView {
+        bpm,
+        tempo_state: if bpm.is_some() {
+            LfoSyncDivisionTempoState::Available
+        } else {
+            LfoSyncDivisionTempoState::Unavailable
+        },
+        tempo_reason: bpm.is_none().then(|| "host tempo unavailable".into()),
+        ordering: "slowest-to-fastest by exact canonical 960-PPQ audible duration",
+        tie_policy: "equal durations deterministically retain canonical descriptor order",
+        commit_policy: "target wires are previews until explicit host activation writes one canonical edit",
+        divisions,
+    })
 }
 
 fn sync_increment_view(
@@ -1163,7 +1293,7 @@ fn sync_increment_view(
         accessibility_value.push_str(&format!(" Disabled: {reason}."));
     }
     let accessibility_help = format!(
-        "Tap once to move one canonical musical-rate step, skipping divisions disabled by the current patch. Explicit bounds are {}. The opposite increment restores the prior value when the target state has not changed; host undo restores exact document state.",
+        "Tap once to move one canonical musical-rate step, skipping divisions disabled by the current patch. Explicit bounds are {}. Divisions are ordered by audible duration across straight, dotted and triplet choices using exact 960-PPQ ratios; ties retain canonical descriptor order and ordering remains available when host tempo is unavailable. Activation explicitly commits only the previewed target wire. The opposite increment restores the prior value when the target state has not changed; host undo restores exact document state.",
         bound_text,
     );
     Ok(LfoRateIncrementView {
@@ -1190,11 +1320,22 @@ fn sync_increment_view(
     })
 }
 
-/// Build the four-button accessible LFO rate increment strip. Musical
-/// divisions are ordered by their canonical tick duration rather than menu
-/// position, so forward movement is monotonically faster and backward movement
-/// is exactly the reverse path. Disabled candidates are skipped; explicit
-/// bounds expose no target instead of wrapping.
+/// Host context and logical geometry for the LFO rate increment strip.
+/// `sync_bpm` is presentation conversion context only; the canonical musical
+/// ordering remains valid when it is absent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LfoRateIncrementStripContext<'a> {
+    pub sync_bpm: Option<f64>,
+    pub section_title: &'a str,
+    pub bounds: LogicalRect,
+    pub first_focus_order: usize,
+}
+
+/// Build the four-button accessible LFO rate increment strip. This
+/// compatibility entry point supplies no tempo context, so synchronized
+/// seconds/Hz conversion is explicitly unavailable while the canonical musical
+/// ordering and commit targets remain valid. Embedded sections should prefer
+/// [`lfo_rate_increment_strip_view_with_sync_tempo`] with the host tempo state.
 pub fn lfo_rate_increment_strip_view(
     sync_lane: &LfoChoiceView,
     rate_control: &ScalarControl,
@@ -1204,6 +1345,43 @@ pub fn lfo_rate_increment_strip_view(
     bounds: LogicalRect,
     first_focus_order: usize,
 ) -> Result<LfoRateIncrementStripView, String> {
+    lfo_rate_increment_strip_view_with_sync_tempo(
+        sync_lane,
+        rate_control,
+        fine_control,
+        pattern_active,
+        LfoRateIncrementStripContext {
+            sync_bpm: None,
+            section_title,
+            bounds,
+            first_focus_order,
+        },
+    )
+}
+
+/// Build the increment strip with explicit synchronized-division tempo
+/// context. Musical divisions are ordered by exact canonical tick duration
+/// rather than menu position, so forward movement is monotonically faster and
+/// backward movement is exactly the reverse path across straight, dotted and
+/// triplet choices. `sync_bpm` is conversion context only: pass `None` when
+/// host tempo is unavailable; the musical ordering and commit targets remain
+/// valid while seconds/Hz are explicitly absent. Disabled candidates are
+/// skipped; explicit bounds expose no target instead of wrapping, and target
+/// wires mutate only on explicit host activation.
+pub fn lfo_rate_increment_strip_view_with_sync_tempo(
+    sync_lane: &LfoChoiceView,
+    rate_control: &ScalarControl,
+    fine_control: &ScalarControl,
+    pattern_active: bool,
+    context: LfoRateIncrementStripContext<'_>,
+) -> Result<LfoRateIncrementStripView, String> {
+    let LfoRateIncrementStripContext {
+        sync_bpm,
+        section_title,
+        bounds,
+        first_focus_order,
+    } = context;
+    let sync_divisions = lfo_sync_division_order_view(sync_lane, sync_bpm)?;
     let selected_sync = sync_lane
         .choices
         .iter()
@@ -1289,6 +1467,7 @@ pub fn lfo_rate_increment_strip_view(
         coarse_mode,
         coarse_key,
         fine_key: fine_control.key().to_owned(),
+        sync_divisions,
         coarse_decrease,
         coarse_increase,
         fine_decrease,
@@ -2199,14 +2378,17 @@ pub fn lfo_section_view(
 
     let rate_control = bind_scalar(draft, n, "rate")?;
     let fine_control = bind_scalar(draft, n, "fine")?;
-    let rate_increments = lfo_rate_increment_strip_view(
+    let rate_increments = lfo_rate_increment_strip_view_with_sync_tempo(
         &sync,
         &rate_control,
         &fine_control,
         pattern_active,
-        section_title,
-        frame.rate_increment_bounds,
-        6,
+        LfoRateIncrementStripContext {
+            sync_bpm: Some(rate_context.bpm),
+            section_title,
+            bounds: frame.rate_increment_bounds,
+            first_focus_order: 6,
+        },
     )?;
 
     let rate_display = rate_display_view(

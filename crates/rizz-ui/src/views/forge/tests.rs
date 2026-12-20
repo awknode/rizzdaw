@@ -1640,12 +1640,12 @@ fn lfo_rate_increment_buttons_edit_and_reverse_across_sync_modes() {
             "Current: synced division 1/8 triplet, 6.00 Hz. Tap target: synced division 1/16, 8.00 Hz."
         )
     );
-    assert!(
-        faster
-            .accesskit_node()
-            .description()
-            .is_some_and(|help| help.contains("Explicit bounds"))
-    );
+    assert_eq!(h.state().1.value("lfo1.sync"), Some(json!("1/8T")));
+    assert!(faster.accesskit_node().description().is_some_and(|help| {
+        help.contains("Explicit bounds")
+            && help.contains("ties retain canonical descriptor order")
+            && help.contains("explicitly commits only the previewed target wire")
+    }));
     faster.click();
     h.run_steps(4);
     assert_eq!(h.state().1.value("lfo1.sync"), Some(json!("1/16")));

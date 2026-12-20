@@ -2781,6 +2781,27 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
     assert!(report.rate_increments.bound_reasons_explicit);
     assert!(report.rate_increments.accessibility_targets_explicit);
     assert!(report.rate_increments.hit_targets_valid);
+    assert!(report.rate_increments.sync_ordered_across_feels_exact);
+    assert!(report.rate_increments.sync_order_endpoints_exact);
+    assert!(report.rate_increments.sync_order_unique_durations);
+    assert!(report.rate_increments.sync_audible_seconds_exact);
+    assert!(report.rate_increments.sync_tie_policy_explicit);
+    assert!(report.rate_increments.sync_tempo_loss_explicit);
+    assert!(report.rate_increments.sync_tempo_loss_order_preserved);
+    assert!(report.rate_increments.sync_invalid_tempo_rejected);
+    assert!(report.rate_increments.explicit_commit_nonmutating);
+    assert!(report.rate_increments.explicit_commit_single_edit_exact);
+    assert_eq!(report.rate_increments.sync_order_values.len(), 21);
+    assert_eq!(report.rate_increments.sync_order_values[0], "1/1D");
+    assert_eq!(report.rate_increments.sync_order_values[7], "1/4");
+    assert_eq!(report.rate_increments.sync_order_values[8], "1/8D");
+    assert_eq!(report.rate_increments.sync_order_values[9], "1/4T");
+    assert_eq!(report.rate_increments.sync_order_values[20], "1/64T");
+    assert_eq!(report.rate_increments.sync_order_ticks[7], 960);
+    assert_eq!(
+        report.rate_increments.sync_order_seconds_at_120[7],
+        Some(0.5)
+    );
     assert_eq!(report.default_rate_label, "1/4");
     assert_eq!(report.default_division_label.as_deref(), Some("1/4"));
     assert!(!report.default_origin_free_enabled);
