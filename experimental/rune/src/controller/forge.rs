@@ -203,20 +203,7 @@ pub(super) fn factory_preset(
 /// the clip synth instead. Keep unmarked compatibility prints playable.
 pub(super) fn check_live_patches(doc: &Document) -> Result<()> {
     for track in doc.tracks() {
-        if live::checked_marker(track)? && track.native_instrument().is_none() {
-            // The wire patch may lack `set`, so even read_forge_slot can fail.
-            // Use the untrusted label only for diagnostics, never for binding.
-            let data = fields(track).map_err(anyhow::Error::msg)?;
-            let label = data
-                .get(FORGE_KEY)
-                .and_then(|slot| slot["patch"]["preset"].as_str())
-                .map(|name| format!(" preset {:?}", name.chars().take(64).collect::<String>()))
-                .unwrap_or_default();
-            anyhow::bail!(
-                "Cannot verify live Forge{label} on track {:?}. Restore the complete instrument and MIDI from a backup or reopen in a compatible version. Original preserved.",
-                track.name()
-            );
-        }
+        rizz_engine::forge_score::checked_live_slot(track).map_err(anyhow::Error::msg)?;
     }
     Ok(())
 }
@@ -1196,6 +1183,28 @@ mod tests {
         // when the loader cannot lift this explicit live instrument.
         let broken = dir.0.join("Broken.rizz.json");
         let marker = rizz_engine::forge_score::LIVE_MIDI_KEY;
+        let mut empty = saved.clone();
+        let patch = &mut empty["project"]["tracks"][0][FORGE_KEY]["patch"];
+        assert_eq!(patch["preset"], name);
+        let settings = patch.get_mut("set").context("expected saved settings")?;
+        assert_eq!(settings["osc1.pos"], 0.125);
+        *settings = json!({});
+        assert_ne!(empty, saved);
+        let bytes = serde_json::to_vec(&empty)?;
+        fs::write(&broken, &bytes)?;
+        for result in [project::load(&broken), project::read_preserving(&broken)] {
+            let error = result
+                .err()
+                .context("accepted empty named sound")?
+                .to_string();
+            assert!(
+                error.contains(name)
+                    && error.contains(track.name())
+                    && error.contains("embedded settings"),
+                "{error}"
+            );
+        }
+        assert_eq!(fs::read(&broken)?, bytes);
         for unsupported in [json!(true), json!("1"), json!(1.0), json!(2), Value::Null] {
             let mut invalid = saved.clone();
             let field = invalid["project"]["tracks"][0]

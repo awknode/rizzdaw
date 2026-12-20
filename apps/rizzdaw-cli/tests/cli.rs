@@ -634,12 +634,10 @@ fn render_applies_clip_gain_and_pcm24_writes_dithered_24_bit_wav() {
     assert!(reader.samples::<i32>().count() > 0);
 }
 
-#[test]
-fn render_rejects_unsupported_live_markers_before_synth_fallback() {
+fn direct_midi_fixture(temp: &TempDir) -> serde_json::Value {
     use rizz_engine::forge_score::LIVE_MIDI_KEY;
     use serde_json::json;
 
-    let temp = TempDir::new("live-marker");
     let (media, id, _) = write_media(&temp.path, "silence.wav", vec![0.; 96_000], 48000);
     let clip = Clip::new(ClipId::new(), id, Ticks::ZERO, Ticks(3840)).unwrap();
     let doc = project_with_clip("marker", media, id, clip, vec![]);
@@ -656,12 +654,168 @@ fn render_rejects_unsupported_live_markers_before_synth_fallback() {
     track[LIVE_MIDI_KEY] = json!(1);
     track["org.rizzdaw.forge"] = json!({"version":1,"id":DeviceId::new(),"enabled":true,
         "patch":{"version":1,"set":{"osc1.pos":0.25}}});
+    data
+}
+
+fn check_direct_rejection(temp: &TempDir, data: &serde_json::Value, reason: &str) {
+    let project = temp.path.join("broken.rizz.json");
+    let out = temp.path.join("rejected.wav");
+    let bytes = serde_json::to_vec(data).unwrap();
+    std::fs::write(&project, &bytes).unwrap();
+    let run = |verb: &str| cli(&[OsStr::new(verb), project.as_os_str()]);
+    for failed in [
+        render(&project, &out, 256, &[]),
+        run("validate"),
+        run("info"),
+    ] {
+        let message = stderr(&failed);
+        assert_eq!(failed.status.code(), Some(2), "{message}");
+        assert!(
+            message.contains("cannot verify live MIDI instrument")
+                && message.contains("fixture track")
+                && message.contains(reason),
+            "{message}"
+        );
+    }
+    for verb in ["inspect", "overview"] {
+        let output = run(verb);
+        assert_success(&output);
+        let view: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let row = &view["tracks"][0];
+        let error = row["forge_error"].as_str().unwrap();
+        assert!(
+            error.contains(reason) && error.contains("backup"),
+            "{error}"
+        );
+        assert!(row.get("forge").is_none(), "{row}");
+        assert_eq!(view["overview"]["note_count"], 1);
+    }
+    assert!(!out.exists());
+    assert_eq!(std::fs::read(&project).unwrap(), bytes);
+}
+
+#[test]
+fn direct_midi_requires_embedded_settings_for_an_unknown_preset() {
+    use serde_json::{Value, json};
+
+    const SLOT: &str = "org.rizzdaw.forge";
+    let temp = TempDir::new("direct-preset");
+    let project = temp.path.join("live.rizz.json");
+    let mut data = direct_midi_fixture(&temp);
+    let factory = rizzdaw_cli::forge_edit::patch(None, &json!({"preset":"Ballast"})).unwrap();
+    data["project"]["tracks"][0][SLOT]["patch"] = serde_json::from_str(&factory).unwrap();
+    let play = |data: &Value, file: &str| {
+        std::fs::write(&project, data.to_string()).unwrap();
+        let output = temp.path.join(file);
+        assert_success(&render(&project, &output, 256, &[]));
+        let samples = read_float_wav(&output).1;
+        assert!(samples.iter().any(|v| v.abs() > 0.001));
+        samples
+    };
+    let reference = play(&data, "factory.wav");
+    let label = data["project"]["tracks"][0][SLOT]["patch"]
+        .get_mut("preset")
+        .unwrap();
+    assert_eq!(label.as_str(), Some("Ballast"));
+    let name = "My missing reed";
+    *label = json!(name);
+    assert_eq!(reference, play(&data, "custom.wav"));
+    for verb in ["validate", "info", "inspect", "overview"] {
+        let result = cli(&[OsStr::new(verb), project.as_os_str()]);
+        assert_success(&result);
+        if verb != "validate" {
+            let view: Value = serde_json::from_slice(&result.stdout).unwrap();
+            let row = &view["tracks"][0];
+            assert_eq!(row["forge"], data["project"]["tracks"][0][SLOT]);
+            assert!(row.get("forge_error").is_none());
+        }
+    }
+    for case in ["empty", "missing", "opaque", "invalid"] {
+        let mut broken = data.clone();
+        let row = &mut broken["project"]["tracks"][0];
+        let reason = match case {
+            "empty" => {
+                let set = row[SLOT]["patch"].get_mut("set").unwrap();
+                assert!(!set.as_object().unwrap().is_empty());
+                *set = json!({});
+                name
+            }
+            "missing" => {
+                assert!(row.as_object_mut().unwrap().remove(SLOT).is_some());
+                "Missing"
+            }
+            "opaque" => {
+                assert_eq!(row[SLOT]["version"], 1);
+                row[SLOT]["version"] = json!(2);
+                name
+            }
+            _ => {
+                assert!(row[SLOT]["patch"]["set"]["osc1.pos"].is_number());
+                row[SLOT]["patch"]["set"]["osc1.pos"] = json!("bad");
+                name
+            }
+        };
+        assert_ne!(broken, data);
+        check_direct_rejection(&temp, &broken, reason);
+    }
+    data["project"]["tracks"][0][SLOT]["patch"] = json!({"version":1,"set":{}});
+    assert_ne!(reference, play(&data, "default.wav"));
+}
+
+#[test]
+fn unmarked_opaque_forge_keeps_compatibility_playback() {
+    use rizz_engine::forge_score::LIVE_MIDI_KEY;
+    use serde_json::{Value, json};
+
+    let temp = TempDir::new("legacy-forge");
+    let mut data = direct_midi_fixture(&temp);
+    let row = &mut data["project"]["tracks"][0];
+    assert_eq!(
+        row.as_object_mut().unwrap().remove(LIVE_MIDI_KEY),
+        Some(json!(1))
+    );
+    assert!(
+        row["clips"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("org.rizzdaw.pattern")
+            .is_some()
+    );
+    let patch = row["org.rizzdaw.forge"].get_mut("patch").unwrap();
+    assert_eq!(patch["set"]["osc1.pos"], 0.25);
+    *patch = json!({"version":1,"preset":"Missing Reed","set":{}});
+    let project = temp.path.join("legacy.rizz.json");
+    std::fs::write(&project, data.to_string()).unwrap();
+    let out = temp.path.join("print.wav");
+    assert_success(&render(&project, &out, 256, &[]));
+    assert!(read_float_wav(&out).1.iter().all(|v| *v == 0.));
+    for verb in ["validate", "info", "overview"] {
+        let result = cli(&[OsStr::new(verb), project.as_os_str()]);
+        assert_success(&result);
+        if verb == "overview" {
+            let view: Value = serde_json::from_slice(&result.stdout).unwrap();
+            let track = &view["tracks"][0];
+            assert!(track.get("forge_error").is_none());
+            assert_eq!(
+                track["forge"],
+                data["project"]["tracks"][0]["org.rizzdaw.forge"]
+            );
+        }
+    }
+}
+
+#[test]
+fn render_rejects_unsupported_live_markers_before_synth_fallback() {
+    use rizz_engine::forge_score::LIVE_MIDI_KEY;
+    use serde_json::json;
+
+    let temp = TempDir::new("live-marker");
+    let data = direct_midi_fixture(&temp);
     let project = temp.path.join("live.rizz.json");
     let reference = temp.path.join("valid.wav");
     std::fs::write(&project, data.to_string()).unwrap();
     assert_success(&render(&project, &reference, 256, &[]));
     assert!(read_float_wav(&reference).1.iter().any(|x| x.abs() > 0.001));
-    let out = temp.path.join("rejected.wav");
     for marker in [json!(true), json!("1"), json!(1.0), json!(2), json!(null)] {
         let mut invalid = data.clone();
         let existing = invalid["project"]["tracks"][0]
@@ -669,13 +823,7 @@ fn render_rejects_unsupported_live_markers_before_synth_fallback() {
             .unwrap();
         assert_eq!(existing.as_u64(), Some(1));
         *existing = marker;
-        let bytes = serde_json::to_vec(&invalid).unwrap();
-        std::fs::write(&project, &bytes).unwrap();
-        let failed = render(&project, &out, 256, &[]);
-        assert_eq!(failed.status.code(), Some(2), "{}", stderr(&failed));
-        assert!(stderr(&failed).contains("cannot verify live MIDI instrument"));
-        assert!(!out.exists());
-        assert_eq!(std::fs::read(&project).unwrap(), bytes);
+        check_direct_rejection(&temp, &invalid, "Unsupported live MIDI version");
     }
 }
 

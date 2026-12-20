@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 pub use rizz_score_wire::KEY;
 pub const LIVE_MIDI_KEY: &str = "org.rizzdaw.live-midi";
 const PATTERN: &str = "org.rizzdaw.pattern";
+const FORGE: &str = "org.rizzdaw.forge";
 const MAX_NOTES: usize = 4096;
 
 /// Absolute trimmed half-open frame interval; note_tick is the *original*
@@ -94,6 +95,59 @@ pub fn checked_live_midi(track: &Track) -> Result<bool, &'static str> {
     }
 }
 
+// During persistence admission the slot is still in passthrough. After
+// promotion (including in-memory edits) the typed patch is authoritative.
+fn live_patch(track: &Track) -> Option<Value> {
+    let raw = if let Some(slot) = track.native_instrument() {
+        slot.patch_json.as_str()
+    } else {
+        let slot = field(track.passthrough().as_json()?, FORGE).ok()??;
+        field(slot, "patch").ok()??
+    };
+    if raw.len() > rizz_core::NativeInstrumentSlot::MAX_PATCH_BYTES {
+        return None;
+    }
+    serde_json::from_str(raw).ok()
+}
+
+const EMPTY_PRESET: &str = "Unknown Forge preset has no embedded settings";
+
+fn empty_unknown_preset(patch: &Value) -> bool {
+    patch["set"].as_object().is_some_and(Map::is_empty)
+        && patch["preset"]
+            .as_str()
+            .is_some_and(|name| rizz_dsp::forge::presets::find(name).is_none())
+}
+
+/// After codec admission, a direct instrument must be typed. Legacy prints
+/// may remain opaque; only marked MIDI would otherwise play the clip synth.
+///
+/// # Errors
+/// Report a malformed marker or an unverified direct slot, including a
+/// bounded label for recovery. Never use the label to substitute a sound.
+pub fn checked_live_slot(track: &Track) -> Result<bool, String> {
+    let marker = checked_live_midi(track);
+    match marker {
+        Ok(false) => return Ok(false),
+        Ok(true) if track.native_instrument().is_some() => return Ok(true),
+        _ => {}
+    }
+    let patch = live_patch(track).unwrap_or_default();
+    let label = patch["preset"]
+        .as_str()
+        .map(|name| format!(" preset {:?}", name.chars().take(64).collect::<String>()))
+        .unwrap_or_default();
+    let reason = match marker {
+        Err(reason) => reason,
+        Ok(_) if empty_unknown_preset(&patch) => EMPTY_PRESET,
+        Ok(_) => "Missing or unsupported Forge instrument or MIDI data",
+    };
+    Err(format!(
+        "cannot verify live MIDI instrument on track {:?} (Forge{label}): {reason}. Restore the complete instrument and MIDI from a backup or reopen in a compatible version. Original preserved.",
+        track.name()
+    ))
+}
+
 /// Ordinary editable clips keep their own identities and may be empty. No
 /// synthetic wrapper, temporary backing media or invented print key is needed.
 pub(crate) fn compile_live_midi(
@@ -103,6 +157,13 @@ pub(crate) fn compile_live_midi(
 ) -> Result<Vec<CompiledNote>, &'static str> {
     if !live_midi(track) || track.clips().len() > MAX_CLIPS {
         return Err(INVALID);
+    }
+    // A nonempty set carries the sound independently of its provenance.
+    // An anonymous empty set is the v1 default. A missing named sound is
+    // not an instruction to play that default, even with leftover routes.
+    let patch = live_patch(track).ok_or(INVALID)?;
+    if empty_unknown_preset(&patch) {
+        return Err(EMPTY_PRESET);
     }
     let mut score = Schedule::default();
     for clip in track.clips() {

@@ -343,7 +343,7 @@ impl<'a> ProjectForge<'a> {
         if owner.as_ref() != track {
             return Err(invalid("Stale Forge track"));
         }
-        if rizz_engine::forge_score::live_midi(track) {
+        if rizz_engine::forge_score::checked_live_midi(track).map_err(invalid)? {
             // Persistence has no device clock. Use the reference rate for
             // validation; the plan compiles anew at its actual playback rate.
             let map = rizz_core::ConstantTempoMap::new(doc.tempo(), 48_000)

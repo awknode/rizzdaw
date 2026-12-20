@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use rizz_core::{DeviceId, Document, NativeInstrumentSlot, Passthrough, ProjectId, Track, TrackId};
+use rizz_core::{DeviceId, Document, NativeInstrumentSlot, ProjectId, Track, TrackId};
 use rizz_engine::{DspProcessorFactory, forge_score::live_midi};
 use rizz_persist::ParamCodec;
 use rizzdaw_cli::{
@@ -40,9 +40,9 @@ impl ParamCodec for Saved {
         BuiltinParamCodec.models_number(ty, key)
     }
 
-    fn accepts_forge(&self, _: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
+    fn accepts_forge(&self, doc: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
         self.0.borrow_mut().insert(track.id(), slot.clone());
-        false
+        BuiltinParamCodec.accepts_forge(doc, track, slot)
     }
 }
 
@@ -266,7 +266,7 @@ impl<'a> Drafts<'a> {
         Ok(next)
     }
 
-    /// Only lift the exact bounded record verified against the original.
+    /// Only edit the exact bounded record lifted from the original.
     /// Recheck the final clock, clips, lanes and patch on the modeled track.
     fn stage_direct(
         &self,
@@ -275,26 +275,17 @@ impl<'a> Drafts<'a> {
         draft: &Draft,
     ) -> std::result::Result<(), String> {
         let old = self.saved.get(&draft.owner).ok_or("Missing Forge slot")?;
-        let patch: Value = serde_json::from_str(&old.patch_json).map_err(|e| e.to_string())?;
-        let expected = json!({"version":1,"id":old.id,"enabled":true,"patch":patch});
         let mut tracks = doc.tracks().to_vec();
         let track = tracks
             .iter_mut()
             .find(|t| t.id() == draft.owner)
             .ok_or("Missing Forge owner")?;
-        let mut fields: serde_json::Map<String, Value> =
-            serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
-                .map_err(|e| e.to_string())?;
-        if old.id != draft.slot.id
-            || track.native_instrument().is_some()
-            || fields.remove(SLOT) != Some(expected)
-        {
+        if old.id != draft.slot.id || track.native_instrument() != Some(old) {
             return Err("Cannot replace the saved Forge MIDI identity".into());
         }
         *track = Arc::new(
             (**track)
                 .clone()
-                .with_passthrough(Passthrough::from_json(Value::Object(fields).to_string()))
                 .with_native_instrument(Some(draft.slot.clone())),
         );
         let next = super::checked(Arc::new((**doc).clone().with_tracks(tracks)))?;
@@ -538,14 +529,17 @@ impl ParamCodec for Prints {
     }
 
     fn accepts_forge(&self, doc: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
-        if self
-            .direct
-            .iter()
-            .any(|(owner, expected)| *owner == track.id() && expected == slot)
-        {
+        if let Some((_, expected)) = self.direct.iter().find(|(owner, _)| *owner == track.id()) {
+            if expected != slot {
+                return false;
+            }
             let factory = DspProcessorFactory::new();
             let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
             return verify_direct(&host, doc, track, slot).is_ok();
+        }
+        // Other direct tracks also lifted on input, including disabled slots.
+        if live_midi(track) {
+            return BuiltinParamCodec.accepts_forge(doc, track, slot);
         }
         let Some(folder) = &self.folder else {
             return false;

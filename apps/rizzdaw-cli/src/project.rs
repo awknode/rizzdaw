@@ -13,7 +13,7 @@ use rizz_core::validate::{Severity, validate};
 use rizz_core::{
     BuiltinKind, DeviceKind, Document, MediaId, MediaRef, NativeInstrumentSlot, Track,
 };
-use rizz_engine::forge_score::live_midi;
+use rizz_engine::forge_score::{checked_live_slot, live_midi};
 use rizz_engine::{EngineConfig, MediaBuffer, MediaCacheProvider, MediaProvider};
 use rizz_media::stream::{Fallback, Selection, Source, scan};
 use rizz_media::{ImportOptions, MediaCache, import_blocking};
@@ -42,6 +42,17 @@ impl ParamCodec for BuiltinParamCodec {
             .find(|desc| desc.key == key)?;
         desc.is_discrete().then_some(desc.choices)
     }
+
+    // Inspection has no trusted project folder. Admit only self-contained
+    // MIDI through the same verifier as render, never compatibility prints.
+    fn accepts_forge(&self, doc: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
+        if !live_midi(track) {
+            return false;
+        }
+        let dsp = rizz_engine::DspProcessorFactory::new();
+        let forge = rizzdaw_cli::forge::ProjectForge::new(Path::new(""), self, &dsp);
+        forge.accepts_forge(doc, track, slot)
+    }
 }
 
 fn load_project(project: &Path) -> Result<LoadedProject, u8> {
@@ -56,7 +67,15 @@ fn load_project(project: &Path) -> Result<LoadedProject, u8> {
 
 fn load_with_codec(project: &Path, codec: &dyn ParamCodec) -> Result<LoadedProject, u8> {
     match open_project(project, codec) {
-        Ok(loaded) => Ok(loaded),
+        Ok(loaded) => {
+            for track in loaded.document.tracks() {
+                if let Err(error) = checked_live_slot(track) {
+                    eprintln!("invalid project {}: {error}", project.display());
+                    return Err(EXIT_INVALID_PROJECT);
+                }
+            }
+            Ok(loaded)
+        }
         Err(error) => {
             eprintln!("invalid project {}: {error}", project.display());
             Err(EXIT_INVALID_PROJECT)
@@ -165,7 +184,7 @@ pub(crate) fn summary(doc: &Document) -> serde_json::Value {
         .tracks()
         .iter()
         .map(|track| {
-            json!({
+            let mut row = json!({
                 "id": track.id().to_string(),
                 "name": track.name(),
                 "kind": "audio",
@@ -183,7 +202,23 @@ pub(crate) fn summary(doc: &Document) -> serde_json::Value {
                     "gain_db": clip.gain_db(),
                 })).collect::<Vec<_>>(),
                 "devices": track.devices().iter().map(|slot| device_json(slot)).collect::<Vec<_>>(),
-            })
+            });
+            // Inspect/overview share this projection. A lifted direct slot
+            // no longer appears in passthrough; retain its saved wire shape.
+            match checked_live_slot(track) {
+                Err(error) => row["forge_error"] = json!(error),
+                Ok(true) => {
+                    if let Some(slot) = track.native_instrument()
+                        && let Ok(patch) =
+                            serde_json::from_str::<serde_json::Value>(&slot.patch_json)
+                    {
+                        row["forge"] =
+                            json!({"version":1,"id":slot.id,"enabled":slot.enabled,"patch":patch});
+                    }
+                }
+                Ok(false) => {}
+            }
+            row
         })
         .collect();
     let media: Vec<_> = doc
@@ -459,22 +494,6 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         print_load_warnings(&loaded);
     }
     let doc = loaded.document.clone();
-    // Persistence keeps rejected slots opaque. A malformed marker must not
-    // turn an explicit instrument back into the ordinary clip synth either.
-    if let Some(track) =
-        doc.tracks().iter().find(
-            |track| match rizz_engine::forge_score::checked_live_midi(track) {
-                Ok(live) => live && track.native_instrument().is_none(),
-                Err(_) => true,
-            },
-        )
-    {
-        eprintln!(
-            "render error: cannot verify live MIDI instrument on {}",
-            track.name()
-        );
-        return EXIT_INVALID_PROJECT;
-    }
     let rate = args
         .rate
         .or_else(|| (doc.sample_rate_hint() > 0).then_some(doc.sample_rate_hint()))

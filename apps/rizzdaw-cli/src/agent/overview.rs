@@ -34,6 +34,13 @@ pub(super) fn summarize(view: &mut Value) {
     let mut notes = 0;
     let mut hits = 0;
     for track in view["tracks"].as_array_mut().into_iter().flatten() {
+        // Legacy inspection also projects raw v1 print settings. Don't
+        // advertise a rejected direct slot as a usable instrument.
+        if track.get("forge_error").is_some()
+            && let Some(fields) = track.as_object_mut()
+        {
+            fields.remove("forge");
+        }
         let mut first = None;
         let mut end = None;
         let mut gaps = 0;

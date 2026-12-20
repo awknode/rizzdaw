@@ -1,6 +1,8 @@
 use super::*;
 use crate::agent::batch::execute;
-use rizz_core::{Clip, ClipId, MediaId, MediaRef, ProjectMeta, Rgb, Ticks, document::Blake3Hex};
+use rizz_core::{
+    Clip, ClipId, MediaId, MediaRef, Passthrough, ProjectMeta, Rgb, Ticks, document::Blake3Hex,
+};
 use rizz_engine::forge_score::{KEY, LIVE_MIDI_KEY};
 use rizzdaw_cli::Staging;
 
@@ -115,7 +117,18 @@ fn plan_apply_and_reopen_edit_direct_patch_without_printing_or_replacing_clips()
     let source = dir.path().join("source.rizz.json");
     let recipe = dir.path().join("recipe.json");
     let output = dir.path().join("out.rizz");
-    let data = project();
+    let mut data = project();
+    // A second direct slot is not part of the recipe. Admission and save
+    // verification must still agree on its identity and disabled state.
+    let untouched = json!({"version":1,"enabled":false,"id":DeviceId::new(),
+        "patch":{"version":1,"set":{}}});
+    let tracks = data["project"]["tracks"].as_array_mut().unwrap();
+    let mut other = tracks[0].clone();
+    other["id"] = json!(TrackId::new());
+    other["name"] = json!("Other");
+    other["clips"] = json!([]);
+    other[SLOT] = untouched.clone();
+    tracks.push(other);
     fs::write(&source, data.to_string()).unwrap();
     let actions = json!({"version":1,"actions":[
         {"op":"forge","track":"Lead","set":{"osc1.pos":0.25}},
@@ -131,6 +144,7 @@ fn plan_apply_and_reopen_edit_direct_patch_without_printing_or_replacing_clips()
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
     assert_eq!(fs::read_to_string(&source).unwrap(), data.to_string());
     let row = &result["state"]["tracks"][0];
+    assert_eq!(result["state"]["tracks"][1]["forge"], untouched);
     assert_eq!(row, &plan["state"]["tracks"][0]);
     assert_eq!(row["clips"].as_array().unwrap().len(), 2);
     assert_eq!(row["forge"]["id"], data["project"]["tracks"][0][SLOT]["id"]);
@@ -145,6 +159,8 @@ fn plan_apply_and_reopen_edit_direct_patch_without_printing_or_replacing_clips()
     let after = rizz_persist::open_project(&output, &host).unwrap().document;
     assert_eq!(after.tempo().get(), 157.);
     assert_eq!(after.media(), before.media());
+    assert_eq!(after.tracks()[1], before.tracks()[1]);
+    assert!(!after.tracks()[1].native_instrument().unwrap().enabled);
     let track = &after.tracks()[0];
     assert_eq!(track.clips(), before.tracks()[0].clips());
     assert_eq!(track.passthrough(), before.tracks()[0].passthrough());
@@ -171,6 +187,7 @@ fn direct_edit_rejects_unsupported_slots_markers_and_mixed_sources_before_public
         "disabled",
         "unknown",
         "bad_patch",
+        "empty_unknown",
         "future_marker",
         "float_marker",
         "unmarked",
@@ -184,6 +201,11 @@ fn direct_edit_rejects_unsupported_slots_markers_and_mixed_sources_before_public
             "disabled" => track[SLOT]["enabled"] = json!(false),
             "unknown" => track[SLOT]["version"] = json!(2),
             "bad_patch" => track[SLOT]["patch"]["set"]["unknown"] = json!(1),
+            "empty_unknown" => {
+                let patch = &mut track[SLOT]["patch"];
+                assert_eq!(patch["set"], json!({"filter1.cutoff":0.4}));
+                *patch = json!({"version":1,"preset":"Missing Reed","set":{},"route":[]});
+            }
             "future_marker" => track[LIVE_MIDI_KEY] = json!(2),
             "float_marker" => track[LIVE_MIDI_KEY] = json!(1.0),
             "unmarked" => {
