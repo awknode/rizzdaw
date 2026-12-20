@@ -602,6 +602,108 @@ fn legato_shortcut_joins_selected_releases_in_one_undo() -> anyhow::Result<()> {
 }
 
 #[test]
+fn notes_accent_counts_attacks_once_and_refuses_a_late_overflow() -> anyhow::Result<()> {
+    let mut rt = studio_runtime()?;
+    let n = published(&rt.state).len();
+    // Append a double of step two before a voice belonging to step one.
+    for (start, pitch, velocity) in [(720, 66, 117), (240, 60, 40), (721, 67, 88)] {
+        let source = current(&rt.state).unwrap().clone();
+        rt.state
+            .song
+            .ctl
+            .insert_note(&source, start, pitch, 120, velocity)?;
+    }
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        super::select(s, 0);
+        let source = current(s).unwrap().clone();
+        for i in [n + 2, 1, n + 1, n] {
+            batch::toggle(s, &source, i);
+        }
+        tx.focus("notes-grid", true);
+    });
+    rt.frame(0.016);
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    let grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+    let group = [n + 2, 1, n + 1, 0, n];
+    assert_eq!(grid.accent_plan(&group, 3, -87)?, [(n + 2, 1)]);
+    assert_eq!(
+        grid.accent_plan(&group, 1, -39)?,
+        [(0, 48), (n + 1, 1), (1, 57), (n, 78), (n + 2, 49)]
+    );
+    assert!(grid.accent_plan(&[0, 0], 1, 1).is_err());
+    assert!(grid.accent_plan(&group, 1, i16::MIN).is_err());
+    let open = |rt: &mut Runtime<Studio>| {
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('h'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-accent-entry").is_some(),
+            "{}",
+            rt.state.notice
+        );
+    };
+    open(&mut rt);
+    for bad in [
+        "0 +5",
+        "1 0",
+        "4 +1",
+        "2 +11",
+        "2 -96",
+        "2 32767",
+        "2 1.5",
+        "2 +1 extra",
+    ] {
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(bad);
+        rt.frame(0.016);
+        assert!(super::length::preview(&rt.state, &grid).is_none());
+        key(&mut rt, rune::Key::Enter);
+        assert!(rt.find("notes-accent-entry").is_some());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    }
+    key(&mut rt, rune::Key::Escape);
+    open(&mut rt);
+    rt.paste("2 +10");
+    rt.frame(0.016);
+    let preview = super::length::preview(&rt.state, &grid).unwrap();
+    assert_eq!(
+        preview.iter().map(|n| n.velocity).collect::<Vec<_>>(),
+        [106, 127]
+    );
+    assert_eq!(
+        super::length::preview_caption(&rt.state, &preview)
+            .unwrap()
+            .0,
+        "2 · Vel 106–127"
+    );
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    expected[1].3 = 106;
+    expected[n].3 = 127;
+    assert_eq!(published(&rt.state), expected);
+    let clip = current(&rt.state).unwrap();
+    assert_eq!(batch::indices(&rt.state, clip), [0, 1, n, n + 1, n + 2]);
+    assert_eq!(selected_note_index(&rt.state, clip), Some(n));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn strum_chord_keeps_doubles_and_releases_or_refuses_every_voice() -> anyhow::Result<()> {
     let mut rt = studio_runtime()?;
     let n = published(&rt.state).len();

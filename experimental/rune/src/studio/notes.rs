@@ -858,6 +858,7 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             rune::Key::Command('t' | 'T') => batch::select_placement(s, true),
             rune::Key::Command('u' | 'U') => batch::gather(s),
             rune::Key::Command('r' | 'R') => length::strum_entry(s, tx),
+            rune::Key::Command('h' | 'H') => length::accent_entry(s, tx),
             rune::Key::Command('g' | 'G') => length::onset_entry(s, tx),
             rune::Key::Command('m' | 'M') => length::move_entry(s, tx, false),
             rune::Key::Command('f' | 'F') => length::move_entry(s, tx, true),
@@ -2568,6 +2569,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. N rests one step. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
+                "Ctrl+Shift+H accents every nth selected attack, counting chords once. ",
                 "Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. ",
                 "Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+Shift+U selects all attacks at the primary note's onset. Ctrl+Shift+G selects attacks between two source ticks, excluding the end. ",
                 "Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection."

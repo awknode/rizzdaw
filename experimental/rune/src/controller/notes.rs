@@ -303,6 +303,43 @@ impl Grid {
         Ok(moved)
     }
 
+    /// Count distinct selected attacks from one. A velocity-only edit can
+    /// include archived voices; the playback window must not renumber beats.
+    pub fn accent_plan(
+        &self,
+        indices: &[usize],
+        every: usize,
+        delta: i16,
+    ) -> Result<Vec<(usize, u8)>> {
+        self.selection_mask(indices)?;
+        ensure!(indices.len() >= 2, "Select multiple notes to accent");
+        ensure!(
+            every > 0 && delta != 0,
+            "Enter an interval and a nonzero velocity change"
+        );
+        let mut ordered = indices.to_vec();
+        ordered.sort_unstable_by_key(|&i| (self.notes[i].start, i));
+        let mut changes = Vec::new();
+        let steps = ordered.chunk_by(|&a, &b| self.notes[a].start == self.notes[b].start);
+        for (index, voices) in steps.enumerate() {
+            if !(index + 1).is_multiple_of(every) {
+                continue;
+            }
+            for &i in voices {
+                let note = self.notes[i];
+                let value = i32::from(note.velocity) + i32::from(delta);
+                ensure!(
+                    (1..=127).contains(&value),
+                    "Velocity {value} at tick {} is outside 1–127",
+                    note.start
+                );
+                changes.push((i, value as u8));
+            }
+        }
+        ensure!(!changes.is_empty(), "No selected attack at step {every}");
+        Ok(changes)
+    }
+
     /// Spread a chord in pitch order. Use recipe index for doubles, not the
     /// order in which the user selected them. Return in caller index order.
     pub fn strum_plan(

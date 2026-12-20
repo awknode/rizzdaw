@@ -16,6 +16,7 @@ enum Command {
     Repeat,
     Ratchet,
     Strum,
+    Accent,
     Onsets,
     Move(Placement),
 }
@@ -190,6 +191,7 @@ pub(super) fn dismiss(s: &mut Studio, tx: &mut Tx) -> bool {
         Command::Repeat => ("notes-repeat-entry", "notes-grid"),
         Command::Ratchet => ("notes-ratchet-entry", "notes-grid"),
         Command::Strum => ("notes-strum-entry", "notes-grid"),
+        Command::Accent => ("notes-accent-entry", "notes-grid"),
         Command::Onsets => ("notes-onsets-entry", "notes-grid"),
         Command::Move(_) => ("notes-apply-move", "notes-grid"),
     };
@@ -355,6 +357,20 @@ pub(super) fn strum_entry(s: &mut Studio, tx: &mut Tx) {
     open_pattern(s, tx, Command::Strum);
 }
 
+pub(super) fn accent_entry(s: &mut Studio, tx: &mut Tx) {
+    open_pattern(s, tx, Command::Accent);
+}
+
+fn parse_accent(text: &str) -> Option<(usize, i16)> {
+    if text.len() > 32 {
+        return None;
+    }
+    let mut fields = text.split_whitespace();
+    let every = fields.next()?.parse().ok()?;
+    let delta = fields.next()?.parse().ok()?;
+    (fields.next().is_none() && every > 0 && delta != 0).then_some((every, delta))
+}
+
 fn parse_strum(text: &str) -> Option<i64> {
     let interval = text.trim().parse::<i64>().ok()?;
     (interval != 0).then_some(interval)
@@ -369,6 +385,10 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
     let group = batch::indices(s, clip);
     if matches!(command, Command::Strum) && group.len() < 2 {
         s.notice = "Gather a chord first · Ctrl+Shift+U".into();
+        return;
+    }
+    if matches!(command, Command::Accent) && group.len() < 2 {
+        s.notice = "Select multiple notes to accent".into();
         return;
     }
     if matches!(command, Command::Ratchet) && group.len() != 1 {
@@ -392,6 +412,10 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
             return;
         }
     };
+    if group.iter().any(|&i| i >= grid.notes.len()) {
+        s.notice = "Selection changed · select notes again".into();
+        return;
+    }
     if matches!(command, Command::Strum)
         && group
             .iter()
@@ -407,6 +431,7 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
         command,
     };
     let (field, message) = match command {
+        Command::Accent => ("notes-accent-entry", "Accent every nth attack · e.g. 2 +10 · chords count once · includes selected trimmed notes".into()),
         Command::Strum => (
             "notes-strum-entry",
             format!(
@@ -436,9 +461,29 @@ fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
     tx.focus(field, false);
 }
 
+fn levels(notes: &[MidiNote]) -> Option<String> {
+    let mut values = notes.iter().map(|n| n.velocity);
+    let start = values.next()?;
+    let (lo, hi) = values.fold((start, start), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    Some(if lo == hi {
+        lo.to_string()
+    } else {
+        format!("{lo}–{hi}")
+    })
+}
+
 pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String, String)> {
     let target = s.notes.length.target.as_ref()?;
     match target.command {
+        Command::Accent => {
+            let range = levels(notes)?;
+            let voices = notes.len();
+            let steps = notes.chunk_by(|a, b| a.start == b.start).count();
+            Some((
+                format!("{voices} · Vel {range}"),
+                format!("{steps} attacks · {voices} notes · velocity {range}"),
+            ))
+        }
         Command::Strum => {
             let first = notes.iter().min_by_key(|n| n.start)?;
             let last = notes.iter().max_by_key(|n| n.start)?;
@@ -463,16 +508,6 @@ pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String,
         }
         Command::Repeat => {
             let group = target.group.len();
-            let levels = |copy: &[MidiNote]| {
-                let mut values = copy.iter().map(|n| n.velocity);
-                let start = values.next()?;
-                let (lo, hi) = values.fold((start, start), |(lo, hi), v| (lo.min(v), hi.max(v)));
-                Some(if lo == hi {
-                    lo.to_string()
-                } else {
-                    format!("{lo}–{hi}")
-                })
-            };
             let first = levels(notes.get(..group)?)?;
             let last = levels(notes.get(notes.len().checked_sub(group)?..)?)?;
             Some((
@@ -498,6 +533,18 @@ pub(super) fn preview<'a>(
     s.song.ctl.ensure_midi_batch_ready().ok()?;
     if matches!(target.command, Command::Move(_)) {
         return Some(std::borrow::Cow::Borrowed(&entry.moved));
+    }
+    if matches!(target.command, Command::Accent) {
+        let (every, delta) = parse_accent(&entry.edit.text)?;
+        let changes = grid.accent_plan(&target.group, every, delta).ok()?;
+        let voices = changes
+            .into_iter()
+            .map(|(i, velocity)| MidiNote {
+                velocity,
+                ..grid.notes[i]
+            })
+            .collect();
+        return Some(std::borrow::Cow::Owned(voices));
     }
     if matches!(target.command, Command::Strum) {
         let interval = parse_strum(&entry.edit.text)?;
@@ -588,6 +635,31 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
             s.notes.length.message.clone_from(&s.notice);
             tx.focus("notes-onsets-entry", false);
         }
+        return;
+    }
+    if let Command::Accent = target.command {
+        if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+            s.notice = "Finish the note gesture first".into();
+        } else if let Some((every, delta)) = parse_accent(&s.notes.length.edit.text) {
+            let mut count = 0;
+            batch::edit_selection(s, &source, |ctl, group| {
+                ctl.ensure_midi_batch_ready()?;
+                let changes = Controller::midi_grid(&source)?.accent_plan(group, every, delta)?;
+                count = changes.len();
+                ctl.set_note_velocities(&source, &changes)
+            });
+            if s.notice.is_empty() {
+                cancel(s);
+                s.notice = format!("Accent · {count} notes · velocity {delta:+}");
+                tx.focus("notes-grid", false);
+                return;
+            }
+        } else {
+            s.notice = "Enter a positive step and nonzero velocity change, e.g. 2 +10".into();
+        }
+        s.notes.length.error = true;
+        s.notes.length.message.clone_from(&s.notice);
+        tx.focus("notes-accent-entry", false);
         return;
     }
     if let Command::Strum = target.command {
@@ -729,6 +801,12 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
                 "Repeat {count} selected notes: count, beat interval and optional velocity change"
             ),
             "Type 3 1 for three copies a beat apart, or 3 1 -5 to soften each copy by five. Enter applies. Escape cancels.",
+            "notes-grid",
+        ),
+        Command::Accent if repeat => (
+            "notes-accent-entry",
+            format!("Accent {count} selected notes by rhythmic step"),
+            "Type 2 +10 to raise every second selected attack by ten, or 1 -5 to soften all. Chords count once. Enter applies. Escape cancels.",
             "notes-grid",
         ),
         Command::Strum if repeat => (
