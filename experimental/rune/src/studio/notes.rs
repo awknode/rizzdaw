@@ -1255,6 +1255,65 @@ fn pickup_step_cursor(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     true
 }
 
+/// WI-POINTERGATE-94 pure decomposition: the advance/gate pair whose
+/// product is exactly `duration`, or None when no known combination
+/// reaches it. The preference is deterministic - full gate first, the
+/// plain reading of a length, then three-quarter, then half - because a
+/// duration like 720 is the dotted quarter at full gate before it is the
+/// half note at half. Within a gate the scan order is the preset ladder's,
+/// so the largest matching advance wins exactly.
+fn duration_pickup(duration: i64) -> Option<(i64, StepGate)> {
+    for gate in [StepGate::Full, StepGate::ThreeQuarter, StepGate::Half] {
+        for &advance in GRID_STEPS.iter() {
+            if gate_ticks(advance, gate) == Some(duration) {
+                return Some((advance, gate));
+            }
+        }
+    }
+    None
+}
+
+/// WI-POINTERGATE-94: adopt the primary note's duration into step entry as
+/// an exact advance/gate pair - writing notes of that length next, with
+/// the cursor advancing the decomposition's advance. Pure view state like
+/// the keep key: no edit, no undo entry. A duration no known combination
+/// reaches - longer than any advance, or off the lattice altogether -
+/// preserves the settings exactly and the notice names the offending
+/// length.
+fn pickup_step_duration(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    let Some((clip, index)) =
+        current(s).and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
+    else {
+        return false;
+    };
+    let Some(note) = Controller::midi_grid(&clip)
+        .ok()
+        .and_then(|grid| grid.notes.get(index).copied())
+    else {
+        return false;
+    };
+    match duration_pickup(note.duration) {
+        Some((advance, gate)) => {
+            s.notes.step_duration = Some(advance);
+            s.notes.step_gate = Some(gate);
+            s.notice = format!(
+                "Step entry picks up {} ticks · advance {} at {} gate",
+                note.duration,
+                advance,
+                gate.face()
+            );
+        }
+        None => {
+            s.notice = format!(
+                "{} ticks is no known advance/gate combination - step entry keeps its settings",
+                note.duration
+            );
+        }
+    }
+    tx.instant();
+    true
+}
+
 /// WI-LOOPEDGE-87: set the rehearsal loop to the selected note's played
 /// edges exactly - the audible span in arrangement timeline ticks, after
 /// the clip window's cut. A note hidden entirely outside the window is
@@ -1769,6 +1828,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == "r" => return open_repeat_entry(s, tx),
         rune::Key::Text(ref key) if key == "t" => return open_ratchet_entry(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pickup_step_cursor(s, tx),
+        rune::Key::Text(ref key) if key == "d" => return pickup_step_duration(s, tx),
         rune::Key::Text(ref key) if key == "l" => return loop_from_selected_note(s, tx),
         rune::Key::Text(ref key) if key == "u" => return unison_attacks(s, tx),
         rune::Key::Text(ref key) if key == "s" => return open_strum_entry(s, tx),
@@ -3344,7 +3404,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; C chains rests to the next empty step for the configured pitch; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval; A accents every nth attack of the set.{}{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; D adopts its duration as an exact advance and gate pair; N rests the cursor forward by the chosen duration without writing; C chains rests to the next empty step for the configured pitch; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval; A accents every nth attack of the set.{}{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -8748,6 +8808,169 @@ mod tests {
         assert!(
             rt.state.notice.contains("empty") || rt.state.notice.contains("edge"),
             "the failure explains itself: {}",
+            rt.state.notice
+        );
+        Ok(())
+    }
+
+    /// WI-POINTERGATE-94 pure math: durations decompose into exact
+    /// advance/gate combinations, the gate preference is deterministic,
+    /// and unrepresentable lengths are unsupported.
+    #[test]
+    fn duration_pickup_matches_known_combinations_exactly() {
+        // Full gate: the duration is itself a preset advance.
+        assert_eq!(
+            duration_pickup(480),
+            Some((480, StepGate::Full)),
+            "a plain eighth is the eighth at full gate"
+        );
+        // Three-quarter gate: 540 is exactly 720 x 3/4 and nothing else.
+        assert_eq!(
+            duration_pickup(540),
+            Some((720, StepGate::ThreeQuarter)),
+            "540 decomposes into the dotted-eighth advance at 3/4"
+        );
+        // Half gate: 80 is exactly 160 x 1/2 and nothing else.
+        assert_eq!(
+            duration_pickup(80),
+            Some((160, StepGate::Half)),
+            "80 decomposes into the sixteenth-triplet advance at 1/2"
+        );
+        // Preference is exact and deterministic: 720 is full x 720 even
+        // though 960 x 3/4 and 1440 x 1/2 reach it too.
+        assert_eq!(
+            duration_pickup(720),
+            Some((720, StepGate::Full)),
+            "full gate wins over the larger advances exactly"
+        );
+        assert_eq!(
+            duration_pickup(270),
+            Some((360, StepGate::ThreeQuarter)),
+            "270 is 360 x 3/4 - three-quarter wins over nothing smaller"
+        );
+        // 90 is both 180 x 1/2 and 120 x 3/4: three-quarter wins.
+        assert_eq!(
+            duration_pickup(90),
+            Some((120, StepGate::ThreeQuarter)),
+            "three-quarter wins over half exactly"
+        );
+        // Unsupported: nothing in the table reaches 500 or 1920 exactly.
+        assert_eq!(duration_pickup(500), None, "500 is no combination");
+        assert_eq!(
+            duration_pickup(1920),
+            None,
+            "a half note is longer than any advance - unsupported"
+        );
+        assert_eq!(duration_pickup(0), None, "zero is no combination");
+    }
+
+    /// WI-POINTERGATE-94: "d" adopts the primary note's duration as an
+    /// exact advance/gate pair - pure view state, inserts write exactly.
+    #[test]
+    fn duration_pickup_adopts_advance_and_gate_without_writes() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        let grid = step_grid(&rt.state);
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|&t| grid.notes.iter().all(|n| n.start != t))
+            .expect("a free onset");
+        rt.state.song.ctl.insert_note(&clip, onset, 60, 540, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, onset));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Text("d".into()));
+        assert_eq!(
+            rt.state.notes.step_duration,
+            Some(720),
+            "the advance is the decomposition's exactly"
+        );
+        assert_eq!(
+            rt.state.notes.step_gate,
+            Some(StepGate::ThreeQuarter),
+            "the gate is the decomposition's exactly"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "the pickup is not an edit: undo depth unchanged"
+        );
+        // The adopted pair reproduces the source length exactly: inserting
+        // writes a 540-tick note and advances the cursor by 720 exactly.
+        let len = step_grid(&rt.state).bars * BAR;
+        let free = (4800..len - 720)
+            .step_by(240)
+            .find(|&t| {
+                step_grid(&rt.state)
+                    .notes
+                    .iter()
+                    .all(|n| n.key != 60 || n.start + n.duration <= t || n.start >= t + 540)
+            })
+            .expect("a collision-free insert position");
+        let id = clip.id();
+        rt.update(move |s, _| {
+            s.notes.step_cursor = Some((id, free));
+        });
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert!(
+            grid.notes
+                .iter()
+                .any(|n| n.start == free && n.duration == 540),
+            "the written note reproduces the picked-up length exactly"
+        );
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(free + 720),
+            "the cursor advances the decomposition's advance exactly"
+        );
+        Ok(())
+    }
+
+    /// WI-POINTERGATE-94: unsupported durations preserve the settings
+    /// exactly and the notice explains why.
+    #[test]
+    fn duration_pickup_explains_unsupported_durations_without_touching_settings()
+    -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        let grid = step_grid(&rt.state);
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|&t| grid.notes.iter().all(|n| n.start != t))
+            .expect("a free onset");
+        rt.state.song.ctl.insert_note(&clip, onset, 60, 500, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, onset));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        rt.update(|s, _| {
+            s.notes.step_duration = Some(960);
+            s.notes.step_gate = Some(StepGate::Half);
+        });
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("d".into()));
+        assert_eq!(
+            rt.state.notes.step_duration,
+            Some(960),
+            "the advance is preserved exactly"
+        );
+        assert_eq!(
+            rt.state.notes.step_gate,
+            Some(StepGate::Half),
+            "the gate is preserved exactly"
+        );
+        assert!(
+            rt.state.notice.contains("500") || rt.state.notice.contains("unsupported"),
+            "the refusal names the duration: {}",
             rt.state.notice
         );
         Ok(())
