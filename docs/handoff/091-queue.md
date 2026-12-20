@@ -10,8 +10,8 @@ Use each input independently on a compatible branch successor; report actual sou
 | W | `a2f7212638e3870c0d1fc3f0a231a7e884a92115` Windows native step entry |
 | P | `f95d6f4cf7b46c2a1a765a6e0954772746eddb9f` VST3 playable keybed |
 | S | `696ef6428b6600d020497300fa70dbf6bb699015` integrated Mixer automation and step entry |
-| J | `2f8459efbbcb3d04489aa24c494cf63eef7f7e67` S plus stopped return experiment |
-| B | `bf0f15f0c41d82f0bd6cee4a91f8f0153cfce015` combined dock, peak and step fixes |
+| O | `03ae1c3044bef226f2c148c42223c1904ec5fa58` combined automation projection, scheduler model and fixture lint repairs |
+| J | `81f481240f06adce8673708a29c9b4db6025ce44` O plus Studio return ownership and close-pair WSOLA experiments |
 | K | `ecca697352cc984f4344c151ab86e9c48e4d7e50` Windows clip navigation |
 | U | `67a33986b2ce4c112d633e6017b493f076e45a5a` accessible LFO shape cycle |
 | I | `c791e4b68bac0f347d13b83dd1619593d19895d0` Studio navigation and delayed master witness |
@@ -129,15 +129,15 @@ Independent source fixtures → sample comparisons → resource and failure meas
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-COMBINE-264 | ACTIVE | N | [First diagnostics](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887617802). Classify Studio failures, lib fixed_audio_tempo, live_preset_identity_survives, six_boundaries, prints::tests and master_gain_after_limiter, CLI direct_midi_requires_embedded_settings and agent::batch::forge, strict lint. | Linux |
+| RE-DELTA-272 | ACTIVE | O | [Warm successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888417753): isolated Studio, strict lint, meter_window, graphical_mixer, graphical_multi_point, raw_import, nested_group_pdc, unresolved_name, projection_, scrolled_strip and nowait_late_roots. Carry completed results forward. | Linux |
 | RE-CEIL-252 | READY | R | Sweep master ±6 dB around limiter, capture pre/post peaks and Float32 vs integer saturation. | Linux |
-| RE-WSOLA-265 | READY | V | Release rizz-media --lib stretch::experiment -- --include-ignored --nocapture --test-threads=1, capture attack and chord metrics plus cost pairs. | Linux |
+| RE-ANCHOR-277 | READY | J | Follow [drum RMS failure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888432450). Release rizz-media --lib stretch::experiment -- --include-ignored --nocapture --test-threads=1; both ratios, close pair, marker, stereo pitch and cost. | Linux |
 | RE-PITCH-266 | READY | V | Release rizz-engine --lib pitch_memo -- --include-ignored --nocapture --test-threads=1, exact stereo, allocation guard and timing including misses. | Linux |
 | RE-GRAPH-267 | READY | N | Rune --lib --release studio_graph_scale -- --ignored --nocapture --test-threads=1. Measure 8/16/32, PDC, hashes, deadline bursts, setup wall and peak RSS. | Linux |
 | RE-MIP-269 | READY | D | Release rizz-dsp --lib moving_mip -- --include-ignored --nocapture --test-threads=1. Check exact stereo and level selection then compare restored margins at 1/3/7/16 lanes. | Linux |
 | RE-FREEZE-270 | READY | D | Rune --lib --release freeze_probe -- --include-ignored --nocapture --test-threads=1. Check verified source roundtrip, rollback, direct-vs-backing samples downstream of filter, pan and fader. | Linux |
-| RE-RETURNS-271 | READY | Q | Release rizz-engine --lib monitor_tests::returns -- --include-ignored --nocapture --test-threads=1. Verify 288000/288128/576128, quiet retirement, partial stop and allocator guard. | Linux |
-| RE-DELTA-272 | READY | Q | [One warm successor for remaining checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888141875): dock_preview_actions, keybed_monitor_peak, monitored_peak_hold, meter_window, step_entry, graphical_mixer, graphical_multi_point, raw_import, nested_group_pdc, unresolved_name and strict lint. | Linux |
+| RE-RETURNS-271 | READY | J | Release rizz-engine --lib monitor_tests::returns -- --include-ignored --nocapture --test-threads=1. Verify 288000/288128/576128, quiet retirement, partial stop, unequal parallel buses and allocator guard. | Linux |
+| RE-REBIND-278 | READY | J | Rune lib release stopped_return_ownership -- --ignored --nocapture --test-threads=1. Compare master wet output after focus, held wheel, replacement and fresh key; capture any pending old epoch near frame 144000. | Linux |
 | RE-SWELL-273 | READY | Q | Serialized release rizz-engine --lib swell_release -- --include-ignored --nocapture --test-threads=1. Held/releasing actual branch entries, stereo bits, allocator, paired 8-part mean, p99 and deadline bursts. | Linux |
 | RE-NAV-274 | READY | Q | Run combined Studio clip_navigation, slim_layout_geometry, toolbar_model_matches and toolbar_arrows. Confirm skipped clips, no history on jumps, title clearance and the carried note at tick 960. | Linux |
 | RE-TRIM-275 | READY | Q | Check midi_tick_window, six_boundaries, placement_rejects_partial_timing_edits, trimmed_pair, note_count_readout, drawn_notes_respect and drag_create_sizes. Compare slipped 44.1/48 kHz endpoint attacks against scheduled PCM and validate rollback. | Linux |
@@ -162,14 +162,14 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-POOL-122 | ACTIVE | M | [No-wait model](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7888262161) against offline scheduler with stable ordered reduction and late worker isolation. | RE |
-| LX-DENSITY-133 | READY | M | Bound envelope projection across sparse zoom without losing step changes or clip hits. | WI |
-| LX-MONITOR-145 | READY | Q | Model return ownership across stopped Studio wet voice release, focus loss, replacement and controller-only input. Separate stale transport audio from the new stopped voice. | RE |
-| LX-HIDDEN-146 | READY | M | Add a distinct playable vs archived note count and a jump to the first edge conflict; keep hidden notes reversible under untrim and Undo. | WI |
+| LX-HIDDEN-146 | ACTIVE | M | [Placement-aware notes](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7888497925): distinguish playable, clipped and archived notes, reveal first edge conflict and seek relative to the slip. | WI |
+| LX-SNAP-148 | READY | M | Reject newly merged same-key attacks in whole-pattern quantization, retain original doubles and document end shortening. Test collision rollback against stationary edge notes. | WI |
+| LX-ISOLATE-149 | READY | J | Prototype independent stopped-monitor return state prepared off thread; measure old-epoch bleed after rapid rebinding and stop, CPU, memory and safe retirement. | RE |
+| LX-CORRELATE-150 | READY | J | Remove repeated overlap norm calculations from linked stereo trial. Require identical offset decisions on silent, antiphase and low-level signals plus alternating release cost pairs. | RE |
+| LX-RESERVE-151 | READY | O | Implement a bounded stateless resident-source prefetch trial with fallback and generation validation. Compare copy cost and callback tails with the replay-heavy root model. | RE |
 | LX-SEAM-147 | READY | M | Implement a dry-run multi-clip paste planner: contiguous editable destinations only, deterministic boundary ownership, explicit gaps, capacity and stationary collisions; no partial edits. | WI |
 | LX-UNIFY-123 | READY | R | Compare shared score/live pedal and chase over non-divisor blocks; capture first edge divergence. | Plugin |
 | LX-FREEZE-124 | READY | D | Extend source prototype to versioned archive and independently verified thaw. Check project namespace collisions, edits and history before any UI mount. | RE |
-| LX-ANCHOR-138 | READY | V | Stress onset detector with adjacent transients and marker-boundary attacks; quantify duplicate hits and discontinuities versus production. | RE |
 | LX-PDC-127 | READY | R | Compare changing latency across nested buses, duck and parallel returns; correct time mapping. | RE |
 | LX-RESIDENT-128 | READY | R | Compute media reachability across historical snapshots and collection; bound memory without deleting originals. | RE |
 | LX-SPLICE-129 | READY | G | Inspect split and slip continuity under reverse and gain, compare sample boundaries and retained media. | WI |

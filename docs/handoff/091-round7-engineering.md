@@ -1,6 +1,6 @@
 # Round 7 · combined engineering inventory
 
-`task/rune-live-integration` at `650dcd45e45bc4d6a61d7034a2846a608cec390c` (tree `d6e4acd8d62317d9f8c020605a9385a77b4fec37`). Development integration, pending combined verification. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+`task/rune-live-integration` at `81f481240f06adce8673708a29c9b4db6025ce44` (tree `6919a34c7c8789fcaa1b32a6ea7075651f4321fe`). Development integration, pending combined verification. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
 
 ## What landed
 
@@ -19,8 +19,13 @@
 | `9e97ab5f` | [WI-NOTECOUNT-57](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7887850162) adapted to grouped selection and note paste. Live and ordinary score compilation share the pattern clock with the tick window. Clicks, sweeps, step entry and paste respect trimmed and slipped edges. A sweep submits one final duration. | 648 independent arithmetic comparisons passed across 44.1/48/96 kHz and six tempos. Rust and native checks pending. This supersedes the original step-entry refusal on slipped placements. Existing hidden notes are retained. |
 | `69c31c0d` | Changed note timing must fit the placement. Group previews, moves, resizes and selected Snap use the same edges; whole-pattern quantization skips hidden and truncated originals. | Verify late group rejection, redo and reopen. Slipped note seek and whole-pattern attack collisions need follow-up. |
 | `650dcd45` | Mixer range copy, duplicate, paste, move, set value and delete. Matching lanes only; preserve pickup and static faders. Use physical dB, pan and Hz/kHz with fixed interpolation. | Verify `mixer_range` across library and Studio, including stale undo revision, failed graph swap, conflicting paste and reopened end guard. |
+| `d0b65a1c` | Exact vertical step edges on FX and macro graphs, time-binned arrangement envelopes and viewport hit filtering. | 45 independent arithmetic comparisons for time-bin boundaries. Rust pulse and clip-hit checks pending. |
 
 ## Independent branches and experiments
+
+- `18d7744b` simulates late roots with one replay and permanent serial fallback for that generation. Independent arithmetic: 4,782 frames, 4,589 additional replay frames on a continuously successful lane. No measured speedup; no production worker adoption.
+- `60f44625` declines unmodelled channel and insert storage, probes unequal parallel buses and compares stopped Studio against rolling, controller-only and rebound keys through a three-second master chain. Pending execution.
+- [RE-WSOLA-265](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888432450): 4/5, drum attack RMS error 0.6094 vs 1.0361, 1.44× production cost. `81f48124` replaces a fixed refractory period after the kick endings at detector bins 8256 and 32256. Independent schedule model now covers all eight attacks in both directions, maximum lag 10/19 frames. Require rendered waveform, marker seam and timing rerun before considering adoption.
 
 - Shared [macro mapped values](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7888002290) at `0d8319ff` and VST3 [audition velocity evidence](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7888119789) at `1c2f3da1` remain branch-only.
 - `8c8ce088` counts actual Swell branch entries. `157aad38` models the longest reachable Delay insert chain and tests a 576,128-frame late echo with a partial callback stop. Static review identified unmodelled Echo channel and reverb storage and a separate transport reset of PDC history. Keep experimental. [Consolidated source for pending checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888141875).
@@ -35,6 +40,6 @@
 
 ## Acceptance boundary
 
-[RE-COMBINE-264 first run](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887617802) on `e85da7cd`: Studio test compilation clean, 349 passed, 16 failed, two ignored. Isolating recents and recovery with a separate temporary directory. Browser geometry and two stopped keybed meter witnesses under investigation. This does not cover the later integrated step, mixer or preset changes.
+[RE-COMBINE-264](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888394718) on `e85da7cd`: Studio test compilation clean, 349 passed, 16 failed, two ignored. Isolated filters passed 11/11 and 8/8. Focused library and CLI tests 13/13 including fixed tempo, preset identity, placement census, drum prints and master overload. Four test-only lint findings addressed at `03ae1c30`; [successor checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888417753) outstanding.
 
 Round 6 owner report: 72.5/100. Keyboard 10/10, bank 7.5/15, tempo 0/15, automation 15/15, drums 5/10, live consistency 10/10, export 15/15, portability 10/10. Both full productions delivered exact aligned unclipped audio (791.76 → 69.31 s, 841.55 → 71.80 s). Cancellation, retry and 24 distinct custom presets through reload passed. The new 88-bar piece delivered 12 stems in 76.05 s. Preserve these passes. Next musician checkpoint needs combined evidence and a playable composition journey, not another unchanged sweep.
