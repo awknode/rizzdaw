@@ -375,15 +375,159 @@ impl<'a> Revision<'a> {
             phrase.slices[index + 1].file.start = file;
         }
         phrase.slices[index].fraction = None;
+        edited.refresh_edges()?;
+        Ok(edited)
+    }
+
+    fn refresh_edges(&mut self) -> Result<(), &'static str> {
         if let Some(clock) = &self.phrase.pitched {
-            let edges = phrase.pitch_edges(clock.pcm[0].len(), clock.rate)?;
-            phrase.pitched = Some(Arc::new(PitchClock {
+            let edges = self.phrase.pitch_edges(clock.pcm[0].len(), clock.rate)?;
+            self.phrase.pitched = Some(Arc::new(PitchClock {
                 rate: clock.rate,
                 pcm: clock.pcm.clone(),
                 edges,
             }));
         }
+        Ok(())
+    }
+
+    // Retain the old playback-order end (including its original fraction)
+    // on the second half. Later slices change ordinal but own the same PCM.
+    fn split(&self, index: usize, expected: &Slice, at: Anchor) -> Result<Self, &'static str> {
+        if self.phrase.slices.len() >= 9 {
+            return Err("Too many warp markers");
+        }
+        if self.phrase.slices.get(index) != Some(expected) {
+            return Err("Warp slice changed");
+        }
+        if at.file.saturating_sub(expected.file.start) < 4
+            || expected.file.end.saturating_sub(at.file) < 4
+            || at.out.saturating_sub(expected.out.start) < 4
+            || expected.out.end.saturating_sub(at.out) < 4
+        {
+            return Err("Split would collapse a neighbor");
+        }
+        let mut edited = self.clone();
+        let mut first = expected.clone();
+        let second = &mut edited.phrase.slices[index];
+        if self.phrase.reverse {
+            first.file.start = at.file;
+            second.file.end = at.file;
+        } else {
+            first.file.end = at.file;
+            second.file.start = at.file;
+        }
+        first.out.end = at.out;
+        first.fraction = None;
+        second.out.start = at.out;
+        edited.phrase.slices.insert(index, first);
+        edited.refresh_edges()?;
+        edited.prints[index] = None;
+        edited.prints.insert(index, None);
         Ok(edited)
+    }
+}
+
+#[test]
+fn beatcut_split_preserves_fractional_release_and_later_prints() {
+    let l: Vec<_> = (0..4980)
+        .map(|i| (i * 43 % 251) as f32 / 256. - 0.5)
+        .collect();
+    let r = l.iter().rev().copied().collect();
+    let source = DecodedBuffer::new(vec![l, r], 48_000).unwrap();
+    for reverse in [false, true] {
+        let file = |n: usize| if reverse { 5038 - n } else { 37 + n };
+        let mut settings = Transform {
+            semitones: -12,
+            reverse,
+            markers: [200, 500, 800]
+                .map(|source| Marker {
+                    source,
+                    destination: source,
+                })
+                .into(),
+            ..Default::default()
+        };
+        let mut base =
+            Revision::new(Phrase::from_transform(&source, 37..5038, 6000, &settings).unwrap());
+        for i in 0..4 {
+            base.render(i).unwrap();
+        }
+        let old = &base.phrase.slices[1];
+        let at = Anchor {
+            file: file(1875),
+            out: 2250,
+        };
+        assert!(base.split(2, old, at).is_err());
+        assert!(base.split(1, old, Anchor { out: 1203, ..at }).is_err());
+        let mut split = base.split(1, old, at).unwrap();
+        assert!(split.split(1, old, at).is_err());
+        let before = base.phrase.pitched.as_ref().unwrap();
+        let after = split.phrase.pitched.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&before.pcm, &after.pcm));
+        assert_eq!(after.edges, [0, 2000, 3750, 5001, 8002, 10002]);
+        assert_eq!(split.phrase.slices[2].fraction, Some(500));
+        // 37.5% of 10002 rounds to 3751, whereas the exact new file
+        // boundary is 3750. Use an exact cold boundary with the same
+        // original, fractional neighbors rather than rounding them too.
+        settings.markers.insert(
+            1,
+            Marker {
+                source: 375,
+                destination: 375,
+            },
+        );
+        let mut cold = Phrase::from_transform(&source, 37..5038, 6000, &settings).unwrap();
+        cold.slices[1].fraction = None;
+        let cold = cold.with_pitch(-1200).unwrap();
+        assert_eq!(split.phrase.slices, cold.slices);
+        for i in [4, 2, 1, 0, 3] {
+            let print = split.render(i).unwrap();
+            assert_eq!(print.as_ref(), cold.render(i).unwrap().as_slice());
+            if !matches!(i, 1 | 2) {
+                assert!(Arc::ptr_eq(
+                    print,
+                    base.render(if i == 0 { 0 } else { i - 1 }).unwrap()
+                ));
+            }
+        }
+        // In a higher-pitched version a four-frame native split leaves
+        // only two converted frames. Reject before replacing either print.
+        let up = Revision::new(split.phrase.clone().with_pitch(1200).unwrap());
+        assert!(matches!(
+            up.split(
+                0,
+                &up.phrase.slices[0],
+                Anchor {
+                    file: file(4),
+                    out: 200
+                }
+            ),
+            Err("Pitch shift collapses a warp slice")
+        ));
+        for i in 1..=4 {
+            split = split
+                .split(
+                    i - 1,
+                    &split.phrase.slices[i - 1],
+                    Anchor {
+                        file: file(i * 100),
+                        out: i * 100,
+                    },
+                )
+                .unwrap();
+        }
+        assert!(matches!(
+            split.split(
+                4,
+                &split.phrase.slices[4],
+                Anchor {
+                    file: file(500),
+                    out: 500
+                }
+            ),
+            Err("Too many warp markers")
+        ));
     }
 }
 
