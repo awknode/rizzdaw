@@ -68,6 +68,16 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// Step entry starts at the pattern origin. A slipped placement may
+    /// start between ticks, so do not promise to insert at a hidden origin.
+    pub fn step_fits(&self, clip: &Clip, tick: i64, duration: i64) -> bool {
+        let end = (self.bars * BAR).min(clip.length().get());
+        clip.source_offset().get() == 0
+            && self.notes.len() < MAX_NOTES
+            && (0..end).contains(&tick)
+            && (1..=end - tick).contains(&duration)
+    }
+
     fn selection_mask(&self, indices: &[usize]) -> Result<Vec<bool>> {
         ensure!(!indices.is_empty(), "No notes selected");
         ensure!(indices.len() <= self.notes.len(), "Too many notes selected");
@@ -248,6 +258,37 @@ impl DocumentController {
             grid.notes.push(Note {
                 start,
                 duration: grid.step.min(length - start),
+                key,
+                velocity,
+            });
+            Ok(true)
+        })
+    }
+
+    /// Step entry: one note of an explicit duration at an explicit position.
+    /// Unlike [`Self::add_note`], which sizes to the grid step for pointer
+    /// input, the whole shape is caller-chosen — and the write refuses
+    /// entirely when any part of the note would fall outside the clip, so a
+    /// stopped insert can never partially write or silently skip.
+    pub fn insert_note(
+        &mut self,
+        source: &Arc<Clip>,
+        start: i64,
+        key: u8,
+        duration: i64,
+        velocity: u8,
+    ) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        self.change_midi(source, "Insert note", |grid| {
+            ensure!(
+                grid.step_fits(source, start, duration)
+                    && key <= 127
+                    && (1..=127).contains(&velocity),
+                "Note does not fit inside the clip"
+            );
+            grid.notes.push(Note {
+                start,
+                duration,
                 key,
                 velocity,
             });

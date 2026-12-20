@@ -153,6 +153,14 @@ pub struct State {
     stroke: Option<Stroke>,
     drag: Option<Drag>,
     create: Option<Create>,
+    /// Step-entry cursor: the clip tick the next inserted note lands at.
+    /// Keyed by clip so switching clips never carries a foreign position.
+    step_cursor: Option<(ClipId, i64)>,
+    /// Pitch of the next step-inserted note; `None` is middle C (60).
+    step_key: Option<u8>,
+    /// Duration of the next step-inserted note in ticks, always one of
+    /// [`GRID_STEPS`]; `None` is an eighth note (480).
+    step_duration: Option<i64>,
     /// Roving cursor of the toolbar composite: the key of the control arrows
     /// last moved to. `None` resolves to the first enabled control.
     toolbar_cursor: Option<String>,
@@ -381,6 +389,14 @@ fn selected_note_index(s: &Studio, clip: &Arc<Clip>) -> Option<usize> {
         .selected
         .as_ref()
         .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i))
+}
+
+/// The step-entry cursor position for `clip`: zero until the first insert.
+fn step_tick(s: &Studio, clip: &Arc<Clip>) -> i64 {
+    s.notes
+        .step_cursor
+        .filter(|(id, _)| *id == clip.id())
+        .map_or(0, |(_, tick)| tick)
 }
 
 fn choose_note(s: &mut Studio, tx: &mut rune::Tx, index: usize) -> bool {
@@ -679,6 +695,26 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             items.push((format!("notes-choose-{j}"), target.is_some()));
         }
     }
+    if !tiers.narrow && !tiers.cramped {
+        let key = s.notes.step_key.unwrap_or(60);
+        let duration = s.notes.step_duration.unwrap_or(480);
+        let position = GRID_STEPS.iter().position(|&step| step == duration);
+        let tick = step_tick(s, clip);
+        items.push(("notes-step-key-down".to_owned(), key > 0));
+        items.push(("notes-step-key-up".to_owned(), key < 127));
+        items.push((
+            "notes-step-dur-down".to_owned(),
+            position.is_some_and(|p| p + 1 < GRID_STEPS.len()),
+        ));
+        items.push((
+            "notes-step-dur-up".to_owned(),
+            position.is_some_and(|p| p > 0),
+        ));
+        items.push((
+            "notes-step-insert".to_owned(),
+            grid.step_fits(clip, tick, duration),
+        ));
+    }
     let velocity = s.notes.new_velocity.unwrap_or(96);
     if !tiers.cramped {
         for delta in VELOCITY_DELTAS {
@@ -790,6 +826,38 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+/// The one step-insert path shared by the strip button and keyboard
+/// activation: write exactly the configured note at the cursor, advance by
+/// its duration, and keep the cursor inside the viewport.
+fn step_insert(s: &mut Studio) {
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return;
+    };
+    let tick = step_tick(s, &source);
+    let key = s.notes.step_key.unwrap_or(60);
+    let duration = s.notes.step_duration.unwrap_or(480);
+    if !grid.step_fits(&source, tick, duration) {
+        s.notice = "Step cannot fit in the playable clip · adjust the duration or trim".into();
+        return;
+    }
+    let velocity = s.notes.new_velocity.unwrap_or(96);
+    let id = source.id();
+    s.run(|ctl| ctl.insert_note(&source, tick, key, duration, velocity));
+    if !s.notice.is_empty() {
+        return;
+    }
+    let cursor = tick + duration;
+    s.notes.step_cursor = Some((id, cursor));
+    let mut vp = viewport(s, &source, &grid);
+    if !(vp.start()..vp.start() + vp.span()).contains(&cursor) {
+        vp.bar = (cursor / BAR).clamp(0, (grid.bars - vp.zoom).max(0));
+        s.notes.window = Some(vp);
+    }
+}
+
 /// Perform the cursor control's action, replicating its press behavior with
 /// context re-derived from current state. Only called for enabled controls.
 fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
@@ -842,6 +910,36 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-fine" => {
             s.notes.fine = !s.notes.fine;
+            tx.instant();
+            true
+        }
+        "notes-step-key-down" => {
+            let key = s.notes.step_key.unwrap_or(60);
+            s.notes.step_key = Some(key.saturating_sub(1));
+            tx.instant();
+            true
+        }
+        "notes-step-key-up" => {
+            let key = s.notes.step_key.unwrap_or(60);
+            s.notes.step_key = Some((key + 1).min(127));
+            tx.instant();
+            true
+        }
+        "notes-step-dur-up" | "notes-step-dur-down" => {
+            let duration = s.notes.step_duration.unwrap_or(480);
+            if let Some(position) = GRID_STEPS.iter().position(|&step| step == duration) {
+                let next = if key == "notes-step-dur-up" {
+                    position.saturating_sub(1)
+                } else {
+                    (position + 1).min(GRID_STEPS.len() - 1)
+                };
+                s.notes.step_duration = Some(GRID_STEPS[next]);
+                tx.instant();
+            }
+            true
+        }
+        "notes-step-insert" => {
+            step_insert(s);
             tx.instant();
             true
         }
@@ -2002,6 +2100,39 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             note_grid = note_grid.child(cell.absolute(x - left, y - top));
         }
     }
+    // The step-entry cursor: a vertical marker at the exact insertion tick
+    // plus a ghost of the note Insert would write — pitch row, duration
+    // width — so the visible stop at the clip end is apparent before the
+    // control even disables.
+    let cursor = step_tick(s, clip);
+    // The end is inclusive here: the stopped cursor sits exactly on the clip
+    // end, and hiding the marker there would erase the visible stop.
+    if !tiers.narrow && !cramped && (base..=base + span).contains(&cursor) {
+        let cx =
+            ((cursor - base) as f32 / grid.step as f32 * cell_w).min(vis_cols as f32 * cell_w - 2.);
+        let height = row_h * f32::from(rows);
+        note_grid = note_grid.child(
+            el().key("notes-step-cursor")
+                .size(1.5, height)
+                .fill(p.accent.alpha(0.55))
+                .absolute(cx, 0.),
+        );
+        let step_key = s.notes.step_key.unwrap_or(60);
+        let row = step_key.wrapping_sub(low);
+        let duration = s.notes.step_duration.unwrap_or(480);
+        // The ghost only ever promises a write that fits: past the clip end
+        // the bare cursor line remains as the visible stop.
+        if step_key >= low && row < rows && grid.step_fits(clip, cursor, duration) {
+            let gw = (duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
+            let gy = row_h * f32::from(rows - 1 - row);
+            note_grid = note_grid.child(
+                el().key("notes-step-ghost")
+                    .size(gw, (row_h - 2.).max(2.))
+                    .fill(p.accent.alpha(0.28))
+                    .absolute(cx + 1., gy + 1.),
+            );
+        }
+    }
     panel = panel.child(note_grid);
     // Paint every visible attack in a column together, including chords.
     // The preview lives only in Studio; publish once at pointer-up. The lane
@@ -2141,10 +2272,130 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute((16. + j as f32 * 70.) * u, y - 36. * u),
         );
     }
+    if !tiers.narrow && !cramped {
+        // Step entry: pitch, duration and insert-and-advance read left to
+        // right between the note navigation and the velocity cluster, one
+        // transport-independent way to write exactly the intended note.
+        let step_key = s.notes.step_key.unwrap_or(60);
+        let step_duration = s.notes.step_duration.unwrap_or(480);
+        let cursor = step_tick(s, clip);
+        let fits = grid.step_fits(clip, cursor, step_duration);
+        panel = panel.child(
+            p.label("Step", 12., 650., p.dim)
+                .absolute(176. * u, y - 30. * u),
+        );
+        for (j, (suffix, face)) in [("down", "\u{2212}"), ("up", "+")].into_iter().enumerate() {
+            let key = format!("notes-step-key-{suffix}");
+            let enabled = if j == 0 { step_key > 0 } else { step_key < 127 };
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(&key, face, 28., false, move |s| {
+                        let key = s.notes.step_key.unwrap_or(60);
+                        s.notes.step_key = Some(if j == 0 {
+                            key.saturating_sub(1)
+                        } else {
+                            (key + 1).min(127)
+                        });
+                    })
+                    .label(format!(
+                        "Step pitch {}",
+                        if j == 0 {
+                            "down one semitone"
+                        } else {
+                            "up one semitone"
+                        }
+                    ))
+                    .disabled(!enabled),
+                    &key,
+                    cursor_key.as_deref() == Some(key.as_str()),
+                    p.accent,
+                )
+                .absolute((204. + j as f32 * 62.) * u, y - 36. * u),
+            );
+        }
+        panel = panel.child(
+            p.label(pitch(step_key), 12., 700., p.ink)
+                .absolute(238. * u, y - 30. * u),
+        );
+        for (j, suffix) in ["down", "up"].into_iter().enumerate() {
+            let key = format!("notes-step-dur-{suffix}");
+            let position = GRID_STEPS.iter().position(|&step| step == step_duration);
+            let enabled = position.is_some_and(|p| {
+                if j == 0 {
+                    p + 1 < GRID_STEPS.len()
+                } else {
+                    p > 0
+                }
+            });
+            let length = position.map_or(step_duration, |p| {
+                GRID_STEPS[if j == 0 {
+                    (p + 1).min(GRID_STEPS.len() - 1)
+                } else {
+                    p.saturating_sub(1)
+                }]
+            });
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(
+                        &key,
+                        if j == 0 { "\u{2212}" } else { "+" },
+                        28.,
+                        false,
+                        move |s| {
+                            s.notes.step_duration = Some(length);
+                        },
+                    )
+                    .label(format!(
+                        "Step duration {} to {length} ticks",
+                        if j == 0 { "shorten" } else { "lengthen" }
+                    ))
+                    .disabled(!enabled),
+                    &key,
+                    cursor_key.as_deref() == Some(key.as_str()),
+                    p.accent,
+                )
+                .absolute((300. + j as f32 * 112.) * u, y - 36. * u),
+            );
+        }
+        panel = panel.child(
+            p.label(format!("{step_duration} ticks"), 12., 600., p.dim)
+                .absolute(334. * u, y - 30. * u),
+        );
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control("notes-step-insert", "Insert", 64., false, step_insert)
+                    .label("Insert note at the step cursor and advance")
+                    .disabled(!fits),
+                "notes-step-insert",
+                cursor_key.as_deref() == Some("notes-step-insert"),
+                p.accent,
+            )
+            .absolute(446. * u, y - 36. * u),
+        );
+        let bar = cursor / BAR + 1;
+        let beat = (cursor % BAR) / (BAR / 4) + 1;
+        panel = panel.child(
+            p.label(
+                if fits {
+                    format!("at {bar}.{beat}")
+                } else if clip.source_offset().get() != 0 {
+                    "slipped clip".to_owned()
+                } else if grid.notes.len() >= 4096 {
+                    "pattern full".to_owned()
+                } else {
+                    "at clip end".to_owned()
+                },
+                12.,
+                600.,
+                if fits { p.dim } else { p.accent },
+            )
+            .absolute(526. * u, y - 30. * u),
+        );
+    }
     if !cramped {
         panel = panel.child(
-            p.label(format!("New velocity   {velocity}"), 12., 600., p.dim)
-                .absolute(w - 380. * u, y - 30. * u),
+            p.label(format!("New vel {velocity}"), 12., 600., p.dim)
+                .absolute(w - 306. * u, y - 30. * u),
         );
         for (j, delta) in [-10i8, -1, 1, 10].into_iter().enumerate() {
             let v = velocity.saturating_add_signed(delta).clamp(1, 127);
@@ -2170,9 +2421,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     {
         let end = grid.bars * BAR;
         let enabled = |key: &str| items.iter().any(|(name, on)| name == key && *on);
+        let summary_x = if tiers.narrow { 16. } else { 622. } * u;
+        let summary_w = (w - 314. * u - summary_x).max(0.);
         panel = panel.child(
             p.label(
-                if tiers.slim && s.notes.batch.multiple() {
+                if summary_w < 240. * u && s.notes.batch.multiple() {
+                    format!("{} selected", s.notes.batch.count())
+                } else if summary_w < 240. * u {
+                    format!("{} · {}t · v{}", pitch(n.key), n.start, n.velocity)
+                } else if tiers.slim && s.notes.batch.multiple() {
                     format!("{} notes selected", s.notes.batch.count())
                 } else if tiers.slim {
                     format!("{} · Tick {} · Vel {}", pitch(n.key), n.start, n.velocity)
@@ -2195,7 +2452,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 650.,
                 p.accent,
             )
-            .absolute(if tiers.narrow { 16. } else { 172. } * u, y - 30. * u),
+            .size(summary_w, 18. * u)
+            .truncate()
+            .absolute(summary_x, y - 30. * u),
         );
         let step = if s.notes.fine { 1 } else { grid.step };
         if !tiers.narrow {
@@ -2667,6 +2926,8 @@ mod tests {
                     && *key != "notes-grid"
                     && *key != "notes-editor"
                     && *key != "notes-velocity-lane"
+                    && *key != "notes-step-cursor"
+                    && *key != "notes-step-ghost"
                     && !key.starts_with("notes-cell-")
             })
             .map(str::to_owned)
@@ -3318,6 +3579,230 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn step_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/night-market/Night Market.rizz.json");
+        let song = crate::Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1920., 1080., 1.);
+                view(s, &p, 1920., 1080.)
+            },
+            (1920., 1080.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn step_grid(s: &Studio) -> rizzdaw_rune::controller::Grid {
+        Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip]).expect("midi clip")
+    }
+
+    /// WI-STEP-55: the step-entry strip writes exactly the configured pitch,
+    /// duration and velocity at the cursor, advances by the written duration,
+    /// and every insert is exactly one undo entry — by pointer and keyboard.
+    #[test]
+    fn step_entry_phrase_inserts_advance_and_undo_exactly() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        // The strip is present with its pitch, duration, velocity and insert
+        // controls, and the cursor marker is visible in the grid.
+        for key in [
+            "notes-step-key-down",
+            "notes-step-key-up",
+            "notes-step-dur-down",
+            "notes-step-dur-up",
+            "notes-step-insert",
+        ] {
+            assert!(rt.find(key).is_some(), "strip control {key} mounted");
+        }
+        assert!(
+            rt.find("notes-step-cursor").is_some(),
+            "the step cursor is visible in the grid"
+        );
+        // A pickup-style phrase: eighth, eighth, then a quarter a semitone
+        // up — default velocity 96, default pitch 60, default duration 480.
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        rt.click("notes-step-key-up");
+        rt.frame(0.016);
+        rt.click("notes-new-velocity-10");
+        rt.frame(0.016);
+        // The third insert goes through the keyboard: the strip controls are
+        // roving items of the toolbar composite.
+        rt.update(|_, tx| tx.focus("notes-toolbar", true));
+        rt.state.notes.toolbar_cursor = Some("notes-step-insert".to_owned());
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        let grid = step_grid(&rt.state);
+        let added = &grid.notes[before..];
+        assert_eq!(added.len(), 3, "three inserts write three notes");
+        assert!(
+            added
+                .iter()
+                .any(|n| n.start == 0 && n.duration == 480 && n.key == 60 && n.velocity == 96),
+            "first eighth at the cursor origin: {added:?}"
+        );
+        assert!(
+            added
+                .iter()
+                .any(|n| n.start == 480 && n.duration == 480 && n.key == 60),
+            "the cursor advanced by the written duration, not the grid step"
+        );
+        assert!(
+            added
+                .iter()
+                .any(|n| n.start == 960 && n.duration == 960 && n.key == 61 && n.velocity == 106),
+            "duration, pitch and velocity controls shape the third note: {added:?}"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 3,
+            "every insert is exactly one undo entry"
+        );
+        // Three undos revert the phrase note by note.
+        for expect in [2, 1, 0] {
+            assert!(rt.state.song.ctl.undo()?, "undo applies");
+            let grid = step_grid(&rt.state);
+            assert_eq!(grid.notes.len() - before, expect);
+        }
+        Ok(())
+    }
+
+    /// WI-STEP-55: the final insert may end exactly on the clip end, but the
+    /// next one is visibly refused — disabled control, explicit readout, no
+    /// silent skip and no partial write.
+    #[test]
+    fn step_entry_stops_visibly_at_clip_end_without_losing_notes() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let before = step_grid(&rt.state).notes.len();
+        let len = step_grid(&rt.state).bars * BAR;
+        // Quarter notes to the exact end: len / 960 inserts, the last of
+        // which ends exactly on the clip end and must still write.
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        let writes = (len / 960) as usize;
+        for _ in 0..writes {
+            rt.click("notes-step-insert");
+            rt.frame(0.016);
+        }
+        let grid = step_grid(&rt.state);
+        assert_eq!(
+            grid.notes.len() - before,
+            writes,
+            "the exact-end final insert is never refused"
+        );
+        assert!(
+            grid.notes.iter().any(|n| n.start + n.duration == len),
+            "the last written note ends exactly on the clip end"
+        );
+        // The next insert is visibly stopped before going out of clip.
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("notes-step-insert") && e.disabled),
+            "insert disables at the clip end"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("clip end"))),
+            "the stop explains itself in the strip"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("notes-step-cursor") && !e.exiting),
+            "the cursor line stays visible as the stop marker"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| e.exiting || e.key.as_deref() != Some("notes-step-ghost")),
+            "the ghost never promises a write that cannot fit"
+        );
+        let count = step_grid(&rt.state).notes.len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            count,
+            "a stopped insert never silently skips or partially writes"
+        );
+        Ok(())
+    }
+
+    /// WI-STEP-55 reopen: step-entered notes persist exactly through save and
+    /// project reopen — start, duration, key and velocity.
+    #[test]
+    fn step_entry_notes_survive_save_and_reopen() -> anyhow::Result<()> {
+        use std::fs;
+        let original = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/night-market");
+        let temp = std::env::temp_dir().join(format!("rune-step-{}", rizz_core::ProjectId::new()));
+        fs::create_dir(&temp)?;
+        for entry in fs::read_dir(&original)? {
+            let entry = entry?;
+            if entry.path().is_file() {
+                fs::copy(entry.path(), temp.join(entry.file_name()))?;
+            }
+        }
+        let source = temp.join("Night Market.rizz.json");
+        let song = crate::Score::load(&source, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            |s, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1920., 1080., 1.);
+                view(s, &p, 1920., 1080.)
+            },
+            (1920., 1080.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        rt.click("notes-step-key-up");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let edited = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        let saved = temp.join("Stepped.rizz");
+        rt.state.song.ctl.save_as_verified(&saved)?;
+        drop(rt);
+        let reopened = crate::Score::load(&saved, true)?;
+        let clip = reopened.doc().tracks()[0]
+            .clips()
+            .iter()
+            .find(|c| c.id() == edited)
+            .expect("the edited clip survives reopen");
+        let grid = Controller::midi_grid(clip).expect("midi clip");
+        assert!(
+            grid.notes
+                .iter()
+                .any(|n| n.start == 0 && n.duration == 480 && n.key == 61 && n.velocity == 96),
+            "the first step-entered note persists exactly: {:?}",
+            grid.notes
+        );
+        assert!(
+            grid.notes
+                .iter()
+                .any(|n| n.start == 480 && n.duration == 960 && n.key == 61),
+            "the advanced cursor position persists with the note: {:?}",
+            grid.notes
+        );
+        let _ = fs::remove_dir_all(&temp);
         Ok(())
     }
 }

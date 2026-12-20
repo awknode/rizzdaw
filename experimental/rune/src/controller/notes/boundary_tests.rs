@@ -113,6 +113,25 @@ fn six_boundaries_distinguish_rejected_placements_from_trimmed_attacks() -> Resu
     for &id in &ids {
         ctl.trim_clip(id, TrimEdge::End, -120)?;
     }
+    // Step entry must not report a successful attack hidden by the end
+    // trim. The underlying pattern still has room for all of these notes.
+    let before = ctl.project().clone();
+    let id = ids[0];
+    for (start, length) in [(CUT, 1), (CUT - 1, 2), (1, i64::MAX)] {
+        assert!(
+            ctl.insert_note(&clip(&ctl, id), start, 77, length, 100)
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+    }
+    ctl.insert_note(&clip(&ctl, id), CUT - 1, 77, 1, 100)?;
+    assert!(
+        schedule(&ctl, track)?
+            .iter()
+            .any(|n| n.key == 77 && n.start == (CUT - 1) * 25 && n.off == CUT * 25)
+    );
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
     let reopened = DocumentController::open(ctl.save_copy()?, true)?;
     let trimmed = schedule(&reopened, track)?;
     assert_eq!(trimmed.len(), 969);
