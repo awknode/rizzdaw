@@ -10,6 +10,7 @@ Use each input independently on a compatible branch successor; report actual sou
 | H | `3a452530d5156897fd35fd58c1068b24e546de14` Round 6 musician pin |
 | R | `9f0cb60068ab834f9fd9c180870c127e485bda24` combined Linux units and timing |
 | V | `78cba09bb96afe7670d914335ec4f0e01aec8a73` pitch trial and source integrity |
+| D | `df543d28693dea220ebd257e3f8188ede6be8bcf` DSP mip and direct freeze trials |
 | N | `e85da7cdb026e8ed6738bc06b184fabbae2db972` [engineering inventory](091-round7-engineering.md), includes restored Studio control API and session benchmark |
 | F | `c4399b3f339c0f1afb3e3800f036c222e4f2f160` VST3 |
 | E | `c284c6bf10e59226d66a2072e2a32a941cca919e` shared VM through matrix |
@@ -39,7 +40,7 @@ Native composition → precision editing → reopened arrangement. Own task/forg
 | WI-CURSOR-67 | READY | G | Navigate arrange to previous/next clip edge by keyboard, deterministic ties, no accidental clip move. | QA |
 | WI-SEARCH-68 | FALLBACK | G | Add clear and restore keyboard focus for a sample query without restarting playback. | Linux |
 | WI-ZOOM-69 | FALLBACK | G | Fit selected notes to visible range preserving active pitch in compact and full layouts. | QA |
-| WI-SCORE-10 | BLOCKED | G+A | Existing claim retained. Await independent RE-LANTERN-250 pre-mix references for bars 0 and 32. | Linux |
+| WI-SCORE-10 | READY | G+A | [Independent Lab references](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887302267) for Haze bars 0 and 32. Retain existing claim; compare equivalent pre-mix windows and identify first differing part. Full signoff needs RE-REF-268. | Linux |
 
 ### Windows Verification · #7
 
@@ -115,12 +116,14 @@ Independent source fixtures → sample comparisons → resource and failure meas
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-LANTERN-250 | ACTIVE | A+L | [Independent reference](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887138061) archived Lab worker, seven pre-mix tracks, release bar 32 and bar 0, repeat hashes and full provenance. | WI |
+| RE-NOTES-251 | ACTIVE | R | [Next](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887302267): 975-note witness, six straddlers through import, reopened clips and score. Keep subsequent CEIL before COMBINE if already begun. | Linux |
+| RE-REF-268 | READY | A+L+V | [Admission and provenance correction](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887314168). Use V docs/next-level/build_slot.py from the Lab checkout; provide complete Beacon digest and confirm raw pre-gain boundary on #8. | WI |
 | RE-COMBINE-264 | READY | N | Cumulative warm Studio check, send compile diagnostics first; Studio suites, lib fixed_audio_tempo, live_preset_identity_survives, six_boundaries, prints::tests and master_gain_after_limiter, CLI direct_midi_requires_embedded_settings and agent::batch::forge, strict lint. N restores control_tx absent on V. | Linux |
 | RE-WSOLA-265 | READY | V | Release rizz-media --lib stretch::experiment -- --include-ignored --nocapture --test-threads=1, capture attack and chord metrics plus cost pairs. | Linux |
 | RE-PITCH-266 | READY | V | Release rizz-engine --lib pitch_memo -- --include-ignored --nocapture --test-threads=1, exact stereo, allocation guard and timing including misses. | Linux |
 | RE-GRAPH-267 | READY | N | Rune --lib --release studio_graph_scale -- --ignored --nocapture --test-threads=1. Measure 8/16/32, PDC, hashes, deadline bursts, setup wall and peak RSS. | Linux |
-| RE-NOTES-251 | READY | R | Build deterministic 975-note witness with six straddlers; count events, imported notes, reopened clips, score attacks/releases, duplicates. | Linux |
+| RE-MIP-269 | READY | D | Release rizz-dsp --lib moving_mip -- --include-ignored --nocapture --test-threads=1. Check exact stereo and level selection then compare restored margins at 1/3/7/16 lanes. | Linux |
+| RE-FREEZE-270 | READY | D | Rune --lib --release freeze_probe -- --include-ignored --nocapture --test-threads=1. Check verified source roundtrip, rollback, direct-vs-backing samples downstream of filter, pan and fader. | Linux |
 | RE-CEIL-252 | READY | R | Sweep master ±6 dB around limiter, capture pre/post peaks and Float32 vs integer saturation. | Linux |
 | RE-FIXED-253 | READY | R | Odd-offset imported fixed PCM with end impulse: 120→118→114→132, separate source, played length and warnings. | Linux |
 | RE-EMPTY-254 | READY | R | Mutate known preset to unknown plus empty set, verify each mutation, classify info/validate/overview/render and Studio with anonymous control. | Linux |
@@ -143,10 +146,10 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | LX-R7-134 | ACTIVE | R+G | [Round 7](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7886914472): reconcile overnight Studio changes and repair source identity, note boundaries, absolute audio and output metering. | QA |
-| LX-MIP-137 | READY | V | Isolate per-lane moving wavetable level calculation at 1/3/7 voices; check bitwise fractional blend over bends and stereo phase transitions. | RE |
+| LX-VOICE-140 | READY | D | Attribute held versus releasing modulation and filter work at the actual Swell patch polyphony; isolate inactive envelope routes with a guarded benchmark. | RE |
 | LX-POOL-122 | READY | R | Model no-wait graph-level fallback against offline scheduler with stable ordered reduction. | RE |
 | LX-UNIFY-123 | READY | R | Compare shared score/live pedal and chase over non-divisor blocks; capture first edge divergence. | Plugin |
-| LX-FREEZE-124 | READY | R | Verified direct Forge source freeze and thaw design with rack and routing intact. | RE |
+| LX-FREEZE-124 | READY | D | Extend source prototype to versioned archive and independently verified thaw. Check project namespace collisions, edits and history before any UI mount. | RE |
 | LX-ANCHOR-138 | READY | V | Stress onset detector with adjacent transients and marker-boundary attacks; quantify duplicate hits and discontinuities versus production. | RE |
 | LX-PDC-127 | READY | R | Compare changing latency across nested buses, duck and parallel returns; correct time mapping. | RE |
 | LX-RESIDENT-128 | READY | R | Compute media reachability across historical snapshots and collection; bound memory without deleting originals. | RE |
