@@ -12,9 +12,9 @@ use crate::vm::forge::{
     envelope::{EnvelopeDrag, EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view},
     filter::FilterDrag,
     keybed::{
-        Keybed, KeybedControlKind, KeybedControlView, KeybedFrame, KeybedIntent, KeybedKeyView,
-        KeybedOwner, KeybedPhysicalKey, KeybedPointerButton, keybed_frame, keybed_hit_key,
-        keybed_required_height, keybed_view,
+        Keybed, KeybedControlKind, KeybedControlView, KeybedFrame, KeybedIntent, KeybedKeyMarker,
+        KeybedKeyView, KeybedOwner, KeybedPhysicalKey, KeybedPointerButton, keybed_frame,
+        keybed_hit_key, keybed_required_height, keybed_view,
     },
     macro_strip::{macro_strip_required_height, macro_strip_view},
     modulation::destinations,
@@ -1718,18 +1718,38 @@ impl Editor {
                 theme::BG,
             );
         }
-        if key.sustained {
-            ui.painter().line_segment(
-                [
-                    pos2(rect.left() + 3., rect.bottom() - 3.),
-                    pos2(rect.right() - 3., rect.bottom() - 3.),
-                ],
-                Stroke::new(2., theme::WARNING),
+        let marker_color = if key.black { theme::TEXT } else { theme::BG };
+        for marker in &key.markers {
+            let marker_rect = egui::Rect::from_min_size(
+                outer.min + vec2(marker.bounds.x, marker.bounds.y),
+                vec2(marker.bounds.width, marker.bounds.height),
             );
+            match marker.kind {
+                KeybedKeyMarker::PhysicalPress => {
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![
+                            pos2(marker_rect.left(), marker_rect.top()),
+                            pos2(marker_rect.right(), marker_rect.top()),
+                            pos2(marker_rect.center().x, marker_rect.bottom()),
+                        ],
+                        marker_color,
+                        Stroke::NONE,
+                    ));
+                }
+                KeybedKeyMarker::Latch => {
+                    ui.painter().line_segment(
+                        [
+                            pos2(marker_rect.left(), marker_rect.center().y),
+                            pos2(marker_rect.right(), marker_rect.center().y),
+                        ],
+                        Stroke::new(marker_rect.height().max(1.5), marker_color),
+                    );
+                }
+            }
         }
         if key.held_count > 1 {
             ui.painter().text(
-                pos2(rect.center().x, rect.top() + 10.),
+                rect.center(),
                 Align2::CENTER_CENTER,
                 key.held_count.to_string(),
                 theme::medium(9.),

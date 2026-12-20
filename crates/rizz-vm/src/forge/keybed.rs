@@ -822,11 +822,41 @@ pub struct KeybedControlView {
     pub focus_order: usize,
 }
 
+/// Coarse non-color presentation state for one key. `Physical` means at
+/// least one owner is actively holding the key; `Latched` means at least one
+/// released owner remains sustained by the pedal. `Released` is the inactive
+/// key state. Hosts may choose pixels, but must preserve these distinct state
+/// encodings rather than relying on fill color alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum KeybedKeyVisualState {
+    Released,
+    Physical,
+    Latched,
+    PhysicalAndLatched,
+}
+
+/// Non-color marker geometry painted by hosts inside a key. A physical press
+/// uses a top press chevron; a latched sustain uses a bottom latch bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum KeybedKeyMarker {
+    PhysicalPress,
+    Latch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct KeybedKeyMarkerFrame {
+    pub kind: KeybedKeyMarker,
+    pub bounds: LogicalRect,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KeybedKeyView {
     pub key: u8,
     pub black: bool,
     pub note_name: String,
+    pub visual_state: KeybedKeyVisualState,
+    pub markers: Vec<KeybedKeyMarkerFrame>,
+    pub spoken_state_summary: String,
     pub held: bool,
     pub held_count: usize,
     pub active_held_count: usize,
@@ -906,6 +936,38 @@ fn control_view(
     })
 }
 
+fn marker_frames(
+    frame: &KeybedKeyFrame,
+    physical: bool,
+    latched: bool,
+) -> Vec<KeybedKeyMarkerFrame> {
+    let mut markers = Vec::new();
+    if physical {
+        let width = (frame.bounds.width - 8.).min(12.).max(6.);
+        markers.push(KeybedKeyMarkerFrame {
+            kind: KeybedKeyMarker::PhysicalPress,
+            bounds: LogicalRect::new(
+                frame.bounds.x + (frame.bounds.width - width) * 0.5,
+                frame.bounds.y + 3.,
+                width,
+                5.,
+            ),
+        });
+    }
+    if latched {
+        markers.push(KeybedKeyMarkerFrame {
+            kind: KeybedKeyMarker::Latch,
+            bounds: LogicalRect::new(
+                frame.bounds.x + 3.,
+                frame.bounds.bottom() - 5.,
+                (frame.bounds.width - 6.).max(1.),
+                2.,
+            ),
+        });
+    }
+    markers
+}
+
 fn key_view(keybed: &Keybed, frame: KeybedKeyFrame) -> KeybedKeyView {
     let held: Vec<_> = keybed
         .holds()
@@ -938,25 +1000,38 @@ fn key_view(keybed: &Keybed, frame: KeybedKeyFrame) -> KeybedKeyView {
         (true, false) => format!("sustained by {sustained_summary}"),
         (false, false) => format!("held by {active_summary}; sustained by {sustained_summary}"),
     };
-    let color = if frame.black { "Black" } else { "White" };
-    let accessibility_label = if state_summary.is_empty() {
-        format!("{color} key {note}")
-    } else {
-        format!("{color} key {note} {state_summary}")
+    let visual_state = match (active.is_empty(), sustained.is_empty()) {
+        (true, true) => KeybedKeyVisualState::Released,
+        (false, true) => KeybedKeyVisualState::Physical,
+        (true, false) => KeybedKeyVisualState::Latched,
+        (false, false) => KeybedKeyVisualState::PhysicalAndLatched,
     };
-    let accessibility_help = if state_summary.is_empty() {
+    let spoken_state_summary = match visual_state {
+        KeybedKeyVisualState::Released => "released".to_owned(),
+        KeybedKeyVisualState::Physical => format!("physically held by {active_summary}"),
+        KeybedKeyVisualState::Latched => format!("latched by {sustained_summary}"),
+        KeybedKeyVisualState::PhysicalAndLatched => {
+            format!("physically held by {active_summary}; latched by {sustained_summary}")
+        }
+    };
+    let color = if frame.black { "Black" } else { "White" };
+    let accessibility_label = format!("{color} key {note} {spoken_state_summary}");
+    let accessibility_help = if visual_state == KeybedKeyVisualState::Released {
         format!(
-            "Hold {note} at the selected keybed velocity. Pointer input uses only the primary button; blur, close or cancellation releases the exact token."
+            "{note} is released. Hold it at the selected keybed velocity. Pointer input uses only the primary button; blur, close or cancellation releases the exact token."
         )
     } else {
         format!(
-            "{note} is {state_summary}. The exact primary-owner release retires an actively held token; sustained keys retire on pedal-up. Blur or close retires every token exactly once."
+            "{note} is {spoken_state_summary}. The exact primary-owner release retires an actively held token; sustained keys retire on pedal-up. Blur or close retires every token exactly once."
         )
     };
     KeybedKeyView {
         key: frame.key,
         black: frame.black,
         note_name: note.clone(),
+        visual_state,
+        markers: marker_frames(&frame, !active.is_empty(), !sustained.is_empty()),
+        spoken_state_summary,
         held: !held.is_empty(),
         held_count: held.len(),
         active_held_count: active.len(),

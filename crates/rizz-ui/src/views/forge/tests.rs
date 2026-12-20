@@ -2520,14 +2520,17 @@ fn playable_keybed_is_hidden_until_host_opts_in() {
         );
     h.run_steps(3);
     assert_eq!(h.query_all_by_label("Keybed octave").count(), 0);
-    assert_eq!(h.query_all_by_label("White key C4").count(), 0);
+    assert_eq!(h.query_all_by_label("White key C4 released").count(), 0);
 
     let mut enabled = playable_harness(vec2(1280., 720.));
     enabled.run_steps(3);
     assert_eq!(enabled.query_all_by_label("Keybed octave").count(), 1);
     assert_eq!(enabled.query_all_by_label("Keybed velocity").count(), 1);
     assert_eq!(enabled.query_all_by_label("Keybed pedal").count(), 1);
-    assert_eq!(enabled.query_all_by_label("White key C4").count(), 1);
+    assert_eq!(
+        enabled.query_all_by_label("White key C4 released").count(),
+        1
+    );
 }
 
 #[test]
@@ -2542,9 +2545,9 @@ fn playable_keybed_exposes_compact_and_expanded_black_white_geometry() {
         expanded.query_all_by_label_contains("Black key").count(),
         10
     );
-    let white = expanded.get_by_label("White key C4").rect();
-    let black = expanded.get_by_label("Black key C#4").rect();
-    let next_white = expanded.get_by_label("White key D4").rect();
+    let white = expanded.get_by_label("White key C4 released").rect();
+    let black = expanded.get_by_label("Black key C#4 released").rect();
+    let next_white = expanded.get_by_label("White key D4 released").rect();
     assert!(black.width() < white.width(), "{white:?} {black:?}");
     assert!(black.height() < white.height(), "{white:?} {black:?}");
     assert!(black.bottom() < white.bottom(), "{white:?} {black:?}");
@@ -2562,7 +2565,7 @@ fn playable_keybed_exposes_compact_and_expanded_black_white_geometry() {
     compact.run_steps(4);
     assert_eq!(compact.query_all_by_label_contains("White key").count(), 8);
     assert_eq!(compact.query_all_by_label_contains("Black key").count(), 5);
-    let compact_white = compact.get_by_label("White key C4").rect();
+    let compact_white = compact.get_by_label("White key C4 released").rect();
     for label in ["Keybed octave", "Keybed velocity", "Keybed pedal"] {
         let control = compact.get_by_label(label).rect();
         assert!(
@@ -2579,7 +2582,7 @@ fn playable_keybed_primary_mouse_hold_is_exact_and_secondary_input_is_inert() {
     let mut h = playable_harness(vec2(1280., 720.));
     let opening_patch = h.state().1.patch().clone();
     h.run_steps(4);
-    let pos = h.get_by_label("White key C4").rect().center();
+    let pos = h.get_by_label("White key C4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(pos),
         egui::Event::PointerButton {
@@ -2605,7 +2608,7 @@ fn playable_keybed_primary_mouse_hold_is_exact_and_secondary_input_is_inert() {
     assert_eq!(h.state().0.keybed.held_count(), 1);
     h.run_steps(2);
     assert_eq!(
-        h.query_all_by_label("White key C4 held by pointer 0")
+        h.query_all_by_label("White key C4 physically held by pointer 0")
             .count(),
         1,
         "held state must be exposed in the key accessibility name"
@@ -2648,7 +2651,7 @@ fn playable_keybed_primary_mouse_hold_is_exact_and_secondary_input_is_inert() {
     );
     assert_eq!(h.state().0.keybed.held_count(), 0);
     h.run_steps(2);
-    assert_eq!(h.query_all_by_label("White key C4").count(), 1);
+    assert_eq!(h.query_all_by_label("White key C4 released").count(), 1);
     assert_eq!(h.state().1.patch(), &opening_patch);
 }
 
@@ -2658,8 +2661,8 @@ fn playable_keybed_black_hit_and_mouse_slide_release_exact_tokens() {
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let black = h.get_by_label("Black key C#4").rect().center();
-    let white = h.get_by_label("White key D4").rect().center();
+    let black = h.get_by_label("Black key C#4 released").rect().center();
+    let white = h.get_by_label("White key D4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(black),
         egui::Event::PointerButton {
@@ -2714,8 +2717,8 @@ fn playable_keybed_mouse_move_and_release_in_one_frame_keep_slide_order() {
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let c4 = h.get_by_label("White key C4").rect().center();
-    let d4 = h.get_by_label("White key D4").rect().center();
+    let c4 = h.get_by_label("White key C4 released").rect().center();
+    let d4 = h.get_by_label("White key D4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(c4),
         egui::Event::PointerButton {
@@ -2769,8 +2772,8 @@ fn playable_keybed_release_then_move_in_one_frame_does_not_reopen_slide() {
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let c4 = h.get_by_label("White key C4").rect().center();
-    let d4 = h.get_by_label("White key D4").rect().center();
+    let c4 = h.get_by_label("White key C4 released").rect().center();
+    let d4 = h.get_by_label("White key D4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(c4),
         egui::Event::PointerButton {
@@ -2810,7 +2813,7 @@ fn playable_keybed_multitouch_overlap_and_cancel_use_distinct_exact_tokens() {
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let pos = h.get_by_label("White key C4").rect().center();
+    let pos = h.get_by_label("White key C4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerButton {
             pos,
@@ -2904,8 +2907,8 @@ fn playable_keybed_mixed_physical_pointer_same_pitch_slide_and_loss_are_exact() 
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let c4 = h.get_by_label("White key C4").rect().center();
-    let d4 = h.get_by_label("White key D4").rect().center();
+    let c4 = h.get_by_label("White key C4 released").rect().center();
+    let d4 = h.get_by_label("White key D4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(c4),
         egui::Event::PointerButton {
@@ -3001,8 +3004,8 @@ fn playable_keybed_winit_mirrored_touch_move_does_not_duplicate_mouse_owner() {
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let c4 = h.get_by_label("White key C4").rect().center();
-    let d4 = h.get_by_label("White key D4").rect().center();
+    let c4 = h.get_by_label("White key C4 released").rect().center();
+    let d4 = h.get_by_label("White key D4 released").rect().center();
     let touch = |phase, pos| egui::Event::Touch {
         device_id: egui::TouchDeviceId(0),
         id: egui::TouchId(11),
@@ -3088,9 +3091,9 @@ fn playable_keybed_mirrored_touch_press_does_not_hide_independent_mouse_slide() 
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let c4 = h.get_by_label("White key C4").rect().center();
-    let d4 = h.get_by_label("White key D4").rect().center();
-    let e4 = h.get_by_label("White key E4").rect().center();
+    let c4 = h.get_by_label("White key C4 released").rect().center();
+    let d4 = h.get_by_label("White key D4 released").rect().center();
+    let e4 = h.get_by_label("White key E4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(c4),
         egui::Event::PointerButton {
@@ -3165,8 +3168,8 @@ fn playable_keybed_touch_end_pointer_gone_does_not_cancel_independent_mouse() {
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let c4 = h.get_by_label("White key C4").rect().center();
-    let d4 = h.get_by_label("White key D4").rect().center();
+    let c4 = h.get_by_label("White key C4 released").rect().center();
+    let d4 = h.get_by_label("White key D4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(c4),
         egui::Event::PointerButton {
@@ -3245,8 +3248,8 @@ fn playable_keybed_unrelated_mouse_release_survives_same_frame_touch_input() {
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    let mouse_pos = h.get_by_label("White key C4").rect().center();
-    let touch_pos = h.get_by_label("White key D4").rect().center();
+    let mouse_pos = h.get_by_label("White key C4 released").rect().center();
+    let touch_pos = h.get_by_label("White key D4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(mouse_pos),
         egui::Event::PointerButton {
@@ -3430,7 +3433,7 @@ fn playable_keybed_space_pedal_sustains_retrigger_and_releases_exactly() {
     assert_eq!(h.state().0.keybed.sustained_count(), 1);
     h.run_steps(2);
     assert_eq!(
-        h.query_all_by_label("White key C4 sustained by physical A")
+        h.query_all_by_label("White key C4 latched by physical A")
             .count(),
         1
     );
@@ -3452,6 +3455,12 @@ fn playable_keybed_space_pedal_sustains_retrigger_and_releases_exactly() {
             held.token == sustained_token && held.state == KeybedHoldState::Sustained
         })
     );
+    h.run_steps(2);
+    assert_eq!(
+        h.query_all_by_label("White key C4 physically held by physical A; latched by physical A")
+            .count(),
+        1
+    );
 
     h.event(keybed_key_event(egui::Key::Space, false, false));
     h.run_steps(2);
@@ -3465,6 +3474,12 @@ fn playable_keybed_space_pedal_sustains_retrigger_and_releases_exactly() {
     assert!(h.state().0.keybed.is_held(active_token));
     assert_eq!(h.state().0.keybed.active_held_count(), 1);
     assert_eq!(h.state().0.keybed.sustained_count(), 0);
+    h.run_steps(2);
+    assert_eq!(
+        h.query_all_by_label("White key C4 physically held by physical A")
+            .count(),
+        1
+    );
 
     h.event(keybed_key_event(egui::Key::A, false, false));
     h.run_steps(2);
@@ -3475,6 +3490,8 @@ fn playable_keybed_space_pedal_sustains_retrigger_and_releases_exactly() {
         }]
     );
     assert_eq!(h.state().0.keybed.held_count(), 0);
+    h.run_steps(2);
+    assert_eq!(h.query_all_by_label("White key C4 released").count(), 1);
 }
 
 #[test]
@@ -3487,7 +3504,7 @@ fn playable_keybed_pedal_button_toggles_and_loss_leaves_no_ghost_keys() {
     h.run_steps(2);
     assert!(h.state().0.keybed.pedal());
 
-    let pos = h.get_by_label("White key C4").rect().center();
+    let pos = h.get_by_label("White key C4 released").rect().center();
     h.input_mut().events.extend([
         egui::Event::PointerMoved(pos),
         egui::Event::PointerButton {
@@ -3538,7 +3555,7 @@ fn playable_keybed_accesskit_click_is_complete_tap_without_tab_stop() {
 
     let mut h = playable_harness(vec2(1280., 720.));
     h.run_steps(4);
-    h.get_by_label("White key C4").click_accesskit();
+    h.get_by_label("White key C4 released").click_accesskit();
     h.run_steps(3);
     let intents = h.state_mut().0.take_keybed_intents();
     assert_eq!(
@@ -7285,7 +7302,7 @@ fn playable_keybed_ignores_pointer_input_clipped_by_scrolling() {
         ]);
         h.run_steps(8);
     }
-    let c4 = h.get_by_label("White key C4").rect();
+    let c4 = h.get_by_label("White key C4 released").rect();
     assert!(
         c4.min.y < 90.,
         "test setup should scroll the key top behind the header: {c4:?}"
