@@ -429,6 +429,17 @@ Implemented and covered by the embedded host harness:
   exact step curve. State captured at the end of the coincident-event block is
   identical across the two run shapes and records the last writer for both
   controls; first-writer leakage one sample before the step is render-distinct;
+- shared replacement confirmation: factory-row activation now delegates the
+  no-op/select/confirm decision to `rizz-vm::forge::replacement` rather than a
+  host-local dirty heuristic. A clean same-name activation is a nonmutating
+  no-op; the same factory name over edited host state requires confirmation.
+  Cancellation preserves the edited patch and host-backed values without audio
+  or host automation side effects, and editor detachment/reopen drops the
+  pending prompt without applying or rolling back the candidate, while explicit
+  cancellation restores the activating row cursor. Confirmation consumes the
+  shared pending candidate once through the canonical browser selection path,
+  and mutation-sensitive subject invalidation preserves
+  host-initiated automation, session restore and preset recall ownership;
 - 124 BPM D minor short-hook dry float fingerprint: the deterministic `hook`
   draft (root 62/D, natural minor, one bar, seed zero, positive note IDs
   40 through 45) is converted with the exact 960-PPQ constant-tempo map and

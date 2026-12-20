@@ -759,21 +759,31 @@ episode according to the existing browser ownership rules. Closing the chooser
 without row activation remains navigation cancellation and must not change the
 program.
 
-Factory-row activation is guarded when the adapter session is not both
-factory-unmodified and saved (`FactoryModification::Unmodified` plus
-`ForgeEditState::SavedPatch`). The first activation of a row over such an
-edited or non-factory patch is nonmutating: it arms an adapter-owned replace
-confirmation for that exact row and the current structural sequence. The
-status row then exposes Replace and Cancel. Replace, Enter, or a second
-activation of the same row confirms through the existing identity-guarded
-factory selection path; Cancel or Escape cancels. Cancellation retains the
-query and browser-search keyboard focus, makes no program/parameter/host-gesture
-change, and does not touch audio. Typing, Backspace, Delete, Clear, cursor
-movement, bank navigation, clicking outside the chooser, closing the chooser,
-or view focus loss also cancel the pending confirmation. Host automation,
+Factory-row activation uses the shared `ReplacementConfirmation` assessment
+rather than an adapter-owned dirty heuristic. The adapter has no
+draft-mutating browser audition, so activation-time `request` is the canonical
+snapshot boundary. Activation of the same live working sound is a nonmutating
+no-op, including a clean same-name factory row.
+A clean factory origin selects immediately. A dirty factory/custom draft, an
+edited library-backed custom origin, or a non-default custom patch whose origin
+is missing requires confirmation; this explicitly includes importing or
+activating the same preset name when the live host state has been edited. The
+first destructive activation is nonmutating and stores the shared pending
+confirmation plus adapter-owned row identity for that exact row. The compact
+status row presents the shared assessment title and canonical Keep/Replace
+labels in cancellation-first order. Explicit cancellation restores and reveals
+the activating row cursor in the adapter keyboard model. The Replace
+control, Enter, or a second activation of the same row consumes the shared
+pending candidate exactly once through the canonical browser selection path;
+Keep or Escape cancels. Cancellation retains the query and browser-search
+keyboard focus, makes no program/parameter/host-gesture change, and does not
+touch audio. Typing, Backspace, Delete, Clear, cursor movement, bank
+navigation, clicking outside the chooser, closing the chooser, view focus loss,
+or editor detachment also cancel the pending confirmation. Host automation,
 session restore and host-initiated preset recall are never intercepted by this
-editor-local guard; a newer structural sequence invalidates the pending row
-without rolling back or overwriting the host-owned replacement.
+editor-local guard; the mutation-sensitive subject revision invalidates the
+pending row on the next control-frame presentation without rolling back or
+overwriting the host-owned replacement.
 
 Pressing a host-reserved
 Control, Alt/Meta or Command/Super modifier—or receiving an already modified

@@ -3680,6 +3680,30 @@ fn editor_native_dirty_patch_replacement_guard_preserves_cancel_query_focus_host
             view.test_browser_replace_guard().as_deref(),
             Some("Floor Pillow")
         );
+        let automation_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let automation_value = rig.plugin.value(5);
+        let (confirm, _) = view.test_browser_replace_control_centers();
+        assert_eq!(rig_edit.setParamNormalized(ID_OSC2_LEVEL, 0.82), kResultOk);
+        press_point(confirm);
+        assert_eq!(
+            view.test_browser_replace_guard(),
+            None,
+            "host automation after the decision must invalidate the stale confirmation"
+        );
+        assert_eq!(
+            rig.plugin.control.lock().unwrap().patch_json,
+            automation_patch,
+            "stale confirmation must not replace the host-owned patch"
+        );
+        assert_eq!(rig.plugin.value(5), 0.82);
+        assert_ne!(automation_value, 0.82);
+
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Floor Pillow"),
+            "the same row must be able to arm a fresh confirmation after the stale one is discarded"
+        );
 
         let wobble_index = presets::ALL
             .iter()
@@ -3715,6 +3739,147 @@ fn editor_native_dirty_patch_replacement_guard_preserves_cancel_query_focus_host
         assert_eq!(view_ptr.removed(), kResultOk);
         rig.shutdown();
         peer.shutdown();
+    }
+}
+
+#[test]
+fn editor_native_same_name_replacement_confirmation_cancel_and_editor_reopen() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let press_point = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let key = |keysym: u32, text: u8, state: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::KeyPress {
+                keysym,
+                text,
+                state,
+            });
+        };
+        let search_wobble = || {
+            let (button, _, _) = view.test_browser_geometry();
+            press_point(button);
+            let (_, search, _) = view.test_browser_geometry();
+            press_point(search);
+            press_point(view.test_browser_clear_center());
+            for character in "wobble".chars() {
+                key(character as u32, character as u8, 0);
+            }
+            view.test_browser_first_row_center()
+                .expect("the wobble query must expose its factory row")
+        };
+
+        let opening_patch = plugin.control.lock().unwrap().patch_json.clone();
+        let row = search_wobble();
+        recorder.0.borrow_mut().clear();
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard(),
+            None,
+            "a clean same-name activation must be a shared no-op rather than a replacement"
+        );
+        assert_eq!(plugin.control.lock().unwrap().patch_json, opening_patch);
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "clean same-name no-op must not emit a replacement restart"
+        );
+        let (open, _, _, _) = view.test_browser_state();
+        assert!(!open);
+
+        assert_eq!(edit.setParamNormalized(ID_OSC2_LEVEL, 0.73), kResultOk);
+        let host_state = || {
+            let patch = plugin.control.lock().unwrap().patch_json.clone();
+            let value = plugin.value(5).to_bits();
+            (patch, value)
+        };
+        let edited_state = host_state();
+        assert_ne!(edited_state.1, 0.45f64.to_bits());
+        let row = search_wobble();
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Wobble 1/8T"),
+            "same-name import over a dirty host patch must require confirmation"
+        );
+        assert!(view.test_paint_has_text("Replace dirty draft"));
+        assert!(view.test_paint_has_text("Keep current sound"));
+        assert!(view.test_paint_has_text("Replace current sound"));
+        assert_eq!(host_state(), edited_state);
+
+        let (_, cancel) = view.test_browser_replace_control_centers();
+        press_point(cancel);
+        assert_eq!(view.test_browser_replace_guard(), None);
+        assert_eq!(
+            view.test_browser_cursor(),
+            Some(0),
+            "cancel must return focus identity to the activating row"
+        );
+        assert_eq!(
+            host_state(),
+            edited_state,
+            "cancel must preserve the dirty host state"
+        );
+
+        let row = view
+            .test_browser_first_row_center()
+            .expect("cancellation must retain the wobble row");
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Wobble 1/8T")
+        );
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(
+            view.test_browser_replace_guard(),
+            None,
+            "closing the editor must cancel the pending replacement"
+        );
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        assert_eq!(
+            host_state(),
+            edited_state,
+            "editor reopen must not apply or roll back the cancelled replacement"
+        );
+
+        let row = view
+            .test_browser_first_row_center()
+            .expect("reopened editor must retain the browser row without the stale prompt");
+        press_point(row);
+        assert_eq!(
+            view.test_browser_replace_guard().as_deref(),
+            Some("Wobble 1/8T")
+        );
+        let (confirm, _) = view.test_browser_replace_control_centers();
+        press_point(confirm);
+        let replaced_state = host_state();
+        assert_ne!(replaced_state, edited_state);
+        assert_eq!(
+            view.test_factory_status(),
+            Some(("Wobble 1/8T".into(), "Factory".into(), "Saved patch".into()))
+        );
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
     }
 }
 
@@ -4010,6 +4175,22 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(performance.rate_pattern_cleared_by_rate_edit);
     assert!(performance.unsupported_mapping_disabled);
     assert!(performance.draft_cancel_restored_opening_patch);
+    let replacement = rizz_vm::forge::vectors::validate_replacement_confirmation_vectors(target)
+        .unwrap_or_else(|error| panic!("replacement confirmation vectors: {error}"));
+    assert_eq!(replacement.case_count, 15);
+    assert_eq!(
+        replacement.same_clean_action,
+        rizz_vm::forge::replacement::ReplacementAction::NoopSamePreset
+    );
+    assert_eq!(
+        replacement.same_dirty_action,
+        rizz_vm::forge::replacement::ReplacementAction::Confirm
+    );
+    assert!(replacement.dirty_cancel_preserves_patch);
+    assert!(replacement.confirm_returns_candidate_once);
+    assert!(replacement.confirmed_selection_applies_canonical_browser_choice);
+    assert!(replacement.subject_reset_cancels_pending);
+    assert!(replacement.missing_cancel_consumed_once);
     let peak = rizz_vm::forge::vectors::validate_peak_indicator_vectors()
         .unwrap_or_else(|error| panic!("peak indicator vectors: {error}"));
     assert!(peak.over_latch_survives_lower_current);

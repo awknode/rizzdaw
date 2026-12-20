@@ -426,6 +426,50 @@ impl HeadlessScalarAdapter {
         compare.restore(&draft).unwrap_or(false)
     }
 
+    fn replacement_subject_revision(&self) -> u64 {
+        // This mirror has no host document revision. Sum only monotonically
+        // increasing control mutation sequences: any structural replacement,
+        // accepted host automation write, or editor-published scalar write
+        // strictly advances the identity used by the shared replacement
+        // confirmation without changing scalar-transaction freshness rules.
+        let mut revision = self.channel.structural_sequence();
+        for index in 0..7 {
+            revision = revision
+                .wrapping_add(self.channel.host_write_sequence(index))
+                .wrapping_add(self.channel.revision(index))
+                .wrapping_add(self.channel.editor_echo_write_sequences[index].load(SeqCst));
+        }
+        revision
+    }
+
+    /// Rebind the control-thread mirror with a mutation-sensitive subject
+    /// revision for the shared replacement confirmation. This remains a view
+    /// of the live host state; it never publishes or rolls back edits.
+    pub(crate) fn replacement_session_draft(&mut self) -> Option<Draft> {
+        let (draft, _) = self.mirrored_session_draft()?;
+        let mut target = Self::mirror_target();
+        target.revision = self.replacement_subject_revision();
+        Draft::new(target, draft.patch().clone()).ok()
+    }
+
+    pub(crate) fn choose_factory_preset(
+        &mut self,
+        browser: &mut rizz_vm::forge::browser::PresetBrowser,
+        candidate: &ForgePreset,
+    ) -> bool {
+        let Some((mut draft, _)) = self.mirrored_session_draft() else {
+            return false;
+        };
+        if browser.choose(&mut draft, candidate).is_err() {
+            return false;
+        }
+        if !self.channel.select_factory_preset(&candidate.name) {
+            return false;
+        }
+        let _ = self.channel.notify_param_values_changed();
+        true
+    }
+
     pub(crate) fn factory_session_status(
         &mut self,
     ) -> Option<(String, FactoryModification, ForgeEditState)> {
