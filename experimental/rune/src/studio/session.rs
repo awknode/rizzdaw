@@ -132,6 +132,7 @@ impl Studio {
         }
         if self.page != page {
             crate::typing::cancel(self);
+            self.automation.cancel_range();
         }
         self.page = page;
         self.pending = self.pending.max(1);

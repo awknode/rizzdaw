@@ -555,6 +555,7 @@ impl Studio {
     fn select_track(&mut self, track: usize) {
         if track != self.track {
             typing::cancel(self);
+            self.automation.cancel_range();
         }
         self.edit.group.clear();
         self.track = track;

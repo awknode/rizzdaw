@@ -134,8 +134,16 @@ impl Editor {
                         .parse::<f64>()
                         .context("Enter a numeric value")?;
                     ensure!(value.is_finite(), "Enter a finite value");
-                    if matches!(self.owner, Owner::Macro(..)) {
-                        value /= 100.;
+                    match self.owner {
+                        Owner::Macro(..) => value /= 100.,
+                        Owner::Fx(c) => {
+                            // Endpoint strings such as "0.1" must round-trip
+                            // through the actual f32 descriptor boundaries.
+                            let v = value as f32;
+                            if v == c.desc.min || v == c.desc.max {
+                                value = f64::from(v);
+                            }
+                        }
                     }
                     for p in &mut incoming {
                         p.value = value;
@@ -175,6 +183,14 @@ impl Editor {
             !s.lost && !s.automation.active() && Arc::ptr_eq(&self.snapshot, s.song.doc()),
             "Project changed · return to graph and select again"
         );
+        let selected = s.song.doc().tracks().get(s.track).map(|t| t.id());
+        let target = match self.owner {
+            Owner::Fx(c) => c.target,
+            Owner::Macro(id, _) => rizz_core::edit::DeviceTarget::Track(id),
+        };
+        if let rizz_core::edit::DeviceTarget::Track(id) = target {
+            ensure!(selected == Some(id), "Track changed · select again");
+        }
         if matches!(action, Action::Copy) {
             let phrase = self.selection()?;
             self.status = format!(
@@ -342,6 +358,15 @@ mod tests {
         let file = Controller::create(&dir.join("score.rizz"))?;
         let mut s = Studio::new(Score::load(&file, true)?);
         let id = s.song.ctl.add_forge_track("Ballast")?;
+        s.song.reindex();
+        s.select_track(
+            s.song
+                .doc()
+                .tracks()
+                .iter()
+                .position(|t| t.id() == id)
+                .unwrap(),
+        );
         let owner = Owner::Macro(id, 1);
         let source = vec![
             Point {

@@ -269,6 +269,14 @@ impl DocumentController {
                 .context("Cannot safely save this Forge macro lane")?;
         }
         self.audio.rebuild(&next)?;
+        // Loaded extensions are a fallback for fields outside the snapshot.
+        // An empty macro bank removes its key entirely, so retire the loaded
+        // mirror only after admission. Undo restores the full track payload.
+        if lanes.lanes.is_empty()
+            && let Some(fields) = self.extensions.tracks.get_mut(&id)
+        {
+            fields.remove(macro_lanes::KEY);
+        }
         self.history.push(label, next.into());
         Ok(())
     }
@@ -412,6 +420,34 @@ mod tests {
         )?;
         assert!(cleared.get("org.rizzdaw.rack-macro-lanes").is_none());
         assert_eq!(cleared["vendor"], json!({"payload": [3, true]}));
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_last_reopened_macro_cannot_resurrect_it_on_save() -> Result<()> {
+        let (_dir, mut original, id) = session()?;
+        let p = point(120, 0.75);
+        original.edit_rack_macro_lane(id, 3, None, Some(p))?;
+        let mut reopened = DocumentController::open(original.save_copy()?, true)?;
+        let before = reopened.project().clone();
+        reopened.replace_macro_points(&before, id, 3, vec![])?;
+        let cleared = DocumentController::open(reopened.save_copy()?, true)?;
+        assert!(lane(&cleared, id, 3)?.points.is_empty());
+        let data: Value = serde_json::from_str(
+            cleared
+                .project()
+                .track(id)
+                .unwrap()
+                .passthrough()
+                .as_json()
+                .unwrap(),
+        )?;
+        assert_eq!(data["vendor"], json!({"payload":[3,true]}));
+        assert!(reopened.undo()?);
+        assert_eq!(lane(&reopened, id, 3)?.points, [p]);
+        assert!(reopened.redo()?);
+        reopened.edit_rack_macro_lane(id, 3, None, Some(point(480, 0.5)))?;
+        assert_eq!(lane(&reopened, id, 3)?.points, [point(480, 0.5)]);
         Ok(())
     }
 

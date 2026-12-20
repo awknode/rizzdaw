@@ -25,6 +25,10 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn cancel_range(&mut self) {
+        self.range = None;
+    }
+
     pub(super) fn open_effect(
         &mut self,
         track: rizz_core::TrackId,
