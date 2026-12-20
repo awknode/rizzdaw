@@ -14,6 +14,7 @@ use rizz_core::{
     Samples, TempoBpm, Ticks, Track, TrackId,
 };
 use std::sync::Arc;
+mod bypass;
 
 struct Drain<'a> {
     plan: &'a RenderPlan,
