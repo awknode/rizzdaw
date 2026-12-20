@@ -67,13 +67,17 @@ fn parse_ratchet(text: &str) -> Option<(usize, (u32, u32))> {
 
 // Interpret decimal beats exactly; pasted text must not overflow or round
 // to a different grid location. Bound the input before parsing integers.
-fn parse_repeat(text: &str) -> Option<(usize, i64)> {
+fn parse_repeat(text: &str) -> Option<(usize, i64, i16)> {
     if text.len() > 48 {
         return None;
     }
     let mut fields = text.split_whitespace();
     let count = fields.next()?;
     let beats = fields.next()?;
+    let increment = match fields.next() {
+        Some(token) => token.parse::<i16>().ok()?,
+        None => 0,
+    };
     let (whole, frac) = beats.split_once('.').unwrap_or((beats, ""));
     if fields.next().is_some()
         || whole.is_empty()
@@ -100,19 +104,23 @@ fn parse_repeat(text: &str) -> Option<(usize, i64)> {
         .checked_mul(scale)?
         .checked_add(fraction)?
         .checked_mul(BAR / 4)?;
-    (count > 0 && ticks > 0 && ticks % scale == 0).then_some((count, ticks / scale))
+    (count > 0 && ticks > 0 && ticks % scale == 0).then_some((count, ticks / scale, increment))
 }
 
 #[test]
 fn repeat_notes_requires_exact_whole_tick_intervals() {
-    assert_eq!(parse_repeat(" 3  0.03125 "), Some((3, 30)));
-    assert_eq!(parse_repeat("2 1.250000"), Some((2, 1200)));
+    assert_eq!(parse_repeat(" 3  0.03125 "), Some((3, 30, 0)));
+    assert_eq!(parse_repeat("2 1.250000 +5"), Some((2, 1200, 5)));
+    assert_eq!(parse_repeat("3 0.5 -5"), Some((3, 480, -5)));
     for bad in [
         "2 0.001",
         "3 1.000001",
         "2 1.",
         "-3 2",
-        "3 2 1",
+        "3 2 1 2",
+        "3 2 1.5",
+        "3 2 --2",
+        "3 2 65536",
         "1 9223372036854775807.1",
     ] {
         assert_eq!(parse_repeat(bad), None, "{bad}");
@@ -307,7 +315,7 @@ pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
         "Ratchet · count and optional gate, e.g. 3 1/2 · Enter applies".into()
     } else {
         format!(
-            "Repeat {} notes · count and beats, e.g. 3 1 or 2 0.5 · Enter applies",
+            "Repeat {} notes · count, beats, optional velocity change · e.g. 3 0.5 -5 · Enter applies",
             target.group.len()
         )
     };
@@ -326,12 +334,39 @@ pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
     );
 }
 
-pub(super) fn ratchet_active(s: &Studio) -> bool {
-    s.notes
-        .length
-        .target
-        .as_ref()
-        .is_some_and(|t| matches!(t.command, Command::Ratchet))
+pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String, String)> {
+    let target = s.notes.length.target.as_ref()?;
+    match target.command {
+        Command::Ratchet => {
+            let first = notes.first().map(|n| n.start + n.duration)?;
+            let last = notes.last().map(|n| n.start + n.duration)?;
+            Some((
+                format!("Off {first} → {last}"),
+                format!("First release {first} · last release {last}"),
+            ))
+        }
+        Command::Repeat => {
+            let group = target.group.len();
+            let levels = |copy: &[MidiNote]| {
+                let mut values = copy.iter().map(|n| n.velocity);
+                let start = values.next()?;
+                let (lo, hi) = values.fold((start, start), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                Some(if lo == hi {
+                    lo.to_string()
+                } else {
+                    format!("{lo}–{hi}")
+                })
+            };
+            let first = levels(notes.get(..group)?)?;
+            let last = levels(notes.get(notes.len().checked_sub(group)?..)?)?;
+            Some((
+                format!("Vel {first} → {last}"),
+                format!("First velocity {first} · last {last}"),
+            ))
+        }
+        Command::Move(at) => Some((format!("Move → {at}"), s.notes.length.message.clone())),
+        _ => None,
+    }
 }
 
 pub(super) fn preview<'a>(
@@ -360,12 +395,13 @@ pub(super) fn preview<'a>(
             .ok()
             .map(std::borrow::Cow::Owned);
     }
-    let (count, interval) = parse_repeat(&entry.edit.text)?;
-    grid.repeat_plan(
+    let (count, interval, increment) = parse_repeat(&entry.edit.text)?;
+    grid.dynamic_repeat_plan(
         &target.group,
         s.song.ctl.midi_window(&source),
         count,
         interval,
+        increment,
     )
     .ok()
     .map(std::borrow::Cow::Owned)
@@ -450,10 +486,11 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
         return;
     }
     let Command::Length(max) = target.command else {
-        if let Some((count, interval)) = parse_repeat(&s.notes.length.edit.text) {
+        if let Some((count, interval, increment)) = parse_repeat(&s.notes.length.edit.text) {
             let mut added = 0;
             batch::edit_selection(s, &source, |ctl, indices| {
-                added = ctl.repeat_notes(&source, indices, count, interval)?;
+                added =
+                    ctl.repeat_notes_with_velocity(&source, indices, count, interval, increment)?;
                 Ok(())
             });
             if s.notice.is_empty() {
@@ -463,7 +500,9 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
                 return;
             }
         } else {
-            s.notice = "Enter a count and beats in whole ticks, e.g. 2 0.5".into();
+            s.notice =
+                "Enter count, beats in whole ticks and optional velocity change, e.g. 2 0.5 -5"
+                    .into();
         }
         s.notes.length.error = true;
         s.notes.length.message.clone_from(&s.notice);
@@ -538,8 +577,10 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
         ),
         Command::Repeat if repeat => (
             "notes-repeat-entry",
-            format!("Repeat {count} selected notes: count and beat interval"),
-            "Type 3 1 for three copies a beat apart. Enter applies. Escape cancels.",
+            format!(
+                "Repeat {count} selected notes: count, beat interval and optional velocity change"
+            ),
+            "Type 3 1 for three copies a beat apart, or 3 1 -5 to soften each copy by five. Enter applies. Escape cancels.",
             "notes-grid",
         ),
         Command::Ratchet if repeat => (

@@ -2916,14 +2916,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     });
     // The end is inclusive here: the stopped cursor sits exactly on the clip
     // end, and hiding the marker there would erase the visible stop.
-    let mut ratchet_releases = None;
+    let mut preview_caption = None;
     if repeating {
         if let Some(copies) = length::preview(s, &grid) {
-            if length::ratchet_active(s)
-                && let (Some(first), Some(last)) = (copies.first(), copies.last())
-            {
-                ratchet_releases = Some((first.start + first.duration, last.start + last.duration));
-            }
+            preview_caption = length::preview_caption(s, &copies);
             for (i, n) in copies.iter().enumerate() {
                 let Some(row) = n.key.checked_sub(low).filter(|&r| r < rows) else {
                     continue;
@@ -3388,7 +3384,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let summary_w = (w - 314. * u - summary_x).max(0.);
         let (release, detail) = release_readout(s, clip, n);
         let release_w = w - 1174. * u;
-        if release_w >= 102. * u && !length::ratchet_active(s) {
+        if release_w >= 102. * u && !repeating {
             panel = panel.child(
                 p.label(release, 11., 600., p.dim)
                     .key("roll-release")
@@ -3401,11 +3397,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
         panel = panel.child(
             p.label(
-                if let Some((first, last)) = ratchet_releases {
+                if let Some((short, full)) = &preview_caption {
                     if summary_w < 240. * u {
-                        format!("Off {first} → {last}")
+                        short.clone()
                     } else {
-                        format!("First release {first} · last release {last}")
+                        full.clone()
                     }
                 } else if summary_w < 240. * u && s.notes.batch.multiple() {
                     format!("{} selected", s.notes.batch.count())
@@ -3431,11 +3427,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 650.,
                 p.accent,
             )
-            .help(if let Some((first, last)) = ratchet_releases {
-                format!("Ratchet · first release {first} · last release {last} · source ticks")
-            } else {
-                detail
-            })
+            .help(preview_caption.map_or(detail, |(_, full)| full))
             .size(summary_w, 18. * u)
             .truncate()
             .absolute(summary_x, y - 30. * u),

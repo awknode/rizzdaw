@@ -265,6 +265,50 @@ fn ratchet_note_preflight_protects_slips_capacity_and_stationary_releases() -> a
 }
 
 #[test]
+fn repeat_notes_velocity_preview_rejects_one_outlier_before_writing() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    expected.extend([
+        (64, 1200, 360, 82),
+        (66, 1680, 194, 91),
+        (64, 2160, 360, 77),
+        (66, 2640, 194, 86),
+    ]);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("r".into()));
+    // The first copy fits. In copy two only the louder note reaches 128
+    // on the way up, or only the softer note falls below 1 on the way down.
+    for text in ["2 1 +16", "2 1 -44"] {
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(text);
+        rt.frame(0.016);
+        assert!(rt.find("roll-repeat-ghost-0").is_none());
+        key(&mut rt, rune::Key::Enter);
+        assert!(rt.state.notice.contains("Repeat 2"));
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    }
+    key(&mut rt, rune::Key::Command('a'));
+    rt.paste("2 1 -5");
+    rt.frame(0.016);
+    assert!(rt.elements().iter().any(|e| !e.exiting
+        && matches!(
+            e.text.as_deref(),
+            Some("Vel 82–91 → 77–86" | "First velocity 82–91 · last 77–86")
+        )));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn repeat_notes_previews_only_writable_groups_and_expires_on_undo() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let before = rt.state.song.doc().clone();

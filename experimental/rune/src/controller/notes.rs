@@ -291,6 +291,17 @@ impl Grid {
         count: usize,
         interval: i64,
     ) -> Result<Vec<Note>> {
+        self.dynamic_repeat_plan(indices, window, count, interval, 0)
+    }
+
+    pub fn dynamic_repeat_plan(
+        &self,
+        indices: &[usize],
+        window: std::ops::Range<i64>,
+        count: usize,
+        interval: i64,
+        increment: i16,
+    ) -> Result<Vec<Note>> {
         self.selection_mask(indices)?;
         ensure!(
             count > 0 && interval > 0,
@@ -321,6 +332,14 @@ impl Grid {
             for &index in indices {
                 let mut n = self.notes[index];
                 n.start += offset;
+                // k is bounded by the 4096-note pattern limit. Every
+                // simultaneous voice keeps its own base velocity.
+                let velocity = i32::from(n.velocity) + k as i32 * i32::from(increment);
+                ensure!(
+                    (1..=127).contains(&velocity),
+                    "Repeat {k} would set velocity {velocity} · choose a smaller increment"
+                );
+                n.velocity = velocity as u8;
                 ensure!(
                     !occupied.contains(&(n.start, n.key)),
                     "Repeat {k} meets an existing attack at tick {}",
@@ -737,11 +756,22 @@ impl DocumentController {
         count: usize,
         interval: i64,
     ) -> Result<usize> {
+        self.repeat_notes_with_velocity(source, indices, count, interval, 0)
+    }
+
+    pub fn repeat_notes_with_velocity(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        count: usize,
+        interval: i64,
+        increment: i16,
+    ) -> Result<usize> {
         self.ensure_midi_batch_ready()?;
         let window = self.midi_window(source);
         let mut added = 0;
         self.change_midi(source, "Repeat selected notes", |grid| {
-            let copies = grid.repeat_plan(indices, window, count, interval)?;
+            let copies = grid.dynamic_repeat_plan(indices, window, count, interval, increment)?;
             added = copies.len();
             grid.notes.extend(copies);
             Ok(true)
