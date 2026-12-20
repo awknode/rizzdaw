@@ -755,7 +755,17 @@ impl Editor {
             return;
         };
         ui.separator();
-        egui::Frame::new()
+        // Other fixed-width instrument sections can legitimately expand the
+        // vertical scroll area's content width beyond its visible viewport.
+        // Confirmation copy is safety-critical, so bind this warning to the
+        // visible clip width instead of that expanded layout width. Preserve
+        // the current left inset symmetrically when clipping is active.
+        let clip = ui.clip_rect();
+        let mut warning_bounds = ui.cursor();
+        let left_inset = (warning_bounds.min.x - clip.min.x).max(0.);
+        warning_bounds.max.x = warning_bounds.max.x.min(clip.max.x - left_inset - 1.);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(warning_bounds), |ui| {
+            egui::Frame::new()
             .fill(theme::BG)
             .stroke(Stroke::new(1., theme::WARNING.gamma_multiply(0.55)))
             .corner_radius(8)
@@ -814,6 +824,7 @@ impl Editor {
                     }
                 });
             });
+        });
     }
 
     fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
