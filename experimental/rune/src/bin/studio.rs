@@ -394,6 +394,7 @@ impl Studio {
     fn run(&mut self, cmd: impl FnOnce(&mut Controller) -> anyhow::Result<()>) {
         mix::cancel_gestures(self);
         self.link.local();
+        let lane_before = self.track;
         let before = self.song.doc().clone();
         self.notice = cmd(&mut self.song.ctl)
             .err()
@@ -446,6 +447,12 @@ impl Studio {
                     self.select_clip(self.track, self.clip);
                 }
                 self.scroll(0);
+                if self.track != lane_before {
+                    // Undo/redo and reorder re-anchor the selection by track
+                    // identity; when it lands on a lane outside the fold the
+                    // header would vanish while the inspector still shows it.
+                    self.reveal_track();
+                }
             }
         }
     }
@@ -521,6 +528,25 @@ impl Studio {
             .len()
             .saturating_sub(self.visible_rows.get());
         self.first = self.first.min(max).saturating_add_signed(rows).min(max);
+    }
+
+    /// Minimal vertical reveal of the selected track: scroll only as far as
+    /// needed to keep its header inside the fold, clamped to the scrollable
+    /// range. Selection-follow in run() and every explicit selection change
+    /// share this so the header and the inspector never disagree about which
+    /// track is visible.
+    fn reveal_track(&mut self) {
+        let max = self
+            .song
+            .doc()
+            .tracks()
+            .len()
+            .saturating_sub(self.visible_rows.get());
+        self.first = self
+            .first
+            .min(self.track)
+            .max((self.track + 1).saturating_sub(self.visible_rows.get()))
+            .min(max);
     }
 
     fn zoom_at(&mut self, inward: bool, fraction: Option<f32>) {

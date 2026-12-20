@@ -783,3 +783,78 @@ fn open_recent_edit_ctrls_reopen_roundtrip() -> anyhow::Result<()> {
     let _ = std::fs::remove_dir_all(root);
     Ok(())
 }
+
+#[test]
+fn track_move_undo_below_fold_reveals_the_selected_header() -> anyhow::Result<()> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&path, true)?),
+        view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.settle_all();
+    rt.frame(0.016);
+    view_menu(&mut rt, "edit");
+    let visible = rt.state.visible_rows.get();
+    assert!(visible >= 2, "the test needs at least two visible rows");
+    // Add tracks until a fold exists well below the visible window.
+    while rt.state.song.doc().tracks().len() < visible + 3 {
+        rt.click("track-add");
+    }
+    // Select the first track and move it below the fold, one step at a time.
+    rt.update(|s, _| s.select_track(0));
+    rt.frame(0.016);
+    let len = rt.state.song.doc().tracks().len();
+    for _ in 0..len - 1 {
+        rt.click("track-down");
+    }
+    assert_eq!(
+        rt.state.track,
+        len - 1,
+        "the selection follows the moved track"
+    );
+    let visible_now = rt.state.visible_rows.get();
+    assert!(
+        rt.state.first <= rt.state.track && rt.state.track < rt.state.first + visible_now,
+        "the move path itself reveals the selection"
+    );
+    assert!(
+        rt.state.first > 0,
+        "the fold must travel during the move phase for this test to mean anything"
+    );
+    // Undo every move: the track returns to the top lane and the selection
+    // follows it by identity. The header must stay aligned with the inspector
+    // — the fold follows the selection back above the fold.
+    for _ in 0..len - 1 {
+        rt.click("Undo");
+    }
+    assert_eq!(
+        rt.state.track, 0,
+        "undo returns the selection to the top lane"
+    );
+    assert_eq!(
+        rt.state.song.doc().tracks().len(),
+        len,
+        "only the moves were undone, never the adds"
+    );
+    let visible_after = rt.state.visible_rows.get();
+    assert!(
+        rt.state.first <= rt.state.track && rt.state.track < rt.state.first + visible_after,
+        "selected header must stay visible after undo: first={} track={} visible={}",
+        rt.state.first,
+        rt.state.track,
+        visible_after
+    );
+    // Redo one move: the selection travels down again and the fold follows.
+    rt.click("Redo");
+    assert_eq!(rt.state.track, 1);
+    let visible_redo = rt.state.visible_rows.get();
+    assert!(
+        rt.state.first <= rt.state.track && rt.state.track < rt.state.first + visible_redo,
+        "redo keeps the selection visible"
+    );
+    Ok(())
+}
