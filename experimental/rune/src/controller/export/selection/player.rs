@@ -65,13 +65,13 @@ impl Previous {
 }
 
 // Retain a key-up identity without duplicating publication authority.
-struct ReleaseKey {
+pub(super) struct ReleaseKey {
     epoch: u64,
     owner: Arc<AtomicU64>,
 }
 
 impl Ticket {
-    fn release_key(&self) -> ReleaseKey {
+    pub(super) fn release_key(&self) -> ReleaseKey {
         ReleaseKey {
             epoch: self.epoch,
             owner: self.owner.clone(),
@@ -294,6 +294,10 @@ pub(in crate::controller) fn bridge() -> (Sender, Bridge) {
 }
 
 impl Sender {
+    pub(super) fn release(&mut self, key: &ReleaseKey) {
+        self.port.release(key);
+    }
+
     pub(super) fn observe(&self, ctl: &mut DocumentController) {
         ctl.history.cue_revision = Some(self.revision.clone());
         ctl.history.publish_cue_revision();

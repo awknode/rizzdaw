@@ -9,6 +9,22 @@ struct Request {
     job: Job,
 }
 
+// Editor-owned. A key-up before publication cancels work, including a
+// complete render waiting for credit. Once committed only its original
+// sender can taper the audible packet. Never look up the newest request.
+pub(super) struct Press {
+    key: player::ReleaseKey,
+    pub(super) progress: ExportProgress,
+}
+
+impl Press {
+    pub(super) fn release(self, sender: &mut player::Sender) {
+        if !self.progress.cancel() {
+            sender.release(&self.key);
+        }
+    }
+}
+
 struct Reply {
     ticket: player::Ticket,
     cue: Result<Cue>,
@@ -63,6 +79,9 @@ impl Queue {
                     };
                     let mut slot = state.lock().unwrap();
                     let active = slot.active.take().unwrap();
+                    if cue.is_err() {
+                        active.cue_failed();
+                    }
                     if slot.closed {
                         return;
                     }
@@ -83,10 +102,33 @@ impl Queue {
         clip: &Arc<Clip>,
         group: &[usize],
     ) -> Result<ExportProgress> {
+        Ok(self.press(sender, ctl, clip, group)?.progress)
+    }
+
+    pub(super) fn press(
+        &mut self,
+        sender: &player::Sender,
+        ctl: &DocumentController,
+        clip: &Arc<Clip>,
+        group: &[usize],
+    ) -> Result<Press> {
         // Reject bad spans before disturbing a valid preview.
-        let cancel = ExportProgress::default();
-        let job = Job::capture(ctl, clip, group, cancel.clone(), edges::Cut::Taper)?;
+        let job = Job::capture(
+            ctl,
+            clip,
+            group,
+            ExportProgress::default(),
+            edges::Cut::Taper,
+        )?;
         let ticket = sender.request(ctl);
+        Ok(self.enqueue(ticket, job))
+    }
+
+    fn enqueue(&mut self, ticket: player::Ticket, job: Job) -> Press {
+        let press = Press {
+            key: ticket.release_key(),
+            progress: job.cancel.clone(),
+        };
         let (state, changed) = &*self.0;
         let mut slot = state.lock().unwrap();
         if let Some(active) = &slot.active {
@@ -100,7 +142,7 @@ impl Queue {
             old.job.cancel.cancel();
         }
         discard(late);
-        Ok(cancel)
+        press
     }
 
     // Test synchronization only. Never wait in the poll or delivery paths.
@@ -121,16 +163,25 @@ impl Queue {
         sender: &mut player::Sender,
         ctl: &DocumentController,
     ) -> Result<Option<bool>> {
-        if !sender.has_credit() {
-            return Ok(None);
-        }
+        let credit = sender.has_credit();
         let (state, _) = &*self.0;
-        let reply = state.lock().unwrap().ready.take();
+        // Only an actual publication needs credit. Surface failures now,
+        // and clear released previews without waiting for the next callback.
+        let reply = state.lock().unwrap().ready.take_if(|r| {
+            credit
+                || match &r.cue {
+                    Err(_) => true,
+                    Ok(cue) => cue.progress.as_ref().is_some_and(ExportProgress::cancelled),
+                }
+        });
         let Some(Reply { ticket, cue }) = reply else {
             return Ok(None);
         };
         let cue = cue?;
         let progress = cue.progress.clone();
+        if progress.as_ref().is_some_and(ExportProgress::cancelled) {
+            return Ok(Some(false));
+        }
         let published = sender.publish(ctl, ticket, cue);
         if !published && let Some(progress) = progress {
             progress.cancel();
@@ -167,6 +218,53 @@ impl Drop for Queue {
 }
 
 #[test]
+fn selected_mix_cue_press_terminates_failed_render_even_without_credit() -> Result<()> {
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Failed cue.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 960, 60, 480, 96)?;
+    let source = clip(&ctl);
+    for cache in [false, true] {
+        let (mut sender, _bridge) = player::bridge();
+        sender.observe(&mut ctl);
+        let (mut q, worker) = Queue::worker(|_| {}, cache)?;
+        q.request(&sender, &ctl, &source, &[0])?;
+        q.wait_ready();
+        assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+        assert!(!sender.has_credit());
+        // Inject a history overrun after capture. It must reach the worker's
+        // post-compile guard before allocating or rendering the long range.
+        let mut job = Job::capture(
+            &ctl,
+            &source,
+            &[0],
+            ExportProgress::default(),
+            edges::Cut::Taper,
+        )?;
+        job.first = 28_800_000;
+        job.end = job.first + 1;
+        let failed = q.enqueue(sender.request(&ctl), job);
+        q.wait_ready();
+        assert_eq!(failed.progress.stage(), "Failed");
+        assert!(failed.progress.completed_phases().is_none());
+        assert!(!failed.progress.cancel());
+        let error = q.poll(&mut sender, &ctl).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Compensated cue exceeds preroll budget")
+        );
+        assert_eq!(q.poll(&mut sender, &ctl)?, None);
+        assert!(!sender.has_credit());
+        drop(q);
+        worker.join().unwrap();
+    }
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> Result<()> {
     use std::{sync::mpsc::sync_channel, time::Duration};
     let timeout = Duration::from_secs(30);
@@ -192,7 +290,10 @@ fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> R
     })?;
     let first = queue.request(&sender, &ctl, &source, &[2])?;
     let worker_id = entered.recv_timeout(timeout)?;
-    let middle = queue.request(&sender, &ctl, &source, &[1])?;
+    let pending = queue.press(&sender, &ctl, &source, &[1])?;
+    let middle = pending.progress.clone();
+    pending.release(&mut sender);
+    assert!(middle.cancelled());
     let last = queue.request(&sender, &ctl, &source, &[0])?;
     assert!(first.cancelled() && middle.cancelled() && !last.cancelled());
     assert_eq!(queue.poll(&mut sender, &ctl)?, None);

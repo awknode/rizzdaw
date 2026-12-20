@@ -13,6 +13,8 @@ const FLUSHING: u8 = 2;
 const PUBLISHING: u8 = 3;
 const COMPLETE: u8 = 4;
 const CANCELLED: u8 = 5;
+#[cfg(test)]
+const CUE_FAILED: u8 = 6;
 
 struct State {
     start: Instant,
@@ -86,6 +88,8 @@ impl ExportProgress {
             FLUSHING => "Saving audio",
             PUBLISHING => "Publishing",
             COMPLETE => "Complete",
+            #[cfg(test)]
+            CUE_FAILED => "Failed",
             _ => "Cancelling",
         }
     }
@@ -96,6 +100,19 @@ impl ExportProgress {
     }
     pub fn cancelled(&self) -> bool {
         self.0.stage.load(Relaxed) == CANCELLED
+    }
+    // The audition worker can fail before a packet exists. Finish its clock
+    // even if the editor is still waiting for an earlier retirement credit.
+    #[cfg(test)]
+    pub(super) fn cue_failed(&self) {
+        if self
+            .0
+            .stage
+            .try_update(Relaxed, Relaxed, |s| (s < PUBLISHING).then_some(CUE_FAILED))
+            .is_ok()
+        {
+            let _ = self.0.finished.set(self.0.start.elapsed());
+        }
     }
     pub fn cancel(&self) -> bool {
         self.0

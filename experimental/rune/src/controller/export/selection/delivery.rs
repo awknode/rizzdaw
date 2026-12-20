@@ -22,6 +22,80 @@ fn callback(backend: &FakeBackend) -> [f32; 1024] {
 }
 
 #[test]
+fn selected_mix_cue_press_releases_waiting_and_audible_replays() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Hold.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 0, 60, 960, 96)?;
+    let source = clip(&ctl);
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let counter = blocks.clone();
+    let (mut q, worker) = queue::Queue::worker(
+        move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+    let old = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert!(blocks.swap(0, Ordering::Relaxed) > 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    let first = callback(&trial);
+    let second = callback(&trial);
+    assert!(first.iter().any(|x| x.abs() > 1e-5));
+    assert!(second[..480].iter().any(|x| x.abs() > 1e-5));
+    let waiting = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(blocks.load(Ordering::Relaxed), 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, None);
+    waiting.release(&mut sender);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(false));
+    assert!(!sender.has_credit());
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(sender.returned());
+
+    // The cancelled cache hit cannot authorize the next generation. A late
+    // key-up from the old packet must not shorten its replacement either.
+    let held = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert!(blocks.swap(0, Ordering::Relaxed) > 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    old.release(&mut sender);
+    assert_eq!(callback(&trial), first);
+    held.release(&mut sender);
+    let release = callback(&trial);
+    for (frame, gain) in [(0, 1.), (60, 0.84375), (120, 0.5), (180, 0.15625)] {
+        for ch in 0..2 {
+            let i = frame * 2 + ch;
+            assert_eq!(release[i], second[i] * gain);
+        }
+    }
+    assert!(release[480..].iter().all(|&x| x == 0.));
+    assert!(sender.returned());
+    let queued = q.press(&sender, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(blocks.load(Ordering::Relaxed), 0);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    queued.release(&mut sender);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(sender.returned());
+    drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_cached_retrigger_preserves_pcm_and_invalidates_on_transport() -> Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     assert!(alloc_guard::is_installed());
