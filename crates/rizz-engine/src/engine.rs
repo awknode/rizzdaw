@@ -501,6 +501,14 @@ impl Engine {
         self.transport.playing
     }
 
+    /// Compare across a callback to detect drained transport commands, even
+    /// a stopped seek or a Play/Stop pair that advances no timeline frames.
+    /// Only meaningful on the same engine; this is a wrapping identity.
+    #[must_use]
+    pub fn transport_revision(&self) -> u64 {
+        self.command_ticket
+    }
+
     /// Playhead in samples.
     #[must_use]
     pub fn position_samples(&self) -> i64 {

@@ -176,8 +176,12 @@ impl Studio {
 // Three fully wet two-beat delays at 120 BPM. No dry sound reaches the
 // master, so a fresh key cannot explain any output in its first 3 seconds.
 fn delayed_master() -> rizz_core::MasterBus {
+    delay_chain(3)
+}
+
+fn delay_chain(count: usize) -> rizz_core::MasterBus {
     rizz_core::MasterBus::new().with_devices(
-        (0..3)
+        (0..count)
             .map(|_| {
                 Arc::new(
                     DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay))
@@ -207,10 +211,11 @@ fn selected_mix_cue_bridge_preserves_transport_and_delayed_monitor_priority() ->
     let (mut sender, bridge) = player::bridge();
     studio.renderer.cue = Some(bridge);
     let queue = |sender: &mut player::Sender, s: &Studio| {
-        assert!(sender.queue(
+        let request = sender.probe(
             s.plan.generation(),
-            [vec![0.125; FRAMES + 1], vec![-0.25; FRAMES + 1]]
-        ));
+            s.renderer.engine.as_ref().unwrap().config().sample_rate,
+        );
+        assert!(sender.finish_probe(request, [vec![0.125; FRAMES + 1], vec![-0.25; FRAMES + 1]]));
     };
     let process = |s: &mut Studio| {
         let mut block = [[0.; FRAMES]; 2];
@@ -228,6 +233,17 @@ fn selected_mix_cue_bridge_preserves_transport_and_delayed_monitor_priority() ->
     assert_eq!((l[0], r[0]), (0.125, -0.25));
     assert!(l[1..].iter().chain(&r[1..]).all(|&x| x == 0.));
     assert!(sender.returned());
+    for edit in [false, true] {
+        let late = sender.probe(studio.plan.generation(), 48_000);
+        if edit {
+            sender.edit();
+        } else {
+            studio.renderer.driver_changed();
+        }
+        assert!(!sender.finish_probe(late, [vec![0.5], vec![-0.5]]));
+        assert!(silent(&process(&mut studio)));
+        assert!(!sender.returned());
+    }
     for change in 0..4 {
         queue(&mut sender, &studio);
         match change {
@@ -286,6 +302,42 @@ fn selected_mix_cue_bridge_preserves_transport_and_delayed_monitor_priority() ->
         heard |= !silent(&output);
     }
     assert!(heard);
+    // A single fully wet delay fits inside the ordinary monitor budget.
+    // Challenge the very callback containing the return, not just the gap.
+    let mut normal = Studio::with_master(&track, false, delay_chain(1))?;
+    let mut reference = Studio::with_master(&track, false, delay_chain(1))?;
+    let (mut sender, bridge) = player::bridge();
+    normal.renderer.cue = Some(bridge);
+    for i in 0..52 {
+        if i == 1 {
+            for s in [&mut normal, &mut reference] {
+                s.control.inputs(&[Input::Panic { sample: 0 }])?;
+            }
+        }
+        if i == 23 {
+            queue(&mut sender, &normal);
+        }
+        let output = process(&mut normal);
+        let expected = reference.block();
+        for (a, b) in output.iter().zip(&expected) {
+            assert_eq!(a.as_slice(), b.as_slice());
+        }
+        if i == 23 {
+            // Frame 48,000 is 896 frames into this callback.
+            assert!(expected.iter().all(|ch| ch[..896].iter().all(|&v| v == 0.)));
+            assert!(
+                expected
+                    .iter()
+                    .any(|ch| ch[896..].iter().any(|v| v.abs() > 1e-5))
+            );
+            assert!(sender.returned());
+        }
+    }
+    queue(&mut sender, &normal);
+    let [left, right] = process(&mut normal);
+    assert_eq!((left[0], right[0]), (0.125, -0.25));
+    process(&mut normal);
+    assert!(sender.returned());
     Ok(())
 }
 

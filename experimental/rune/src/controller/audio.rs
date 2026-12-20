@@ -114,6 +114,8 @@ impl AudioRenderer for Renderer {
     fn process(&mut self, out: &mut [&mut [f32]], frames: usize) {
         if let Some(engine) = &mut self.engine {
             #[cfg(test)]
+            let transport = engine.transport_revision();
+            #[cfg(test)]
             {
                 self.monitor.trial_cue_idle = self.cue.as_ref().map(|_| false);
             }
@@ -133,7 +135,8 @@ impl AudioRenderer for Renderer {
                     engine,
                     out,
                     frames,
-                    self.monitor.trial_cue_idle == Some(true),
+                    self.monitor.trial_cue_idle == Some(true)
+                        && engine.transport_revision() == transport,
                 );
             }
             // A submitted tempo may still be queued or skipped. Publish the
@@ -258,9 +261,39 @@ impl Audio {
             driver,
             AudioSettings::default(),
             None,
+            #[cfg(test)]
+            None,
         )
     }
 
+    #[cfg(test)]
+    pub(super) fn cue_trial(
+        doc: &Document,
+        path: &Path,
+        driver: FakeBackend,
+        rate: u32,
+        cue: Option<super::export::selection::player::Bridge>,
+    ) -> Result<Self> {
+        let mut warnings = Vec::new();
+        let audio = Self::configured(
+            doc,
+            path,
+            false,
+            &mut warnings,
+            Box::new(driver),
+            AudioSettings {
+                sample_rate: Some(rate),
+                buffer_size: Some(512),
+                ..Default::default()
+            },
+            None,
+            cue,
+        )?;
+        anyhow::ensure!(warnings.is_empty(), "trial device: {warnings:?}");
+        Ok(audio)
+    }
+
+    #[cfg_attr(test, allow(clippy::too_many_arguments))]
     fn configured(
         doc: &Document,
         path: &Path,
@@ -269,13 +302,14 @@ impl Audio {
         driver: Box<dyn AudioBackend>,
         request: AudioSettings,
         previous: Option<(&Self, bool)>,
+        #[cfg(test)] cue: Option<super::export::selection::player::Bridge>,
     ) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         let position_ticks = Arc::new(AtomicI64::new(0));
         let (monitor, monitor_output) = super::monitor::channel();
         let renderer = Box::new(Renderer {
             #[cfg(test)]
-            cue: None,
+            cue,
             monitor: monitor_output,
             positions: Vec::new(),
             engine: None,
@@ -545,6 +579,8 @@ impl super::DocumentController {
                 &self.audio,
                 self.history.can_undo() || self.history.can_redo(),
             )),
+            #[cfg(test)]
+            None,
         )?;
         staged.ensure_ready()?;
         if !Arc::ptr_eq(&staged.cache, &self.audio.cache) {

@@ -203,25 +203,57 @@ pub(in crate::controller) fn bridge() -> (Sender, Bridge) {
 }
 
 impl Sender {
-    pub(in crate::controller) fn queue(&mut self, plan: u64, samples: [Vec<f32>; 2]) -> bool {
-        let revision = self.revision.load(Ordering::Acquire);
+    pub(super) fn observe(&self, ctl: &mut DocumentController) {
+        ctl.history.cue_revision = Some(self.revision.clone());
+        ctl.history.publish_cue_revision();
+    }
+
+    // Capture before spawning the worker. Never label a completed buffer
+    // with a later stream's rate, device identity or document generation.
+    pub(super) fn request(&self, ctl: &DocumentController) -> Ticket {
+        let stream = Stream::capture(ctl, self.device.load(Ordering::Acquire));
+        self.port.request(stream)
+    }
+
+    pub(super) fn publish(&mut self, ctl: &DocumentController, ticket: Ticket, cue: Cue) -> bool {
+        let now = Stream::capture(ctl, self.device.load(Ordering::Acquire));
+        ctl.history
+            .cue_revision
+            .as_ref()
+            .is_some_and(|r| Arc::ptr_eq(r, &self.revision))
+            && self.port.publish(ticket, cue, now)
+    }
+
+    // Synthetic signal for the isolated renderer ownership fixtures only.
+    pub(in crate::controller) fn probe(&self, plan: u64, rate: u32) -> Probe {
         let stream = Stream {
-            revision,
+            revision: self.revision.load(Ordering::Acquire),
             plan,
-            rate: 48_000,
+            rate,
             device: self.device.load(Ordering::Acquire),
         };
-        let ticket = self.port.request(stream);
-        self.port.publish(
-            ticket,
-            Cue {
-                revision,
-                plan,
-                rate: stream.rate,
-                samples,
-            },
-            stream,
-        )
+        Probe(self.port.request(stream))
+    }
+
+    pub(in crate::controller) fn finish_probe(
+        &mut self,
+        probe: Probe,
+        samples: [Vec<f32>; 2],
+    ) -> bool {
+        let ticket = probe.0;
+        let stream = ticket.stream;
+        let cue = Cue {
+            revision: stream.revision,
+            plan: stream.plan,
+            rate: stream.rate,
+            samples,
+        };
+        let now = Stream {
+            revision: self.revision.load(Ordering::Acquire),
+            device: self.device.load(Ordering::Acquire),
+            ..stream
+        };
+        self.port.publish(ticket, cue, now)
     }
 
     pub(in crate::controller) fn edit(&self) {
@@ -232,6 +264,8 @@ impl Sender {
         self.port.collect().is_some()
     }
 }
+
+pub(in crate::controller) struct Probe(Ticket);
 
 impl Bridge {
     pub(in crate::controller) fn reconnect(&mut self) {

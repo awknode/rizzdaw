@@ -59,6 +59,8 @@ pub use audio::Telemetry;
 struct History {
     inner: UndoStack,
     revision: u64,
+    #[cfg(test)]
+    cue_revision: Option<Arc<std::sync::atomic::AtomicU64>>,
     // Permission for initial adoption only. Later saves carry their own
     // verified generation in SaveTarget, independently of undo/redo.
     opened_digest: Option<String>,
@@ -69,6 +71,8 @@ impl History {
         Self {
             inner: UndoStack::new(doc),
             revision: 0,
+            #[cfg(test)]
+            cue_revision: None,
             opened_digest: None,
         }
     }
@@ -83,6 +87,17 @@ impl History {
         let before = Arc::clone(self.inner.current());
         self.inner.push(label, doc);
         self.advance_if_changed(&before);
+        #[cfg(test)]
+        self.publish_cue_revision();
+    }
+
+    // A staged Undo/Redo shares this observer. Only notify it on commit:
+    // a rejected graph must not invalidate audio for the current document.
+    #[cfg(test)]
+    fn publish_cue_revision(&self) {
+        if let Some(revision) = &self.cue_revision {
+            revision.store(self.revision, std::sync::atomic::Ordering::Release);
+        }
     }
 
     fn undo(&mut self) -> Option<Arc<Document>> {
@@ -342,6 +357,8 @@ impl DocumentController {
         };
         self.audio.rebuild(&next)?;
         self.history = staged;
+        #[cfg(test)]
+        self.history.publish_cue_revision();
         Ok(true)
     }
 
