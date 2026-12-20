@@ -19,6 +19,53 @@ const PATTERN: &str = "org.rizzdaw.pattern";
 const FORGE: &str = "org.rizzdaw.forge";
 const MAX_NOTES: usize = 4096;
 
+/// Sample-space placement for inspecting archived notes, including partial
+/// ticks at either edge. Build once per clip, not once per note.
+pub struct MidiPlacement<'a> {
+    clock: crate::synth::PatternClock<'a>,
+    map: &'a ConstantTempoMap,
+    src: i64,
+    start: i64,
+    end: i64,
+}
+
+impl<'a> MidiPlacement<'a> {
+    pub fn new(clip: &Clip, map: &'a ConstantTempoMap, native_rate: u32) -> Option<Self> {
+        if native_rate == 0 {
+            return None;
+        }
+        let src = rescale(clip.source_offset().get(), map.sample_rate(), native_rate);
+        Some(Self {
+            clock: crate::synth::PatternClock::new(clip, map, src)?,
+            map,
+            src,
+            start: map.ticks_to_samples(clip.start()).get(),
+            end: map.ticks_to_samples(clip.end()).get(),
+        })
+    }
+
+    /// None means no scheduled frames. A clipped sustain still counts as
+    /// played, unlike a placement edit which requires the entire duration.
+    pub fn played(&self, tick: i64, duration: i64) -> Option<(Samples, bool)> {
+        let frame = |t| {
+            self.start
+                .checked_add(self.clock.frame(t)?.checked_sub(self.src)?)
+        };
+        let on = frame(tick)?;
+        let off = frame(tick.checked_add(duration)?)?;
+        let first = on.max(self.start);
+        (first < off.min(self.end)).then_some((Samples(first), on < self.start || off > self.end))
+    }
+
+    /// The transport accepts whole ticks. Never round past the first frame
+    /// of a short attack when the source offset is between ticks.
+    pub fn seek_tick(&self, tick: i64, duration: i64) -> Option<i64> {
+        let (first, _) = self.played(tick, duration)?;
+        let near = self.map.samples_to_ticks(first);
+        Some(near.get() - i64::from(self.map.ticks_to_samples(near).get() > first.get()))
+    }
+}
+
 /// Fully playable source ticks for a pattern placement. An onset may be at
 /// `start`; a release may equal `end`. Do not round a partial edge outward.
 /// This is an editing bound, not a reason to discard archived notes.

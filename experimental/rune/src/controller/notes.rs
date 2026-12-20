@@ -172,6 +172,14 @@ fn decode(fields: Value) -> Option<Grid> {
 }
 
 impl DocumentController {
+    pub fn midi_placement(
+        &self,
+        clip: &Clip,
+    ) -> Option<rizz_engine::forge_score::MidiPlacement<'_>> {
+        let media = self.project().media().get(&clip.media())?;
+        rizz_engine::forge_score::MidiPlacement::new(clip, &self.audio.map, media.native_rate())
+    }
+
     /// Whole source ticks that survive sample-accurate placement. The grid
     /// separately bounds the pattern; this query does not parse the score.
     pub fn midi_window(&self, clip: &Clip) -> std::ops::Range<i64> {

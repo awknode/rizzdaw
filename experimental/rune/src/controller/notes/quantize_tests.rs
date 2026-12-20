@@ -39,6 +39,14 @@ fn placement_rejects_partial_timing_edits_without_losing_redo_or_hidden_notes() 
     ctl.slip_clip(id, 100)?;
     let source = clip(&ctl, id);
     assert_eq!(ctl.midi_window(&source), 100..760);
+    let placement = ctl.midi_placement(&source).unwrap();
+    let origin = source.start().get();
+    assert_eq!(placement.seek_tick(260, 60), Some(origin + 160));
+    assert_eq!(placement.seek_tick(80, 20), None);
+    assert_eq!(placement.seek_tick(80, 21), Some(origin));
+    assert_eq!(placement.seek_tick(760, 1), None);
+    assert!(!placement.played(690, 70).unwrap().1);
+    assert!(placement.played(755, 40).unwrap().1);
     let before = ctl.project().clone();
     ctl.set_note_velocity(&source, 2, 99)?;
     assert!(ctl.undo()?);
@@ -78,6 +86,7 @@ fn placement_rejects_partial_timing_edits_without_losing_redo_or_hidden_notes() 
     snapped[0].start = 240;
     snapped[1] = note(720, 40, 62, 90);
     let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+    assert_eq!(reopened.midi_window(&clip(&reopened, id)), 100..760);
     assert_eq!(
         DocumentController::midi_grid(&clip(&reopened, id))?.notes,
         snapped

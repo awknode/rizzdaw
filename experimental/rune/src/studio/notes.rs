@@ -28,6 +28,7 @@ mod viewport_tests;
 /// key handler and construction always agree on what exists.
 #[derive(Clone, Copy, Default)]
 struct NotesTiers {
+    summary: bool,
     /// h < 230: the whole bottom control strip and the velocity lane hide.
     cramped: bool,
     /// w < 1050: the quantize/shift-all pattern cluster hides.
@@ -462,6 +463,67 @@ fn edge_note(s: &Studio, last: bool) -> Option<usize> {
     .map(|(i, _)| i)
 }
 
+#[derive(Default)]
+struct Edges {
+    hidden: usize,
+    shortened: usize,
+    first: Option<usize>,
+}
+
+fn edges(s: &Studio, clip: &Clip, notes: &[MidiNote]) -> Edges {
+    let mut result = Edges::default();
+    if clip.source_offset().get() == 0
+        && notes
+            .iter()
+            .all(|n| n.start + n.duration <= clip.length().get())
+    {
+        return result;
+    }
+    let Some(placement) = s.song.ctl.midi_placement(clip) else {
+        return result;
+    };
+    for (i, n) in notes.iter().enumerate() {
+        match placement.played(n.start, n.duration) {
+            Some((_, false)) => continue,
+            Some((_, true)) => result.shortened += 1,
+            None => result.hidden += 1,
+        }
+        if result.first.is_none_or(|old| n.start < notes[old].start) {
+            result.first = Some(i);
+        }
+    }
+    result
+}
+
+fn show_edge(s: &mut Studio) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(clip) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&clip) else {
+        return;
+    };
+    let report = edges(s, &clip, &grid.notes);
+    if let Some(i) = report.first {
+        let n = grid.notes[i];
+        reveal_note(s, &clip, n.start, n.key);
+        select(s, i);
+        s.notice = format!(
+            "{} stored · {} play · {} shortened · {} hidden · first edge at source tick {}",
+            grid.notes.len(),
+            grid.notes.len() - report.hidden,
+            report.shortened,
+            report.hidden,
+            n.start
+        );
+    } else {
+        s.notice = "No trimmed notes in this clip".into();
+    }
+}
+
 fn activate_note(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     let Some((clip, index)) =
         current(s).and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
@@ -474,7 +536,16 @@ fn activate_note(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     else {
         return false;
     };
-    s.seek(clip.start().get() + note.start);
+    if let Some(tick) = s
+        .song
+        .ctl
+        .midi_placement(&clip)
+        .and_then(|placement| placement.seek_tick(note.start, note.duration))
+    {
+        s.seek(tick);
+    } else {
+        s.notice = "Note outside the played clip · adjust trim or slip to hear it".into();
+    }
     tx.instant();
     true
 }
@@ -493,6 +564,11 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     if tx.text_focused() || mods.cmd || mods.ctrl || mods.alt || mods.logo {
         return false;
+    }
+    if event.key == rune::Key::Home {
+        show_edge(s);
+        tx.instant();
+        return true;
     }
     let semitones = match event.key {
         rune::Key::Up => 1,
@@ -658,6 +734,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     let Some((clip, grid)) = pattern else {
         return items;
     };
+    if tiers.summary && edges(s, clip, &grid.notes).first.is_some() {
+        items.push(("notes-edge".to_owned(), true));
+    }
     for (key, forward) in [("notes-clip-prev", false), ("notes-clip-next", true)] {
         items.push((key.to_owned(), navigation::available(s, forward)));
     }
@@ -801,6 +880,12 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let items = toolbar_model(s);
+    if s.notes.toolbar_cursor.as_deref() == Some("notes-edge")
+        && !items.iter().any(|(key, _)| key == "notes-edge")
+        && matches!(&event.key, rune::Key::Enter | rune::Key::Text(_))
+    {
+        return true;
+    }
     let Some(cursor) = toolbar_cursor_index(s, &items) else {
         return false;
     };
@@ -958,6 +1043,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
                 tx.instant();
             }
             true
+        }
+        "notes-edge" => {
+            show_edge(s);
+            tx.instant();
+            return true;
         }
         "notes-clip-prev" | "notes-clip-next" => {
             navigation::jump(s, key == "notes-clip-next");
@@ -1251,6 +1341,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         1060.
     } * u;
     let tiers = NotesTiers {
+        summary: show_summary,
         cramped,
         narrow,
         slim,
@@ -1270,7 +1361,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let mut toolbar = el()
         .key("notes-toolbar")
         .role("toolbar")
-        .label("Note editor toolbar. Left and Right move between controls; Enter activates.")
+        .label("Note editor toolbar. Left and Right move between controls; Enter activates. Shift Home reveals the first trimmed note.")
         .focusable(true)
         .on_key(toolbar_key)
         .size(w, h)
@@ -1416,12 +1507,45 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         } else {
             count
         };
-        panel = panel.child(
-            p.label(label, 12., 600., p.accent)
-                .size(available, 18. * u)
-                .truncate()
-                .absolute(summary_x, 17. * u),
-        );
+        if items.iter().any(|(key, _)| key == "notes-edge") {
+            let report = edges(s, clip, &grid.notes);
+            let total = grid.notes.len();
+            let played = total - report.hidden;
+            let caption = if available >= 310. * u {
+                format!(
+                    "{played}/{total} play · {} hidden · {} shortened",
+                    report.hidden, report.shortened
+                )
+            } else {
+                format!(
+                    "{played}/{total} play · {} edges",
+                    report.hidden + report.shortened
+                )
+            };
+            let source = Arc::downgrade(clip);
+            let button = p.control("notes-edge", &caption, available / u, false, move |s| {
+                if let Some(original) = source.upgrade()
+                    && current(s).is_some_and(|c| Arc::ptr_eq(c, &original)) {
+                    show_edge(s);
+                }
+            }).label(format!("{total} stored{selection}, {played} play, {} hidden, {} shortened. Reveal first trimmed note, Shift Home",report.hidden,report.shortened));
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    button,
+                    "notes-edge",
+                    cursor_key.as_deref() == Some("notes-edge"),
+                    p.accent,
+                )
+                .absolute(summary_x, 10. * u),
+            );
+        } else {
+            panel = panel.child(
+                p.label(label, 12., 600., p.accent)
+                    .size(available, 18. * u)
+                    .truncate()
+                    .absolute(summary_x, 17. * u),
+            );
+        }
     }
     if let Some(primary) = selected {
         // Keep both selection snap actions beside the file controls at all widths.
@@ -3697,6 +3821,50 @@ mod tests {
 
     fn step_grid(s: &Studio) -> rizzdaw_rune::controller::Grid {
         Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip]).expect("midi clip")
+    }
+
+    #[test]
+    fn trimmed_note_readout_reveals_first_conflict_without_an_edit() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        let clip = current(&rt.state).unwrap().clone();
+        let original = step_grid(&rt.state).notes;
+        // 240..600 plays fully. 720..914 loses its final tick. Everything
+        // else begins at or after tick 960 and remains archived.
+        rt.state.song.ctl.trim_clip(
+            clip.id(),
+            rizz_core::edit::TrimEdge::End,
+            913 - clip.length().get(),
+        )?;
+        rt.frame(0.);
+        let after = rt.state.song.doc().clone();
+        let source = current(&rt.state).unwrap();
+        let report = edges(&rt.state, source, &original);
+        assert_eq!(
+            (report.first, report.shortened, report.hidden),
+            (Some(1), 1, original.len() - 2)
+        );
+        assert!(rt.find("notes-edge").is_some());
+        rt.click("notes-edge");
+        rt.frame(0.016);
+        assert_eq!(
+            selected_note_index(&rt.state, current(&rt.state).unwrap()),
+            Some(1)
+        );
+        assert!(
+            rt.state.notice.contains("2 play · 1 shortened"),
+            "{}",
+            rt.state.notice
+        );
+        assert!(Arc::ptr_eq(&after, rt.state.song.doc()));
+        assert!(rt.state.song.ctl.undo()?);
+        rt.frame(0.016);
+        assert_eq!(step_grid(&rt.state).notes, original);
+        assert!(
+            !toolbar_model(&rt.state)
+                .iter()
+                .any(|(key, _)| key == "notes-edge")
+        );
+        Ok(())
     }
 
     #[test]
