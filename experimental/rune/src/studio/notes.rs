@@ -2672,7 +2672,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(690. * u, y),
             );
         }
-        if !tiers.narrow {
+        // The velocity label's slot collides with the exact-length control
+        // until w=1162; it yields there rather than printing over the
+        // control, and returns once the width fits both.
+        if !tiers.narrow && (!tiers.length || w >= 1162. * u) {
             panel = panel.child(
                 p.label("Velocity", 12., 600., p.dim)
                     .absolute(w - 406. * u, y + 6. * u),
@@ -3637,6 +3640,65 @@ mod tests {
             snapshot(&rt).contains(&(start, clip_len - start)),
             "the exact boundary duration writes exactly"
         );
+        Ok(())
+    }
+
+    /// The exact-length control owns its band: no text or control prints
+    /// over it at any width - the velocity label yields until the width fits
+    /// both, then returns.
+    #[test]
+    fn exact_length_control_band_is_never_printed_over() -> anyhow::Result<()> {
+        for (w, velocity_label) in [(1100., false), (1130., false), (1162., true), (1920., true)] {
+            let mut rt = studio_runtime_sized(w, 620.)?;
+            rt.frame(0.0);
+            let cells: Vec<String> = rt
+                .elements()
+                .into_iter()
+                .filter_map(|e| e.key)
+                .filter(|k| k.starts_with("notes-cell-"))
+                .collect();
+            rt.click(cells.first().expect("imported notes"));
+            rt.frame(0.016);
+            let elements = rt.elements();
+            let control = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("notes-length"))
+                .expect("length control visible at these widths");
+            let [cx, cy, cw, ch] = control.rect;
+            for e in elements
+                .iter()
+                .filter(|e| matches!(e.role, "text" | "button"))
+                .filter(|e| e.key.as_deref() != Some("notes-length"))
+                .filter(|e| {
+                    // Only the row band matters: chrome elsewhere legitimately
+                    // shares nothing with it.
+                    e.rect[1] < cy + ch && e.rect[1] + e.rect[3] > cy
+                })
+            {
+                let [x, _y, ew, _eh] = e.rect;
+                // Control faces are children of the control: they sit inside
+                // its rect and are the one allowed overlap.
+                let inside = x >= cx && x + ew <= cx + cw;
+                assert!(
+                    x + ew <= cx + 1. || x >= cx + cw - 1. || inside,
+                    "w={w}: {:?} {:?} prints over the exact-length control",
+                    e.role,
+                    e.key
+                );
+            }
+            // The velocity label text itself: present exactly when the width
+            // fits both. Identify it by position - labels carry no keys - at
+            // the label slot left of the velocity buttons.
+            let label_present = elements.iter().any(|e| {
+                e.role == "text"
+                    && (e.rect[0] - (w - 406.)).abs() < 2.
+                    && (e.rect[1] - 583.).abs() < 30.
+            });
+            assert_eq!(
+                label_present, velocity_label,
+                "w={w}: velocity label visibility follows the yield rule"
+            );
+        }
         Ok(())
     }
 
