@@ -27,6 +27,12 @@ struct NotesTiers {
     length: bool,
     /// w < 850: the grid-step buttons hide; w < 950 hides edit-row velocity.
     slim: bool,
+    /// w >= 1190: the key/scale controls fit their top-band position right
+    /// of the pattern cluster completely inside the window. Unlike the
+    /// pattern cluster's small overflow, these would lose the whole root
+    /// control offscreen at intermediate widths, so they mount only when
+    /// they truly fit.
+    key_controls: bool,
     /// Visible rows: three octaves at full height, two when compact, one
     /// when cramped — the viewport contract yields rows to the panel before
     /// it ever lets them overlap or escape.
@@ -456,12 +462,9 @@ fn repeat_preview(
     }
     let mut copies = Vec::new();
     for k in 1..=count {
-        let Some(start) = (k as i64)
+        let start = (k as i64)
             .checked_mul(interval)
-            .and_then(|offset| note.start.checked_add(offset))
-        else {
-            return None;
-        };
+            .and_then(|offset| note.start.checked_add(offset))?;
         if start + note.duration > len {
             return None;
         }
@@ -482,11 +485,12 @@ fn entry_text(s: &Studio) -> &str {
 /// while the draft parses, and Enter validates the whole batch before
 /// anything writes.
 fn open_repeat_entry(s: &mut Studio, tx: &mut Tx) -> bool {
-    let Some((clip, _)) =
-        current(s).and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
-    else {
+    if current(s)
+        .and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
+        .is_none()
+    {
         return false;
-    };
+    }
     s.notes.length_entry = None;
     s.notes.repeat_entry = Some(RepeatEntry {
         edit: TextEdit::new(String::new()),
@@ -814,6 +818,84 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     target.is_some_and(|index| choose_note(s, tx, index))
 }
 
+/// The clip's key/scale, exactly the v1 document contract. `Chromatic`
+/// highlights nothing; the rest tint the rows that belong to the key.
+/// Interval tables are music-theory data, never derived from the renderer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyScale {
+    Chromatic,
+    Major,
+    Minor,
+    Dorian,
+    Pentatonic,
+}
+
+impl KeyScale {
+    fn parse(name: &str) -> KeyScale {
+        match name {
+            "Major" => KeyScale::Major,
+            "Minor" => KeyScale::Minor,
+            "Dorian" => KeyScale::Dorian,
+            "Pentatonic" => KeyScale::Pentatonic,
+            _ => KeyScale::Chromatic,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            KeyScale::Chromatic => "Chromatic",
+            KeyScale::Major => "Major",
+            KeyScale::Minor => "Minor",
+            KeyScale::Dorian => "Dorian",
+            KeyScale::Pentatonic => "Pentatonic",
+        }
+    }
+    fn intervals(self) -> &'static [u8] {
+        match self {
+            KeyScale::Chromatic => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+            KeyScale::Major => &[0, 2, 4, 5, 7, 9, 11],
+            KeyScale::Minor => &[0, 2, 3, 5, 7, 8, 10],
+            KeyScale::Dorian => &[0, 2, 3, 5, 7, 9, 10],
+            KeyScale::Pentatonic => &[0, 2, 4, 7, 9],
+        }
+    }
+    /// Cycle order for the scale control: the contract order, chromatic
+    /// first so one click arms the most common key and the cycle returns
+    /// to chromatic - never destructive, always reversible.
+    fn next(self) -> KeyScale {
+        match self {
+            KeyScale::Chromatic => KeyScale::Major,
+            KeyScale::Major => KeyScale::Minor,
+            KeyScale::Minor => KeyScale::Dorian,
+            KeyScale::Dorian => KeyScale::Pentatonic,
+            KeyScale::Pentatonic => KeyScale::Chromatic,
+        }
+    }
+}
+
+/// Whether `key` (absolute MIDI pitch) belongs to the scale rooted at
+/// `root`. Octave-invariant by construction.
+fn in_scale(root: u8, scale: KeyScale, key: u8) -> bool {
+    let class = key % 12;
+    scale.intervals().iter().any(|i| (root + i) % 12 == class)
+}
+
+fn root_name(root: u8) -> &'static str {
+    match root % 12 {
+        0 => "C",
+        1 => "C#",
+        2 => "D",
+        3 => "D#",
+        4 => "E",
+        5 => "F",
+        6 => "F#",
+        7 => "G",
+        8 => "G#",
+        9 => "A",
+        10 => "A#",
+        _ => "B",
+    }
+}
+
 fn pitch(key: u8) -> String {
     let names = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -893,6 +975,10 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         ("notes-zoom-in", vp.zoom > 1),
     ] {
         items.push((key.to_owned(), enabled));
+    }
+    if tiers.key_controls {
+        items.push(("notes-scale".to_owned(), true));
+        items.push(("notes-scale-root".to_owned(), true));
     }
     if !tiers.slim {
         for step in GRID_STEPS {
@@ -1354,6 +1440,18 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
         });
         return true;
     }
+    if key == "notes-scale" || key == "notes-scale-root" {
+        let (root, scale) = if key == "notes-scale" {
+            (grid.root, KeyScale::parse(grid.scale).next().name())
+        } else {
+            ((grid.root + 1) % 12, grid.scale)
+        };
+        let source = clip.clone();
+        edit(s, &source, selected, |ctl| {
+            ctl.set_midi_key(&source, root, scale)
+        });
+        return true;
+    }
     if let Some(rest) = key.strip_prefix("notes-choose-") {
         let Ok(j) = rest.parse::<usize>() else {
             return true;
@@ -1580,6 +1678,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         // when narrow, freeing the band again. Below w=860 the remove
         // button at w-106 crowds the band, so the control yields there.
         length: !cramped && (w >= 1100. * u || (narrow && w >= 860. * u)),
+        // The pair spans 1092..1182 scaled units of the top band.
+        key_controls: w >= 1190. * u,
         rows: if cramped {
             12
         } else if compact {
@@ -1885,6 +1985,53 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
     }
 
+    if tiers.key_controls {
+        // Key/scale: the clip's document key, cycled as an ordinary undoable
+        // edit. The scale highlights rows without ever constraining them -
+        // chromatic writing is exactly as free with a key set as without.
+        let key_scale = KeyScale::parse(grid.scale);
+        let scale_face = match key_scale {
+            KeyScale::Chromatic => "Key off",
+            KeyScale::Major => "Maj",
+            KeyScale::Minor => "Min",
+            KeyScale::Dorian => "Dor",
+            KeyScale::Pentatonic => "Pent",
+        };
+        for (key, face, x, width, is_root) in [
+            ("notes-scale", scale_face, 1092., 52., false),
+            ("notes-scale-root", root_name(grid.root), 1148., 34., true),
+        ] {
+            let key_owned = key.to_owned();
+            let source = clip.clone();
+            let (root, next_scale) = if is_root {
+                ((grid.root + 1) % 12, grid.scale)
+            } else {
+                (grid.root, key_scale.next().name())
+            };
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(&key_owned, face, width, key_scale != KeyScale::Chromatic, move |s| {
+                        edit(s, &source, selected, |ctl| {
+                            ctl.set_midi_key(&source, root, next_scale)
+                        });
+                    })
+                    .label(if is_root {
+                        format!(
+                            "Key center {} - cycle one semitone up",
+                            root_name(grid.root)
+                        )
+                    } else {
+                        "Scale for row highlighting - cycles chromatic, major, minor, dorian, pentatonic; never constrains editing"
+                            .to_owned()
+                    }),
+                    &key_owned,
+                    cursor_key.as_deref() == Some(key_owned.as_str()),
+                    p.accent,
+                )
+                .absolute(x * u, 48. * u),
+            );
+        }
+    }
     // The viewport shows `zoom` bars of `cols` columns each and three
     // octaves of rows; every position below derives from that visible slice
     // while note identity stays in absolute ticks and keys, so scrolling and
@@ -1974,8 +2121,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval.",
-            clip.name()
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval.{}",
+            clip.name(),
+            match KeyScale::parse(grid.scale) {
+                KeyScale::Chromatic => String::new(),
+                scale => format!(
+                    " Rows are highlighted in {} {}; highlighting never constrains chromatic editing.",
+                    root_name(grid.root),
+                    scale.name()
+                ),
+            }
         ))
         .row_count(rows as usize)
         .column_count(vis_cols as usize)
@@ -2103,7 +2258,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             } else if tails[slot] {
                 p.panel.mix(p.accent, 0.24)
             } else {
-                p.panel.mix(
+                let base_fill = p.panel.mix(
                     p.dim,
                     if bar_start {
                         0.22
@@ -2114,7 +2269,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     } else {
                         0.065
                     },
-                )
+                );
+                // Scale highlighting tints empty rows only - painted notes,
+                // previews and the active cell keep their exact colors so the
+                // highlight can never disguise content.
+                match KeyScale::parse(grid.scale) {
+                    KeyScale::Chromatic => base_fill,
+                    scale if in_scale(grid.root, scale, key) => base_fill.mix(p.accent, 0.10),
+                    _ => base_fill.mix(p.panel, 0.55),
+                }
             };
             let source = clip.clone();
             let count = grid.notes.len();
@@ -4235,6 +4398,191 @@ mod tests {
             .into_iter()
             .find(|element| element.key.as_deref() == Some("notes-step-back"))
             .map(|element| element.disabled)
+    }
+
+    /// WI-SCALE-61: scale membership is exact for every contract scale -
+    /// these are the music-theory tables, never derived from the rendering.
+    #[test]
+    fn scale_membership_matches_the_theory_tables() {
+        // C major: the white keys exactly.
+        for (key, member) in [
+            (0u8, true),
+            (1, false),
+            (2, true),
+            (3, false),
+            (4, true),
+            (5, true),
+            (6, false),
+            (7, true),
+            (8, false),
+            (9, true),
+            (10, false),
+            (11, true),
+        ] {
+            assert_eq!(
+                in_scale(0, KeyScale::Major, key),
+                member,
+                "C major key {key}"
+            );
+        }
+        // A natural minor: A, B, C, D, E, F, G.
+        for key in [9u8, 11, 0, 2, 4, 5, 7] {
+            assert!(in_scale(9, KeyScale::Minor, key), "A minor contains {key}");
+        }
+        for key in [1u8, 3, 6, 8, 10] {
+            assert!(!in_scale(9, KeyScale::Minor, key), "A minor excludes {key}");
+        }
+        // D dorian: D, E, F, G, A, B, C.
+        for key in [2u8, 4, 5, 7, 9, 11, 0] {
+            assert!(
+                in_scale(2, KeyScale::Dorian, key),
+                "D dorian contains {key}"
+            );
+        }
+        for key in [1u8, 3, 6, 8, 10] {
+            assert!(
+                !in_scale(2, KeyScale::Dorian, key),
+                "D dorian excludes {key}"
+            );
+        }
+        // E pentatonic (major pentatonic per the contract): E, F#, G#, B, C#.
+        for key in [4u8, 6, 8, 11, 1] {
+            assert!(
+                in_scale(4, KeyScale::Pentatonic, key),
+                "E pentatonic contains {key}"
+            );
+        }
+        for key in [0u8, 2, 3, 5, 7, 9, 10] {
+            assert!(
+                !in_scale(4, KeyScale::Pentatonic, key),
+                "E pentatonic excludes {key}"
+            );
+        }
+        // Chromatic contains everything; membership is octave-invariant
+        // across the whole MIDI range.
+        for key in 0..=127u8 {
+            assert!(in_scale(0, KeyScale::Chromatic, key));
+        }
+        for octave in 0..10u8 {
+            assert!(in_scale(0, KeyScale::Major, octave * 12), "C in any octave");
+            assert!(
+                !in_scale(0, KeyScale::Major, octave * 12 + 1),
+                "C# never in C major"
+            );
+        }
+    }
+
+    /// WI-SCALE-61: the key/scale controls write the document key as an
+    /// ordinary undoable edit, and the highlight never constrains chromatic
+    /// editing - out-of-scale notes still write exactly, and the row key
+    /// names stay correct.
+    #[test]
+    fn scale_highlight_writes_document_key_and_never_constrains_editing() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        assert!(
+            rt.find("notes-scale").is_some(),
+            "scale control mounted in the top band"
+        );
+        assert!(
+            rt.find("notes-scale-root").is_some(),
+            "scale root control mounted"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let initial = KeyScale::parse(step_grid(&rt.state).scale);
+        let initial_root = step_grid(&rt.state).root;
+        // One click advances the document scale exactly one cycle step,
+        // as one undo entry, without touching the root.
+        rt.click("notes-scale");
+        rt.frame(0.016);
+        assert_eq!(
+            KeyScale::parse(step_grid(&rt.state).scale),
+            initial.next(),
+            "click advances the document scale one step"
+        );
+        assert_eq!(
+            step_grid(&rt.state).root,
+            initial_root,
+            "root untouched by scale cycling"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the key write is exactly one undo entry"
+        );
+        // Root cycling advances chromatically through the same document edit.
+        rt.click("notes-scale-root");
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).root,
+            (initial_root + 1) % 12,
+            "root cycles one semitone up"
+        );
+        assert_eq!(
+            KeyScale::parse(step_grid(&rt.state).scale),
+            initial.next(),
+            "root cycling keeps the scale"
+        );
+        // Chromatic editing is unconstrained: step-insert writes exactly as
+        // before no matter what key the rows highlight.
+        let before = step_grid(&rt.state).notes.len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            before + 1,
+            "chromatic notes write regardless of the highlight"
+        );
+        // Cycling fully around returns to the starting scale - the cycle is
+        // never destructive.
+        for _ in 0..4 {
+            rt.click("notes-scale");
+            rt.frame(0.016);
+        }
+        assert_eq!(
+            KeyScale::parse(step_grid(&rt.state).scale),
+            initial,
+            "five clicks complete the cycle"
+        );
+        // The row key names are intact: the cells still carry their pitch
+        // names in their labels.
+        let named = rt
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("notes-cell-"))
+            })
+            .any(|e| e.label.is_some_and(|l| l.starts_with('C')));
+        assert!(named, "row key names still render with the highlight armed");
+        Ok(())
+    }
+
+    /// WI-SCALE-61: key writes are granular document edits - one undo
+    /// reverts exactly one click, never a silent batch.
+    #[test]
+    fn scale_key_writes_undo_one_click_at_a_time() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let initial_root = step_grid(&rt.state).root;
+        rt.click("notes-scale-root");
+        rt.frame(0.016);
+        rt.click("notes-scale-root");
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).root,
+            (initial_root + 2) % 12,
+            "two clicks advance two semitones"
+        );
+        assert!(rt.state.song.ctl.undo()?, "the root click undoes");
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).root,
+            (initial_root + 1) % 12,
+            "one undo reverts exactly one semitone click"
+        );
+        Ok(())
     }
 
     /// WI-REPEAT-60: pressing r with a note selected opens the repeat entry;

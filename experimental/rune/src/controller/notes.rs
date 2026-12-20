@@ -30,6 +30,11 @@ pub struct Grid {
     pub bars: i64,
     pub step: i64,
     pub tone: &'static str,
+    /// Key center of the clip's scale, a chromatic pitch class 0..12.
+    pub root: u8,
+    /// Scale name from the v1 contract: Chromatic, Major, Minor, Dorian or
+    /// Pentatonic. Chromatic never highlights.
+    pub scale: &'static str,
     pub notes: Vec<Note>,
     fields: Value,
 }
@@ -57,6 +62,8 @@ fn decode(fields: Value) -> Option<Grid> {
     let bars = midi["bars"].as_i64()?;
     let step = midi["step"].as_i64()?;
     let tone: Tone = serde_json::from_value(midi["tone"].clone()).ok()?;
+    let root = midi["root"].as_u64()?;
+    let scale = midi["scale"].as_str()?;
     let rows = midi["notes"].as_array()?;
     if recipe.as_object()?.len() != 3
         || recipe["version"].as_u64()? != 1
@@ -99,6 +106,14 @@ fn decode(fields: Value) -> Option<Grid> {
         bars,
         step,
         tone: tone.name(),
+        root: root as u8,
+        scale: match scale {
+            "Major" => "Major",
+            "Minor" => "Minor",
+            "Dorian" => "Dorian",
+            "Pentatonic" => "Pentatonic",
+            _ => "Chromatic",
+        },
         notes,
         fields,
     })
@@ -173,6 +188,8 @@ impl DocumentController {
         }
         let midi = &mut grid.fields[PATTERN]["midi"];
         midi["step"] = json!(grid.step);
+        midi["root"] = json!(grid.root);
+        midi["scale"] = json!(grid.scale);
         midi["notes"] = json!(grid.notes);
         grid.fields.sort_all_objects();
         let raw = grid.fields.to_string();
@@ -243,6 +260,36 @@ impl DocumentController {
                 key,
                 velocity,
             });
+            Ok(true)
+        })
+    }
+
+    /// Set the clip's key center and scale. The scale constrains nothing -
+    /// it exists so the editor can highlight the rows that belong to the
+    /// key while chromatic writing stays exactly as free as before. Both
+    /// values validate against the v1 contract before the write; setting
+    /// the key the clip already carries writes nothing.
+    pub fn set_midi_key(&mut self, source: &Arc<Clip>, root: u8, scale: &str) -> Result<()> {
+        self.change_midi(source, "Set key", |grid| {
+            ensure!(root < 12, "Key center is a chromatic pitch class");
+            ensure!(
+                matches!(
+                    scale,
+                    "Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic"
+                ),
+                "Unknown scale"
+            );
+            if grid.root == root && grid.scale == scale {
+                return Ok(false);
+            }
+            grid.root = root;
+            grid.scale = match scale {
+                "Major" => "Major",
+                "Minor" => "Minor",
+                "Dorian" => "Dorian",
+                "Pentatonic" => "Pentatonic",
+                _ => "Chromatic",
+            };
             Ok(true)
         })
     }
