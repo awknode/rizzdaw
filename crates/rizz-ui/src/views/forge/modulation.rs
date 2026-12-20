@@ -729,10 +729,12 @@ impl Editor {
                 ui.add_space(4.);
             });
         }
-        if let Some(add) = &view.add_route
-            && self.matrix_button(ui, add)
-        {
-            self.error = d.set_route_present(add.slot, true).err();
+        if let Some(add) = &view.add_route {
+            ui.horizontal(|ui| {
+                if self.matrix_button(ui, add) {
+                    self.error = d.set_route_present(add.slot, true).err();
+                }
+            });
         }
     }
 }

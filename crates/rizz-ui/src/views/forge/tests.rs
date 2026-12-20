@@ -1723,6 +1723,7 @@ fn wide_mod_page_places_matrix_in_initial_viewport() {
     assert!(source.top() < 720., "{source:?}");
     let add = h.get_by_label("Matrix slot 2 · Add route").rect();
     assert!(add.bottom() <= 720., "{add:?}");
+    assert!(add.width() <= 97., "{add:?}");
 }
 
 #[test]
