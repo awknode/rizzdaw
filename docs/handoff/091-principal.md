@@ -6,18 +6,18 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
 | LX-VOICEBOUND-169 | Trace retriggers and stolen pedal voices to exact source indices and first divergent sample, checking allocation guards. |
-| LX-ACCENTSET-233 | Preserve rhythmic onset groups, voice identity and velocity bounds in combined Notes accent edits. |
-| LX-EMPTYCHORD-234 | Search for complete voiced gaps without iterative grid probing or clipping at slips. |
+| LX-PICKGATE-238 | Integrate duration decomposition, voicing-aware admission and exact command routing in Notes. |
+| LX-FADEMS-239 | Integrate sample-aware fades with guarded exact unit entry in the combined inspector. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-ROOMCHAIN-236 | Derive channel Echo storage and measure feedback through Room plus delayed master output. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
-| LX-PWMSERVICE-237 | Reject distant corners before expensive derivative reads while matching full residual correction. |
-| LX-CUEBLUR-228 | Revoke held cue requests on lost focus and session changes before first callback or during release, even after queued replacement. |
+| LX-PWMMORPH-241 | Retain exact mip then frame interpolation through moving warp tables and bank changes. |
+| LX-CUECREDIT-242 | Bind queued cue suspension to its originating session and veto stale focus notifications after reattachment. |
 | LX-MIPEDGE-229 | Separate harmonic loss at moving PWM mip thresholds from seam error using a time-varying filtered reference and reversed sweeps. |
 | LX-RETURNCLOCK-230 | Check automation through stopped pre/post sends into a tempo-dependent return. Compare rounded event frames across rates and cuts. |
 | LX-COLLECTREF-231 | Validate shared freeze backing across collected relocation, historical snapshots and stale aliases. Exercise partial missing generations and rollback. |
-| LX-SINCANCHOR-235 | Retain one sinc clock through pitched slicing and verify independent segments against whole renders. |
+| LX-SINCEDIT-240 | Retime one anchor with shared pitched media, immutable adjacent slice edits and bounded invalidation. |
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |
 
 Independent evidence: [editor 18/19 at X](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890611958) with chord scene retest at `94cb4c08`; [tail cut and tonal trials 5/5](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890835602). For two closely spaced partials, linked RMS error was 1.32/0.99 Hz versus 0.00021/0.00022 Hz isolated. Measure the separation boundary before changing synthesis. See the [combined inventory](091-round7-engineering.md).
