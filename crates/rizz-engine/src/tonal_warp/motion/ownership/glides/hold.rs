@@ -49,7 +49,6 @@ fn observe(input: &Pair, carrier: f64, target: usize, hop: usize, hold: bool) ->
         loss.coupled = shared;
         loss.retained = link.hold.as_ref().map_or(0, |h| h.retained);
     });
-    assert!(!loss.coupled && loss.runs > 0);
     (pcm, loss)
 }
 
@@ -87,6 +86,22 @@ fn moving_pitch_hold_paired_glides() {
                 for hop in [256, 512] {
                     let (raw, base) = observe(&input, carrier, target, hop, false);
                     let (held, trial) = observe(&input, carrier, target, hop, true);
+                    // The independent periodic-Hann trace has exactly one
+                    // never-shared pair. At the half-bin offset these hops
+                    // straddle the crossing without ever rounding together.
+                    let separated = bin == 4 && bleed == 0.04 && target == 65717 && hop == 256;
+                    let context = || {
+                        format!(
+                            "bin={bin} bleed={bleed} target={target} hop={hop} base={base:?} trial={trial:?}"
+                        )
+                    };
+                    assert!(!base.coupled && !trial.coupled, "{}", context());
+                    assert!(base.runs > 0 && base.shared >= base.runs, "{}", context());
+                    assert_eq!(trial.runs == 0, separated, "{}", context());
+                    assert_eq!(trial.shared == 0, separated, "{}", context());
+                    if separated {
+                        assert_eq!((base.shared, base.runs), (98, 1), "{}", context());
+                    }
                     let ns = service(&input, target, hop, [&raw, &held]);
                     totals[0] += base.shared;
                     totals[1] += trial.shared;

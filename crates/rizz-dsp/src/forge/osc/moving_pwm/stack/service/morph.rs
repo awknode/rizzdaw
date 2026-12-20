@@ -3,8 +3,6 @@
 use super::*;
 use crate::forge::tables::MorphCache;
 
-type Frame = [[[f32; 2]; 2]; LEVELS];
-
 struct Moving<'a> {
     bank: &'a Tables,
     taps: Box<[Frame]>,
@@ -13,12 +11,7 @@ struct Moving<'a> {
 impl<'a> Moving<'a> {
     fn prepare(bank: &'a Tables) -> Self {
         let taps = (0..bank.trial_frames())
-            .map(|frame| {
-                std::array::from_fn(|level| {
-                    [[CYCLE - 1, 1], [CYCLE / 2 - 1, CYCLE / 2 + 1]]
-                        .map(|cells| cells.map(|cell| bank.trial_cell(frame, level, cell)))
-                })
-            })
+            .map(|frame| prepare_frame(bank, frame))
             .collect();
         Self { bank, taps }
     }
@@ -46,8 +39,7 @@ impl<'a> Moving<'a> {
         } else {
             blend(a, read(frame + 1), weight)
         };
-        let [before, after] = pair.map(|x| if x.is_normal() { f64::from(x) } else { 0. });
-        (after - before) * (CYCLE / 2) as f64
+        slope(pair)
     }
 
     #[inline]

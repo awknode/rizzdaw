@@ -5,21 +5,32 @@ use super::*;
 mod morph;
 
 const LEVELS: usize = CYCLE.ilog2() as usize;
+type Frame = [[[f32; 2]; 2]; LEVELS];
+
+// Keep raw integer cells. A subnormal can contribute to a normal blend,
+// and two normal cells can cancel into a subnormal.
+fn prepare_frame(bank: &Tables, frame: usize) -> Frame {
+    std::array::from_fn(|level| {
+        [[CYCLE - 1, 1], [CYCLE / 2 - 1, CYCLE / 2 + 1]]
+            .map(|cells| cells.map(|cell| bank.trial_cell(frame, level, cell)))
+    })
+}
+
+#[inline]
+fn slope(pair: [f32; 2]) -> f64 {
+    let [before, after] = pair.map(|x| if x.is_normal() { f64::from(x) } else { 0. });
+    (after - before) * (CYCLE / 2) as f64
+}
 
 struct Seams<'a> {
     bank: &'a Tables,
     // [level][wrap or moving junction][before or after]
-    taps: [[[f32; 2]; 2]; LEVELS],
+    taps: Frame,
 }
 
 impl<'a> Seams<'a> {
     fn prepare(bank: &'a Tables) -> Self {
-        let h = 1. / CYCLE as f64;
-        let taps = std::array::from_fn(|level| {
-            // log2(0.5 / rate) - 1 = level, without a fractional blend.
-            let rate = 0.25 / (1usize << level) as f64;
-            [0., 0.5].map(|phase| [phase - h, phase + h].map(|x| bank.sample(x, 0., rate)))
-        });
+        let taps = prepare_frame(bank, 0);
         Self { bank, taps }
     }
 
@@ -31,13 +42,13 @@ impl<'a> Seams<'a> {
         // Blending two precomputed slopes instead would round in a
         // different order. Interpolate each f32 tap, then subtract in f64.
         let [a, b] = self.taps[k][seam];
-        let [before, after] = if weight == 0. {
+        let pair = if weight == 0. {
             [a, b]
         } else {
             let [c, d] = self.taps[k + 1][seam];
             [a + weight * (c - a), b + weight * (d - b)]
         };
-        (f64::from(after) - f64::from(before)) * (CYCLE / 2) as f64
+        slope(pair)
     }
 
     #[inline]
@@ -73,6 +84,29 @@ fn correct(lane: &mut Lane<'_>, p: Point, raw: f32, derivative: impl Fn(Mip, usi
         y += derivative(lane.mip, 1) * -jump * relative * lane.kernel.value(junction / relative);
     }
     y as f32
+}
+
+#[test]
+fn moving_pwm_service_flushes_only_after_the_final_blend() {
+    // The second harmonic contributes ~1.23e-38 at cell 1 in level 1.
+    // Half of that must flush, but adding the first harmonic's ~9.2e-39
+    // before blending must leave a nonzero derivative at the wrap.
+    let h = 1. / CYCLE as f64;
+    let rate = 0.25 / 2_f64.sqrt();
+    for low in [0., 3e-36] {
+        let wave = std::array::from_fn(|i| {
+            let x = std::f64::consts::TAU * i as f64 * h;
+            (low * x.sin() + 2e-36 * (2. * x).sin()) as f32
+        });
+        let bank = Tables::build(&[wave]).unwrap();
+        let cache = Seams::prepare(&bank);
+        let mut mip = Mip::default();
+        let before = bank.read(1. - h, Morph::default(), rate, &mut mip);
+        let after = bank.sample(h, 0., rate);
+        let expected = (f64::from(after) - f64::from(before)) * (CYCLE / 2) as f64;
+        assert_eq!(expected == 0., low == 0.);
+        assert_eq!(cache.derivative(mip, 0).to_bits(), expected.to_bits());
+    }
 }
 
 #[test]

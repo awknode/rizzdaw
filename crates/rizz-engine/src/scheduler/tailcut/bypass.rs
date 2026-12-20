@@ -19,14 +19,20 @@ fn bypassed(score: &Fixture) -> Fixture {
     }
 }
 
-// Replace only the source, not the detector: suppress the initial burst so
-// the first sample after re-enable sees a truly cold key envelope.
-fn cold_key(late: bool) -> Fixture {
-    let mut f = insert_key(false, Tap::PreFader, late);
+// Keep the same program across all four controls. A constant chord cannot
+// expose a frozen 128-frame program delay during the 97 bypassed frames.
+fn marked(following: bool, tap: Tap, late: bool, attack: usize) -> Fixture {
+    let mut f = insert_key(following, tap, late);
     let mut left = vec![0.; 48_000];
     let mut right = left.clone();
-    left[KEY + RESUME..CUT].fill(0.25);
-    right[24_000..24_000 + CUT].fill(0.125);
+    left[KEY + attack..CUT].fill(0.25);
+    for (i, value) in right[24_000..24_000 + CUT].iter_mut().enumerate() {
+        *value = 0.125 + ((i * 43) % 251) as f32 / 4096.;
+    }
+    if following {
+        left[CUT..CUT + 1200].fill(-0.25);
+        right[24_000 + CUT..24_000 + CUT + 1200].fill(-0.125);
+    }
     f.pcm = Arc::new(VecMediaBuffer::new(vec![left, right]));
     f
 }
@@ -57,7 +63,7 @@ fn append(drain: &mut Drain<'_>, end: usize, out: &mut [Vec<f32>; 2], sizes: &[u
 fn tailcut_bypass_keeps_waiting_audio_and_cold_starts_detector() {
     assert!(alloc_guard::is_installed());
     for (late, arrival) in [(false, 128usize), (true, 256)] {
-        let score = insert_key(true, Tap::PreFader, late);
+        let score = marked(true, Tap::PreFader, late, 0);
         let off = bypassed(&score);
         let on = score.plan(BLOCK);
         let bypass = off.plan(BLOCK);
@@ -68,18 +74,21 @@ fn tailcut_bypass_keeps_waiting_audio_and_cold_starts_detector() {
             assert_eq!(plan.output_latency(), latency);
         }
         let frames = CUT + latency + TAIL;
-        let mut expected = insert_key(false, Tap::PreFader, late)
+        let mut expected = marked(false, Tap::PreFader, late, 0)
             .oracle(BLOCK)
             .render(frames);
-        let dry = insert_key(false, Tap::PostFader, late)
+        let dry = marked(false, Tap::PostFader, late, 0)
             .oracle(BLOCK)
             .render(frames);
-        let cold = cold_key(late).oracle(BLOCK).render(frames);
+        let cold = marked(false, Tap::PreFader, late, RESUME)
+            .oracle(BLOCK)
+            .render(frames);
         let first = KEY + latency;
         let a = first + DISABLE;
         let b = first + RESUME;
         assert!(expected.1[a - 1] < dry.1[a - 1] * 0.6);
         assert!(dry.1[a..b].iter().all(|&v| v > 0.01));
+        assert!(dry.1[a..b].iter().zip(&dry.1[b..]).all(|(x, y)| x != y));
         assert!(cold.1[b] > expected.1[b] * 2. && cold.1[b] < dry.1[b]);
         assert!(cold.1[first + 299] < dry.1[first + 299] * 0.6);
         expected.1[a..b].copy_from_slice(&dry.1[a..b]);
