@@ -625,6 +625,29 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused() || mods.cmd || mods.ctrl || mods.alt || mods.logo {
         return false;
     }
+    if event.key == rune::Key::Enter {
+        if let Some(source) = current(s) {
+            let group = batch::indices(s, source);
+            match s.song.ctl.note_span(source, &group) {
+                Ok(span) => {
+                    s.seek(span.ticks.start);
+                    if s.notice.is_empty() {
+                        s.notice = format!(
+                            "Cued {}/{} notes · project ticks {}–{} · {} frames",
+                            span.playing,
+                            group.len(),
+                            span.ticks.start,
+                            span.ticks.end,
+                            span.frames.end - span.frames.start
+                        );
+                    }
+                }
+                Err(err) => s.notice = err.to_string(),
+            }
+        }
+        tx.instant();
+        return true;
+    }
     if event.key == rune::Key::Home {
         show_edge(s);
         tx.instant();
@@ -2049,7 +2072,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrows select, Enter seeks. P picks up the primary note's pitch and velocity for step entry. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
+            "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. P picks up the primary note's pitch and velocity for step entry. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(rows as usize)

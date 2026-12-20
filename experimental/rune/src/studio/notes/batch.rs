@@ -412,7 +412,11 @@ pub(super) fn shortcut(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
     };
     let group = indices(s, &source);
     if group.is_empty() && !matches!(command, 'a' | 'v') {
-        return false;
+        // The docked grid shares a window with the arrangement. Never let
+        // an empty note selection redirect cut/delete/duplicate to its clip.
+        s.notice = "Select notes first".into();
+        tx.instant();
+        return true;
     }
     tx.instant();
     if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {

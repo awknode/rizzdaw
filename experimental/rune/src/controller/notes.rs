@@ -51,6 +51,15 @@ pub struct Note {
     pub velocity: u8,
 }
 
+/// Scheduled interval of a note group in project time, before mixer latency.
+/// Frame edges are exact. Tick edges round outwards for transport controls.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NoteSpan {
+    pub frames: std::ops::Range<i64>,
+    pub ticks: std::ops::Range<i64>,
+    pub playing: usize,
+}
+
 impl Note {
     /// An edit may keep the original timing of a trimmed attack (for example
     /// to adjust its velocity), but new timing must play in full. Callers
@@ -223,6 +232,48 @@ impl DocumentController {
     ) -> Option<rizz_engine::forge_score::MidiPlacement<'_>> {
         let media = self.project().media().get(&clip.media())?;
         rizz_engine::forge_score::MidiPlacement::new(clip, &self.audio.map, media.native_rate())
+    }
+
+    pub fn note_span(&self, source: &Arc<Clip>, indices: &[usize]) -> Result<NoteSpan> {
+        ensure!(
+            self.project()
+                .tracks()
+                .iter()
+                .any(|t| t.clip(source.id()).is_some_and(|c| Arc::ptr_eq(c, source))),
+            "MIDI clip changed · select the notes again"
+        );
+        let grid = Self::midi_grid(source)?;
+        grid.selection_mask(indices)?;
+        let placement = self
+            .midi_placement(source)
+            .context("No playback clock for this clip")?;
+        let mut span: Option<NoteSpan> = None;
+        for &index in indices {
+            let note = grid.notes[index];
+            let Some(frames) = placement.scheduled_frames(note.start, note.duration) else {
+                continue;
+            };
+            let first = placement
+                .seek_tick(note.start, note.duration)
+                .context("Missing onset")?;
+            let end = placement
+                .release_tick(note.start, note.duration)
+                .context("Missing release")?;
+            if let Some(s) = &mut span {
+                s.frames.start = s.frames.start.min(frames.start);
+                s.frames.end = s.frames.end.max(frames.end);
+                s.ticks.start = s.ticks.start.min(first);
+                s.ticks.end = s.ticks.end.max(end);
+                s.playing += 1;
+            } else {
+                span = Some(NoteSpan {
+                    frames,
+                    ticks: first..end,
+                    playing: 1,
+                });
+            }
+        }
+        span.context("Selection is outside the played clip · adjust trim or slip")
     }
 
     /// Whole source ticks that survive sample-accurate placement. The grid
@@ -662,6 +713,11 @@ impl DocumentController {
     pub fn legato_notes(&mut self, source: &Arc<Clip>, indices: &[usize]) -> Result<usize> {
         self.ensure_midi_batch_ready()?;
         let window = self.midi_window(source);
+        // A successor in the final partial tick is audible and a legal
+        // release boundary, even though no whole note fits at its onset.
+        let edge = self
+            .midi_placement(source)
+            .and_then(|p| p.scheduled_frames(window.end, 1));
         let mut changed = 0;
         self.change_midi(source, "Legato by pitch", |grid| {
             // Validate all selected onsets first, including terminal notes.
@@ -669,7 +725,7 @@ impl DocumentController {
             let mut attacks: Vec<_> = grid
                 .notes
                 .iter()
-                .filter(|n| window.contains(&n.start))
+                .filter(|n| window.contains(&n.start) || (n.start == window.end && edge.is_some()))
                 .map(|n| (n.key, n.start))
                 .collect();
             attacks.sort_unstable();

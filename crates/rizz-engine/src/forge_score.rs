@@ -63,6 +63,13 @@ impl<'a> MidiPlacement<'a> {
         (first < last).then_some((first, last, on < self.start || off > self.end))
     }
 
+    /// Half-open project frames before mixer latency. Preserve partial
+    /// ticks at both cuts; a whole-tick editing window cannot represent them.
+    pub fn scheduled_frames(&self, tick: i64, duration: i64) -> Option<std::ops::Range<i64>> {
+        let (first, end, _) = self.span(tick, duration)?;
+        Some(first..end)
+    }
+
     /// None means no scheduled frames. A clipped sustain still counts as
     /// played, unlike a placement edit which requires the entire duration.
     pub fn played(&self, tick: i64, duration: i64) -> Option<(Samples, bool)> {
@@ -154,6 +161,12 @@ fn midi_tick_window_preserves_sub_tick_slips_across_rates() {
             Some(if src < 44_100 { 3012 } else { 3011 })
         );
         assert_eq!(placement.release_tick(2870, 24), Some(3960));
+        let start = 98_975 + (44_100 - src);
+        assert_eq!(placement.scheduled_frames(2879, 10), Some(start..99_000));
+        assert_eq!(
+            placement.scheduled_frames(1920, 1),
+            Some(75_000.max(75_000 + (44_100 - src))..75_025 + (44_100 - src))
+        );
         assert_eq!(placement.release_tick(0, 120), None);
         assert_eq!(
             midi_tick_window(&slipped, &map, 44_100, 3840),

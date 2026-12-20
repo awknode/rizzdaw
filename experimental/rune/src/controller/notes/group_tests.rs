@@ -42,6 +42,32 @@ fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn note_span_intersects_both_edges_without_modifying_rehearsal() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    let original = clip(&ctl, id);
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 300 - BAR)?;
+    ctl.slip_clip(id, 300)?;
+    ctl.set_loop(Some((60, 120)), true)?;
+    let current = clip(&ctl, id);
+    let doc = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    // Source [300,600). E4 ends at 503, G4 at 467. The stationary C
+    // beginning at 720 contributes nothing even if selected first.
+    let span = ctl.note_span(&current, &[1, 3, 0])?;
+    assert_eq!(span.playing, 2);
+    assert_eq!(span.frames, 0..5075);
+    assert_eq!(span.ticks, 0..203);
+    assert_eq!(ctl.note_span(&current, &[2, 1])?.frames, 0..7500);
+    for group in [&[1][..], &[3, 3], &[0, 4], &[]] {
+        assert!(ctl.note_span(&current, group).is_err());
+    }
+    assert!(ctl.note_span(&original, &[0]).is_err());
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    assert_eq!(ctl.undo_stack().undo_len(), depth);
+    Ok(())
+}
+
+#[test]
 fn chord_stamp_preflights_capacity_trim_and_pitch_before_publishing() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 600 - BAR)?;

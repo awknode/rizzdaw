@@ -337,6 +337,28 @@ fn open_roll_select_all_and_transpose_without_a_grid_click() -> anyhow::Result<(
     let original = rt.state.song.doc().clone();
     let mut transposed = published(&rt.state);
     assert!(transposed.len() > 1);
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    send(&mut rt, Key::Command('a'), ctrl);
+    send(
+        &mut rt,
+        Key::Command('t'),
+        Mods {
+            shift: true,
+            ..ctrl
+        },
+    );
+    assert!(rt.state.notice.contains("0 trimmed selected"));
+    for (action, mods) in [
+        (Key::Delete, Mods::default()),
+        (Key::Backspace, Mods::default()),
+        (Key::Command('x'), ctrl),
+        (Key::Command('d'), ctrl),
+    ] {
+        send(&mut rt, action, mods);
+        assert_eq!(rt.state.notice, "Select notes first");
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    }
     for note in &mut transposed {
         note.0 += 1;
     }
