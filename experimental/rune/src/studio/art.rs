@@ -141,6 +141,14 @@ pub(crate) struct SplitRead {
     right_out: i64,
     right_offset: i64,
     windows: Option<[rizzdaw_rune::controller::AudioWindow; 2]>,
+    aligned: [Option<AlignedCut>; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AlignedCut {
+    tick: i64,
+    fade_in: i64,
+    fade_out: i64,
 }
 
 impl SplitRead {
@@ -171,6 +179,25 @@ impl SplitRead {
                 ctl.audio_clip_frames(c),
             )
         };
+        let aligned = match windows {
+            Some([left, right]) if left.splice_delta(right).is_some_and(|n| n != 0) => ctl
+                .aligned_split_ticks(s.selected()?, s.position)
+                .map(|tick| {
+                    let tick = tick?;
+                    let (a, b) = ctl.preview_split(clip, tick).ok()?;
+                    let first = ctl.audio_window(&a)?;
+                    let second = ctl.audio_window(&b)?;
+                    if first.splice_delta(second) != Some(0) {
+                        return None;
+                    }
+                    Some(AlignedCut {
+                        tick,
+                        fade_in: span(&a, FadeEdge::In, a.fade_in().get()),
+                        fade_out: span(&b, FadeEdge::Out, b.fade_out().get()),
+                    })
+                }),
+            _ => [None; 2],
+        };
         Some(Self {
             clip,
             revision: ctl.document_revision(),
@@ -180,6 +207,7 @@ impl SplitRead {
             right_out: span(&r, FadeEdge::Out, r.fade_out().get()),
             right_offset: r.source_offset().get(),
             windows,
+            aligned,
         })
     }
 
@@ -260,6 +288,29 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                 Menu::item("ctx-clip-delete", "Delete", "Delete", editable),
                 Menu::separator(),
                 split,
+            ];
+            if let Some(p) = preview {
+                for (key, cut) in ["ctx-clip-split-before", "ctx-clip-split-after"]
+                    .into_iter()
+                    .zip(p.aligned)
+                {
+                    if let Some(cut) = cut {
+                        let label = format!(
+                            "Aligned split · {:+} ticks\nIn {}f · out {}f",
+                            cut.tick - p.at,
+                            cut.fade_in,
+                            cut.fade_out
+                        );
+                        entries.push(Menu::item(
+                            key,
+                            label,
+                            "",
+                            editable && !multi && p.current(s),
+                        ));
+                    }
+                }
+            }
+            entries.extend([
                 Menu::item(
                     "ctx-clip-consolidate",
                     "Consolidate clips",
@@ -267,7 +318,7 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                     editable && multi,
                 ),
                 Menu::item("ctx-clip-loop", "Loop clip", "", editable),
-            ];
+            ]);
             if let Some(ov) = overlap {
                 let length = ov.end - ov.start;
                 entries.push(Menu::item(
@@ -411,11 +462,17 @@ fn arrangement_execute(s: &mut Studio, _tx: &mut rune::Tx, key: &str, target: &c
         "ctx-clip-copy" => s.apply_action("copy"),
         "ctx-clip-duplicate" => s.apply_action("duplicate"),
         "ctx-clip-delete" => s.apply_action("delete"),
-        "ctx-clip-split" => match target {
+        "ctx-clip-split" | "ctx-clip-split-before" | "ctx-clip-split-after" => match target {
             ctxmenu::Target::Clip(Some(p))
                 if p.current(s) && SplitRead::capture(s).as_ref() == Some(p) =>
             {
-                s.apply_action("split")
+                if key == "ctx-clip-split" {
+                    s.apply_action("split")
+                } else if let Some(cut) = p.aligned[usize::from(key == "ctx-clip-split-after")] {
+                    s.split_at(cut.tick)
+                } else {
+                    s.notice = "No aligned split within one beat".into();
+                }
             }
             _ => s.notice = "Split preview changed · reopen the menu".into(),
         },
@@ -3948,6 +4005,17 @@ mod tests {
         assert_eq!(p.clip, clip);
         assert_eq!(p.windows.unwrap()[0].played, 12000);
         assert!(p.label().contains("aligned"));
+        assert_eq!(p.aligned, [None; 2]);
+        rt.update(|s, tx| {
+            arrangement_execute(
+                s,
+                tx,
+                "ctx-clip-split-after",
+                &ctxmenu::Target::Clip(Some(p.clone())),
+            )
+        });
+        assert!(rt.state.notice.contains("No aligned split"));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
         assert_eq!((p.left_in, p.right_out), (12000, 6000));
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
         rt.state.position += 1;

@@ -408,6 +408,44 @@ impl DocumentController {
         })
     }
 
+    /// Nearest earlier/later tick with no skipped or repeated PCM, within
+    /// one beat. Search with integer clocks, not a cloned document per tick.
+    /// The editor verifies each proposal with the canonical split command.
+    pub fn aligned_split_ticks(&self, clip: &Clip, at: i64) -> [Option<i64>; 2] {
+        let Some(window) = self.audio_window(clip) else {
+            return [None; 2];
+        };
+        let doc = self.project();
+        let Some(media) = doc.media().get(&clip.media()) else {
+            return [None; 2];
+        };
+        let Ok(native) = ConstantTempoMap::new(doc.tempo(), media.native_rate()) else {
+            return [None; 2];
+        };
+        let map = self.audio.plan.time_map();
+        let origin = map.ticks_to_samples(clip.start()).get();
+        let denominator = i128::from(media.native_rate());
+        let aligned = |t: i64| {
+            let left = map.ticks_to_samples(Ticks(t)).get() - origin;
+            if left <= 0 || left >= window.played {
+                return false;
+            }
+            let shift = native.ticks_to_samples(Ticks(t - clip.start().get())).get();
+            let Some(offset) = clip.source_offset().get().checked_add(shift) else {
+                return false;
+            };
+            let right = (i128::from(offset) * i128::from(map.sample_rate()) + denominator / 2)
+                / denominator;
+            right == i128::from(window.offset) + i128::from(left)
+        };
+        [-1, 1].map(|direction| {
+            (1..=rizz_core::PPQ)
+                .map_while(|d| at.checked_add(direction * d))
+                .take_while(|&t| t > clip.start().get() && t < clip.end().get())
+                .find(|&t| aligned(t))
+        })
+    }
+
     /// Set both fade lengths in ticks and their shared shape.
     pub fn set_fade(
         &mut self,
@@ -679,6 +717,15 @@ mod tests {
             }
         );
         assert_eq!(window(&l).splice_delta(window(&r)), Some(-1));
+        // Only tick 18 is aligned. Later cuts would repeat a frame;
+        // an aligned offset beyond the file cannot be offered either.
+        assert_eq!(ctl.aligned_split_ticks(clip, 19), [Some(18), None]);
+        assert_eq!(ctl.aligned_split_ticks(clip, 33), [Some(18), None]);
+        assert_eq!(ctl.aligned_split_ticks(&shifted(192000)?, 19), [None; 2]);
+        assert_eq!(
+            ctl.aligned_split_ticks(&shifted(0)?, 19),
+            [Some(18), Some(20)]
+        );
         let (l, r) = ctl.preview_split(clip.id(), 18)?;
         assert_eq!(window(&l).splice_delta(window(&r)), Some(0));
         assert_eq!(window(&r).silent, 1);
