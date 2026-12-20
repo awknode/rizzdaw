@@ -457,24 +457,26 @@ impl Editor {
                     input.modifiers.shift,
                 )
             });
-            let direction = if response.has_focus() {
+            let key_direction = if response.has_focus() {
                 right as i32 - left as i32
             } else {
                 0
-            } + accesskit_direction;
-            if direction != 0
-                && !host_reserved
-                && let Some(mut edit) =
-                    crate::vm::forge::filter::FilterFrequencyEdit::begin(d, number)
-            {
-                let result = if shift {
-                    edit.move_octaves(d, f64::from(direction))
-                } else {
-                    edit.move_cents(d, f64::from(direction))
-                }
-                .and_then(|_| edit.commit(d));
-                if let Err(error) = result {
-                    self.error = Some(error);
+            };
+            for (direction, octave_move) in [(key_direction, shift), (accesskit_direction, false)] {
+                if direction != 0
+                    && !host_reserved
+                    && let Some(mut edit) =
+                        crate::vm::forge::filter::FilterFrequencyEdit::begin(d, number)
+                {
+                    let result = if octave_move {
+                        edit.move_octaves(d, f64::from(direction))
+                    } else {
+                        edit.move_cents(d, f64::from(direction))
+                    }
+                    .and_then(|_| edit.commit(d));
+                    if let Err(error) = result {
+                        self.error = Some(error);
+                    }
                 }
             }
         }
