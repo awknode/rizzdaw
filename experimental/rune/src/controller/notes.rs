@@ -286,14 +286,7 @@ impl Grid {
             .min()
             .context("Select notes first")?;
         ensure!(at != first, "Phrase already starts here");
-        let mut spans: Vec<(i64, u8, i64, usize)> = Vec::with_capacity(self.notes.len());
         let mut moved = Vec::with_capacity(indices.len());
-        for (n, moving) in self.notes.iter().zip(selected) {
-            if !moving {
-                ensure!(n.fits(self.bars * BAR), "Invalid stationary note");
-                spans.push((n.start, n.key, n.start + n.duration, 0));
-            }
-        }
         for &index in indices {
             let mut n = self.notes[index];
             ensure!(
@@ -304,8 +297,67 @@ impl Grid {
                 .checked_add(n.start - first)
                 .context("Move outside pattern")?;
             ensure!(n.fits(end), "Phrase would cross the clip end");
-            spans.push((n.start, n.key, n.start + n.duration, 1));
             moved.push(n);
+        }
+        self.check_stationary(selected, &moved)?;
+        Ok(moved)
+    }
+
+    /// Spread a chord in pitch order. Use recipe index for doubles, not the
+    /// order in which the user selected them. Return in caller index order.
+    pub fn strum_plan(
+        &self,
+        indices: &[usize],
+        window: std::ops::Range<i64>,
+        interval: i64,
+    ) -> Result<Vec<Note>> {
+        let selected = self.selection_mask(indices)?;
+        ensure!(
+            indices.len() >= 2 && interval != 0,
+            "Select a chord and enter a nonzero interval"
+        );
+        let start = self.notes[indices[0]].start;
+        let end = window.end.min(self.bars * BAR);
+        let mut notes: Vec<_> = indices.iter().map(|&i| self.notes[i]).collect();
+        let mut order: Vec<_> = (0..notes.len()).collect();
+        order.sort_unstable_by_key(|&i| (notes[i].key, indices[i]));
+        for (rank, i) in order.into_iter().enumerate() {
+            let note = &mut notes[i];
+            ensure!(
+                note.start == start,
+                "Select simultaneous attacks · Ctrl+Shift+U"
+            );
+            ensure!(
+                start >= window.start && note.fits(end),
+                "Reveal all selected notes before strumming"
+            );
+            let release = start + note.duration;
+            let onset = interval
+                .checked_mul(rank as i64)
+                .and_then(|d| start.checked_add(d))
+                .context("Strum interval too large")?;
+            ensure!(
+                onset >= window.start && onset >= 0,
+                "Strum crosses the clip start"
+            );
+            ensure!(onset < release, "Strum reaches a note release");
+            note.start = onset;
+            note.duration = release - onset;
+        }
+        self.check_stationary(selected, &notes)?;
+        Ok(notes)
+    }
+
+    fn check_stationary(&self, selected: Vec<bool>, moved: &[Note]) -> Result<()> {
+        let mut spans: Vec<(i64, u8, i64, usize)> = Vec::with_capacity(self.notes.len());
+        for (n, moving) in self.notes.iter().zip(selected) {
+            if !moving {
+                ensure!(n.fits(self.bars * BAR), "Invalid stationary note");
+                spans.push((n.start, n.key, n.start + n.duration, 0));
+            }
+        }
+        for n in moved {
+            spans.push((n.start, n.key, n.start + n.duration, 1));
         }
         spans.sort_unstable();
         let mut tails = [[0_i64; 128]; 2];
@@ -317,7 +369,7 @@ impl Grid {
             );
             tails[side][k] = tails[side][k].max(off);
         }
-        Ok(moved)
+        Ok(())
     }
 
     /// Plan every repeat before preview or publication. Preserve doubles
@@ -838,6 +890,23 @@ impl DocumentController {
     }
 
     /// Recheck the complete preview against the still-current placement.
+    pub fn strum_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        interval: i64,
+    ) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
+        self.change_midi(source, "Strum chord", |grid| {
+            let notes = grid.strum_plan(indices, window, interval)?;
+            for (&index, note) in indices.iter().zip(notes) {
+                grid.notes[index] = note;
+            }
+            Ok(true)
+        })
+    }
+
     pub fn move_phrase_to(&mut self, source: &Arc<Clip>, indices: &[usize], at: i64) -> Result<()> {
         self.ensure_midi_batch_ready()?;
         let window = self.midi_window(source);

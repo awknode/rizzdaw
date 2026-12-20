@@ -602,6 +602,91 @@ fn legato_shortcut_joins_selected_releases_in_one_undo() -> anyhow::Result<()> {
 }
 
 #[test]
+fn strum_chord_keeps_doubles_and_releases_or_refuses_every_voice() -> anyhow::Result<()> {
+    let mut rt = studio_runtime()?;
+    let n = published(&rt.state).len();
+    // The low voice is appended last; both E4s must rank by recipe index.
+    for (at, pitch, duration) in [(240, 64, 120), (240, 60, 360), (0, 64, 180)] {
+        let source = current(&rt.state).unwrap().clone();
+        rt.state
+            .song
+            .ctl
+            .insert_note(&source, at, pitch, duration, 80)?;
+    }
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        super::select(s, n);
+        batch::gather(s);
+        tx.focus("notes-grid", true);
+    });
+    rt.frame(0.016);
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    let event = rune::KeyEvent {
+        key: rune::Key::Command('r'),
+        mods: Mods {
+            ctrl: true,
+            cmd: true,
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+    assert!(rt.find("notes-strum-entry").is_some());
+    for bad in ["0", "1.5", "60", "-31", "-121", "9223372036854775807"] {
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(bad);
+        rt.frame(0.016);
+        assert!(rt.find("roll-repeat-ghost-0").is_none());
+        key(&mut rt, rune::Key::Enter);
+        assert!(rt.find("notes-strum-entry").is_some());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    }
+    key(&mut rt, rune::Key::Command('a'));
+    rt.paste("-30");
+    rt.frame(0.016);
+    let grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+    let preview = super::length::preview(&rt.state, &grid).unwrap();
+    assert_eq!(
+        super::length::preview_caption(&rt.state, &preview)
+            .unwrap()
+            .0,
+        "180 → 240"
+    );
+    assert_eq!(
+        preview.iter().map(|n| n.start).collect::<Vec<_>>(),
+        [210, 180, 240]
+    );
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    expected[0] = (64, 210, 390, 87);
+    expected[n] = (64, 180, 180, 80);
+    assert_eq!(published(&rt.state), expected);
+    let source = current(&rt.state).unwrap();
+    assert_eq!(batch::indices(&rt.state, source), [0, n, n + 1]);
+    assert_eq!(selected_note_index(&rt.state, source), Some(n));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    let positive = grid.strum_plan(&[n, n + 1, 0], 180..600, 30)?;
+    assert_eq!(
+        positive
+            .iter()
+            .map(|n| (n.start, n.duration))
+            .collect::<Vec<_>>(),
+        [(300, 60), (240, 360), (270, 330)]
+    );
+    assert!(grid.strum_plan(&[n, n + 1, 0], 181..600, -30).is_err());
+    assert!(grid.strum_plan(&[n, n + 1, 0], 180..599, 30).is_err());
+    assert!(grid.strum_plan(&[n, n + 2], 0..600, 30).is_err());
+    Ok(())
+}
+
+#[test]
 fn phrase_end_preview_aligns_last_release_without_snapping_pickup() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let source = current(&rt.state).unwrap().clone();

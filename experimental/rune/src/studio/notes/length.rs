@@ -15,6 +15,7 @@ enum Command {
     Length(i64),
     Repeat,
     Ratchet,
+    Strum,
     Onsets,
     Move(Placement),
 }
@@ -188,6 +189,7 @@ pub(super) fn dismiss(s: &mut Studio, tx: &mut Tx) -> bool {
         Command::Length(_) => ("notes-length-entry", "notes-toolbar"),
         Command::Repeat => ("notes-repeat-entry", "notes-grid"),
         Command::Ratchet => ("notes-ratchet-entry", "notes-grid"),
+        Command::Strum => ("notes-strum-entry", "notes-grid"),
         Command::Onsets => ("notes-onsets-entry", "notes-grid"),
         Command::Move(_) => ("notes-apply-move", "notes-grid"),
     };
@@ -338,13 +340,38 @@ pub(super) fn onset_entry(s: &mut Studio, tx: &mut Tx) {
 }
 
 pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
+    open_pattern(
+        s,
+        tx,
+        if ratchet {
+            Command::Ratchet
+        } else {
+            Command::Repeat
+        },
+    );
+}
+
+pub(super) fn strum_entry(s: &mut Studio, tx: &mut Tx) {
+    open_pattern(s, tx, Command::Strum);
+}
+
+fn parse_strum(text: &str) -> Option<i64> {
+    let interval = text.trim().parse::<i64>().ok()?;
+    (interval != 0).then_some(interval)
+}
+
+fn open_pattern(s: &mut Studio, tx: &mut Tx, command: Command) {
     if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
         s.notice = "Finish the note gesture first".into();
         return;
     }
     let Some(clip) = current(s) else { return };
     let group = batch::indices(s, clip);
-    if ratchet && group.len() != 1 {
+    if matches!(command, Command::Strum) && group.len() < 2 {
+        s.notice = "Gather a chord first · Ctrl+Shift+U".into();
+        return;
+    }
+    if matches!(command, Command::Ratchet) && group.len() != 1 {
         s.notice = "Select one note to subdivide".into();
         return;
     }
@@ -358,46 +385,74 @@ pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
         s.notice = err.to_string();
         return;
     }
-    if let Err(err) = Controller::editable_midi_grid(&s.song.doc().tracks()[s.track], clip) {
-        s.notice = err.to_string();
+    let grid = match Controller::editable_midi_grid(&s.song.doc().tracks()[s.track], clip) {
+        Ok(grid) => grid,
+        Err(err) => {
+            s.notice = err.to_string();
+            return;
+        }
+    };
+    if matches!(command, Command::Strum)
+        && group
+            .iter()
+            .any(|&i| grid.notes[i].start != grid.notes[group[0]].start)
+    {
+        s.notice = "Select simultaneous attacks · Ctrl+Shift+U".into();
         return;
     }
     let target = Target {
         clip: Arc::downgrade(clip),
         revision: s.song.ctl.document_revision(),
         group,
-        command: if ratchet {
-            Command::Ratchet
-        } else {
-            Command::Repeat
-        },
+        command,
     };
-    s.notice = if ratchet {
-        "Ratchet · count and optional gate, e.g. 3 1/2 · Enter applies".into()
-    } else {
-        format!(
-            "Repeat {} notes · count, beats, optional velocity change · e.g. 3 0.5 -5 · Enter applies",
-            target.group.len()
-        )
+    let (field, message) = match command {
+        Command::Strum => (
+            "notes-strum-entry",
+            format!(
+                "Strum {} voices · signed ticks, e.g. +30 or -15 · releases stay fixed",
+                target.group.len()
+            ),
+        ),
+        Command::Ratchet => (
+            "notes-ratchet-entry",
+            "Ratchet · count and optional gate, e.g. 3 1/2 · Enter applies".into(),
+        ),
+        Command::Repeat => (
+            "notes-repeat-entry",
+            format!(
+                "Repeat {} notes · count, beats, optional velocity change · e.g. 3 0.5 -5 · Enter applies",
+                target.group.len()
+            ),
+        ),
+        _ => return,
     };
+    s.notice = message;
     s.notes.length = Entry {
         target: Some(target),
         message: s.notice.clone(),
         ..Default::default()
     };
-    tx.focus(
-        if ratchet {
-            "notes-ratchet-entry"
-        } else {
-            "notes-repeat-entry"
-        },
-        false,
-    );
+    tx.focus(field, false);
 }
 
 pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String, String)> {
     let target = s.notes.length.target.as_ref()?;
     match target.command {
+        Command::Strum => {
+            let first = notes.iter().min_by_key(|n| n.start)?;
+            let last = notes.iter().max_by_key(|n| n.start)?;
+            Some((
+                format!("{} → {}", first.start, last.start),
+                format!(
+                    "First {} at {} · last {} at {} · releases fixed",
+                    pitch(first.key),
+                    first.start,
+                    pitch(last.key),
+                    last.start
+                ),
+            ))
+        }
         Command::Ratchet => {
             let first = notes.first().map(|n| n.start + n.duration)?;
             let last = notes.last().map(|n| n.start + n.duration)?;
@@ -443,6 +498,13 @@ pub(super) fn preview<'a>(
     s.song.ctl.ensure_midi_batch_ready().ok()?;
     if matches!(target.command, Command::Move(_)) {
         return Some(std::borrow::Cow::Borrowed(&entry.moved));
+    }
+    if matches!(target.command, Command::Strum) {
+        let interval = parse_strum(&entry.edit.text)?;
+        return grid
+            .strum_plan(&target.group, s.song.ctl.midi_window(&source), interval)
+            .ok()
+            .map(std::borrow::Cow::Owned);
     }
     if matches!(target.command, Command::Ratchet) {
         let (count, gate) = parse_ratchet(&entry.edit.text)?;
@@ -526,6 +588,27 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
             s.notes.length.message.clone_from(&s.notice);
             tx.focus("notes-onsets-entry", false);
         }
+        return;
+    }
+    if let Command::Strum = target.command {
+        if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+            s.notice = "Finish the note gesture first".into();
+        } else if let Some(interval) = parse_strum(&s.notes.length.edit.text) {
+            batch::edit_selection(s, &source, |ctl, group| {
+                ctl.strum_notes(&source, group, interval)
+            });
+            if s.notice.is_empty() {
+                cancel(s);
+                s.notice = format!("Strummed {interval:+} ticks per voice · releases fixed");
+                tx.focus("notes-grid", false);
+                return;
+            }
+        } else {
+            s.notice = "Enter nonzero whole ticks, e.g. +30 or -15".into();
+        }
+        s.notes.length.error = true;
+        s.notes.length.message.clone_from(&s.notice);
+        tx.focus("notes-strum-entry", false);
         return;
     }
     if let Command::Ratchet = target.command {
@@ -646,6 +729,12 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
                 "Repeat {count} selected notes: count, beat interval and optional velocity change"
             ),
             "Type 3 1 for three copies a beat apart, or 3 1 -5 to soften each copy by five. Enter applies. Escape cancels.",
+            "notes-grid",
+        ),
+        Command::Strum if repeat => (
+            "notes-strum-entry",
+            format!("Strum {count} voices by signed whole ticks"),
+            "Lowest pitch stays put. Type +30 to delay higher notes or -15 to start them earlier. Enter applies. Escape cancels.",
             "notes-grid",
         ),
         Command::Ratchet if repeat => (
