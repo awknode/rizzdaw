@@ -40,6 +40,39 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn legato_shortcut_joins_selected_releases_in_one_undo() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    // Night Market: E4 at 240 recurs at 7920, F#4 at 720 recurs at 2400.
+    expected[0].2 = 7680;
+    expected[1].2 = 1680;
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    for _ in 0..2 {
+        let shortcut = rune::KeyEvent {
+            key: rune::Key::Command('l'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(shortcut.clone());
+        rt.key_up(shortcut);
+        rt.frame(0.016);
+        assert_eq!(published(&rt.state), expected);
+        assert_pair_selected(&rt.state);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    }
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn step_pick_uses_primary_and_preserves_phrase_and_cursor() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let original = rt.state.song.doc().clone();

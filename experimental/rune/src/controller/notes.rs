@@ -627,6 +627,39 @@ impl DocumentController {
         })
     }
 
+    /// Join each selected release to the next distinct attack of that pitch
+    /// in this placement. Stationary notes count as destinations. A final
+    /// release has no destination, so keep its original articulation.
+    pub fn legato_notes(&mut self, source: &Arc<Clip>, indices: &[usize]) -> Result<usize> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
+        let mut changed = 0;
+        self.change_midi(source, "Legato by pitch", |grid| {
+            // Validate all selected onsets first, including terminal notes.
+            grid.length_limit(indices, window.clone())?;
+            let mut attacks: Vec<_> = grid
+                .notes
+                .iter()
+                .filter(|n| window.contains(&n.start))
+                .map(|n| (n.key, n.start))
+                .collect();
+            attacks.sort_unstable();
+            for &index in indices {
+                let note = &mut grid.notes[index];
+                let next = attacks.partition_point(|&point| point <= (note.key, note.start));
+                if let Some(&(key, off)) = attacks.get(next)
+                    && key == note.key
+                    && off != note.start + note.duration
+                {
+                    note.duration = off - note.start;
+                    changed += 1;
+                }
+            }
+            Ok(changed > 0)
+        })?;
+        Ok(changed)
+    }
+
     /// Move selected attacks 1–100% toward the nearest grid tick (ties later).
     /// Preserve durations and reject the batch if distinct same-key attacks merge.
     pub fn quantize_notes(

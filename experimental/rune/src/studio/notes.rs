@@ -567,12 +567,12 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if !mods.shift {
         return batch::shortcut(s, event, tx);
     }
-    if !tx.text_focused()
-        && !mods.alt
-        && (mods.ctrl || mods.cmd)
-        && matches!(event.key, rune::Key::Command('v' | 'V'))
-    {
-        batch::paste_across(s);
+    if !tx.text_focused() && !mods.alt && (mods.ctrl || mods.cmd) {
+        match event.key {
+            rune::Key::Command('v' | 'V') => batch::paste_across(s),
+            rune::Key::Command('l' | 'L') => batch::legato(s),
+            _ => return false,
+        }
         tx.instant();
         return true;
     }
@@ -1989,7 +1989,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrows select, Enter seeks. P picks up the primary note's pitch and velocity for step entry. Shift+Up/Down transposes the selection one semitone. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
+            "Piano roll for {}. Arrows select, Enter seeks. P picks up the primary note's pitch and velocity for step entry. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(rows as usize)
@@ -2742,10 +2742,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 } else if tiers.slim {
                     format!("{} · Tick {} · Vel {}", pitch(n.key), n.start, n.velocity)
                 } else if s.notes.batch.multiple() {
-                    format!(
-                        "{} notes selected   ·   Ctrl+C / X / V / D",
-                        s.notes.batch.count()
-                    )
+                    format!("{} selected · Ctrl+Shift+L Legato", s.notes.batch.count())
                 } else {
                     format!(
                         "#{}    ·    {}    ·    Tick {}    ·    Length {}    ·    Velocity {}",

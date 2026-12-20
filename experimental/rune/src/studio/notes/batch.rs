@@ -133,6 +133,32 @@ pub(super) fn edit_selection(
     }
 }
 
+pub(super) fn legato(s: &mut Studio) {
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    if selected_note_index(s, &source).is_none() {
+        s.notice = "Select notes for legato first".into();
+        return;
+    }
+    let mut changed = 0;
+    edit_selection(s, &source, |ctl, indices| {
+        changed = ctl.legato_notes(&source, indices)?;
+        Ok(())
+    });
+    if s.notice.is_empty() {
+        s.notice = if changed == 0 {
+            "No release to move · already joined or last of its pitch".into()
+        } else {
+            format!("Legato · {changed} joined to the next attack of the same pitch")
+        };
+    }
+}
+
 pub(super) fn snap(s: &mut Studio, source: &Arc<Clip>, strength: u8) {
     if selected_note_index(s, source).is_none() {
         return;

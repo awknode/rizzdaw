@@ -42,6 +42,46 @@ fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn legato_uses_unselected_attacks_and_keeps_doubles_and_archives() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    // Existing short C starts at 240; double it with a long overlapping C.
+    // Both must end at 720, ignoring intervening E and G attacks.
+    ctl.insert_note(&clip(&ctl, id), 240, 60, 900, 88)?;
+    let source = clip(&ctl, id);
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    let group = [4, 0, 2, 3];
+    assert_eq!(ctl.legato_notes(&source, &group)?, 2);
+    let result = clip(&ctl, id);
+    let expected = [
+        note(287, 180, 67, 122),
+        note(720, 480, 60, 85),
+        note(240, 480, 60, 4),
+        note(263, 240, 64, 90),
+        note(240, 480, 60, 88),
+    ];
+    assert_eq!(DocumentController::midi_grid(&result)?.notes, expected);
+    assert_eq!(ctl.legato_notes(&result, &group)?, 0);
+    assert!(ctl.legato_notes(&source, &group).is_err());
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+    assert_eq!(
+        DocumentController::midi_grid(&clip(&reopened, id))?.notes,
+        expected
+    );
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 720 - BAR)?;
+    let trimmed = clip(&ctl, id);
+    let cut = ctl.project().clone();
+    // The target starts precisely at the exclusive end: no audible successor.
+    assert_eq!(ctl.legato_notes(&trimmed, &group)?, 0);
+    assert!(ctl.legato_notes(&trimmed, &[2, 1]).is_err());
+    assert!(Arc::ptr_eq(&cut, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn exact_length_respects_slipped_release_and_rejects_archived_members() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 600 - BAR)?;
