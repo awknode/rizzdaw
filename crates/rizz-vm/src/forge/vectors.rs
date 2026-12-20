@@ -11,9 +11,9 @@ use super::automation::{
     ForgeAutomationEdit, ForgeAutomationEditKind, ForgeAutomationLaneView, ForgeAutomationPoint,
     ForgeAutomationSelectionView, ForgeAutomationShape, MAX_POINTS, MAX_TICK,
     apply_forge_automation_edit, curve_accessibility_help, evaluate_forge_automation,
-    forge_automation_lane_view, forge_automation_selection_view, forge_automation_shape_choices,
-    forge_automation_target, format_automation_value, parse_automation_value,
-    serialized_forge_target,
+    evaluate_forge_automation_before, forge_automation_lane_view, forge_automation_selection_view,
+    forge_automation_shape_choices, forge_automation_target, format_automation_value,
+    parse_automation_value, serialized_forge_target,
 };
 use super::bank::{
     PortableBank, PortableBankEntryInput, PortableBankSet, PortableEntryKind, PortablePatch,
@@ -7786,6 +7786,7 @@ pub struct AutomationLaneVectorReport {
     pub selection_empty_lane_exact: bool,
     pub selection_invalid_rejected: bool,
     pub selection_accessibility_complete: bool,
+    pub selection_curve_extrema_exact: bool,
     pub selection_endpoint_view: ForgeAutomationSelectionView,
     pub selection_empty_pickup_view: ForgeAutomationSelectionView,
     pub selection_zero_length_view: ForgeAutomationSelectionView,
@@ -8173,9 +8174,44 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         && selection_empty_pickup_view
             .accessibility_help
             .contains("No selected-point range");
+    let selection_curve_extrema_exact = evaluate_forge_automation(&view_points, 480) == Some(2000.)
+        && evaluate_forge_automation_before(&view_points, 480) == Some(1000.)
+        && selection_endpoint_view.curve_end_limit_value == Some(500.)
+        && selection_endpoint_view
+            .curve_end_limit_value_text
+            .as_deref()
+            == Some("500.00 Hz")
+        && selection_endpoint_view.curve_min_value == Some(500.)
+        && selection_endpoint_view.curve_max_value == Some(2000.)
+        && selection_endpoint_view.curve_min_value_text.as_deref() == Some("500.00 Hz")
+        && selection_endpoint_view.curve_max_value_text.as_deref() == Some("2.000 kHz")
+        && selection_endpoint_view.curve_min_attained == Some(false)
+        && selection_endpoint_view.curve_max_attained == Some(true)
+        && selection_endpoint_view.curve_range_text
+            == "Automation curve spans 500.00 Hz to 2.000 kHz; the lower extent is only the excluded end limit"
+        && selection_empty_pickup_view.curve_end_limit_value == Some(1000.)
+        && selection_empty_pickup_view.curve_min_value == Some(1000.)
+        && selection_empty_pickup_view.curve_max_value == Some(1000.)
+        && selection_empty_pickup_view.curve_min_attained == Some(true)
+        && selection_empty_pickup_view.curve_max_attained == Some(true)
+        && selection_empty_pickup_view.curve_range_text
+            == "Automation curve stays exactly 1.000 kHz within the selection"
+        && selection_zero_length_view.curve_end_limit_value.is_none()
+        && selection_zero_length_view.curve_min_value.is_none()
+        && selection_zero_length_view.curve_max_value.is_none()
+        && selection_zero_length_view.curve_min_attained.is_none()
+        && selection_zero_length_view.curve_max_attained.is_none()
+        && selection_zero_length_view.curve_range_text == "No automation curve range"
+        && selection_extrema_view.curve_min_value == Some(500.)
+        && selection_extrema_view.curve_max_value == Some(2000.)
+        && selection_extrema_view.curve_min_attained == Some(false)
+        && selection_extrema_view.curve_max_attained == Some(true)
+        && selection_empty_lane_view.curve_end_limit_value.is_none()
+        && selection_empty_lane_view.curve_min_value.is_none()
+        && selection_empty_lane_view.curve_range_text == "No automation curve range";
 
     let report = AutomationLaneVectorReport {
-        contract: "Forge automation lanes bind only the seven live continuous destinations and use plain physical descriptor units; exact input uses shared scalar parsing including kHz/ms and localized decimals; point edits are discrete transactional operations with invalid input rejected unchanged, occupied-tick upsert replacement, collision-safe moves and a 4096-point cap; Step is a discrete hold, Linear interpolates and Curved uses the canonical smoothstep segment leaving each point; accessibility text states units, tick/beat position, curve direction and endpoint hold behavior; half-open automation selections expose exact ticks and musical duration, actual selected point counts, endpoint inclusion/exclusion, separate empty-pickup values and selected-point physical extrema; playback compilation, native input routing, undo and publication stay host-owned",
+        contract: "Forge automation lanes bind only the seven live continuous destinations and use plain physical descriptor units; exact input uses shared scalar parsing including kHz/ms and localized decimals; point edits are discrete transactional operations with invalid input rejected unchanged, occupied-tick upsert replacement, collision-safe moves and a 4096-point cap; Step is a discrete hold, Linear interpolates and Curved uses the canonical smoothstep segment leaving each point; accessibility text states units, tick/beat position, curve direction and endpoint hold behavior; half-open automation selections expose exact ticks and musical duration, actual selected point counts, endpoint inclusion/exclusion, separate empty-pickup values, selected-point physical extrema and half-open curve extrema with excluded-end-limit attainment; playback compilation, native input routing, undo and publication stay host-owned",
         target_keys,
         serialized_targets,
         prefixed_target_accepted,
@@ -8222,6 +8258,7 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         selection_empty_lane_exact,
         selection_invalid_rejected,
         selection_accessibility_complete,
+        selection_curve_extrema_exact,
         selection_endpoint_view,
         selection_empty_pickup_view,
         selection_zero_length_view,
@@ -8268,6 +8305,7 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         || !report.selection_empty_lane_exact
         || !report.selection_invalid_rejected
         || !report.selection_accessibility_complete
+        || !report.selection_curve_extrema_exact
         || report.view.point_count != 3
         || report.view.serialized_target != "forge.filter1.cutoff"
         || !report.view.value_axis_text.contains("20.00 Hz")

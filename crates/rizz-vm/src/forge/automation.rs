@@ -319,6 +319,29 @@ pub fn evaluate_forge_automation(points: &[ForgeAutomationPoint], at: i64) -> Op
     Some(a.value * (1. - t) + b.value * t)
 }
 
+/// Left-limit evaluation at a tick. At an exact point this deliberately uses
+/// the segment before the point rather than the point's outgoing shape, which
+/// is the correct boundary value for a half-open `[start,end)` selection. This
+/// is display/vector evidence only; playback remains host/engine owned.
+pub fn evaluate_forge_automation_before(points: &[ForgeAutomationPoint], at: i64) -> Option<f64> {
+    let i = points.partition_point(|p| p.tick < at);
+    if i == 0 {
+        return points.first().map(|point| point.value);
+    }
+    let a = points.get(i - 1)?;
+    let Some(b) = points.get(i) else {
+        return Some(a.value);
+    };
+    if a.shape == ForgeAutomationShape::Step {
+        return Some(a.value);
+    }
+    let mut t = (at - a.tick) as f64 / (b.tick - a.tick) as f64;
+    if a.shape == ForgeAutomationShape::Curved {
+        t = t * t * (3. - 2. * t);
+    }
+    Some(a.value * (1. - t) + b.value * t)
+}
+
 fn automation_duration_text(ticks: i64) -> String {
     if ticks == 0 {
         return "0 ticks".into();
@@ -350,8 +373,10 @@ fn automation_duration_text(ticks: i64) -> String {
 /// Host-neutral description of a half-open automation time selection
 /// `[start_tick,end_tick)`. Point extrema intentionally cover actual selected
 /// points only; the pickup value is separate so an empty selection is not
-/// misrepresented as editable points. Hosts own selection gestures and any
-/// copy/cut/move operations.
+/// misrepresented as editable points. Curve extrema use the attained start and
+/// interior point values plus the excluded end left-limit, with explicit
+/// attainment flags so hosts do not treat that boundary as selected content.
+/// Hosts own selection gestures and any copy/cut/move operations.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ForgeAutomationSelectionView {
     pub target_key: &'static str,
@@ -375,6 +400,15 @@ pub struct ForgeAutomationSelectionView {
     pub pickup_value_text: Option<String>,
     pub empty_pickup: bool,
     pub pickup_text: String,
+    pub curve_end_limit_value: Option<f64>,
+    pub curve_end_limit_value_text: Option<String>,
+    pub curve_min_value: Option<f64>,
+    pub curve_max_value: Option<f64>,
+    pub curve_min_value_text: Option<String>,
+    pub curve_max_value_text: Option<String>,
+    pub curve_min_attained: Option<bool>,
+    pub curve_max_attained: Option<bool>,
+    pub curve_range_text: String,
     pub min_value: Option<f64>,
     pub max_value: Option<f64>,
     pub min_value_text: Option<String>,
@@ -446,6 +480,74 @@ pub fn forge_automation_selection_view(
                 .unwrap_or("an unavailable value")
         )
     };
+    let mut curve_end_limit_value = None;
+    let mut curve_min_value = None;
+    let mut curve_max_value = None;
+    let mut curve_min_attained = None;
+    let mut curve_max_attained = None;
+    if !points.is_empty() && end_tick > start_tick {
+        curve_end_limit_value = evaluate_forge_automation_before(points, end_tick);
+        if let (Some(start_value), Some(end_limit)) = (pickup_value, curve_end_limit_value) {
+            let mut minimum = start_value.min(end_limit);
+            let mut maximum = start_value.max(end_limit);
+            for point in &selected {
+                minimum = minimum.min(point.value);
+                maximum = maximum.max(point.value);
+            }
+            let attained = std::iter::once(start_value).chain(selected.iter().map(|p| p.value));
+            let mut min_attained = false;
+            let mut max_attained = false;
+            for value in attained {
+                min_attained |= value == minimum;
+                max_attained |= value == maximum;
+            }
+            curve_min_value = Some(minimum);
+            curve_max_value = Some(maximum);
+            curve_min_attained = Some(min_attained);
+            curve_max_attained = Some(max_attained);
+        }
+    }
+    let curve_end_limit_value_text = curve_end_limit_value.map(|value| {
+        format_automation_value(d, value).unwrap_or_else(|_| format!("{value:.2} {}", d.unit))
+    });
+    let curve_min_value_text = curve_min_value.map(|value| {
+        format_automation_value(d, value).unwrap_or_else(|_| format!("{value:.2} {}", d.unit))
+    });
+    let curve_max_value_text = curve_max_value.map(|value| {
+        format_automation_value(d, value).unwrap_or_else(|_| format!("{value:.2} {}", d.unit))
+    });
+    let curve_range_text = match (
+        curve_min_value,
+        &curve_min_value_text,
+        curve_max_value,
+        &curve_max_value_text,
+        curve_min_attained,
+        curve_max_attained,
+    ) {
+        (Some(min), Some(min_text), Some(max), _, Some(min_attained), _)
+            if min == max && min_attained =>
+        {
+            format!("Automation curve stays exactly {min_text} within the selection")
+        }
+        (
+            Some(_),
+            Some(min_text),
+            Some(_),
+            Some(max_text),
+            Some(min_attained),
+            Some(max_attained),
+        ) => {
+            let suffix = match (min_attained, max_attained) {
+                (true, true) => "within the selection".to_string(),
+                (false, true) => "the lower extent is only the excluded end limit".to_string(),
+                (true, false) => "the upper extent is only the excluded end limit".to_string(),
+                (false, false) => "both extents are only excluded end limits".to_string(),
+            };
+            format!("Automation curve spans {min_text} to {max_text}; {suffix}")
+        }
+        _ => "No automation curve range".into(),
+    };
+
     let mut min_value = None;
     let mut max_value = None;
     for point in &selected {
@@ -482,7 +584,7 @@ pub fn forge_automation_selection_view(
         d.key, duration_text, points_text
     );
     let accessibility_help = format!(
-        "Half-open selection from {start_text} to {end_text}; duration {duration_text}. Start tick is included and end tick is excluded. {pickup_text}. {range_text}.",
+        "Half-open selection from {start_text} to {end_text}; duration {duration_text}. Start tick is included and end tick is excluded. {pickup_text}. {range_text}. {curve_range_text}.",
     );
     Ok(ForgeAutomationSelectionView {
         target_key: d.key,
@@ -506,6 +608,15 @@ pub fn forge_automation_selection_view(
         pickup_value_text,
         empty_pickup,
         pickup_text,
+        curve_end_limit_value,
+        curve_end_limit_value_text,
+        curve_min_value,
+        curve_max_value,
+        curve_min_value_text,
+        curve_max_value_text,
+        curve_min_attained,
+        curve_max_attained,
+        curve_range_text,
         min_value,
         max_value,
         min_value_text,
