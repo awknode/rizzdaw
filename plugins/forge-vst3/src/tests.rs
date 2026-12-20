@@ -14591,6 +14591,10 @@ enum StudioMonitorStep {
         sample: u32,
         value: f32,
     },
+    Wheel {
+        sample: u32,
+        value: f32,
+    },
     Bend {
         sample: u32,
         value: f32,
@@ -14604,6 +14608,7 @@ impl StudioMonitorStep {
             Self::NoteOn { sample, .. }
             | Self::NoteOff { sample, .. }
             | Self::Pressure { sample, .. }
+            | Self::Wheel { sample, .. }
             | Self::Bend { sample, .. } => sample,
         }
     }
@@ -14625,17 +14630,21 @@ fn studio_monitor_segment(render: &mut RenderState, left: &mut [f32], right: &mu
 // become constant levels at their event boundary, and same-sample gates enter
 // the following segment together. The staged native plug-in is the adapter under test.
 #[cfg(target_os = "linux")]
-fn studio_monitor_reference_render(
-    patch: &str,
-    steps: &[StudioMonitorStep],
-    frames: usize,
-) -> Stereo {
+fn studio_monitor_prepare_render(patch: &str, frames: usize) -> RenderState {
     let mut banks = RecipeBanks::default();
     let bound = banks.bind(patch).unwrap();
     let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
     let node = ForgeNode::prepare(map, bound, &[]).unwrap();
     let mut render = RenderState::prepared(node, frames);
     render.automation.initial = patch_parameters(patch);
+    render
+}
+
+fn studio_monitor_process(
+    render: &mut RenderState,
+    steps: &[StudioMonitorStep],
+    frames: usize,
+) -> Stereo {
     let mut ordered = steps.to_vec();
     ordered.sort_by_key(|step| step.sample());
     let mut left = vec![0.; frames];
@@ -14645,7 +14654,7 @@ fn studio_monitor_reference_render(
         let at = group[0].sample() as usize;
         assert!(at < frames);
         if start < at {
-            studio_monitor_segment(&mut render, &mut left[start..at], &mut right[start..at]);
+            studio_monitor_segment(render, &mut left[start..at], &mut right[start..at]);
         }
         for &step in group {
             match step {
@@ -14655,7 +14664,7 @@ fn studio_monitor_reference_render(
                     velocity,
                     ..
                 } => push_adapter(
-                    &mut render,
+                    render,
                     AdapterEvent::NoteOn {
                         sample: 0,
                         channel: 0,
@@ -14665,7 +14674,7 @@ fn studio_monitor_reference_render(
                     },
                 ),
                 StudioMonitorStep::NoteOff { pitch, note_id, .. } => push_adapter(
-                    &mut render,
+                    render,
                     AdapterEvent::NoteOff {
                         sample: 0,
                         channel: 0,
@@ -14676,6 +14685,9 @@ fn studio_monitor_reference_render(
                 StudioMonitorStep::Pressure { value, .. } => {
                     render.automation.initial[PRESSURE] = f64::from(value);
                 }
+                StudioMonitorStep::Wheel { value, .. } => {
+                    render.automation.initial[WHEEL] = f64::from(value);
+                }
                 StudioMonitorStep::Bend { value, .. } => {
                     render.automation.initial[BEND] = (f64::from(value) + 1.) * 0.5;
                 }
@@ -14683,8 +14695,17 @@ fn studio_monitor_reference_render(
         }
         start = at;
     }
-    studio_monitor_segment(&mut render, &mut left[start..], &mut right[start..]);
+    studio_monitor_segment(render, &mut left[start..], &mut right[start..]);
     (left, right)
+}
+
+fn studio_monitor_reference_render(
+    patch: &str,
+    steps: &[StudioMonitorStep],
+    frames: usize,
+) -> Stereo {
+    let mut render = studio_monitor_prepare_render(patch, frames);
+    studio_monitor_process(&mut render, steps, frames)
 }
 
 #[cfg(target_os = "linux")]
@@ -14813,6 +14834,310 @@ fn rizzdaw_native_host_pressure_bend_note_on_boundary_matches_studio_monitor_ada
         stereo_bits(&exact_note_first),
         "same-sample note/parameter input order must not change the boundary phase"
     );
+    host.poll();
+}
+
+#[cfg(target_os = "linux")]
+fn expression_first_attack_patch() -> String {
+    let mut patch: serde_json::Value = serde_json::from_str(&pressure_slur_patch()).unwrap();
+    let set = patch["set"].as_object_mut().unwrap();
+    set.insert("osc1.random".into(), serde_json::json!(0.));
+    set.insert("osc2.random".into(), serde_json::json!(0.));
+    set.insert("filter1.mode".into(), serde_json::json!("low"));
+    set.insert("filter1.cutoff".into(), serde_json::json!(0.45));
+    patch["route"] = serde_json::json!([
+        {
+            "slot": 1,
+            "source": "pressure",
+            "dest": "osc1.level",
+            "depth": -0.5,
+        },
+        {
+            "slot": 2,
+            "source": "wheel",
+            "dest": "filter1.cutoff",
+            "depth": 0.35,
+        },
+    ]);
+    let patch = patch.to_string();
+    let bound = RecipeBanks::default().bind(&patch).unwrap();
+    let pressure = bound.routes[0].expect("pressure expression route");
+    assert!(matches!(pressure.source, Source::Pressure));
+    assert_eq!(pressure.dest, control_id("osc1.level").unwrap());
+    let wheel = bound.routes[1].expect("wheel expression route");
+    assert!(matches!(wheel.source, Source::Wheel));
+    assert_eq!(wheel.dest, control_id("filter1.cutoff").unwrap());
+    patch
+}
+
+#[cfg(target_os = "linux")]
+fn expression_first_attack_steps(at: u32) -> Vec<StudioMonitorStep> {
+    let wheel_low = 5f32 / 127.;
+    vec![
+        StudioMonitorStep::Bend {
+            sample: at,
+            value: 0.5,
+        },
+        StudioMonitorStep::Wheel {
+            sample: at,
+            value: wheel_low,
+        },
+        StudioMonitorStep::Wheel {
+            sample: at,
+            value: 1.,
+        },
+        StudioMonitorStep::Pressure {
+            sample: at,
+            value: 1.,
+        },
+        StudioMonitorStep::Bend {
+            sample: at,
+            value: 0.,
+        },
+        StudioMonitorStep::Pressure {
+            sample: at,
+            value: 0.,
+        },
+        StudioMonitorStep::NoteOn {
+            sample: at,
+            pitch: 60,
+            note_id: 31,
+            velocity: midi_unit_velocity(96),
+        },
+        StudioMonitorStep::NoteOff {
+            sample: 320,
+            pitch: 60,
+            note_id: 31,
+        },
+    ]
+}
+
+#[cfg(target_os = "linux")]
+fn queue_expression_first_attack(
+    events: &mut rizz_plugin_clap::InstrumentEvents,
+    at: u32,
+    final_wheel: bool,
+    resets: bool,
+) {
+    let wheel_low = 5f32 / 127.;
+    events.parameter(at, ID_BEND, 0.75);
+    events.parameter(at, ID_WHEEL, f64::from(wheel_low));
+    if final_wheel {
+        events.parameter(at, ID_WHEEL, 1.);
+    }
+    events.parameter(at, ID_PRESSURE, 1.);
+    if resets {
+        events.parameter(at, ID_BEND, 0.5);
+        events.parameter(at, ID_PRESSURE, 0.);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn warm_expression_state(patch: &str) -> Vec<u8> {
+    let mut params = patch_parameters(patch);
+    params[WHEEL] = 1.;
+    params[PRESSURE] = 0.;
+    params[BEND] = 0.5;
+    native_vst3_state_envelope(
+        &serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "patch": patch,
+            "params": params,
+        }))
+        .unwrap(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn warm_studio_expression_render(
+    patch: &str,
+    steps: &[StudioMonitorStep],
+    frames: usize,
+) -> Stereo {
+    let mut render = studio_monitor_prepare_render(patch, frames);
+    render.automation.initial[WHEEL] = 1.;
+    render.automation.initial[PRESSURE] = 0.;
+    render.automation.initial[BEND] = 0.5;
+    studio_monitor_process(&mut render, steps, frames)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_first_attack_expression_last_writer_reset_matches_warm_studio() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    const FRAMES: usize = 384;
+    let patch = expression_first_attack_patch();
+    let cold_state = native_vst3_state_envelope(&interchange_state_bytes(&patch));
+    let warm_state = warm_expression_state(&patch);
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+
+    let native_render = |host: &mut rizz_plugin_clap::host_service::PluginHostService,
+                         state: &[u8],
+                         at: u32,
+                         final_wheel: bool,
+                         resets: bool,
+                         cold: bool| {
+        let instance = rizz_core::PluginInstanceId::new();
+        host.authorize_instrument(instance, FORGE_ID).unwrap();
+        assert_eq!(
+            host.restore_instance(FORGE_ID, "Forge", instance, Some(state)),
+            rizz_plugin_clap::host_service::RestoreOutcome::Restored
+        );
+        let (mut processor, _) = host.checkout_processor(instance, 48_000, FRAMES).unwrap();
+        let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(12);
+        if cold {
+            queue_expression_first_attack(&mut events, at, final_wheel, resets);
+        }
+        events.note_channel(at, 31, 0, 60, 96);
+        events.note_channel(320, 31, 0, 60, 0);
+        let mut left = [0.; FRAMES];
+        let mut right = [0.; FRAMES];
+        processor.play(&mut left, &mut right, &events);
+        drop(processor);
+        host.poll();
+        host.remove_instance(instance);
+        (left.to_vec(), right.to_vec())
+    };
+
+    for at in [0, 1] {
+        let cold_steps = expression_first_attack_steps(at);
+        let cold_native = native_render(&mut host, &cold_state, at, true, true, true);
+        let cold_reference = studio_monitor_reference_render(&patch, &cold_steps, FRAMES);
+        assert_eq!(
+            stereo_bits(&cold_native),
+            stereo_bits(&cold_reference),
+            "offset {at}: cold first attack diverged from the input-H Studio monitor projection"
+        );
+
+        let warm_steps = [
+            StudioMonitorStep::NoteOn {
+                sample: at,
+                pitch: 60,
+                note_id: 31,
+                velocity: midi_unit_velocity(96),
+            },
+            StudioMonitorStep::NoteOff {
+                sample: 320,
+                pitch: 60,
+                note_id: 31,
+            },
+        ];
+        let warm_native = native_render(&mut host, &warm_state, at, true, true, false);
+        let warm_reference = warm_studio_expression_render(&patch, &warm_steps, FRAMES);
+        assert_eq!(
+            stereo_bits(&warm_native),
+            stereo_bits(&warm_reference),
+            "offset {at}: warm steady attack diverged from the input-H Studio monitor projection"
+        );
+        assert_eq!(
+            stereo_bits(&cold_native),
+            stereo_bits(&warm_native),
+            "offset {at}: cold duplicate/reset scheduling did not reach the warm steady state"
+        );
+        assert!(
+            cold_native
+                .0
+                .iter()
+                .chain(&cold_native.1)
+                .any(|sample| sample.abs() > 0.001),
+            "offset {at}: expression comparison must render audible output"
+        );
+
+        let continuous_native = {
+            let instance = rizz_core::PluginInstanceId::new();
+            host.authorize_instrument(instance, FORGE_ID).unwrap();
+            assert_eq!(
+                host.restore_instance(FORGE_ID, "Forge", instance, Some(&cold_state)),
+                rizz_plugin_clap::host_service::RestoreOutcome::Restored
+            );
+            let (mut processor, _) = host.checkout_processor(instance, 48_000, FRAMES).unwrap();
+            let mut warm_events = rizz_plugin_clap::InstrumentEvents::with_capacity(4);
+            warm_events.parameter(0, ID_BEND, 0.5);
+            warm_events.parameter(0, ID_WHEEL, 1.);
+            warm_events.parameter(0, ID_PRESSURE, 0.);
+            let mut warm_left = [0.; FRAMES];
+            let mut warm_right = [0.; FRAMES];
+            processor.play(&mut warm_left, &mut warm_right, &warm_events);
+
+            let mut attack_events = rizz_plugin_clap::InstrumentEvents::with_capacity(8);
+            attack_events.parameter(0, ID_BEND, 0.5);
+            attack_events.parameter(0, ID_WHEEL, 1.);
+            attack_events.parameter(0, ID_PRESSURE, 0.);
+            attack_events.note_channel(at, 31, 0, 60, 96);
+            attack_events.note_channel(320, 31, 0, 60, 0);
+            let mut left = [0.; FRAMES];
+            let mut right = [0.; FRAMES];
+            processor.play(&mut left, &mut right, &attack_events);
+            drop(processor);
+            host.poll();
+            host.remove_instance(instance);
+            (left.to_vec(), right.to_vec())
+        };
+        let continuous_reference = {
+            let mut render = studio_monitor_prepare_render(&patch, FRAMES);
+            let warm_steps = [
+                StudioMonitorStep::Bend {
+                    sample: 0,
+                    value: 0.,
+                },
+                StudioMonitorStep::Wheel {
+                    sample: 0,
+                    value: 1.,
+                },
+                StudioMonitorStep::Pressure {
+                    sample: 0,
+                    value: 0.,
+                },
+            ];
+            let _ = studio_monitor_process(&mut render, &warm_steps, FRAMES);
+            let mut attack_steps = warm_steps.to_vec();
+            attack_steps.extend_from_slice(&[
+                StudioMonitorStep::NoteOn {
+                    sample: at,
+                    pitch: 60,
+                    note_id: 31,
+                    velocity: midi_unit_velocity(96),
+                },
+                StudioMonitorStep::NoteOff {
+                    sample: 320,
+                    pitch: 60,
+                    note_id: 31,
+                },
+            ]);
+            studio_monitor_process(&mut render, &attack_steps, FRAMES)
+        };
+        assert_eq!(
+            stereo_bits(&continuous_native),
+            stereo_bits(&continuous_reference),
+            "offset {at}: continuously warm attack diverged from the input-H Studio monitor projection"
+        );
+        assert_eq!(
+            stereo_bits(&cold_native),
+            stereo_bits(&continuous_native),
+            "offset {at}: cold first attack diverged from the continuously warm steady state"
+        );
+
+        let no_reset = native_render(&mut host, &cold_state, at, true, false, true);
+        assert_ne!(
+            stereo_bits(&cold_native),
+            stereo_bits(&no_reset),
+            "offset {at}: the fixture cannot detect a missing bend/pressure reset"
+        );
+        let low_wheel = native_render(&mut host, &cold_state, at, false, true, true);
+        assert_ne!(
+            stereo_bits(&cold_native),
+            stereo_bits(&low_wheel),
+            "offset {at}: the fixture cannot detect first-writer wheel precedence"
+        );
+    }
     host.poll();
 }
 

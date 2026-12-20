@@ -413,6 +413,14 @@ Implemented and covered by the embedded host harness:
   one sample before onset is bit-identical to a step exactly at onset, while
   delaying that step until one sample after onset is render-distinct.
   Same-sample note/parameter input order does not change the boundary phase;
+- first-attack expression parity with the input-H Studio monitor contract: a
+  cold attack receives the resolved last-writer sequence bend `+0.5`, wheel
+  `5/127` then `1`, pressure `1`, then the owning-channel reset bend `0` and
+  pressure `0` at note-on sample zero or one. The actual native Linux host is
+  bit-identical to the Studio monitor projection, a fresh instance restored
+  with the warm steady expression state, and a continuously warmed instance.
+  Omitting the reset or the final wheel write is render-distinct, so the
+  fixture would detect first-writer or missing-reset regressions;
 - 124 BPM D minor short-hook dry float fingerprint: the deterministic `hook`
   draft (root 62/D, natural minor, one bar, seed zero, positive note IDs
   40 through 45) is converted with the exact 960-PPQ constant-tempo map and
