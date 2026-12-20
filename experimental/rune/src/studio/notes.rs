@@ -761,12 +761,14 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     items
 }
 
-/// Resolve the cursor against the model: the stored cursor key when it is
-/// present and enabled, else the first enabled control, else none.
+/// Keep a visible cursor on the last step even at the end stop. Repeating
+/// Enter there must never silently retarget the first action (Import).
 fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
     items
         .iter()
-        .position(|(key, enabled)| *enabled && Some(key) == s.notes.toolbar_cursor.as_ref())
+        .position(|(key, enabled)| {
+            (*enabled || key == "notes-step-insert") && Some(key) == s.notes.toolbar_cursor.as_ref()
+        })
         .or_else(|| items.iter().position(|(_, enabled)| *enabled))
 }
 
@@ -820,8 +822,10 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             }
             true
         }
-        rune::Key::Enter => activate_toolbar(s, tx, &items[cursor].0.clone()),
-        rune::Key::Text(ref key) if key == " " => activate_toolbar(s, tx, &items[cursor].0.clone()),
+        rune::Key::Enter => !items[cursor].1 || activate_toolbar(s, tx, &items[cursor].0),
+        rune::Key::Text(ref key) if key == " " => {
+            !items[cursor].1 || activate_toolbar(s, tx, &items[cursor].0)
+        }
         _ => false,
     }
 }
@@ -3692,10 +3696,25 @@ mod tests {
         rt.click("notes-step-dur-up");
         rt.frame(0.016);
         let writes = (len / 960) as usize;
-        for _ in 0..writes {
+        for _ in 1..writes {
             rt.click("notes-step-insert");
             rt.frame(0.016);
         }
+        rt.update(|_, tx| tx.focus("notes-toolbar", true));
+        rt.state.notes.toolbar_cursor = Some("notes-step-insert".to_owned());
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("notes-step-ghost"))
+        );
+        key(&mut rt, rune::Key::Enter);
+        let items = toolbar_model(&rt.state);
+        let index = toolbar_cursor_index(&rt.state, &items).unwrap();
+        assert_eq!(items[index], ("notes-step-insert".to_owned(), false));
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(depth, rt.state.song.ctl.undo_stack().undo_len());
         let grid = step_grid(&rt.state);
         assert_eq!(
             grid.notes.len() - before,
@@ -3775,6 +3794,8 @@ mod tests {
         rt.frame(0.016);
         rt.click("notes-step-dur-up");
         rt.frame(0.016);
+        rt.click("notes-new-velocity-10");
+        rt.frame(0.016);
         rt.click("notes-step-insert");
         rt.frame(0.016);
         let edited = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
@@ -3798,7 +3819,7 @@ mod tests {
         assert!(
             grid.notes
                 .iter()
-                .any(|n| n.start == 480 && n.duration == 960 && n.key == 61),
+                .any(|n| n.start == 480 && n.duration == 960 && n.key == 61 && n.velocity == 106),
             "the advanced cursor position persists with the note: {:?}",
             grid.notes
         );

@@ -106,6 +106,9 @@ fn read_patch(raw: &str) -> Result<Saved, String> {
 
 #[test]
 fn unresolved_name_cannot_request_default_tables_even_in_a_portable_envelope() {
+    use crate::forge_live::{
+        PARAM_COUNT, RecipeStateClass, decode_session_state, encode_session_state,
+    };
     let raw = r#"{"version":1,"preset":"Missing Reed","set":{}}"#;
     assert_eq!(table_references(raw).unwrap_err(), EMPTY_PRESET);
     let mut resolved = false;
@@ -115,8 +118,20 @@ fn unresolved_name_cannot_request_default_tables_even_in_a_portable_envelope() {
     });
     assert_eq!(outcome.err().as_deref(), Some(EMPTY_PRESET));
     assert!(!resolved);
-    let envelope = serde_json::json!({"version":1,"patch":raw,"params":[0.5]});
-    assert!(crate::forge_live::decode_session_state(envelope.to_string().as_bytes()).is_err());
+    let default = r#"{"version":1,"set":{}}"#;
+    for class in [RecipeStateClass::Exact, RecipeStateClass::Legacy] {
+        let valid = encode_session_state(default, [0.5; PARAM_COUNT], class).unwrap();
+        assert_eq!(
+            decode_session_state(valid.as_bytes()).unwrap().recipe_state,
+            class
+        );
+        let mut envelope: Value = serde_json::from_str(&valid).unwrap();
+        assert_eq!(envelope["patch"], default);
+        envelope["patch"] = Value::String(raw.to_owned());
+        let changed = envelope.to_string();
+        assert_ne!(valid, changed);
+        assert!(decode_session_state(changed.as_bytes()).is_err());
+    }
     for patch in [
         r#"{"version":1,"set":{}}"#,
         r#"{"version":1,"preset":"Missing Reed","set":{"osc1.pos":0.1}}"#,
