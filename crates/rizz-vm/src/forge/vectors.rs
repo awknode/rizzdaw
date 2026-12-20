@@ -6953,10 +6953,10 @@ fn portable_vector_recipe_identity(name: &str) -> Option<PortableRecipeIdentity>
     })
 }
 
-fn portable_vector_exact_recipes() -> Value {
+fn portable_vector_exact_recipes(osc1: &str, osc2: &str) -> Value {
     json!({
-        "osc1": {"name":"Basic","revision":1,"catalog_version":1},
-        "osc2": {"name":"Basic","revision":1,"catalog_version":1},
+        "osc1": {"name":osc1,"revision":1,"catalog_version":1},
+        "osc2": {"name":osc2,"revision":1,"catalog_version":1},
     })
 }
 
@@ -7210,15 +7210,16 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
     });
     let mut provenance_session_patch = custom_session_patch.clone();
     provenance_session_patch["preset"] = json!("Roadcase Custom");
+    provenance_session_patch["set"]["osc1.table"] = json!("Felt Tooth");
     let unsupported_version_import = diagnose_portable_session_import(
         &portable_vector_session_bytes(
             &provenance_session_patch,
             2,
-            Some(portable_vector_exact_recipes()),
+            Some(portable_vector_exact_recipes("Felt Tooth", "Basic")),
         ),
         portable_vector_recipe_identity,
     );
-    let mut invalid_recipes = portable_vector_exact_recipes();
+    let mut invalid_recipes = portable_vector_exact_recipes("Felt Tooth", "Basic");
     invalid_recipes["osc1"]["name"] = json!("No Such Table");
     let invalid_recipe_import = diagnose_portable_session_import(
         &portable_vector_session_bytes(&provenance_session_patch, 1, Some(invalid_recipes)),
@@ -7228,7 +7229,7 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         &portable_vector_session_bytes(
             &custom_session_patch,
             1,
-            Some(portable_vector_exact_recipes()),
+            Some(portable_vector_exact_recipes("Basic", "Basic")),
         ),
         portable_vector_recipe_identity,
     );
@@ -7242,7 +7243,7 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         &portable_vector_session_bytes(
             &provenance_session_patch,
             1,
-            Some(portable_vector_exact_recipes()),
+            Some(portable_vector_exact_recipes("Felt Tooth", "Basic")),
         ),
         portable_vector_recipe_identity,
     );

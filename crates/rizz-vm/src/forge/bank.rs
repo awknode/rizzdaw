@@ -461,7 +461,7 @@ pub const PORTABLE_SESSION_JSON_LIMIT: usize = 192 * 1024;
 /// positions 7–13 are wheel, pressure, bend, sustain, all-notes-off, panic and
 /// program respectively. Numeric host parameter IDs remain host-owned.
 pub const PORTABLE_SESSION_PARAM_COUNT: usize = 14;
-const SESSION_WHEEL: usize = 7;
+const SESSION_CONTINUOUS_COUNT: usize = 7;
 const SESSION_BEND: usize = 9;
 const SESSION_PROGRAM: usize = 13;
 
@@ -529,7 +529,7 @@ fn normalized_program_position(index: usize) -> f64 {
 
 fn portable_session_params(patch: &Value) -> [f64; PORTABLE_SESSION_PARAM_COUNT] {
     let mut values = [0.; PORTABLE_SESSION_PARAM_COUNT];
-    for (index, value) in values.iter_mut().enumerate().take(SESSION_WHEEL) {
+    for (index, value) in values.iter_mut().enumerate().take(SESSION_CONTINUOUS_COUNT) {
         let descriptor = &DESCRIPTORS[index];
         *value = descriptor
             .normalize(f64::from(descriptor.default))
@@ -553,7 +553,7 @@ fn portable_session_params(patch: &Value) -> [f64; PORTABLE_SESSION_PARAM_COUNT]
         values[SESSION_PROGRAM] = normalized_program_position(factory);
     }
     if let Some(set) = patch.get("set").and_then(Value::as_object) {
-        for (index, value) in values.iter_mut().enumerate().take(SESSION_WHEEL) {
+        for (index, value) in values.iter_mut().enumerate().take(SESSION_CONTINUOUS_COUNT) {
             if let Some(saved) = set
                 .get(DESCRIPTORS[index].key)
                 .and_then(Value::as_f64)
