@@ -46,6 +46,34 @@ fn tint(track: &Track) -> Color {
     Color::srgb_u8(rgb.r, rgb.g, rgb.b)
 }
 
+/// Commit the inspector's clip-name entry: the exact typed text validated
+/// by the controller - a single non-empty line - as one undo entry. A
+/// rejected draft stays open with error styling; a committed or canceled
+/// draft closes with nothing partial ever written.
+fn submit_clip_name(s: &mut Studio) {
+    let Some(entry) = s.edit.rename_entry.take() else {
+        return;
+    };
+    let name = entry.edit.text.clone();
+    if name.trim().is_empty() || name.contains(char::is_control) {
+        s.notice = "Enter a single-line clip name · nothing was written".to_owned();
+        s.edit.rename_entry = Some(super::edit::RenameEntry {
+            clip: entry.clip,
+            edit: entry.edit,
+            error: true,
+        });
+        return;
+    }
+    s.run(|c| c.rename_clip(entry.clip, &name));
+    if !s.notice.is_empty() {
+        s.edit.rename_entry = Some(super::edit::RenameEntry {
+            clip: entry.clip,
+            edit: entry.edit,
+            error: true,
+        });
+    }
+}
+
 fn short(name: &str, max: usize) -> String {
     if name.chars().count() <= max {
         return name.to_owned();
@@ -1835,11 +1863,92 @@ impl Palette {
         let x = 267. * u;
         let compact = h < 165. * u;
         panel = panel.child(el().size(3. * u, h).fill(color).absolute(0., 0.));
+        // The clip name is exactly editable in place: click it, type, Enter
+        // commits through the controller as one undo entry, Escape or focus
+        // loss cancels with nothing written. The draft is keyed by clip id
+        // so switching the selection never carries a foreign name across.
+        let name_y = if compact { 9. } else { 20. } * u;
+        let editing = s
+            .edit
+            .rename_entry
+            .as_ref()
+            .filter(|entry| entry.clip == c.id());
+        if let Some(entry) = editing {
+            let error = entry.error;
+            panel = panel.child(
+                rune::text_input(&entry.edit, rune::TextStyle::new(13., 700.).lh(16.))
+                    .key("inspector-name-entry")
+                    .label("Clip name")
+                    .single_line()
+                    .size(130. * u, 24. * u)
+                    .padding(3.0)
+                    .color(self.ink)
+                    .fill(self.bg)
+                    .radius(3.0)
+                    .border(
+                        1.0,
+                        if error {
+                            Color::srgb(0xff647e)
+                        } else {
+                            self.accent
+                        },
+                    )
+                    .focus_ring(2.0, 1.0, self.ink)
+                    .help(if error {
+                        "A single non-empty line. Correct it, or press Escape to cancel."
+                    } else {
+                        "Type the exact clip name and press Enter."
+                    })
+                    .on_edit(|s: &mut Studio| {
+                        &mut s
+                            .edit
+                            .rename_entry
+                            .as_mut()
+                            .expect("name entry field exists only while editing")
+                            .edit
+                    })
+                    .on_submit(|s: &mut Studio, _| submit_clip_name(s))
+                    .on_focus_change(move |s: &mut Studio, focused, _| {
+                        if !focused {
+                            s.edit.rename_entry = None;
+                        }
+                    })
+                    .on_key_preview(move |s: &mut Studio, event, _tx: &mut rune::Tx| {
+                        if event.key == rune::Key::Escape {
+                            s.edit.rename_entry = None;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .absolute(14. * u, name_y - 2. * u),
+            );
+        } else {
+            let clip_id = c.id();
+            let seed = c.name().to_owned();
+            panel = panel.child(
+                el().key("inspector-name")
+                    .size(138. * u, 22. * u)
+                    .radius(3.)
+                    .label(format!("Clip name {} - activate to edit exactly", c.name()))
+                    .child(self.label(short(c.name(), 15), 16., 700., self.ink))
+                    .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                        let mut edit = rune::TextEdit::new(seed.clone());
+                        edit.anchor = 0;
+                        edit.focus = edit.text.len();
+                        s.edit.rename_entry = Some(super::edit::RenameEntry {
+                            clip: clip_id,
+                            edit,
+                            error: false,
+                        });
+                        let key = "inspector-name-entry".to_owned();
+                        tx.focus(key.clone(), false);
+                        tx.select_all_text(key);
+                    })
+                    .absolute(14. * u, name_y),
+            );
+        }
         panel = panel
-            .child(
-                self.label(short(c.name(), 15), 16., 700., self.ink)
-                    .absolute(14. * u, if compact { 9. } else { 20. } * u),
-            )
             .child(
                 self.label(&info, 10., 650., self.accent)
                     .absolute(151. * u, if compact { 14. } else { 25. } * u),
@@ -2290,6 +2399,13 @@ mod tests {
         assert_eq!(after.tick, 1360);
     }
 
+    fn key(rt: &mut Runtime<Studio>, key: rune::Key) {
+        let event = rune::KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
     fn inspector_runtime() -> anyhow::Result<Runtime<Studio>> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
@@ -2356,6 +2472,171 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// WI-RELABEL-77: the inspector's clip name edits exactly - typed text
+    /// commits as one undo entry with the clip's identity, MIDI and source
+    /// names completely untouched.
+    #[test]
+    fn inspector_name_edits_exactly_preserving_identity_and_media() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let (clip_id, original_name, passthrough_before, media_before) = {
+            let c = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+            (
+                c.id(),
+                c.name().to_owned(),
+                c.passthrough().as_json().map(str::to_owned),
+                c.media(),
+            )
+        };
+        assert!(
+            rt.find("inspector-name").is_some(),
+            "the name is a clickable control"
+        );
+        rt.click("inspector-name");
+        rt.frame(0.016);
+        assert!(
+            rt.find("inspector-name-entry").is_some(),
+            "clicking the name opens the exact entry"
+        );
+        // The draft is seeded with the exact current name, fully selected -
+        // typing replaces it wholesale.
+        rt.paste("Lead take 03");
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        assert_eq!(clip.name(), "Lead take 03", "the exact typed name commits");
+        assert_eq!(clip.id(), clip_id, "the clip ID never changes");
+        assert_eq!(
+            clip.passthrough().as_json().map(str::to_owned),
+            passthrough_before,
+            "embedded MIDI and recipe metadata are byte-identical"
+        );
+        assert_eq!(
+            clip.media(),
+            media_before,
+            "the media reference never changes"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the rename is exactly one undo entry"
+        );
+        assert!(
+            rt.find("inspector-name-entry").is_none(),
+            "the entry closes after committing"
+        );
+        // One undo restores the original name exactly.
+        assert!(rt.state.song.ctl.undo()?, "the rename undoes");
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        assert_eq!(
+            clip.name(),
+            original_name,
+            "undo restores the original name"
+        );
+        Ok(())
+    }
+
+    /// WI-RELABEL-77: whitespace-only drafts reject with nothing written,
+    /// and Escape cancels the entry with nothing written.
+    #[test]
+    fn inspector_name_rejects_whitespace_and_cancels_cleanly() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let original_name = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip]
+            .name()
+            .to_owned();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("inspector-name");
+        rt.frame(0.016);
+        rt.paste("   ");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        assert_eq!(clip.name(), original_name, "whitespace never writes");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "a rejected draft is not an edit"
+        );
+        assert!(
+            rt.find("inspector-name-entry").is_some(),
+            "the rejected draft stays open for correction"
+        );
+        // Escape cancels: the draft closes with nothing written.
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        assert!(
+            rt.find("inspector-name-entry").is_none(),
+            "Escape cancels the entry"
+        );
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        assert_eq!(clip.name(), original_name, "cancellation writes nothing");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "cancellation is not an edit"
+        );
+        Ok(())
+    }
+
+    /// WI-RELABEL-77: the renamed clip name survives save and reopen
+    /// exactly, with the clip id intact across the round trip.
+    #[test]
+    fn inspector_name_survives_save_and_reopen() -> anyhow::Result<()> {
+        use std::fs;
+        let original =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
+        let temp =
+            std::env::temp_dir().join(format!("rune-relabel-{}", rizz_core::ProjectId::new()));
+        fs::create_dir(&temp)?;
+        for entry in fs::read_dir(&original)? {
+            let entry = entry?;
+            if entry.path().is_file() {
+                fs::copy(entry.path(), temp.join(entry.file_name()))?;
+            }
+        }
+        let source = temp.join("Afterglow.rizz.json");
+        let song = Score::load(&source, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 900., 200., 1.);
+                el().size(900., 200.).child(p.detail(s, 900., 200.))
+            },
+            (900., 200.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        rt.click("inspector-name");
+        rt.frame(0.016);
+        rt.paste("Reopened take");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clip_id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        let saved = temp.join("Renamed.rizz");
+        rt.state.song.ctl.save_as_verified(&saved)?;
+        drop(rt);
+        // Reopen: the name is exactly as typed, on the same clip id.
+        let reopened = Score::load(&saved, true)?;
+        let track = &reopened.doc().tracks()[0];
+        let clip = track
+            .clips()
+            .iter()
+            .find(|c| c.id() == clip_id)
+            .expect("the clip id survives the round trip");
+        assert_eq!(
+            clip.name(),
+            "Reopened take",
+            "the exact typed name survives save and reopen"
+        );
         Ok(())
     }
 

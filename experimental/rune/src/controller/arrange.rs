@@ -12,6 +12,8 @@ use super::DocumentController;
 
 enum Change {
     Fades,
+    // The display name: no placement, no membership, no pair interaction.
+    Rename,
     Placement,
     // Split, duplicate and delete change the set of IDs.
     Membership,
@@ -128,9 +130,10 @@ impl DocumentController {
                 "unlink the clip before splitting, duplicating or deleting it"
             );
         }
-        if !matches!(change, Change::Fades) {
+        if !matches!(change, Change::Fades | Change::Rename) {
             // The OTHER clip may own the pair marker. Even inserting a third
-            // clip in the overlap can invalidate a comp or crossfade.
+            // clip in the overlap can invalidate a comp or crossfade. A pure
+            // rename moves nothing, so pairs cannot invalidate.
             ensure!(
                 !self.track_has_pairs(track),
                 "resolve track comps and crossfades before changing clip placement"
@@ -321,6 +324,40 @@ impl DocumentController {
         tracks[lane] = std::sync::Arc::new((*tracks[lane]).clone().with_clips(clips));
         let next = std::sync::Arc::new((**doc).clone().with_tracks(tracks));
         self.commit_placement(next, &[clip].into(), "Slip Clip")
+    }
+
+    /// Rename a clip exactly as typed: the display label only. The clip's
+    /// identity, its embedded MIDI and the source file's own name all stay
+    /// exactly as they were - a rename never rewrites media metadata. Core
+    /// has no rename command, so the replacement document is built directly
+    /// and travels as one undo entry with the clip's identity intact.
+    pub fn rename_clip(&mut self, clip: ClipId, name: &str) -> Result<()> {
+        ensure!(
+            !name.trim().is_empty() && !name.contains(char::is_control),
+            "Enter a single-line clip name"
+        );
+        let name = name.trim();
+        let current = self.arrange_clip(clip, Change::Rename)?;
+        if current.name() == name {
+            return self.audio.ensure_ready();
+        }
+        let doc = self.project();
+        let mut tracks = doc.tracks().to_vec();
+        let lane = tracks
+            .iter()
+            .position(|t| t.clip(clip).is_some())
+            .context("clip not found")?;
+        let mut clips = Vec::with_capacity(tracks[lane].clips().len());
+        for c in tracks[lane].clips() {
+            if c.id() == clip {
+                clips.push(std::sync::Arc::new((**c).clone().with_name(name)));
+            } else {
+                clips.push(c.clone());
+            }
+        }
+        tracks[lane] = std::sync::Arc::new((*tracks[lane]).clone().with_clips(clips));
+        let next = std::sync::Arc::new((**doc).clone().with_tracks(tracks));
+        self.commit_placement(next, &[clip].into(), "Rename Clip")
     }
 
     /// Set both fade lengths in ticks and their shared shape.
