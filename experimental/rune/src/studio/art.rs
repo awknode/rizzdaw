@@ -66,7 +66,16 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
             let can_split =
                 editable && !multi && clip.start().get() < position && position < clip.end().get();
             let step = s.drag_step_name();
-            vec![
+            // The overlap the clip participates in, as either member. Its
+            // length is derived geometry — the only length a crossfade can
+            // ever have — and the pair state reads off the incoming clip.
+            let overlap = rizzdaw_rune::controller::overlaps(track.clips())
+                .into_iter()
+                .find(|ov| {
+                    let clips = track.clips();
+                    clips[ov.left].id() == clip.id() || clips[ov.left + 1].id() == clip.id()
+                });
+            let mut entries = vec![
                 Menu::item("ctx-clip-cut", "Cut", "Ctrl+X", editable),
                 Menu::item("ctx-clip-copy", "Copy", "Ctrl+C", editable),
                 Menu::item("ctx-clip-duplicate", "Duplicate", "Ctrl+D", editable),
@@ -80,6 +89,24 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                     editable && multi,
                 ),
                 Menu::item("ctx-clip-loop", "Loop clip", "", editable),
+            ];
+            if let Some(ov) = overlap {
+                let length = ov.end - ov.start;
+                entries.push(Menu::item(
+                    "ctx-clip-crossfade",
+                    format!(
+                        "{}  ·  {length} ticks",
+                        if ov.paired {
+                            "Remove crossfade"
+                        } else {
+                            "Crossfade overlap"
+                        }
+                    ),
+                    "",
+                    editable,
+                ));
+            }
+            entries.extend([
                 Menu::separator(),
                 Menu::item(
                     "ctx-clip-start-earlier",
@@ -105,7 +132,8 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                     "",
                     editable,
                 ),
-            ]
+            ]);
+            entries
         }
         Some(ctxmenu::Target::Track) => {
             let Some(track) = s.song.doc().tracks().get(s.track) else {
@@ -208,6 +236,7 @@ fn arrangement_execute(s: &mut Studio, _tx: &mut rune::Tx, key: &str, target: &c
         "ctx-clip-split" => s.apply_action("split"),
         "ctx-clip-consolidate" => super::bounce::consolidate(s),
         "ctx-clip-loop" => s.apply_action("loop-clip"),
+        "ctx-clip-crossfade" => super::comp::crossfade(s),
         "ctx-clip-start-earlier" => s.apply_action("start-earlier"),
         "ctx-clip-start-later" => s.apply_action("start-later"),
         "ctx-clip-end-earlier" => s.apply_action("end-earlier"),
@@ -1599,6 +1628,49 @@ impl Palette {
                 }
                 body = body.child(item);
             }
+            // Adjacent-overlap transitions: every isolated partial overlap on
+            // the lane marks its span once, above the clips. A plain dim zone
+            // is an unpaired overlap — the crossfade candidate — and the
+            // accent X is an active equal-power pair. The zone is passive:
+            // hit-testing stays with the clips beneath it, and the context
+            // menu carries the pair state and length textually.
+            for ov in rizzdaw_rune::controller::overlaps(t.clips()) {
+                let zl = ((ov.start as f32 - left) * ppt).clamp(0., width);
+                let zr = ((ov.end as f32 - left) * ppt).clamp(0., width);
+                if zr - zl < 1. {
+                    continue;
+                }
+                let zw = zr - zl;
+                let ch = rh - 6. * u;
+                let right = t.clips()[ov.left + 1].id();
+                let mut zone = Shape::new().rect(
+                    [0., 0., zw, ch],
+                    if ov.paired {
+                        self.accent.alpha(0.10)
+                    } else {
+                        self.ink.alpha(0.06)
+                    },
+                );
+                if ov.paired {
+                    let slope = self.accent.alpha(0.85);
+                    zone = zone.stroke([[0., 0.], [zw, ch]], 1.4 * u, slope).stroke(
+                        [[zw, 0.], [0., ch]],
+                        1.4 * u,
+                        slope,
+                    );
+                }
+                body = body.child(
+                    canvas(zone.view_box(zw, ch))
+                        .key(if ov.paired {
+                            format!("clip-xfade-{right}")
+                        } else {
+                            format!("clip-overlap-{right}")
+                        })
+                        .size(zw, ch)
+                        .absolute(x + zl, y + 3. * u)
+                        .a11y_hidden(),
+                );
+            }
         }
         for (n, &[gx, gy, gw, gh]) in s.edit.ghost.iter().flatten().enumerate() {
             body = body.child(
@@ -2893,6 +2965,194 @@ mod tests {
         assert_eq!(
             restored, before,
             "after one undo the zoomed waveform is exactly the original"
+        );
+        Ok(())
+    }
+
+    // Carbon break's second clip shifted left so it overlaps the first clip's
+    // tail by 1920 ticks — an isolated partial overlap, the only geometry a
+    // crossfade can ever attach to.
+    fn arrangement_overlap_runtime(
+        configure: impl FnOnce(&mut serde_json::Value),
+    ) -> anyhow::Result<Runtime<Studio>> {
+        let dir = std::env::temp_dir().join(format!("xfade-art-{}", rizz_core::ClipId::new()));
+        std::fs::create_dir(&dir)?;
+        let mut file: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../examples/afterglow/Afterglow.rizz.json"
+        ))?;
+        file["project"]["tracks"][0]["clips"][1]["start_ticks"] = serde_json::json!(5760);
+        configure(&mut file);
+        let path = dir.join("test.rizz.json");
+        std::fs::write(&path, serde_json::to_vec(&file)?)?;
+        for (wav, bytes) in [
+            (
+                "break.wav",
+                &include_bytes!("../../../../examples/afterglow/break.wav")[..],
+            ),
+            (
+                "sub.wav",
+                &include_bytes!("../../../../examples/afterglow/sub.wav")[..],
+            ),
+            (
+                "chords.wav",
+                &include_bytes!("../../../../examples/afterglow/chords.wav")[..],
+            ),
+            (
+                "glass.wav",
+                &include_bytes!("../../../../examples/afterglow/glass.wav")[..],
+            ),
+        ] {
+            std::fs::write(dir.join(wav), bytes)?;
+        }
+        let song = Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1100., 620., 1.);
+                el().size(1100., 620.)
+                    .child(p.arrangement(s, 1000., 620.).absolute(0., 0.))
+            },
+            (1100., 620.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn overlap_clip_center(rt: &Runtime<Studio>, index: usize) -> (f32, f32) {
+        let id = rt.state.song.doc().tracks()[0].clips()[index].id();
+        let key = format!("clip-{id}");
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key.as_str()))
+            .expect("overlap fixture clip is visible");
+        (
+            element.rect[0] + element.rect[2] * 0.5,
+            element.rect[1] + element.rect[3] * 0.5,
+        )
+    }
+
+    #[test]
+    fn overlap_zone_and_menu_expose_length_and_pair_state() -> anyhow::Result<()> {
+        let mut rt = arrangement_overlap_runtime(|_| {})?;
+        rt.frame(0.);
+        let clips = rt.state.song.doc().tracks()[0].clips();
+        let (a, b) = (clips[0].id(), clips[1].id());
+        let (overlap_key, xfade_key) = (format!("clip-overlap-{b}"), format!("clip-xfade-{b}"));
+        assert!(
+            rt.find(&overlap_key).is_some(),
+            "an unpaired isolated overlap marks its zone"
+        );
+        assert!(
+            rt.find(&xfade_key).is_none(),
+            "no crossfade marker before pairing"
+        );
+        let (x, y) = overlap_clip_center(&rt, 1);
+        right_click(&mut rt, x, y);
+        let item = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-clip-crossfade"))
+            .expect("clip menu carries the overlap crossfade entry");
+        let label = item.label.clone().unwrap_or_default();
+        assert!(
+            label.contains("Crossfade overlap"),
+            "unpaired state is named honestly: {label}"
+        );
+        assert!(
+            label.contains("1920"),
+            "the entry exposes the overlap length in ticks: {label}"
+        );
+        assert!(!item.disabled, "the pair can be created here");
+        rt.click("ctx-clip-crossfade");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let json = rt.state.song.doc().tracks()[0]
+            .clip(b)
+            .expect("clip b")
+            .passthrough()
+            .as_json()
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            json.contains(&a.to_string()),
+            "the incoming clip now points at the outgoing clip: {json}"
+        );
+        assert!(
+            rt.find(&xfade_key).is_some(),
+            "the paired overlap is marked as a crossfade"
+        );
+        assert!(
+            rt.find(&overlap_key).is_none(),
+            "the unpaired marking is gone once paired"
+        );
+        let (x, y) = overlap_clip_center(&rt, 1);
+        right_click(&mut rt, x, y);
+        let item = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("ctx-clip-crossfade"))
+            .expect("crossfade entry still present");
+        let label = item.label.clone().unwrap_or_default();
+        assert!(
+            label.contains("Remove crossfade") && label.contains("1920"),
+            "the paired state and length are exposed: {label}"
+        );
+        assert!(
+            rt.state.song.ctl.undo()?,
+            "exactly one undo reverses the pair"
+        );
+        rt.invalidate();
+        rt.frame(0.016);
+        assert!(
+            rt.find(&overlap_key).is_some(),
+            "undo returns the zone to its unpaired marking"
+        );
+        assert!(
+            !rt.state.song.ctl.undo_stack().can_undo(),
+            "the pair toggle is a single undo step"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn locked_overlap_clip_is_never_rewritten_by_the_menu_action() -> anyhow::Result<()> {
+        let mut rt = arrangement_overlap_runtime(|file| {
+            file["project"]["tracks"][0]["clips"][1]["locked"] = serde_json::json!(true);
+        })?;
+        rt.frame(0.);
+        let b = rt.state.song.doc().tracks()[0].clips()[1].id();
+        let original = rt.state.song.doc().tracks()[0]
+            .clip(b)
+            .expect("clip b")
+            .passthrough()
+            .clone();
+        let (x, y) = overlap_clip_center(&rt, 1);
+        right_click(&mut rt, x, y);
+        assert!(
+            rt.find("ctx-clip-crossfade").is_some(),
+            "the overlap entry is visible even when the pair is protected"
+        );
+        rt.click("ctx-clip-crossfade");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0]
+                .clip(b)
+                .expect("clip b")
+                .passthrough(),
+            &original,
+            "a locked clip's metadata is byte-identical after the refused action"
+        );
+        assert!(
+            !rt.state.song.ctl.undo_stack().can_undo(),
+            "the refusal commits nothing"
+        );
+        assert!(
+            !rt.state.notice.is_empty(),
+            "the refusal is explained to the user"
+        );
+        assert!(
+            rt.find(&format!("clip-xfade-{b}")).is_none(),
+            "no crossfade is ever drawn on a protected pair"
         );
         Ok(())
     }

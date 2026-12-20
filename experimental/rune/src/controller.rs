@@ -21,6 +21,7 @@ mod ingest;
 mod macro_lanes;
 mod mix;
 mod notes;
+pub use comp::{Overlap, overlaps};
 pub use notes::{Grid, Note};
 pub mod plugins;
 mod project;
