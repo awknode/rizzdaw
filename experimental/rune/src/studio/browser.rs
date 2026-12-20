@@ -1568,6 +1568,9 @@ fn draw_waveform(p: &Palette, data: &PreviewData, width: f32, height: f32, posit
     shape.rect([cursor, 0., 1.5, height], p.ink)
 }
 
+// Slider and gap (14 + 10), then two button rows (28 + 8 each).
+const DOCK_PREVIEW_ACTIONS_H: f32 = 96.;
+
 /// Dock controls must fit the real allocated height; a hidden full page
 /// leaves invisible hit targets over the editor below the browser.
 fn dock_preview(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
@@ -1580,7 +1583,9 @@ fn dock_preview(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
     let forge = s.browser.selected_forge;
     let playing = s.browser.preview.is_playing();
     let inner = width - 16. * u;
-    let y = height - 36. * u;
+    let volume_y = height - DOCK_PREVIEW_ACTIONS_H * u;
+    let top = volume_y + 24. * u;
+    let y = top + 36. * u;
     if let Some(preset) = forge {
         let lane = s.track;
         let owner = s.song.doc().tracks().get(lane);
@@ -1656,60 +1661,46 @@ fn dock_preview(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
             );
         }
     }
-    if units >= 76. {
-        let top = y - 36. * u;
-        panel = panel
-            .child(
-                p.control(
-                    "browser-play",
-                    if playing { "Stop" } else { "Play" },
-                    62.,
-                    playing,
-                    |s| s.browser.preview.toggle_playback(!s.null),
-                )
-                .absolute(8. * u, top),
+    let volume = s.browser.preview.volume().clamp(0., 1.);
+    panel = panel
+        .child(
+            p.control(
+                "browser-play",
+                if playing { "Stop" } else { "Play" },
+                62.,
+                playing,
+                |s| s.browser.preview.toggle_playback(!s.null),
             )
-            .child(
-                p.control(
-                    "browser-loop",
-                    "Loop",
-                    56.,
-                    s.browser.preview.looping(),
-                    |s| {
-                        let enable = !s.browser.preview.looping();
-                        s.browser.preview.set_looping(enable);
-                    },
-                )
-                .absolute(76. * u, top),
+            .absolute(8. * u, top),
+        )
+        .child(
+            p.control(
+                "browser-loop",
+                "Loop",
+                56.,
+                s.browser.preview.looping(),
+                |s| {
+                    let enable = !s.browser.preview.looping();
+                    s.browser.preview.set_looping(enable);
+                },
             )
-            .child(
-                p.control("browser-clear", "Clear", 56., false, |s| {
-                    s.browser.preview.clear();
-                    s.browser.selected_path = None;
-                    s.browser.selected_media = None;
-                    s.browser.selected_forge = None;
-                })
-                .absolute(138. * u, top),
-            );
-    }
-    if units >= 103. {
-        let title = forge
-            .map(str::to_owned)
-            .or_else(|| s.browser.preview.selected_path().map(path_name))
-            .unwrap_or_else(|| "Preview".into());
-        panel = panel.child(
-            p.label(short(&title, (inner / u / 8.) as usize), 12., 700., p.ink)
-                .absolute(8. * u, 5. * u),
-        );
-    }
-    if units >= 135. {
-        let volume = s.browser.preview.volume().clamp(0., 1.);
-        panel = panel.child(
+            .absolute(76. * u, top),
+        )
+        .child(
+            p.control("browser-clear", "Clear", 56., false, |s| {
+                s.browser.preview.clear();
+                s.browser.selected_path = None;
+                s.browser.selected_media = None;
+                s.browser.selected_forge = None;
+            })
+            .absolute(138. * u, top),
+        )
+        .child(
             el().key("browser-preview-volume")
                 .role("slider")
                 .label("Preview volume")
                 .size(inner, 14. * u)
-                .absolute(8. * u, y - 60. * u)
+                .absolute(8. * u, volume_y)
                 .fill(p.grid)
                 .on_drag(|s: &mut Studio, d: &mut rune::Drag, tx: &mut Tx| {
                     s.browser
@@ -1719,6 +1710,19 @@ fn dock_preview(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
                     tx.instant();
                 })
                 .child(el().size(inner * volume, 14. * u).fill(p.accent)),
+        );
+    if volume_y >= 26. * u {
+        let title = forge
+            .map(str::to_owned)
+            .or_else(|| s.browser.preview.selected_path().map(path_name))
+            .unwrap_or_else(|| "Preview".into());
+        panel = panel.child(
+            p.label(title, 12., 700., p.ink)
+                .key("browser-dock-preview-title")
+                .max_lines(1)
+                .elide_middle()
+                .size(inner, 16. * u)
+                .absolute(8. * u, 5. * u),
         );
     }
     if units >= 156.
@@ -1744,9 +1748,7 @@ fn dock_preview(s: &Studio, p: &Palette, width: f32, height: f32) -> El {
 }
 
 fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El {
-    // WI-LAYOUT-06: this panel serves both the full browser page and the
-    // original dock, where the zone is a height-capped fraction of the side
-    // panel. The layout therefore anchors the action stack — transport,
+    // WI-LAYOUT-06: the full browser page anchors the action stack — transport,
     // volume and drop target — to the bottom so the controls can never be
     // clipped or spilled into the editor below, while the waveform takes
     // whatever room remains. Long file names elide to the inner width
@@ -2469,7 +2471,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         || s.browser.selected_path.is_some()
         || s.browser.preview.current().is_some();
     let after_rows = h - rows_y - 18. * u - row_h;
-    let preview_h = if wants_preview && after_rows >= 96. * u {
+    let preview_h = if wants_preview && after_rows >= DOCK_PREVIEW_ACTIONS_H * u {
         (232. * u).min(after_rows)
     } else {
         0.0
@@ -3596,6 +3598,10 @@ mod tests {
 
     fn select_first_row(rt: &mut Runtime<Studio>) {
         let (x, y) = rt.find("browser-row-0").expect("row visible");
+        // At 560 the viewport shows only the top of the first row. Its
+        // unclipped centre would click the status line instead.
+        let (_, viewport_y) = rt.find("browser-rows-viewport").expect("rows viewport");
+        let y = y.min(viewport_y);
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         for _ in 0..12 {
@@ -3605,25 +3611,15 @@ mod tests {
 
     #[test]
     fn dock_preview_actions_stay_inside_the_zone_at_short_heights() -> anyhow::Result<()> {
-        // WI-LAYOUT-06: the docked preview pinned its contents at fixed
-        // offsets built for the full browser page. In the original dock the
-        // zone is a fraction of the side panel, so the transport, volume and
-        // target controls rendered past the dock bottom and into the editor.
-        for height in [720.0, 620.0, 560.0] {
-            let song_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../examples/afterglow/Afterglow.rizz.json");
-            let mut studio = Studio::new(crate::Score::load(&song_path, true)?);
-            let config = std::env::temp_dir().join(format!(
-                "rizzdaw-browser-layout-test-{}-{height}",
-                std::process::id()
-            ));
-            std::fs::create_dir_all(&config)?;
-            studio.browser = State::new(&config);
-            studio.browser.mode = Mode::Project;
-            let mut rt = Runtime::new(studio, crate::view, (1280., height), Env::new(true, 1.));
+        // WI-LAYOUT-06: with the default editor open, 720 leaves 113 points
+        // for the preview. At 703 the full action stack just fits beside a
+        // complete list row; one point shorter and the list takes priority.
+        for height in [729., 720., 703., 702., 620., 560.] {
+            let (mut rt, config) = isolated_at((1280., height))?;
             rt.state.layout.browser_open = true;
             rt.frame(0.);
             select_first_row(&mut rt);
+            assert!(rt.state.browser.selected_path.is_some(), "row at {height}");
 
             let dock = rect_of(&rt, "browser-dock").expect("dock renders");
             let dock_bottom = dock[1] + dock[3];
@@ -3656,12 +3652,12 @@ mod tests {
                 }
             }
 
-            if height >= 720. {
+            if height >= 703. {
                 // Sticky actions: whenever the zone mounts at realistic
                 // heights every action is present and inside it — the
                 // waveform, captions and titles yield before the actions do.
-                let zone =
-                    rect_of(&rt, "browser-dock-preview").expect("preview zone mounts at 720");
+                let zone = rect_of(&rt, "browser-dock-preview")
+                    .unwrap_or_else(|| panic!("preview zone mounts at {height}"));
                 assert!(
                     zone[1] >= dock[1] && zone[1] + zone[3] <= dock_bottom + 0.5,
                     "the preview zone itself stays inside the dock: {zone:?} dock {dock:?}"
@@ -3674,6 +3670,20 @@ mod tests {
                         "{key} stays inside the preview zone at {height}: rect {rect:?} zone {zone:?}"
                     );
                 }
+                assert!(viewport[3] >= 34. && viewport[1] + viewport[3] <= zone[1]);
+                let volume = rect_of(&rt, "browser-preview-volume").unwrap();
+                let play = rect_of(&rt, "browser-play").unwrap();
+                let target = rect_of(&rt, "browser-target-arrange").unwrap();
+                assert!(volume[3] >= 14. && volume[1] + volume[3] <= play[1]);
+                assert!(play[1] + play[3] <= target[1]);
+                let title = rect_of(&rt, "browser-dock-preview-title");
+                assert_eq!(title.is_some(), height >= 729.);
+                if let Some(title) = title {
+                    assert!(title[1] >= zone[1] && title[1] + title[3] <= volume[1]);
+                }
+            } else {
+                assert!(rect_of(&rt, "browser-dock-preview").is_none());
+                assert!(keys.into_iter().all(|key| rect_of(&rt, key).is_none()));
             }
             drop(rt);
             std::fs::remove_dir_all(&config)?;
