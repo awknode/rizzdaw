@@ -4,11 +4,11 @@
 
 [Live inbox](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091) · [Receipt protocol](091-next-wave.md#assignment-receipts) · [Earlier claims and results](https://github.com/mojomast/rizzdaw/blob/2687dfaddee9ae474d53e67eaf55cd3680b81180/docs/handoff/091-queue.md) · [One C1 checklist](091-convergence.md)
 
-**Standing self-dispatch.** One primary per role. A newer valid claim takes precedence over the snapshot. Take the first eligible READY at completion/blockage; a runnable consumer handoff can preempt at that boundary. If blocked use the independent fallback. No owner wait. Issue one `ACK <ID> <receiver role> <full source SHA> STARTED` or `BLOCKED — reason` on the section PR only at actual start or blockage. ACTIVE means assigned; only a receiver receipt confirms start. Skip existing results, preserve branches and unpublished work. Keep ≥4 ready plus one fallback per role. Refill at each handoff, immediately below two.
+**Standing self-dispatch.** One primary per role. A newer valid claim takes precedence over the snapshot. Take the first eligible READY at completion/blockage; a runnable consumer handoff can preempt at that boundary. If blocked use the independent fallback. No owner wait. Issue one `ACK <ID> <receiver role> <full source SHA> STARTED` or `BLOCKED — reason` on the section PR only at actual start or blockage. ACTIVE means assigned; only a receiver receipt confirms start. Skip existing results, preserve branches and unpublished work.
 
 First alias is receipt source; other aliases are available inputs. Each READY can start from those inputs alone, even if another row is blocked. Build on your own compatible successor, reporting parent, changes, focused checks and runnable pin. Keep the shared implementation; host routing, focus, publication and history stay in the adapter. No merges, tags, rewrites, distribution or packaging cycle. Frozen C1 `251cba2f` / `f2958f1e…19e5` and PUBLICATION HOLD stand. RizzForge suspended.
 
-**Capacity update (supersedes the minimum above):** eight executable READY plus two independent FALLBACK per role. Refill at handoff, urgently below four. Skip completed or superseded rows even if newer than this snapshot. Apply the next assignment at the boundary without waiting. Use warm targets and serialize heavy work. Each section's programme spans multiple independently startable rows.
+**Capacity:** eight executable READY plus two independent FALLBACK per role. Refill at handoff, urgently below four. Skip completed or superseded rows even if newer than this snapshot. Apply the next assignment at the boundary without waiting. Use warm targets and serialize heavy work. Each section's programme spans multiple independently startable rows.
 
 **Programmes:** WI: native interaction → gesture safety → reopening. QA: adversarial Windows input → recovery → delivery. Plugin: VST3 automation → host lifecycle → portability and cost. Interface: units → visual feedback → accessibility vectors. RE: independent musical witnesses → fault injection → scale. Linux: [principal backlog](091-principal.md) and combined host/engine integration. Never duplicate another lane's implementation.
 
@@ -101,8 +101,8 @@ Own `task/forge-plugin`, VST3 host adapters, native editor and host fixtures. Pr
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-STACK-65 | ACTIVE | E | [After PL-DEPTH-52](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7880101473) mount shared stack visual in VST3, verify editor resize, displayed values and unchanged DSP. | QA |
-| PL-EXPR-66 | READY | H | Compare VST3 first attack with cold Studio bend, wheel and pressure plus last-writer reset. Check offsets 0 and 1 against the warm steady state. | Linux |
+| PL-EXPR-66 | ACTIVE | H | [After PL-STACK-65](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7880285728) compare VST3 first attack with cold Studio bend, wheel and pressure plus last-writer reset. Check offsets 0 and 1 against the warm steady state. | Linux |
+| PL-COINCIDE-67 | READY | H | Resolve duplicate-point precedence at one offset for simultaneous cutoff and expression, including a note-on and state capture on that block. Compare split and contiguous ABI runs. | Linux |
 | PL-REPLACE-53 | READY | B | Shared replacement confirmation: protect dirty host state on same-name imports, cancel and editor reopen. | QA |
 | PL-PEAK-54 | READY | B | Shared measured clipping hold/reset per instance, no gain changes. | QA |
 | PL-LEGACY-55 | READY | H | Audit raw self-contained patches, explicit rejection of invalid envelope and absent named program. | Linux |
@@ -146,8 +146,8 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-IDENTITY-242 | ACTIVE | H | [Rename only a valid embedded patch identity](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880165606), require exactly one changed field and compare CLI export PCM with original. Negative: absent patch must refuse unattended render. | Linux |
-| RE-ATTRIB-244 | READY | H | Measurement-only successor `38b9ab1cb67d54e9a486539a469d265e3a3eadd3`: serialized release forge_capacity --attribute, retain hashes and reverse-order percentiles for queue, timbre and expression attribution. | Linux |
+| RE-MARKER-245 | ACTIVE | H | [Engineering successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880277310) `4a23ac7ee01899a7305d8dc6af3d4b721e869753`: malformed live markers, Studio admission and CLI refusal, source preservation. Carry [242](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880254287). | Linux |
+| RE-PAIR-246 | READY | H | [Test-only successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880305574) `b946435e5fce16cfe726fe897494dc1d87689157`: alternating control cache vs canonical output, guarded stereo and release timing. Carry [244](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880284868). | Linux |
 | RE-LATE-243 | READY | H | Late drum onset at a non-integral bar offset: compare 44.1 vs 48 kHz over 32 placements; quantify cumulative drift vs per-bar rounding. | Linux |
 | RE-NEST-229 | READY | K | Nested groups, parallel dry and PDC: compare single-pass output vs T for fractional-bar trim. | Linux |
 | RE-PULSE-230 | READY | K | Echo/reverb impulse across pre-roll, verify first and last 4096 master samples vs full render and each tap length. | Linux |

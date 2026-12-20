@@ -4,9 +4,9 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 
 | Work | Existing implementation → next decision → adoption evidence |
 |---|---|
-| LX-R6-119 | Combine track monitor, tempo-aware verified drum reprints, bank compatibility and streaming taps. Resolve focused failures before a single independent handoff. |
-| LX-RANGE-120 | Extend existing Lane and macro transactions → grouped range operations, exact values, arrangement preview → undo, stale edit refusal, reopen and render. |
-| LX-MATRIX-121 | Expand forge_capacity and accepted 256 baseline → separate idle, tails, FX and voice work → rates, deadlines, memory and guarded callback measurements on musical workloads. |
+| LX-COST-131 | Attribute automation cost on sustained chords → compare block-local control bases to full refresh at each sample → require matched samples, allocator guards and paired deadlines before adoption. |
+| LX-DENSITY-133 | Bound automation redraw at high point counts → retain exact step changes and visible endpoints across zoom → measure frame budget and verify navigation and clip hits. |
+| LX-CARRIER-132 | Follow legacy mix offsets through nested buses and delayed sends → display physical units separately from Gain/Pan insert automation → preserve saved levels and dry source identity. |
 | LX-POOL-122 | Inspect scheduler fixtures and graph dependencies → isolated fixed-worker prototype with bounded fallback → require deterministic summation, no callback waits, better p99 under contention. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-FREEZE-124 | Follow existing thaw metadata and direct rack ownership → determine dependency closure and tail span → offline parity, lower active work and original MIDI on thaw. |
