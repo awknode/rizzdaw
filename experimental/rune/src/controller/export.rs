@@ -855,6 +855,98 @@ mod tests {
         right: TrackId,
     }
 
+    #[test]
+    fn split_print_tracks_stereo_phase_through_repeat_skip_and_aligned_undo() -> Result<()> {
+        use crate::controller::Audio;
+        use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+        use rizz_core::edit::TrimEdge;
+
+        let dir = Folder::new()?;
+        let path = DocumentController::create(&dir.0.join("Cut clock.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        ctl.set_tempo(120.)?;
+        let track = ctl.project().tracks()[0].id();
+        let wav = dir.0.join("Phase.wav");
+        let mut writer = hound::WavWriter::create(
+            &wav,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 48_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        // Distinct slopes and signs expose a repeated frame even near EOF.
+        for i in 0..192_000 {
+            writer.write_sample((4000 + i % 997 * 9) as i16)?;
+            writer.write_sample((-3000 - i % 571 * 13) as i16)?;
+        }
+        writer.finalize()?;
+        let original = fs::read(&wav)?;
+        let clip = ctl.import_audio(&wav, track, 17)?;
+        ctl.trim_clip(clip, TrimEdge::End, -7663)?;
+        ctl.slip_clip(clip, 7663)?;
+        let backend = FakeBackend::new();
+        let mut device = FakeDevice::new("split", "Split");
+        device.rates = vec![44_100];
+        device.current_rate = 44_100;
+        backend.add_device(device);
+        backend.set_default(Some("split"));
+        ctl.audio = Audio::with_backend(
+            ctl.project(),
+            ctl.source(),
+            false,
+            &mut vec![],
+            Box::new(backend),
+        )?;
+        assert_eq!(ctl.render_rate(), 44_100);
+        let print = |ctl: &DocumentController| -> Result<_> {
+            let file = ctl.export_wav_with(WavRange::Ticks(0, 36), WavDepth::Float32)?;
+            Ok(decode_file(&file)?.buffer)
+        };
+        // 425 native frames remain. Both placements play 390 frames. At
+        // tick 17 the extra scheduled frame was silent before the split.
+        for (start, cut, seam, delta) in [(17, 18, 413, 0_i64), (17, 19, 436, -1), (16, 17, 390, 1)]
+        {
+            if start == 16 {
+                ctl.move_clip(clip, -1)?;
+            }
+            let doc = ctl.project().clone();
+            let depth = ctl.undo_stack().undo_len();
+            let before = print(&ctl)?;
+            let (left, right) = ctl.preview_split(clip, cut)?;
+            let a = ctl.audio_window(&left).unwrap();
+            let b = ctl.audio_window(&right).unwrap();
+            assert_eq!(a.splice_delta(b), Some(delta));
+            ctl.split_clip(clip, cut)?;
+            let after = print(&ctl)?;
+            assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+            assert_eq!(before.frames(), 827);
+            assert_eq!(after.frames(), before.frames());
+            for ch in 0..2 {
+                let x = before.channel(ch);
+                let y = after.channel(ch);
+                assert_eq!(&x[..seam], &y[..seam]);
+                assert!(x[seam].abs() > 0.01);
+                if delta != 0 {
+                    assert_ne!(x[seam], y[seam]);
+                }
+                for (i, &sample) in y.iter().enumerate().skip(seam) {
+                    let expected = x
+                        .get(i.checked_add_signed(delta as isize).unwrap())
+                        .copied()
+                        .unwrap_or(0.);
+                    assert_eq!(sample, expected, "tick {cut}, channel {ch}, frame {i}");
+                }
+            }
+            assert!(ctl.undo()?);
+            assert!(Arc::ptr_eq(&doc, ctl.project()));
+            assert_eq!(print(&ctl)?.channels(), before.channels());
+        }
+        assert_eq!(fs::read(&wav)?, original);
+        Ok(())
+    }
+
     fn fanout(pulses: &[usize]) -> Result<Fanout> {
         use crate::mixer::{Action, ReturnKind, SendSlot};
         use rizz_core::edit::DeviceTarget;
