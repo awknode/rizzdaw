@@ -70,9 +70,9 @@ fn pattern_strip(ui: &mut Ui, pattern: &LfoRatePatternView, height: f32) -> egui
     response
 }
 
-fn matrix_depth_detail(ui: &mut Ui, depth: &MatrixDepthView) {
+fn matrix_depth_detail(ui: &mut Ui, depth: &MatrixDepthView, width: f32) {
     let (rect, response) =
-        ui.allocate_exact_size(vec2(104., depth.bounds.height), egui::Sense::hover());
+        ui.allocate_exact_size(vec2(width, depth.bounds.height), egui::Sense::hover());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
         let line_height = 12.;
@@ -692,7 +692,7 @@ impl Editor {
                             row.depth.bounds.width,
                         );
                         apply_matrix_depth_accessibility(ui, &row.depth);
-                        matrix_depth_detail(ui, &row.depth);
+                        matrix_depth_detail(ui, &row.depth, row.depth_detail_bounds.width);
                         if self.matrix_button(ui, &row.remove) {
                             self.error = d.set_route_present(row.slot, false).err();
                         }
@@ -711,7 +711,7 @@ impl Editor {
                             row.depth.bounds.width,
                         );
                         apply_matrix_depth_accessibility(ui, &row.depth);
-                        matrix_depth_detail(ui, &row.depth);
+                        matrix_depth_detail(ui, &row.depth, row.depth_detail_bounds.width);
                         if self.matrix_button(ui, &row.remove) {
                             self.error = d.set_route_present(row.slot, false).err();
                         }

@@ -77,6 +77,7 @@ pub struct MatrixRouteFrame {
     pub via_bounds: LogicalRect,
     pub destination_bounds: LogicalRect,
     pub depth_bounds: LogicalRect,
+    pub depth_detail_bounds: LogicalRect,
     pub remove_bounds: LogicalRect,
 }
 
@@ -124,8 +125,14 @@ fn compact_route_frame(x: f32, y: f32, width: f32) -> MatrixRouteFrame {
             MATRIX_SECTION_CHOICE_HEIGHT,
         ),
         depth_bounds: LogicalRect::new(x, depth_y, depth.width, depth.height),
-        remove_bounds: LogicalRect::new(
+        depth_detail_bounds: LogicalRect::new(
             x + depth.width + MATRIX_SECTION_CONTROL_SPACING,
+            depth_y,
+            (width - depth.width - 96. - MATRIX_SECTION_CONTROL_SPACING * 2.).max(0.),
+            depth.height,
+        ),
+        remove_bounds: LogicalRect::new(
+            x + width - 96.,
             depth_y + (depth.height - MATRIX_SECTION_BUTTON_HEIGHT) * 0.5,
             96.,
             MATRIX_SECTION_BUTTON_HEIGHT,
@@ -138,7 +145,9 @@ fn expanded_route_frame(x: f32, y: f32, width: f32) -> MatrixRouteFrame {
     let height = matrix_row_height(false);
     let remove_width = 96.;
     let remove_x = x + width - remove_width;
-    let depth_x = remove_x - MATRIX_SECTION_CONTROL_SPACING - depth.width;
+    let detail_width = 104.;
+    let detail_x = remove_x - MATRIX_SECTION_CONTROL_SPACING - detail_width;
+    let depth_x = detail_x - MATRIX_SECTION_CONTROL_SPACING - depth.width;
     let choice_x = x + MATRIX_SECTION_SLOT_WIDTH + MATRIX_SECTION_CONTROL_SPACING;
     let choice_end = depth_x - MATRIX_SECTION_CONTROL_SPACING;
     let available = (choice_end - choice_x - MATRIX_SECTION_CONTROL_SPACING * 2.).max(0.);
@@ -168,6 +177,7 @@ fn expanded_route_frame(x: f32, y: f32, width: f32) -> MatrixRouteFrame {
             MATRIX_SECTION_CHOICE_HEIGHT,
         ),
         depth_bounds: LogicalRect::new(depth_x, y, depth.width, depth.height),
+        depth_detail_bounds: LogicalRect::new(detail_x, y, detail_width, depth.height),
         remove_bounds: LogicalRect::new(
             remove_x,
             y + (height - MATRIX_SECTION_BUTTON_HEIGHT) * 0.5,
@@ -335,6 +345,7 @@ pub struct MatrixRouteRowView {
     pub via: MatrixChoiceView,
     pub destination: MatrixChoiceView,
     pub depth: MatrixDepthView,
+    pub depth_detail_bounds: LogicalRect,
     pub remove: MatrixButtonView,
 }
 
@@ -577,6 +588,7 @@ pub fn matrix_section_view(
                 base + 2,
             )?,
             depth: matrix_depth(draft, slot, base_depth, row_frame.depth_bounds, base + 3)?,
+            depth_detail_bounds: row_frame.depth_detail_bounds,
             remove: button(
                 MatrixButtonAction::RemoveRoute,
                 slot,

@@ -2455,11 +2455,15 @@ fn preset_enter_pressed(ui: &Ui) -> bool {
 }
 
 fn feedback_depth(route: &crate::vm::forge::modulation::RouteFeedback<'_>) -> String {
-    crate::vm::forge::modulation::modulation_depth_display_text(
-        route.base_depth,
-        route.depth,
-        route.depth_overridden,
-    )
+    if route.depth_overridden {
+        crate::vm::forge::modulation::modulation_depth_display_text(
+            route.base_depth,
+            route.depth,
+            route.depth_overridden,
+        )
+    } else {
+        crate::vm::forge::modulation::modulation_depth_signed_text(route.depth)
+    }
 }
 
 fn destination_feedback(ui: &mut Ui, draft: &Draft, key: &str) {

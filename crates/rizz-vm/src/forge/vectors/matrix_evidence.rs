@@ -68,6 +68,7 @@ fn hit_geometry_valid(view: &MatrixSectionView) -> bool {
             row.via.bounds,
             row.destination.bounds,
             row.depth.bounds,
+            row.depth_detail_bounds,
             row.remove.bounds,
         ];
         if !inside(row.bounds, row.bounds)

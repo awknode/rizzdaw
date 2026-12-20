@@ -967,12 +967,12 @@ fn instrument_overview_shows_scalar_destination_feedback() {
         );
     h.run_steps(4);
     assert!(
-        h.query_all_by_label_contains("osc1.pos ← lfo1 depth 0.24")
+        h.query_all_by_label_contains("osc1.pos ← lfo1 depth +0.240")
             .count()
             > 0
     );
     assert!(
-        h.query_all_by_label_contains("filter1.cutoff ← lfo1 depth 0.27")
+        h.query_all_by_label_contains("filter1.cutoff ← lfo1 depth +0.270")
             .count()
             > 0
     );
@@ -1005,7 +1005,7 @@ fn instrument_page_shows_macro_routing_feedback() {
     h.run_steps(4);
     assert!(
         h.query_all_by_label_contains(
-            "macro8 → osc2.pos depth 0.20, filter1.cutoff scaling lfo1 depth 0.27"
+            "macro8 → osc2.pos depth +0.200, filter1.cutoff scaling lfo1 depth +0.270"
         )
         .count()
             > 0
@@ -1041,7 +1041,7 @@ fn mod_page_shows_live_source_destinations() {
         );
     h.run_steps(4);
     assert!(
-        h.query_all_by_label_contains("lfo1 → filter1.cutoff depth 0.27, osc1.pos depth 0.24")
+        h.query_all_by_label_contains("lfo1 → filter1.cutoff depth +0.270, osc1.pos depth +0.240")
             .count()
             > 0
     );
@@ -1589,8 +1589,8 @@ fn instrument_overview_modulation_card_is_visible_and_navigates() {
 fn detailed_sound_pages_show_contextual_destination_feedback() {
     let factory = rizz_dsp::forge::presets::find("Deep Diction").unwrap();
     for (page, feedback) in [
-        (Page::Oscillators, "osc1.pos ← lfo1 depth 0.24"),
-        (Page::Filter, "filter1.cutoff ← lfo1 depth 0.27"),
+        (Page::Oscillators, "osc1.pos ← lfo1 depth +0.240"),
+        (Page::Filter, "filter1.cutoff ← lfo1 depth +0.270"),
     ] {
         let draft = Draft::new(
             Target {
@@ -1656,7 +1656,7 @@ fn voice_routing_shows_glide_destination_feedback() {
         );
     h.run_steps(4);
     assert!(
-        h.query_all_by_label_contains("glide.time ← lfo1 depth 0.20")
+        h.query_all_by_label_contains("glide.time ← lfo1 depth +0.200")
             .count()
             > 0
     );
