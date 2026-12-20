@@ -3045,6 +3045,62 @@ fn matrix_section_vectors_cover_routes_depth_removal_full_invalid_and_cancel() {
 }
 
 #[test]
+fn matrix_inspection_vectors_cover_grouping_jump_overrides_and_delete_focus() {
+    let report = vectors::validate_matrix_inspection_vectors(target()).unwrap();
+    assert_eq!(report.inspection.total_route_count, 3);
+    assert_eq!(report.inspection.occupied_destination_count, 2);
+    assert_eq!(report.canonical_matrix_slot_order, [1, 5, 8]);
+    assert!(report.inspection_patch_unchanged);
+    assert!(report.jump_patch_unchanged);
+    assert_eq!(
+        report.destination_group_order,
+        ["filter1.cutoff", "osc1.pos"]
+    );
+    assert_eq!(report.filter_group_slots, [1, 5]);
+    assert_eq!(report.osc_group_slots, [8]);
+    assert_eq!(report.slot5_jump_target.row_index, 1);
+    assert_eq!(report.slot5_jump_target.row_number, 2);
+    assert_eq!(report.slot5_jump_target.first_focus_order, 6);
+    assert_eq!(report.slot5_jump_target.remove_focus_order, 10);
+    assert_eq!(report.slot5_via_preserved.as_deref(), Some("macro1"));
+    assert!(report.slot5_depth_overridden);
+    assert_eq!(
+        report.inspection.groups[0].entries[1].display_text,
+        "row 2 · macro2 via macro1 · effective -0.250 · preset -0.100"
+    );
+    assert_eq!(report.inspection.groups[0].entries[0].jump_focus_order, 17);
+    assert_eq!(report.removal_cases.len(), 3);
+    assert_eq!(
+        report.removal_cases[0]
+            .recovery
+            .as_ref()
+            .map(|recovery| recovery.focus_id.as_str()),
+        Some("matrix.8.source")
+    );
+    assert_eq!(
+        report.removal_cases[1]
+            .recovery
+            .as_ref()
+            .map(|recovery| recovery.focus_id.as_str()),
+        Some("matrix.5.source")
+    );
+    assert_eq!(
+        report.removal_cases[2]
+            .recovery
+            .as_ref()
+            .map(|recovery| recovery.focus_id.as_str()),
+        Some("matrix.1.add")
+    );
+    assert!(report.membership_mismatch_rejected);
+    assert!(report.removed_still_present_rejected);
+    assert!(report.duplicate_slots_rejected);
+    assert!(report.occupied_add_slot_rejected);
+    assert_eq!(report.full_matrix_first_jump_focus_order, 81);
+    assert_eq!(report.full_matrix_last_jump_focus_order, 96);
+    assert!(report.semantic_contract.contains("does not reorder routes"));
+}
+
+#[test]
 fn draft_compare_inspects_loaded_patch_without_mutating_or_applying() {
     use crate::forge::compare::{DraftCompare, DraftComparePhase};
 

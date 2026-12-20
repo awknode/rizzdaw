@@ -478,6 +478,25 @@ Implemented and covered by the embedded host harness:
   and no OS screen-reader plumbing is claimed. Each compact activation keeps
   existing host gesture pairing: exactly one dirty restart, no host
   automation and no additional undo/edit publication;
+- matrix destination inspection and deletion focus recovery: the VST3
+  Modulation page consumes the byte-exact IF-MATRIX-12 shared VM contract
+  (`c284c6bf10e59226d66a2072e2a32a941cca919e`, consumable VM tree
+  `f4123a2263aa3192cd7c14439b83ec57be93e74b`) to render read-only routes
+  grouped by canonical destination below the canonical matrix rows and Add
+  control. Inspection entries preserve matrix-slot order inside each
+  destination group and expose the shared signed effective/preset depth text;
+  activation focuses the original row's source control without reordering
+  routes, reconstructing via/depth state, writing the patch or publishing host
+  automation. Route deletion passes exact pre/post slot membership through the
+  shared recovery contract and lands on the surviving row source control (or
+  Add only when no rows remain), never another destructive Remove button, so
+  repeated Enter/Space cannot erase a route chain. Structural deletion keeps
+  canonical survivor rows and normalized `matrix.N.depth` override wires
+  intact, clears only the removed slot override, emits exactly one dirty
+  restart with no host parameter gesture, and the pre-removal structural
+  session state restores exactly. Host-owned undo publication, scrolling,
+  native focus objects and platform accessibility remain outside the shared
+  VM; no DSP or host-ID semantics changed;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

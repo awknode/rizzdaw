@@ -121,6 +121,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let matrix_inspection = match vectors::validate_matrix_inspection_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let audition_touch = match vectors::validate_audition_touch_vectors(target) {
         Ok(report) => report,
         Err(error) => {
@@ -208,6 +215,8 @@ fn main() {
             "oscillator_section_focus_count": oscillator_section.focus_order.len(),
             "lfo_section_focus_count": lfo_section.focus_order.len(),
             "matrix_section_row_count": matrix_section.compact.row_count,
+            "matrix_inspection_route_count": matrix_inspection.inspection.total_route_count,
+            "matrix_inspection_removal_case_count": matrix_inspection.removal_cases.len(),
             "audition_touch_control_count": audition_touch.control_count,
             "keybed_compact_key_count": keybed.compact_white_key_count + keybed.compact_black_key_count,
             "draft_compare_restore_focus_order": draft_compare.restore_focus_order,
@@ -232,6 +241,7 @@ fn main() {
             "oscillator_section": oscillator_section,
             "lfo_section": lfo_section,
             "matrix_section": matrix_section,
+            "matrix_inspection": matrix_inspection,
             "audition_touch": audition_touch,
             "keybed": keybed,
             "draft_compare": draft_compare,

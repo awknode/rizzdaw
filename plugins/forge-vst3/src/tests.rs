@@ -6712,6 +6712,11 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
         assert!(view.test_paint_has_text("1 of 16 modulation routes"));
         assert!(view.test_paint_has_text("effective +0.320"));
         assert!(view.test_paint_has_text("same as preset"));
+        assert!(view.test_paint_has_text("Inspect by destination"));
+        assert!(view.test_paint_has_text("matrix order unchanged"));
+        assert!(view.test_paint_has_text("filter1.cutoff · 1 route"));
+        assert!(view.test_paint_has_text("row 1 · lfo1"));
+        assert!(view.test_paint_has_text("Jump to row 1"));
 
         let patch_value = |key: &str| {
             let patch: serde_json::Value =
@@ -6773,6 +6778,23 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
         assert!(initial.get("via").is_none());
 
         recorder.0.borrow_mut().clear();
+        let patch_before_jump = plugin.control.lock().unwrap().patch_json.clone();
+        assert_eq!(geometry.inspection_jump_centers.len(), 1);
+        click(geometry.inspection_jump_centers[0], 0);
+        assert_eq!(
+            view.test_focused_control(),
+            90,
+            "inspection jump must focus the original canonical row source control"
+        );
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            patch_before_jump,
+            "inspection jump must be read-only"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "inspection jump must not publish host automation or structural edits"
+        );
         click(geometry.choice_centers[1], 0);
         assert_eq!(
             route_row(1).unwrap()["via"],
@@ -6855,7 +6877,7 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
 
         click(geometry.choice_centers[0], 0);
         assert_eq!(view.test_focused_control(), 90);
-        for expected in [91, 92, 93, 94, 170] {
+        for expected in [91, 92, 93, 94, 170, 203] {
             assert_eq!(
                 view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
                 kResultOk
@@ -6863,7 +6885,7 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
             assert_eq!(
                 view.test_focused_control(),
                 expected,
-                "matrix focus must remain row-major source/via/destination/depth/remove then Add"
+                "matrix focus must remain row-major source/via/destination/depth/remove, Add, then inspection jump"
             );
         }
         assert_eq!(
@@ -6874,6 +6896,35 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
             view.test_focused_control(),
             90,
             "matrix keyboard focus must wrap inside the matrix section"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_TAB as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        assert_eq!(view.test_focused_control(), 203);
+        recorder.0.borrow_mut().clear();
+        let patch_before_keyboard_jump = plugin.control.lock().unwrap().patch_json.clone();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_SPACE as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view.test_focused_control(),
+            90,
+            "keyboard inspection jump must focus the original row source control"
+        );
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            patch_before_keyboard_jump,
+            "keyboard inspection jump must be read-only"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "keyboard inspection jump must not publish host automation or structural edits"
         );
 
         let geometry = view.test_matrix_geometry();
@@ -6901,8 +6952,8 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
         assert_eq!(patch_value("matrix.1.depth"), serde_json::json!(0.375));
         assert_eq!(
             view.test_focused_control(),
-            93,
-            "removing a focused row must move focus to a safe control on the neighboring row"
+            90,
+            "removing a focused row must move focus to the surviving row source control, never another destructive button"
         );
 
         recorder.0.borrow_mut().clear();
@@ -6942,8 +6993,30 @@ fn editor_matrix_section_binds_exact_choices_depth_topology_and_row_major_focus(
         assert!(route_row(2).is_none());
         assert_eq!(
             view.test_focused_control(),
-            93,
-            "keyboard removal must not leave focus on an invisible row or on another destructive button"
+            90,
+            "keyboard removal must move focus to the surviving row source control, never another destructive button"
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_ENTER as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ENTER as int16, 0),
+            kResultFalse
+        );
+        assert_eq!(
+            route_count(),
+            1,
+            "repeating Enter after removal must not erase a chain of routes"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_SPACE as int16, 0),
+            kResultFalse
+        );
+        assert_eq!(
+            route_count(),
+            1,
+            "repeating Space after removal must not erase a chain of routes"
         );
     }
 }
@@ -8192,6 +8265,11 @@ fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
             geometry.add_center.is_none(),
             "a full matrix must hide Add rather than shrinking or overflowing hit targets"
         );
+        assert_eq!(
+            geometry.inspection_jump_centers.len(),
+            16,
+            "a full matrix must keep all shared inspection jump targets in focus geometry"
+        );
         assert_eq!(geometry.scroll, 0.);
         click(geometry.choice_centers[0]);
         assert_eq!(view.test_focused_control(), 90);
@@ -8221,10 +8299,10 @@ fn editor_matrix_narrow_selector_and_full_matrix_hide_add() {
             ),
             kResultOk
         );
-        assert_eq!(view.test_focused_control(), 169);
+        assert_eq!(view.test_focused_control(), 218);
         assert!(
             view.test_matrix_geometry().scroll > 0.,
-            "wrapping to the final full-matrix row must auto-scroll the host viewport downward"
+            "wrapping to the final full-matrix inspection jump must auto-scroll the host viewport downward"
         );
         assert_eq!(
             view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
@@ -20511,6 +20589,60 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let matrix_inspection = validate_matrix_inspection_route_contract();
+        assert!(
+            matrix_inspection.initial_grouped_paint_exact
+                && matrix_inspection.initial_jump_readonly_exact
+                && matrix_inspection.sparse_fixture_exact
+                && matrix_inspection.depth_override_wires_exact
+                && matrix_inspection.structural_publication_exact
+                && matrix_inspection.canonical_survivor_exact
+                && matrix_inspection.slot_override_preservation_exact
+                && matrix_inspection.delete_focus_recovery_exact
+                && matrix_inspection.post_delete_jump_readonly_exact
+                && matrix_inspection.post_delete_keyboard_jump_readonly_exact
+                && matrix_inspection.repeat_activation_safe
+                && matrix_inspection.structural_state_restore_exact
+                && matrix_inspection.jump_host_event_count == 0,
+            "report matrix inspection case failed: {matrix_inspection:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "matrix_destination_inspection_jump_delete_focus_structural_state",
+            "interface_input": "IF-MATRIX-12",
+            "interface_pin": "c284c6bf10e59226d66a2072e2a32a941cca919e",
+            "consumable_vm_tree": "f4123a2263aa3192cd7c14439b83ec57be93e74b",
+            "matrix_inspection_sha256": "1971e744398839f243ef344e5477e2ced6606bc9f3704faba3bae258819a5722",
+            "matrix_inspection_vectors_sha256": "8d65aba961400e75b1263a9113d81f9333d8d5b78a9d5716996ed7f7b72d27b2",
+            "initial_grouped_paint_exact": matrix_inspection.initial_grouped_paint_exact,
+            "initial_jump_readonly_exact": matrix_inspection.initial_jump_readonly_exact,
+            "sparse_fixture_exact": matrix_inspection.sparse_fixture_exact,
+            "depth_override_wires_exact": matrix_inspection.depth_override_wires_exact,
+            "structural_publication_exact": matrix_inspection.structural_publication_exact,
+            "canonical_survivor_exact": matrix_inspection.canonical_survivor_exact,
+            "slot_override_preservation_exact": matrix_inspection.slot_override_preservation_exact,
+            "delete_focus_recovery_exact": matrix_inspection.delete_focus_recovery_exact,
+            "post_delete_jump_readonly_exact": matrix_inspection.post_delete_jump_readonly_exact,
+            "post_delete_keyboard_jump_readonly_exact": matrix_inspection.post_delete_keyboard_jump_readonly_exact,
+            "repeat_activation_safe": matrix_inspection.repeat_activation_safe,
+            "structural_state_restore_exact": matrix_inspection.structural_state_restore_exact,
+            "jump_host_event_count": matrix_inspection.jump_host_event_count,
+            "comparison": "the host editor renders shared destination-grouped read-only inspection rows for an intentionally unordered sparse slot-1/5/8 matrix without reordering canonical matrix routes; pointer/keyboard jump activation focuses the original row source without patch or host-event publication; removal uses exact shared membership recovery to the surviving row source, preserves the survivor normalized depth override while clearing only the removed slot, emits exactly one structural dirty restart/no host parameter gesture, permits exact session-state restoration of the pre-removal structural snapshot, and repeated Enter/Space cannot delete a route chain",
+            "passed": matrix_inspection.initial_grouped_paint_exact
+                && matrix_inspection.initial_jump_readonly_exact
+                && matrix_inspection.sparse_fixture_exact
+                && matrix_inspection.depth_override_wires_exact
+                && matrix_inspection.structural_publication_exact
+                && matrix_inspection.canonical_survivor_exact
+                && matrix_inspection.slot_override_preservation_exact
+                && matrix_inspection.delete_focus_recovery_exact
+                && matrix_inspection.post_delete_jump_readonly_exact
+                && matrix_inspection.post_delete_keyboard_jump_readonly_exact
+                && matrix_inspection.repeat_activation_safe
+                && matrix_inspection.structural_state_restore_exact
+                && matrix_inspection.jump_host_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let lfo_cycle = validate_lfo_compact_cycle_spoken_preview();
         assert!(
             lfo_cycle.compact_shape_preview_visible_exact
@@ -25908,6 +26040,23 @@ struct KeybedPressureValidation {
 }
 
 #[derive(Debug)]
+struct MatrixInspectionValidation {
+    initial_grouped_paint_exact: bool,
+    initial_jump_readonly_exact: bool,
+    sparse_fixture_exact: bool,
+    depth_override_wires_exact: bool,
+    structural_publication_exact: bool,
+    canonical_survivor_exact: bool,
+    slot_override_preservation_exact: bool,
+    delete_focus_recovery_exact: bool,
+    post_delete_jump_readonly_exact: bool,
+    post_delete_keyboard_jump_readonly_exact: bool,
+    repeat_activation_safe: bool,
+    structural_state_restore_exact: bool,
+    jump_host_event_count: usize,
+}
+
+#[derive(Debug)]
 struct LfoCompactCycleValidation {
     compact_shape_preview_visible_exact: bool,
     spoken_identity_visible_exact: bool,
@@ -26608,6 +26757,254 @@ fn keybed_octave_shift_preserves_noteoff_identity_and_clips_midi_endpoints() {
             && validation.host_event_count == 0,
         "keybed octave range contract failed: {validation:?}"
     );
+}
+
+#[cfg(target_os = "linux")]
+fn validate_matrix_inspection_route_contract() -> MatrixInspectionValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let session = decode_session_state(&save_state_bytes(&rig.component)).unwrap();
+        let inspection_patch = serde_json::json!({
+            "version": 1,
+            "set": {
+                "matrix.1.depth": 0.75,
+                "matrix.5.depth": 0.375,
+            },
+            "route": [
+                {"slot": 8, "source": "key", "dest": "osc1.pos", "depth": -0.2},
+                {"slot": 5, "source": "macro2", "via": "macro1", "dest": "filter1.cutoff", "depth": -0.1},
+                {"slot": 1, "source": "lfo1", "via": "env1", "dest": "filter1.cutoff", "depth": 0.32},
+            ]
+        });
+        let inspection_state = encode_session_state(
+            &inspection_patch.to_string(),
+            session.params,
+            session.recipe_state,
+        )
+        .unwrap();
+        assert_eq!(
+            restore_state_bytes(&rig.component, inspection_state.as_bytes()),
+            kResultOk
+        );
+        rig.recorder.0.borrow_mut().clear();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value = serde_json::from_str(&patch_json()).unwrap();
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let route_row = |slot: u64| {
+            let patch: serde_json::Value = serde_json::from_str(&patch_json()).unwrap();
+            patch["route"].as_array().and_then(|routes| {
+                routes
+                    .iter()
+                    .find(|row| row["slot"].as_u64() == Some(slot))
+                    .cloned()
+            })
+        };
+        let route_slots = || {
+            let patch: serde_json::Value = serde_json::from_str(&patch_json()).unwrap();
+            let mut slots = patch["route"]
+                .as_array()
+                .map(|routes| {
+                    routes
+                        .iter()
+                        .filter_map(|row| row["slot"].as_u64())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            slots.sort_unstable();
+            slots
+        };
+
+        click(view.test_matrix_geometry().page_button);
+        let mut geometry = view.test_matrix_geometry();
+        let initial_grouped_paint_exact = view.test_paint_has_text(
+            "Inspect by destination · 3 routes across 2 destinations · matrix order unchanged",
+        ) && view.test_paint_has_text("filter1.cutoff · 2 routes")
+            && view.test_paint_has_text("osc1.pos · 1 route")
+            && view.test_paint_has_text(
+                "row 2 · macro2 via macro1 · effective -0.250 · preset -0.100",
+            )
+            && view.test_paint_has_text("Jump to row 2");
+        rig.recorder.0.borrow_mut().clear();
+        let patch_before_initial_jump = patch_json();
+        assert_eq!(geometry.inspection_jump_centers.len(), 3);
+        for _ in 0..10 {
+            if geometry
+                .viewport_bounds
+                .contains(geometry.inspection_jump_centers[1])
+            {
+                break;
+            }
+            let wheel_point = geometry.viewport_bounds.center();
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: wheel_point.x.round() as i32,
+                y: wheel_point.y.round() as i32,
+                button: 5,
+                state: 0,
+            });
+            geometry = view.test_matrix_geometry();
+        }
+        assert!(
+            geometry
+                .viewport_bounds
+                .contains(geometry.inspection_jump_centers[1]),
+            "matrix inspection jump must be reachable through host viewport scrolling"
+        );
+        click(geometry.inspection_jump_centers[1]);
+        let initial_jump_readonly_exact = view.test_focused_control() == 110
+            && patch_json() == patch_before_initial_jump
+            && rig.recorder.0.borrow().is_empty();
+
+        let sparse_fixture_exact = route_slots() == [1, 5, 8]
+            && route_row(5).is_some_and(|row| row["via"] == serde_json::json!("macro1"))
+            && route_row(8).is_some();
+        let depth_override_wires_exact = patch_value("matrix.1.depth") == serde_json::json!(0.75)
+            && patch_value("matrix.5.depth") == serde_json::json!(0.375);
+        let surviving_row_before = route_row(5).unwrap();
+        let patch_before_removal = patch_json();
+        let state_before_removal = save_state_bytes(&rig.component);
+
+        rig.recorder.0.borrow_mut().clear();
+        let mut geometry = view.test_matrix_geometry();
+        for _ in 0..10 {
+            if geometry.scroll == 0. {
+                break;
+            }
+            let wheel_point = geometry.viewport_bounds.center();
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: wheel_point.x.round() as i32,
+                y: wheel_point.y.round() as i32,
+                button: 4,
+                state: 0,
+            });
+            geometry = view.test_matrix_geometry();
+        }
+        assert_eq!(geometry.scroll, 0.);
+        assert_eq!(geometry.remove_centers.len(), 3);
+        click(geometry.remove_centers[0]);
+        let structural_events = rig.recorder.0.borrow().clone();
+        let structural_publication_exact = structural_events.len() == 1
+            && structural_events
+                .iter()
+                .all(|(kind, id, _)| *kind == 3 && *id == 0);
+        let canonical_survivor_exact =
+            route_slots() == [5, 8] && route_row(5) == Some(surviving_row_before);
+        let slot_override_preservation_exact = patch_value("matrix.1.depth")
+            == serde_json::Value::Null
+            && patch_value("matrix.5.depth") == serde_json::json!(0.375);
+        let delete_focus_recovery_exact = view.test_focused_control() == 110;
+
+        rig.recorder.0.borrow_mut().clear();
+        let patch_before_post_delete_jump = patch_json();
+        let mut geometry = view.test_matrix_geometry();
+        assert_eq!(geometry.inspection_jump_centers.len(), 2);
+        for _ in 0..10 {
+            if geometry
+                .viewport_bounds
+                .contains(geometry.inspection_jump_centers[0])
+            {
+                break;
+            }
+            let wheel_point = geometry.viewport_bounds.center();
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: wheel_point.x.round() as i32,
+                y: wheel_point.y.round() as i32,
+                button: 5,
+                state: 0,
+            });
+            geometry = view.test_matrix_geometry();
+        }
+        assert!(
+            geometry
+                .viewport_bounds
+                .contains(geometry.inspection_jump_centers[0]),
+            "post-delete matrix inspection jump must be reachable through host viewport scrolling"
+        );
+        click(geometry.inspection_jump_centers[0]);
+        let post_delete_pointer_jump_exact = view.test_focused_control() == 110
+            && patch_json() == patch_before_post_delete_jump
+            && rig.recorder.0.borrow().is_empty();
+        let mut reverse_steps = 0usize;
+        while view.test_focused_control() != 207 && reverse_steps < 10 {
+            assert_eq!(
+                view_ptr.onKeyDown(
+                    0,
+                    VirtualKeyCodes_::KEY_TAB as int16,
+                    KeyModifier_::kShiftKey as int16,
+                ),
+                kResultOk
+            );
+            reverse_steps += 1;
+        }
+        let inspection_jump_focused =
+            view.test_focused_control() == 207 && reverse_steps == 2;
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_SPACE as int16, 0),
+            kResultOk
+        );
+        let jump_host_event_count = rig.recorder.0.borrow().len();
+        let post_delete_keyboard_jump_readonly_exact = inspection_jump_focused
+            && view.test_focused_control() == 110
+            && patch_json() == patch_before_post_delete_jump
+            && jump_host_event_count == 0;
+        let post_delete_jump_readonly_exact = post_delete_pointer_jump_exact;
+        let enter_result = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ENTER as int16, 0);
+        let space_result = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_SPACE as int16, 0);
+        let repeat_activation_safe = enter_result == kResultFalse
+            && space_result == kResultFalse
+            && route_slots() == [5, 8];
+        let structural_state_restore_exact =
+            restore_state_bytes(&rig.component, &state_before_removal) == kResultOk
+                && patch_json() == patch_before_removal
+                && route_slots() == [1, 5, 8]
+                && patch_value("matrix.1.depth") == serde_json::json!(0.75)
+                && patch_value("matrix.5.depth") == serde_json::json!(0.375);
+
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        MatrixInspectionValidation {
+            initial_grouped_paint_exact,
+            initial_jump_readonly_exact,
+            sparse_fixture_exact,
+            depth_override_wires_exact,
+            structural_publication_exact,
+            canonical_survivor_exact,
+            slot_override_preservation_exact,
+            delete_focus_recovery_exact,
+            post_delete_jump_readonly_exact,
+            post_delete_keyboard_jump_readonly_exact,
+            repeat_activation_safe,
+            structural_state_restore_exact,
+            jump_host_event_count,
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

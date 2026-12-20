@@ -338,6 +338,16 @@ impl HeadlessScalarAdapter {
         self.channel.structural_sequence()
     }
 
+    pub(crate) fn matrix_route_membership(&mut self) -> Option<(Vec<u64>, Option<u64>)> {
+        let (draft, _) = self.mirrored_session_draft()?;
+        let slots = draft
+            .routes()
+            .iter()
+            .filter_map(|route| route["slot"].as_u64())
+            .collect();
+        Some((slots, draft.first_free_route_slot()))
+    }
+
     pub(crate) fn host_visual_state(&self, index: usize) -> (u64, f64, bool) {
         (
             self.channel.revision(index),

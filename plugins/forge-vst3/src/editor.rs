@@ -46,6 +46,9 @@ use rizz_vm::forge::{
         MATRIX_SECTION_SPACING as VM_MATRIX_SECTION_SPACING, MatrixChoiceOptionView,
         MatrixSectionView, matrix_section_required_height, matrix_section_view,
     },
+    matrix_inspection::{
+        MatrixRemovalFocusTarget, matrix_destination_inspection_view, matrix_removal_focus_recovery,
+    },
     modulation::RouteField,
     oscillator::{
         OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH, OscillatorScalarTaper,
@@ -106,9 +109,15 @@ const MATRIX_CONTROL_OFFSET: usize = PEAK_RESET_CONTROL + 1;
 const MATRIX_SLOT_COUNT: usize = MATRIX_SECTION_MAX_ROWS;
 const MATRIX_CHOICE_LANES: usize = 3;
 const MATRIX_SLOT_STRIDE: usize = 5;
-const MATRIX_FOCUS_SURFACE_COUNT: usize = MATRIX_SLOT_COUNT * MATRIX_SLOT_STRIDE + 1;
+const MATRIX_INSPECTION_SURFACE_COUNT: usize = MATRIX_SLOT_COUNT;
+const MATRIX_FOCUS_SURFACE_COUNT: usize =
+    MATRIX_SLOT_COUNT * MATRIX_SLOT_STRIDE + 1 + MATRIX_INSPECTION_SURFACE_COUNT;
 const MATRIX_ADD_CONTROL: usize = MATRIX_CONTROL_OFFSET + MATRIX_SLOT_COUNT * MATRIX_SLOT_STRIDE;
 const MATRIX_SECTION_SPACING: f32 = 8.;
+const MATRIX_INSPECTION_ROW_HEIGHT: f32 = 18.;
+const MATRIX_INSPECTION_ROW_PITCH: f32 = 20.;
+const MATRIX_INSPECTION_GROUP_HEIGHT: f32 = 13.;
+const MATRIX_INSPECTION_TITLE_HEIGHT: f32 = 14.;
 const VOICE_CONTROL_OFFSET: usize = MATRIX_ADD_CONTROL + 1;
 const VOICE_LOCAL_SURFACE_COUNT: usize = VOICE_LOCAL_KEYS.len();
 const VOICE_CHOICE_LANES: usize = 4;
@@ -129,6 +138,7 @@ const KEYBED_CONTROL_OFFSET: usize = AUDITION_CONTROL_OFFSET + AUDITION_SURFACE_
 pub(crate) const COMPARE_ENTRY_CONTROL: usize =
     KEYBED_CONTROL_OFFSET + KEYBED_CONTROL_SURFACE_COUNT;
 pub(crate) const COMPARE_RESTORE_CONTROL: usize = COMPARE_ENTRY_CONTROL + 1;
+const MATRIX_INSPECTION_CONTROL_OFFSET: usize = COMPARE_RESTORE_CONTROL + 1;
 const AUDITION_SECTION_SPACING: f32 = 8.;
 const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
 const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
@@ -399,6 +409,20 @@ fn matrix_choice_state_index(slot: u64, lane: usize) -> usize {
     (slot as usize - 1) * MATRIX_CHOICE_LANES + lane
 }
 
+fn matrix_inspection_control_index(slot: u64) -> usize {
+    MATRIX_INSPECTION_CONTROL_OFFSET + slot as usize - 1
+}
+
+fn matrix_inspection_control_parts(control: usize) -> Option<u64> {
+    if !(MATRIX_INSPECTION_CONTROL_OFFSET
+        ..MATRIX_INSPECTION_CONTROL_OFFSET + MATRIX_INSPECTION_SURFACE_COUNT)
+        .contains(&control)
+    {
+        return None;
+    }
+    Some((control - MATRIX_INSPECTION_CONTROL_OFFSET + 1) as u64)
+}
+
 fn oscillator_hit_control_index(hit_index: usize) -> usize {
     let scalar_lane = match hit_index % 6 {
         0 => 0,
@@ -649,6 +673,7 @@ struct EditorViewState {
     matrix_choice_bounds: [LogicalRect; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
     matrix_choice_options: [Vec<MatrixChoiceOptionView>; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
     matrix_remove_bounds: [LogicalRect; MATRIX_SLOT_COUNT],
+    matrix_inspection_jump_bounds: [LogicalRect; MATRIX_SLOT_COUNT],
     matrix_add_bounds: LogicalRect,
     matrix_add_slot: u64,
     matrix_panel_bounds: LogicalRect,
@@ -807,6 +832,7 @@ struct PaintedVisualScene {
     matrix_choice_bounds: [LogicalRect; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
     matrix_choice_options: [Vec<MatrixChoiceOptionView>; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
     matrix_remove_bounds: [LogicalRect; MATRIX_SLOT_COUNT],
+    matrix_inspection_jump_bounds: [LogicalRect; MATRIX_SLOT_COUNT],
     matrix_add_bounds: LogicalRect,
     matrix_add_slot: u64,
     matrix_panel_bounds: LogicalRect,
@@ -1536,6 +1562,7 @@ pub(crate) struct MatrixTestGeometry {
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) scalar_centers: Vec<LogicalPoint>,
     pub(crate) remove_centers: Vec<LogicalPoint>,
+    pub(crate) inspection_jump_centers: Vec<LogicalPoint>,
     pub(crate) add_center: Option<LogicalPoint>,
     pub(crate) viewport_bounds: LogicalRect,
     pub(crate) scroll: f32,
@@ -1696,6 +1723,9 @@ impl EditorView {
                 matrix_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 matrix_choice_options: std::array::from_fn(|_| Vec::new()),
                 matrix_remove_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                matrix_inspection_jump_bounds: std::array::from_fn(|_| {
+                    LogicalRect::new(0., 0., 0., 0.)
+                }),
                 matrix_add_bounds: LogicalRect::new(0., 0., 0., 0.),
                 matrix_add_slot: 0,
                 matrix_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
@@ -3502,7 +3532,31 @@ impl EditorView {
         let maximum_scroll =
             (state.matrix_content_height - state.matrix_panel_bounds.height).max(0.);
         if next == MATRIX_ADD_CONTROL {
-            state.matrix_scroll = maximum_scroll;
+            let bounds = state.matrix_add_bounds;
+            if bounds.width > 0. {
+                let viewport = state.matrix_viewport_bounds;
+                if bounds.y < viewport.y {
+                    state.matrix_scroll = (state.matrix_scroll - (viewport.y - bounds.y))
+                        .clamp(0., maximum_scroll);
+                } else if bounds.bottom() > viewport.bottom() {
+                    state.matrix_scroll = (state.matrix_scroll
+                        + (bounds.bottom() - viewport.bottom()))
+                    .clamp(0., maximum_scroll);
+                }
+            }
+        } else if let Some(slot) = matrix_inspection_control_parts(next) {
+            let bounds = state.matrix_inspection_jump_bounds[slot as usize - 1];
+            if bounds.width > 0. {
+                let viewport = state.matrix_viewport_bounds;
+                if bounds.y < viewport.y {
+                    state.matrix_scroll = (state.matrix_scroll - (viewport.y - bounds.y))
+                        .clamp(0., maximum_scroll);
+                } else if bounds.bottom() > viewport.bottom() {
+                    state.matrix_scroll = (state.matrix_scroll
+                        + (bounds.bottom() - viewport.bottom()))
+                    .clamp(0., maximum_scroll);
+                }
+            }
         } else if let Some((slot, _)) = matrix_control_parts(next)
             && state.matrix_row_pitch > 0.
             && let Some(position) = state.matrix_focus_sequence.iter().position(|control| {
@@ -5902,6 +5956,7 @@ impl EditorView {
         choice_bounds: &mut [LogicalRect; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
         choice_options: &mut [Vec<MatrixChoiceOptionView>; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
         remove_bounds: &mut [LogicalRect; MATRIX_SLOT_COUNT],
+        inspection_jump_bounds: &mut [LogicalRect; MATRIX_SLOT_COUNT],
         add_bounds: &mut LogicalRect,
         add_slot: &mut u64,
         panel_bounds: &mut LogicalRect,
@@ -5925,9 +5980,24 @@ impl EditorView {
             (geometry.height - content_top).max(0.),
         );
         *viewport_bounds = viewport;
+        let inspection = matrix_destination_inspection_view(draft).ok()?;
+        let inspection_entry_count = inspection
+            .groups
+            .iter()
+            .map(|group| group.entries.len())
+            .sum::<usize>();
+        let inspection_height = if inspection.total_route_count == 0 {
+            0.
+        } else {
+            VM_MATRIX_SECTION_SPACING
+                + MATRIX_INSPECTION_TITLE_HEIGHT
+                + inspection.groups.len() as f32 * MATRIX_INSPECTION_GROUP_HEIGHT
+                + inspection_entry_count as f32 * MATRIX_INSPECTION_ROW_PITCH
+        };
+        let matrix_content_height = view.frame.height + inspection_height;
         let visible_content_height = viewport.height.max(1.);
-        let content_height = (view.frame.height - content_top).max(0.);
-        *content_height_out = view.frame.height;
+        let content_height = (matrix_content_height - content_top).max(0.);
+        *content_height_out = matrix_content_height;
         *row_height_out = if view.rows.len() > 1 {
             view.rows[1].bounds.y - view.rows[0].bounds.y
         } else {
@@ -6101,6 +6171,101 @@ impl EditorView {
                 0x00e5_f0ea,
                 scale,
             );
+        }
+
+        if inspection.total_route_count > 0 {
+            let mut y = view.frame.height + VM_MATRIX_SECTION_SPACING;
+            push_left_text(
+                commands,
+                &clipped_text(
+                    &format!("Inspect by destination · {}", inspection.status_text),
+                    geometry.width - 8.,
+                    7.5,
+                ),
+                LogicalPoint::new(4., y),
+                7.5,
+                0x0072_7f89,
+                scale,
+            );
+            y += MATRIX_INSPECTION_TITLE_HEIGHT;
+            for group in &inspection.groups {
+                let group_text = format!(
+                    "{} · {} {}",
+                    group.destination,
+                    group.route_count,
+                    if group.route_count == 1 {
+                        "route"
+                    } else {
+                        "routes"
+                    }
+                );
+                push_left_text(
+                    commands,
+                    &clipped_text(&group_text, geometry.width - 8., 7.),
+                    LogicalPoint::new(4., y),
+                    7.,
+                    0x0075_c7aa,
+                    scale,
+                );
+                y += MATRIX_INSPECTION_GROUP_HEIGHT;
+                for entry in &group.entries {
+                    let row = LogicalRect::new(
+                        0.,
+                        y,
+                        geometry.width,
+                        MATRIX_INSPECTION_ROW_HEIGHT,
+                    );
+                    let row_bounds = scrolled(row);
+                    push_logical_fill_rect(commands, row_bounds, 0x0015_1c23, scale);
+                    Self::push_rect_outline(commands, row_bounds, 0x0028_323b, scale);
+                    let jump_width = 86.;
+                    let jump = LogicalRect::new(
+                        geometry.width - jump_width - 4.,
+                        y + 1.,
+                        jump_width,
+                        MATRIX_INSPECTION_ROW_HEIGHT - 2.,
+                    );
+                    let jump_bounds = scrolled(jump);
+                    let slot_index = (entry.slot as usize).saturating_sub(1);
+                    if slot_index < MATRIX_SLOT_COUNT {
+                        inspection_jump_bounds[slot_index] = jump_bounds;
+                    }
+                    let jump_control = matrix_inspection_control_index(entry.slot);
+                    mark_focus(entry.jump_focus_order, jump_control, focus_sequence);
+                    push_logical_fill_rect(commands, jump_bounds, 0x0027_313a, scale);
+                    Self::push_rect_outline(
+                        commands,
+                        jump_bounds,
+                        if focused && focused_control == jump_control {
+                            0x0075_c7aa
+                        } else {
+                            0x0039_434e
+                        },
+                        scale,
+                    );
+                    Self::push_centered_text(
+                        commands,
+                        &entry.jump_label,
+                        jump_bounds.center(),
+                        7.,
+                        0x00e5_f0ea,
+                        scale,
+                    );
+                    push_left_text(
+                        commands,
+                        &clipped_text(
+                            &entry.display_text,
+                            geometry.width - jump_width - 14.,
+                            7.,
+                        ),
+                        LogicalPoint::new(4., y + 4.),
+                        7.,
+                        0x00e5_f0ea,
+                        scale,
+                    );
+                    y += MATRIX_INSPECTION_ROW_PITCH;
+                }
+            }
         }
 
         commands.push(PaintCommand::PopClip);
@@ -7011,6 +7176,8 @@ impl EditorView {
         let mut matrix_choice_options: [Vec<MatrixChoiceOptionView>;
             MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES] = std::array::from_fn(|_| Vec::new());
         let mut matrix_remove_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut matrix_inspection_jump_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut matrix_add_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut matrix_add_slot = 0;
         let mut matrix_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
@@ -7964,6 +8131,7 @@ impl EditorView {
                     &mut matrix_choice_bounds,
                     &mut matrix_choice_options,
                     &mut matrix_remove_bounds,
+                    &mut matrix_inspection_jump_bounds,
                     &mut matrix_add_bounds,
                     &mut matrix_add_slot,
                     &mut matrix_panel_bounds,
@@ -8280,6 +8448,7 @@ impl EditorView {
             matrix_choice_bounds,
             matrix_choice_options,
             matrix_remove_bounds,
+            matrix_inspection_jump_bounds,
             matrix_add_bounds,
             matrix_add_slot,
             matrix_panel_bounds,
@@ -8465,6 +8634,7 @@ impl EditorView {
         state.matrix_choice_bounds = scene.matrix_choice_bounds;
         state.matrix_choice_options = scene.matrix_choice_options;
         state.matrix_remove_bounds = scene.matrix_remove_bounds;
+        state.matrix_inspection_jump_bounds = scene.matrix_inspection_jump_bounds;
         state.matrix_add_bounds = scene.matrix_add_bounds;
         state.matrix_add_slot = scene.matrix_add_slot;
         state.matrix_panel_bounds = scene.matrix_panel_bounds;
@@ -9096,19 +9266,62 @@ impl EditorView {
         } else {
             return false;
         };
-        let focus_target = self.matrix_topology_focus_target(slot, present);
-        if self
-            .scalar
-            .lock()
-            .unwrap()
-            .set_matrix_route_present(slot, present)
-            == kResultOk
-        {
+        let fallback_focus_target = self.matrix_topology_focus_target(slot, present);
+        let (result, before_membership, after_membership) = {
+            let mut scalar = self.scalar.lock().unwrap();
+            let before = scalar.matrix_route_membership();
+            let result = scalar.set_matrix_route_present(slot, present);
+            let after = scalar.matrix_route_membership();
+            (result, before, after)
+        };
+        if result == kResultOk {
+            let focus_target = if present {
+                fallback_focus_target
+            } else if let (Some((before_slots, _)), Some((after_slots, add_slot))) =
+                (before_membership, after_membership)
+            {
+                match matrix_removal_focus_recovery(
+                    &before_slots,
+                    slot,
+                    &after_slots,
+                    add_slot,
+                ) {
+                    Ok(Some(recovery)) => match recovery.target {
+                        MatrixRemovalFocusTarget::RowSource => {
+                            matrix_choice_control_index(recovery.slot, 0)
+                        }
+                        MatrixRemovalFocusTarget::AddRoute => MATRIX_ADD_CONTROL,
+                    },
+                    _ => fallback_focus_target,
+                }
+            } else {
+                fallback_focus_target
+            };
             self.state.lock().unwrap().focused_control = focus_target;
             true
         } else {
             false
         }
+    }
+
+    fn activate_matrix_inspection_jump(&self, control: usize) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            let Some(slot) = matrix_inspection_control_parts(control) else {
+                return false;
+            };
+            if state.page != EditorPage::Modulation
+                || state.matrix_inspection_jump_bounds[slot as usize - 1].width <= 0.
+            {
+                return false;
+            }
+            state.focused_control = matrix_choice_control_index(slot, 0);
+            true
+        };
+        if changed {
+            self.refresh_matrix_topology();
+        }
+        changed
     }
 
     fn scroll_perform_at(&self, point: LogicalPoint, delta: f32) -> bool {
@@ -10044,6 +10257,28 @@ impl EditorView {
                             self.refresh_visual();
                         }
                     }
+                    return;
+                }
+                let matrix_jump = {
+                    let mut state = self.state.lock().unwrap();
+                    if state.page != EditorPage::Modulation
+                        || !state.matrix_viewport_bounds.contains(point)
+                    {
+                        None
+                    } else {
+                        state
+                            .matrix_inspection_jump_bounds
+                            .iter()
+                            .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                            .map(|index| {
+                                let control = matrix_inspection_control_index(index as u64 + 1);
+                                state.focused_control = control;
+                                control
+                            })
+                    }
+                };
+                if let Some(control) = matrix_jump {
+                    self.activate_matrix_inspection_jump(control);
                     return;
                 }
                 let matrix_button = {
@@ -11245,6 +11480,12 @@ impl EditorView {
                 .filter(|bounds| bounds.width > 0.)
                 .map(|bounds| bounds.center())
                 .collect(),
+            inspection_jump_centers: state
+                .matrix_inspection_jump_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
             add_center: (state.matrix_add_bounds.width > 0.)
                 .then(|| state.matrix_add_bounds.center()),
             viewport_bounds: state.matrix_viewport_bounds,
@@ -11826,8 +12067,17 @@ impl IPlugViewTrait for EditorView {
         if self.keybed_character_key_down(key, key_code, modifiers) {
             return kResultOk;
         }
+        let matrix_space_activation = key_code == VirtualKeyCodes_::KEY_SPACE as int16 && {
+            let state = self.state.lock().unwrap();
+            state.page == EditorPage::Modulation
+                && (state.focused_control == MATRIX_ADD_CONTROL
+                    || matrix_control_parts(state.focused_control)
+                        .is_some_and(|(_, lane)| lane == 4)
+                    || matrix_inspection_control_parts(state.focused_control).is_some())
+        };
         if (key_code == VirtualKeyCodes_::KEY_ENTER as int16
-            || key_code == VirtualKeyCodes_::KEY_RETURN as int16)
+            || key_code == VirtualKeyCodes_::KEY_RETURN as int16
+            || matrix_space_activation)
             && modifiers == 0
         {
             let env_button = {
@@ -11865,6 +12115,20 @@ impl IPlugViewTrait for EditorView {
                     self.refresh_visual();
                 }
                 self.state.lock().unwrap().env_button_key_consumed = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+                return kResultOk;
+            }
+            let matrix_jump = {
+                let state = self.state.lock().unwrap();
+                (state.page == EditorPage::Modulation)
+                    .then_some(state.focused_control)
+                    .filter(|control| matrix_inspection_control_parts(*control).is_some())
+            };
+            if let Some(control) = matrix_jump {
+                self.activate_matrix_inspection_jump(control);
+                self.state.lock().unwrap().matrix_button_key_consumed = Some(ConsumedKey {
                     key_code,
                     modifiers,
                 });

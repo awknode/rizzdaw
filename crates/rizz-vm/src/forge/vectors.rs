@@ -5238,10 +5238,14 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
 }
 
 mod matrix_evidence;
+mod matrix_inspection_evidence;
 mod replacement_evidence;
 mod topology;
 
 pub use matrix_evidence::{MatrixSectionVectorReport, validate_matrix_section_vectors};
+pub use matrix_inspection_evidence::{
+    MatrixInspectionVectorReport, validate_matrix_inspection_vectors,
+};
 pub use replacement_evidence::{
     ReplacementConfirmationVectorReport, validate_replacement_confirmation_vectors,
 };
