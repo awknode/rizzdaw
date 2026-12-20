@@ -96,7 +96,7 @@ pub const FILTER_RESPONSE_MINIMUM_WIDTH: f32 = 280.;
 pub const FILTER_RESPONSE_COMPACT_WIDTH: f32 = 520.;
 pub const FILTER_RESPONSE_TITLE_HEIGHT: f32 = 18.;
 pub const FILTER_RESPONSE_STATUS_HEIGHT: f32 = 18.;
-pub const FILTER_RESPONSE_AXIS_HEIGHT: f32 = 36.;
+pub const FILTER_RESPONSE_AXIS_HEIGHT: f32 = 40.;
 pub const FILTER_RESPONSE_FEEDBACK_HEIGHT: f32 = 18.;
 pub const FILTER_RESPONSE_COMPACT_PREVIEW_HEIGHT: f32 = 144.;
 pub const FILTER_RESPONSE_EXPANDED_PREVIEW_HEIGHT: f32 = 176.;
@@ -376,6 +376,217 @@ pub struct FilterFrequencyLandmarkView {
     pub show_label: bool,
 }
 
+/// Whether frequency inspection is available, inactive because its owning
+/// control is disabled, or unavailable because the input has no meaningful
+/// musical frequency representation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FrequencyInspectionState {
+    Available,
+    Disabled,
+    Unavailable,
+}
+
+/// Exact octave-band placement anchored to the 1 kHz power-of-two series.
+/// Centers are exact powers of two relative to 1 kHz; lower/upper are the
+/// geometric band edges. A frequency exactly on an edge is presented in the
+/// upper band. The label is condensed presentation only.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FrequencyOctaveBandView {
+    pub center_hz: f64,
+    pub lower_hz: f64,
+    pub upper_hz: f64,
+    pub label: String,
+}
+
+/// Nearest equal-tempered musical pitch for a frequency. `midi_note` is the
+/// continuous unrounded pitch position; `nearest_midi_note` and `cents` expose
+/// the rounded inspection without changing the source frequency. The MIDI-style
+/// indices are generalized mathematical positions and may lie outside the
+/// 0..=127 MIDI wire range; they are presentation values, not note events.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FrequencyPitchInspectionView {
+    pub midi_note: f64,
+    pub nearest_midi_note: i32,
+    pub note_name: String,
+    pub octave: i32,
+    pub cents: f64,
+    pub cents_text: String,
+    pub text: String,
+}
+
+/// Host-neutral frequency inspection readout. This is derived presentation:
+/// it never writes or quantizes the source parameter. Disabled states retain
+/// the mathematical readout but are explicitly inactive; non-finite or
+/// non-positive input is unavailable rather than approximated.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FrequencyInspectionView {
+    pub state: FrequencyInspectionState,
+    pub hz: Option<f64>,
+    pub octave_band: Option<FrequencyOctaveBandView>,
+    pub pitch: Option<FrequencyPitchInspectionView>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub disabled_reason: Option<String>,
+    pub unavailable_reason: Option<String>,
+}
+
+fn trimmed_frequency_decimal(value: f64, decimals: usize) -> String {
+    let mut text = format!("{value:.decimals$}");
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+fn inspection_frequency_text(hz: f64) -> String {
+    if hz >= 1_000. {
+        format!("{} kHz", trimmed_frequency_decimal(hz / 1_000., 3))
+    } else {
+        format!("{} Hz", trimmed_frequency_decimal(hz, 3))
+    }
+}
+
+fn octave_band_label(center_hz: f64) -> String {
+    if center_hz >= 1_000. {
+        format!("{}k", trimmed_frequency_decimal(center_hz / 1_000., 2))
+    } else {
+        format!("{}Hz", trimmed_frequency_decimal(center_hz, 3))
+    }
+}
+
+fn octave_band_view(hz: f64) -> Option<FrequencyOctaveBandView> {
+    let exponent = hz.log2() - 1_000_f64.log2() + 0.5;
+    if !exponent.is_finite() || exponent < f64::from(i32::MIN) || exponent > f64::from(i32::MAX) {
+        return None;
+    }
+    let exponent = exponent.floor() as i32;
+    let center_hz = 1_000. * 2_f64.powi(exponent);
+    if !center_hz.is_finite() || center_hz <= 0. {
+        return None;
+    }
+    let lower_hz = center_hz / 2_f64.sqrt();
+    let upper_hz = center_hz * 2_f64.sqrt();
+    if !lower_hz.is_finite() || !upper_hz.is_finite() {
+        return None;
+    }
+    Some(FrequencyOctaveBandView {
+        center_hz,
+        lower_hz,
+        upper_hz,
+        label: octave_band_label(center_hz),
+    })
+}
+
+fn pitch_inspection_view(hz: f64) -> FrequencyPitchInspectionView {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let midi_note = 69. + 12. * (hz / 440.).log2();
+    let nearest_midi_note = midi_note.round() as i32;
+    let cents = (midi_note - f64::from(nearest_midi_note)) * 100.;
+    let octave = nearest_midi_note.div_euclid(12) - 1;
+    let note_name = format!(
+        "{}{octave}",
+        NAMES[nearest_midi_note.rem_euclid(12) as usize]
+    );
+    let cents_text = format!("{cents:+.2}ct");
+    FrequencyPitchInspectionView {
+        midi_note,
+        nearest_midi_note,
+        note_name: note_name.clone(),
+        octave,
+        cents,
+        cents_text: cents_text.clone(),
+        text: format!("{note_name} {cents_text}"),
+    }
+}
+
+fn unavailable_frequency_inspection(reason: &'static str) -> FrequencyInspectionView {
+    FrequencyInspectionView {
+        state: FrequencyInspectionState::Unavailable,
+        hz: None,
+        octave_band: None,
+        pitch: None,
+        text: "frequency inspection unavailable".into(),
+        accessibility_text: format!(
+            "Frequency inspection is unavailable because the frequency {reason}. No octave band or nearest musical pitch is presented."
+        ),
+        disabled_reason: None,
+        unavailable_reason: Some(format!("frequency {reason}")),
+    }
+}
+
+/// Inspect a frequency as an octave band and nearest equal-tempered pitch.
+/// This function performs no patch or parameter mutation. Exact band/pitch
+/// values are machine-readable while their condensed text may be rounded for
+/// presentation; the source frequency itself is never quantized.
+pub fn frequency_inspection(
+    hz: f64,
+    enabled: bool,
+    disabled_reason: Option<&str>,
+) -> FrequencyInspectionView {
+    if !hz.is_finite() {
+        return unavailable_frequency_inspection("is not finite");
+    }
+    if hz <= 0. {
+        return unavailable_frequency_inspection("is not positive");
+    }
+    let Some(octave_band) = octave_band_view(hz) else {
+        return unavailable_frequency_inspection("is outside the presentable octave-band range");
+    };
+    let pitch = pitch_inspection_view(hz);
+    let base_text = format!("band {} · {}", octave_band.label, pitch.text);
+    let cents_abs = pitch.cents.abs();
+    let pitch_sentence = if cents_abs <= 1e-9 {
+        format!("{} exactly", pitch.note_name)
+    } else {
+        format!(
+            "{}, {:.2} cents {}",
+            pitch.note_name,
+            cents_abs,
+            if pitch.cents < 0. { "flat" } else { "sharp" }
+        )
+    };
+    let detail = format!(
+        "The octave band is centered at {}, spanning {} to {}. The nearest musical pitch is {pitch_sentence}. This readout is presentation only and does not quantize the frequency.",
+        inspection_frequency_text(octave_band.center_hz),
+        inspection_frequency_text(octave_band.lower_hz),
+        inspection_frequency_text(octave_band.upper_hz),
+    );
+    if enabled {
+        FrequencyInspectionView {
+            state: FrequencyInspectionState::Available,
+            hz: Some(hz),
+            octave_band: Some(octave_band),
+            pitch: Some(pitch),
+            text: base_text,
+            accessibility_text: format!("Frequency inspection: {detail}"),
+            disabled_reason: None,
+            unavailable_reason: None,
+        }
+    } else {
+        let reason = disabled_reason
+            .unwrap_or("the owning frequency control is disabled")
+            .to_owned();
+        FrequencyInspectionView {
+            state: FrequencyInspectionState::Disabled,
+            hz: Some(hz),
+            octave_band: Some(octave_band),
+            pitch: Some(pitch),
+            text: format!("inactive · {base_text}"),
+            accessibility_text: format!(
+                "Frequency inspection is inactive because {reason}. The stored frequency would be inspected as follows: {detail}"
+            ),
+            disabled_reason: Some(reason),
+            unavailable_reason: None,
+        }
+    }
+}
+
 /// Editable cutoff landmark and fixed frequency ruler under the response
 /// preview. The landmark writes the same canonical cutoff wire as the rotary
 /// cutoff control; octave and fine-cent movement are semantic ratio edits,
@@ -390,6 +601,7 @@ pub struct FilterFrequencyRulerView {
     pub cutoff_x: f32,
     pub cutoff_hz: f64,
     pub cutoff_text: String,
+    pub inspection: FrequencyInspectionView,
     pub octave_step: f64,
     pub cent_step: f64,
     pub octave_normalized_step: f64,
@@ -456,6 +668,11 @@ fn frequency_ruler_view(
     let octave_normalized_step = 2_f64.ln()
         / (f64::from(cutoff_control.descriptor().max) / f64::from(cutoff_control.descriptor().min))
             .ln();
+    let inspection = frequency_inspection(
+        cutoff_hz,
+        direct_manipulation_enabled,
+        disabled_reason.as_deref(),
+    );
     Ok(FilterFrequencyRulerView {
         key: key.to_owned(),
         bounds,
@@ -463,6 +680,7 @@ fn frequency_ruler_view(
         cutoff_x,
         cutoff_hz,
         cutoff_text: cutoff_text.clone(),
+        inspection: inspection.clone(),
         octave_step: FILTER_FREQUENCY_OCTAVE_STEP,
         cent_step: FILTER_FREQUENCY_CENT_STEP,
         octave_normalized_step,
@@ -471,8 +689,9 @@ fn frequency_ruler_view(
         disabled_reason,
         accessibility_label: format!("Filter {n} cutoff frequency ruler landmark"),
         accessibility_value: format!(
-            "Cutoff {cutoff_text} at {:.1}% of the logarithmic frequency axis. Labeled landmarks: {major_text}.",
+            "Cutoff {cutoff_text} at {:.1}% of the logarithmic frequency axis. Labeled landmarks: {major_text}. {}",
             cutoff_x * 100.,
+            inspection.accessibility_text,
         ),
         accessibility_help: "Drag horizontally across the logarithmic ruler to edit cutoff. Semantic octave commands multiply or divide frequency by two; fine-cent commands move one cent. Movement saturates exactly at the descriptor endpoints, and cancellation restores the opening value.".into(),
         focus_order: 6,

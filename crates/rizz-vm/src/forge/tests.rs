@@ -3178,8 +3178,8 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     let report = vectors::validate_filter_response_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
     assert!(!report.expanded.frame.compact);
-    assert_eq!(report.compact.frame.required_height, 426.);
-    assert_eq!(report.expanded.frame.required_height, 440.);
+    assert_eq!(report.compact.frame.required_height, 430.);
+    assert_eq!(report.expanded.frame.required_height, 444.);
     assert!(report.narrow_width_rejected);
     assert!(report.short_height_rejected);
     assert_eq!(report.focus_order, [1, 2, 3, 4, 5]);
@@ -3219,6 +3219,25 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     assert!(report.frequency_ruler_cancel_restored_opening_patch);
     assert!(report.frequency_ruler_off_edit_unavailable);
     assert!(report.frequency_ruler_contract.contains("scale-invariant"));
+    assert_eq!(report.frequency_inspection_case_count, 12);
+    assert!(report.frequency_inspection_cases_exact);
+    assert!(report.frequency_inspection_spoken_explicit);
+    assert!(report.frequency_inspection_disabled_explicit);
+    assert!(report.frequency_inspection_nonfinite_unavailable);
+    assert!(report.frequency_inspection_no_parameter_quantization);
+    assert!(
+        report
+            .frequency_inspection_contract
+            .contains("never writes or quantizes")
+    );
+    assert_eq!(
+        report.frequency_inspection_cases[0].text,
+        "band 1k · B5 +21.31ct"
+    );
+    assert_eq!(
+        report.frequency_inspection_cases[2].pitch_text.as_deref(),
+        Some("D#0 +48.68ct")
+    );
     assert!((report.fine_cutoff_delta - 0.001).abs() < 1e-12);
     assert_eq!(report.typed_max_resonance_normalized, 1.);
     assert_eq!(report.max_resonance_handle, 1.);

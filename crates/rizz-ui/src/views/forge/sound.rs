@@ -3,8 +3,8 @@ use crate::vm::forge::analysis::{EnvelopeShape, Frames, Response, ResponseCurve}
 use crate::vm::forge::envelope::handle_layout as envelope_handle_layout;
 use crate::vm::forge::filter::{
     FILTER_RESPONSE_COMPACT_WIDTH, FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyRulerView,
-    FilterResponseSectionView, filter_frequency_axis_travel, filter_response_required_height,
-    filter_response_view, handle_layout as filter_handle_layout,
+    FilterResponseSectionView, FrequencyInspectionState, filter_frequency_axis_travel,
+    filter_response_required_height, filter_response_view, handle_layout as filter_handle_layout,
 };
 use crate::vm::forge::oscillator::{
     OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
@@ -339,17 +339,29 @@ impl Editor {
             Stroke::new(1., theme::STROKE.gamma_multiply(0.7)),
             egui::StrokeKind::Inside,
         );
-        let rail_y = rect.top() + 13.;
+        let rail_y = rect.top() + 20.;
         painter.line_segment(
             [pos2(rect.left(), rail_y), pos2(rect.right(), rail_y)],
             Stroke::new(1., theme::TEXT_DIM.gamma_multiply(0.45)),
         );
         let inner_width = rect.width().max(1.);
         let x_at = |x: f32| rect.left() + inner_width * x.clamp(0., 1.);
+        let inspection_color = match view.inspection.state {
+            FrequencyInspectionState::Available => theme::TEXT_DIM,
+            FrequencyInspectionState::Disabled => theme::TEXT_DIM.gamma_multiply(0.62),
+            FrequencyInspectionState::Unavailable => theme::WARNING,
+        };
+        painter.text(
+            rect.left_top() + vec2(4., 4.),
+            Align2::LEFT_TOP,
+            &view.inspection.text,
+            theme::mono(8.),
+            inspection_color,
+        );
         let show_dense_labels = rect.width() >= 430.;
         for landmark in &view.landmarks {
             let x = x_at(landmark.x);
-            let tick = if landmark.major { 7. } else { 4. };
+            let tick = if landmark.major { 6. } else { 4. };
             painter.line_segment(
                 [pos2(x, rail_y - 2.), pos2(x, rail_y + tick)],
                 Stroke::new(
@@ -389,7 +401,7 @@ impl Editor {
             theme::TEXT_DIM.gamma_multiply(0.6)
         };
         painter.line_segment(
-            [pos2(cutoff_x, rail_y - 8.), pos2(cutoff_x, rail_y + 10.)],
+            [pos2(cutoff_x, rail_y - 7.), pos2(cutoff_x, rail_y + 8.)],
             Stroke::new(1.5, cutoff_color),
         );
         painter.circle(

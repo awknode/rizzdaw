@@ -8081,6 +8081,37 @@ fn forge_filter_ruler_capture_compact() {
     frame
         .save(folder.join("filter-ruler-compact-420x900.png"))
         .unwrap();
+
+    let mut disabled_draft = fixture();
+    disabled_draft.set("filter1.mode", json!("off")).unwrap();
+    let renderer = WgpuTestRenderer::from_render_state(create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ));
+    let mut disabled = Harness::builder()
+        .with_size(vec2(420., 900.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .renderer(renderer)
+        .build_ui_state(
+            move |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(ui, draft, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                disabled_draft,
+            ),
+        );
+    disabled.run_steps(6);
+    let frame = disabled
+        .render()
+        .expect("Forge disabled compact filter-ruler snapshot");
+    frame
+        .save(folder.join("filter-ruler-disabled-compact-420x900.png"))
+        .unwrap();
 }
 
 #[test]
@@ -8113,6 +8144,15 @@ fn filter_frequency_ruler_keyboard_cent_octave_and_accesskit_moves() {
             "frequency ruler does not advertise {action:?}"
         );
     }
+    let inspection_value = h
+        .get_by_label(label)
+        .accesskit_node()
+        .value()
+        .expect("frequency ruler inspection value");
+    assert!(inspection_value.contains("Frequency inspection: The octave band"));
+    assert!(inspection_value.contains("nearest musical pitch"));
+    assert!(inspection_value.contains("G5, 34.76 cents sharp"));
+    assert!(inspection_value.contains("does not quantize the frequency"));
     h.get_by_label(label).focus();
     h.run_steps(2);
     let initial = h.state().1.plain("filter1.cutoff").unwrap();
@@ -8240,6 +8280,13 @@ fn off_filter_frequency_ruler_is_disabled_and_nonmutating() {
     let before = h.state().1.patch().clone();
     let node = h.get_by_label("Filter 1 cutoff frequency ruler landmark");
     assert!(node.accesskit_node().is_disabled());
+    let disabled_value = node
+        .accesskit_node()
+        .value()
+        .expect("disabled frequency ruler inspection value");
+    assert!(disabled_value.contains("Frequency inspection is inactive because filter is off"));
+    assert!(disabled_value.contains("octave band"));
+    assert!(disabled_value.contains("nearest musical pitch is G5, 34.76 cents sharp"));
     for action in [
         egui::accesskit::Action::Increment,
         egui::accesskit::Action::Decrement,
