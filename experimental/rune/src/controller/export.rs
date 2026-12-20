@@ -838,10 +838,18 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn fanout_pdc_aligns_dry_stem_and_keeps_two_wet_clocks_after_reopen() -> Result<()> {
+    struct Fanout {
+        dir: Folder,
+        ctl: DocumentController,
+        source: TrackId,
+        bus: TrackId,
+        left: TrackId,
+        right: TrackId,
+    }
+
+    fn fanout(pulses: &[usize]) -> Result<Fanout> {
         use crate::mixer::{Action, ReturnKind, SendSlot};
-        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        use rizz_core::edit::DeviceTarget;
         let dir = Folder::new()?;
         let path = DocumentController::create(&dir.0.join("Parallel.rizz"))?;
         let mut ctl = DocumentController::open(path, true)?;
@@ -849,8 +857,8 @@ mod tests {
         ctl.set_tempo(120.)?;
         let source = ctl.project().tracks()[0].id();
         ctl.rename_track(source, "Pulse")?;
-        // A signed stereo impulse away from any clip or block edge makes
-        // channel swaps, double compensation and trimming before DSP visible.
+        // Signed stereo impulses make channel swaps, double compensation
+        // and trimming before DSP visible.
         let wav = dir.0.join("Impulse.wav");
         let mut writer = hound::WavWriter::create(
             &wav,
@@ -862,8 +870,9 @@ mod tests {
             },
         )?;
         for frame in 0..24_000 {
-            writer.write_sample(if frame == 137 { 8192i16 } else { 0 })?;
-            writer.write_sample(if frame == 137 { -4096i16 } else { 0 })?;
+            let pulse = pulses.contains(&frame);
+            writer.write_sample(if pulse { 8192i16 } else { 0 })?;
+            writer.write_sample(if pulse { -4096i16 } else { 0 })?;
         }
         writer.finalize()?;
         ctl.import_audio(&wav, source, 0)?;
@@ -893,12 +902,28 @@ mod tests {
                 .expect("independent post-fader sends");
             ctl.apply_mixer_intent(intent)?;
         }
-        let bounce = |ctl: &DocumentController, range| {
-            ctl.export_delivery_async_to(&dir.0, range, WavDepth::Float32)?
-                .join()
-                .expect("delivery worker")
-        };
-        let reference = bounce(&ctl, WavRange::Song)?;
+        Ok(Fanout {
+            dir,
+            ctl,
+            source,
+            bus,
+            left,
+            right,
+        })
+    }
+
+    fn fanout_bounce(dir: &Folder, ctl: &DocumentController, range: WavRange) -> Result<PathBuf> {
+        ctl.export_delivery_async_to(&dir.0, range, WavDepth::Float32)?
+            .join()
+            .expect("delivery worker")
+    }
+
+    fn add_fanout_latency(
+        ctl: &mut DocumentController,
+        bus: TrackId,
+        right: TrackId,
+    ) -> Result<()> {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
         // Group costs 120 frames before the fork. Only the right delay has
         // another 120 frames; compensation must delay both remaining paths.
         for (id, index) in [(bus, 0), (right, 1)] {
@@ -906,6 +931,22 @@ mod tests {
             let shaper = ctl.insert_builtin(track, index, BuiltinKind::Shaper)?;
             ctl.set_builtin_param(track, shaper, "mix", 0.)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn fanout_pdc_aligns_dry_stem_and_keeps_two_wet_clocks_after_reopen() -> Result<()> {
+        let Fanout {
+            dir,
+            mut ctl,
+            source,
+            bus,
+            left,
+            right,
+        } = fanout(&[137])?;
+        let bounce = |ctl: &DocumentController, range| fanout_bounce(&dir, ctl, range);
+        let reference = bounce(&ctl, WavRange::Song)?;
+        add_fanout_latency(&mut ctl, bus, right)?;
         let reopened = DocumentController::open(ctl.save_copy()?, true)?;
         let plan = reopened.wav_snapshot().plan(None)?;
         assert_eq!(plan.output_latency(), 240);
@@ -936,6 +977,79 @@ mod tests {
                     assert!(first.is_none(), "wet return leaked into source tap");
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fanout_pdc_return_envelopes_follow_wet_time_across_block_edges() -> Result<()> {
+        use crate::controller::routing::MixAutomationLane;
+        use rizz_engine::mix::Point;
+        // After 240 frames of PDC the left pair straddles 13*512; the right
+        // pair straddles 25*512. The source is silent throughout the cut.
+        let Fanout {
+            dir,
+            mut ctl,
+            bus,
+            left,
+            right,
+            ..
+        } = fanout(&[137, 415, 416, 559, 560])?;
+        add_fanout_latency(&mut ctl, bus, right)?;
+        let baseline = fanout_bounce(&dir, &ctl, WavRange::Song)?;
+        // Each one-tick ramp is 25 frames. The wet effect's musical delay
+        // counts towards timeline time. Only the path's technical latency
+        // is removed. Opposite slopes also expose swapped return clocks.
+        for (id, first, second, low, high) in
+            [(left, 245, 256, -18., -3.), (right, 485, 502, -2., -22.)]
+        {
+            let points = [
+                (first, low),
+                (first + 1, high),
+                (second, high),
+                (second + 1, low),
+            ]
+            .map(|(tick, value)| Point { tick, value })
+            .to_vec();
+            ctl.replace_mix_points(
+                &ctl.project().clone(),
+                ctl.document_revision(),
+                id,
+                MixAutomationLane::Volume,
+                points,
+            )?;
+        }
+        let live = fanout_bounce(&dir, &ctl, WavRange::Song)?;
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        let trim = fanout_bounce(&dir, &reopened, WavRange::Ticks(249, 515))?;
+        let master = decode_file(&live.join("Master.wav"))?.buffer;
+        let original = decode_file(&baseline.join("Master.wav"))?.buffer;
+        let cut = decode_file(&trim.join("Master.wav"))?.buffer;
+        let dry = decode_file(&baseline.join("01 - Pulse.wav"))?.buffer;
+        let stem = decode_file(&live.join("01 - Pulse.wav"))?.buffer;
+        for ch in 0..2 {
+            assert_eq!(dry.channel(ch), stem.channel(ch));
+            assert_eq!(&master.channel(ch)[..6000], &original.channel(ch)[..6000]);
+            assert_eq!(cut.channel(ch), &master.channel(ch)[6225..12875]);
+        }
+        // Independent analytic points at absolute delivered frames. Each
+        // adjacent pair must gain/lose exactly one 25th of the dB ramp.
+        for (ch, frame, db) in [
+            (0, 6377, -10.8),
+            (0, 6655, -12.),
+            (0, 6656, -12.6),
+            (1, 12377, -11.6),
+            (1, 12799, -14.8),
+            (1, 12800, -14.),
+        ] {
+            let reference = f64::from(original.channel(ch)[frame]);
+            let actual = f64::from(cut.channel(ch)[frame - 6225]);
+            assert!(reference.abs() > 1e-4 && actual * reference > 0.);
+            let measured = 20. * (actual / reference).log10();
+            assert!(
+                (measured - db).abs() < 0.001,
+                "channel {ch} frame {frame}: {measured} dB vs {db}"
+            );
         }
         Ok(())
     }
