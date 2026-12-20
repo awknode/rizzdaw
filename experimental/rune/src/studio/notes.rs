@@ -1843,6 +1843,11 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             tx.instant();
             return true;
         }
+        rune::Key::Text(ref key) if key == "b" => {
+            chain_back(s);
+            tx.instant();
+            return true;
+        }
         rune::Key::Delete | rune::Key::Backspace => {
             let Some((weak, i)) = s.notes.selected.clone() else {
                 return false;
@@ -2444,6 +2449,32 @@ fn chain_rest_step(
     None
 }
 
+/// WI-ROLLBACK-98 pure math: the previous empty step for `key`, scanning
+/// backward from the actual cursor in exact `step` strides. Half-open edges
+/// are free both ways, same as forward. The scan never lands below `lower` -
+/// the clip start, or the slipped-in edge of the audible window where a
+/// written note would never sound.
+fn chain_back_step(
+    notes: &[rizzdaw_rune::controller::Note],
+    key: u8,
+    from: i64,
+    step: i64,
+    lower: i64,
+) -> Option<i64> {
+    let mut candidate = from - step;
+    while candidate >= lower {
+        let end = candidate + step;
+        let occupied = notes
+            .iter()
+            .any(|n| n.key == key && n.start < end && candidate < n.start + n.duration);
+        if !occupied {
+            return Some(candidate);
+        }
+        candidate -= step;
+    }
+    None
+}
+
 /// WI-CHAINREST-91: advance the step cursor to the next empty step for the
 /// configured pitch - a chain of rests in one keystroke. Pure view state
 /// like the single rest: no edit, no undo entry, pitch, duration and
@@ -2470,6 +2501,52 @@ fn chain_rest(s: &mut Studio) {
             s.notice = format!(
                 "No empty step for {} before the clip edge - the cursor stays at the last valid position",
                 pitch(key)
+            );
+        }
+    }
+}
+
+/// WI-ROLLBACK-98: retreat the step cursor to the previous empty step for
+/// the configured pitch - the mirror of the forward chain. Pure view state:
+/// no edit, no undo entry, settings untouched. The lower bound is the
+/// slipped-in edge of the audible window, not bare material zero: landing
+/// below it would write a note that never sounds. A wall is a failure, not
+/// a landing - the cursor retains its position and the notice names the
+/// real wall.
+fn chain_back(s: &mut Studio) {
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return;
+    };
+    let tick = step_tick(s, &source);
+    let key = s.notes.step_key.unwrap_or(60);
+    let duration = s.notes.step_duration.unwrap_or(480);
+    let doc = s.song.doc();
+    let slip = doc
+        .media()
+        .get(&source.media())
+        .and_then(|media| rizz_core::ConstantTempoMap::new(doc.tempo(), media.native_rate()).ok())
+        .map_or(0, |map| {
+            rizz_core::TimeMap::samples_to_ticks(&map, source.source_offset()).get()
+        })
+        .max(0);
+    match chain_back_step(&grid.notes, key, tick, duration, slip) {
+        Some(cursor) => {
+            s.notes.step_cursor = Some((source.id(), cursor));
+            reveal_step_cursor(s, &source, cursor);
+        }
+        None => {
+            let wall = if slip > 0 {
+                "the clip's audible edge"
+            } else {
+                "the clip start"
+            };
+            s.notice = format!(
+                "No empty step for {} before {} - the cursor stays at the last valid position",
+                pitch(key),
+                wall
             );
         }
     }
@@ -3404,7 +3481,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; D adopts its duration as an exact advance and gate pair; N rests the cursor forward by the chosen duration without writing; C chains rests to the next empty step for the configured pitch; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval; A accents every nth attack of the set.{}{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; D adopts its duration as an exact advance and gate pair; N rests the cursor forward by the chosen duration without writing; C chains rests to the next empty step for the configured pitch; B chains back to the previous empty step, never below the audible edge; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval; A accents every nth attack of the set.{}{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -8808,6 +8885,208 @@ mod tests {
         assert!(
             rt.state.notice.contains("empty") || rt.state.notice.contains("edge"),
             "the failure explains itself: {}",
+            rt.state.notice
+        );
+        Ok(())
+    }
+
+    /// WI-ROLLBACK-98 pure math: the backward scan measures exact steps
+    /// from the actual cursor, honors half-open edges both ways, and the
+    /// lower bound - clip start or slipped audible edge - exactly.
+    #[test]
+    fn chain_back_math_scans_exactly() {
+        use rizzdaw_rune::controller::Note;
+        let note = |start: i64, duration: i64, key: u8| Note {
+            start,
+            duration,
+            key,
+            velocity: 90,
+        };
+        // A sustained note covers material 480..1440 for pitch 60. From
+        // 1440 backward in eighth steps: 960 and 480 lie inside the
+        // sustain; the scan lands on 0 exactly where the note starts -
+        // the half-open edge is free.
+        let notes = vec![note(480, 960, 60)];
+        assert_eq!(
+            chain_back_step(&notes, 60, 1440, 480, 0),
+            Some(0),
+            "the scan lands exactly where the sustain starts"
+        );
+        // The same scan for a different pitch ignores the note entirely.
+        assert_eq!(
+            chain_back_step(&notes, 61, 1440, 480, 0),
+            Some(960),
+            "other pitches never block"
+        );
+        // An attack inside the step cell disqualifies it: a note at
+        // 600..720 overlaps the step 480..960, so the scan lands on 0.
+        let notes = vec![note(600, 120, 60)];
+        assert_eq!(
+            chain_back_step(&notes, 60, 960, 480, 0),
+            Some(0),
+            "a mid-step attack fills the whole step"
+        );
+        // A note ending exactly at the step's start leaves it empty.
+        let notes = vec![note(960, 480, 60)];
+        assert_eq!(
+            chain_back_step(&notes, 60, 1920, 480, 0),
+            Some(1440),
+            "the half-open edge is free exactly"
+        );
+        // The scan is cursor-relative, not grid-aligned: from 1060 the
+        // candidates are 580, 100, ...
+        let notes = vec![note(580, 480, 60)];
+        assert_eq!(
+            chain_back_step(&notes, 60, 1060, 480, 0),
+            Some(100),
+            "steps are measured from the actual cursor exactly"
+        );
+        // A solid wall down to the clip start finds nothing.
+        let notes = vec![note(0, 9600, 60)];
+        assert_eq!(
+            chain_back_step(&notes, 60, 9600, 480, 0),
+            None,
+            "a solid wall is a failure, not a landing"
+        );
+        // The clip start itself is writable when unslipped.
+        let notes: Vec<Note> = vec![];
+        assert_eq!(
+            chain_back_step(&notes, 60, 480, 480, 0),
+            Some(0),
+            "material zero is a valid landing exactly"
+        );
+        // The slipped edge is the floor: the candidate exactly at the
+        // bound is writable, anything below never is.
+        assert_eq!(
+            chain_back_step(&notes, 60, 960, 480, 480),
+            Some(480),
+            "the slipped edge itself is writable exactly"
+        );
+        assert_eq!(
+            chain_back_step(&notes, 60, 480, 480, 480),
+            None,
+            "nothing below the slipped edge is a landing"
+        );
+    }
+
+    /// WI-ROLLBACK-98: "b" retreats the cursor to the previous empty step
+    /// for the configured pitch - no writes, no undo, settings untouched.
+    #[test]
+    fn chain_back_retreats_past_sustained_overlaps_without_writes() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        let probe = 11u8;
+        rt.state.song.ctl.insert_note(&clip, 480, probe, 960, 90)?;
+        rt.frame(0.016);
+        let clip = current(&rt.state).expect("clip").clone();
+        rt.state.song.ctl.insert_note(&clip, 2400, probe, 480, 90)?;
+        rt.frame(0.016);
+        let id = clip.id();
+        rt.update(move |s, _| {
+            s.notes.step_key = Some(probe);
+            s.notes.step_cursor = Some((id, 4320));
+        });
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let notes_before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Text("b".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(3840),
+            "the first retreat is exact"
+        );
+        key(&mut rt, rune::Key::Text("b".into()));
+        key(&mut rt, rune::Key::Text("b".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(2880),
+            "the scan passes the empty step right after the attack"
+        );
+        key(&mut rt, rune::Key::Text("b".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(1920),
+            "the attack's own step is skipped exactly"
+        );
+        key(&mut rt, rune::Key::Text("b".into()));
+        key(&mut rt, rune::Key::Text("b".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(0),
+            "the sustained wall ends exactly at material zero"
+        );
+        // One more: no earlier gap fits - the cursor stays and explains.
+        key(&mut rt, rune::Key::Text("b".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(0),
+            "failure retains the last valid position exactly"
+        );
+        assert!(
+            rt.state.notice.contains("clip start"),
+            "the unslipped wall is named exactly: {}",
+            rt.state.notice
+        );
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            notes_before,
+            "rollback never writes"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "rollback is not an edit: undo depth unchanged"
+        );
+        assert_eq!(
+            rt.state.notes.step_key,
+            Some(probe),
+            "the configured pitch is untouched"
+        );
+        Ok(())
+    }
+
+    /// WI-ROLLBACK-98: a slipped clip's audible edge is the floor - the
+    /// scan never lands where a written note would never sound, and the
+    /// refusal names the real wall.
+    #[test]
+    fn chain_back_stops_at_the_slipped_audible_edge() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -1920)?;
+        rt.state.song.ctl.slip_clip(id, 960)?;
+        rt.frame(0.016);
+        let probe = 11u8;
+        rt.update(move |s, _| {
+            s.notes.step_key = Some(probe);
+            s.notes.step_cursor = Some((id, 2400));
+        });
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("b".into()));
+        key(&mut rt, rune::Key::Text("b".into()));
+        key(&mut rt, rune::Key::Text("b".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(960),
+            "the scan descends exactly onto the audible edge"
+        );
+        key(&mut rt, rune::Key::Text("b".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(960),
+            "the edge holds: nothing below it is a landing"
+        );
+        assert!(
+            rt.state.notice.contains("audible edge"),
+            "the slipped wall is named exactly: {}",
             rt.state.notice
         );
         Ok(())
