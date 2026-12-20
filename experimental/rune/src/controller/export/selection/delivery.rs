@@ -424,6 +424,76 @@ fn selected_mix_cue_press_releases_waiting_and_audible_replays() -> Result<()> {
 }
 
 #[test]
+fn selected_mix_cue_cached_lead_keys_the_audible_frames_and_tempo_revision() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Replay lead.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip, 0, 60, 960, 107)?;
+    ctl.set_loop(Some((241, 462)), false)?;
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 44_100, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let wav = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let master = rizz_media::decode_file(&wav)?.buffer;
+    let blocks = Arc::new(AtomicUsize::new(0));
+    let counter = blocks.clone();
+    let (mut q, worker) = queue::Queue::worker(
+        &sender,
+        move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        },
+        true,
+    )?;
+    let mut hear = |ctl: &DocumentController, lead, start: usize, hit| -> Result<()> {
+        let _press = match lead {
+            None => q.press_loop(&sender, ctl)?,
+            Some(ticks) => q.press_lead(&sender, ctl, ticks)?,
+        };
+        q.wait_ready();
+        assert_eq!(blocks.swap(0, Ordering::Relaxed) == 0, hit, "lead {lead:?}");
+        assert_eq!(q.poll(&mut sender, ctl)?, Some(true));
+        let mut expected = [0, 1].map(|ch| master.channel(ch)[start..10612].to_vec());
+        edges::taper(&mut expected, 44_100);
+        for block in 0..expected[0].len().div_ceil(512) {
+            for (i, frame) in callback(&trial).chunks_exact(2).enumerate() {
+                for ch in 0..2 {
+                    assert_eq!(
+                        frame[ch],
+                        expected[ch].get(block * 512 + i).copied().unwrap_or(0.)
+                    );
+                }
+            }
+        }
+        assert!(sender.returned());
+        Ok(())
+    };
+    hear(&ctl, None, 5535, false)?;
+    hear(&ctl, Some(0), 5535, true)?;
+    hear(&ctl, Some(240), 23, false)?;
+    hear(&ctl, Some(240), 23, true)?;
+    hear(&ctl, Some(241), 0, false)?;
+    // Distinct requested leads, same clamped range. No second graph pass.
+    hear(&ctl, Some(960), 0, true)?;
+    ctl.set_tempo(96.)?;
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(ctl.undo()?);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    hear(&ctl, Some(960), 0, false)?;
+    hear(&ctl, Some(241), 0, true)?;
+    drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_cached_retrigger_preserves_pcm_and_invalidates_on_transport() -> Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     assert!(alloc_guard::is_installed());
