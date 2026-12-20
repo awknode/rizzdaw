@@ -10,7 +10,7 @@ Use each input independently on a compatible branch successor; report actual sou
 | W | `f8053bafe23d2da66b9de05755a6b92098f614d4` combined release alignment, Room, bypass, stereo PWM and beat slicing trials |
 | P | `b15b109e2926cde41b91c491eb6d80440b441869` VST3 host tempo captions |
 | S | `a64d64eacaea4c056b1edaf845c94537e6e3b270` Windows chord inversion, degrees and release times |
-| O | `d7270177abcea32830ab3a46a2cdfab30a655886` task/rune-r7-editor only: selected vs rehearsal frame comparison |
+| O | `0d57db3bbaca5c42f00fd52dd21e1994b9ac1048` task/rune-r7-editor only: selected vs rehearsal frame comparison and split preview |
 | J | `14bfa80dbc1a22f8ad41bcc95c2cb3d1c8cb8ba8` combined Studio, backward search, corrected fade clamp, floating focus and cue prefix |
 | B | `426c83a433a9cf4f63c2d8bc30e2ac74b354076b` stopped return isolation, slipped note reveal, Snap guard and linked search norms |
 | K | `b9018ffccf2aa89d55b383c15dc20957fa082c8f` combined route rank correction, worker cue tickets, gates and parallel drain |
@@ -29,7 +29,7 @@ Use each input independently on a compatible branch successor; report actual sou
 | F | `c4399b3f339c0f1afb3e3800f036c222e4f2f160` VST3 |
 | E | `c284c6bf10e59226d66a2072e2a32a941cca919e` shared VM through matrix |
 | A | `790a4be3f1523a3abbb592c3f2eba4d774eb5b34` Lantern generator |
-| L | `d704af95622a51ed4f88284019049d9c30756af2` shared cutoff ruler rollback, VM `9eab85e093e91f0817696edef79f66133d061777` |
+| L | `e16021123758ba3be77039b1c5730589535b9bcc` shared division fit and cutoff rollback, VM `ef02fe4963de2fb66a028b598ac1bb270c8f9bc7` |
 | T | `74a13c755a6e95f081a236416aa33fc260d8164b` pre-single-pass comparator |
 | C | `251cba2fcef174b59c52d2cba01e2ea59245409e` frozen read only |
 
@@ -112,8 +112,8 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-SYNCFIT-64 | ACTIVE | L | [Derive exact synchronized divisions](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7895660006) fitting a requested count of cycles in a beat span. Return explicit no-match and adjacent alternatives without applying either. | Hosts |
-| IF-KEYFREQ-65 | READY | L | Add a keyboard-accessible cutoff pitch ruler step in semitones or octaves. Preserve the initial cents offset, report endpoint refusal and cancel against the original sparse representation. | Hosts |
+| IF-KEYFREQ-65 | ACTIVE | L | [Add keyboard cutoff pitch steps](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7895921077) in semitones or octaves. Preserve the initial cents offset, report endpoint refusal and cancel against the original sparse representation. | Hosts |
+| IF-FITPAIR-66 | READY | L | Preview the synchronized period pair satisfying two cycle counts over one shared beat span. Refuse partial application, recheck stale host edits and report the shortest common repeat. | Hosts |
 | IF-BANKERR-41 | READY | E | Specific portable-session vs raw patch import diagnostics with malformed envelope and empty-set vectors. | Hosts |
 | IF-PATCHDIFF-42 | READY | E | Filterable edited controls grouped by voice/oscillator/filter with canonical physical old and new values. | Plugin |
 | IF-BEND-43 | READY | E | Shared bend display from normalized input, center detent, semitones, cents and accessibility descriptions. | Hosts |
@@ -170,7 +170,7 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 |---|---|---|---|---|
 | LX-CONVERGE-247 | ACTIVE | J | [Consolidate](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7895552951) one Baba and QA development input after production and functional gates. Keep X and all research out of the decision. | QA |
 | LX-LOOPGAP-254 | READY | O | Locate the first selected attack or release not covered by the stored loop. Reveal it in the grid without seeking; preserve group, primary and step-entry position through scrolling. | QA |
-| LX-SPLITREAD-244 | READY | J+V | Integrate split fade preview into the combined arrangement with revision-bound confirmation, absolute sample lengths and matching committed offsets. | QA |
+| LX-FADEWINDOW-255 | READY | O | Preview each half's available PCM and virtual silence at a split. Expose a native-to-device rounding gap or repeated frame, with a 44.1/48 kHz offset control. | QA |
 | LX-WARPJOIN-253 | READY | X | Remove a phrase boundary with preconditions on both adjoining slices. Restore the downstream fractional edge exactly, reuse distant renders and verify split/join round trips on reverse stereo. | RE |
 | LX-KEYRAMP-250 | READY | X | Trace a detector on a ramped pre/post-fader key through a nested latency handover. Compare duck onset against a compensated independent key render and reject old detector state after a tap change. | RE |
 | LX-CUEEDGE-252 | READY | X | Implement one-shot pre-roll into the rehearsal start on the cue worker. Bound to song origin, retain the exact release edge and prevent stale publication after a tempo revision. | RE |
