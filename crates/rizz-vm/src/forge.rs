@@ -15,6 +15,7 @@ pub mod editor;
 pub mod embedding;
 pub mod envelope;
 pub mod filter;
+pub mod focus;
 pub mod keybed;
 pub mod lfo;
 pub mod macro_base;

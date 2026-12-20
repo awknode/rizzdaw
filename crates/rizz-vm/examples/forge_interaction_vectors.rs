@@ -199,6 +199,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let focus_traversal = match vectors::validate_focus_traversal_vectors(target) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
@@ -226,6 +233,7 @@ fn main() {
             "automation_lane_edit_case_count": automation_lane.edit_case_count,
             "peak_indicator_reset_focus_order": peak_indicator.reset_focus_order,
             "replacement_confirmation_case_count": replacement_confirmation.case_count,
+            "focus_traversal_case_count": focus_traversal.traversal_cases.len(),
             "reports": reports,
             "direct_reports": direct_reports,
             "topology_reports": topology_reports,
@@ -251,6 +259,7 @@ fn main() {
             "automation_lane": automation_lane,
             "peak_indicator": peak_indicator,
             "replacement_confirmation": replacement_confirmation,
+            "focus_traversal": focus_traversal,
         }))
         .expect("serialize vector reports")
     );

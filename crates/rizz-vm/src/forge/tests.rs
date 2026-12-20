@@ -1418,6 +1418,92 @@ fn accessibility_vectors_cover_fallback_labels_focus_order_and_typed_entries() {
 }
 
 #[test]
+fn focus_traversal_vectors_cover_collapsed_disabled_modal_and_section_memory() {
+    let report = vectors::validate_focus_traversal_vectors(target())
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(report.traversal_cases.len(), 8);
+    assert_eq!(
+        report.main_focusable_order,
+        ["osc1.table", "osc1.pos", "env1.attack", "env1.release"]
+    );
+    assert_eq!(
+        report.traversal_cases[0].next_focus.as_deref(),
+        Some("env1.attack")
+    );
+    assert_eq!(
+        report.traversal_cases[4].current_focus.as_deref(),
+        Some("osc1.warp.mode")
+    );
+    assert_eq!(
+        report.traversal_cases[4].next_focus.as_deref(),
+        Some("env1.attack")
+    );
+    assert!(report.no_focusable_returns_none);
+    assert_eq!(
+        report.modal_initial_focus.as_deref(),
+        Some("replacement.cancel")
+    );
+    assert_eq!(
+        report.modal_forward_cycle[2].as_deref(),
+        Some("replacement.cancel")
+    );
+    assert_eq!(report.modal_exact_return.as_deref(), Some("osc1.pos"));
+    assert_eq!(
+        report.modal_collapsed_return_fallback.as_deref(),
+        Some("env1.attack")
+    );
+    assert_eq!(
+        report.section_memory.restored_section_focus.as_deref(),
+        Some("osc1.pos")
+    );
+    assert_eq!(
+        report
+            .section_memory
+            .disabled_remembered_fallback
+            .as_deref(),
+        Some("osc1.table")
+    );
+    assert_eq!(
+        report
+            .section_memory
+            .collapsed_remembered_fallback
+            .as_deref(),
+        Some("osc1.table")
+    );
+    assert!(report.section_memory.collapsed_target_focus.is_none());
+    assert!(report.section_memory.unknown_target_rejected);
+    assert!(report.section_memory.unknown_target_memory_unchanged);
+    assert_eq!(report.real_lfo_shape, "sine");
+    assert_eq!(report.real_lfo_sync, "free");
+    assert!(
+        report
+            .real_lfo_focusable_order
+            .iter()
+            .all(|key| key != "lfo1.width" && key != "lfo1.count")
+    );
+    assert_eq!(
+        report.real_lfo_forward_from_fade.as_deref(),
+        Some("lfo1.shape")
+    );
+    assert_eq!(
+        report.real_lfo_backward_from_shape.as_deref(),
+        Some("lfo1.fade")
+    );
+    assert!(report.duplicate_item_id_rejected);
+    assert!(report.duplicate_item_order_rejected);
+    assert!(report.zero_item_order_rejected);
+
+    let serialized = serde_json::to_value(&report).unwrap();
+    assert_eq!(serialized["traversal_cases"].as_array().unwrap().len(), 8);
+    assert!(
+        serialized["semantic_contract"]
+            .as_str()
+            .unwrap()
+            .contains("native focus objects")
+    );
+}
+
+#[test]
 fn control_sections_cover_deep_navigation_in_canonical_order() {
     use control::ControlSection;
     assert_eq!(ControlSection::ALL.len(), 17);

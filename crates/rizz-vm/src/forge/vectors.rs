@@ -5855,10 +5855,12 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     })
 }
 
+mod focus_evidence;
 mod matrix_evidence;
 mod replacement_evidence;
 mod topology;
 
+pub use focus_evidence::{FocusTraversalVectorReport, validate_focus_traversal_vectors};
 pub use matrix_evidence::{MatrixSectionVectorReport, validate_matrix_section_vectors};
 pub use replacement_evidence::{
     ReplacementConfirmationVectorReport, validate_replacement_confirmation_vectors,
