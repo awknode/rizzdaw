@@ -281,7 +281,7 @@ fn step_gate_dotted_and_triplet_carry_keep_snap_and_exact_advance() -> anyhow::R
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.key.as_deref() == Some("notes-advance-readout")
+            .any(|e| e.key.as_deref() == Some("roll-advance-readout")
                 && e.text.as_deref() == Some("1/16D · 270t"))
     );
     rt.update(|_, tx| tx.focus("notes-grid", true));

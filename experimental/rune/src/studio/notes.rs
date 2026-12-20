@@ -1182,6 +1182,8 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
                     key.as_str(),
                     "notes-step-insert"
                         | "notes-step-back"
+                        | "notes-step-dur-up"
+                        | "notes-step-dur-down"
                         | "notes-clip-prev"
                         | "notes-clip-next"
                         | "notes-length"
@@ -1204,9 +1206,17 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     let items = toolbar_model(s);
     if let Some(
-        old @ ("notes-edge" | "notes-length" | "notes-step-back" | "notes-step-insert"
-        | "notes-chord" | "notes-step-gate" | "notes-inversion" | "notes-scale"
-        | "notes-scale-root"),
+        old @ ("notes-edge"
+        | "notes-length"
+        | "notes-step-back"
+        | "notes-step-insert"
+        | "notes-chord"
+        | "notes-step-gate"
+        | "notes-inversion"
+        | "notes-scale"
+        | "notes-scale-root"
+        | "notes-step-dur-up"
+        | "notes-step-dur-down"),
     ) = s.notes.toolbar_cursor.as_deref()
         && !items.iter().any(|(key, _)| key == old)
         && matches!(&event.key, rune::Key::Enter | rune::Key::Text(_))
@@ -1347,6 +1357,8 @@ fn position_step(
 ) {
     s.notes.step_cursor = Some((source.id(), cursor));
     s.notes.carried = None;
+    // Retain the raw advance for Back, but reveal only its audible position.
+    let cursor = step_tick(s, source);
     let mut vp = viewport(s, source, grid);
     if !(vp.start()..vp.start() + vp.span()).contains(&cursor) {
         vp.bar = (cursor / BAR).clamp(0, (grid.bars - vp.zoom).max(0));
@@ -3139,7 +3151,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
         panel = panel.child(
             p.label(advance_label(step_duration,gated), 11., 600., p.dim)
-                .key("notes-advance-readout")
+                .key("roll-advance-readout")
                 .help(format!("Advance {step_duration} ticks. D = dotted, T = triplet. The second value is the sounding length after the gate."))
                 .w(76.*u)
                 .truncate_fade()
@@ -4852,6 +4864,57 @@ mod tests {
     /// WI-STEP-55: the final insert may end exactly on the clip end, but the
     /// next one is visibly refused — disabled control, explicit readout, no
     /// silent skip and no partial write.
+    #[test]
+    fn step_entry_duration_stops_keep_keyboard_focus_and_clipped_cursor() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        let clip = current(&rt.state).unwrap().id();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(clip, rizz_core::edit::TrimEdge::End, 3800 - 4 * BAR)?;
+        let before = rt.state.song.doc().clone();
+        rt.state.notes.window = Some(Viewport {
+            clip,
+            bar: 0,
+            zoom: 1,
+            low: 48,
+        });
+        rt.state.notes.step_cursor = Some((clip, 3600));
+        rt.frame(0.);
+        for (control, initial, end) in [
+            ("notes-step-dur-up", 960, 1440),
+            ("notes-step-dur-down", 160, 120),
+        ] {
+            rt.update(|s, tx| {
+                s.notes.toolbar_cursor = Some(control.into());
+                s.notes.step_duration = Some(initial);
+                tx.focus("notes-toolbar", true);
+            });
+            rt.frame(0.016);
+            key(&mut rt, rune::Key::Enter);
+            let items = toolbar_model(&rt.state);
+            let index = toolbar_cursor_index(&rt.state, &items).unwrap();
+            assert_eq!(items[index], (control.to_owned(), false));
+            key(&mut rt, rune::Key::Enter);
+            assert_eq!(rt.state.notes.step_duration, Some(end));
+        }
+        rt.update(|s, tx| {
+            s.notes.step_duration = Some(480);
+            tx.focus("notes-grid", true);
+        });
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("n".into()));
+        assert_eq!(rt.state.notes.step_cursor, Some((clip, 4080)));
+        assert_eq!(step_tick(&rt.state, current(&rt.state).unwrap()), 3800);
+        assert_eq!(rt.state.notes.window.unwrap().bar, 0);
+        assert!(rt.find("notes-step-cursor").is_some());
+        rt.click("notes-step-back");
+        rt.settle_all();
+        assert_eq!(rt.state.notes.step_cursor, Some((clip, 3600)));
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        Ok(())
+    }
+
     #[test]
     fn step_entry_stops_visibly_at_clip_end_without_losing_notes() -> anyhow::Result<()> {
         let mut rt = step_runtime()?;
