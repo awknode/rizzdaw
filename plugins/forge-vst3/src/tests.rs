@@ -12398,6 +12398,128 @@ fn session_state_is_self_contained_when_preset_reference_disappears() {
 }
 
 #[test]
+fn raw_self_contained_patch_missing_reference_and_invalid_envelope_audit() {
+    unsafe {
+        let mut patch_value = serde_json::json!({
+            "version": 1,
+            "set": {
+                "osc1.table": "Basic",
+                "osc1.pos": 0.72,
+                "osc1.level": 0.4,
+                "filter1.cutoff": 0.5,
+                "filter1.resonance": 0.2,
+                "env1.sustain": 1.0
+            },
+            "route": [{
+                "slot": 3,
+                "source": "velocity",
+                "dest": "osc1.pos",
+                "depth": 0.2
+            }]
+        });
+        assert!(patch_value.get("preset").is_none());
+        let raw_patch = patch_value.to_string();
+        let params = patch_parameters(&raw_patch);
+        let raw_state = encode_session_state(&raw_patch, params, RecipeStateClass::Exact)
+            .unwrap()
+            .into_bytes();
+        let c = instance();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        assert_eq!(restore_state_bytes(&c, &raw_state), kResultOk);
+        assert_eq!(
+            save_state_bytes(&c),
+            raw_state,
+            "a raw self-contained patch without provenance must round-trip byte-exactly"
+        );
+        let processor = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &processor, 256);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let direct = direct_forge_patch_at(&raw_patch, 256, 0);
+        assert_eq!(
+            stereo_bits(&process(&processor, on.as_ptr(), 256)),
+            stereo_bits(&direct),
+            "the raw embedded sound must render without any named-program lookup"
+        );
+
+        patch_value["preset"] = serde_json::json!("No Such Program");
+        let missing_reference_patch = patch_value.to_string();
+        let missing_reference_state =
+            encode_session_state(&missing_reference_patch, params, RecipeStateClass::Exact)
+                .unwrap()
+                .into_bytes();
+        assert_eq!(
+            restore_state_bytes(&c, &missing_reference_state),
+            kResultOk,
+            "an absent catalog reference must not reject or replace the embedded sound"
+        );
+        assert_eq!(save_state_bytes(&c), missing_reference_state);
+        let before_negative = save_state_bytes(&c);
+
+        let mut invalid_envelope: serde_json::Value =
+            serde_json::from_slice(&missing_reference_state).unwrap();
+        invalid_envelope.as_object_mut().unwrap().remove("params");
+        assert_eq!(
+            restore_state_bytes(
+                &c,
+                serde_json::to_vec(&invalid_envelope).unwrap().as_slice()
+            ),
+            kResultFalse,
+            "an invalid session envelope must reject before mutation"
+        );
+        assert_eq!(save_state_bytes(&c), before_negative);
+
+        let label_only_patch = serde_json::json!({
+            "version": 1,
+            "preset": "No Such Program"
+        })
+        .to_string();
+        let label_only_state = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "patch": label_only_patch,
+            "params": params,
+        }))
+        .unwrap();
+        assert_eq!(
+            restore_state_bytes(&c, &label_only_state),
+            kResultFalse,
+            "a named program label without embedded program data must not be synthesized"
+        );
+        assert_eq!(save_state_bytes(&c), before_negative);
+
+        for (key, value) in [
+            ("env1.attack", serde_json::json!(1.5)),
+            ("env1.decay", serde_json::json!("fast")),
+            ("env1.retrigger", serde_json::json!("never")),
+        ] {
+            let mut invalid_envelope_patch = patch_value.clone();
+            invalid_envelope_patch["set"][key] = value;
+            let invalid_envelope_state = serde_json::to_vec(&serde_json::json!({
+                "version": 1,
+                "patch": invalid_envelope_patch.to_string(),
+                "params": params,
+            }))
+            .unwrap();
+            assert_eq!(
+                restore_state_bytes(&c, &invalid_envelope_state),
+                kResultFalse,
+                "invalid envelope control {key} must reject before mutation"
+            );
+            assert_eq!(save_state_bytes(&c), before_negative);
+        }
+        assert_eq!(
+            ctrl.getParamNormalized(ID_OSC1_POS),
+            params[2],
+            "negative envelope/program inputs must preserve the embedded scalar state"
+        );
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
 fn component_state_restore_is_allowed_while_active_and_processing() {
     unsafe {
         let c = instance();

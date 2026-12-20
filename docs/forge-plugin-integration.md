@@ -508,12 +508,14 @@ Implemented and covered by the embedded host harness:
 - 44.1, 48, 88.2, 96 and 192 kHz smoke coverage, including repeated
   reconfiguration of one instance;
 - multiple independent instances;
-- self-contained session patch/parameter save and reload, including renamed-or-
-  removed preset references, active/processing `IComponent::setState` restore
-  through prepared replacement, explicit whole-field/partial/malformed envelope
-  classification, rejection of invalid/oversized state, preservation of the
+- self-contained session patch/parameter save and reload, including raw patches
+  without `preset` provenance, renamed-or-removed preset references,
+  active/processing `IComponent::setState` restore through prepared replacement,
+  explicit whole-field/partial/malformed envelope classification, rejection of
+  invalid envelope controls and invalid/oversized state, preservation of the
   serialized state and bitwise active render after rejection, and bit-exact
-  implicit-versus-explicit `Basic` defaults with both oscillators active;
+  implicit-versus-explicit `Basic`
+  defaults with both oscillators active;
 - harness-level standard `.vstpreset` container exchange: the documented
   header, canonical cross-platform class ID and chunk list carry
   component/controller chunks, the SDK restore sequence loads them into a
