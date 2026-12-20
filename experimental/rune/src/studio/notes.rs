@@ -177,6 +177,9 @@ pub struct State {
     /// Step-entry cursor: the clip tick the next inserted note lands at.
     /// Keyed by clip so switching clips never carries a foreign position.
     step_cursor: Option<(ClipId, i64)>,
+    // The first Insert after Shift+End has stricter overlap guarantees
+    // than ordinary entry. Retuning must not bypass them.
+    carried: Option<(ClipId, i64, u64)>,
     stamp: Stamp,
     inversion: u8,
     /// Pitch of the next step-inserted note; `None` is middle C (60).
@@ -794,6 +797,7 @@ fn pick_step(s: &mut Studio, tx: &mut Tx) -> bool {
     };
     s.notes.step_key = Some(note.key);
     s.notes.new_velocity = Some(note.velocity);
+    reveal_stamp(s);
     s.notice = format!(
         "Step entry keeps {} · velocity {}",
         pitch(note.key),
@@ -1059,7 +1063,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         items.push((
             "notes-step-insert".to_owned(),
             s.notes.gate.ticks(duration).is_some_and(|length| {
-                grid.stamp_fits(&s.song.ctl.midi_window(clip), tick, length, &step_tones(s))
+                navigation::stamp_ready(s, clip, &grid, tick, length, &step_tones(s)).is_ok()
             }),
         ));
         items.push((
@@ -1232,9 +1236,8 @@ fn step_insert(s: &mut Studio) {
         s.notice = "Gate needs whole ticks · nothing written".into();
         return;
     };
-    if !grid.stamp_fits(&s.song.ctl.midi_window(&source), tick, duration, &tones) {
-        s.notice =
-            "Step cannot fit in the playable clip · check pitch, capacity and duration".into();
+    if let Err(reason) = navigation::stamp_ready(s, &source, &grid, tick, duration, &tones) {
+        s.notice = reason.into();
         return;
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
@@ -1274,6 +1277,7 @@ fn position_step(
     cursor: i64,
 ) {
     s.notes.step_cursor = Some((source.id(), cursor));
+    s.notes.carried = None;
     let mut vp = viewport(s, source, grid);
     if !(vp.start()..vp.start() + vp.span()).contains(&cursor) {
         vp.bar = (cursor / BAR).clamp(0, (grid.bars - vp.zoom).max(0));
@@ -2763,7 +2767,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let tones = step_tones(s);
     let step_duration = s.notes.step_duration.unwrap_or(480);
     let gated = s.notes.gate.ticks(step_duration);
-    let fits = gated.is_some_and(|length| grid.stamp_fits(&playable, cursor, length, &tones));
+    let fits = gated.is_some_and(|length| {
+        navigation::stamp_ready(s, clip, &grid, cursor, length, &tones).is_ok()
+    });
     // The end is inclusive here: the stopped cursor sits exactly on the clip
     // end, and hiding the marker there would erase the visible stop.
     if repeating {

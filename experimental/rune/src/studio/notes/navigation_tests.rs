@@ -279,6 +279,22 @@ fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyho
         // 360 ticks cover one and a half cells, inset a point per edge.
         assert!((ghost.rect[2] + 2. - 1.5 * (next - x)).abs() < 1.1, "{key}");
     }
+    // Changing back to a full gate after the carry would extend across
+    // the attack at 720. Preview, button and actual write must all refuse.
+    rt.update(|s, _| s.notes.gate = Gate::Full);
+    rt.settle_all();
+    assert!(rt.find("notes-step-ghost").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some("notes-step-insert") && e.disabled)
+    );
+    step_insert(&mut rt.state);
+    assert!(rt.state.notice.contains("occupied"));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(history(&rt.state), depth);
+    rt.click("notes-step-gate");
+    rt.settle_all();
     rt.click("notes-step-insert");
     rt.frame(0.016);
     assert_eq!(
@@ -377,6 +393,14 @@ fn chord_stamp_inversion_carries_the_sounding_octave_and_rejects_overflow() -> a
     assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     assert_eq!(history(&rt.state), depth);
+    rt.update(|s, _| s.notes.step_key = Some(48));
+    rt.settle_all();
+    assert_eq!(step_tones(&rt.state), [55, 60, 64]);
+    step_insert(&mut rt.state);
+    assert!(rt.state.notice.contains("occupied"));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    rt.update(|s, _| s.notes.step_key = Some(111));
+    rt.settle_all();
     for ghost in [
         "notes-step-ghost",
         "notes-step-ghost-123",

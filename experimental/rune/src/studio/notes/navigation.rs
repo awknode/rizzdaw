@@ -111,6 +111,42 @@ fn carry_target(s: &Studio) -> Result<(usize, i64), &'static str> {
     if !next.stamp_fits(&window, tick, length, &tones) {
         return Err("Step cannot fit in the next clip");
     }
+    clear_step(s, dest, &next, tick, length, &tones)?;
+    Ok((index, tick))
+}
+
+pub(super) fn stamp_ready(
+    s: &Studio,
+    clip: &Clip,
+    grid: &rizzdaw_rune::controller::Grid,
+    tick: i64,
+    length: i64,
+    tones: &[u8],
+) -> Result<(), &'static str> {
+    if !grid.stamp_fits(&s.song.ctl.midi_window(clip), tick, length, tones) {
+        return Err("Step cannot fit in the playable clip · check pitch, capacity and duration");
+    }
+    if let Some((id, at, revision)) = s.notes.carried
+        && id == clip.id()
+    {
+        if at != tick || revision != s.song.ctl.document_revision() {
+            return Err("Project changed · position the step cursor again");
+        }
+        clear_step(s, clip, grid, tick, length, tones)?;
+    }
+    Ok(())
+}
+
+fn clear_step(
+    s: &Studio,
+    dest: &Clip,
+    next: &rizzdaw_rune::controller::Grid,
+    tick: i64,
+    length: i64,
+    tones: &[u8],
+) -> Result<(), &'static str> {
+    let track = &s.song.doc().tracks()[s.track];
+    let edge = dest.start();
     if next
         .notes
         .iter()
@@ -133,7 +169,7 @@ fn carry_target(s: &Studio) -> Result<(usize, i64), &'static str> {
     {
         return Err("Clips overlap the next step");
     }
-    Ok((index, tick))
+    Ok(())
 }
 
 pub(super) fn carry(s: &mut Studio) {
@@ -178,10 +214,11 @@ fn navigate(s: &mut Studio, forward: bool, hop: Hop, carry: Option<i64>) {
     let tick = carry.unwrap_or_else(|| step_tick(s, source).clamp(playable.start.min(end), end));
     window.clip = dest.id();
     let rows = visible_rows(s);
-    if carry.is_some() {
-        window.reveal_voicing(next.bars, rows, tick, &step_tones(s));
-    } else {
+    let tones = step_tones(s);
+    if tones.last().is_some_and(|&top| top > 127) {
         window.reveal(next.bars, rows, tick, s.notes.step_key.unwrap_or(60));
+    } else {
+        window.reveal_voicing(next.bars, rows, tick, &tones);
     }
     let direction = if forward { "later" } else { "earlier" };
     let distance = if gap < 0 {
@@ -210,6 +247,7 @@ fn navigate(s: &mut Studio, forward: bool, hop: Hop, carry: Option<i64>) {
     }
     s.select_clip(s.track, index);
     s.notes.step_cursor = Some((window.clip, tick));
+    s.notes.carried = carry.map(|at| (window.clip, at, s.song.ctl.document_revision()));
     s.notes.window = Some(window);
     s.notes.selected = None;
     s.notes.batch.clear();
