@@ -33,8 +33,9 @@ use rizz_vm::forge::{
         keybed_required_height, keybed_view,
     },
     lfo::{
-        LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceOptionView, LfoPreviewKind,
-        LfoSectionView, lfo_section_required_height, lfo_section_view,
+        LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleDirection,
+        LfoChoiceView, LfoPreviewKind, LfoSectionView, lfo_choice_cycle_view,
+        lfo_section_required_height, lfo_section_view,
     },
     macro_strip::{
         MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
@@ -634,7 +635,7 @@ struct EditorViewState {
     lfo_integer_bounds: LogicalRect,
     lfo_integer_last_click: Option<(usize, LogicalPoint, Instant)>,
     lfo_choice_bounds: [LogicalRect; LFO_CHOICE_LANES],
-    lfo_choice_options: [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES],
+    lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
     lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
@@ -793,7 +794,7 @@ struct PaintedVisualScene {
     lfo_hit_regions: [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES],
     lfo_integer_bounds: LogicalRect,
     lfo_choice_bounds: [LogicalRect; LFO_CHOICE_LANES],
-    lfo_choice_options: [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES],
+    lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
     lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
@@ -1676,7 +1677,7 @@ impl EditorView {
                 lfo_integer_bounds: LogicalRect::new(0., 0., 0., 0.),
                 lfo_integer_last_click: None,
                 lfo_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
-                lfo_choice_options: std::array::from_fn(|_| Vec::new()),
+                lfo_choice_views: std::array::from_fn(|_| None),
                 lfo_scalar_enabled: [true; LFO_SCALAR_LANES],
                 lfo_focus_sequence: [usize::MAX; LFO_FOCUS_PER_SECTION],
                 lfo_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
@@ -3438,30 +3439,52 @@ impl EditorView {
             if state.page != EditorPage::Modulation || state.lfo_selection != lfo_index + 1 {
                 return kResultFalse;
             }
-            let options = &state.lfo_choice_options[lane];
-            if options.is_empty() {
-                return kResultFalse;
-            }
-            let Some(current) = options.iter().position(|choice| choice.selected) else {
+            let Some(lane_view) = state.lfo_choice_views[lane].as_ref() else {
                 return kResultFalse;
             };
-            let direction = if units.is_sign_negative() {
-                -1isize
-            } else {
-                1isize
-            };
-            let len = options.len() as isize;
-            let mut target = None;
-            for step in 1..len {
-                let position = (current as isize + direction * step).rem_euclid(len);
-                let choice = &options[position as usize];
-                if choice.enabled {
-                    target = Some(choice.wire.clone());
-                    break;
+            let wire = if lane <= 1 {
+                let direction = if units.is_sign_negative() {
+                    LfoChoiceCycleDirection::Backward
+                } else {
+                    LfoChoiceCycleDirection::Forward
+                };
+                let Ok(cycle) = lfo_choice_cycle_view(lane_view, direction) else {
+                    return kResultFalse;
+                };
+                if !cycle.enabled {
+                    return kResultFalse;
                 }
-            }
-            let Some(wire) = target else {
-                return kResultFalse;
+                let Some(wire) = cycle.target_wire else {
+                    return kResultFalse;
+                };
+                wire
+            } else {
+                let options = &lane_view.choices;
+                if options.is_empty() {
+                    return kResultFalse;
+                }
+                let Some(current) = options.iter().position(|choice| choice.selected) else {
+                    return kResultFalse;
+                };
+                let direction = if units.is_sign_negative() {
+                    -1isize
+                } else {
+                    1isize
+                };
+                let len = options.len() as isize;
+                let mut target = None;
+                for step in 1..len {
+                    let position = (current as isize + direction * step).rem_euclid(len);
+                    let choice = &options[position as usize];
+                    if choice.enabled {
+                        target = Some(choice.wire.clone());
+                        break;
+                    }
+                }
+                let Some(wire) = target else {
+                    return kResultFalse;
+                };
+                wire
             };
             (LFO_LOCAL_KEYS[control - LFO_CONTROL_OFFSET], wire)
         };
@@ -5316,7 +5339,7 @@ impl EditorView {
         hit_regions: &mut [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES],
         integer_bounds: &mut LogicalRect,
         choice_bounds: &mut [LogicalRect; LFO_CHOICE_LANES],
-        choice_options: &mut [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES],
+        choice_views: &mut [Option<LfoChoiceView>; LFO_CHOICE_LANES],
         scalar_enabled: &mut [bool; LFO_SCALAR_LANES],
         focus_sequence: &mut [usize; LFO_FOCUS_PER_SECTION],
         selector_bounds: &mut [LogicalRect; 4],
@@ -5417,12 +5440,23 @@ impl EditorView {
             let control = lfo_choice_control_index(lfo_index, lane);
             mark_focus(choice.focus_order, control, true);
             choice_bounds[lane] = bounds;
-            choice_options[lane] = choice.choices.clone();
+            choice_views[lane] = Some(choice.clone());
+            let value = match lane {
+                0 => format!(
+                    "{} {}",
+                    view.shape_cycle.current_label, view.shape_cycle.preview_text
+                ),
+                1 => format!(
+                    "{} {}",
+                    view.sync_cycle.current_label, view.sync_cycle.preview_text
+                ),
+                _ => choice.value.clone(),
+            };
             Self::push_filter_choice_commands(
                 commands,
                 bounds,
                 &choice.caption,
-                &choice.value,
+                &value,
                 focused && focused_control == control,
                 scale,
             );
@@ -5435,11 +5469,12 @@ impl EditorView {
         } else {
             0.
         };
+        let spoken_height = 23.;
         let graph = LogicalRect::new(
             preview.x,
             preview.y,
             preview.width,
-            (preview.height - gate_height).max(1.),
+            (preview.height - gate_height - spoken_height).max(1.),
         );
         match view.preview.kind {
             LfoPreviewKind::Waveform => {
@@ -5598,6 +5633,32 @@ impl EditorView {
                     );
                 }
             }
+        }
+
+        let (spoken_first, spoken_remainder) = view
+            .preview
+            .accessibility_value
+            .split_once(". ")
+            .map(|(first, remainder)| (format!("{first}."), Some(remainder.to_owned())))
+            .unwrap_or_else(|| (view.preview.accessibility_value.clone(), None));
+        let spoken_y = preview.bottom() - gate_height - spoken_height;
+        push_left_text(
+            commands,
+            &format!("LFO {}: {spoken_first}", view.number),
+            LogicalPoint::new(preview.x + 5., spoken_y + 4.),
+            5.8,
+            0x0099_b8ad,
+            scale,
+        );
+        if let Some(remainder) = spoken_remainder {
+            push_left_text(
+                commands,
+                &remainder,
+                LogicalPoint::new(preview.x + 5., spoken_y + 14.),
+                5.8,
+                0x0072_7f89,
+                scale,
+            );
         }
 
         for (scalar_lane, scalar) in view.scalar_controls.iter().enumerate() {
@@ -6833,8 +6894,8 @@ impl EditorView {
             std::array::from_fn(|_| None);
         let mut lfo_integer_bounds = LogicalRect::new(0., 0., 0., 0.);
         let mut lfo_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
-        let mut lfo_choice_options: [Vec<LfoChoiceOptionView>; LFO_CHOICE_LANES] =
-            std::array::from_fn(|_| Vec::new());
+        let mut lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES] =
+            std::array::from_fn(|_| None);
         let mut lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         let mut lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
         let mut lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -7776,7 +7837,7 @@ impl EditorView {
                     &mut lfo_hit_regions,
                     &mut lfo_integer_bounds,
                     &mut lfo_choice_bounds,
-                    &mut lfo_choice_options,
+                    &mut lfo_choice_views,
                     &mut lfo_scalar_enabled,
                     &mut lfo_focus_sequence,
                     &mut lfo_selector_bounds,
@@ -8102,7 +8163,7 @@ impl EditorView {
             lfo_hit_regions,
             lfo_integer_bounds,
             lfo_choice_bounds,
-            lfo_choice_options,
+            lfo_choice_views,
             lfo_scalar_enabled,
             lfo_focus_sequence,
             lfo_selector_bounds,
@@ -8287,7 +8348,7 @@ impl EditorView {
         state.lfo_hit_regions = scene.lfo_hit_regions;
         state.lfo_integer_bounds = scene.lfo_integer_bounds;
         state.lfo_choice_bounds = scene.lfo_choice_bounds;
-        state.lfo_choice_options = scene.lfo_choice_options;
+        state.lfo_choice_views = scene.lfo_choice_views;
         state.lfo_scalar_enabled = scene.lfo_scalar_enabled;
         state.lfo_focus_sequence = scene.lfo_focus_sequence;
         state.lfo_selector_bounds = scene.lfo_selector_bounds;
@@ -10989,6 +11050,39 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_lfo_choice_cycle(
+        &self,
+        lane: usize,
+        direction: LfoChoiceCycleDirection,
+    ) -> Option<rizz_vm::forge::lfo::LfoChoiceCycleView> {
+        let state = self.state.lock().unwrap();
+        state
+            .lfo_choice_views
+            .get(lane)?
+            .as_ref()
+            .and_then(|lane_view| lfo_choice_cycle_view(lane_view, direction).ok())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_disable_lfo_choice_alternates(&self, lane: usize) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let Some(lane_view) = state
+            .lfo_choice_views
+            .get_mut(lane)
+            .and_then(Option::as_mut)
+        else {
+            return false;
+        };
+        for choice in &mut lane_view.choices {
+            if !choice.selected {
+                choice.enabled = false;
+                choice.disabled_reason = Some("test-disabled alternate".into());
+            }
+        }
+        true
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_lfo_geometry(&self) -> LfoTestGeometry {
         let state = self.state.lock().unwrap();
         LfoTestGeometry {
@@ -11528,7 +11622,7 @@ impl IPlugViewTrait for EditorView {
         state.lfo_integer_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.lfo_integer_last_click = None;
         state.lfo_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
-        state.lfo_choice_options = std::array::from_fn(|_| Vec::new());
+        state.lfo_choice_views = std::array::from_fn(|_| None);
         state.lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         state.lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
         state.lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));

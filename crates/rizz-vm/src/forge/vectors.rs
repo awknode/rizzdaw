@@ -45,8 +45,9 @@ use super::keybed::{
     keybed_required_height, keybed_view,
 };
 use super::lfo::{
-    LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
-    lfo_section_required_height, lfo_section_view, lfo1_section_view,
+    LfoChoiceCycleDirection, LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView,
+    lfo_choice_cycle_view, lfo_section_frame, lfo_section_required_height, lfo_section_view,
+    lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -4311,6 +4312,34 @@ pub struct LfoSectionVectorReport {
     pub width_disabled_for_square: bool,
     pub count_enabled_for_steps: bool,
     pub count_disabled_for_sine: bool,
+    pub compact_waveform_cycles: f64,
+    pub compact_waveform_span_ticks: f64,
+    pub compact_preview_accessibility_value: String,
+    pub free_preview_accessibility_value: String,
+    pub slow_free_waveform_cycles: f64,
+    pub slow_free_waveform_span_ticks: f64,
+    pub slow_free_preview_accessibility_value: String,
+    pub fixed_preview_tempo60_accessibility_value: String,
+    pub fixed_preview_tempo60_fine_accessibility_value: String,
+    pub fixed_preview_free_fine_accessibility_value: String,
+    pub triplet_waveform_cycles: f64,
+    pub triplet_waveform_span_ticks: f64,
+    pub steps32_waveform_cycles: f64,
+    pub steps32_waveform_span_ticks: f64,
+    pub shape_cycle_forward_preview_text: String,
+    pub shape_cycle_forward_target_value: Option<String>,
+    pub shape_cycle_backward_target_value: Option<String>,
+    pub shape_cycle_activation_reaches_triangle: bool,
+    pub shape_cycle_backward_returns_sine: bool,
+    pub shape_cycle_skips_disabled_candidate: bool,
+    pub shape_cycle_no_enabled_target_nonmutating: bool,
+    pub sync_cycle_skips_real_disabled_free: bool,
+    pub sync_cycle_forward_preview_text: String,
+    pub shape_option_accessibility_label: String,
+    pub sync_free_accessibility_label: String,
+    pub sync_division_accessibility_label: String,
+    pub cycle_accessibility_help_explicit: bool,
+    pub cycle_contract: &'static str,
     pub global_on_disabled_for_note_origin: bool,
     pub pattern_preview_kind: LfoPreviewKind,
     pub pattern_step_count: usize,
@@ -4459,6 +4488,25 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             default_division_label, default_inactive_summary
         ));
     }
+    let compact_waveform_cycles = compact
+        .preview
+        .waveform_cycles
+        .ok_or("compact LFO preview missing waveform cycles")?;
+    let compact_waveform_span_ticks = compact
+        .preview
+        .waveform_span_ticks
+        .ok_or("compact LFO preview missing waveform span")?;
+    let compact_preview_accessibility_value = compact.preview.accessibility_value.clone();
+    if compact_waveform_cycles != 8.
+        || compact_waveform_span_ticks != 7680.
+        || compact_preview_accessibility_value
+            != "sine modulation shape; synced division 1/4, 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "compact LFO spoken cycle preview mismatch: cycles {compact_waveform_cycles} span {compact_waveform_span_ticks} value {compact_preview_accessibility_value}"
+        ));
+    }
+
     let default_origin_free_enabled = choice_option(&compact.origin, "free")?.enabled;
     let default_origin_note_enabled = choice_option(&compact.origin, "note")?.enabled;
     if default_origin_free_enabled || !default_origin_note_enabled {
@@ -4482,6 +4530,35 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             "free rate/origin conditional mismatch: {free_rate_text}, division disabled {division_disabled_while_origin_free}"
         ));
     }
+    let free_preview_accessibility_value = free_rate_view.preview.accessibility_value.clone();
+    if free_preview_accessibility_value
+        != "sine modulation shape; free-running rate 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "free LFO spoken cycle preview mismatch: {free_preview_accessibility_value}"
+        ));
+    }
+
+    commit_scalar_type(&mut draft, "lfo1.rate", "1 Hz")?;
+    let slow_free_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let slow_free_waveform_cycles = slow_free_view
+        .preview
+        .waveform_cycles
+        .ok_or("slow free LFO preview missing waveform cycles")?;
+    let slow_free_waveform_span_ticks = slow_free_view
+        .preview
+        .waveform_span_ticks
+        .ok_or("slow free LFO preview missing waveform span")?;
+    let slow_free_preview_accessibility_value = slow_free_view.preview.accessibility_value.clone();
+    if slow_free_waveform_cycles != 4.
+        || slow_free_waveform_span_ticks != 7680.
+        || slow_free_preview_accessibility_value
+            != "sine modulation shape; free-running rate 1.00 Hz. Preview spans 4 cycles over 7680 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "slow free compact cycle preview mismatch: cycles {slow_free_waveform_cycles} span {slow_free_waveform_span_ticks} value {slow_free_preview_accessibility_value}"
+        ));
+    }
 
     commit_scalar_type(&mut draft, "lfo1.origin", "transport")?;
     commit_scalar_type(&mut draft, "lfo1.sync", "1/8T")?;
@@ -4491,6 +4568,37 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     {
         return Err("triplet division label/free-rate inactive mismatch".into());
     }
+    let triplet_waveform_cycles = triplet_view
+        .preview
+        .waveform_cycles
+        .ok_or("triplet LFO preview missing waveform cycles")?;
+    let triplet_waveform_span_ticks = triplet_view
+        .preview
+        .waveform_span_ticks
+        .ok_or("triplet LFO preview missing waveform span")?;
+    let fixed_preview_tempo60_accessibility_value =
+        triplet_view.preview.accessibility_value.clone();
+    if triplet_waveform_cycles != 8.
+        || triplet_waveform_span_ticks != 2560.
+        || fixed_preview_tempo60_accessibility_value
+            != "sine modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "triplet compact cycle preview mismatch: cycles {triplet_waveform_cycles} span {triplet_waveform_span_ticks} value {fixed_preview_tempo60_accessibility_value}"
+        ));
+    }
+    commit_scalar_type(&mut draft, "lfo1.fine", "2")?;
+    let fine_rate_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let fixed_preview_tempo60_fine_accessibility_value =
+        fine_rate_view.preview.accessibility_value.clone();
+    if fixed_preview_tempo60_fine_accessibility_value
+        != "sine modulation shape; synced division 1/8 triplet, 6.00 Hz × fine 2.00 = 12.00 Hz. Preview spans 8 cycles over 1280 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "fine-multiplied fixed LFO preview frequency mismatch: {fixed_preview_tempo60_fine_accessibility_value}"
+        ));
+    }
+    commit_scalar_reset(&mut draft, "lfo1.fine")?;
 
     commit_scalar_type(&mut draft, "lfo1.shape", "pulse")?;
     let pulse_view = lfo_section_view(&draft, 1, 300., compact_height)?;
@@ -4501,6 +4609,21 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
     commit_scalar_type(&mut draft, "lfo1.shape", "steps")?;
     let steps_view = lfo_section_view(&draft, 1, 300., compact_height)?;
     let count_enabled_for_steps = steps_view.scalar_controls[6].enabled;
+    commit_scalar_type(&mut draft, "lfo1.count", "32")?;
+    let steps32_view = lfo_section_view(&draft, 1, 300., compact_height)?;
+    let steps32_waveform_cycles = steps32_view
+        .preview
+        .waveform_cycles
+        .ok_or("steps LFO preview missing waveform cycles")?;
+    let steps32_waveform_span_ticks = steps32_view
+        .preview
+        .waveform_span_ticks
+        .ok_or("steps LFO preview missing waveform span")?;
+    if steps32_waveform_cycles != 5. || steps32_waveform_span_ticks != 1600. {
+        return Err(format!(
+            "steps compact cycle preview mismatch: cycles {steps32_waveform_cycles} span {steps32_waveform_span_ticks}"
+        ));
+    }
     commit_scalar_type(&mut draft, "lfo1.shape", "sine")?;
     let sine_view = lfo_section_view(&draft, 1, 300., compact_height)?;
     let count_disabled_for_sine = !sine_view.scalar_controls[6].enabled;
@@ -4510,6 +4633,136 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         || !count_disabled_for_sine
     {
         return Err("LFO shape-dependent inactive scalar state mismatch".into());
+    }
+
+    let mut fixed_free_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    commit_scalar_type(&mut fixed_free_draft, "lfo1.sync", "free")?;
+    commit_scalar_type(&mut fixed_free_draft, "lfo1.origin", "free")?;
+    commit_scalar_type(&mut fixed_free_draft, "lfo1.rate", "1 Hz")?;
+    commit_scalar_type(&mut fixed_free_draft, "lfo1.fine", "2")?;
+    let fixed_free_view = lfo_section_view(&fixed_free_draft, 1, 300., compact_height)?;
+    let fixed_preview_free_fine_accessibility_value =
+        fixed_free_view.preview.accessibility_value.clone();
+    if fixed_preview_free_fine_accessibility_value
+        != "sine modulation shape; free-running rate 1.00 Hz × fine 2.00 = 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "free fixed LFO preview frequency mismatch: {fixed_preview_free_fine_accessibility_value}"
+        ));
+    }
+
+    let shape_cycle_forward_preview_text = compact.shape_cycle.preview_text.clone();
+    let shape_cycle_forward_target_value = compact.shape_cycle.target_value.clone();
+    let shape_cycle_backward_target_value =
+        lfo_choice_cycle_view(&compact.shape, LfoChoiceCycleDirection::Backward)?
+            .target_value
+            .clone();
+    let sync_cycle_forward_preview_text = compact.sync_cycle.preview_text.clone();
+    let shape_option_accessibility_label = choice_option(&compact.shape, "saw-up")?
+        .accessibility_label
+        .clone();
+    let sync_free_accessibility_label = choice_option(&compact.sync, "free")?
+        .accessibility_label
+        .clone();
+    let sync_division_accessibility_label = choice_option(&compact.sync, "1/8T")?
+        .accessibility_label
+        .clone();
+    let cycle_accessibility_help_explicit = compact
+        .shape_cycle
+        .accessibility_help
+        .contains("previews the next enabled value before activation")
+        && compact
+            .shape_cycle
+            .accessibility_help
+            .contains("disabled candidates are skipped and are never written");
+    if shape_cycle_forward_preview_text != "→ triangle"
+        || shape_cycle_forward_target_value.as_deref() != Some("triangle")
+        || shape_cycle_backward_target_value.as_deref() != Some("steps")
+        || sync_cycle_forward_preview_text != "→ 1/4D"
+        || shape_option_accessibility_label != "saw up modulation shape"
+        || sync_free_accessibility_label != "free-running rate"
+        || sync_division_accessibility_label != "synced division 1/8 triplet, 6.00 Hz"
+        || !cycle_accessibility_help_explicit
+    {
+        return Err(format!(
+            "LFO compact cycle/spoken-label vector mismatch: shape preview {shape_cycle_forward_preview_text} forward {shape_cycle_forward_target_value:?} backward {shape_cycle_backward_target_value:?} sync preview {sync_cycle_forward_preview_text} labels {shape_option_accessibility_label}/{sync_free_accessibility_label}/{sync_division_accessibility_label} help {cycle_accessibility_help_explicit}"
+        ));
+    }
+
+    let mut cycle_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let cycle_start_view = lfo1_section_view(&cycle_draft, 300., compact_height)?;
+    let forward_wire = cycle_start_view
+        .shape_cycle
+        .target_wire
+        .clone()
+        .ok_or("LFO cycle vector missing forward target wire")?;
+    cycle_draft.set("lfo1.shape", forward_wire)?;
+    let cycled_forward_view = lfo1_section_view(&cycle_draft, 300., compact_height)?;
+    let shape_cycle_activation_reaches_triangle = cycled_forward_view.shape.value == "triangle";
+    let backward = lfo_choice_cycle_view(
+        &cycled_forward_view.shape,
+        LfoChoiceCycleDirection::Backward,
+    )?;
+    let backward_wire = backward
+        .target_wire
+        .clone()
+        .ok_or("LFO cycle vector missing backward target wire")?;
+    cycle_draft.set("lfo1.shape", backward_wire)?;
+    let cycled_backward_view = lfo1_section_view(&cycle_draft, 300., compact_height)?;
+    let shape_cycle_backward_returns_sine = cycled_backward_view.shape.value == "sine";
+
+    // Canonical Forge currently enables every shape. This adapts the real
+    // shape lane as a disabled-candidate conformance fixture without claiming
+    // a new synthesis restriction; the following sync fixture uses a real
+    // canonical rate-pattern state where Free is genuinely unavailable.
+    let mut skip_lane = compact.shape.clone();
+    skip_lane.choices[1].enabled = false;
+    skip_lane.choices[1].disabled_reason = Some("test-disabled shape".into());
+    let skipping = lfo_choice_cycle_view(&skip_lane, LfoChoiceCycleDirection::Forward)?;
+    let shape_cycle_skips_disabled_candidate = skipping.target_value.as_deref() == Some("saw-up");
+
+    let mut unavailable_lane = compact.shape.clone();
+    for choice in &mut unavailable_lane.choices {
+        if !choice.selected {
+            choice.enabled = false;
+            choice.disabled_reason = Some("test-disabled shape".into());
+        }
+    }
+    let no_target = lfo_choice_cycle_view(&unavailable_lane, LfoChoiceCycleDirection::Forward)?;
+    let before_disabled_activation = cycle_draft.patch().clone();
+    if let Some(wire) = &no_target.target_wire {
+        cycle_draft.set("lfo1.shape", wire.clone())?;
+    }
+    let shape_cycle_no_enabled_target_nonmutating = !no_target.enabled
+        && no_target.target_wire.is_none()
+        && no_target.disabled_reason.is_some()
+        && cycle_draft.patch() == &before_disabled_activation;
+
+    let mut disabled_sync_draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    commit_scalar_type(&mut disabled_sync_draft, "lfo1.sync", "1/64T")?;
+    disabled_sync_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/4"}]})),
+    )?;
+    let before_disabled_cycle = disabled_sync_draft.patch().clone();
+    let disabled_sync_view = lfo1_section_view(&disabled_sync_draft, 300., compact_height)?;
+    let sync_free_disabled_in_cycle_fixture =
+        !choice_option(&disabled_sync_view.sync, "free")?.enabled;
+    let skipping_real =
+        lfo_choice_cycle_view(&disabled_sync_view.sync, LfoChoiceCycleDirection::Forward)?;
+    let sync_cycle_skips_real_disabled_free = sync_free_disabled_in_cycle_fixture
+        && skipping_real.target_value.as_deref() == Some("1/1")
+        && skipping_real.target_wire.is_some()
+        && disabled_sync_draft.patch() == &before_disabled_cycle;
+    if !shape_cycle_activation_reaches_triangle
+        || !shape_cycle_backward_returns_sine
+        || !shape_cycle_skips_disabled_candidate
+        || !shape_cycle_no_enabled_target_nonmutating
+        || !sync_cycle_skips_real_disabled_free
+    {
+        return Err(format!(
+            "LFO compact cycle mutation vector mismatch: forward {shape_cycle_activation_reaches_triangle} backward {shape_cycle_backward_returns_sine} skip {shape_cycle_skips_disabled_candidate} disabled-noop {shape_cycle_no_enabled_target_nonmutating} real-sync-skip {sync_cycle_skips_real_disabled_free}"
+        ));
     }
 
     let typed_min_phase_normalized = commit_type_normalized(&mut draft, "lfo1.phase", "0")?;
@@ -4653,6 +4906,34 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         width_disabled_for_square,
         count_enabled_for_steps,
         count_disabled_for_sine,
+        compact_waveform_cycles,
+        compact_waveform_span_ticks,
+        compact_preview_accessibility_value,
+        free_preview_accessibility_value,
+        slow_free_waveform_cycles,
+        slow_free_waveform_span_ticks,
+        slow_free_preview_accessibility_value,
+        fixed_preview_tempo60_accessibility_value,
+        fixed_preview_tempo60_fine_accessibility_value,
+        fixed_preview_free_fine_accessibility_value,
+        triplet_waveform_cycles,
+        triplet_waveform_span_ticks,
+        steps32_waveform_cycles,
+        steps32_waveform_span_ticks,
+        shape_cycle_forward_preview_text,
+        shape_cycle_forward_target_value,
+        shape_cycle_backward_target_value,
+        shape_cycle_activation_reaches_triangle,
+        shape_cycle_backward_returns_sine,
+        shape_cycle_skips_disabled_candidate,
+        shape_cycle_no_enabled_target_nonmutating,
+        sync_cycle_skips_real_disabled_free,
+        sync_cycle_forward_preview_text,
+        shape_option_accessibility_label,
+        sync_free_accessibility_label,
+        sync_division_accessibility_label,
+        cycle_accessibility_help_explicit,
+        cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
         global_on_disabled_for_note_origin,
         pattern_preview_kind,
         pattern_step_count,

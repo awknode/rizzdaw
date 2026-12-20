@@ -142,6 +142,16 @@ impl EnvelopeShape {
     }
 }
 
+/// Musical span of the canonical periodic LFO waveform preview.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LfoWaveformCycleSpan {
+    /// Visible cycle count after the fixed two-bar span cap, snapped to
+    /// nanocycle precision for deterministic host presentation metadata.
+    pub cycles: f64,
+    /// Canonical computed tick span used to render the waveform.
+    pub span_ticks: f64,
+}
+
 /// Descriptor-backed LFO settings for a two-bar visual preview. Rendering uses
 /// the canonical DSP modulator; this analysis owns no render-plan state.
 pub struct LfoShape {
@@ -214,6 +224,32 @@ impl LfoShape {
         })
     }
 
+    /// Visible cycle count and musical span used by [`Self::waveform`]. The
+    /// requested count is capped at eight for fast rates and reduced for step
+    /// shapes when needed to preserve at least one sample interval per
+    /// programmed step; the fixed two-bar span can further reduce slow-rate
+    /// cycles, and this method reports the visible count after that cap.
+    pub fn waveform_cycle_span(&self, points: usize) -> Option<LfoWaveformCycleSpan> {
+        if self.pattern_active || points < 2 {
+            return None;
+        }
+        let period = self.params.rate.period_ticks(120.);
+        let fine = self.params.fine.clamp(0.5, 2.);
+        let requested_cycles = if matches!(self.params.shape, Shape::Steps) {
+            let count = f64::from(self.params.count.clamp(2, 32));
+            ((points - 1) as f64 / count)
+                .floor()
+                .clamp(1., Self::MAX_PREVIEW_CYCLES)
+        } else {
+            Self::MAX_PREVIEW_CYCLES
+        };
+        let span_ticks =
+            (requested_cycles * period / fine).min(Self::PREVIEW_BARS * Self::TICKS_PER_BAR);
+        let snap = |value: f64| (value * 1e9).round() / 1e9;
+        let cycles = snap(span_ticks * fine / period);
+        Some(LfoWaveformCycleSpan { cycles, span_ticks })
+    }
+
     /// Periodic waveform at 120 BPM through the canonical LFO, shortened to
     /// at most eight cycles for fast rates so the plotted shape is not
     /// aliased. Step shapes use fewer cycles when needed to keep at least one
@@ -222,20 +258,7 @@ impl LfoShape {
     /// in ways this fixed musical preview does not own, so it is hidden
     /// rather than approximated.
     pub fn waveform(&self, points: usize) -> Option<Vec<f32>> {
-        if self.pattern_active || points < 2 {
-            return None;
-        }
-        let period = self.params.rate.period_ticks(120.);
-        let fine = self.params.fine.clamp(0.5, 2.);
-        let cycles = if matches!(self.params.shape, Shape::Steps) {
-            let count = f64::from(self.params.count.clamp(2, 32));
-            ((points - 1) as f64 / count)
-                .floor()
-                .clamp(1., Self::MAX_PREVIEW_CYCLES)
-        } else {
-            Self::MAX_PREVIEW_CYCLES
-        };
-        let span = (cycles * period / fine).min(Self::PREVIEW_BARS * Self::TICKS_PER_BAR);
+        let span = self.waveform_cycle_span(points)?.span_ticks;
         let mut params = self.params.clone();
         params.delay_bars = 0.;
         params.fade_bars = 0.;

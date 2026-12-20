@@ -441,6 +441,18 @@ Implemented and covered by the embedded host harness:
   retires through its original exact token. These attacks/releases remain
   independent from overlapping host-owned notes and produce no patch mutation,
   host edit or undo event;
+- compact LFO cycling and fixed spoken preview: the VST3 Modulation page uses
+  the shared compact shape/division cycle projections rather than host-side
+  scan logic. Compact controls visibly preview the next enabled canonical
+  value before activation, forward/backward activation applies the exact
+  shared `target_wire` once through the canonical draft edit path, disabled
+  candidates are skipped, and a lane with no enabled target exposes no wire
+  and is non-mutating. The read-only waveform preview paints the owning LFO
+  identity plus the shared spoken shape/rate and cycle-span text as fixed
+  120 BPM analysis metadata; this is not host transport playback frequency
+  and no OS screen-reader plumbing is claimed. Each compact activation keeps
+  existing host gesture pairing: exactly one dirty restart, no host
+  automation and no additional undo/edit publication;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

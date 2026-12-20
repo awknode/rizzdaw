@@ -4275,6 +4275,37 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(lfo.gate_matches_canonical_analysis);
     assert!(lfo.phase_cancel_restored_opening_patch);
     assert_eq!(lfo.independent_rate_labels, ["2.00 Hz", "4.00 Hz"]);
+    assert_eq!(lfo.compact_waveform_cycles, 8.);
+    assert_eq!(lfo.compact_waveform_span_ticks, 7680.);
+    assert_eq!(
+        lfo.compact_preview_accessibility_value,
+        "sine modulation shape; synced division 1/4, 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
+    );
+    assert_eq!(lfo.shape_cycle_forward_preview_text, "→ triangle");
+    assert_eq!(
+        lfo.shape_cycle_forward_target_value.as_deref(),
+        Some("triangle")
+    );
+    assert_eq!(
+        lfo.shape_cycle_backward_target_value.as_deref(),
+        Some("steps")
+    );
+    assert_eq!(lfo.sync_cycle_forward_preview_text, "→ 1/4D");
+    assert!(lfo.shape_cycle_activation_reaches_triangle);
+    assert!(lfo.shape_cycle_backward_returns_sine);
+    assert!(lfo.shape_cycle_skips_disabled_candidate);
+    assert!(lfo.shape_cycle_no_enabled_target_nonmutating);
+    assert!(lfo.sync_cycle_skips_real_disabled_free);
+    assert_eq!(
+        lfo.shape_option_accessibility_label,
+        "saw up modulation shape"
+    );
+    assert_eq!(lfo.sync_free_accessibility_label, "free-running rate");
+    assert_eq!(
+        lfo.sync_division_accessibility_label,
+        "synced division 1/8 triplet, 6.00 Hz"
+    );
+    assert!(lfo.cycle_accessibility_help_explicit);
     assert!(lfo.compact_hit_geometry_valid);
     assert!(lfo.expanded_hit_geometry_valid);
     let matrix = rizz_vm::forge::vectors::validate_matrix_section_vectors(target)
@@ -6345,6 +6376,182 @@ fn oscillator_local_edits_restore_per_instance_without_host_ids_and_alter_pcm() 
         );
         terminate_instance(&restored_a);
         terminate_instance(&restored_b);
+    }
+}
+
+#[test]
+fn editor_lfo_compact_cycle_uses_shared_targets_and_spoken_preview() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("lfo1.shape", "sine");
+        edit_scalar("lfo1.origin", "transport");
+        edit_scalar("lfo1.sync", "1/4");
+        edit_scalar("lfo1.fine", "1");
+        view.test_process_visual_timer();
+        assert!(
+            view.test_paint_has_text("Shape · sine → triangle"),
+            "compact shape control must preview the next enabled canonical choice before activation"
+        );
+        assert!(
+            view.test_paint_has_text("LFO 1: sine modulation shape; synced division 1/4, 2.00 Hz.")
+        );
+        assert!(view.test_paint_has_text("Preview spans 8 cycles over 7680 ticks at 120 BPM."));
+        let forward = view
+            .test_lfo_choice_cycle(0, rizz_vm::forge::lfo::LfoChoiceCycleDirection::Forward)
+            .expect("LFO shape cycle contract must be mounted");
+        assert!(forward.enabled);
+        assert_eq!(forward.preview_text, "→ triangle");
+        assert_eq!(forward.target_value.as_deref(), Some("triangle"));
+        assert_eq!(
+            forward.target_wire,
+            Some(serde_json::json!("triangle")),
+            "the compact control must expose the exact canonical target wire"
+        );
+        assert!(
+            forward
+                .accessibility_help
+                .contains("disabled candidates are skipped and are never written")
+        );
+
+        let geometry = view.test_lfo_geometry();
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+        recorder.0.borrow_mut().clear();
+        click(geometry.choice_centers[0], 0);
+        assert_eq!(patch_value("lfo1.shape"), serde_json::json!("triangle"));
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "one compact cycle activation must emit exactly one dirty restart and no host automation: {:?}",
+            events
+        );
+        drop(events);
+
+        view.test_process_visual_timer();
+        let backward = view
+            .test_lfo_choice_cycle(0, rizz_vm::forge::lfo::LfoChoiceCycleDirection::Backward)
+            .expect("LFO backward shape cycle contract must be mounted");
+        assert_eq!(backward.target_value.as_deref(), Some("sine"));
+        recorder.0.borrow_mut().clear();
+        click(geometry.choice_centers[0], 1);
+        assert_eq!(patch_value("lfo1.shape"), serde_json::json!("sine"));
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "one backward compact cycle activation must emit exactly one dirty restart and no host automation: {:?}",
+            events
+        );
+        drop(events);
+
+        assert!(view.test_disable_lfo_choice_alternates(0));
+        let unavailable = view
+            .test_lfo_choice_cycle(0, rizz_vm::forge::lfo::LfoChoiceCycleDirection::Forward)
+            .expect("disabled-alternate cycle projection must remain inspectable");
+        assert!(!unavailable.enabled);
+        assert!(unavailable.target_wire.is_none());
+        assert!(unavailable.disabled_reason.is_some());
+        let patch_before_disabled_activation = plugin.control.lock().unwrap().patch_json.clone();
+        recorder.0.borrow_mut().clear();
+        click(geometry.choice_centers[0], 0);
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            patch_before_disabled_activation,
+            "a compact cycle with no enabled target must be a non-mutating no-op"
+        );
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "a disabled compact cycle activation must not publish any host edit"
+        );
+
+        assert!(plugin.select_factory_preset("Crosswalk"));
+        edit_scalar("lfo1.sync", "1/64T");
+        view.test_process_visual_timer();
+        assert!(
+            !patch_value("lfo1.pattern").is_null(),
+            "Crosswalk fixture setup must contain a real structural LFO rate pattern"
+        );
+        assert_eq!(patch_value("lfo1.sync"), serde_json::json!("1/64T"));
+        let sync_cycle = view
+            .test_lfo_choice_cycle(1, rizz_vm::forge::lfo::LfoChoiceCycleDirection::Forward)
+            .expect("LFO division cycle contract must be mounted");
+        assert!(sync_cycle.enabled);
+        let sync_target = sync_cycle
+            .target_value
+            .clone()
+            .expect("patterned division cycle must expose an enabled target");
+        assert_eq!(
+            sync_target, "1/1",
+            "forward cycling from 1/64T must skip genuinely disabled free-running division and wrap to 1/1"
+        );
+        let sync_wire = sync_cycle
+            .target_wire
+            .clone()
+            .expect("patterned division cycle must expose its exact target wire");
+        assert_eq!(sync_wire, serde_json::json!(sync_target));
+        let pattern_geometry = view.test_lfo_geometry();
+        recorder.0.borrow_mut().clear();
+        click(pattern_geometry.choice_centers[1], 0);
+        assert_eq!(
+            patch_value("lfo1.sync"),
+            serde_json::json!(sync_target),
+            "host activation must write the exact shared target wire once"
+        );
+        let events = recorder.0.borrow();
+        assert!(
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0),
+            "disabled-skipping compact cycle activation must preserve host gesture pairing: {:?}",
+            events
+        );
+        drop(events);
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
     }
 }
 
@@ -20192,6 +20399,65 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && velocity_accents.host_event_count == 0,
             "max_abs_difference": 0.0
         }));
+
+        let lfo_cycle = validate_lfo_compact_cycle_spoken_preview();
+        assert!(
+            lfo_cycle.compact_shape_preview_visible_exact
+                && lfo_cycle.spoken_identity_visible_exact
+                && lfo_cycle.forward_contract_exact
+                && lfo_cycle.forward_activation_exact
+                && lfo_cycle.forward_host_events_exact
+                && lfo_cycle.backward_contract_exact
+                && lfo_cycle.backward_activation_exact
+                && lfo_cycle.backward_host_events_exact
+                && lfo_cycle.host_disabled_noop_exact
+                && lfo_cycle.real_disabled_free_skipped_exact
+                && lfo_cycle.sync_activation_exact
+                && lfo_cycle.sync_host_events_exact
+                && lfo_cycle.shared_disabled_noop_exact
+                && lfo_cycle.shared_cycle_help_explicit,
+            "report LFO compact-cycle spoken-preview case failed: {lfo_cycle:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_compact_cycle_spoken_preview_host_pairing",
+            "interface_input": "IF-SHAPE-13",
+            "interface_pin": "67a33986b2ce4c112d633e6017b493f076e45a5a",
+            "compact_shape_preview_visible_exact": lfo_cycle.compact_shape_preview_visible_exact,
+            "spoken_identity_visible_exact": lfo_cycle.spoken_identity_visible_exact,
+            "shape_forward_preview_text": "→ triangle",
+            "shape_forward_target": "triangle",
+            "shape_backward_target_after_forward": "sine",
+            "forward_contract_exact": lfo_cycle.forward_contract_exact,
+            "forward_activation_exact": lfo_cycle.forward_activation_exact,
+            "forward_host_events_exact": lfo_cycle.forward_host_events_exact,
+            "backward_contract_exact": lfo_cycle.backward_contract_exact,
+            "backward_activation_exact": lfo_cycle.backward_activation_exact,
+            "backward_host_events_exact": lfo_cycle.backward_host_events_exact,
+            "host_disabled_noop_exact": lfo_cycle.host_disabled_noop_exact,
+            "disabled_skip_fixture": "Crosswalk structural rate pattern plus canonical sync 1/64T; forward activation skips genuinely disabled free and wraps to 1/1",
+            "real_disabled_free_skipped_exact": lfo_cycle.real_disabled_free_skipped_exact,
+            "sync_activation_exact": lfo_cycle.sync_activation_exact,
+            "sync_host_events_exact": lfo_cycle.sync_host_events_exact,
+            "shared_disabled_noop_exact": lfo_cycle.shared_disabled_noop_exact,
+            "shared_cycle_help_explicit": lfo_cycle.shared_cycle_help_explicit,
+            "accessibility_surface": "native editor paints the fixed 120 BPM spoken preview text with the owning LFO identity; OS screen-reader plumbing is not claimed",
+            "comparison": "compact activation uses shared lfo_choice_cycle_view target_wire exactly once, preserves one dirty restart/no host automation per gesture, skips disabled candidates without writing them, and exposes the fixed-analysis waveform identity text",
+            "passed": lfo_cycle.compact_shape_preview_visible_exact
+                && lfo_cycle.spoken_identity_visible_exact
+                && lfo_cycle.forward_contract_exact
+                && lfo_cycle.forward_activation_exact
+                && lfo_cycle.forward_host_events_exact
+                && lfo_cycle.backward_contract_exact
+                && lfo_cycle.backward_activation_exact
+                && lfo_cycle.backward_host_events_exact
+                && lfo_cycle.host_disabled_noop_exact
+                && lfo_cycle.real_disabled_free_skipped_exact
+                && lfo_cycle.sync_activation_exact
+                && lfo_cycle.sync_host_events_exact
+                && lfo_cycle.shared_disabled_noop_exact
+                && lfo_cycle.shared_cycle_help_explicit,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let host_undo = validate_host_undo_cancellation_traces();
@@ -25494,6 +25760,24 @@ struct AuditionVelocityAccentValidation {
     host_event_count: usize,
 }
 
+#[derive(Debug)]
+struct LfoCompactCycleValidation {
+    compact_shape_preview_visible_exact: bool,
+    spoken_identity_visible_exact: bool,
+    forward_contract_exact: bool,
+    forward_activation_exact: bool,
+    forward_host_events_exact: bool,
+    backward_contract_exact: bool,
+    backward_activation_exact: bool,
+    backward_host_events_exact: bool,
+    host_disabled_noop_exact: bool,
+    real_disabled_free_skipped_exact: bool,
+    sync_activation_exact: bool,
+    sync_host_events_exact: bool,
+    shared_disabled_noop_exact: bool,
+    shared_cycle_help_explicit: bool,
+}
+
 struct KeybedEditorValidation {
     host_overlap_independent: bool,
     pointer_owner_independent: bool,
@@ -25721,6 +26005,168 @@ fn validate_audition_velocity_accents() -> AuditionVelocityAccentValidation {
 #[cfg(not(target_os = "linux"))]
 fn validate_audition_velocity_accents() -> AuditionVelocityAccentValidation {
     unreachable!("native audition velocity validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_compact_cycle_spoken_preview() -> LfoCompactCycleValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("lfo1.shape", "sine");
+        edit_scalar("lfo1.origin", "transport");
+        edit_scalar("lfo1.sync", "1/4");
+        edit_scalar("lfo1.fine", "1");
+        view.test_process_visual_timer();
+        let compact_shape_preview_visible_exact =
+            view.test_paint_has_text("Shape · sine → triangle");
+        let spoken_identity_visible_exact = view
+            .test_paint_has_text("LFO 1: sine modulation shape; synced division 1/4, 2.00 Hz.")
+            && view.test_paint_has_text("Preview spans 8 cycles over 7680 ticks at 120 BPM.");
+        let forward = view
+            .test_lfo_choice_cycle(0, rizz_vm::forge::lfo::LfoChoiceCycleDirection::Forward)
+            .expect("LFO shape cycle contract must be mounted");
+        let forward_contract_exact = forward.enabled
+            && forward.preview_text == "→ triangle"
+            && forward.target_value.as_deref() == Some("triangle")
+            && forward.target_wire == Some(serde_json::json!("triangle"));
+        let patch_value = |key: &str| {
+            let patch: serde_json::Value =
+                serde_json::from_str(&rig.plugin.control.lock().unwrap().patch_json).unwrap();
+            patch["set"]
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let click = |point: rizz_vm::forge::control::LogicalPoint, modifiers: u32| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: modifiers,
+            });
+        };
+        let geometry = view.test_lfo_geometry();
+        rig.recorder.0.borrow_mut().clear();
+        click(geometry.choice_centers[0], 0);
+        let forward_activation_exact = patch_value("lfo1.shape") == serde_json::json!("triangle");
+        let forward_host_events_exact = {
+            let events = rig.recorder.0.borrow();
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0)
+        };
+
+        view.test_process_visual_timer();
+        let backward = view
+            .test_lfo_choice_cycle(0, rizz_vm::forge::lfo::LfoChoiceCycleDirection::Backward)
+            .expect("LFO backward shape cycle contract must be mounted");
+        let backward_contract_exact = backward.target_value.as_deref() == Some("sine")
+            && backward.target_wire == Some(serde_json::json!("sine"));
+        rig.recorder.0.borrow_mut().clear();
+        click(geometry.choice_centers[0], 1);
+        let backward_activation_exact = patch_value("lfo1.shape") == serde_json::json!("sine");
+        let backward_host_events_exact = {
+            let events = rig.recorder.0.borrow();
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0)
+        };
+
+        assert!(view.test_disable_lfo_choice_alternates(0));
+        let unavailable = view
+            .test_lfo_choice_cycle(0, rizz_vm::forge::lfo::LfoChoiceCycleDirection::Forward)
+            .expect("disabled-alternate cycle projection must remain inspectable");
+        let patch_before_disabled_activation =
+            rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        click(geometry.choice_centers[0], 0);
+        let host_disabled_noop_exact = !unavailable.enabled
+            && unavailable.target_wire.is_none()
+            && unavailable.disabled_reason.is_some()
+            && rig.plugin.control.lock().unwrap().patch_json == patch_before_disabled_activation
+            && rig.recorder.0.borrow().is_empty();
+
+        assert!(rig.plugin.select_factory_preset("Crosswalk"));
+        edit_scalar("lfo1.sync", "1/64T");
+        view.test_process_visual_timer();
+        let pattern_fixture_exact = !patch_value("lfo1.pattern").is_null()
+            && patch_value("lfo1.sync") == serde_json::json!("1/64T");
+        let sync_cycle = view
+            .test_lfo_choice_cycle(1, rizz_vm::forge::lfo::LfoChoiceCycleDirection::Forward)
+            .expect("LFO division cycle contract must be mounted");
+        let real_disabled_free_skipped_exact = pattern_fixture_exact
+            && sync_cycle.enabled
+            && sync_cycle.target_value.as_deref() == Some("1/1")
+            && sync_cycle.target_wire == Some(serde_json::json!("1/1"));
+        let pattern_geometry = view.test_lfo_geometry();
+        rig.recorder.0.borrow_mut().clear();
+        click(pattern_geometry.choice_centers[1], 0);
+        let sync_activation_exact = patch_value("lfo1.sync") == serde_json::json!("1/1");
+        let sync_host_events_exact = {
+            let events = rig.recorder.0.borrow();
+            events.len() == 1 && events.iter().all(|(kind, id, _)| *kind == 3 && *id == 0)
+        };
+
+        let shared =
+            rizz_vm::forge::vectors::validate_lfo_section_vectors(rizz_vm::forge::Target {
+                track: TrackId::new(),
+                slot: DeviceId::new(),
+                revision: 1,
+            })
+            .expect("LFO shared shape vectors must validate");
+        let shared_disabled_noop_exact = shared.shape_cycle_no_enabled_target_nonmutating
+            && shared.shape_cycle_skips_disabled_candidate
+            && shared.sync_cycle_skips_real_disabled_free;
+        let shared_cycle_help_explicit = shared.cycle_accessibility_help_explicit
+            && shared.shape_cycle_forward_preview_text == "→ triangle"
+            && shared.sync_cycle_forward_preview_text == "→ 1/4D";
+
+        let validation = LfoCompactCycleValidation {
+            compact_shape_preview_visible_exact,
+            spoken_identity_visible_exact,
+            forward_contract_exact,
+            forward_activation_exact,
+            forward_host_events_exact,
+            backward_contract_exact,
+            backward_activation_exact,
+            backward_host_events_exact,
+            host_disabled_noop_exact,
+            real_disabled_free_skipped_exact,
+            sync_activation_exact,
+            sync_host_events_exact,
+            shared_disabled_noop_exact,
+            shared_cycle_help_explicit,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_compact_cycle_spoken_preview() -> LfoCompactCycleValidation {
+    unreachable!("native LFO compact-cycle validation is Linux-only")
 }
 
 #[cfg(target_os = "linux")]
