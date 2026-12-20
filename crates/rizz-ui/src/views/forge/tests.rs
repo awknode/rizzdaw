@@ -2832,7 +2832,7 @@ fn auxiliary_envelopes_select_independent_targets_and_reset_only_current_envelop
         .unwrap();
     draft.set_plain("matrix.3.depth", -0.5).unwrap();
     let mut h = Harness::builder()
-        .with_size(vec2(420., 1500.))
+        .with_size(vec2(420., 1560.))
         .with_step_dt(1. / 60.)
         .with_context_setup(theme::install)
         .build_ui_state(
