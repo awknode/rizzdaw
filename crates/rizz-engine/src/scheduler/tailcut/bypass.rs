@@ -111,3 +111,108 @@ fn tailcut_bypass_keeps_waiting_audio_and_cold_starts_detector() {
         }
     }
 }
+
+// At 120 BPM the key starts exactly on tick 245. The channel envelope
+// reaches unity on 253, then the track fader applies a separate -6 dB.
+// Bake the expected *detector* signal in f64 for a second, unautomated
+// render. Only the right channel contains program; the dry key and its
+// send on the left intentionally differ between these two graphs.
+fn ramp_key(following: bool, tap: Tap, late: bool, baked: bool) -> Fixture {
+    let mut f = marked(following, tap, late, 0);
+    let mut tracks = f.doc.tracks().to_vec();
+    let mut patch = Patch::read(&tracks[3]).unwrap();
+    if baked {
+        let mut key = vec![0.; 48_000];
+        let mut program = key.clone();
+        for (i, value) in key[KEY..CUT].iter_mut().enumerate() {
+            let db = -24. + 0.12 * i.min(200) as f64;
+            let fader = if tap == Tap::PostFader { -6. } else { 0. };
+            *value = (0.25 * 10_f64.powf((db + fader) / 20.)) as f32;
+        }
+        for (i, value) in program[24_000..24_000 + CUT].iter_mut().enumerate() {
+            *value = 0.125 + ((i * 43) % 251) as f32 / 4096.;
+        }
+        f.pcm = Arc::new(VecMediaBuffer::new(vec![key, program]));
+    } else {
+        patch.volume = vec![
+            Point {
+                tick: 245,
+                value: -24.,
+            },
+            Point {
+                tick: 253,
+                value: 0.,
+            },
+        ];
+    }
+    let db = if baked { 0. } else { -6. };
+    tracks[3] = Arc::new(
+        patch
+            .apply(&tracks[3])
+            .unwrap()
+            .with_volume_db(rizz_core::Db::new(db).unwrap())
+            .unwrap(),
+    );
+    f.doc = f.doc.with_tracks(tracks);
+    f
+}
+
+#[test]
+fn tailcut_key_ramp_keeps_automation_on_source_clock_across_insert_exchange() {
+    assert!(alloc_guard::is_installed());
+    for (late, arrival) in [(false, 128usize), (true, 256)] {
+        let latency = arrival + 256;
+        let frames = CUT + latency + TAIL;
+        let dry = marked(false, Tap::PostFader, late, 0)
+            .oracle(BLOCK)
+            .render(frames);
+        for (tap, crossing) in [(Tap::PreFader, 101usize), (Tap::PostFader, 151)] {
+            let score = ramp_key(true, tap, late, false);
+            let before = score.plan(BLOCK);
+            let after = score.plan(BLOCK);
+            assert!(before.report().is_clean(), "{:?}", before.report());
+            assert_eq!(before.output_latency(), latency);
+            let expected = ramp_key(false, tap, late, false)
+                .oracle(BLOCK)
+                .render(frames);
+            let baked = ramp_key(false, tap, late, true)
+                .oracle(BLOCK)
+                .render(frames);
+            // -12.0412 dBFS source, -24 dB threshold, 0.12 dB/frame.
+            let first = KEY + latency + crossing;
+            assert_eq!(expected.1[..first], dry.1[..first]);
+            assert!(expected.1[first] < dry.1[first]);
+            assert!(expected.1[CUT + latency - 1] < dry.1[CUT + latency - 1] * 0.85);
+            for (i, (a, b)) in expected.1.iter().zip(&baked.1).enumerate() {
+                assert!(
+                    (a - b).abs() < 2e-6,
+                    "key ramp {tap:?} late={late} frame {i}: {a} vs {b}"
+                );
+            }
+            // Rebuild in the middle of gain reduction with both upstream
+            // and downstream samples still in flight. Preserve phase and
+            // detector state for the same route, reject a stale key tap.
+            let mut mismatch = Fixture {
+                doc: score.doc.clone(),
+                pcm: score.pcm.clone(),
+            };
+            let mut tracks = mismatch.doc.tracks().to_vec();
+            let mut route = Patch::read(&tracks[0]).unwrap();
+            route.device_keys[0].tap = if tap == Tap::PreFader {
+                Tap::PostFader
+            } else {
+                Tap::PreFader
+            };
+            tracks[0] = Arc::new(route.apply(&tracks[0]).unwrap());
+            mismatch.doc = mismatch.doc.with_tracks(tracks);
+            assert!(Drain::new(&mismatch, &before, CUT as i64, TAIL).is_none());
+            let mut a = Drain::new(&score, &before, CUT as i64, TAIL).unwrap();
+            let mut b = Drain::new(&score, &after, CUT as i64, TAIL).unwrap();
+            let mut out = [vec![0.; frames], vec![0.; frames]];
+            append(&mut a, KEY + arrival + 179, &mut out, &[1, 127, 193]);
+            exchange(&mut a, &mut b);
+            append(&mut b, frames, &mut out, &[31, 255, 7]);
+            exact(&out[0], &out[1], &expected);
+        }
+    }
+}
