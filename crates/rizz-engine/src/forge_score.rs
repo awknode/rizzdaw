@@ -70,6 +70,39 @@ impl<'a> MidiPlacement<'a> {
         Some(first..end)
     }
 
+    /// Source ticks for drawing the part of a viewport reached by playback.
+    /// Interpolate only inside the two edge ticks, using the actual rounded
+    /// sample clock. Never use the display coordinates for scheduling.
+    pub fn visible_source_ticks(&self, view: std::ops::Range<i64>) -> Option<std::ops::Range<f64>> {
+        if view.start < 0 || view.is_empty() {
+            return None;
+        }
+        let first = self.clock.frame(view.start)?;
+        let last = self.clock.frame(view.end)?;
+        let edge = |frame: i64| -> Option<f64> {
+            if frame <= first {
+                return Some(view.start as f64);
+            }
+            if frame >= last {
+                return Some(view.end as f64);
+            }
+            let (mut a, mut b) = (view.start, view.end);
+            while b - a > 1 {
+                let mid = a + (b - a) / 2;
+                if self.clock.frame(mid)? <= frame {
+                    a = mid;
+                } else {
+                    b = mid;
+                }
+            }
+            let lower = self.clock.frame(a)?;
+            let upper = self.clock.frame(b)?;
+            (upper > lower).then(|| a as f64 + (frame - lower) as f64 / (upper - lower) as f64)
+        };
+        let end = self.src.checked_add(self.end.checked_sub(self.start)?)?;
+        Some(edge(self.src)?..edge(end)?)
+    }
+
     /// None means no scheduled frames. A clipped sustain still counts as
     /// played, unlike a placement edit which requires the entire duration.
     pub fn played(&self, tick: i64, duration: i64) -> Option<(Samples, bool)> {
@@ -155,6 +188,19 @@ fn midi_tick_window_preserves_sub_tick_slips_across_rates() {
     ] {
         let slipped = clip.clone().with_source_offset(Samples(src)).unwrap();
         let placement = MidiPlacement::new(&slipped, &map, 44_100).unwrap();
+        let shift = (src - 44_100) as f64 / 25.;
+        let visible = placement.visible_source_ticks(0..3840).unwrap();
+        assert!((visible.start - (1920. + shift)).abs() < 1e-9);
+        assert!((visible.end - (2880. + shift)).abs() < 1e-9);
+        assert_eq!(placement.visible_source_ticks(0..960), Some(960.0..960.0));
+        assert_eq!(
+            placement.visible_source_ticks(2100..2200),
+            Some(2100.0..2200.0)
+        );
+        assert_eq!(
+            placement.visible_source_ticks(3100..3840),
+            Some(3100.0..3100.0)
+        );
         assert_eq!(placement.aligned_offset(), (src == 44_100).then_some(1920));
         assert_eq!(
             placement.release_tick(1921, 10),

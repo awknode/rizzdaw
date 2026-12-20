@@ -2006,6 +2006,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let mut attacks = Vec::new();
     let base = bar * BAR;
     let span = vis_cols * grid.step;
+    let sounded = s
+        .song
+        .ctl
+        .midi_placement(clip)
+        .and_then(|p| p.visible_source_ticks(base..base + span));
     let velocity = s.notes.new_velocity.unwrap_or(96);
     let insertion = s
         .notes
@@ -2168,6 +2173,31 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // out past the width a beat label needs, only bar starts are labelled —
     // the bar lines below keep the subdivision readable without overlap.
     let beat_w = cell_w * (cols / 4) as f32;
+    // Keep the playback ribbon outside the hit grid. It describes sample
+    // coverage; a partially sounding cell can still reject a new attack.
+    if let Some(range) = &sounded
+        && (range.start > base as f64 || range.end < (base + span) as f64)
+    {
+        let pixel = |t: f64| ((t - base as f64) / grid.step as f64) as f32 * cell_w;
+        let width = vis_cols as f32 * cell_w;
+        let y = top - 3. * u;
+        panel = panel.child(
+            el().key("roll-trim-rail")
+                .size(width, 2. * u)
+                .fill(p.dim.alpha(0.38))
+                .absolute(left, y),
+        );
+        if range.end > range.start {
+            let x = pixel(range.start).min((width - u).max(0.));
+            let end = pixel(range.end).max(x + u).min(width);
+            panel = panel.child(
+                el().key("roll-played-span")
+                    .size(end - x, 2. * u)
+                    .fill(p.accent)
+                    .absolute(left + x, y),
+            );
+        }
+    }
     // Reserve a full line box plus breathing room, including when the
     // first/last C is nudged inside the grid. Rows run bottom to top.
     let label_h = 18. * u;
@@ -2177,6 +2207,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let in_bar = col % cols;
         let bar_start = in_bar == 0;
         let beat = col % (cols / 4) == 0;
+        let tick = base + col * grid.step;
+        let writable = playable.contains(&tick) && tick < grid.bars * BAR;
+        let coverage = sounded.as_ref().map_or(0., |range| {
+            let start = range.start.max(tick as f64);
+            let end = range.end.min((tick + grid.step) as f64);
+            ((end - start) / grid.step as f64).clamp(0., 1.) as f32
+        });
         if !cramped && beat && (beat_w >= 40. * u || bar_start) {
             panel = panel.child(
                 p.label(
@@ -2219,8 +2256,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             }
             let slot = (i64::from(row) * vis_cols + col) as usize;
             let hit = hits[slot];
-            let tick = base + col * grid.step;
-            let writable = playable.contains(&tick) && tick < grid.bars * BAR;
             let active = hit.is_some_and(|i| s.notes.batch.contains(selected, i));
             let preview = preview_cells[slot]
                 || create.is_some_and(|c| {
@@ -2240,8 +2275,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.panel.mix(p.accent, 0.32)
             } else if tails[slot] {
                 p.panel.mix(p.accent, 0.24)
-            } else if !writable {
-                p.bg
+            } else if coverage < 1. {
+                p.bg.mix(p.dim, coverage * 0.18)
             } else {
                 p.panel.mix(
                     p.dim,
@@ -2257,6 +2292,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         0.065
                     },
                 )
+            };
+            let fill = if !active && !preview && (hit.is_some() || tails[slot]) {
+                fill.mix(p.bg, (1. - coverage) * 0.45)
+            } else {
+                fill
             };
             let source = clip.clone();
             let count = grid.notes.len();
@@ -2276,8 +2316,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .row_index(usize::from(row) + 1)
                 .column_index(col as usize + 1)
                 .label(format!(
-                    "{} · tick {tick} · {}",
+                    "{} · tick {tick}{} · {}",
                     pitch(key),
+                    if coverage == 0. {
+                        " · outside playback"
+                    } else if coverage < 1. {
+                        " · partial playback"
+                    } else {
+                        ""
+                    },
                     if hit.is_some() {
                         "Select or move · Shift-click to toggle · Shift-drag to resize"
                     } else if !writable {
@@ -4083,6 +4130,43 @@ mod tests {
 
     fn step_grid(s: &Studio) -> rizzdaw_rune::controller::Grid {
         Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip]).expect("midi clip")
+    }
+
+    #[test]
+    fn trimmed_ruler_uses_source_coordinates_and_does_not_block_selection() -> anyhow::Result<()> {
+        for (width, height) in [(850., 480.), (1100., 620.), (1920., 1080.), (2560., 1440.)] {
+            let mut rt = studio_runtime_sized(width, height)?;
+            let id = current(&rt.state).unwrap().id();
+            rt.frame(0.);
+            assert!(rt.find("roll-trim-rail").is_none());
+            rt.state
+                .song
+                .ctl
+                .trim_clip(id, rizz_core::edit::TrimEdge::End, -7680)?;
+            rt.state.song.ctl.slip_clip(id, 3840)?;
+            let original = rt.state.song.doc().clone();
+            rt.frame(0.016);
+            let rect = |key: &str| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .rect
+            };
+            let [left, y, w, h] = rect("roll-trim-rail");
+            let [x, top, played, _] = rect("roll-played-span");
+            assert!((x - left - w / 4.).abs() < 1.1 && (played - w / 2.).abs() < 1.1);
+            assert_eq!(top, y);
+            assert!(top + h <= rect("notes-grid")[1] + 1.);
+            rt.click(&cell_key(&rt.state, 64, 240));
+            rt.frame(0.016);
+            assert_eq!(
+                selected_note_index(&rt.state, current(&rt.state).unwrap()),
+                Some(0)
+            );
+            assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+        }
+        Ok(())
     }
 
     #[test]
