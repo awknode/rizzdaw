@@ -45,6 +45,7 @@ fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> R
     let (resume, gate) = sync_channel(1);
     let mut first = true;
     let (mut q, worker) = queue::Queue::worker(
+        &sender,
         move |_| {
             if std::mem::take(&mut first) {
                 started.send(()).unwrap();
@@ -58,19 +59,19 @@ fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> R
     q.blur(&sender);
     assert!(rendering.cancelled());
     assert!(q.press(&sender, &ctl, &source, &[0]).is_err());
-    q.refocus();
+    q.refocus(&sender);
     let pending = q.request(&sender, &ctl, &source, &[0])?;
     q.blur(&sender);
     assert!(pending.cancelled());
     resume.send(())?;
-    q.refocus();
+    q.refocus(&sender);
     let stale = q.press(&sender, &ctl, &source, &[0])?;
     q.wait_ready();
     assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
     // Already published but no attack yet. Blur must not grant a second
     // credit, even if a new request finishes before the renderer returns.
     q.blur(&sender);
-    q.refocus();
+    q.refocus(&sender);
     let waiting = q.request(&sender, &ctl, &source, &[0])?;
     q.wait_ready();
     assert_eq!(q.poll(&mut sender, &ctl)?, None);
@@ -78,7 +79,7 @@ fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> R
     assert!(waiting.cancelled());
     assert_eq!(callback(&trial), [0.; 1024]);
     assert_eq!(q.poll(&mut sender, &ctl)?, None);
-    q.refocus();
+    q.refocus(&sender);
     let held = q.press(&sender, &ctl, &source, &[0])?;
     q.wait_ready();
     assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
@@ -99,7 +100,10 @@ fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> R
     let (mut fresh, bridge) = player::bridge();
     ctl.audio = Audio::cue_trial(&doc, ctl.source(), next.clone(), 48_000, Some(bridge))?;
     fresh.observe(&mut ctl);
-    q.refocus();
+    assert!(q.replace(&sender, &fresh));
+    q.refocus(&sender);
+    assert!(q.request(&fresh, &ctl, &source, &[0]).is_err());
+    q.refocus(&fresh);
     assert_eq!(callback(&next), [0.; 1024]);
     q.request(&fresh, &ctl, &source, &[0])?;
     q.wait_ready();
@@ -109,6 +113,70 @@ fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> R
     assert_eq!(callback(&next), [0.; 1024]);
     assert!(fresh.returned());
     drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn selected_mix_cue_blur_from_old_device_cannot_take_new_credit() -> Result<()> {
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Reattach.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip(&ctl), 0, 60, 960, 96)?;
+    let source = clip(&ctl);
+    let doc = ctl.project().clone();
+    let first = device();
+    let (mut old, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), first.clone(), 48_000, Some(bridge))?;
+    old.observe(&mut ctl);
+    assert_eq!(callback(&first), [0.; 1024]);
+    let (mut q, worker) = queue::Queue::worker(&old, |_| {}, true)?;
+    let key = q.press(&old, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(q.poll(&mut old, &ctl)?, Some(true));
+    let attack = callback(&first);
+    assert!(attack.iter().any(|x| x.abs() > 1e-5));
+
+    let second = device();
+    let (mut next, bridge) = player::bridge();
+    let audio = Audio::cue_trial(&doc, ctl.source(), second.clone(), 48_000, Some(bridge))?;
+    // Keep the old callback alive and deliberately withhold its retirement.
+    let previous = std::mem::replace(&mut ctl.audio, audio);
+    next.observe(&mut ctl);
+    assert_eq!(callback(&second), [0.; 1024]);
+    assert!(q.replace(&old, &next));
+    assert!(!q.replace(&old, &next));
+    q.refocus(&old);
+    assert!(q.press(&next, &ctl, &source, &[0]).is_err());
+    q.refocus(&next);
+    let pending = q.request(&next, &ctl, &source, &[0])?;
+    q.wait_ready();
+    q.blur(&old);
+    assert!(q.press(&old, &ctl, &source, &[0]).is_err());
+    assert_eq!(q.poll(&mut old, &ctl)?, None);
+    assert!(!pending.cancelled());
+    assert_eq!(q.poll(&mut next, &ctl)?, Some(true));
+    // Both first key presses had the same request number. A delayed key-up
+    // or blur must neither release the new attack nor disable the editor.
+    key.release(&mut next);
+    q.blur(&old);
+    assert_eq!(callback(&second), attack);
+    let replay = q.request(&next, &ctl, &source, &[0])?;
+    q.wait_ready();
+    assert_eq!(callback(&first), [0.; 1024]);
+    assert_eq!(q.poll(&mut old, &ctl)?, None);
+    assert!(old.returned());
+    assert_eq!(q.poll(&mut next, &ctl)?, None);
+    assert!(!replay.cancelled());
+    assert_eq!(callback(&second), [0.; 1024]);
+    assert_eq!(q.poll(&mut next, &ctl)?, Some(true));
+    drop(previous);
+    drop(q);
+    assert_eq!(callback(&second), [0.; 1024]);
+    assert!(next.returned());
     worker.join().unwrap();
     Ok(())
 }
@@ -134,6 +202,7 @@ fn selected_mix_cue_press_releases_waiting_and_audible_replays() -> Result<()> {
     let blocks = Arc::new(AtomicUsize::new(0));
     let counter = blocks.clone();
     let (mut q, worker) = queue::Queue::worker(
+        &sender,
         move |_| {
             counter.fetch_add(1, Ordering::Relaxed);
         },
@@ -209,6 +278,7 @@ fn selected_mix_cue_cached_retrigger_preserves_pcm_and_invalidates_on_transport(
     let blocks = Arc::new(AtomicUsize::new(0));
     let counter = blocks.clone();
     let (mut q, worker) = queue::Queue::worker(
+        &sender,
         move |_| {
             counter.fetch_add(1, Ordering::Relaxed);
         },
@@ -267,7 +337,7 @@ fn selected_mix_cue_queue_replaces_an_audible_packet_on_the_next_credit() -> Res
     assert_eq!(callback(&trial), [0.; 1024]);
     let rendered = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
     let reference = rizz_media::decode_file(&rendered)?.buffer;
-    let (mut queue, worker) = queue::Queue::start(|_| {})?;
+    let (mut queue, worker) = queue::Queue::start(&sender, |_| {})?;
     queue.request(&sender, &ctl, &source, &[0])?;
     queue.wait_ready();
     assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
@@ -318,8 +388,11 @@ fn selected_mix_cue_queue_replaces_an_audible_packet_on_the_next_credit() -> Res
     )?;
     next.observe(&mut ctl);
     assert_eq!(callback(&replacement), [0.; 1024]);
-    assert_eq!(queue.poll(&mut next, &ctl)?, Some(false));
+    assert_eq!(queue.poll(&mut next, &ctl)?, None);
+    assert!(!stale.cancelled());
+    assert!(queue.replace(&sender, &next));
     assert!(stale.cancelled());
+    queue.refocus(&next);
     assert_eq!(callback(&replacement), [0.; 1024]);
     queue.request(&next, &ctl, &source, &[1])?;
     queue.wait_ready();

@@ -42,22 +42,26 @@ struct Mailbox {
 // renders without waiting for compilation. Join on the teardown owner.
 pub(super) struct Queue {
     shared: Arc<(Mutex<Mailbox>, Condvar)>,
+    session: player::Session,
     focused: bool,
 }
 
 impl Queue {
     pub(super) fn start(
+        sender: &player::Sender,
         boundary: impl FnMut(usize) + Send + 'static,
     ) -> Result<(Self, JoinHandle<()>)> {
-        Self::worker(boundary, false)
+        Self::worker(sender, boundary, false)
     }
 
     pub(super) fn worker(
+        sender: &player::Sender,
         mut boundary: impl FnMut(usize) + Send + 'static,
         reuse: bool,
     ) -> Result<(Self, JoinHandle<()>)> {
         let queue = Self {
             shared: Arc::default(),
+            session: sender.session(),
             focused: true,
         };
         let shared = queue.shared.clone();
@@ -118,6 +122,7 @@ impl Queue {
         clip: &Arc<Clip>,
         group: &[usize],
     ) -> Result<Press> {
+        ensure!(self.session.owns(sender), "Audition session changed");
         ensure!(self.focused, "Audition requires editor focus");
         // Reject bad spans before disturbing a valid preview.
         let job = Job::capture(
@@ -170,6 +175,11 @@ impl Queue {
         sender: &mut player::Sender,
         ctl: &DocumentController,
     ) -> Result<Option<bool>> {
+        // A stale device poll must not collect an old credit or take a
+        // ready result belonging to the replacement session.
+        if !self.session.owns(sender) {
+            return Ok(None);
+        }
         let credit = sender.has_credit();
         let (state, _) = &*self.shared;
         // Only an actual publication needs credit. Surface failures now,
@@ -210,13 +220,29 @@ impl Queue {
     // sender is still attached. Refocus never replays a held key or grants
     // a new credit: the old packet must make its normal retirement trip.
     pub(super) fn blur(&mut self, sender: &player::Sender) {
+        if !self.session.owns(sender) || !self.focused {
+            return;
+        }
         self.focused = false;
-        sender.revoke();
+        self.session.revoke();
         self.clear(false);
     }
 
-    pub(super) fn refocus(&mut self) {
-        self.focused = true;
+    pub(super) fn refocus(&mut self, sender: &player::Sender) {
+        if self.session.owns(sender) {
+            self.focused = true;
+        }
+    }
+
+    // Enforce old-session teardown even if the OS never delivered blur.
+    // Only a fresh focus notification for the new owner can resume input.
+    pub(super) fn replace(&mut self, old: &player::Sender, new: &player::Sender) -> bool {
+        if !self.session.owns(old) || self.session.owns(new) {
+            return false;
+        }
+        self.blur(old);
+        self.session = new.session();
+        true
     }
 
     fn clear(&mut self, closing: bool) {
@@ -239,6 +265,7 @@ impl Queue {
 
 impl Drop for Queue {
     fn drop(&mut self) {
+        self.session.revoke();
         self.clear(true);
     }
 }
@@ -255,7 +282,7 @@ fn selected_mix_cue_press_terminates_failed_render_even_without_credit() -> Resu
     for cache in [false, true] {
         let (mut sender, _bridge) = player::bridge();
         sender.observe(&mut ctl);
-        let (mut q, worker) = Queue::worker(|_| {}, cache)?;
+        let (mut q, worker) = Queue::worker(&sender, |_| {}, cache)?;
         q.request(&sender, &ctl, &source, &[0])?;
         q.wait_ready();
         assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
@@ -308,7 +335,7 @@ fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> R
     sender.observe(&mut ctl);
     let (started, entered) = sync_channel(1);
     let (resume, gate) = sync_channel(1);
-    let (mut queue, worker) = Queue::start(move |at| {
+    let (mut queue, worker) = Queue::start(&sender, move |at| {
         if at == BLOCK {
             started.send(thread::current().id()).unwrap();
             gate.recv_timeout(timeout).unwrap();
@@ -364,7 +391,7 @@ fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> R
     // the active render before the next block, even during long pre-roll.
     let (started, entered) = sync_channel(1);
     let (resume, gate) = sync_channel(1);
-    let (mut queue, worker) = Queue::start(move |at| {
+    let (mut queue, worker) = Queue::start(&sender, move |at| {
         assert!(at <= BLOCK, "render continued after teardown");
         if at == BLOCK {
             started.send(()).unwrap();

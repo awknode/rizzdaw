@@ -293,11 +293,23 @@ pub(in crate::controller) fn bridge() -> (Sender, Bridge) {
     )
 }
 
-impl Sender {
-    // Losing the window or replacing its session is a hard veto, including
-    // a packet already committed but not yet consumed by the renderer.
+// Editor-only revocation authority. Retain just the counter, not the
+// document, device, publication port or any retired PCM.
+pub(super) struct Session(Arc<AtomicU64>);
+
+impl Session {
+    pub(super) fn owns(&self, sender: &Sender) -> bool {
+        Arc::ptr_eq(&self.0, &sender.port.epoch)
+    }
+
     pub(super) fn revoke(&self) {
-        self.port.cancel();
+        self.0.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+impl Sender {
+    pub(super) fn session(&self) -> Session {
+        Session(self.port.epoch.clone())
     }
 
     pub(super) fn release(&mut self, key: &ReleaseKey) {
