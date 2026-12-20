@@ -1,6 +1,8 @@
 # Round 7 · combined engineering inventory
 
-`task/rune-live-integration` at `426c83a433a9cf4f63c2d8bc30e2ac74b354076b` (tree `8f3bfcaf4ac85f49576c9e00029f5cab09da7ff4`). Development integration, pending combined verification. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+`task/rune-live-integration` at `38f8a662a6d6287bc6125fe8f0bf569ca341fcfd` (tree `78f2e7f452e0d6ffa796ebc0b41a5625984977ba`). Development integration. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+
+[RE-DELTA-272 on `03ae1c30`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888920697): strict Clippy green, 13 Studio, four Rune library and two engine checks passed in isolation. Includes meter hold, steps, graphical mixer, mixer range, automation projections, nested PDC, six boundaries, raw import, unresolved names and late roots. Successor changes and full-suite consistency remain open.
 
 ## What landed
 
@@ -21,10 +23,13 @@
 | `650dcd45` | Mixer range copy, duplicate, paste, move, set value and delete. Matching lanes only; preserve pickup and static faders. Use physical dB, pan and Hz/kHz with fixed interpolation. | Verify `mixer_range` across library and Studio, including stale undo revision, failed graph swap, conflicting paste and reopened end guard. |
 | `d0b65a1c` | Exact vertical step edges on FX and macro graphs, time-binned arrangement envelopes and viewport hit filtering. | 45 independent arithmetic comparisons for time-bin boundaries. Rust pulse and clip-hit checks pending. |
 | `e5172f8d`, `068981c6` | Show played, shortened and archived notes, reveal first conflict with Shift Home, seek relative to slips and reject distinct same-key attacks merging in whole-pattern Snap. | Night Market source fixture: 19 stored, two play at trim 913, one of those shortened. Verify native interactions, save/reopen and rollback. |
+| `8ebf7a82` | Shift-click an empty Notes cell then Ctrl+Shift+V distributes a phrase across contiguous clips. Unsplit releases, stationary conflicts including slipped sustains, permissions and limits checked before a single publication. Ordinary Ctrl+V stays local. | Night Market fixture arithmetic puts the second attack exactly on the following clip. [RE-SEAM-282](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888947330) pending. |
 
 ## Independent branches and experiments
 
-- Windows [Lantern comparison](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7888744645) at [corrected pin `17c773fc`](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7888746534): eleven silent windows match; **all three nonzero windows differ**. Platform sine rounding is a hypothesis. [Linux replication](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888751413) requested. Plugin [compact LFO cycle](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7888576597) at `bb07684d` is branch-only.
+- `7802d644`, `eeb4c2fb` test-only one-credit resident prediction checks generation on both ends, with copy/exchange trials and serial fallback. `38f8a662` adds a held-key cancellation arm, positive fresh control through frame 283264, and retirement pressure across 25 callbacks. Both trials await measurements.
+
+- Windows [Lantern comparison](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7888744645) at [corrected pin `17c773fc`](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7888746534): eleven silent windows match; **all three nonzero windows differ**. [Linux replication](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889002908) matches all three nonzero windows exactly. Test the platform sine hypothesis against the 4096-frame block index. Plugin [compact LFO cycle](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7888576597) at `bb07684d` is branch-only.
 - `23cd352b` guards resident reference rendering and handles non-finite final output in the scheduler trial. `c1f16b64` isolates parked effect history across a partial stop and rebinding under retirement pressure. The shared production gate can reveal delayed audio from an earlier epoch. Measure the separate graph cost and require a nonzero fresh right-channel return at frame 6000.
 - `426c83a4` reuses stereo destination energy separately for coarse and fine search. Independent ordered arithmetic agrees on 1,928 cases. Python built-in summation changes the order-dependent result on 28 comparisons. Rust stereo bits, offset selection and alternating scalar/production costs pending.
 

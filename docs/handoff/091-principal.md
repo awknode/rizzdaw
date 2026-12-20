@@ -5,10 +5,10 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | Work | Existing implementation → next decision → adoption evidence |
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
-| LX-FOCUS-152 | Separate actual held-key cancellation from prior panic, and compare delayed rebound with a positive fresh-key control. |
+| LX-CARRY-155 | Step-entry across a real seam → explicit next placement action → first fully playable tick or no move. |
 | LX-RANGESEEK-153 | Map grouped note selection to audible frames including slipped sustain and truncated release. Audition without changing the saved loop. |
-| LX-SEAM-147 | Plan multi-clip MIDI paste over contiguous sources → preflight every attack, release, collision and capacity → require all destinations or none. |
-| LX-RESERVE-151 | Speculate only on immutable resident sources → reject stale jobs without replay of stateful DSP → compare copy burden, p99 and deadlines under contention. |
+| LX-SPAN-156 | Preview a cross-clip paste before publication. Bind the destination census to selection, clipboard and revision. |
+| LX-JITTER-157 | Pace the one-credit source experiment independently of the serial control. Compare real deadline reliability, late bursts and worker overhead. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-FREEZE-124 | Follow existing thaw metadata and direct rack ownership → determine dependency closure and tail span → offline parity, lower active work and original MIDI on thaw. |
 | LX-WARP-125 | Compare current linked WSOLA with normalized stereo alignment, transient protection and locked-phase tonal experiment. Require attack timing, pitch, stereo, cost and level-matched listening. |
@@ -18,6 +18,6 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |
 | LX-THRESHOLD-154 | Apply bounded quiet retirement to isolated wet state. Trace repeated echoes, first-hit silence, noisy hard deadline and stereo fade. |
 
-Implemented, awaiting independent execution: LX-VOICE-140, LX-TRIM-141, LX-TRANSFORM-144, LX-GAP-143, LX-MIXRANGE-142, LX-POOL-122, LX-DENSITY-133, LX-MONITOR-145, revised LX-ANCHOR-138, LX-HIDDEN-146, LX-SNAP-148, LX-ISOLATE-149 and LX-CORRELATE-150. See the [combined inventory](091-round7-engineering.md) for test-only vs user-facing scope.
+Focused [O verification](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888920697): strict Clippy and 19 tests passed, including the initial replay model, mixer range and graphical projection. Outstanding independent work includes LX-VOICE-140, LX-TRIM-141, LX-TRANSFORM-144, LX-GAP-143, LX-MONITOR-145, revised LX-ANCHOR-138, LX-HIDDEN-146, LX-SNAP-148, LX-ISOLATE-149, LX-CORRELATE-150, LX-RESERVE-151, LX-SEAM-147 and LX-FOCUS-152. See the [combined inventory](091-round7-engineering.md).
 
 Round 6 owner relay on `3a452530`: both complete productions delivered sample-identical aligned unclipped outputs in 69.31 s (was 791.76) and 71.80 s (was 841.55); cancellation/retry passed. 24/24 custom presets imported, reopened and produced distinct audio. Do not repeat. Original 88-bar song delivered 12 stems in 76.05 s. Investigate six missing notes of 975, fixed PCM tempo changes, ambiguous empty patches, master headroom and drum storage. [Block control trial](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880464972) stayed experimental: only ~1.5% mean reduction. [Bend-only](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880501575) mean load 128.1/140.6%.
