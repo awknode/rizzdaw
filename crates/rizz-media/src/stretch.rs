@@ -133,12 +133,24 @@ pub fn process(
 }
 
 fn segment(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize) {
+    segment_while(input, output, target, hop, || true);
+}
+
+// The worker trial owns disposable output. Only that caller may stop partway
+// through a segment; the ordinary print above always runs to completion.
+fn segment_while(
+    input: &[&[f32]],
+    output: &mut [Vec<f32>],
+    target: usize,
+    hop: usize,
+    mut proceed: impl FnMut() -> bool,
+) -> bool {
     let n = input[0].len();
     if n == target {
         for (dst, src) in output.iter_mut().zip(input) {
             dst.extend_from_slice(src);
         }
-        return;
+        return true;
     }
     let hop = hop.min(n / 4).min(target / 4).max(1);
     let base = output[0].len();
@@ -147,6 +159,9 @@ fn segment(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize)
         dst.resize(base + target, 0.);
     }
     for at in (hop..target - hop).step_by(hop) {
+        if !proceed() {
+            return false;
+        }
         let size = (target - at).min(2 * hop);
         // Absolute positions avoid accumulating the phase alignment offsets.
         let center = ((at as u64 * n as u64 / target as u64) as usize).min(n - size);
@@ -176,6 +191,7 @@ fn segment(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize)
             };
         }
     }
+    true
 }
 
 /// Search ± half a hop for the lowest overlap error. Score both channels

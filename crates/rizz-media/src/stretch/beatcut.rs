@@ -6,6 +6,17 @@ use std::{ops::Range, sync::Arc};
 mod budget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Prepare,
+    Convert,
+    Slice(usize),
+    Align(usize),
+    Finish,
+}
+
+const CANCELLED: &str = "Phrase cancelled";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Anchor {
     file: usize,
     out: usize,
@@ -207,7 +218,18 @@ impl<'a> Phrase<'a> {
         Ok((rate, frames))
     }
 
-    fn with_pitch(mut self, cents: i16) -> Result<Self, &'static str> {
+    fn with_pitch(self, cents: i16) -> Result<Self, &'static str> {
+        self.pitch_while(cents, &mut |_| true)
+    }
+
+    fn pitch_while(
+        mut self,
+        cents: i16,
+        proceed: &mut dyn FnMut(Stage) -> bool,
+    ) -> Result<Self, &'static str> {
+        if !proceed(Stage::Prepare) {
+            return Err(CANCELLED);
+        }
         self.pitched = None;
         if cents == 0 {
             if self.slices.iter().any(|s| s.file.len() < 4) {
@@ -217,8 +239,16 @@ impl<'a> Phrase<'a> {
         }
         let (rate, frames) = self.pitch_size(cents)?;
         let edges = self.pitch_edges(frames, rate)?;
-        let pcm = resample_planar(&self.read_trim(self.trim.clone()), rate, 1_000_000)
-            .map_err(|_| "Could not convert the phrase pitch")?;
+        let pcm = crate::resample_planar_with_progress(
+            &self.read_trim(self.trim.clone()),
+            rate,
+            1_000_000,
+            &mut |_| proceed(Stage::Convert),
+        )
+        .map_err(|err| match err {
+            crate::MediaError::Cancelled => CANCELLED,
+            _ => "Could not convert the phrase pitch",
+        })?;
         if pcm
             .iter()
             .any(|ch| ch.len() != frames || ch.iter().any(|x| !x.is_finite()))
@@ -250,6 +280,17 @@ impl<'a> Phrase<'a> {
     }
 
     fn render(&self, index: usize) -> Result<Vec<Vec<f32>>, &'static str> {
+        self.render_while(index, &mut |_| true)
+    }
+
+    fn render_while(
+        &self,
+        index: usize,
+        proceed: &mut dyn FnMut(Stage) -> bool,
+    ) -> Result<Vec<Vec<f32>>, &'static str> {
+        if !proceed(Stage::Slice(index)) {
+            return Err(CANCELLED);
+        }
         let slice = self.slices.get(index).ok_or("Missing slice")?;
         let local;
         let planes: Vec<_> = if let Some(clock) = &self.pitched {
@@ -267,7 +308,11 @@ impl<'a> Phrase<'a> {
             .iter()
             .map(|_| Vec::with_capacity(slice.out.len()))
             .collect();
-        segment(&planes, &mut output, slice.out.len(), self.hop);
+        if !segment_while(&planes, &mut output, slice.out.len(), self.hop, || {
+            proceed(Stage::Align(index))
+        }) {
+            return Err(CANCELLED);
+        }
         if output.iter().flatten().any(|x| !x.is_finite()) {
             return Err("Invalid stretched output");
         }

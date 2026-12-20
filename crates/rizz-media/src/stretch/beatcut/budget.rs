@@ -31,6 +31,15 @@ impl Revision<'_> {
     // before collecting the trim. The collected trim is gone by the time
     // we allocate output, so charge the larger of those two lifetimes.
     fn repitch_within(&self, cents: i16, limit: usize) -> Result<Self, &'static str> {
+        self.repitch_while(cents, limit, &mut |_| true)
+    }
+
+    fn repitch_while(
+        &self,
+        cents: i16,
+        limit: usize,
+        proceed: &mut dyn FnMut(Stage) -> bool,
+    ) -> Result<Self, &'static str> {
         let p = &self.phrase;
         let (_, converted) = p.pitch_size(cents)?;
         let channels = p.source.num_channels();
@@ -44,13 +53,22 @@ impl Revision<'_> {
                 return Err(OVER);
             }
         }
-        let candidate = Self::new(p.clone().with_pitch(cents)?);
-        candidate.finish_within(self, limit)
+        let candidate = Self::new(p.clone().pitch_while(cents, proceed)?);
+        candidate.finish_while(self, limit, proceed)
     }
 
     // Count pointers, not ordinals: a split or join can move every later
     // print. Check all future allocations before rendering the first miss.
-    fn finish_within(mut self, old: &Self, limit: usize) -> Result<Self, &'static str> {
+    fn finish_within(self, old: &Self, limit: usize) -> Result<Self, &'static str> {
+        self.finish_while(old, limit, &mut |_| true)
+    }
+
+    fn finish_while(
+        mut self,
+        old: &Self,
+        limit: usize,
+        proceed: &mut dyn FnMut(Stage) -> bool,
+    ) -> Result<Self, &'static str> {
         let mut free = limit.checked_sub(old.retained_bytes()).ok_or(OVER)?;
         let channels = self.phrase.source.num_channels();
         if let Some(clock) = &self.phrase.pitched
@@ -85,10 +103,89 @@ impl Revision<'_> {
                 }
             }
         }
-        for i in 0..self.prints.len() {
-            self.render(i)?;
+        for (i, slot) in self.prints.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = Some(self.phrase.render_while(i, proceed)?.into());
+            }
+        }
+        if !proceed(Stage::Finish) {
+            return Err(CANCELLED);
         }
         Ok(self)
+    }
+}
+
+#[test]
+fn beatcut_cancel_preserves_old_prints_through_conversion_alignment_and_finish() {
+    let left: Vec<_> = (0..12_000)
+        .map(|i| (i * 43 % 257) as f32 / 256. - 0.5)
+        .collect();
+    let right = left.iter().rev().copied().collect();
+    let input = DecodedBuffer::new(vec![left, right], 48_000).unwrap();
+    let settings = Transform {
+        reverse: true,
+        mode: Mode::Beats,
+        semitones: -12,
+        markers: vec![Marker {
+            source: 500,
+            destination: 500,
+        }],
+        ..Default::default()
+    };
+    let mut old = Revision::new(
+        Phrase::prepare(
+            &input,
+            0..12000,
+            9600,
+            true,
+            Mode::Beats,
+            &[Anchor {
+                file: 6000,
+                out: 4800,
+            }],
+        )
+        .unwrap(),
+    );
+    let handles = [0, 1].map(|i| Arc::downgrade(old.render(i).unwrap()));
+    for (at, occurrence) in [
+        (Stage::Prepare, 1),
+        (Stage::Convert, 3),
+        (Stage::Slice(1), 1),
+        (Stage::Align(1), 3),
+        (Stage::Finish, 1),
+    ] {
+        let mut visits = 0;
+        let result = old.repitch_while(-1200, 500_000, &mut |stage| {
+            assert!(
+                visits < occurrence,
+                "worker continued after cancellation at {at:?}"
+            );
+            visits += usize::from(stage == at);
+            visits < occurrence
+        });
+        assert!(matches!(result, Err(CANCELLED)), "missed {at:?}");
+        assert_eq!(visits, occurrence);
+        for (i, handle) in handles.iter().enumerate() {
+            assert_eq!(handle.strong_count(), 1);
+            assert!(Arc::ptr_eq(
+                &handle.upgrade().unwrap(),
+                old.render(i).unwrap()
+            ));
+        }
+    }
+    let cold = process(&input, 0, 12000, 9600, &settings).unwrap();
+    let mut retry = old.repitch_within(-1200, 500_000).unwrap();
+    for i in [1, 0] {
+        for (plane, reference) in retry.render(i).unwrap().iter().zip(&cold) {
+            assert!(
+                plane
+                    .iter()
+                    .map(|x| x.to_bits())
+                    .eq(reference[i * 4800..(i + 1) * 4800]
+                        .iter()
+                        .map(|x| x.to_bits()))
+            );
+        }
     }
 }
 
