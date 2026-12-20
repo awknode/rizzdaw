@@ -2541,8 +2541,6 @@ pub fn validate_filter_response_vectors(
     })
 }
 
-/// Canonical machine-readable result of the cohesive oscillator section
-/// vectors. The views are serializable host-neutral state; native painting,
 /// One signed semitone/cent readout case. `roundtrip_cents` reparses the
 /// exact canonical visible text so hosts can compare presentation and exact
 /// entry without duplicating a formatter or parser.
@@ -2583,6 +2581,8 @@ pub struct PitchExactEntryVectorReport {
     pub visible_text_reparse_matches: bool,
 }
 
+/// Canonical machine-readable result of the cohesive oscillator section
+/// vectors. The views are serializable host-neutral state; native painting,
 /// scrolling, focus delivery, undo and publication remain consumer-owned.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct OscillatorSectionVectorReport {
@@ -2727,10 +2727,7 @@ fn validate_pitch_exact_entry_vectors(
         return Err("malformed pitch exact entry unexpectedly committed".into());
     }
     let malformed_rejected_nonmutating = retry_draft.patch() == &retry_opening;
-    retry_transaction.change(
-        &mut retry_draft,
-        Gesture::Type(semitone_input.replace("0.5", "0.25")),
-    )?;
+    retry_transaction.change(&mut retry_draft, Gesture::Type("0.25 st".into()))?;
     let retry_end = retry_transaction.commit(&mut retry_draft)?;
     let retry_control = ScalarControl::bind(&retry_draft, "osc1.detune")
         .ok_or("pitch vector missing retry exact-entry control")?;
@@ -2741,7 +2738,7 @@ fn validate_pitch_exact_entry_vectors(
     let visible_text_reparse_matches = (reparsed - 25.).abs() <= VECTOR_EPSILON
         && rizz_dsp::forge::params::V1::get("osc1.detune")
             .and_then(|descriptor| descriptor.normalize(reparsed))
-            .is_some_and(|x| (x - canonical_normalized) <= VECTOR_EPSILON);
+            .is_some_and(|x| (x - canonical_normalized).abs() <= VECTOR_EPSILON);
 
     Ok(PitchExactEntryVectorReport {
         canonical_input,
