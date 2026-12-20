@@ -14,11 +14,11 @@ Use each input independently on a compatible branch successor; report actual sou
 | J | `81f481240f06adce8673708a29c9b4db6025ce44` O plus Studio return ownership and close-pair WSOLA experiments |
 | B | `426c83a433a9cf4f63c2d8bc30e2ac74b354076b` stopped return isolation, slipped note reveal, Snap guard and linked search norms |
 | K | `b62fe832c689de5850238187205d8564270b3f6c` combined step Back, pitch pickup, preview and anchor guards, paced and tonal trials |
-| U | `48cbc221dbb3ad9005120765503f1ab3b272fecc` accessible LFO rate and shape cycles |
+| U | `5f19504450ee21d963183a1ac5efcac4247b6f4b` accessible cutoff ruler and LFO rate controls |
 | I | `17c773fce5b82a2a2e27f03a931a8f2dbffd8cf9` Windows Lantern comparison harness |
 | Y | `38f8a662a6d6287bc6125fe8f0bf569ca341fcfd` cross-clip MIDI, held-key cancellation and resident source generation guards |
-| X | `b4de03d9a404e68678ff73ec4564e1e91e338b25` Windows note counts and draw diagnostics |
-| Z | `d7d4738ea24292594d22cc33a3ff8f3b593ba106` Windows step Back and pitch pickup |
+| X | `1b6d6e7fba0d66a21fd19285da5e94392df86f6f` combined scoped MIDI, chord carry, isolated retirement and delay fanout |
+| Z | `6de9a2cb8e9b742747325a2bb3b4185f7c285d4a` Windows chord stamp |
 | Q | `157aad38f064c41db584e90d7d943bd7229711e2` combined timing transforms, Swell and return-chain trials |
 | M | `650dcd45e45bc4d6a61d7034a2846a608cec390c` Q plus mixer range editor |
 | H | `3a452530d5156897fd35fd58c1068b24e546de14` Round 6 musician pin |
@@ -39,11 +39,11 @@ Native composition → precision editing → reopened arrangement. Own task/forg
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-CHORD-59 | ACTIVE | Z | [Piano roll chord stamp](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889413803) with minor/major/seventh choices and ghost preview; validate whole chord before one commit. | QA |
+| WI-REPEAT-60 | ACTIVE | Z | [Repeat selected note phrase](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889592576) N times at explicit beat interval; preview limits and reject overflow. | QA |
 | WI-STEPGATE-75 | READY | Z | Separate step advance from gate duration. Add explicit half/three-quarter/full gate, retain velocity, disable fractional ticks and keep Back symmetric. | Linux |
 | WI-PICKUP-76 | READY | Z | Place step cursor at selected onset without changing note data, reveal it horizontally on long scores, guard stale selection, maintain keyboard focus. | QA |
 | WI-RELABEL-77 | READY | Z | Add exact editable clip name in the arrangement inspector, preserve IDs, MIDI and source file names; handle whitespace, cancellation, undo and reopen. | QA |
-| WI-REPEAT-60 | READY | G | Repeat selected note phrase N times at explicit beat interval; preview limits and reject overflow. | QA |
+| WI-INVERT-78 | READY | Z | Add root, first and second inversion to chord stamping. Show the exact voicing, reject out-of-range top notes, preserve one undo and keyboard operation. | Linux |
 | WI-SCALE-61 | READY | G | Optional key/scale row highlighting in Notes, maintain chromatic editing and key names. | Linux |
 | WI-NUDGE-62 | READY | G | Add exact numeric source-offset editor to slip controls with available head/tail and cancellation. | QA |
 | WI-XCURVE-63 | READY | G | Offer supported fade shape choices at overlap, show both resulting lengths and reopen. | Linux |
@@ -62,7 +62,7 @@ Independent native input → recovery → adversarial output. Separate physical 
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-R6-80 | ACTIVE | H | [Windows verification](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7889415753) focus, recovery, cancellation and strict lint incl 72; carry existing passes. | Linux |
+| QA-R6-80 | ACTIVE | H | [Windows verification](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7889415753) · [Row 4 supplement](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7889778909) required: match unique autosave before kill, restored content and focus. Retain other results. | Linux |
 | QA-BOUND-81 | READY | H | Six last-tick and crossing notes: count native insert, undo, save and reopen with two adjacent clips. | Linux |
 | QA-FADE-82 | READY | G | Interrupt linked fades, Alt slip and adjacent crossfade by Escape and focus loss; verify originals and history. | WI |
 | QA-MIXER-83 | READY | G | Native narrow strip numeric gain rejection, keyboard navigation and retained mixer scroll. | WI |
@@ -108,9 +108,9 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-CUTOFF-53 | ACTIVE | U | [Logarithmic frequency ruler](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889038863) with physical Hz, octave and fine-cent moves; exact descriptor endpoint and cancel vectors across scale factors. | Hosts |
-| IF-INTERVAL-39 | READY | E | Half-open automation selection summary, pickup, selected extrema, duration and endpoint exclusions. | Linux |
-| IF-RATEPAIR-54 | READY | U | Present both LFO periods using host tempo and current division or free rate. Distinguish unavailable, approximate and exact ratios, with spoken readout. | Hosts |
+| IF-RATEPAIR-54 | ACTIVE | U | [Present both LFO periods](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889805774) using host tempo and current division or free rate. Distinguish unavailable, approximate and exact ratios, with spoken readout. | Hosts |
+| IF-BANDS-55 | READY | U | Add octave-band readout and nearest musical pitch to frequency inspection with cents, non-finite and disabled states, no parameter quantization. | Hosts |
+| IF-ROLL-56 | READY | U | Add shared gesture rollback state for cutoff ruler edits. Retain exact initial value across focus escape, cancellation and incoming host replacement; distinguish commit from no-op. | Hosts |
 | IF-BANKERR-41 | READY | E | Specific portable-session vs raw patch import diagnostics with malformed envelope and empty-set vectors. | Hosts |
 | IF-PATCHDIFF-42 | READY | E | Filterable edited controls grouped by voice/oscillator/filter with canonical physical old and new values. | Plugin |
 | IF-BEND-43 | READY | E | Shared bend display from normalized input, center detent, semitones, cents and accessibility descriptions. | Hosts |
@@ -138,7 +138,8 @@ Independent source fixtures → sample comparisons → resource and failure meas
 | RE-PACED-286 | READY | K | [Paired release engine](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889452177) --lib resident_paced -- --include-ignored --nocapture --test-threads=1. Check CPU, end-to-end vs service misses, recovery, offline bits. | Linux |
 | RE-TONAL-285 | READY | K | Engine release --lib tonal_warp -- --include-ignored --nocapture --test-threads=1. Compare pitch, stereo phase, 48 Hz beat, +7 levels, moving peaks and closing cancellation against detuning. | Linux |
 | RE-RESERVE-283 | READY | Y | Engine release --lib resident_reserve -- --include-ignored --nocapture --test-threads=1. Require hits, generation and range rejection, output bits, allocation guard and serial/copy/exchange timing including miss bursts. | Linux |
-| RE-ISOLATE-280 | READY | Y | Engine release --lib isolated_return -- --include-ignored --nocapture --test-threads=1. Check first new impulse 6000, no old left return, retirement full, allocator, paired service statistics and RSS. | Linux |
+| RE-ISOLATE-280 | READY | X | Engine release --lib isolated_return -- --include-ignored --nocapture --test-threads=1. Check first new impulse 6000, no old left return, mismatched generation, fifth echo cutoff, retirement full, allocator, paired service statistics and RSS. | Linux |
+| RE-DELTA-288 | READY | X | [Combined warm delta](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889748917) Rune lib fanout_pdc, chord_stamp, legato_; Studio select_placement, chord_stamp, step_carry and legato_. Check signed wet onsets 152 and 6152 after cut. | Linux |
 | RE-EDGES-281 | READY | B | Check trimmed_note_readout, quantize_pattern, placement_rejects_partial_timing_edits and final_write_silences_nonfinite_samples. Compare hidden vs shortened counts, slipped seek, same-pitch rollback and serial sample scrubbing. | Linux |
 | RE-GRAPH-267 | READY | N | Rune --lib --release studio_graph_scale -- --ignored --nocapture --test-threads=1. Measure 8/16/32, PDC, hashes, deadline bursts, setup wall and peak RSS. | Linux |
 | RE-MIP-269 | READY | D | Release rizz-dsp --lib moving_mip -- --include-ignored --nocapture --test-threads=1. Check exact stereo and level selection then compare restored margins at 1/3/7/16 lanes. | Linux |
@@ -147,7 +148,7 @@ Independent source fixtures → sample comparisons → resource and failure meas
 | RE-REBIND-278 | READY | Y | Rune lib release -- --include-ignored stopped_return_ownership stale_key_waiting --nocapture --test-threads=1. Compare actual held cancellation vs panic, old return at 144000, fresh attack at 283264 and blocked retirement. | Linux |
 | RE-SWELL-273 | READY | Q | Serialized release rizz-engine --lib swell_release -- --include-ignored --nocapture --test-threads=1. Held/releasing actual branch entries, stereo bits, allocator, paired 8-part mean, p99 and deadline bursts. | Linux |
 | RE-NAV-274 | READY | Q | Run combined Studio clip_navigation, slim_layout_geometry, toolbar_model_matches and toolbar_arrows. Confirm skipped clips, no history on jumps, title clearance and the carried note at tick 960. | Linux |
-| RE-TRIM-275 | READY | Q | Check midi_tick_window, six_boundaries, placement_rejects_partial_timing_edits, trimmed_pair, note_count_readout, drawn_notes_respect and drag_create_sizes. Compare slipped 44.1/48 kHz endpoint attacks against scheduled PCM and validate rollback. | Linux |
+| RE-TRIM-275 | READY | X | Check trimmed_pair, note_count_readout, drawn_notes_respect and drag_create_sizes. Compare slipped 44.1/48 kHz endpoint attacks against scheduled PCM and validate rollback. Carry SEAM and six_boundaries passes. | Linux |
 | RE-MIXRANGE-276 | READY | M | Rune lib and Studio mixer_range filters. Independently compare stored mixer automation before/after duplication, leading gap, end guard, stale undo, rejected collisions and swap failure. Preserve static faders and send routing. | Linux |
 | RE-FIXED-253 | READY | R | Odd-offset imported fixed PCM with end impulse: 120→118→114→132, separate source, played length and warnings. | Linux |
 | RE-EMPTY-254 | READY | R | Mutate known preset to unknown plus empty set, verify each mutation, classify info/validate/overview/render and Studio with anonymous control. | Linux |
@@ -168,14 +169,14 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-LEGATO-160 | ACTIVE | S | [Per-pitch legato](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7889453983) to next distinct attack for grouped MIDI, preserving doubles and unselected notes, respecting placement bounds with one undo. | WI |
+| LX-RANGESEEK-153 | ACTIVE | B | [Map selected groups](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7889756970) to first and exclusive last scheduled frame for audition; exclude fully hidden notes and retain rehearsal state. | WI |
 | LX-KEYCUT-164 | READY | K | Introduce a selected-note split at the step cursor. Preserve both halves and untouched notes, refuse collisions at the new onset and reject hidden edges atomically. | WI |
 | LX-HOP-165 | READY | K | Compare tonal phase tracking under controlled vibrato and slow unison drift at 256 and 512 synthesis hops. Quantify detune versus spectral leakage, stereo and compute. | RE |
-| LX-CHOOSE-161 | READY | S | Add explicit select-played and select-trimmed note commands. Retain original indices and expose hidden selections without seeking to unavailable data. | WI |
-| LX-FANOUT-162 | READY | Y | Stress one delayed bus feeding two independent parallel delays with unequal lookahead; independently predict stem compensation and arrival times on fractional trim. | RE |
+| LX-ROUTEENV-167 | READY | X | Automate a nested return fader around compensated impulse arrivals and derive the gain at each tap independently, across plan blocks and after reopening. | RE |
+| LX-REARM-168 | READY | X | Exercise independent parked graph renewal during the retirement fade. Distinguish legitimate renewed input from late generation delivery under a full retirement queue. | RE |
 | LX-PWM-126 | READY | R | Measure moving PWM junctions against oversampled reference and prototype local slope correction. Require preserved harmonics, alias and cost pairs. | RE |
-| LX-RANGESEEK-153 | READY | B | Build source-to-placement mapping for auditioning a selected group with exact first and last audible frames; exclude fully hidden notes and retain rehearsal state. | WI |
-| LX-THRESHOLD-154 | READY | B | Model adaptive quiet retirement on dedicated wet state, including first full-delay silence, repeated returns, noisy hard timeout and fade under irregular callback sizes. | RE |
+| LX-VOICEBOUND-169 | READY | X | Add bounded missing-attack diagnostics for same-pitch retrigger and release stealing under real pedal overlaps. Preserve source identity, sample timing and allocation guards. | Plugin |
+| LX-TRIMVIEW-170 | READY | X | Show the actual played region of slipped patterns on the note ruler and shade unavailable cells, including partial ticks and narrow viewport edges. | WI |
 | LX-UNIFY-123 | READY | R | Compare shared score/live pedal and chase over non-divisor blocks; capture first edge divergence. | Plugin |
 | LX-FREEZE-124 | READY | D | Extend source prototype to versioned archive and independently verified thaw. Check project namespace collisions, edits and history before any UI mount. | RE |
 | LX-PDC-127 | READY | R | Compare changing latency across nested buses, duck and parallel returns; correct time mapping. | RE |

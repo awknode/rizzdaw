@@ -1,6 +1,8 @@
 # Round 7 · combined engineering inventory
 
-`task/rune-live-integration` at `b62fe832c689de5850238187205d8564270b3f6c` (tree `d615b3b753c7892c7ab3e6168412a20fef0aa8a6`). Development integration. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+`task/rune-live-integration` at `1b6d6e7fba0d66a21fd19285da5e94392df86f6f` (tree `79411df41a91a29541d2cdf48d3399949bdcd971`). Development integration. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+
+[Windows QA audit](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7889778909): H build, strict lint, 42 focused tests and three desktop rows retained. Recovery remains open because the visible card belonged to an older session. Verify the exact autosave, recovered contents and focus before accepting Row 4.
 
 [RE-DELTA-272 on `03ae1c30`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888920697): strict Clippy green, 13 Studio, four Rune library and two engine checks passed in isolation. Includes meter hold, steps, graphical mixer, mixer range, automation projections, nested PDC, six boundaries, raw import, unresolved names and late roots. Successor changes and full-suite consistency remain open.
 
@@ -27,8 +29,13 @@
 | `09451a4f`, `6dc630b5` | Shift+End at the step boundary carries pitch, velocity and duration into a contiguous playable destination. Shift+Left/Right reviews destination counts after placing a paste anchor. | Preview expires on document revision change. Verify slipped, occupied and gap cases and compact title. |
 | `a7e111d4` | [Windows exact tick entry](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889098376) adapted for selection-wide duration with the tightest playable release, stale-draft rejection and one undo. | [Independent combined checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889209662) pending. |
 | `b62fe832` | Adapted [Back](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889311958) to stop at the slipped origin. [Pitch and velocity pickup](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889409201) uses P in combined Notes because K plays the live instrument. Guarded local paste after Undo, widened preview, clarified project coordinates and cleared stale draft notices. | [Combined regressions](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889452177) pending. |
+| `11ba4c38`, `6ad956b2` | Ctrl+Shift+L joins selected releases to the next distinct same-pitch attack. Ctrl+Shift+A selects played notes; Ctrl+Shift+T selects trimmed notes. Both include shortened sustains. | Independent arithmetic: 1,680 legato comparisons and three Night Market placements. Native tests pending. |
+| `4fca6901` | [Windows chord stamp](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889586904) adapted to slipped placements, capacity and Shift+End. An occupied upper tone blocks the entire carry. | [Combined checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889748917) pending. |
 
 ## Independent branches and experiments
+
+- `878fa613`, `dec6e419` bind isolated wet retirement to the prepared graph, revoke interrupted histories and test the fifth six-second echo at the 30-second limit. `1b6d6e7f` adds signed return and source-tap comparisons across unequal Shaper delays after reopen. Expected wet hits in the trim: frames 152 and 6,152. Render verification pending.
+- [Shared cutoff ruler](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889739948) `5f195044` remains branch-only. [Interval summary](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889805774) already completed on shared lineage. Windows `c5f913b6` addresses label collision; combined Notes already hides that label below 1,164 logical pixels.
 
 - `ea4bf904` independently clocks 8/16/32 resident-source passes at 48 kHz/256. Withholding four callbacks causes five predicted fallbacks in the arithmetic model, including stale reply rejection. Await measured driver/worker CPU and deadline bursts.
 - `ff91ff73` adds moving tonal envelopes and linked signed tail alignment. The overlap correction can bend pitch: check the minimum radius and the largest 1 ms frequency excursion before considering it.
