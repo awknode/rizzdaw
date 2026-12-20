@@ -242,6 +242,7 @@ fn step_button(
     act: impl Fn(&mut Studio) + 'static,
 ) -> El {
     super::super::fx::button(t, key, label, 22., false, true, act)
+        .preserve_focus_on_press(true)
         .h(22.)
         .absolute(x, y)
 }
@@ -369,6 +370,7 @@ pub(super) fn view(s: &Studio, e: &super::editor::Editor, t: Tokens, w: f32) -> 
             }
         })
         .h(pedal.bounds.height - 8.)
+        .preserve_focus_on_press(true)
         .help("Toggle sustain for the pointer and typing keys")
         .absolute(pedal.bounds.x + 4., pedal.bounds.y + 4.),
     );
@@ -472,6 +474,10 @@ fn key_cell(s: &Studio, key: &rizz_vm::forge::keybed::KeybedKeyView, t: Tokens, 
         Color::BLACK
     };
     el().key(format!("forge-keybed-key-{pitch}"))
+        // A piano key is part of the current performance, not a new focus
+        // domain. Blurring the dock here would cancel the other owners
+        // before pointer_down can register its independent gate.
+        .preserve_focus_on_press(true)
         .label(format!(
             "{}{}{}",
             key.accessibility_label,

@@ -193,8 +193,13 @@ fn keybed_cold_mixed_chord_replays_only_survivors_and_releases_independently() -
         assert!(typing::warming(s));
     });
     let (x, y) = rt.find("forge-keybed-key-60").unwrap();
+    let physical = keybed_attacks(&rt.state);
+    assert_eq!(physical.len(), 1);
     rt.pointer_down(x, y);
     rt.frame(0.016);
+    let layered = keybed_attacks(&rt.state);
+    assert_eq!(layered.len(), 2, "keybed lost an owner: {layered:?}");
+    assert_eq!(layered[0], physical[0]);
     for packet in [[0x90, 60, 82], [0x91, 60, 81], [0x81, 60, 0]] {
         writer.receive(0, &packet, Instant::now());
     }
