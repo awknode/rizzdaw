@@ -1,11 +1,12 @@
-use super::{Palette, Studio};
+use super::{Page, Palette, Studio};
 use rizz_core::{ConstantTempoMap, TimeMap};
-use rizzdaw_rune::controller::export::{WavDepth, WavRange};
+use rizzdaw_rune::controller::export::{ExportProgress, WavDepth, WavRange};
 use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, el, text_input};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread::JoinHandle,
+    time::Duration,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -38,6 +39,7 @@ impl Destination {
 #[derive(Default)]
 pub struct State {
     job: Option<JoinHandle<anyhow::Result<PathBuf>>>,
+    progress: ExportProgress,
     choosing: bool,
     product: Product,
     manual: Option<Destination>,
@@ -82,6 +84,27 @@ fn ready(s: &mut Studio) -> bool {
 fn report(s: &mut Studio, message: impl Into<String>) {
     s.output.message = message.into();
     s.notice.clone_from(&s.output.message);
+}
+
+fn clock(time: Duration) -> String {
+    let seconds = time.as_secs();
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        format!("{minutes:02}:{:02}", seconds % 60)
+    } else {
+        format!("{}:{:02}:{:02}", minutes / 60, minutes % 60, seconds % 60)
+    }
+}
+
+fn progress_text(progress: &ExportProgress) -> String {
+    let percent = progress.percent();
+    let elapsed = clock(progress.elapsed());
+    if progress.cancelled() {
+        return format!("Cancelling…   ·   {percent}%   ·   Elapsed {elapsed}");
+    }
+    let stage = progress.stage();
+    let eta = progress.eta().map_or_else(|| "—".into(), clock);
+    format!("{percent}%   ·   {stage}   ·   Elapsed {elapsed}   ·   ETA {eta}")
 }
 
 pub fn cancel_path(s: &mut Studio) -> bool {
@@ -267,16 +290,20 @@ fn start(s: &mut Studio, path: &Path, range: WavRange, depth: WavDepth) {
         report(s, message);
         return;
     }
+    let progress = ExportProgress::default();
+    let ctl = &s.song.ctl;
     let job = match s.output.product {
-        Product::Delivery => s.song.ctl.export_delivery_async_to(path, range, depth),
-        Product::Stems => s.song.ctl.export_stems_async_to(path, range, depth),
-        Product::Mix => s.song.ctl.export_wav_async_to(path, range, depth),
+        Product::Delivery => ctl.export_delivery_tracked_to(path, range, depth, progress.clone()),
+        Product::Stems => ctl.export_stems_tracked_to(path, range, depth, progress.clone()),
+        Product::Mix => ctl.export_wav_tracked_to(path, range, depth, progress.clone()),
     };
     match job {
         Ok(job) => {
+            let message = progress_text(&progress);
             s.output.job = Some(job);
+            s.output.progress = progress;
             s.output.manual = None;
-            report(s, "Rendering snapshot…");
+            report(s, message);
         }
         Err(e) => report(s, format!("Export failed: {e:#}")),
     }
@@ -287,13 +314,23 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     };
     if !job.is_finished() {
-        tx.wake_after(std::time::Duration::from_millis(100));
+        // Keep polling through cancellation and page changes. Only redraw a
+        // visible progress update; don't overwrite notices from other edits.
+        tx.wake_after(Duration::from_millis(100));
+        if s.page == Page::Output {
+            let message = progress_text(&s.output.progress);
+            if s.output.message != message {
+                s.output.message = message;
+                return true;
+            }
+        }
         return false;
     }
     let Some(job) = s.output.job.take() else {
         return false;
     };
     let message = match job.join() {
+        Ok(_) if s.output.progress.cancelled() => "Export cancelled".into(),
         Ok(Ok(path)) => {
             let name = path
                 .file_name()
@@ -514,6 +551,33 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(x, 304. * u),
             );
     }
+    if let Some(job) = &s.output.job {
+        let progress = s.output.progress.clone();
+        let width = available.min(592. * u);
+        panel = panel.child(
+            el().size(width, 4. * u)
+                .fill(p.grid)
+                .child(
+                    el().size(width * f32::from(progress.percent()) / 100., 4. * u)
+                        .fill(p.accent),
+                )
+                .absolute(32. * u, 246. * u),
+        );
+        if !progress.cancelled() && !job.is_finished() {
+            // Capture this job's token so a late press cannot cancel its successor.
+            panel = panel.child(
+                p.control("cancel-render", "Cancel render", 142., false, move |s| {
+                    if s.page == Page::Output
+                        && s.output.job.as_ref().is_some_and(|job| !job.is_finished())
+                        && progress.cancel()
+                    {
+                        s.output.message = progress_text(&s.output.progress);
+                    }
+                })
+                .absolute(482. * u, 304. * u),
+            );
+        }
+    }
     if let Some(last) = &s.output.last {
         let path = last.clone();
         panel = panel.child(
@@ -530,12 +594,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 }
 
 #[cfg(test)]
+#[path = "output/progress_tests.rs"]
+mod progress_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Page, Score};
     use rune::{Env, Runtime};
 
-    fn runtime() -> anyhow::Result<Runtime<Studio>> {
+    pub(super) fn runtime() -> anyhow::Result<Runtime<Studio>> {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
         let mut studio = Studio::new(Score::load(&source, true)?);
