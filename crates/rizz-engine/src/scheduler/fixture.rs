@@ -52,6 +52,11 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
     let mut tracks = Vec::new();
     let mut arrivals = vec![0; routes.len()];
     for (i, (route, t)) in routes.iter().zip(&plan.tracks).enumerate() {
+        // Reserve exchanges a single block per plane. A pre-fader tap
+        // requires a second, persistent half even after a successful swap.
+        if t.pre || route.sends.len() > 1 {
+            return Err("worker fixtures require at most one post-fader send per track");
+        }
         if t.forge.is_some() {
             return Err("native instruments require serial voice state");
         }

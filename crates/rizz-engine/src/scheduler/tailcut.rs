@@ -28,6 +28,11 @@ impl<'a> Drain<'a> {
             || tail > 30 * SR as usize
             || plan.config.sample_rate != SR
             || plan.config.max_block != BLOCK
+            || plan
+                .tracks
+                .iter()
+                .flat_map(|t| &t.clips)
+                .any(|c| !matches!(&c.source, crate::plan::ClipSource::Media(_)))
         {
             return None;
         }
@@ -85,6 +90,7 @@ fn session(following: bool, automated: bool) -> Fixture {
     right[CUT - 1] = -0.125;
     if following {
         left[12_000] = -0.4;
+        left[12_000 + BLOCK] = 0.2;
         right[12_013] = 0.3;
     }
     f.pcm = Arc::new(VecMediaBuffer::new(vec![left, right]));
@@ -162,6 +168,8 @@ fn tailcut_keeps_delayed_last_sample_and_automated_repeats_only() {
     let dry = CUT + LATENCY - 1;
     assert!(silent.0[dry] > 0.01 && silent.1[dry] < -0.01);
     assert!(uncut.0[dry + 1] < -0.01 && uncut.1[dry + 14] > 0.01);
+    assert!(uncut.0[dry + 1 + BLOCK] > 0.01);
+    assert_eq!(silent.0[dry + 1 + BLOCK], 0.);
     assert_eq!(silent.0[dry + 1], 0.);
     assert_eq!(silent.1[dry + 14], 0.);
     for hit in [dry + 6000, dry + 12000] {
@@ -179,11 +187,47 @@ fn tailcut_keeps_delayed_last_sample_and_automated_repeats_only() {
                 break;
             }
             let rt = &drain.graph.rt;
+            assert!(
+                rt.positions[..written]
+                    .iter()
+                    .copied()
+                    .eq((offset as i64..).take(written))
+            );
             out[0][offset..offset + written].copy_from_slice(&rt.master.l[..written]);
             out[1][offset..offset + written].copy_from_slice(&rt.master.r[..written]);
             offset += written;
         }
         assert_eq!(offset, frames);
         exact(&out[0], &out[1], &silent);
+    }
+}
+
+#[test]
+fn tailcut_declines_pre_fader_and_multiple_send_planes_before_processing() {
+    for pre in [true, false] {
+        let mut f = session(true, true);
+        let mut tracks = f.doc.tracks().to_vec();
+        let mut patch = Patch::read(&tracks[0]).unwrap();
+        if pre {
+            patch.sends[0].tap = Tap::PreFader;
+        } else {
+            let another = Patch {
+                role: Role::Return,
+                ..Default::default()
+            }
+            .apply(&Track::new(TrackId::new(), "Room", Rgb::new(3, 2, 1)))
+            .unwrap();
+            patch.sends.push(Send {
+                target: another.id(),
+                db: -9.,
+                tap: Tap::PostFader,
+            });
+            tracks.push(Arc::new(another));
+        }
+        tracks[0] = Arc::new(patch.apply(&tracks[0]).unwrap());
+        f.doc = f.doc.with_tracks(tracks);
+        let plan = f.plan(BLOCK);
+        assert!(plan.report().is_clean(), "{:?}", plan.report());
+        assert!(Drain::new(&f, &plan, CUT as i64, TAIL).is_none());
     }
 }
