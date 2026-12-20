@@ -695,6 +695,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             "notes-step-dur-up".to_owned(),
             position.is_some_and(|p| p > 0),
         ));
+        items.push(("notes-step-back".to_owned(), tick > 0));
         items.push((
             "notes-step-insert".to_owned(),
             step_insert_fits(grid.bars, tick, duration),
@@ -837,8 +838,14 @@ fn step_insert(s: &mut Studio) {
     }
     let cursor = tick + duration;
     s.notes.step_cursor = Some((id, cursor));
-    if let Ok(grid) = Controller::midi_grid(&source) {
-        let mut vp = viewport(s, &source, &grid);
+    reveal_step_cursor(s, &source, cursor);
+}
+
+/// Keep the step cursor inside the viewport after it moves: the musician
+/// never loses the position they are editing.
+fn reveal_step_cursor(s: &mut Studio, source: &Arc<Clip>, cursor: i64) {
+    if let Ok(grid) = Controller::midi_grid(source) {
+        let mut vp = viewport(s, source, &grid);
         let base = vp.bar * BAR;
         let span = vp.zoom * BAR;
         if !(base..base + span).contains(&cursor) {
@@ -846,6 +853,27 @@ fn step_insert(s: &mut Studio) {
             s.notes.window = Some(vp);
         }
     }
+}
+
+/// Step the cursor backward by the chosen duration without touching the
+/// document: no deletion, no undo entry, the configured pitch and velocity
+/// untouched. The retreat clamps exactly to the origin instead of going
+/// negative, so the musician can lean on it to get home.
+fn step_back(s: &mut Studio) {
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    if Controller::midi_grid(&source).is_err() {
+        return;
+    }
+    let tick = step_tick(s, &source);
+    if tick == 0 {
+        return;
+    }
+    let duration = s.notes.step_duration.unwrap_or(480);
+    let cursor = (tick - duration).max(0);
+    s.notes.step_cursor = Some((source.id(), cursor));
+    reveal_step_cursor(s, &source, cursor);
 }
 
 /// The previous or next editable MIDI clip on the same track in timeline
@@ -1025,6 +1053,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-step-insert" => {
             step_insert(s);
+            tx.instant();
+            true
+        }
+        "notes-step-back" => {
+            step_back(s);
             tx.instant();
             true
         }
@@ -2288,6 +2321,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(448. * u, y - 36. * u),
         );
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control("notes-step-back", "Back", 52., false, step_back)
+                    .label("Move the step cursor back by the chosen duration, deleting nothing")
+                    .disabled(cursor == 0),
+                "notes-step-back",
+                cursor_key.as_deref() == Some("notes-step-back"),
+                p.accent,
+            )
+            .absolute(516. * u, y - 36. * u),
+        );
         let bar = cursor / BAR + 1;
         let beat = (cursor % BAR) / (BAR / 4) + 1;
         panel = panel.child(
@@ -2301,7 +2345,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 600.,
                 if fits { p.dim } else { p.accent },
             )
-            .absolute(526. * u, y - 30. * u),
+            .absolute(584. * u, y - 30. * u),
         );
     }
     if !cramped {
@@ -3749,6 +3793,131 @@ mod tests {
 
     fn step_grid(s: &Studio) -> rizzdaw_rune::controller::Grid {
         Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip]).expect("midi clip")
+    }
+
+    fn back_disabled(rt: &mut Runtime<Studio>) -> Option<bool> {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("notes-step-back"))
+            .map(|element| element.disabled)
+    }
+
+    /// WI-STEPBACK-71: the step-back control retreats the cursor by exactly
+    /// the chosen duration without deleting anything - pitch, velocity and
+    /// the document untouched, undo depth unchanged - and clamps exactly to
+    /// the origin instead of going negative.
+    #[test]
+    fn step_back_retreats_the_cursor_without_deletion_or_edits() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // At the origin there is nowhere to retreat to: the control either
+        // hides or mounts disabled, but never moves the cursor negative.
+        assert_eq!(
+            rt.state
+                .notes
+                .step_cursor
+                .map(|(_, tick)| tick)
+                .unwrap_or(0),
+            0,
+            "the cursor starts at the origin"
+        );
+        assert_eq!(
+            back_disabled(&mut rt),
+            Some(true),
+            "back mounts disabled at the origin"
+        );
+        // Build a phrase: two eighth inserts then a longer third - the
+        // cursor lands at 960+960=1920 with duration 960 configured.
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let notes_before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let pitch_before = rt.state.notes.step_key;
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(1920),
+            "three inserts advance the cursor by their durations"
+        );
+        // One back retreats by the chosen duration - 960 - exactly.
+        assert_eq!(
+            back_disabled(&mut rt),
+            Some(false),
+            "back is enabled away from the origin"
+        );
+        rt.click("notes-step-back");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(960),
+            "back retreats by exactly the chosen duration"
+        );
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            notes_before,
+            "back deletes nothing"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "back is not an edit: undo depth unchanged"
+        );
+        assert_eq!(
+            rt.state.notes.step_key, pitch_before,
+            "back preserves the configured pitch"
+        );
+        // Re-inserting at the retreated position writes there - the whole
+        // point of retreating - still exactly one undo entry for the write.
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert!(
+            grid.notes
+                .iter()
+                .any(|n| n.start == 960 && n.duration == 960),
+            "the re-insert lands at the retreated cursor"
+        );
+        Ok(())
+    }
+
+    /// WI-STEPBACK-71: retreating past the origin clamps exactly to zero
+    /// instead of going negative, and the zeroed cursor still inserts at
+    /// the clip start.
+    #[test]
+    fn step_back_clamps_exactly_to_the_origin() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // One default eighth insert leaves the cursor at 480 with duration
+        // 480; a longer configured duration then retreats past the origin.
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        assert_eq!(rt.state.notes.step_duration, Some(960));
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("notes-step-back");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(0),
+            "retreating 960 from 480 clamps exactly to the origin"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "the clamped retreat is still not an edit"
+        );
+        assert_eq!(
+            back_disabled(&mut rt),
+            Some(true),
+            "back disables at the clamped origin"
+        );
+        Ok(())
     }
 
     /// WI-STEP-55: the step-entry strip writes exactly the configured pitch,
