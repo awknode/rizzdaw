@@ -7,8 +7,12 @@ use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
 use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
 
+#[path = "automation/range.rs"]
+pub(super) mod range;
+
 #[derive(Default)]
 pub struct State {
+    range: Option<range::Editor>,
     master: bool,
     pub(super) rack: bool,
     selected: Option<Control>,
@@ -160,7 +164,7 @@ struct Drag {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Control {
+pub(super) struct Control {
     target: DeviceTarget,
     device: DeviceId,
     desc: &'static ParamDesc,
@@ -289,6 +293,9 @@ fn shortcut(
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    if let Some(editor) = &s.automation.range {
+        return editor.view(s, p, w, h);
+    }
     if s.automation.rack {
         return super::macro_lanes::view(s, p, w, h);
     }
@@ -557,6 +564,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         tick = Some(d.point.tick);
     }
     let selected = lane.points.iter().find(|p| Some(p.tick) == tick).copied();
+    panel = panel.child(range::button(
+        s,
+        p,
+        range::Owner::Fx(c),
+        selected,
+        start,
+        span,
+        w,
+    ));
     let hint = selected.map_or_else(
         || {
             format!(
@@ -576,10 +592,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         Some(_) => "Armed  ·  Drag Write value".into(),
         None => hint,
     };
-    panel = panel.child(
-        p.label(hint, 13., 600., p.dim)
-            .absolute(w - 330. * u, 27. * u),
-    );
+    if w >= 1100. * u {
+        panel = panel.child(
+            p.label(hint, 13., 600., p.dim)
+                .absolute(w - 330. * u, 27. * u),
+        );
+    }
     for (key, label, x, next) in [
         (
             "auto-back",

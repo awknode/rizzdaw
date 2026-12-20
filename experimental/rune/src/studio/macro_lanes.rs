@@ -426,10 +426,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         Some(_) => "Armed  ·  Drag Write value".into(),
         None => hint,
     };
-    panel = panel.child(
-        p.label(hint, 13., 600., p.dim)
-            .absolute(w - 330. * u, 27. * u),
-    );
+    if w >= 1100. * u {
+        panel = panel.child(
+            p.label(hint, 13., 600., p.dim)
+                .absolute(w - 330. * u, 27. * u),
+        );
+    }
 
     let label = rack.labels[index]
         .trim()
@@ -483,6 +485,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(x * u, 62. * u),
         );
     }
+    panel = panel.child(automation::range::button(
+        s,
+        p,
+        automation::range::Owner::Macro(id, index + 1),
+        selected,
+        start,
+        span,
+        w,
+    ));
     let base = f64::from(rack.macros[index]);
     let capture_lane = lane.clone();
     panel = panel.child(

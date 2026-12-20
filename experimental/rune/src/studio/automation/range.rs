@@ -1,0 +1,401 @@
+//! Off-thread phrase edits shared by effect and rack envelopes. Half-open
+//! ranges preserve leading silence, so duplicating a bar stays on the beat.
+use super::{Control, Document, El, PPQ, Palette, Point, Shape, Studio, el};
+use anyhow::{Context, Result, ensure};
+use rizz_core::TrackId;
+use rizz_engine::automation::MAX_POINTS;
+use rune::{TextEdit, TextStyle, text_input};
+use std::{ops::Range, sync::Arc};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Owner {
+    Fx(Control),
+    Macro(TrackId, usize),
+}
+
+impl Owner {
+    fn compatible(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Fx(a), Self::Fx(b)) => std::ptr::eq(a.desc, b.desc),
+            (Self::Macro(..), Self::Macro(..)) => true,
+            _ => false,
+        }
+    }
+    fn points(self, s: &Studio) -> Result<Vec<Point>> {
+        Ok(match self {
+            Self::Fx(c) => {
+                s.song
+                    .ctl
+                    .automation_lane(c.target, c.device, c.desc.key)?
+                    .points
+            }
+            Self::Macro(id, i) => s.song.ctl.rack_macro_lane(id, i)?.points,
+        })
+    }
+    fn label(self) -> String {
+        match self {
+            Self::Fx(c) => format!(
+                "{} · {} to {}",
+                c.desc.name,
+                c.value(c.desc.min.into()),
+                c.value(c.desc.max.into())
+            ),
+            Self::Macro(_, i) => format!("Rack M{i} · 0 to 100%"),
+        }
+    }
+}
+
+pub(crate) struct Phrase {
+    owner: Owner,
+    points: Vec<Point>,
+}
+
+pub(super) struct Editor {
+    owner: Owner,
+    snapshot: Arc<Document>,
+    source: Vec<Point>,
+    fields: [TextEdit; 4],
+    status: String,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Copy,
+    Paste,
+    Duplicate,
+    Move,
+    Delete,
+    Value,
+    Curve(Shape),
+}
+
+fn tick(field: &TextEdit) -> Result<i64> {
+    let t = field
+        .text
+        .trim()
+        .parse::<i64>()
+        .context("Enter a whole tick")?;
+    ensure!(t >= 0, "Ticks start at zero");
+    Ok(t)
+}
+
+impl Editor {
+    fn bounds(&self) -> Result<Range<i64>> {
+        let a = tick(&self.fields[0])?;
+        let b = tick(&self.fields[1])?;
+        ensure!(a < b, "End tick must follow start");
+        Ok(a..b)
+    }
+
+    fn selection(&self) -> Result<Phrase> {
+        let range = self.bounds()?;
+        let points: Vec<_> = self
+            .source
+            .iter()
+            .filter(|p| range.contains(&p.tick))
+            .map(|p| Point {
+                tick: p.tick - range.start,
+                ..*p
+            })
+            .collect();
+        ensure!(!points.is_empty(), "No points in this range");
+        Ok(Phrase {
+            owner: self.owner,
+            points,
+        })
+    }
+
+    fn changed(&self, action: Action, copy: Option<&Phrase>) -> Result<Vec<Point>> {
+        let mut output = self.source.clone();
+        let mut incoming;
+        let destination;
+        if matches!(action, Action::Paste) {
+            let phrase = copy.context("Copy automation first")?;
+            ensure!(
+                self.owner.compatible(phrase.owner),
+                "Paste into the same effect parameter or another rack macro"
+            );
+            incoming = phrase.points.clone();
+            destination = tick(&self.fields[2])?;
+        } else {
+            let bounds = self.bounds()?;
+            incoming = self.selection()?.points;
+            if !matches!(action, Action::Duplicate) {
+                output.retain(|p| !bounds.contains(&p.tick));
+            }
+            destination = match action {
+                Action::Move => tick(&self.fields[2])?,
+                Action::Duplicate => bounds.end,
+                Action::Delete => return Ok(output),
+                Action::Value => {
+                    let mut value = self.fields[3]
+                        .text
+                        .trim()
+                        .parse::<f64>()
+                        .context("Enter a numeric value")?;
+                    ensure!(value.is_finite(), "Enter a finite value");
+                    if matches!(self.owner, Owner::Macro(..)) {
+                        value /= 100.;
+                    }
+                    for p in &mut incoming {
+                        p.value = value;
+                    }
+                    bounds.start
+                }
+                Action::Curve(shape) => {
+                    for p in &mut incoming {
+                        p.shape = shape;
+                    }
+                    bounds.start
+                }
+                Action::Copy | Action::Paste => anyhow::bail!("Invalid edit"),
+            };
+        }
+        ensure!(
+            incoming.len() + output.len() <= MAX_POINTS,
+            "Lane point limit reached"
+        );
+        for pt in &mut incoming {
+            pt.tick = pt
+                .tick
+                .checked_add(destination)
+                .context("Point exceeds timeline")?;
+        }
+        output.extend(incoming);
+        output.sort_unstable_by_key(|p| p.tick);
+        ensure!(
+            output.windows(2).all(|w| w[0].tick != w[1].tick),
+            "Destination tick occupied · choose a clear position"
+        );
+        Ok(output)
+    }
+
+    fn apply(&mut self, s: &mut Studio, action: Action) -> Result<()> {
+        ensure!(
+            !s.lost && !s.automation.active() && Arc::ptr_eq(&self.snapshot, s.song.doc()),
+            "Project changed · return to graph and select again"
+        );
+        if matches!(action, Action::Copy) {
+            let phrase = self.selection()?;
+            self.status = format!(
+                "Copied {} points · paste at the destination tick",
+                phrase.points.len()
+            );
+            s.automation_copy = Some(phrase);
+            return Ok(());
+        }
+        let points = self.changed(action, s.automation_copy.as_ref())?;
+        s.run(|ctl| match self.owner {
+            Owner::Fx(c) => ctl.replace_automation_points(
+                &self.snapshot,
+                c.target,
+                c.device,
+                c.desc.key,
+                points,
+            ),
+            Owner::Macro(track, index) => {
+                ctl.replace_macro_points(&self.snapshot, track, index, points)
+            }
+        });
+        ensure!(s.notice.is_empty(), "{}", s.notice);
+        Ok(())
+    }
+
+    pub(super) fn view(&self, s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+        let u = p.scale.min(w / 790.).min(h / 365.);
+        let count = self
+            .bounds()
+            .map(|r| self.source.iter().filter(|pt| r.contains(&pt.tick)).count())
+            .unwrap_or(0);
+        let mut panel=el().key("range-editor").size(w,h).fill(p.bg)
+            .child(p.label(format!("Edit points  ·  {}",self.owner.label()),17.,700.,p.accent).absolute(24.*u,24.*u))
+            .child(p.control("range-back","Back to graph",132.,false,|s|s.automation.range=None).absolute(622.*u,18.*u))
+            .child(p.label(format!("{count} selected  ·  end excluded  ·  {PPQ} ticks per beat  ·  playhead {}",s.position.max(0)),14.,550.,p.dim).absolute(24.*u,64.*u));
+        for (i, label) in ["First tick", "End tick", "Destination tick", "Value"]
+            .into_iter()
+            .enumerate()
+        {
+            let x = (24. + i as f32 * 185.) * u;
+            panel = panel
+                .child(p.label(label, 13., 600., p.dim).absolute(x, 106. * u))
+                .child(
+                    text_input(&self.fields[i], TextStyle::new(15. * u, 600.))
+                        .key(format!("range-field-{i}"))
+                        .label(label)
+                        .single_line()
+                        .size(172. * u, 32. * u)
+                        .padding(5. * u)
+                        .fill(p.panel)
+                        .color(p.accent)
+                        .border(1., p.dim)
+                        .on_edit_opt(move |s: &mut Studio| {
+                            s.automation.range.as_mut().map(|r| &mut r.fields[i])
+                        })
+                        .absolute(x, 130. * u),
+                );
+        }
+        for (i, (key, label, action)) in [
+            ("range-copy", "Copy", Action::Copy),
+            ("range-duplicate", "Duplicate after", Action::Duplicate),
+            ("range-paste", "Paste at tick", Action::Paste),
+            ("range-move", "Move to tick", Action::Move),
+            ("range-value", "Set value", Action::Value),
+            ("range-step", "Step", Action::Curve(Shape::Step)),
+            ("range-linear", "Linear", Action::Curve(Shape::Linear)),
+            ("range-curve", "Curved", Action::Curve(Shape::Curved)),
+            ("range-delete", "Delete points", Action::Delete),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            panel = panel.child(
+                p.control(key, label, 136., false, move |s| {
+                    let Some(mut editor) = s.automation.range.take() else {
+                        return;
+                    };
+                    match editor.apply(s, action) {
+                        Err(e) => editor.status = e.to_string(),
+                        Ok(()) if !matches!(action, Action::Copy) => return,
+                        Ok(()) => {}
+                    }
+                    s.automation.range = Some(editor);
+                })
+                .disabled(
+                    s.lost || (matches!(action, Action::Paste) && s.automation_copy.is_none()),
+                )
+                .absolute(
+                    (24. + (i % 5) as f32 * 148.) * u,
+                    (190. + (i / 5) as f32 * 42.) * u,
+                ),
+            );
+        }
+        panel.child(
+            p.label(&self.status, 14., 600., p.accent)
+                .absolute(24. * u, 285. * u),
+        )
+    }
+}
+
+pub(crate) fn button(
+    s: &Studio,
+    p: &Palette,
+    owner: Owner,
+    selected: Option<Point>,
+    start: i64,
+    span: i64,
+    w: f32,
+) -> El {
+    let u = p.scale;
+    let snapshot = s.song.doc().clone();
+    let (x, y) = if w / u >= 1100. {
+        (692., 62.)
+    } else {
+        (w / u - 134., 20.)
+    };
+    p.control("auto-range", "Edit range", 104., false, move |s| {
+        if !Arc::ptr_eq(&snapshot, s.song.doc()) || s.automation.active() || s.lost {
+            return;
+        }
+        let source = match owner.points(s) {
+            Ok(v) => v,
+            Err(e) => {
+                s.notice = e.to_string();
+                return;
+            }
+        };
+        let (first, end) = selected.map_or((start, start.saturating_add(span)), |pt| {
+            (pt.tick, pt.tick.saturating_add(1))
+        });
+        let value = selected.map_or_else(String::new, |pt| match owner {
+            Owner::Fx(_) => pt.value.to_string(),
+            Owner::Macro(..) => (pt.value * 100.).to_string(),
+        });
+        let fields = [
+            first.to_string(),
+            end.to_string(),
+            s.position.max(0).to_string(),
+            value,
+        ]
+        .map(|v| TextEdit::new(&v));
+        s.automation.range = Some(Editor {
+            owner,
+            snapshot: snapshot.clone(),
+            source,
+            fields,
+            status: "Select a time range, or edit a single point by entering its exact value."
+                .into(),
+        });
+    })
+    .disabled(s.automation.active() || s.lost)
+    .absolute(x * u, y * u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Controller, Score};
+
+    #[test]
+    fn grouped_points_keep_pickup_and_end_guard_and_commit_once() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("phrase-{}", TrackId::new()));
+        std::fs::create_dir(&dir)?;
+        let file = Controller::create(&dir.join("score.rizz"))?;
+        let mut s = Studio::new(Score::load(&file, true)?);
+        let id = s.song.ctl.add_forge_track("Ballast")?;
+        let owner = Owner::Macro(id, 1);
+        let source = vec![
+            Point {
+                tick: 120,
+                value: 0.2,
+                shape: Shape::Step,
+            },
+            Point {
+                tick: 480,
+                value: 0.7,
+                shape: Shape::Curved,
+            },
+            Point {
+                tick: 960,
+                value: 0.3,
+                shape: Shape::Linear,
+            },
+        ];
+        let before = s.song.doc().clone();
+        s.song
+            .ctl
+            .replace_macro_points(&before, id, 1, source.clone())?;
+        let snapshot = s.song.doc().clone();
+        let mut editor = Editor {
+            owner,
+            snapshot: snapshot.clone(),
+            source: source.clone(),
+            fields: ["0", "960", "840", "125"].map(TextEdit::new),
+            status: String::new(),
+        };
+        editor.apply(&mut s, Action::Copy)?;
+        assert!(
+            editor.apply(&mut s, Action::Paste).is_err(),
+            "collision at end guard"
+        );
+        assert!(
+            editor.apply(&mut s, Action::Value).is_err(),
+            "invalid macro percentage"
+        );
+        assert!(Arc::ptr_eq(&snapshot, s.song.doc()));
+        editor.apply(&mut s, Action::Duplicate)?;
+        let result = owner.points(&s)?;
+        assert_eq!(
+            result.iter().map(|p| p.tick).collect::<Vec<_>>(),
+            [120, 480, 960, 1080, 1440]
+        );
+        assert_eq!(result[4].shape, Shape::Curved);
+        assert!(editor.apply(&mut s, Action::Delete).is_err(), "stale range");
+        assert!(s.song.ctl.undo()?);
+        assert_eq!(owner.points(&s)?, source);
+        assert!(s.song.ctl.redo()?);
+        assert_eq!(owner.points(&s)?, result);
+        drop(s);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+}
