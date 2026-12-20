@@ -5307,9 +5307,7 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
             kResultOk,
             "shifted ruler arrow keys must use the shared one-octave increment"
         );
-        let octave_normalized = DESCRIPTORS[cutoff_index]
-            .normalize(before_hz * 2.)
-            .unwrap();
+        let octave_normalized = DESCRIPTORS[cutoff_index].normalize(before_hz * 2.).unwrap();
         assert!(
             (plugin.value(cutoff_index) - octave_normalized).abs() < 1e-10,
             "one-octave keyboard movement must multiply frequency exactly by two"
@@ -5720,7 +5718,10 @@ fn editor_frequency_ruler_pointer_travel_is_scale_invariant() {
         let mut deltas = Vec::new();
         for factor in [1., 1.5] {
             assert_eq!(scale.setContentScaleFactor(factor), kResultOk);
-            assert_eq!(edit.setParamNormalized(ID_FILTER1_CUTOFF, opening), kResultOk);
+            assert_eq!(
+                edit.setParamNormalized(ID_FILTER1_CUTOFF, opening),
+                kResultOk
+            );
             let bounds = view.test_filter_geometry().frequency_ruler_bounds[0];
             let start_x = ((bounds.x + 20.) * factor).round() as i32;
             let y = (bounds.center().y * factor).round() as i32;
@@ -8807,7 +8808,9 @@ fn editor_matrix_two_column_compact_layout_coexists_with_lfo() {
         let scrolled_lfo = view.test_lfo_geometry();
         assert!(
             (scrolled_lfo.scroll - maximum_lfo_scroll).abs() < 0.01,
-            "wheel input must reach the clamped bottom of compact LFO content: scroll={} maximum={}", scrolled_lfo.scroll, maximum_lfo_scroll
+            "wheel input must reach the clamped bottom of compact LFO content: scroll={} maximum={}",
+            scrolled_lfo.scroll,
+            maximum_lfo_scroll
         );
         assert!(scrolled_lfo.integer_bounds.bottom() <= scrolled_lfo.panel_bounds.bottom() + 0.01);
         for _ in 0..3 {
@@ -21389,6 +21392,79 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": lfo_period.roundtrip_period_error_seconds
         }));
 
+        let lfo_sync_free = validate_lfo_sync_to_free_contract();
+        assert!(
+            lfo_sync_free.mounted_geometry_exact
+                && lfo_sync_free.missing_tempo_disabled_exact
+                && lfo_sync_free.invalid_tempo_disabled_exact
+                && lfo_sync_free.exact_tempo_capture_preview_exact
+                && lfo_sync_free.capture_nonmutating_exact
+                && lfo_sync_free.cancel_nonmutating_exact
+                && lfo_sync_free.changed_tempo_rejected_exact
+                && lfo_sync_free.stale_state_rejected_exact
+                && lfo_sync_free.missing_commit_tempo_rejected_exact
+                && lfo_sync_free.already_free_capture_rejected_exact
+                && lfo_sync_free.successful_keyboard_commit_exact
+                && lfo_sync_free.atomic_restart_and_host_events_exact
+                && lfo_sync_free.accessibility_contract_exact
+                && lfo_sync_free.automation_ids_unchanged_exact
+                && lfo_sync_free.host_parameter_event_count == 0,
+            "report LFO synchronized-to-free conversion case failed: {lfo_sync_free:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_sync_to_free_captured_conversion_host_contract",
+            "interface_input": "IF-SYNCHOLD-61 input D",
+            "interface_pin": "78a8d61fbf9d9817b9cd5b155ffda668ab541bef",
+            "consumable_vm_tree": "ce9a549eb3120972b63186b2094792d4f6c41a6d",
+            "conversion_block_sha256": "d47ded2002d7b678eb5748e3a500cb4597d733054d02230a8916a29f6f527be9",
+            "sync_to_free_vector_object_canonical_json_sha256": "abfcfa935ff5dd871b0a7b746b059a1f75d0da47ceb7ae9bcb16342c64621ba9",
+            "sync_to_free_vector_matches_input_d": true,
+            "shared_consumption": "byte-exact synchronized-to-free conversion machine/view/helpers plus the exact 14-case vector block are consumed; unrelated synchronized division-stepper scope carried by input D remains unconsumed",
+            "mounted_geometry_exact": lfo_sync_free.mounted_geometry_exact,
+            "missing_tempo_disabled_exact": lfo_sync_free.missing_tempo_disabled_exact,
+            "invalid_tempo_disabled_exact": lfo_sync_free.invalid_tempo_disabled_exact,
+            "exact_tempo_capture_preview_exact": lfo_sync_free.exact_tempo_capture_preview_exact,
+            "capture_nonmutating_exact": lfo_sync_free.capture_nonmutating_exact,
+            "cancel_nonmutating_exact": lfo_sync_free.cancel_nonmutating_exact,
+            "changed_tempo_rejected_exact": lfo_sync_free.changed_tempo_rejected_exact,
+            "stale_state_rejected_exact": lfo_sync_free.stale_state_rejected_exact,
+            "missing_commit_tempo_rejected_exact": lfo_sync_free.missing_commit_tempo_rejected_exact,
+            "already_free_capture_rejected_exact": lfo_sync_free.already_free_capture_rejected_exact,
+            "successful_keyboard_commit_exact": lfo_sync_free.successful_keyboard_commit_exact,
+            "atomic_restart_and_host_events_exact": lfo_sync_free.atomic_restart_and_host_events_exact,
+            "accessibility_contract_exact": lfo_sync_free.accessibility_contract_exact,
+            "automation_ids_unchanged_exact": lfo_sync_free.automation_ids_unchanged_exact,
+            "host_parameter_event_count": lfo_sync_free.host_parameter_event_count,
+            "committed_rate_normalized": lfo_sync_free.committed_rate_normalized,
+            "fixtures": {
+                "capture": "1/4 at exact 120 BPM -> set free 2 Hz · 500 ms",
+                "commit": "lfo1.sync=free plus normalized lfo1.rate 0.6388094603393402 in one patch replacement",
+                "changed_tempo": "120 to 120.00000000000001 BPM rejects bitwise before writing",
+                "missing_tempo": "capture and commit expose explicit unavailable states without fabricating the 120 BPM display fallback",
+                "invalid_tempo": "a noncanonical host tempo is not published as tempo evidence, so the control remains explicitly unavailable",
+                "stale_state": "division/free-rate/fine mismatch rejects before writing",
+                "cancel": "discards the captured preview without a write"
+            },
+            "accessibility_surface": "the native editor stores exact shared label/value/help/error strings and paints the compact buttons; OS screen-reader plumbing is not claimed",
+            "comparison": "the VST3 editor mounts the shared captured conversion as a two-step explicit control beside the synchronized-preview row; the first activation captures a nonmutating preview from fresh mirrored canonical state only with exact current host tempo evidence, the second writes sync=free plus the paired normalized rate through the shared machine and one atomic patch replacement with exactly one dirty restart and no host automation gesture, cancel discards without mutation, missing/invalid/changed bitwise tempo, stale division/fine/rate and already-free ownership disable/reject before mutation, and all 14 append-only host automation IDs remain unchanged",
+            "passed": lfo_sync_free.mounted_geometry_exact
+                && lfo_sync_free.missing_tempo_disabled_exact
+                && lfo_sync_free.invalid_tempo_disabled_exact
+                && lfo_sync_free.exact_tempo_capture_preview_exact
+                && lfo_sync_free.capture_nonmutating_exact
+                && lfo_sync_free.cancel_nonmutating_exact
+                && lfo_sync_free.changed_tempo_rejected_exact
+                && lfo_sync_free.stale_state_rejected_exact
+                && lfo_sync_free.missing_commit_tempo_rejected_exact
+                && lfo_sync_free.already_free_capture_rejected_exact
+                && lfo_sync_free.successful_keyboard_commit_exact
+                && lfo_sync_free.atomic_restart_and_host_events_exact
+                && lfo_sync_free.accessibility_contract_exact
+                && lfo_sync_free.automation_ids_unchanged_exact
+                && lfo_sync_free.host_parameter_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let frequency_inspection = validate_frequency_inspection_contract();
         assert!(
             frequency_inspection.mounted_geometry_exact
@@ -27000,6 +27076,26 @@ struct LfoPeriodEntryValidation {
 }
 
 #[derive(Debug)]
+struct LfoSyncToFreeValidation {
+    mounted_geometry_exact: bool,
+    missing_tempo_disabled_exact: bool,
+    invalid_tempo_disabled_exact: bool,
+    exact_tempo_capture_preview_exact: bool,
+    capture_nonmutating_exact: bool,
+    cancel_nonmutating_exact: bool,
+    changed_tempo_rejected_exact: bool,
+    stale_state_rejected_exact: bool,
+    missing_commit_tempo_rejected_exact: bool,
+    already_free_capture_rejected_exact: bool,
+    successful_keyboard_commit_exact: bool,
+    atomic_restart_and_host_events_exact: bool,
+    accessibility_contract_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    committed_rate_normalized: Option<f64>,
+}
+
+#[derive(Debug)]
 struct FrequencyInspectionValidation {
     mounted_geometry_exact: bool,
     concise_visible_exact: bool,
@@ -27555,26 +27651,17 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
             && patch_value("lfo1.sync") == opening_sync_wire;
         let reverse_events_exact = one_dirty_restart(rig.recorder.0.borrow().as_slice());
 
-        let tab_to_keyboard_increase = view_ptr.onKeyDown(
-            0,
-            VirtualKeyCodes_::KEY_TAB as int16,
-            0,
-        ) == kResultOk
+        let tab_to_keyboard_increase = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0)
+            == kResultOk
             && view.test_focused_control() == 220;
         rig.recorder.0.borrow_mut().clear();
-        let keyboard_down_exact = view_ptr.onKeyDown(
-            0,
-            VirtualKeyCodes_::KEY_ENTER as int16,
-            0,
-        ) == kResultOk;
+        let keyboard_down_exact =
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ENTER as int16, 0) == kResultOk;
         let keyboard_activation_exact = tab_to_keyboard_increase
             && keyboard_down_exact
             && patch_value("lfo1.sync") == forward_target_wire;
-        let keyboard_keyup_consumed_exact = view_ptr.onKeyUp(
-            0,
-            VirtualKeyCodes_::KEY_ENTER as int16,
-            0,
-        ) == kResultOk;
+        let keyboard_keyup_consumed_exact =
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_ENTER as int16, 0) == kResultOk;
         let keyboard_events_exact = one_dirty_restart(rig.recorder.0.borrow().as_slice());
         let activation_host_events_exact =
             forward_events_exact && reverse_events_exact && keyboard_events_exact;
@@ -27587,8 +27674,7 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
             }
             focus_path.push(view.test_focused_control());
         }
-        let shared_focus_sequence_exact =
-            focus_path == [42, 43, 44, 45, 219, 220, 221, 222, 47];
+        let shared_focus_sequence_exact = focus_path == [42, 43, 44, 45, 219, 220, 221, 222, 47];
         let reverse_focus_exact = view_ptr.onKeyDown(
             0,
             VirtualKeyCodes_::KEY_TAB as int16,
@@ -27669,9 +27755,10 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
             && pattern_geometry.increment_views[..2].iter().all(|button| {
                 !button.enabled
                     && button.target_wire.is_none()
-                    && button.disabled_reason.as_ref().is_some_and(|reason| {
-                        reason.contains("rate pattern owns the step timing")
-                    })
+                    && button
+                        .disabled_reason
+                        .as_ref()
+                        .is_some_and(|reason| reason.contains("rate pattern owns the step timing"))
             })
             && pattern_geometry.increment_views[3].enabled
             && pattern_geometry.increment_views[3].target_wire.is_some();
@@ -27890,7 +27977,9 @@ fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
             == rizz_vm::forge::lfo::LfoSyncPreviewState::Available
             && tie.division.as_deref() == Some("1/8")
             && tie.division_ticks == Some(480)
-            && tie.error_ticks.is_some_and(|error| (error - 60.).abs() < 1e-9)
+            && tie
+                .error_ticks
+                .is_some_and(|error| (error - 60.).abs() < 1e-9)
             && tie
                 .error_seconds
                 .is_some_and(|error| (error - 0.03125).abs() < 1e-12)
@@ -27956,7 +28045,9 @@ fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
             .into_iter()
             .all(|preview| {
                 !preview.accessibility_text.is_empty()
-                    && preview.accessibility_text.contains("does not modify the patch")
+                    && preview
+                        .accessibility_text
+                        .contains("does not modify the patch")
             })
             && sync120
                 .accessibility_text
@@ -27995,6 +28086,401 @@ fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
         rig.shutdown();
         validation
     }
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_sync_to_free_contract() -> LfoSyncToFreeValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        let click = |point: rizz_vm::forge::control::LogicalPoint| {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: point.x.round() as i32,
+                y: point.y.round() as i32,
+                button: 1,
+                state: 0,
+            });
+        };
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let patch_set_value = |key: &str| {
+            let patch_json = patch_json();
+            let patch: serde_json::Value = serde_json::from_str(&patch_json).ok()?;
+            patch.get("set").and_then(|set| set.get(key)).cloned()
+        };
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
+        let restart_only = |events: &[(u8, ParamID, f64)]| {
+            events == [(3, 0, f64::from(RestartFlags_::kParamValuesChanged))]
+        };
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let automation_count_before = edit.getParameterCount();
+        let mut host_parameter_event_count = 0;
+
+        edit_scalar("lfo1.sync", "1/4");
+        edit_scalar("lfo1.fine", "1");
+        view.test_process_visual_timer();
+        let fixture_patch = patch_json();
+        let initial = view.test_lfo_geometry();
+        let mounted_geometry_exact = initial.sync_free_centers.len() == 1
+            && initial.sync_free_bounds[0].width >= 90.
+            && initial.sync_free_bounds[0].height >= 12.
+            && initial.sync_free_bounds[1].width == 0.
+            && initial.rate_display.as_ref().is_some_and(|display| {
+                display.sync_preview.bounds.width > initial.sync_free_bounds[0].width + 100.
+            });
+
+        rig.recorder.0.borrow_mut().clear();
+        let missing = view.test_lfo_geometry();
+        let missing_tempo_disabled_exact = !missing.sync_free_capture_enabled
+            && missing.sync_free_capture_text == "free n/a"
+            && missing.sync_free_capture_error.as_deref()
+                == Some(
+                    "Forge synchronized-to-free conversion requires the host tempo; tempo is unavailable",
+                )
+            && missing.sync_free_preview.is_none()
+            && view.test_paint_has_text("free n/a");
+        click(missing.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let missing_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&missing_events);
+        let missing_click_nonmutating_exact = missing_events.is_empty()
+            && patch_json() == fixture_patch
+            && view.test_lfo_geometry().sync_free_preview.is_none();
+
+        let mut tempo10 = continuous_transport_context(0, 0., 10.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo10);
+        view.test_process_visual_timer();
+        let invalid = view.test_lfo_geometry();
+        rig.recorder.0.borrow_mut().clear();
+        click(invalid.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let invalid_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&invalid_events);
+        let invalid_tempo_disabled_exact = !invalid.sync_free_capture_enabled
+            && invalid.sync_free_capture_text == "free n/a"
+            && invalid.sync_free_capture_error.as_deref()
+                == Some(
+                    "Forge synchronized-to-free conversion requires the host tempo; tempo is unavailable",
+                )
+            && invalid.sync_free_preview.is_none()
+            && invalid_events.is_empty()
+            && patch_json() == fixture_patch;
+
+        let mut tempo120 = continuous_transport_context(0, 0., 120.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo120);
+        view.test_process_visual_timer();
+        let ready = view.test_lfo_geometry();
+        let exact_tempo_capture_preview_exact = ready.sync_free_capture_enabled
+            && ready.sync_free_capture_text == "→ free 2.00 Hz"
+            && ready.sync_free_capture_error.is_none()
+            && ready.sync_free_preview.is_none()
+            && view.test_paint_has_text("→ free 2.00 Hz");
+
+        rig.recorder.0.borrow_mut().clear();
+        click(ready.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let captured = view.test_lfo_geometry();
+        let capture_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&capture_events);
+        let captured_view = captured.sync_free_views[0].as_ref();
+        let capture_nonmutating_exact =
+            captured
+                .sync_free_preview
+                .as_ref()
+                .is_some_and(|conversion| {
+                    conversion.lfo == 1
+                        && conversion.division == "1/4"
+                        && conversion.captured_bpm == 120.
+                        && conversion.captured_fine == 1.
+                        && conversion.target_base_hz == 2.
+                        && conversion.target_effective_hz == 2.
+                        && conversion.target_period_seconds == 0.5
+                })
+                && captured_view.is_some_and(|conversion_view| {
+                    conversion_view.enabled
+                        && conversion_view.error.is_none()
+                        && conversion_view.text == "set free 2 Hz · 500 ms"
+                        && conversion_view.accessibility_label
+                            == "lfo1 synchronized-to-free conversion commit"
+                        && conversion_view
+                            .accessibility_value
+                            .contains("Preview: 1/4 at 120 BPM becomes free-running 2.00 Hz")
+                        && conversion_view
+                            .accessibility_help
+                            .contains("one draft revision only while the host tempo")
+                })
+                && captured.sync_free_centers.len() == 2
+                && captured.sync_free_bounds[1].width > 0.
+                && captured.sync_free_capture_enabled
+                && capture_events.is_empty()
+                && patch_json() == fixture_patch;
+        click(captured.sync_free_centers[1]);
+        view.test_process_visual_timer();
+        let cancelled = view.test_lfo_geometry();
+        let cancel_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&cancel_events);
+        let cancel_nonmutating_exact = cancelled.sync_free_preview.is_none()
+            && cancelled.sync_free_centers.len() == 1
+            && cancelled.sync_free_capture_enabled
+            && cancel_events.is_empty()
+            && patch_json() == fixture_patch;
+
+        click(cancelled.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        assert!(view.test_lfo_geometry().sync_free_preview.is_some());
+        let mut tempo_changed = continuous_transport_context(8, 0.1, 120.00000000000001);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo_changed);
+        view.test_process_visual_timer();
+        let changed = view.test_lfo_geometry();
+        rig.recorder.0.borrow_mut().clear();
+        click(changed.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let changed_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&changed_events);
+        let changed_view = changed.sync_free_views[0].as_ref();
+        let changed_tempo_rejected_exact = changed_view.is_some_and(|conversion_view| {
+            !conversion_view.enabled
+                && conversion_view.text == "free conversion unavailable"
+                && conversion_view.error.as_deref()
+                    == Some(
+                        "host tempo changed from 120 to 120.00000000000001 BPM; recapture the synchronized-to-free conversion before writing",
+                    )
+        }) && changed.sync_free_preview.is_some()
+            && view.test_lfo_geometry().sync_free_preview.is_some()
+            && changed_events.is_empty()
+            && patch_json() == fixture_patch;
+        click(changed.sync_free_centers[1]);
+        view.test_process_visual_timer();
+        assert!(view.test_lfo_geometry().sync_free_preview.is_none());
+
+        let mut tempo120_again = continuous_transport_context(16, 0.2, 120.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo120_again);
+        view.test_process_visual_timer();
+        let recapture = view.test_lfo_geometry();
+        click(recapture.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        assert!(view.test_lfo_geometry().sync_free_preview.is_some());
+        edit_scalar("lfo1.fine", "1.5");
+        rig.recorder.0.borrow_mut().clear();
+        view.test_process_visual_timer();
+        let stale = view.test_lfo_geometry();
+        let stale_patch = patch_json();
+        click(stale.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let stale_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&stale_events);
+        let stale_view = stale.sync_free_views[0].as_ref();
+        let stale_state_rejected_exact = stale_view.is_some_and(|conversion_view| {
+            !conversion_view.enabled
+                && conversion_view.text == "free conversion unavailable"
+                && conversion_view.error.as_deref()
+                    == Some(
+                        "synchronized division, free-rate or fine state changed since capture; recapture the conversion preview before writing",
+                    )
+        }) && stale.sync_free_preview.is_some()
+            && view.test_lfo_geometry().sync_free_preview.is_some()
+            && stale_events.is_empty()
+            && patch_json() == stale_patch;
+        click(stale.sync_free_centers[1]);
+        view.test_process_visual_timer();
+        assert!(view.test_lfo_geometry().sync_free_preview.is_none());
+        edit_scalar("lfo1.fine", "1");
+
+        view.test_process_visual_timer();
+        let missing_base_patch = patch_json();
+        let recapture = view.test_lfo_geometry();
+        click(recapture.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        assert!(view.test_lfo_geometry().sync_free_preview.is_some());
+        let _ = process(&rig.processor, null_mut(), 8);
+        view.test_process_visual_timer();
+        let missing_commit = view.test_lfo_geometry();
+        rig.recorder.0.borrow_mut().clear();
+        click(missing_commit.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let missing_commit_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&missing_commit_events);
+        let missing_commit_view = missing_commit.sync_free_views[0].as_ref();
+        let missing_commit_tempo_rejected_exact = missing_commit_view.is_some_and(|view| {
+            !view.enabled
+                && view.text == "free conversion unavailable"
+                && view.error.as_deref()
+                    == Some(
+                        "host tempo is unavailable; recapture the synchronized-to-free conversion when tempo returns",
+                    )
+        }) && missing_commit.sync_free_preview.is_some()
+            && view.test_lfo_geometry().sync_free_preview.is_some()
+            && missing_commit_events.is_empty()
+            && patch_json() == missing_base_patch;
+        click(missing_commit.sync_free_centers[1]);
+        view.test_process_visual_timer();
+        assert!(view.test_lfo_geometry().sync_free_preview.is_none());
+
+        let mut tempo120_final = continuous_transport_context(24, 0.3, 120.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut tempo120_final);
+        view.test_process_visual_timer();
+        let commit_ready = view.test_lfo_geometry();
+        click(commit_ready.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        assert!(view.test_lfo_geometry().sync_free_preview.is_some());
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(
+            view_ptr.onKeyUp(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        view.test_process_visual_timer();
+        let committed = view.test_lfo_geometry();
+        let commit_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&commit_events);
+        let committed_rate_normalized =
+            patch_set_value("lfo1.rate").and_then(|value| value.as_f64());
+        let successful_keyboard_commit_exact = patch_set_value("lfo1.sync")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .as_deref()
+            == Some("free")
+            && committed_rate_normalized
+                .is_some_and(|rate| (rate - 0.6388094603393402).abs() < 1e-12)
+            && committed.sync_free_preview.is_none()
+            && committed.sync_free_centers.len() == 1
+            && !committed.sync_free_capture_enabled
+            && committed.sync_free_capture_text == "free n/a";
+        let atomic_restart_and_host_events_exact =
+            restart_only(&commit_events) && host_parameter_events(&commit_events) == 0;
+
+        rig.recorder.0.borrow_mut().clear();
+        let already_free = view.test_lfo_geometry();
+        click(already_free.sync_free_centers[0]);
+        view.test_process_visual_timer();
+        let already_free_events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&already_free_events);
+        let already_free_capture_rejected_exact = !already_free.sync_free_capture_enabled
+            && already_free.sync_free_capture_error.as_deref()
+                == Some(
+                    "Forge synchronized-to-free conversion is not applicable to an already free-running LFO",
+                )
+            && already_free.sync_free_preview.is_none()
+            && already_free_events.is_empty();
+
+        let accessibility_contract_exact =
+            captured_view.is_some_and(|conversion_view| {
+                conversion_view
+                .accessibility_value
+                .contains("The canonical fine multiplier")
+                && conversion_view.accessibility_help.contains(
+                    "The original division 1/4 is retained whenever validation rejects the write",
+                )
+            }) && changed_view.is_some_and(|conversion_view| {
+                conversion_view
+                    .accessibility_value
+                    .contains("host tempo changed")
+            }) && missing_commit_view.is_some_and(|conversion_view| {
+                conversion_view
+                    .accessibility_value
+                    .contains("host tempo is unavailable")
+            });
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && PARAM_IDS == exact_automation_ids
+            && automation_count_before == exact_automation_ids.len() as i32
+            && edit.getParameterCount() == automation_count_before;
+
+        let validation = LfoSyncToFreeValidation {
+            mounted_geometry_exact,
+            missing_tempo_disabled_exact: missing_tempo_disabled_exact
+                && missing_click_nonmutating_exact,
+            invalid_tempo_disabled_exact,
+            exact_tempo_capture_preview_exact,
+            capture_nonmutating_exact,
+            cancel_nonmutating_exact,
+            changed_tempo_rejected_exact,
+            stale_state_rejected_exact,
+            missing_commit_tempo_rejected_exact,
+            already_free_capture_rejected_exact,
+            successful_keyboard_commit_exact,
+            atomic_restart_and_host_events_exact,
+            accessibility_contract_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            committed_rate_normalized,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_sync_to_free_contract() -> LfoSyncToFreeValidation {
+    unreachable!("native synchronized-to-free conversion validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lfo_sync_to_free_conversion_host_contract() {
+    let validation = validate_lfo_sync_to_free_contract();
+    assert!(
+        validation.mounted_geometry_exact
+            && validation.missing_tempo_disabled_exact
+            && validation.invalid_tempo_disabled_exact
+            && validation.exact_tempo_capture_preview_exact
+            && validation.capture_nonmutating_exact
+            && validation.cancel_nonmutating_exact
+            && validation.changed_tempo_rejected_exact
+            && validation.stale_state_rejected_exact
+            && validation.missing_commit_tempo_rejected_exact
+            && validation.already_free_capture_rejected_exact
+            && validation.successful_keyboard_commit_exact
+            && validation.atomic_restart_and_host_events_exact
+            && validation.accessibility_contract_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "LFO synchronized-to-free validation failed: {validation:?}"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -28045,12 +28531,8 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
             descriptor.denormalize(normalized)
         };
         let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
-        let host_parameter_events = |events: &[(u8, ParamID, f64)]| {
-            events
-                .iter()
-                .filter(|(kind, _, _)| *kind != 3)
-                .count()
-        };
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
         let restart_only = |events: &[(u8, ParamID, f64)]| {
             events == [(3, 0, f64::from(RestartFlags_::kParamValuesChanged))]
         };
@@ -28080,13 +28562,10 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
         view.test_process_visual_timer();
         let free_geometry = view.test_lfo_geometry();
         let mounted_free_control_exact = !free_geometry.scalar_centers.is_empty()
-            && free_geometry
-                .rate_display
-                .as_ref()
-                .is_some_and(|display| {
-                    display.kind == rizz_vm::forge::lfo::LfoRateDisplayKind::Free
-                        && display.text.contains("free rate")
-                });
+            && free_geometry.rate_display.as_ref().is_some_and(|display| {
+                display.kind == rizz_vm::forge::lfo::LfoRateDisplayKind::Free
+                    && display.text.contains("free rate")
+            });
 
         rig.recorder.0.borrow_mut().clear();
         let readout_center = free_geometry
@@ -28163,8 +28642,8 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
             && view.test_exact_entry_state().is_none()
             && rig.recorder.0.borrow().as_slice() == events.as_slice();
         let milliseconds_rate_hz = rate_hz();
-        let milliseconds_reciprocal_exact = milliseconds_rate_hz
-            .is_some_and(|rate| (rate - 2.).abs() < 1e-8);
+        let milliseconds_reciprocal_exact =
+            milliseconds_rate_hz.is_some_and(|rate| (rate - 2.).abs() < 1e-8);
         let state_ms2 = save_state_bytes(&rig.component);
         let patch_ms2 = patch_json();
 
@@ -28176,8 +28655,8 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
         host_parameter_event_count += host_parameter_events(&events);
         single_dirty_restart_per_accepted_exact &= restart_only(&events);
         let seconds_rate_hz = rate_hz();
-        let seconds_reciprocal_exact = seconds_rate_hz
-            .is_some_and(|rate| (rate - 0.5).abs() < 1e-8);
+        let seconds_reciprocal_exact =
+            seconds_rate_hz.is_some_and(|rate| (rate - 0.5).abs() < 1e-8);
 
         rig.recorder.0.borrow_mut().clear();
         assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
@@ -28187,9 +28666,10 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
         host_parameter_event_count += host_parameter_events(&events);
         single_dirty_restart_per_accepted_exact &= restart_only(&events);
         let roundtrip_rate_hz = rate_hz();
-        let roundtrip_period_error_seconds = roundtrip_rate_hz.map(|rate| (1. / rate - 0.333).abs());
-        let roundtrip_precision_exact = roundtrip_period_error_seconds
-            .is_some_and(|error| error < 1e-5);
+        let roundtrip_period_error_seconds =
+            roundtrip_rate_hz.map(|rate| (1. / rate - 0.333).abs());
+        let roundtrip_precision_exact =
+            roundtrip_period_error_seconds.is_some_and(|error| error < 1e-5);
 
         rig.recorder.0.borrow_mut().clear();
         assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
@@ -28198,8 +28678,8 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
         let events = rig.recorder.0.borrow().clone();
         host_parameter_event_count += host_parameter_events(&events);
         single_dirty_restart_per_accepted_exact &= restart_only(&events);
-        let ordinary_hertz_unaffected_exact = rate_hz()
-            .is_some_and(|rate| (rate - 2.).abs() < 1e-8);
+        let ordinary_hertz_unaffected_exact =
+            rate_hz().is_some_and(|rate| (rate - 2.).abs() < 1e-8);
 
         let mut endpoint_reciprocals_exact = true;
         for (text, expected) in [("25 ms", 40.), ("100 s", 0.01)] {
@@ -28210,8 +28690,8 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
             let events = rig.recorder.0.borrow().clone();
             host_parameter_event_count += host_parameter_events(&events);
             single_dirty_restart_per_accepted_exact &= restart_only(&events);
-            endpoint_reciprocals_exact &= rate_hz()
-                .is_some_and(|rate| (rate - expected).abs() < 1e-8);
+            endpoint_reciprocals_exact &=
+                rate_hz().is_some_and(|rate| (rate - expected).abs() < 1e-8);
         }
 
         let mut range_suffix_zero_rejections_exact = true;
@@ -28263,9 +28743,8 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
         assert_eq!(view.cancel_scalar(), kResultOk);
         let events = rig.recorder.0.borrow().clone();
         host_parameter_event_count += host_parameter_events(&events);
-        let sync_refusal_nonmutation_exact = sync_exact_control_disabled
-            && events.is_empty()
-            && patch_json() == sync_opening;
+        let sync_refusal_nonmutation_exact =
+            sync_exact_control_disabled && events.is_empty() && patch_json() == sync_opening;
 
         assert!(rig.plugin.select_factory_preset("Crosswalk"));
         view.test_process_visual_timer();
@@ -28295,9 +28774,8 @@ fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
         assert_eq!(view.cancel_scalar(), kResultOk);
         let events = rig.recorder.0.borrow().clone();
         host_parameter_event_count += host_parameter_events(&events);
-        let pattern_refusal_nonmutation_exact = pattern_exact_control_disabled
-            && events.is_empty()
-            && patch_json() == pattern_opening;
+        let pattern_refusal_nonmutation_exact =
+            pattern_exact_control_disabled && events.is_empty() && patch_json() == pattern_opening;
 
         assert_eq!(restore_state_bytes(&rig.component, &state_ms2), kResultOk);
         assert_eq!(patch_json(), patch_ms2);
@@ -28509,12 +28987,8 @@ fn validate_filter_pair_interval_contract() -> FilterPairIntervalValidation {
         ];
         let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
         let automation_count_before = edit.getParameterCount();
-        let host_parameter_events = |events: &[(u8, ParamID, f64)]| {
-            events
-                .iter()
-                .filter(|(kind, _, _)| *kind != 3)
-                .count()
-        };
+        let host_parameter_events =
+            |events: &[(u8, ParamID, f64)]| events.iter().filter(|(kind, _, _)| *kind != 3).count();
         let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
         let mut host_parameter_event_count = 0usize;
 
@@ -28670,13 +29144,10 @@ fn validate_filter_pair_interval_contract() -> FilterPairIntervalValidation {
         view.test_process_visual_timer();
         let narrow_geometry = view.test_filter_geometry();
         let single_column_filter2_exact = narrow_geometry.frequency_inspections.len() == 1
-            && narrow_geometry
-                .pair_interval
-                .as_ref()
-                .is_some_and(|pair| {
-                    pair.state == rizz_vm::forge::filter::FilterPairIntervalState::Inactive
-                        && pair.text == "F2/F1 +1 oct · +12 st · ×2 · F2 bypassed"
-                })
+            && narrow_geometry.pair_interval.as_ref().is_some_and(|pair| {
+                pair.state == rizz_vm::forge::filter::FilterPairIntervalState::Inactive
+                    && pair.text == "F2/F1 +1 oct · +12 st · ×2 · F2 bypassed"
+            })
             && narrow_geometry.pair_interval_bounds.width > 0.
             && view.test_paint_has_text("F2/F1 +1 oct · +12 st · ×2 · F2 bypassed");
 
@@ -28723,7 +29194,9 @@ fn validate_filter_pair_interval_contract() -> FilterPairIntervalValidation {
             && initial_accessibility.contains("plus 12 semitones")
             && initial_accessibility.contains("filter 2 is above filter 1")
             && initial_accessibility.contains("presentation only")
-            && bypassed.accessibility_text.contains("inactive mathematical comparison");
+            && bypassed
+                .accessibility_text
+                .contains("inactive mathematical comparison");
 
         let automation_ids_unchanged_exact = automation_ids_before_exact
             && automation_count_before == PARAM_COUNT as i32
@@ -28828,21 +29301,21 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
         let mounted_geometry_exact = inspections.len() == 2
             && compact_height_exact
             && geometry.preview_bounds.len() == 2
-            && geometry.preview_bounds.iter().all(|bounds| bounds.width >= 600.);
+            && geometry
+                .preview_bounds
+                .iter()
+                .all(|bounds| bounds.width >= 600.);
         let concise_visible_exact = view.test_paint_has_text("band 1k · B5 +21.31ct")
             && view.test_paint_has_text("inactive · band 1k · B5 +21.31ct");
         let exact_frequency_fields_exact = first.state
             == rizz_vm::forge::filter::FrequencyInspectionState::Available
             && first.hz.is_some_and(|hz| (hz - 1_000.).abs() < 1e-9)
-            && first
-                .octave_band
-                .as_ref()
-                .is_some_and(|band| {
-                    band.center_hz == 1_000.
-                        && band.label == "1k"
-                        && (band.lower_hz - 707.1067811865474).abs() < 1e-9
-                        && (band.upper_hz - 1414.213562373095).abs() < 1e-9
-                })
+            && first.octave_band.as_ref().is_some_and(|band| {
+                band.center_hz == 1_000.
+                    && band.label == "1k"
+                    && (band.lower_hz - 707.1067811865474).abs() < 1e-9
+                    && (band.upper_hz - 1414.213562373095).abs() < 1e-9
+            })
             && first.pitch.as_ref().is_some_and(|pitch| {
                 pitch.nearest_midi_note == 83
                     && pitch.note_name == "B5"
@@ -28857,11 +29330,16 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
             && second.disabled_reason.as_deref()
                 == Some("filter is off, so the frequency landmark cannot affect the current sound")
             && second.hz.is_some_and(|hz| (hz - 1_000.).abs() < 1e-9)
-            && second.pitch.as_ref().is_some_and(|pitch| pitch.nearest_midi_note == 83);
+            && second
+                .pitch
+                .as_ref()
+                .is_some_and(|pitch| pitch.nearest_midi_note == 83);
         let spoken_accessibility_exact = first.accessibility_text.contains("octave band")
             && first.accessibility_text.contains("nearest musical pitch")
             && first.accessibility_text.contains("does not quantize")
-            && second.accessibility_text.contains("inactive because filter is off");
+            && second
+                .accessibility_text
+                .contains("inactive because filter is off");
 
         let patch_before_inspection_click = rig.plugin.control.lock().unwrap().patch_json.clone();
         rig.recorder.0.borrow_mut().clear();
@@ -28892,18 +29370,19 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
             && flat.accessibility_text.contains("flat")
             && view.test_paint_has_text("band 500Hz · A4 -39.80ct");
         let host_cutoff_normalized = edit.getParamNormalized(ID_FILTER1_CUTOFF);
-        let host_cutoff_plain = edit.normalizedParamToPlain(ID_FILTER1_CUTOFF, host_cutoff_normalized);
+        let host_cutoff_plain =
+            edit.normalizedParamToPlain(ID_FILTER1_CUTOFF, host_cutoff_normalized);
         let physical_units_parameter_identity_exact = (host_cutoff_plain - 430.).abs() < 1e-6
-            && flat.hz.is_some_and(|hz| (hz - host_cutoff_plain).abs() < 1e-6);
+            && flat
+                .hz
+                .is_some_and(|hz| (hz - host_cutoff_plain).abs() < 1e-6);
 
         edit_scalar("filter1.cutoff", "20 kHz");
         view.test_process_visual_timer();
         let high = view.test_filter_geometry().frequency_inspections[0].clone();
         let generalized_pitch_exact = high.text == "band 16k · D#10 +7.62ct"
             && high.pitch.as_ref().is_some_and(|pitch| {
-                pitch.nearest_midi_note == 135
-                    && pitch.note_name == "D#10"
-                    && pitch.octave == 10
+                pitch.nearest_midi_note == 135 && pitch.note_name == "D#10" && pitch.octave == 10
             })
             && view.test_paint_has_text("band 16k · D#10 +7.62ct");
 
@@ -29016,13 +29495,17 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
             (20_000., "20 kHz", true),
         ];
         let fixed_landmarks_exact = first.landmarks.len() == expected_landmarks.len()
-            && first.landmarks.iter().zip(expected_landmarks).all(|(landmark, expected)| {
-                let expected_x = (expected.0 / 20.).ln() / 1_000f64.ln();
-                (landmark.hz - expected.0).abs() < 1e-9
-                    && (f64::from(landmark.x) - expected_x).abs() < 1e-6
-                    && landmark.label == expected.1
-                    && landmark.major == expected.2
-            })
+            && first
+                .landmarks
+                .iter()
+                .zip(expected_landmarks)
+                .all(|(landmark, expected)| {
+                    let expected_x = (expected.0 / 20.).ln() / 1_000f64.ln();
+                    (landmark.hz - expected.0).abs() < 1e-9
+                        && (f64::from(landmark.x) - expected_x).abs() < 1e-6
+                        && landmark.label == expected.1
+                        && landmark.major == expected.2
+                })
             && (first.cutoff_hz - 1_000.).abs() < 1e-9;
 
         view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
@@ -29055,7 +29538,9 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
             && first.accessibility_label == "Filter 1 cutoff frequency ruler landmark"
             && first.accessibility_value.contains("Cutoff")
             && first.accessibility_value.contains("does not quantize")
-            && first.accessibility_help.contains("Semantic octave commands")
+            && first
+                .accessibility_help
+                .contains("Semantic octave commands")
             && first.accessibility_help.contains("cancellation")
             && second.disabled_reason.as_deref()
                 == Some("filter is off, so the frequency landmark cannot affect the current sound");
@@ -29236,8 +29721,9 @@ fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
         let cent_key = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0) == kResultOk;
         let cent_hz = cent_before * 2_f64.powf(1. / 1200.);
         let cent_exact = cent_key
-            && (rig.plugin.value(cutoff_index) - DESCRIPTORS[cutoff_index].normalize(cent_hz).unwrap())
-                .abs()
+            && (rig.plugin.value(cutoff_index)
+                - DESCRIPTORS[cutoff_index].normalize(cent_hz).unwrap())
+            .abs()
                 < 1e-10;
         let octave_key = view_ptr.onKeyDown(
             0,
@@ -29440,9 +29926,8 @@ fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
         let z_step_exact = view_ptr.onKeyDown(u16::from(b'z'), 0, 0) == kResultOk
             && view.test_keybed_state().0 == 4
             && rig.plugin.audition_router.test_pending_len() == 0;
-        let octave_step_no_event_exact = x_step_exact
-            && z_step_exact
-            && rig.recorder.0.borrow().is_empty();
+        let octave_step_no_event_exact =
+            x_step_exact && z_step_exact && rig.recorder.0.borrow().is_empty();
 
         assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
         assert_eq!(view_ptr.onKeyDown(u16::from(b'x'), 0, 0), kResultOk);
@@ -29527,12 +30012,14 @@ fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
         let high_on_commands = rig.plugin.audition_router.test_pending_commands();
         let mut high_token = 0;
         let high_endpoint_valid_note_exact = match high_on_commands.as_slice() {
-            [audition::AuditionCommand::NoteOn {
-                token,
-                key: 127,
-                velocity: 100,
-                note_id: -1000,
-            }] => {
+            [
+                audition::AuditionCommand::NoteOn {
+                    token,
+                    key: 127,
+                    velocity: 100,
+                    note_id: -1000,
+                },
+            ] => {
                 high_token = *token;
                 true
             }
@@ -29544,9 +30031,8 @@ fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
             && high_reject_keyup_result == kResultOk
             && rig.plugin.audition_router.test_pending_len() == 1
             && view.test_keybed_state().2 == 1;
-        let explicit_clipping_visible_exact = view.test_paint_has_text(
-            "Forge physical key H is outside the MIDI key range at octave 9",
-        );
+        let explicit_clipping_visible_exact = view
+            .test_paint_has_text("Forge physical key H is outside the MIDI key range at octave 9");
         assert_eq!(view_ptr.onKeyUp(u16::from(b'g'), 0, 0), kResultOk);
         let high_commands = rig.plugin.audition_router.test_pending_commands();
         let high_endpoint_release_exact = matches!(
@@ -29566,8 +30052,8 @@ fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
             ] if *on == high_token && *off == high_token
         );
         let _ = process(&rig.processor, null_mut(), 64);
-        let high_endpoint_release_exact = high_endpoint_release_exact
-            && audition_lane_note_ids(&rig.plugin, 127).is_empty();
+        let high_endpoint_release_exact =
+            high_endpoint_release_exact && audition_lane_note_ids(&rig.plugin, 127).is_empty();
 
         let mut low_steps_exact = true;
         for expected in (-1..=8_i8).rev() {
@@ -29584,12 +30070,14 @@ fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
         let low_on_commands = rig.plugin.audition_router.test_pending_commands();
         let mut low_token = 0;
         let low_attack_exact = match low_on_commands.as_slice() {
-            [audition::AuditionCommand::NoteOn {
-                token,
-                key: 0,
-                velocity: 100,
-                note_id: -1000,
-            }] => {
+            [
+                audition::AuditionCommand::NoteOn {
+                    token,
+                    key: 0,
+                    velocity: 100,
+                    note_id: -1000,
+                },
+            ] => {
                 low_token = *token;
                 true
             }
@@ -29615,8 +30103,8 @@ fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
                 ] if *on == low_token && *off == low_token
             );
         let _ = process(&rig.processor, null_mut(), 64);
-        let low_endpoint_zero_exact = low_endpoint_zero_exact
-            && audition_lane_note_ids(&rig.plugin, 0).is_empty();
+        let low_endpoint_zero_exact =
+            low_endpoint_zero_exact && audition_lane_note_ids(&rig.plugin, 0).is_empty();
 
         let high_required = rizz_vm::forge::keybed::keybed_required_height(640., 9)
             .expect("high keybed geometry must be valid");
@@ -29629,18 +30117,8 @@ fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
                 .iter()
                 .chain(&high_frame.black_keys)
                 .all(|key| key.key <= 127)
-            && high_frame
-                .white_keys
-                .iter()
-                .map(|key| key.key)
-                .max()
-                == Some(127)
-            && high_frame
-                .black_keys
-                .iter()
-                .map(|key| key.key)
-                .max()
-                == Some(126);
+            && high_frame.white_keys.iter().map(|key| key.key).max() == Some(127)
+            && high_frame.black_keys.iter().map(|key| key.key).max() == Some(126);
 
         let patch_unchanged = rig.plugin.control.lock().unwrap().patch_json == patch_before;
         let host_event_count = rig.recorder.0.borrow().len();
@@ -29775,7 +30253,8 @@ fn validate_matrix_inspection_route_contract() -> MatrixInspectionValidation {
         let mut geometry = view.test_matrix_geometry();
         let initial_grouped_paint_exact = view.test_paint_has_text(
             "Inspect by destination · 3 routes across 2 destinations · matrix order unchanged",
-        ) && view.test_paint_has_text("filter1.cutoff · 2 routes")
+        ) && view
+            .test_paint_has_text("filter1.cutoff · 2 routes")
             && view.test_paint_has_text("osc1.pos · 1 route")
             && view.test_paint_has_text(
                 "row 2 · macro2 via macro1 · effective -0.250 · preset -0.100",
@@ -29892,8 +30371,7 @@ fn validate_matrix_inspection_route_contract() -> MatrixInspectionValidation {
             );
             reverse_steps += 1;
         }
-        let inspection_jump_focused =
-            view.test_focused_control() == 207 && reverse_steps == 2;
+        let inspection_jump_focused = view.test_focused_control() == 207 && reverse_steps == 2;
         assert_eq!(
             view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_SPACE as int16, 0),
             kResultOk
@@ -29906,9 +30384,8 @@ fn validate_matrix_inspection_route_contract() -> MatrixInspectionValidation {
         let post_delete_jump_readonly_exact = post_delete_pointer_jump_exact;
         let enter_result = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ENTER as int16, 0);
         let space_result = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_SPACE as int16, 0);
-        let repeat_activation_safe = enter_result == kResultFalse
-            && space_result == kResultFalse
-            && route_slots() == [5, 8];
+        let repeat_activation_safe =
+            enter_result == kResultFalse && space_result == kResultFalse && route_slots() == [5, 8];
         let structural_state_restore_exact =
             restore_state_bytes(&rig.component, &state_before_removal) == kResultOk
                 && patch_json() == patch_before_removal
@@ -29989,7 +30466,7 @@ fn validate_keybed_pressure_contract() -> KeybedPressureValidation {
             .render
             .automation
             .pressure_override
-        .is_none();
+            .is_none();
 
         let bottom_target = (key_bounds.bottom() - 1.).round() as i32;
         let top_target = (key_bounds.y + 1.).round() as i32;
@@ -29998,29 +30475,26 @@ fn validate_keybed_pressure_contract() -> KeybedPressureValidation {
         } else {
             top_target
         };
-        let expected_pressure = ((target_y as f32 - key_bounds.y)
-            / key_bounds.height.max(f32::EPSILON))
-        .clamp(0., 1.);
+        let expected_pressure =
+            ((target_y as f32 - key_bounds.y) / key_bounds.height.max(f32::EPSILON)).clamp(0., 1.);
         view.handle_native_event(native_view::NativeInputEvent::Motion {
             x: press_x,
             y: target_y,
             state: 1,
         });
         let pressure_commands = rig.plugin.audition_router.test_pending_commands();
-        let (pressure_command_exact, pressure_token, command_value) = match pressure_commands
-            .as_slice()
-        {
-            [audition::AuditionCommand::Pressure { token, value }] => (true, *token, *value),
-            _ => (false, 0, 0.),
-        };
+        let (pressure_command_exact, pressure_token, command_value) =
+            match pressure_commands.as_slice() {
+                [audition::AuditionCommand::Pressure { token, value }] => (true, *token, *value),
+                _ => (false, 0, 0.),
+            };
         let pressure_value_exact = command_value.to_bits() == expected_pressure.to_bits();
         let _ = process(&rig.processor, null_mut(), 64);
         let pressure_override = (*rig.plugin.exchange.generation_ptr())
             .render
             .automation
             .pressure_override;
-        let pressure_override_exact =
-            pressure_override == Some(f64::from(expected_pressure));
+        let pressure_override_exact = pressure_override == Some(f64::from(expected_pressure));
 
         assert_eq!(view_ptr.onFocus(0), kResultOk);
         let reset_commands = rig.plugin.audition_router.test_pending_commands();
@@ -30040,7 +30514,8 @@ fn validate_keybed_pressure_contract() -> KeybedPressureValidation {
             .render
             .automation
             .pressure_override
-        .is_none() && audition_lane_note_ids(&rig.plugin, 60).is_empty();
+            .is_none()
+            && audition_lane_note_ids(&rig.plugin, 60).is_empty();
         let host_note_preserved = lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
         let host_pressure_parameter_unchanged =
             rig.plugin.value(PRESSURE).to_bits() == host_pressure_before.to_bits();

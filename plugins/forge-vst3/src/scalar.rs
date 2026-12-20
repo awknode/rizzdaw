@@ -16,6 +16,7 @@ use rizz_vm::forge::{
     },
     envelope::reset_envelope,
     filter::{FilterDrag, FilterFrequencyEdit, FilterResponseSectionView, filter_response_view},
+    lfo::LfoSyncToFreeConversion,
     macro_strip::MACRO_KEYS,
     matrix::MATRIX_SECTION_MAX_ROWS,
     modulation::RouteField,
@@ -584,6 +585,25 @@ impl HeadlessScalarAdapter {
             return kInvalidArgument;
         }
         self.mutate_local_patch(|draft| draft.set(key, wire.clone()))
+    }
+
+    pub(crate) fn capture_lfo_sync_to_free(
+        &mut self,
+        lfo: usize,
+        bpm: Option<f64>,
+    ) -> Result<LfoSyncToFreeConversion, String> {
+        let Some((draft, _)) = self.mirrored_session_draft() else {
+            return Err("Forge document is unavailable".into());
+        };
+        LfoSyncToFreeConversion::capture(&draft, lfo, bpm)
+    }
+
+    pub(crate) fn commit_lfo_sync_to_free(
+        &mut self,
+        conversion: &LfoSyncToFreeConversion,
+        bpm: Option<f64>,
+    ) -> tresult {
+        self.mutate_local_patch(|draft| conversion.commit(draft, bpm).map(|_| ()))
     }
 
     pub(crate) fn reset_envelope_controls(&mut self, envelope: usize) -> tresult {

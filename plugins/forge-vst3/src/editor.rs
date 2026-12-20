@@ -37,9 +37,10 @@ use rizz_vm::forge::{
     },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleDirection,
-        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView, LfoRateIncrementView,
-        LfoSectionView, LfoSyncPreviewState, LfoTransportState, lfo_choice_cycle_view, lfo_nearest_sync_preview,
-        lfo_section_required_height, lfo_section_view,
+        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView,
+        LfoRateIncrementView, LfoSectionView, LfoSyncPreviewState, LfoSyncToFreeConversion,
+        LfoSyncToFreeConversionView, LfoTransportState, lfo_choice_cycle_view,
+        lfo_nearest_sync_preview, lfo_section_required_height, lfo_section_view,
     },
     macro_strip::{
         MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
@@ -109,9 +110,11 @@ const LFO_CHOICE_LANES: usize = 5;
 const LFO_CONTINUOUS_SCALAR_LANES: usize = 6;
 const LFO_SCALAR_LANES: usize = 7;
 const LFO_LANES_PER_SECTION: usize = 12;
-const LFO_FOCUS_PER_SECTION: usize = 16;
+const LFO_FOCUS_PER_SECTION: usize = 18;
 const LFO_INCREMENT_LANES: usize = 4;
 const LFO_INCREMENT_SURFACE_COUNT: usize = LFO_INCREMENT_LANES * 4;
+const LFO_SYNC_FREE_LANES: usize = 2;
+const LFO_SYNC_FREE_SURFACE_COUNT: usize = LFO_SYNC_FREE_LANES * 4;
 pub(crate) const PEAK_RESET_CONTROL: usize = LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT;
 const MATRIX_CONTROL_OFFSET: usize = PEAK_RESET_CONTROL + 1;
 const MATRIX_SLOT_COUNT: usize = MATRIX_SECTION_MAX_ROWS;
@@ -149,8 +152,10 @@ pub(crate) const COMPARE_RESTORE_CONTROL: usize = COMPARE_ENTRY_CONTROL + 1;
 const MATRIX_INSPECTION_CONTROL_OFFSET: usize = COMPARE_RESTORE_CONTROL + 1;
 const LFO_INCREMENT_CONTROL_OFFSET: usize =
     MATRIX_INSPECTION_CONTROL_OFFSET + MATRIX_INSPECTION_SURFACE_COUNT;
-const FILTER_RULER_CONTROL_OFFSET: usize =
+const LFO_SYNC_FREE_CONTROL_OFFSET: usize =
     LFO_INCREMENT_CONTROL_OFFSET + LFO_INCREMENT_SURFACE_COUNT;
+const FILTER_RULER_CONTROL_OFFSET: usize =
+    LFO_SYNC_FREE_CONTROL_OFFSET + LFO_SYNC_FREE_SURFACE_COUNT;
 const AUDITION_SECTION_SPACING: f32 = 8.;
 const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
 const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
@@ -324,14 +329,27 @@ fn lfo_increment_control_index(lfo_index: usize, lane: usize) -> usize {
 }
 
 fn lfo_increment_control_parts(control: usize) -> Option<(usize, usize)> {
-    if !(LFO_INCREMENT_CONTROL_OFFSET
-        ..LFO_INCREMENT_CONTROL_OFFSET + LFO_INCREMENT_SURFACE_COUNT)
+    if !(LFO_INCREMENT_CONTROL_OFFSET..LFO_INCREMENT_CONTROL_OFFSET + LFO_INCREMENT_SURFACE_COUNT)
         .contains(&control)
     {
         return None;
     }
     let offset = control - LFO_INCREMENT_CONTROL_OFFSET;
     Some((offset / LFO_INCREMENT_LANES, offset % LFO_INCREMENT_LANES))
+}
+
+fn lfo_sync_free_control_index(lfo_index: usize, lane: usize) -> usize {
+    LFO_SYNC_FREE_CONTROL_OFFSET + lfo_index * LFO_SYNC_FREE_LANES + lane
+}
+
+fn lfo_sync_free_control_parts(control: usize) -> Option<(usize, usize)> {
+    if !(LFO_SYNC_FREE_CONTROL_OFFSET..LFO_SYNC_FREE_CONTROL_OFFSET + LFO_SYNC_FREE_SURFACE_COUNT)
+        .contains(&control)
+    {
+        return None;
+    }
+    let offset = control - LFO_SYNC_FREE_CONTROL_OFFSET;
+    Some((offset / LFO_SYNC_FREE_LANES, offset % LFO_SYNC_FREE_LANES))
 }
 
 const VOICE_LOCAL_ITEMS: [usize; VOICE_LOCAL_SURFACE_COUNT] = [0, 1, 2, 4, 5];
@@ -590,7 +608,9 @@ impl PointerDrag {
         match self {
             Self::Scalar { control, .. } => *control,
             Self::Filter { filter, .. } => filter - 1,
-            Self::FilterFrequency { filter, .. } => filter_frequency_ruler_control_index(filter - 1),
+            Self::FilterFrequency { filter, .. } => {
+                filter_frequency_ruler_control_index(filter - 1)
+            }
             Self::Oscillator { oscillator, .. } => oscillator + 1,
             Self::Performance { mapping, .. } => performance_control_index(*mapping),
             Self::AuditionKey { .. } => audition_control_index(0),
@@ -716,7 +736,14 @@ struct EditorViewState {
     lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
     lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
     lfo_rate_display: Option<LfoRateDisplayView>,
+    lfo_sync_free_previews: [Option<LfoSyncToFreeConversion>; 4],
+    lfo_sync_free_bounds: [LogicalRect; LFO_SYNC_FREE_LANES],
+    lfo_sync_free_views: [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES],
+    lfo_sync_free_capture_text: String,
+    lfo_sync_free_capture_error: Option<String>,
+    lfo_sync_free_capture_enabled: bool,
     lfo_increment_key_consumed: Option<ConsumedKey>,
+    lfo_sync_free_key_consumed: Option<ConsumedKey>,
     lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
@@ -892,6 +919,11 @@ struct PaintedVisualScene {
     lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
     lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
     lfo_rate_display: Option<LfoRateDisplayView>,
+    lfo_sync_free_bounds: [LogicalRect; LFO_SYNC_FREE_LANES],
+    lfo_sync_free_views: [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES],
+    lfo_sync_free_capture_text: String,
+    lfo_sync_free_capture_error: Option<String>,
+    lfo_sync_free_capture_enabled: bool,
     lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
@@ -1357,9 +1389,7 @@ fn modulation_sections_geometry(
     if logical_width >= two_column_width {
         let width = (logical_width - MATRIX_SECTION_SPACING * 3.) * 0.5;
         let height = surface_height - MATRIX_SECTION_SPACING;
-        if width < LFO_SECTION_MINIMUM_WIDTH
-            || width < MATRIX_SECTION_MINIMUM_WIDTH
-            || height < 1.
+        if width < LFO_SECTION_MINIMUM_WIDTH || width < MATRIX_SECTION_MINIMUM_WIDTH || height < 1.
         {
             return ModulationSectionsGeometry {
                 lfo: None,
@@ -1646,6 +1676,13 @@ pub(crate) struct LfoTestGeometry {
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) increment_centers: Vec<LogicalPoint>,
     pub(crate) increment_views: Vec<LfoRateIncrementView>,
+    pub(crate) sync_free_centers: Vec<LogicalPoint>,
+    pub(crate) sync_free_bounds: [LogicalRect; LFO_SYNC_FREE_LANES],
+    pub(crate) sync_free_views: [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES],
+    pub(crate) sync_free_capture_text: String,
+    pub(crate) sync_free_capture_error: Option<String>,
+    pub(crate) sync_free_capture_enabled: bool,
+    pub(crate) sync_free_preview: Option<LfoSyncToFreeConversion>,
     pub(crate) rate_display: Option<LfoRateDisplayView>,
     pub(crate) scalar_centers: Vec<LogicalPoint>,
     pub(crate) scalar_readout_centers: Vec<LogicalPoint>,
@@ -1767,7 +1804,9 @@ impl EditorView {
                 filter_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_direct_enabled: [false; 2],
                 filter_frequency_rulers: std::array::from_fn(|_| None),
-                filter_frequency_ruler_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                filter_frequency_ruler_bounds: std::array::from_fn(|_| {
+                    LogicalRect::new(0., 0., 0., 0.)
+                }),
                 filter_frequency_inspections: std::array::from_fn(|_| None),
                 filter_pair_interval: None,
                 filter_pair_interval_bounds: LogicalRect::new(0., 0., 0., 0.),
@@ -1823,7 +1862,14 @@ impl EditorView {
                 lfo_choice_views: std::array::from_fn(|_| None),
                 lfo_rate_increment_views: std::array::from_fn(|_| None),
                 lfo_rate_display: None,
+                lfo_sync_free_previews: std::array::from_fn(|_| None),
+                lfo_sync_free_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
+                lfo_sync_free_views: std::array::from_fn(|_| None),
+                lfo_sync_free_capture_text: String::new(),
+                lfo_sync_free_capture_error: None,
+                lfo_sync_free_capture_enabled: false,
                 lfo_increment_key_consumed: None,
+                lfo_sync_free_key_consumed: None,
                 lfo_scalar_enabled: [true; LFO_SCALAR_LANES],
                 lfo_focus_sequence: [usize::MAX; LFO_FOCUS_PER_SECTION],
                 lfo_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
@@ -1999,7 +2045,8 @@ impl EditorView {
             Some(FILTER_LOCAL_KEYS[index - FILTER_CONTROL_OFFSET].into())
         } else if filter_frequency_ruler_control_parts(index).is_some() {
             None
-        } else if (OSC_CONTROL_OFFSET..OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT).contains(&index)
+        } else if (OSC_CONTROL_OFFSET..OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT)
+            .contains(&index)
         {
             Some(OSCILLATOR_LOCAL_KEYS[index - OSC_CONTROL_OFFSET].into())
         } else if index < LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT {
@@ -2268,16 +2315,18 @@ impl EditorView {
         }
         if state.page == EditorPage::Modulation
             && state.lfo_panel_bounds.contains(point)
-            && let Some((lane, _)) = state
-                .lfo_hit_regions
-                .iter()
-                .enumerate()
-                .find(|(lane, layout)| {
-                    state.lfo_scalar_enabled[*lane]
-                        && layout.as_ref().is_some_and(|layout| {
-                            rotary_control_hit(layout, point) && layout.readout_rect.contains(point)
-                        })
-                })
+            && let Some((lane, _)) =
+                state
+                    .lfo_hit_regions
+                    .iter()
+                    .enumerate()
+                    .find(|(lane, layout)| {
+                        state.lfo_scalar_enabled[*lane]
+                            && layout.as_ref().is_some_and(|layout| {
+                                rotary_control_hit(layout, point)
+                                    && layout.readout_rect.contains(point)
+                            })
+                    })
         {
             let control = lfo_scalar_control_index(state.lfo_selection - 1, lane);
             return Self::exact_lfo_control_visible(control, &state).then_some(control);
@@ -3068,8 +3117,8 @@ impl EditorView {
             .as_ref()
             .and_then(|frame| keybed_hit_key(frame, point))
             .map(|hit| {
-                let pressure = ((point.y - hit.bounds.y) / hit.bounds.height.max(f32::EPSILON))
-                    .clamp(0., 1.);
+                let pressure =
+                    ((point.y - hit.bounds.y) / hit.bounds.height.max(f32::EPSILON)).clamp(0., 1.);
                 (hit.key, pressure)
             })
     }
@@ -3713,6 +3762,11 @@ impl EditorView {
                 .as_ref()
                 .map(|button| button.bounds)
                 .unwrap_or_default()
+        } else if let Some((control_lfo, lane)) = lfo_sync_free_control_parts(control) {
+            if control_lfo != lfo_index {
+                return false;
+            }
+            state.lfo_sync_free_bounds[lane]
         } else {
             return false;
         };
@@ -3902,8 +3956,8 @@ impl EditorView {
             if bounds.width > 0. {
                 let viewport = state.matrix_viewport_bounds;
                 if bounds.y < viewport.y {
-                    state.matrix_scroll = (state.matrix_scroll - (viewport.y - bounds.y))
-                        .clamp(0., maximum_scroll);
+                    state.matrix_scroll =
+                        (state.matrix_scroll - (viewport.y - bounds.y)).clamp(0., maximum_scroll);
                 } else if bounds.bottom() > viewport.bottom() {
                     state.matrix_scroll = (state.matrix_scroll
                         + (bounds.bottom() - viewport.bottom()))
@@ -3915,8 +3969,8 @@ impl EditorView {
             if bounds.width > 0. {
                 let viewport = state.matrix_viewport_bounds;
                 if bounds.y < viewport.y {
-                    state.matrix_scroll = (state.matrix_scroll - (viewport.y - bounds.y))
-                        .clamp(0., maximum_scroll);
+                    state.matrix_scroll =
+                        (state.matrix_scroll - (viewport.y - bounds.y)).clamp(0., maximum_scroll);
                 } else if bounds.bottom() > viewport.bottom() {
                     state.matrix_scroll = (state.matrix_scroll
                         + (bounds.bottom() - viewport.bottom()))
@@ -4036,6 +4090,64 @@ impl EditorView {
             .lock()
             .unwrap()
             .set_local_choice_wire(&key, &wire)
+    }
+
+    fn activate_lfo_sync_free(&self, control: usize) -> tresult {
+        let Some((lfo_index, lane)) = lfo_sync_free_control_parts(control) else {
+            return kInvalidArgument;
+        };
+        let bpm = self.host_tempo_context().map(|(bpm, _)| bpm);
+        if lane == 1 {
+            let cancelled = {
+                let mut state = self.state.lock().unwrap();
+                if state.page != EditorPage::Modulation || state.lfo_selection != lfo_index + 1 {
+                    false
+                } else {
+                    state.lfo_sync_free_previews[lfo_index].take().is_some()
+                }
+            };
+            return if cancelled { kResultOk } else { kResultFalse };
+        }
+        let captured = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Modulation || state.lfo_selection != lfo_index + 1 {
+                return kResultFalse;
+            }
+            state.lfo_sync_free_previews[lfo_index].clone()
+        };
+        if let Some(conversion) = captured {
+            let enabled = {
+                let state = self.state.lock().unwrap();
+                state.lfo_sync_free_views[0]
+                    .as_ref()
+                    .is_some_and(|view| view.enabled)
+            };
+            if !enabled {
+                return kResultFalse;
+            }
+            let result = self
+                .scalar
+                .lock()
+                .unwrap()
+                .commit_lfo_sync_to_free(&conversion, bpm);
+            if result == kResultOk {
+                self.state.lock().unwrap().lfo_sync_free_previews[lfo_index] = None;
+            }
+            result
+        } else {
+            let capture = self
+                .scalar
+                .lock()
+                .unwrap()
+                .capture_lfo_sync_to_free(lfo_index + 1, bpm);
+            match capture {
+                Ok(conversion) => {
+                    self.state.lock().unwrap().lfo_sync_free_previews[lfo_index] = Some(conversion);
+                    kResultOk
+                }
+                Err(_) => kResultFalse,
+            }
+        }
     }
 
     fn step_voice_choice(&self, control: usize, units: f64) -> tresult {
@@ -5473,10 +5585,10 @@ impl EditorView {
         let axis_bounds = logical_offset_rect(view.frame.axis_bounds, origin);
         frequency_rulers[filter_index] = Some(view.frequency_ruler.clone());
         frequency_ruler_bounds[filter_index] = axis_bounds;
-        let ruler_focused = focused
-            && focused_control == filter_frequency_ruler_control_index(filter_index);
-        let ruler_active = gesture_control
-            == Some(filter_frequency_ruler_control_index(filter_index));
+        let ruler_focused =
+            focused && focused_control == filter_frequency_ruler_control_index(filter_index);
+        let ruler_active =
+            gesture_control == Some(filter_frequency_ruler_control_index(filter_index));
         if ruler_focused || ruler_active {
             Self::push_rect_outline(
                 commands,
@@ -5486,7 +5598,11 @@ impl EditorView {
                     (axis_bounds.width - 4.).max(1.),
                     (axis_bounds.height - 2.).max(1.),
                 ),
-                if ruler_active { 0x0099_b8ad } else { 0x0075_c7aa },
+                if ruler_active {
+                    0x0099_b8ad
+                } else {
+                    0x0075_c7aa
+                },
                 scale,
             );
         }
@@ -5500,15 +5616,26 @@ impl EditorView {
             &clipped_text(axis_heading, (geometry.width - 82.).max(1.), 7.5),
             LogicalPoint::new(axis_bounds.x + 8., axis_bounds.y + 4.),
             7.5,
-            if view.frequency_ruler.editable { 0x0072_7f89 } else { 0x005d_6973 },
+            if view.frequency_ruler.editable {
+                0x0072_7f89
+            } else {
+                0x005d_6973
+            },
             scale,
         );
         push_left_text(
             commands,
             &view.frequency_ruler.cutoff_text,
-            LogicalPoint::new((axis_bounds.right() - 72.).max(axis_bounds.x + 8.), axis_bounds.y + 4.),
+            LogicalPoint::new(
+                (axis_bounds.right() - 72.).max(axis_bounds.x + 8.),
+                axis_bounds.y + 4.,
+            ),
             7.5,
-            if view.frequency_ruler.editable { 0x00e5_f0ea } else { 0x005d_6973 },
+            if view.frequency_ruler.editable {
+                0x00e5_f0ea
+            } else {
+                0x005d_6973
+            },
             scale,
         );
         let axis_y = axis_bounds.y + 16.;
@@ -5534,7 +5661,11 @@ impl EditorView {
                 x2: tx2,
                 y2: ty2,
                 width: 1,
-                color: if landmark.major { 0x0072_7f89 } else { 0x0039_434e },
+                color: if landmark.major {
+                    0x0072_7f89
+                } else {
+                    0x0039_434e
+                },
             });
             if landmark.show_label && axis_bounds.width >= 240. {
                 let font_size = 5.8;
@@ -5558,8 +5689,8 @@ impl EditorView {
                 );
             }
         }
-        let cutoff_x = axis_bounds.x
-            + view.frequency_ruler.cutoff_x.clamp(0., 1.) * axis_bounds.width;
+        let cutoff_x =
+            axis_bounds.x + view.frequency_ruler.cutoff_x.clamp(0., 1.) * axis_bounds.width;
         let (cx1, cy1) = Self::scale_point(LogicalPoint::new(cutoff_x, axis_y - 7.), scale);
         let (cx2, cy2) = Self::scale_point(LogicalPoint::new(cutoff_x, axis_y + 12.), scale);
         commands.push(PaintCommand::Line {
@@ -5568,7 +5699,11 @@ impl EditorView {
             x2: cx2,
             y2: cy2,
             width: 2,
-            color: if view.frequency_ruler.editable { 0x0099_b8ad } else { 0x005d_6973 },
+            color: if view.frequency_ruler.editable {
+                0x0099_b8ad
+            } else {
+                0x005d_6973
+            },
         });
         push_left_text(
             commands,
@@ -6020,6 +6155,13 @@ impl EditorView {
         choice_bounds: &mut [LogicalRect; LFO_CHOICE_LANES],
         choice_views: &mut [Option<LfoChoiceView>; LFO_CHOICE_LANES],
         increment_views: &mut [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
+        sync_free_preview: Option<&LfoSyncToFreeConversion>,
+        sync_free_bpm: Option<f64>,
+        sync_free_bounds_out: &mut [LogicalRect; LFO_SYNC_FREE_LANES],
+        sync_free_views_out: &mut [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES],
+        sync_free_capture_text_out: &mut String,
+        sync_free_capture_error_out: &mut Option<String>,
+        sync_free_capture_enabled_out: &mut bool,
         scalar_enabled: &mut [bool; LFO_SCALAR_LANES],
         focus_sequence: &mut [usize; LFO_FOCUS_PER_SECTION],
         selector_bounds: &mut [LogicalRect; 4],
@@ -6032,8 +6174,7 @@ impl EditorView {
         *content_height_out = view.frame.height;
         let scroll = lfo_scroll.clamp(0., (view.frame.height - geometry.height).max(0.));
         let scrolled_origin = LogicalPoint::new(origin.x, origin.y - scroll);
-        let scrolled =
-            |rect: LogicalRect| logical_offset_rect(rect, scrolled_origin);
+        let scrolled = |rect: LogicalRect| logical_offset_rect(rect, scrolled_origin);
         push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
         Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
         push_logical_clip(commands, panel, scale);
@@ -6136,8 +6277,7 @@ impl EditorView {
             0x007f_9a91,
             scale,
         );
-        let sync_preview_bounds =
-            scrolled(view.rate_display.sync_preview.bounds);
+        let sync_preview_bounds = scrolled(view.rate_display.sync_preview.bounds);
         push_logical_fill_rect(commands, sync_preview_bounds, 0x000c_1115, scale);
         Self::push_rect_outline(commands, sync_preview_bounds, 0x0027_313a, scale);
         let sync_preview_color = match view.rate_display.sync_preview.state {
@@ -6145,11 +6285,14 @@ impl EditorView {
             LfoSyncPreviewState::Unavailable => 0x00a0_7868,
             LfoSyncPreviewState::NotApplicable => 0x0072_7f89,
         };
+        let conversion_group_width = 128.;
+        let sync_preview_text_width =
+            (sync_preview_bounds.width - conversion_group_width - 16.).max(20.);
         push_left_text(
             commands,
             &clipped_text(
                 &view.rate_display.sync_preview.text,
-                sync_preview_bounds.width - 12.,
+                sync_preview_text_width,
                 8.,
             ),
             LogicalPoint::new(sync_preview_bounds.x + 6., sync_preview_bounds.y + 5.),
@@ -6164,6 +6307,123 @@ impl EditorView {
                 focus_sequence[focus_order - 1] = control;
             }
         };
+        let captured = sync_free_preview.filter(|conversion| conversion.lfo == view.number);
+        let cancel_width = if captured.is_some() { 24. } else { 0. };
+        let commit_width = 96.;
+        let commit_bounds = LogicalRect::new(
+            sync_preview_bounds.right() - 4. - cancel_width - commit_width,
+            sync_preview_bounds.y + 1.,
+            commit_width,
+            (sync_preview_bounds.height - 2.).max(1.),
+        );
+        let cancel_bounds = if captured.is_some() {
+            LogicalRect::new(
+                commit_bounds.right(),
+                commit_bounds.y,
+                cancel_width,
+                commit_bounds.height,
+            )
+        } else {
+            LogicalRect::new(0., 0., 0., 0.)
+        };
+        let (conversion_text, conversion_error, conversion_enabled, conversion_view) =
+            if let Some(conversion) = captured {
+                let conversion_view = conversion.view(draft, sync_free_bpm, commit_bounds);
+                (
+                    conversion_view.text.clone(),
+                    conversion_view.error.clone(),
+                    conversion_view.enabled,
+                    Some(conversion_view),
+                )
+            } else {
+                match LfoSyncToFreeConversion::capture(draft, view.number, sync_free_bpm) {
+                    Ok(preview) => (
+                        format!("→ free {:.2} Hz", preview.target_base_hz),
+                        None,
+                        true,
+                        None,
+                    ),
+                    Err(error) => ("free n/a".into(), Some(error), false, None),
+                }
+            };
+        sync_free_bounds_out[0] = commit_bounds;
+        sync_free_bounds_out[1] = cancel_bounds;
+        sync_free_views_out[0] = conversion_view;
+        sync_free_views_out[1] = None;
+        *sync_free_capture_text_out = conversion_text.clone();
+        *sync_free_capture_error_out = conversion_error;
+        *sync_free_capture_enabled_out = conversion_enabled;
+        let conversion_control = lfo_sync_free_control_index(lfo_index, 0);
+        mark_focus(17, conversion_control, conversion_enabled);
+        push_logical_fill_rect(
+            commands,
+            commit_bounds,
+            if focused && focused_control == conversion_control {
+                0x0031_3d47
+            } else if conversion_enabled {
+                0x0027_313a
+            } else {
+                0x001d_242b
+            },
+            scale,
+        );
+        Self::push_rect_outline(
+            commands,
+            commit_bounds,
+            if focused && focused_control == conversion_control && conversion_enabled {
+                0x0075_c7aa
+            } else if conversion_enabled {
+                0x0039_434e
+            } else {
+                0x002c_333b
+            },
+            scale,
+        );
+        Self::push_centered_text(
+            commands,
+            &clipped_text(&conversion_text, commit_bounds.width - 6., 6.8),
+            commit_bounds.center(),
+            6.8,
+            if conversion_enabled {
+                0x00e5_f0ea
+            } else {
+                0x005d_6973
+            },
+            scale,
+        );
+        if captured.is_some() {
+            let cancel_control = lfo_sync_free_control_index(lfo_index, 1);
+            mark_focus(18, cancel_control, true);
+            push_logical_fill_rect(
+                commands,
+                cancel_bounds,
+                if focused && focused_control == cancel_control {
+                    0x0031_3d47
+                } else {
+                    0x0027_313a
+                },
+                scale,
+            );
+            Self::push_rect_outline(
+                commands,
+                cancel_bounds,
+                if focused && focused_control == cancel_control {
+                    0x0075_c7aa
+                } else {
+                    0x0039_434e
+                },
+                scale,
+            );
+            Self::push_centered_text(
+                commands,
+                "×",
+                cancel_bounds.center(),
+                8.,
+                0x00e5_f0ea,
+                scale,
+            );
+        }
+
         let choices = [
             &view.shape,
             &view.sync,
@@ -6455,10 +6715,11 @@ impl EditorView {
                 },
                 scale,
             );
-            let target = button
-                .target_text
-                .as_deref()
-                .unwrap_or(if button.enabled { "" } else { "off" });
+            let target =
+                button
+                    .target_text
+                    .as_deref()
+                    .unwrap_or(if button.enabled { "" } else { "off" });
             Self::push_centered_text(
                 commands,
                 &clipped_text(target, bounds.width - 8., 6.2),
@@ -6615,12 +6876,7 @@ impl EditorView {
             if exact_entry.is_some_and(|entry| entry.control_index == control)
                 && let Some(entry) = exact_entry
             {
-                Self::push_exact_entry_commands(
-                    commands,
-                    rotary.layout.readout_rect,
-                    entry,
-                    scale,
-                );
+                Self::push_exact_entry_commands(commands, rotary.layout.readout_rect, entry, scale);
             }
             hit_regions[scalar_lane] = Some(rotary.layout);
         }
@@ -6896,12 +7152,7 @@ impl EditorView {
                 );
                 y += MATRIX_INSPECTION_GROUP_HEIGHT;
                 for entry in &group.entries {
-                    let row = LogicalRect::new(
-                        0.,
-                        y,
-                        geometry.width,
-                        MATRIX_INSPECTION_ROW_HEIGHT,
-                    );
+                    let row = LogicalRect::new(0., y, geometry.width, MATRIX_INSPECTION_ROW_HEIGHT);
                     let row_bounds = scrolled(row);
                     push_logical_fill_rect(commands, row_bounds, 0x0015_1c23, scale);
                     Self::push_rect_outline(commands, row_bounds, 0x0028_323b, scale);
@@ -6940,11 +7191,7 @@ impl EditorView {
                     );
                     push_left_text(
                         commands,
-                        &clipped_text(
-                            &entry.display_text,
-                            geometry.width - jump_width - 14.,
-                            7.,
-                        ),
+                        &clipped_text(&entry.display_text, geometry.width - jump_width - 14., 7.),
                         LogicalPoint::new(4., y + 4.),
                         7.,
                         0x00e5_f0ea,
@@ -7596,6 +7843,7 @@ impl EditorView {
             stored_audition_scroll,
             mut draft_compare,
             compare_scroll,
+            lfo_sync_free_preview,
         ) = {
             let state = self.state.lock().unwrap();
             (
@@ -7612,6 +7860,7 @@ impl EditorView {
                 state.audition_scroll,
                 state.draft_compare.clone(),
                 state.compare_scroll,
+                state.lfo_sync_free_previews[state.lfo_selection - 1].clone(),
             )
         };
         let filter_geometries = if page == EditorPage::Filters {
@@ -7874,6 +8123,12 @@ impl EditorView {
         let mut lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES] =
             std::array::from_fn(|_| None);
         let mut lfo_rate_display = None;
+        let mut lfo_sync_free_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut lfo_sync_free_views: [Option<LfoSyncToFreeConversionView>; LFO_SYNC_FREE_LANES] =
+            std::array::from_fn(|_| None);
+        let mut lfo_sync_free_capture_text = String::new();
+        let mut lfo_sync_free_capture_error = None;
+        let mut lfo_sync_free_capture_enabled = false;
         let mut lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         let mut lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
         let mut lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -8828,6 +9083,13 @@ impl EditorView {
                     &mut lfo_choice_bounds,
                     &mut lfo_choice_views,
                     &mut lfo_rate_increment_views,
+                    lfo_sync_free_preview.as_ref(),
+                    self.host_tempo_context().map(|(bpm, _)| bpm),
+                    &mut lfo_sync_free_bounds,
+                    &mut lfo_sync_free_views,
+                    &mut lfo_sync_free_capture_text,
+                    &mut lfo_sync_free_capture_error,
+                    &mut lfo_sync_free_capture_enabled,
                     &mut lfo_scalar_enabled,
                     &mut lfo_focus_sequence,
                     &mut lfo_selector_bounds,
@@ -9167,6 +9429,11 @@ impl EditorView {
             lfo_choice_views,
             lfo_rate_increment_views,
             lfo_rate_display,
+            lfo_sync_free_bounds,
+            lfo_sync_free_views,
+            lfo_sync_free_capture_text,
+            lfo_sync_free_capture_error,
+            lfo_sync_free_capture_enabled,
             lfo_scalar_enabled,
             lfo_focus_sequence,
             lfo_selector_bounds,
@@ -9363,6 +9630,11 @@ impl EditorView {
         state.lfo_choice_views = scene.lfo_choice_views;
         state.lfo_rate_increment_views = scene.lfo_rate_increment_views;
         state.lfo_rate_display = scene.lfo_rate_display;
+        state.lfo_sync_free_bounds = scene.lfo_sync_free_bounds;
+        state.lfo_sync_free_views = scene.lfo_sync_free_views;
+        state.lfo_sync_free_capture_text = scene.lfo_sync_free_capture_text;
+        state.lfo_sync_free_capture_error = scene.lfo_sync_free_capture_error;
+        state.lfo_sync_free_capture_enabled = scene.lfo_sync_free_capture_enabled;
         state.lfo_scalar_enabled = scene.lfo_scalar_enabled;
         state.lfo_focus_sequence = scene.lfo_focus_sequence;
         state.lfo_selector_bounds = scene.lfo_selector_bounds;
@@ -10027,12 +10299,7 @@ impl EditorView {
             } else if let (Some((before_slots, _)), Some((after_slots, add_slot))) =
                 (before_membership, after_membership)
             {
-                match matrix_removal_focus_recovery(
-                    &before_slots,
-                    slot,
-                    &after_slots,
-                    add_slot,
-                ) {
+                match matrix_removal_focus_recovery(&before_slots, slot, &after_slots, add_slot) {
                     Ok(Some(recovery)) => match recovery.target {
                         MatrixRemovalFocusTarget::RowSource => {
                             matrix_choice_control_index(recovery.slot, 0)
@@ -10158,8 +10425,7 @@ impl EditorView {
             {
                 false
             } else {
-                let maximum =
-                    (state.lfo_content_height - state.lfo_panel_bounds.height).max(0.);
+                let maximum = (state.lfo_content_height - state.lfo_panel_bounds.height).max(0.);
                 if maximum <= 0. {
                     false
                 } else {
@@ -10498,15 +10764,11 @@ impl EditorView {
                     };
                     PagePress::Change
                 } else {
-                    match state
-                        .lfo_selector_bounds
-                        .iter()
-                        .position(|bounds| {
-                            bounds.width > 0.
-                                && state.lfo_panel_bounds.contains(point)
-                                && bounds.contains(point)
-                        })
-                    {
+                    match state.lfo_selector_bounds.iter().position(|bounds| {
+                        bounds.width > 0.
+                            && state.lfo_panel_bounds.contains(point)
+                            && bounds.contains(point)
+                    }) {
                         Some(index) => {
                             state.lfo_selection = index + 1;
                             state.lfo_scroll = 0.;
@@ -11153,7 +11415,7 @@ impl EditorView {
                     self.refresh_visual();
                     return;
                 }
-                let lfo_increment_lane = {
+                let lfo_sync_free_lane = {
                     let state = self.state.lock().unwrap();
                     if state.page != EditorPage::Modulation
                         || !state.lfo_panel_bounds.contains(point)
@@ -11161,13 +11423,37 @@ impl EditorView {
                         None
                     } else {
                         state
-                            .lfo_rate_increment_views
+                            .lfo_sync_free_bounds
                             .iter()
-                            .position(|button| {
-                                button.as_ref().is_some_and(|button| {
-                                    button.bounds.width > 0. && button.bounds.contains(point)
-                                })
+                            .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                    }
+                };
+                let lfo_sync_free = lfo_sync_free_lane.map(|lane| {
+                    let mut state = self.state.lock().unwrap();
+                    let lfo_index = state.lfo_selection - 1;
+                    let control = lfo_sync_free_control_index(lfo_index, lane);
+                    let enabled = lane == 1 || state.lfo_sync_free_capture_enabled;
+                    state.focused_control = control;
+                    (control, enabled)
+                });
+                if let Some((control, enabled)) = lfo_sync_free {
+                    if enabled && self.activate_lfo_sync_free(control) == kResultOk {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
+                let lfo_increment_lane = {
+                    let state = self.state.lock().unwrap();
+                    if state.page != EditorPage::Modulation
+                        || !state.lfo_panel_bounds.contains(point)
+                    {
+                        None
+                    } else {
+                        state.lfo_rate_increment_views.iter().position(|button| {
+                            button.as_ref().is_some_and(|button| {
+                                button.bounds.width > 0. && button.bounds.contains(point)
                             })
+                        })
                     }
                 };
                 let lfo_increment = lfo_increment_lane.map(|lane| {
@@ -12366,6 +12652,18 @@ impl EditorView {
                 .iter()
                 .filter_map(|button| button.clone())
                 .collect(),
+            sync_free_centers: state
+                .lfo_sync_free_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .map(|bounds| bounds.center())
+                .collect(),
+            sync_free_bounds: state.lfo_sync_free_bounds,
+            sync_free_views: state.lfo_sync_free_views.clone(),
+            sync_free_capture_text: state.lfo_sync_free_capture_text.clone(),
+            sync_free_capture_error: state.lfo_sync_free_capture_error.clone(),
+            sync_free_capture_enabled: state.lfo_sync_free_capture_enabled,
+            sync_free_preview: state.lfo_sync_free_previews[state.lfo_selection - 1].clone(),
             rate_display: state.lfo_rate_display.clone(),
             scalar_centers: state
                 .lfo_hit_regions
@@ -12887,7 +13185,8 @@ impl IPlugViewTrait for EditorView {
         state.filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_direct_enabled = [false; 2];
         state.filter_frequency_rulers = std::array::from_fn(|_| None);
-        state.filter_frequency_ruler_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.filter_frequency_ruler_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_frequency_inspections = std::array::from_fn(|_| None);
         state.filter_pair_interval = None;
         state.filter_pair_interval_bounds = LogicalRect::new(0., 0., 0., 0.);
@@ -12915,6 +13214,13 @@ impl IPlugViewTrait for EditorView {
         state.lfo_choice_views = std::array::from_fn(|_| None);
         state.lfo_rate_increment_views = std::array::from_fn(|_| None);
         state.lfo_increment_key_consumed = None;
+        state.lfo_sync_free_previews = std::array::from_fn(|_| None);
+        state.lfo_sync_free_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        state.lfo_sync_free_views = std::array::from_fn(|_| None);
+        state.lfo_sync_free_capture_text.clear();
+        state.lfo_sync_free_capture_error = None;
+        state.lfo_sync_free_capture_enabled = false;
+        state.lfo_sync_free_key_consumed = None;
         state.lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         state.lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
         state.lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -13027,12 +13333,34 @@ impl IPlugViewTrait for EditorView {
             state.page == EditorPage::Modulation
                 && lfo_increment_control_parts(state.focused_control).is_some()
         };
+        let lfo_sync_free_activation = key_code == VirtualKeyCodes_::KEY_SPACE as int16 && {
+            let state = self.state.lock().unwrap();
+            state.page == EditorPage::Modulation
+                && lfo_sync_free_control_parts(state.focused_control).is_some()
+        };
         if (key_code == VirtualKeyCodes_::KEY_ENTER as int16
             || key_code == VirtualKeyCodes_::KEY_RETURN as int16
             || matrix_space_activation
-            || lfo_increment_activation)
+            || lfo_increment_activation
+            || lfo_sync_free_activation)
             && modifiers == 0
         {
+            let lfo_sync_free = {
+                let state = self.state.lock().unwrap();
+                (state.page == EditorPage::Modulation)
+                    .then_some(state.focused_control)
+                    .filter(|control| lfo_sync_free_control_parts(*control).is_some())
+            };
+            if let Some(control) = lfo_sync_free {
+                if self.activate_lfo_sync_free(control) == kResultOk {
+                    self.refresh_visual();
+                }
+                self.state.lock().unwrap().lfo_sync_free_key_consumed = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+                return kResultOk;
+            }
             let lfo_increment = {
                 let state = self.state.lock().unwrap();
                 (state.page == EditorPage::Modulation)
@@ -13236,6 +13564,13 @@ impl IPlugViewTrait for EditorView {
         if lfo_increment_consumed {
             return kResultOk;
         }
+        let lfo_sync_free_consumed = {
+            let mut state = self.state.lock().unwrap();
+            take_consumed_key(&mut state.lfo_sync_free_key_consumed, key_code, modifiers)
+        };
+        if lfo_sync_free_consumed {
+            return kResultOk;
+        }
         let reset_consumed = {
             let mut state = self.state.lock().unwrap();
             take_consumed_key(&mut state.reset_key_consumed, key_code, modifiers)
@@ -13305,6 +13640,7 @@ impl IPlugViewTrait for EditorView {
                 state.exact_key_consumed = None;
                 state.matrix_button_key_consumed = None;
                 state.lfo_increment_key_consumed = None;
+                state.lfo_sync_free_key_consumed = None;
                 state.reset_key_consumed = None;
                 state.audition_key_consumed = None;
                 state.escape_key_consumed = false;

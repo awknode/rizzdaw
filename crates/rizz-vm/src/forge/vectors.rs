@@ -50,9 +50,10 @@ use super::keybed::{
 use super::lfo::{
     LfoChoiceCycleDirection, LfoControlActivity, LfoPeriodRatioPrecision, LfoPreviewKind,
     LfoRateContext, LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane,
-    LfoScalarTaper, LfoSectionView, LfoSyncPreviewState, LfoTransportState, lfo_choice_cycle_view,
-    lfo_division_rate_conversion, lfo_nearest_sync_preview, lfo_section_frame,
-    lfo_section_required_height, lfo_section_view, lfo1_section_view,
+    LfoScalarTaper, LfoSectionView, LfoSyncPreviewState, LfoSyncToFreeConversion,
+    LfoTransportState, lfo_choice_cycle_view, lfo_division_rate_conversion,
+    lfo_nearest_sync_preview, lfo_section_frame, lfo_section_required_height, lfo_section_view,
+    lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -5411,6 +5412,98 @@ fn lfo_period_entry_case(
 }
 
 /// Canonical machine-readable result of the cohesive LFO section vectors.
+/// One synchronized-to-free conversion vector case. Capture rejection cases
+/// never reach commit; commit cases record whether rejection kept the patch
+/// byte-identical and synchronized rather than partially writing `free`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncToFreeVectorCase {
+    pub id: &'static str,
+    pub division: Option<String>,
+    pub captured_bpm: Option<f64>,
+    pub captured_fine: Option<f64>,
+    pub capture_accepted: bool,
+    pub capture_error: Option<String>,
+    pub target_base_hz: Option<f64>,
+    pub target_effective_hz: Option<f64>,
+    pub target_period_seconds: Option<f64>,
+    pub representation_period_error_seconds: Option<f64>,
+    pub normalized_rate_wire: Option<f64>,
+    pub commit_attempted: bool,
+    pub commit_accepted: bool,
+    pub commit_error: Option<String>,
+    pub revision_delta: u64,
+    pub sync_after: Option<String>,
+    pub rate_hz_after: Option<f64>,
+    pub fine_after: Option<f64>,
+    pub outcome: &'static str,
+    pub view_text: Option<String>,
+    pub view_enabled: Option<bool>,
+    pub capture_and_view_nonmutating: bool,
+    pub commit_rejection_nonmutating: Option<bool>,
+    pub sync_remains_synchronized_after_rejection: Option<bool>,
+    pub accessibility_explicit: bool,
+}
+
+impl LfoSyncToFreeVectorCase {
+    fn new(id: &'static str) -> Self {
+        Self {
+            id,
+            division: None,
+            captured_bpm: None,
+            captured_fine: None,
+            capture_accepted: false,
+            capture_error: None,
+            target_base_hz: None,
+            target_effective_hz: None,
+            target_period_seconds: None,
+            representation_period_error_seconds: None,
+            normalized_rate_wire: None,
+            commit_attempted: false,
+            commit_accepted: false,
+            commit_error: None,
+            revision_delta: 0,
+            sync_after: None,
+            rate_hz_after: None,
+            fine_after: None,
+            outcome: "not-run",
+            view_text: None,
+            view_enabled: None,
+            capture_and_view_nonmutating: false,
+            commit_rejection_nonmutating: None,
+            sync_remains_synchronized_after_rejection: None,
+            accessibility_explicit: false,
+        }
+    }
+}
+
+/// Machine-readable evidence for captured synchronized-to-free conversion.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncToFreeVectorEvidence {
+    pub case_count: usize,
+    pub cases_exact: bool,
+    pub preserved_period_precision_exact: bool,
+    pub fine_multiplier_preserved: bool,
+    pub fast_endpoint_accepted: bool,
+    pub range_overflow_rejected_before_write: bool,
+    pub missing_capture_tempo_rejected: bool,
+    pub invalid_capture_tempo_rejected: bool,
+    pub already_free_rejected: bool,
+    pub capture_rate_pattern_rejected: bool,
+    pub changed_tempo_rejected_before_write: bool,
+    pub changed_tempo_diagnostic_exact: bool,
+    pub missing_commit_tempo_rejected_before_write: bool,
+    pub stale_division_rejected_before_write: bool,
+    pub stale_fine_rejected_before_write: bool,
+    pub stale_rate_rejected_before_write: bool,
+    pub commit_rate_pattern_rejected_before_write: bool,
+    pub atomic_single_revision_exact: bool,
+    pub rejections_nonmutating: bool,
+    pub rejections_remain_synchronized: bool,
+    pub capture_and_views_nonmutating: bool,
+    pub accessibility_explicit: bool,
+    pub cases: Vec<LfoSyncToFreeVectorCase>,
+}
+
 /// Focused vector evidence for the accessible coarse/fine LFO rate increment
 /// strip. Targets are canonical patch wires; reversal means the opposite tap
 /// exposes the original wire exactly when no unrelated edit intervenes.
@@ -5449,6 +5542,7 @@ pub struct LfoSectionVectorReport {
     pub focus_order: Vec<usize>,
     pub focus_keys: Vec<String>,
     pub rate_increments: LfoRateIncrementVectorEvidence,
+    pub sync_to_free: LfoSyncToFreeVectorEvidence,
     pub default_rate_label: String,
     pub default_division_label: Option<String>,
     pub default_inactive_summary: Vec<String>,
@@ -5552,6 +5646,7 @@ pub struct LfoSectionVectorReport {
     pub entry_contract: &'static str,
     pub cycle_contract: &'static str,
     pub increment_contract: &'static str,
+    pub sync_to_free_contract: &'static str,
 }
 
 fn choice_option<'a>(
@@ -5641,6 +5736,468 @@ fn increment_reverse_exact(
     draft.set(&key, original_wire.clone())?;
     Ok(draft.value(&key).as_ref() == Some(&original_wire)
         && draft.edit_revision() == opening_revision.wrapping_add(2))
+}
+
+fn sync_to_free_vector_draft(
+    target: Target,
+    division: &str,
+    fine: f64,
+    pattern_active: bool,
+) -> Result<Draft, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    draft.set("lfo1.sync", json!(division))?;
+    if fine != 1. {
+        draft.set_plain("lfo1.fine", fine)?;
+    }
+    if pattern_active {
+        draft.pattern(
+            "lfo1.pattern",
+            Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/8"}]})),
+        )?;
+    }
+    Ok(draft)
+}
+
+fn fill_sync_to_free_capture(
+    case: &mut LfoSyncToFreeVectorCase,
+    conversion: &LfoSyncToFreeConversion,
+) {
+    case.division = Some(conversion.division.clone());
+    case.captured_bpm = Some(conversion.captured_bpm);
+    case.captured_fine = Some(conversion.captured_fine);
+    case.target_base_hz = Some(conversion.target_base_hz);
+    case.target_effective_hz = Some(conversion.target_effective_hz);
+    case.target_period_seconds = Some(conversion.target_period_seconds);
+    case.representation_period_error_seconds = Some(conversion.representation_period_error_seconds);
+    case.normalized_rate_wire = conversion.target_rate_wire.as_f64();
+}
+
+fn sync_to_free_capture_case(
+    target: Target,
+    id: &'static str,
+    division: &str,
+    fine: f64,
+    bpm: Option<f64>,
+    pattern_active: bool,
+) -> Result<LfoSyncToFreeVectorCase, String> {
+    let draft = sync_to_free_vector_draft(target, division, fine, pattern_active)?;
+    let before = draft.patch().clone();
+    let captured = LfoSyncToFreeConversion::capture(&draft, 1, bpm);
+    let nonmutating = draft.patch() == &before;
+    let mut case = LfoSyncToFreeVectorCase::new(id);
+    case.capture_and_view_nonmutating = nonmutating;
+    case.sync_after = draft
+        .value("lfo1.sync")
+        .and_then(|value| value.as_str().map(str::to_owned));
+    case.fine_after = draft.plain("lfo1.fine");
+    match captured {
+        Ok(conversion) => {
+            case.capture_accepted = true;
+            fill_sync_to_free_capture(&mut case, &conversion);
+            case.outcome = "capture-accepted";
+        }
+        Err(error) => {
+            case.capture_error = Some(error);
+            case.outcome = if nonmutating {
+                "capture-rejected-nonmutating"
+            } else {
+                "capture-rejected-mutating"
+            };
+        }
+    }
+    Ok(case)
+}
+
+#[derive(Clone, Copy)]
+enum SyncToFreeInterference {
+    None,
+    ChangeDivision,
+    ChangeFine,
+    ChangeRate,
+    AddRatePattern,
+}
+
+struct SyncToFreeCommitSpec {
+    id: &'static str,
+    division: &'static str,
+    fine: f64,
+    capture_bpm: f64,
+    commit_bpm: Option<f64>,
+    interference: SyncToFreeInterference,
+}
+
+fn sync_to_free_commit_case(
+    target: Target,
+    spec: SyncToFreeCommitSpec,
+) -> Result<LfoSyncToFreeVectorCase, String> {
+    let mut draft = sync_to_free_vector_draft(target, spec.division, spec.fine, false)?;
+    let before_capture = draft.patch().clone();
+    let conversion = LfoSyncToFreeConversion::capture(&draft, 1, Some(spec.capture_bpm))
+        .map_err(|error| format!("{} capture unexpectedly rejected: {error}", spec.id))?;
+    let capture_nonmutating = draft.patch() == &before_capture;
+    match spec.interference {
+        SyncToFreeInterference::None => {}
+        SyncToFreeInterference::ChangeDivision => draft.set("lfo1.sync", json!("1/8"))?,
+        SyncToFreeInterference::ChangeFine => draft.set_plain("lfo1.fine", 1.5)?,
+        SyncToFreeInterference::ChangeRate => draft.set_plain("lfo1.rate", 3.)?,
+        SyncToFreeInterference::AddRatePattern => draft.pattern(
+            "lfo1.pattern",
+            Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/8"}]})),
+        )?,
+    }
+    let before_commit = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let view = conversion.view(&draft, spec.commit_bpm, LogicalRect::new(0., 0., 180., 18.));
+    let view_nonmutating = draft.patch() == &before_commit;
+    let committed = conversion.commit(&mut draft, spec.commit_bpm);
+    let after_commit = draft.patch().clone();
+    let revision_delta = draft.edit_revision().wrapping_sub(before_revision);
+    let mut case = LfoSyncToFreeVectorCase::new(spec.id);
+    case.capture_accepted = true;
+    fill_sync_to_free_capture(&mut case, &conversion);
+    case.commit_attempted = true;
+    case.revision_delta = revision_delta;
+    case.sync_after = draft
+        .value("lfo1.sync")
+        .and_then(|value| value.as_str().map(str::to_owned));
+    case.rate_hz_after = draft.plain("lfo1.rate");
+    case.fine_after = draft.plain("lfo1.fine");
+    case.view_text = Some(view.text.clone());
+    case.view_enabled = Some(view.enabled);
+    case.capture_and_view_nonmutating = capture_nonmutating && view_nonmutating;
+    case.accessibility_explicit = view.accessibility_help.contains("one draft revision")
+        && view.accessibility_help.contains("original division")
+        && view.accessibility_help.contains("tempo")
+        && (!view.enabled
+            || view
+                .accessibility_value
+                .contains("preserving an effective period"));
+    match committed {
+        Ok(true) => {
+            case.commit_accepted = true;
+            case.outcome = "committed";
+        }
+        Ok(false) => {
+            case.outcome = "commit-noop-unexpected";
+        }
+        Err(error) => {
+            case.commit_error = Some(error);
+            case.commit_rejection_nonmutating = Some(after_commit == before_commit);
+            case.sync_remains_synchronized_after_rejection =
+                Some(case.sync_after.as_deref() != Some("free"));
+            case.outcome = "commit-rejected-nonmutating";
+        }
+    }
+    Ok(case)
+}
+
+fn validate_lfo_sync_to_free_vectors(
+    target: Target,
+) -> Result<LfoSyncToFreeVectorEvidence, String> {
+    let commit = |spec| sync_to_free_commit_case(target, spec);
+    let mut cases = vec![
+        commit(SyncToFreeCommitSpec {
+            id: "quarter-120-commit",
+            division: "1/4",
+            fine: 1.,
+            capture_bpm: 120.,
+            commit_bpm: Some(120.),
+            interference: SyncToFreeInterference::None,
+        })?,
+        commit(SyncToFreeCommitSpec {
+            id: "triplet-fine-commit",
+            division: "1/8T",
+            fine: 2.,
+            capture_bpm: 120.,
+            commit_bpm: Some(120.),
+            interference: SyncToFreeInterference::None,
+        })?,
+        commit(SyncToFreeCommitSpec {
+            id: "fast-endpoint-commit",
+            division: "1/64T",
+            fine: 1.,
+            capture_bpm: 100.,
+            commit_bpm: Some(100.),
+            interference: SyncToFreeInterference::None,
+        })?,
+        sync_to_free_capture_case(
+            target,
+            "range-overflow-capture-rejected",
+            "1/64T",
+            1.,
+            Some(101.),
+            false,
+        )?,
+        sync_to_free_capture_case(
+            target,
+            "missing-capture-tempo-rejected",
+            "1/4",
+            1.,
+            None,
+            false,
+        )?,
+        sync_to_free_capture_case(
+            target,
+            "invalid-capture-tempo-rejected",
+            "1/4",
+            1.,
+            Some(19.),
+            false,
+        )?,
+        sync_to_free_capture_case(
+            target,
+            "already-free-rejected",
+            "free",
+            1.,
+            Some(120.),
+            false,
+        )?,
+        sync_to_free_capture_case(
+            target,
+            "capture-rate-pattern-rejected",
+            "1/4",
+            1.,
+            Some(120.),
+            true,
+        )?,
+        commit(SyncToFreeCommitSpec {
+            id: "changed-tempo-commit-rejected",
+            division: "1/4",
+            fine: 1.,
+            capture_bpm: 120.,
+            commit_bpm: Some(120.00000000000001),
+            interference: SyncToFreeInterference::None,
+        })?,
+        commit(SyncToFreeCommitSpec {
+            id: "missing-commit-tempo-rejected",
+            division: "1/4",
+            fine: 1.,
+            capture_bpm: 120.,
+            commit_bpm: None,
+            interference: SyncToFreeInterference::None,
+        })?,
+        commit(SyncToFreeCommitSpec {
+            id: "stale-division-commit-rejected",
+            division: "1/4",
+            fine: 1.,
+            capture_bpm: 120.,
+            commit_bpm: Some(120.),
+            interference: SyncToFreeInterference::ChangeDivision,
+        })?,
+        commit(SyncToFreeCommitSpec {
+            id: "stale-fine-commit-rejected",
+            division: "1/4",
+            fine: 1.,
+            capture_bpm: 120.,
+            commit_bpm: Some(120.),
+            interference: SyncToFreeInterference::ChangeFine,
+        })?,
+        commit(SyncToFreeCommitSpec {
+            id: "stale-rate-commit-rejected",
+            division: "1/4",
+            fine: 1.,
+            capture_bpm: 120.,
+            commit_bpm: Some(120.),
+            interference: SyncToFreeInterference::ChangeRate,
+        })?,
+        commit(SyncToFreeCommitSpec {
+            id: "commit-rate-pattern-rejected",
+            division: "1/4",
+            fine: 1.,
+            capture_bpm: 120.,
+            commit_bpm: Some(120.),
+            interference: SyncToFreeInterference::AddRatePattern,
+        })?,
+    ];
+    let expected_ids = [
+        "quarter-120-commit",
+        "triplet-fine-commit",
+        "fast-endpoint-commit",
+        "range-overflow-capture-rejected",
+        "missing-capture-tempo-rejected",
+        "invalid-capture-tempo-rejected",
+        "already-free-rejected",
+        "capture-rate-pattern-rejected",
+        "changed-tempo-commit-rejected",
+        "missing-commit-tempo-rejected",
+        "stale-division-commit-rejected",
+        "stale-fine-commit-rejected",
+        "stale-rate-commit-rejected",
+        "commit-rate-pattern-rejected",
+    ];
+    let close = |actual: Option<f64>, expected: f64, tolerance: f64| {
+        actual.is_some_and(|actual| (actual - expected).abs() <= tolerance)
+    };
+    let case = |id: &str| {
+        cases
+            .iter()
+            .find(|case| case.id == id)
+            .ok_or_else(|| format!("missing synchronized-to-free vector case {id}"))
+    };
+    let cases_exact = cases.len() == expected_ids.len()
+        && cases
+            .iter()
+            .zip(expected_ids)
+            .all(|(case, expected)| case.id == expected);
+    let successful = [
+        case("quarter-120-commit")?,
+        case("triplet-fine-commit")?,
+        case("fast-endpoint-commit")?,
+    ];
+    let preserved_period_precision_exact =
+        successful.iter().all(|case| {
+            case.commit_accepted
+                && case
+                    .representation_period_error_seconds
+                    .is_some_and(|error| error <= 1e-8)
+        }) && close(case("quarter-120-commit")?.target_base_hz, 2., 1e-12)
+            && close(
+                case("quarter-120-commit")?.target_period_seconds,
+                0.5,
+                1e-12,
+            )
+            && close(case("triplet-fine-commit")?.target_base_hz, 6., 1e-12)
+            && close(case("triplet-fine-commit")?.target_effective_hz, 12., 1e-12)
+            && close(
+                case("triplet-fine-commit")?.target_period_seconds,
+                1. / 12.,
+                1e-12,
+            );
+    let fine_multiplier_preserved = close(case("triplet-fine-commit")?.fine_after, 2., 1e-12)
+        && close(case("triplet-fine-commit")?.rate_hz_after, 6., 1e-8);
+    let fast_endpoint_accepted = close(case("fast-endpoint-commit")?.target_base_hz, 40., 1e-9)
+        && case("fast-endpoint-commit")?.commit_accepted;
+    let atomic_single_revision_exact = successful.iter().try_fold(true, |valid, case| {
+        let target = case.target_base_hz.unwrap_or(f64::NAN);
+        Ok::<bool, String>(
+            valid
+                && case.revision_delta == 1
+                && case.sync_after.as_deref() == Some("free")
+                && close(case.rate_hz_after, target, 1e-8),
+        )
+    })?;
+    let capture_rejection = |id: &str, text: &str| {
+        case(id).map(|case| {
+            !case.capture_accepted
+                && !case.commit_attempted
+                && case.capture_and_view_nonmutating
+                && case
+                    .capture_error
+                    .as_deref()
+                    .is_some_and(|error| error.contains(text))
+        })
+    };
+    let range_overflow_rejected_before_write = capture_rejection(
+        "range-overflow-capture-rejected",
+        "leaves the canonical free-rate range",
+    )?;
+    let missing_capture_tempo_rejected =
+        capture_rejection("missing-capture-tempo-rejected", "tempo is unavailable")?;
+    let invalid_capture_tempo_rejected =
+        capture_rejection("invalid-capture-tempo-rejected", "20..=999 BPM")?;
+    let already_free_rejected = capture_rejection("already-free-rejected", "already free-running")?;
+    let capture_rate_pattern_rejected = capture_rejection(
+        "capture-rate-pattern-rejected",
+        "rate pattern owns step timing",
+    )?;
+    let commit_rejection = |id: &str, text: &str| {
+        case(id).map(|case| {
+            !case.commit_accepted
+                && case.commit_rejection_nonmutating == Some(true)
+                && case.sync_remains_synchronized_after_rejection == Some(true)
+                && case
+                    .commit_error
+                    .as_deref()
+                    .is_some_and(|error| error.contains(text))
+        })
+    };
+    let changed_tempo_rejected_before_write =
+        commit_rejection("changed-tempo-commit-rejected", "host tempo changed")?;
+    let changed_tempo_diagnostic_exact = case("changed-tempo-commit-rejected")?
+        .commit_error
+        .as_deref()
+        .is_some_and(|error| error.contains("120 to 120.00000000000001 BPM"));
+    let missing_commit_tempo_rejected_before_write =
+        commit_rejection("missing-commit-tempo-rejected", "host tempo is unavailable")?;
+    let stale_division_rejected_before_write =
+        commit_rejection("stale-division-commit-rejected", "changed since capture")?;
+    let stale_fine_rejected_before_write =
+        commit_rejection("stale-fine-commit-rejected", "changed since capture")?;
+    let stale_rate_rejected_before_write =
+        commit_rejection("stale-rate-commit-rejected", "changed since capture")?;
+    let commit_rate_pattern_rejected_before_write = commit_rejection(
+        "commit-rate-pattern-rejected",
+        "rate pattern now owns step timing",
+    )?;
+    let rejections_nonmutating = cases.iter().all(|case| {
+        if case.commit_attempted {
+            case.commit_accepted || case.commit_rejection_nonmutating == Some(true)
+        } else {
+            case.capture_accepted || case.capture_and_view_nonmutating
+        }
+    });
+    let rejections_remain_synchronized = cases.iter().all(|case| {
+        if case.commit_attempted && !case.commit_accepted {
+            case.sync_remains_synchronized_after_rejection == Some(true)
+        } else {
+            true
+        }
+    });
+    let capture_and_views_nonmutating = cases.iter().all(|case| case.capture_and_view_nonmutating);
+    let accessibility_explicit = successful.iter().all(|case| case.accessibility_explicit)
+        && case("changed-tempo-commit-rejected")?.accessibility_explicit;
+    let evidence = LfoSyncToFreeVectorEvidence {
+        case_count: cases.len(),
+        cases_exact,
+        preserved_period_precision_exact,
+        fine_multiplier_preserved,
+        fast_endpoint_accepted,
+        range_overflow_rejected_before_write,
+        missing_capture_tempo_rejected,
+        invalid_capture_tempo_rejected,
+        already_free_rejected,
+        capture_rate_pattern_rejected,
+        changed_tempo_rejected_before_write,
+        changed_tempo_diagnostic_exact,
+        missing_commit_tempo_rejected_before_write,
+        stale_division_rejected_before_write,
+        stale_fine_rejected_before_write,
+        stale_rate_rejected_before_write,
+        commit_rate_pattern_rejected_before_write,
+        atomic_single_revision_exact,
+        rejections_nonmutating,
+        rejections_remain_synchronized,
+        capture_and_views_nonmutating,
+        accessibility_explicit,
+        cases: std::mem::take(&mut cases),
+    };
+    if !evidence.cases_exact
+        || !evidence.preserved_period_precision_exact
+        || !evidence.fine_multiplier_preserved
+        || !evidence.fast_endpoint_accepted
+        || !evidence.range_overflow_rejected_before_write
+        || !evidence.missing_capture_tempo_rejected
+        || !evidence.invalid_capture_tempo_rejected
+        || !evidence.already_free_rejected
+        || !evidence.capture_rate_pattern_rejected
+        || !evidence.changed_tempo_rejected_before_write
+        || !evidence.changed_tempo_diagnostic_exact
+        || !evidence.missing_commit_tempo_rejected_before_write
+        || !evidence.stale_division_rejected_before_write
+        || !evidence.stale_fine_rejected_before_write
+        || !evidence.stale_rate_rejected_before_write
+        || !evidence.commit_rate_pattern_rejected_before_write
+        || !evidence.atomic_single_revision_exact
+        || !evidence.rejections_nonmutating
+        || !evidence.rejections_remain_synchronized
+        || !evidence.capture_and_views_nonmutating
+        || !evidence.accessibility_explicit
+    {
+        return Err(format!(
+            "LFO synchronized-to-free vector mismatch: {evidence:?}"
+        ));
+    }
+    Ok(evidence)
 }
 
 fn increment_hit_targets_valid(view: &LfoSectionView) -> bool {
@@ -7118,6 +7675,8 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         ));
     }
 
+    let sync_to_free = validate_lfo_sync_to_free_vectors(target)?;
+
     let compact_hit_geometry_valid = hit_geometry_valid(
         &compact.frame,
         super::control::ROTARY_CONTROL_COMPACT_SIZE.width,
@@ -7138,6 +7697,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         focus_order,
         focus_keys,
         rate_increments,
+        sync_to_free,
         default_rate_label,
         default_division_label,
         default_inactive_summary,
@@ -7241,6 +7801,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         entry_contract: "exact entry is canonical scalar input; bare lfo rate values remain hertz, explicit ms/s suffixes on free lfo rate entries are parsed as reciprocal periods through the same canonical physical-value path, descriptor endpoints reject periods outside 25 ms through 100 s, invalid suffixes, ambiguous comma grouping and synchronized or pattern-owned timing refuse mutation, and coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
         cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
         increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
+        sync_to_free_contract: "synchronized-to-free conversion is a captured nonmutating preview using the division base rate at the exact host tempo while canonical fine remains unchanged; missing or invalid tempo, tempo change, stale synchronized state, active rate ownership and free-rate range overflow reject before writing, successful explicit activation writes sync=free plus the paired rate atomically in one draft revision, and every rejection remains synchronized and patch-identical",
     })
 }
 

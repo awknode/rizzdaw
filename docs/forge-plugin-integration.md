@@ -558,6 +558,27 @@ Implemented and covered by the embedded host harness:
   `eb8865a905db8e6aa48a0e46f451d011c45d8708`, with IF-PERIODENTRY-59 pin
   `d4c8f04a6b7fb508c732ab49ee43d48ca3e2d6d2`); unrelated synchronized
   division-stepper ordering production in that input tree remains unconsumed;
+- captured synchronized-to-free conversion: the VST3 Modulation page consumes
+  the byte-exact shared conversion machine/view/helpers and exact 14-case
+  vector block from IF-SYNCHOLD-61 input D
+  (`78a8d61fbf9d9817b9cd5b155ffda668ab541bef`, consumable VM tree
+  `ce9a549eb3120972b63186b2094792d4f6c41a6d`); unrelated synchronized
+  division-stepper scope carried by that tree remains unconsumed. Fixed
+  synchronized LFOs expose a compact control beside the nearest-sync row. The
+  first explicit activation only captures a fresh non-mutating preview using
+  exact current host-tempo evidence and the division base rate; it never uses
+  the 120 BPM display fallback as write evidence. A second explicit activation
+  commits only while the bitwise host tempo token and captured division,
+  free-rate and fine wires still match, writing `lfoN.sync=free` plus the
+  paired normalized `lfoN.rate` through the shared machine in one atomic patch
+  replacement with exactly one dirty restart and no host automation gesture.
+  The cancel control discards the preview without mutation. Missing/invalid
+  tempo, a changed bitwise tempo, stale division/fine/rate state, active rate
+  ownership and canonical free-rate range overflow reject before writing and
+  preserve the synchronized state. The adapter stores exact shared
+  label/value/help/error strings for inspection evidence but does not claim OS
+  screen-reader objects. LFO rate/sync remain structural patch state outside
+  the append-only 14-ID host automation table;
 - filter frequency inspection: the VST3 filter inspector consumes the
   byte-exact standalone frequency-inspection block from IF-BANDS-55
   (`f45fa8433c8ce653f54d6d3f7ebcf20c1298b037`, consumable VM tree

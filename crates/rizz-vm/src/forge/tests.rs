@@ -2671,6 +2671,52 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
     assert!(report.rate_increments.bound_reasons_explicit);
     assert!(report.rate_increments.accessibility_targets_explicit);
     assert!(report.rate_increments.hit_targets_valid);
+    assert_eq!(report.sync_to_free.case_count, 14);
+    assert!(report.sync_to_free.cases_exact);
+    assert!(report.sync_to_free.preserved_period_precision_exact);
+    assert!(report.sync_to_free.fine_multiplier_preserved);
+    assert!(report.sync_to_free.fast_endpoint_accepted);
+    assert!(report.sync_to_free.range_overflow_rejected_before_write);
+    assert!(report.sync_to_free.missing_capture_tempo_rejected);
+    assert!(report.sync_to_free.invalid_capture_tempo_rejected);
+    assert!(report.sync_to_free.already_free_rejected);
+    assert!(report.sync_to_free.capture_rate_pattern_rejected);
+    assert!(report.sync_to_free.changed_tempo_rejected_before_write);
+    assert!(report.sync_to_free.changed_tempo_diagnostic_exact);
+    assert!(
+        report
+            .sync_to_free
+            .missing_commit_tempo_rejected_before_write
+    );
+    assert!(report.sync_to_free.stale_division_rejected_before_write);
+    assert!(report.sync_to_free.stale_fine_rejected_before_write);
+    assert!(report.sync_to_free.stale_rate_rejected_before_write);
+    assert!(
+        report
+            .sync_to_free
+            .commit_rate_pattern_rejected_before_write
+    );
+    assert!(report.sync_to_free.atomic_single_revision_exact);
+    assert!(report.sync_to_free.rejections_nonmutating);
+    assert!(report.sync_to_free.rejections_remain_synchronized);
+    assert!(report.sync_to_free.capture_and_views_nonmutating);
+    assert!(report.sync_to_free.accessibility_explicit);
+    assert_eq!(
+        report.sync_to_free.cases[0].view_text.as_deref(),
+        Some("set free 2 Hz · 500 ms")
+    );
+    assert_eq!(report.sync_to_free.cases[0].revision_delta, 1);
+    assert_eq!(
+        report.sync_to_free.cases[8].commit_error.as_deref(),
+        Some(
+            "host tempo changed from 120 to 120.00000000000001 BPM; recapture the synchronized-to-free conversion before writing"
+        )
+    );
+    assert!(
+        report
+            .sync_to_free_contract
+            .contains("writes sync=free plus the paired rate atomically")
+    );
     assert_eq!(report.default_rate_label, "1/4");
     assert_eq!(report.default_division_label.as_deref(), Some("1/4"));
     assert!(!report.default_origin_free_enabled);

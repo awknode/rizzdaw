@@ -375,8 +375,293 @@ pub fn lfo_division_rate_conversion(
     })
 }
 
+/// Captured synchronized-to-free conversion preview. The target free rate is
+/// the division's base Hz at the captured tempo; the canonical fine multiplier
+/// is intentionally unchanged, so it applies equally before and after the
+/// conversion and the effective audible period is preserved. Capture and view
+/// construction never mutate the draft. Commit revalidates the exact captured
+/// tempo and synchronized state, then writes `sync=free` and the target rate in
+/// one draft revision; every rejection leaves the current synchronized division
+/// and the rest of the patch untouched.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncToFreeConversion {
+    pub lfo: usize,
+    pub sync_key: String,
+    pub rate_key: String,
+    pub fine_key: String,
+    pub division: String,
+    pub division_ticks: i64,
+    pub captured_bpm: f64,
+    pub captured_fine: f64,
+    pub target_base_hz: f64,
+    pub target_effective_hz: f64,
+    pub represented_base_hz: f64,
+    pub represented_effective_hz: f64,
+    pub target_period_seconds: f64,
+    pub represented_period_seconds: f64,
+    pub representation_period_error_seconds: f64,
+    pub target_rate_wire: Value,
+    pub captured_sync_wire: Value,
+    pub captured_rate_wire: Value,
+    pub captured_fine_wire: Value,
+}
+
+impl LfoSyncToFreeConversion {
+    /// Capture a non-mutating conversion preview for a fixed synchronized
+    /// division. Missing or invalid host tempo, an already-free LFO, an active
+    /// rate pattern and canonical free-rate range overflow are rejected here,
+    /// before any write can be attempted.
+    pub fn capture(draft: &Draft, lfo: usize, bpm: Option<f64>) -> Result<Self, String> {
+        let bpm = bpm.ok_or(
+            "Forge synchronized-to-free conversion requires the host tempo; tempo is unavailable",
+        )?;
+        if TempoBpm::new(bpm).is_err() {
+            return Err(
+                "Forge synchronized-to-free conversion tempo must be finite and within 20..=999 BPM"
+                    .into(),
+            );
+        }
+        let sync_key = lfo_key(lfo, "sync")
+            .ok_or("Forge synchronized-to-free conversion requires an LFO index")?
+            .to_owned();
+        let rate_key = lfo_key(lfo, "rate")
+            .ok_or("Forge synchronized-to-free conversion requires an LFO index")?
+            .to_owned();
+        let fine_key = lfo_key(lfo, "fine")
+            .ok_or("Forge synchronized-to-free conversion requires an LFO index")?
+            .to_owned();
+        let pattern_key = format!("lfo{lfo}.pattern");
+        if draft.patch()["set"]
+            .get(pattern_key.as_str())
+            .is_some_and(|value| value.is_object())
+        {
+            return Err(
+                "Forge synchronized-to-free conversion is unavailable while a rate pattern owns step timing"
+                    .into(),
+            );
+        }
+        let captured_sync_wire = draft
+            .value(&sync_key)
+            .ok_or("Forge synchronized-to-free conversion missing sync state")?;
+        let division = captured_sync_wire
+            .as_str()
+            .ok_or("Forge synchronized-to-free conversion sync state is not a division")?
+            .to_owned();
+        if division == "free" {
+            return Err(
+                "Forge synchronized-to-free conversion is not applicable to an already free-running LFO"
+                    .into(),
+            );
+        }
+        let conversion = lfo_division_rate_conversion(&division, bpm)?;
+        let captured_rate_wire = draft
+            .value(&rate_key)
+            .ok_or("Forge synchronized-to-free conversion missing free-rate state")?;
+        let captured_fine_wire = draft
+            .value(&fine_key)
+            .ok_or("Forge synchronized-to-free conversion missing fine state")?;
+        let captured_fine = draft
+            .plain(&fine_key)
+            .filter(|fine| fine.is_finite() && *fine > 0.)
+            .ok_or("Forge synchronized-to-free conversion missing usable fine multiplier")?;
+        let rate_descriptor = V1::get(&rate_key)
+            .ok_or("Forge synchronized-to-free conversion missing rate descriptor")?;
+        let target_base_hz = conversion.base_hz;
+        let normalized = rate_descriptor.normalize(target_base_hz).ok_or_else(|| {
+            format!(
+                "Forge synchronized-to-free conversion rate {} Hz leaves the canonical free-rate range {}..={} Hz",
+                format_hz(target_base_hz),
+                format_hz(f64::from(rate_descriptor.min)),
+                format_hz(f64::from(rate_descriptor.max)),
+            )
+        })?;
+        let target_rate_wire = Value::from(normalized);
+        let represented_base_hz = rate_descriptor
+            .denormalize(normalized)
+            .ok_or("Forge synchronized-to-free conversion rate wire is not representable")?;
+        let target_effective_hz = target_base_hz * captured_fine;
+        let represented_effective_hz = represented_base_hz * captured_fine;
+        if !(represented_effective_hz.is_finite() && represented_effective_hz > 0.) {
+            return Err(
+                "Forge synchronized-to-free conversion effective rate must be finite and positive"
+                    .into(),
+            );
+        }
+        let division_period_seconds = conversion.ticks as f64 * 60. / (bpm * 960.);
+        let target_period_seconds = division_period_seconds / captured_fine;
+        let represented_period_seconds = 1. / represented_effective_hz;
+        let representation_period_error_seconds =
+            (represented_period_seconds - target_period_seconds).abs();
+        Ok(Self {
+            lfo,
+            sync_key,
+            rate_key,
+            fine_key,
+            division,
+            division_ticks: conversion.ticks,
+            captured_bpm: bpm,
+            captured_fine,
+            target_base_hz,
+            target_effective_hz,
+            represented_base_hz,
+            represented_effective_hz,
+            target_period_seconds,
+            represented_period_seconds,
+            representation_period_error_seconds,
+            target_rate_wire,
+            captured_sync_wire,
+            captured_rate_wire,
+            captured_fine_wire,
+        })
+    }
+
+    /// Return the reason this captured preview cannot currently commit, or
+    /// `None` when the host tempo and captured synchronized state still match
+    /// exactly. Tempo comparison is bitwise: hosts must recapture rather than
+    /// approximate when the tempo token they supply changes.
+    pub fn commit_error(&self, draft: &Draft, bpm: Option<f64>) -> Option<String> {
+        let Some(current_bpm) = bpm else {
+            return Some(
+                "host tempo is unavailable; recapture the synchronized-to-free conversion when tempo returns"
+                    .into(),
+            );
+        };
+        if TempoBpm::new(current_bpm).is_err() {
+            return Some(
+                "host tempo is outside the canonical 20..=999 BPM range; recapture the synchronized-to-free conversion"
+                    .into(),
+            );
+        }
+        if current_bpm.to_bits() != self.captured_bpm.to_bits() {
+            return Some(format!(
+                "host tempo changed from {} to {} BPM; recapture the synchronized-to-free conversion before writing",
+                format_bpm_exact(self.captured_bpm),
+                format_bpm_exact(current_bpm),
+            ));
+        }
+        if draft.value(&self.sync_key) != Some(self.captured_sync_wire.clone())
+            || draft.value(&self.rate_key) != Some(self.captured_rate_wire.clone())
+            || draft.value(&self.fine_key) != Some(self.captured_fine_wire.clone())
+        {
+            return Some(
+                "synchronized division, free-rate or fine state changed since capture; recapture the conversion preview before writing"
+                    .into(),
+            );
+        }
+        let pattern_key = format!("lfo{}.pattern", self.lfo);
+        if draft.patch()["set"]
+            .get(pattern_key.as_str())
+            .is_some_and(|value| value.is_object())
+        {
+            return Some(
+                "a rate pattern now owns step timing; clear it before converting to free-running rate"
+                    .into(),
+            );
+        }
+        None
+    }
+
+    pub fn validate_commit(&self, draft: &Draft, bpm: Option<f64>) -> Result<(), String> {
+        if let Some(error) = self.commit_error(draft, bpm) {
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Explicitly commit the previewed conversion in one draft revision. The
+    /// whole patch is validated before assignment, so canonical rejection
+    /// cannot leave `sync=free` written without its paired rate.
+    pub fn commit(&self, draft: &mut Draft, bpm: Option<f64>) -> Result<bool, String> {
+        self.validate_commit(draft, bpm)?;
+        let mut next = draft.patch().clone();
+        next["set"][self.sync_key.as_str()] = Value::String("free".into());
+        next["set"][self.rate_key.as_str()] = self.target_rate_wire.clone();
+        super::modulation::check(&next)?;
+        draft.current = next;
+        draft.bumped();
+        Ok(true)
+    }
+}
+
+/// Host-neutral commit-control presentation for a captured conversion preview.
+/// Geometry remains logical points before host scale; hosts own focus and
+/// activation routing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncToFreeConversionView {
+    pub enabled: bool,
+    pub error: Option<String>,
+    pub text: String,
+    pub accessibility_label: String,
+    pub accessibility_value: String,
+    pub accessibility_help: String,
+    pub bounds: LogicalRect,
+}
+
+impl LfoSyncToFreeConversion {
+    pub fn view(
+        &self,
+        draft: &Draft,
+        bpm: Option<f64>,
+        bounds: LogicalRect,
+    ) -> LfoSyncToFreeConversionView {
+        let error = self.commit_error(draft, bpm);
+        let enabled = error.is_none();
+        let (period_visual, period_spoken) = period_time_texts(self.target_period_seconds);
+        let text = if enabled {
+            format!(
+                "set free {} Hz · {}",
+                format_hz_compact(self.target_base_hz),
+                period_visual
+            )
+        } else {
+            "free conversion unavailable".into()
+        };
+        let accessibility_label = format!("lfo{} synchronized-to-free conversion commit", self.lfo);
+        let accessibility_value = if let Some(error) = &error {
+            format!("Unavailable: {error}.")
+        } else {
+            format!(
+                "Preview: {} at {} BPM becomes free-running {} Hz. The canonical fine multiplier {:.2} remains unchanged, preserving an effective period of {}.",
+                self.division,
+                format_bpm(self.captured_bpm),
+                format_hz(self.target_base_hz),
+                self.captured_fine,
+                period_spoken,
+            )
+        };
+        let accessibility_help = format!(
+            "Activation writes {} as free and {} as {} Hz together in one draft revision only while the host tempo and captured synchronized state match exactly. The original division {} is retained whenever validation rejects the write. Cancel or recapture instead of committing if the tempo changes.",
+            self.sync_key,
+            self.rate_key,
+            format_hz(self.target_base_hz),
+            self.division,
+        );
+        LfoSyncToFreeConversionView {
+            enabled,
+            error,
+            text,
+            accessibility_label,
+            accessibility_value,
+            accessibility_help,
+            bounds,
+        }
+    }
+}
+
 fn format_hz(value: f64) -> String {
     format!("{value:.2}")
+}
+
+fn format_hz_compact(value: f64) -> String {
+    let mut text = format_hz(value);
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
 }
 
 fn format_bpm(value: f64) -> String {
@@ -388,6 +673,14 @@ fn format_bpm(value: f64) -> String {
         text.pop();
     }
     text
+}
+
+/// Shortest round-trip BPM text for exact stale-tempo diagnostics. Display
+/// rows intentionally use the two-decimal `format_bpm`; rejection text must
+/// not round two distinct host tempo tokens into the same spoken values.
+fn format_bpm_exact(value: f64) -> String {
+    let text = format!("{value:?}");
+    text.strip_suffix(".0").unwrap_or(&text).to_owned()
 }
 
 /// What the rate row can truthfully display for the current rate mode.

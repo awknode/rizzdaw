@@ -371,6 +371,21 @@ focuses and a rapid center double-click resets canonically. Step value/glide
 lanes remain outside this cohesive section and rate-pattern editing remains a
 separate structural workflow.
 
+Fixed synchronized LFOs also mount the shared captured synchronized-to-free
+conversion beside the nearest-sync inspection row. The first explicit
+activation captures a fresh non-mutating preview from the current mirrored
+canonical draft and exact current host-tempo evidence. That first activation
+must not write. A second explicit activation calls the shared conversion
+machine and writes `lfoN.sync=free` plus the paired normalized `lfoN.rate`
+atomically in one draft revision only while the bitwise host tempo token and
+captured division/free-rate/fine wires still match. Cancel discards the
+preview without mutation. The adapter must not use the 120 BPM display
+fallback as write evidence: missing or invalid tempo, changed bitwise tempo,
+stale synchronized state, active rate ownership and free-rate range overflow
+reject before mutation. The compact cancel/control geometry, focus order and
+painted pixels are host-owned; conversion semantics, target conversion,
+validation and exact accessibility evidence remain shared.
+
 Preview truthfulness is shared-contract evidence: ordinary waveform and gate
 previews use canonical analysis samples, while a structural rate pattern is
 painted as coarse rate segments and never approximated as dense waveform
