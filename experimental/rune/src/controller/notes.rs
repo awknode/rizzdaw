@@ -3,7 +3,7 @@
 mod smf;
 
 use super::{DocumentController, project};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use rizz_core::time::TICKS_PER_BAR as BAR;
 use rizz_core::{Clip, ClipId, Document, MediaId, Passthrough, Ticks, TimeMap, Track, TrackId};
 use rizz_engine::{
@@ -281,6 +281,53 @@ impl DocumentController {
                     key,
                     velocity,
                 });
+            }
+            Ok(true)
+        })
+    }
+
+    /// Repeat a note `count` times at an explicit tick interval: copies of
+    /// the whole shape — key, duration, velocity — landing exactly on
+    /// `start + k * interval`. Every copy validates before anything writes,
+    /// so a repeat that would cross the clip end or the note ceiling never
+    /// partially lands: either every copy commits in one undo entry or none
+    /// does.
+    pub fn repeat_note(
+        &mut self,
+        source: &Arc<Clip>,
+        index: usize,
+        count: usize,
+        interval: i64,
+    ) -> Result<()> {
+        self.change_midi(source, "Repeat note", |grid| {
+            let length = grid.bars * BAR;
+            let Some(note) = grid.notes.get(index).copied() else {
+                bail!("Note moved · select it again");
+            };
+            ensure!(
+                count >= 1 && interval >= 1,
+                "Repeat needs a count and an interval"
+            );
+            ensure!(
+                count <= 4096usize.saturating_sub(grid.notes.len()),
+                "Pattern holds the 4096-note ceiling"
+            );
+            let mut starts = Vec::with_capacity(count);
+            for k in 1..=count {
+                let Some(start) = (k as i64)
+                    .checked_mul(interval)
+                    .and_then(|offset| note.start.checked_add(offset))
+                else {
+                    bail!("Repeat passes the clip end");
+                };
+                ensure!(
+                    start + note.duration <= length,
+                    "Repeat passes the clip end"
+                );
+                starts.push(start);
+            }
+            for start in starts {
+                grid.notes.push(Note { start, ..note });
             }
             Ok(true)
         })

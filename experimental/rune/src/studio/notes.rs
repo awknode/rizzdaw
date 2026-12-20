@@ -155,6 +155,9 @@ pub struct State {
     /// Exact-length entry draft for the selected note, open only while the
     /// field is edited. Nothing writes until the entry validates completely.
     length_entry: Option<LengthEntry>,
+    /// Repeat-entry draft for the selected note, open only while edited.
+    /// The copies validate as a whole before anything writes.
+    repeat_entry: Option<RepeatEntry>,
     tiers: Cell<NotesTiers>,
     /// Sub-notch wheel remainders (keys, bars, zoom lines) so high-resolution
     /// trackpads scroll smoothly while notches keep their chunk.
@@ -164,6 +167,11 @@ pub struct State {
 }
 
 struct LengthEntry {
+    edit: TextEdit,
+    error: bool,
+}
+
+struct RepeatEntry {
     edit: TextEdit,
     error: bool,
 }
@@ -393,8 +401,146 @@ fn submit_length_entry(s: &mut Studio, tx: &mut Tx) {
     }
 }
 
+/// Exact decimal beats to whole ticks: the digits are exact decimal
+/// arithmetic, never floating point, and the conversion only succeeds when
+/// the interval lands on a whole tick - `1`, `0.5` and `1.25` convert,
+/// `0.001` does not.
+fn parse_beats(text: &str, beat: i64) -> Option<i64> {
+    let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
+    if whole.is_empty()
+        || frac.len() > 6
+        || !whole.chars().all(|c| c.is_ascii_digit())
+        || !frac.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let scale = 10i64.pow(frac.len() as u32);
+    let numerator = whole.parse::<i64>().ok()? * scale
+        + if frac.is_empty() {
+            0
+        } else {
+            frac.parse::<i64>().ok()?
+        };
+    let ticks = numerator.checked_mul(beat)?;
+    (ticks % scale == 0).then_some(ticks / scale)
+}
+
+/// The parsed repeat draft: how many copies at which tick interval.
+/// `count` is a whole number of repeats, the interval a positive decimal
+/// beat count converting exactly to whole ticks.
+fn parse_repeat(text: &str, beat: i64) -> Option<(usize, i64)> {
+    let mut parts = text.split_whitespace();
+    let count: usize = parts.next()?.parse().ok()?;
+    let interval = parse_beats(parts.next()?, beat)?;
+    if parts.next().is_some() || count < 1 || interval < 1 {
+        return None;
+    }
+    Some((count, interval))
+}
+
+/// The copies a valid open repeat draft would write - start, key and
+/// duration of each - or `None` whenever the batch cannot write as a whole,
+/// so the preview never promises a partial repeat.
+fn repeat_preview(
+    s: &Studio,
+    clip: &Arc<Clip>,
+    grid: &rizzdaw_rune::controller::Grid,
+) -> Option<Vec<(i64, u8, i64)>> {
+    s.notes.repeat_entry.as_ref()?;
+    let i = selected_note_index(s, clip)?;
+    let note = grid.notes.get(i)?;
+    let (count, interval) = parse_repeat(entry_text(s), BAR / 4)?;
+    let len = grid.bars * BAR;
+    if count > 4096usize.saturating_sub(grid.notes.len()) {
+        return None;
+    }
+    let mut copies = Vec::new();
+    for k in 1..=count {
+        let Some(start) = (k as i64)
+            .checked_mul(interval)
+            .and_then(|offset| note.start.checked_add(offset))
+        else {
+            return None;
+        };
+        if start + note.duration > len {
+            return None;
+        }
+        copies.push((start, note.key, note.duration));
+    }
+    Some(copies)
+}
+
+fn entry_text(s: &Studio) -> &str {
+    s.notes
+        .repeat_entry
+        .as_ref()
+        .map_or("", |entry| entry.edit.text.trim())
+}
+
+/// Open the repeat draft for the selected note: the musician types the
+/// count and the beat interval, the ghost previews every copy position
+/// while the draft parses, and Enter validates the whole batch before
+/// anything writes.
+fn open_repeat_entry(s: &mut Studio, tx: &mut Tx) -> bool {
+    let Some((clip, _)) =
+        current(s).and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
+    else {
+        return false;
+    };
+    s.notes.length_entry = None;
+    s.notes.repeat_entry = Some(RepeatEntry {
+        edit: TextEdit::new(String::new()),
+        error: false,
+    });
+    tx.focus("notes-repeat-entry".to_owned(), false);
+    true
+}
+
+/// The repeat writes every copy exactly or not at all: the batch validates
+/// as a whole in the controller, and malformed input never reaches it -
+/// the rejection names what the entry expects instead.
+fn submit_repeat_entry(s: &mut Studio, tx: &mut Tx) {
+    let Some(entry) = s.notes.repeat_entry.take() else {
+        return;
+    };
+    let resolved = current(s).and_then(|clip| {
+        let i = selected_note_index(s, clip)?;
+        Controller::midi_grid(clip).ok()?;
+        Some((clip.clone(), i))
+    });
+    let Some((source, i)) = resolved else {
+        return;
+    };
+    let beat = BAR / 4;
+    match parse_repeat(entry.edit.text.trim(), beat) {
+        Some((count, interval)) => {
+            edit(s, &source, Some(i), |ctl| {
+                ctl.repeat_note(&source, i, count, interval)
+            });
+            if s.notice.is_empty() {
+                tx.focus("notes-toolbar".to_owned(), false);
+            } else {
+                s.notes.repeat_entry = Some(RepeatEntry {
+                    edit: entry.edit,
+                    error: true,
+                });
+                tx.focus("notes-repeat-entry".to_owned(), false);
+            }
+        }
+        None => {
+            s.notice = "Repeat is a count and a beat interval - like 3 1 or 2 0.5 - and every copy must fit the clip · nothing was written".to_owned();
+            s.notes.repeat_entry = Some(RepeatEntry {
+                edit: entry.edit,
+                error: true,
+            });
+            tx.focus("notes-repeat-entry".to_owned(), false);
+        }
+    }
+}
+
 fn select(s: &mut Studio, index: usize) {
     s.notes.length_entry = None;
+    s.notes.repeat_entry = None;
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
 
@@ -646,6 +792,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Enter => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "k" => return keep_step_config(s, tx),
+        rune::Key::Text(ref key) if key == "r" => return open_repeat_entry(s, tx),
         rune::Key::Delete | rune::Key::Backspace => {
             let Some((weak, i)) = s.notes.selected.clone() else {
                 return false;
@@ -1827,7 +1974,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry.",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval.",
             clip.name()
         ))
         .row_count(rows as usize)
@@ -2204,6 +2351,28 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         .absolute(cx + 1., gy + 1.),
                 );
             }
+        }
+    }
+    // The repeat preview: while the entry draft parses and the whole batch
+    // fits, every copy position shows as a ghost keyed by its copy index -
+    // the musician sees exactly where the repeats land before committing.
+    if let Some(copies) = repeat_preview(s, clip, &grid) {
+        for (k, (start, key, duration)) in copies.iter().enumerate() {
+            let in_bars = (base..base + span).contains(start);
+            let row = key.wrapping_sub(low);
+            if !in_bars || *key < low || row >= rows {
+                continue;
+            }
+            let gx = ((start - base) as f32 / grid.step as f32 * cell_w)
+                .min(vis_cols as f32 * cell_w - 2.);
+            let gw = (*duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
+            let gy = row_h * f32::from(rows - 1 - row);
+            note_grid = note_grid.child(
+                el().key(format!("notes-repeat-ghost-{}", k + 1))
+                    .size(gw, (row_h - 2.).max(2.))
+                    .fill(p.accent.alpha(0.2))
+                    .absolute(gx + 1., gy + 1.),
+            );
         }
     }
     panel = panel.child(note_grid);
@@ -2663,6 +2832,57 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
                         if event.key == rune::Key::Escape {
                             s.notes.length_entry = None;
+                            tx.focus("notes-toolbar".to_owned(), false);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .absolute(690. * u, y),
+            );
+        }
+        if let Some(entry) = &s.notes.repeat_entry {
+            let error = entry.error;
+            let t = match s.style {
+                super::Style::Precision => Direction::Precision,
+                super::Style::Instrument => Direction::Instrument,
+                super::Style::Minimal => Direction::Technical,
+            }
+            .tokens();
+            panel = panel.child(
+                rune::text_input(&entry.edit, TextStyle::new(11., 600.).mono().lh(14.))
+                    .key("notes-repeat-entry")
+                    .label("Repeat count and beat interval")
+                    .single_line()
+                    .size(120. * u, 22. * u)
+                    .padding(3.0)
+                    .color(t.text)
+                    .fill(t.background)
+                    .radius(3.0)
+                    .border(1.0, if error { t.danger } else { t.accent })
+                    .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
+                    .help(if error {
+                        "A count and a beat interval, like 3 1 or 2 0.5. Correct it, or press Escape to cancel."
+                    } else {
+                        "Type the repeat count and the beat interval, like 3 1, then Enter. The ghosts show where copies land."
+                    })
+                    .on_edit(|s: &mut Studio| {
+                        &mut s
+                            .notes
+                            .repeat_entry
+                            .as_mut()
+                            .expect("repeat entry field exists only while editing")
+                            .edit
+                    })
+                    .on_submit(submit_repeat_entry)
+                    .on_focus_change(move |s: &mut Studio, focused, _| {
+                        if !focused {
+                            s.notes.repeat_entry = None;
+                        }
+                    })
+                    .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
+                        if event.key == rune::Key::Escape {
+                            s.notes.repeat_entry = None;
                             tx.focus("notes-toolbar".to_owned(), false);
                             true
                         } else {
@@ -4015,6 +4235,143 @@ mod tests {
             .into_iter()
             .find(|element| element.key.as_deref() == Some("notes-step-back"))
             .map(|element| element.disabled)
+    }
+
+    /// WI-REPEAT-60: pressing r with a note selected opens the repeat entry;
+    /// the typed count and beat interval stamp exact copies as one commit.
+    #[test]
+    fn repeat_entry_stamps_exact_copies_as_one_commit() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let (start, key0, duration, velocity) = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            let n = grid.notes[i];
+            (n.start, n.key, n.duration, n.velocity)
+        };
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("r".into()));
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-repeat-entry").is_some(),
+            "the repeat entry opens"
+        );
+        rt.paste("3 1");
+        rt.frame(0.016);
+        // The ghost preview shows every copy position before committing.
+        for k in 1..=3usize {
+            assert!(
+                rt.find(&format!("notes-repeat-ghost-{k}")).is_some(),
+                "ghost previews copy {k} before the commit"
+            );
+        }
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert_eq!(grid.notes.len(), before + 3, "three copies stamp");
+        let beat = BAR / 4;
+        for k in 1..=3i64 {
+            let expect = start + k * beat;
+            assert!(
+                grid.notes.iter().any(|n| {
+                    n.start == expect
+                        && n.key == key0
+                        && n.duration == duration
+                        && n.velocity == velocity
+                }),
+                "copy {k} at exactly {expect} with the original shape"
+            );
+        }
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole repeat is exactly one undo entry"
+        );
+        assert!(
+            rt.find("notes-repeat-ghost-1").is_none(),
+            "the preview clears after the commit"
+        );
+        assert!(rt.state.song.ctl.undo()?, "undo applies");
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            before,
+            "one undo reverts every copy at once"
+        );
+        Ok(())
+    }
+
+    /// WI-REPEAT-60: a repeat that would cross the clip end is rejected
+    /// whole with an explanation - never a partial batch - and malformed
+    /// input explains the format without writing anything.
+    #[test]
+    fn repeat_entry_rejects_overflow_and_bad_input() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let original: Vec<(i64, u8)> = step_grid(&rt.state)
+            .notes
+            .iter()
+            .map(|n| (n.start, n.key))
+            .collect();
+        let len = step_grid(&rt.state).bars * BAR;
+        let beat = BAR / 4;
+        let over = len / beat + 2;
+        for (input, why) in [
+            (format!("{over} 1"), "overflow past the clip end"),
+            ("x".to_owned(), "non-numeric"),
+            ("0 1".to_owned(), "zero count"),
+            ("1 0".to_owned(), "zero interval"),
+            ("2 0.001".to_owned(), "interval below one tick"),
+        ] {
+            rt.update(|_, tx| tx.focus("notes-grid", true));
+            rt.frame(0.016);
+            key(&mut rt, rune::Key::Text("r".into()));
+            rt.frame(0.016);
+            rt.paste(&input);
+            rt.frame(0.016);
+            key(&mut rt, rune::Key::Enter);
+            rt.frame(0.016);
+            let now: Vec<(i64, u8)> = step_grid(&rt.state)
+                .notes
+                .iter()
+                .map(|n| (n.start, n.key))
+                .collect();
+            assert_eq!(
+                now, original,
+                "{why}: nothing writes, never a partial batch"
+            );
+            assert!(
+                !rt.state.notice.is_empty(),
+                "{why}: the rejection explains itself"
+            );
+            key(&mut rt, rune::Key::Escape);
+            rt.frame(0.016);
+        }
+        Ok(())
     }
 
     /// WI-CHORD-59: the chord control cycles off, major, minor, seventh;
