@@ -559,6 +559,14 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         items.push(("notes-export".to_owned(), !grid.notes.is_empty()));
     }
     items.push(("notes-new".to_owned(), true));
+    items.push((
+        "notes-clip-prev".to_owned(),
+        clip_neighbor(s, false).is_some(),
+    ));
+    items.push((
+        "notes-clip-next".to_owned(),
+        clip_neighbor(s, true).is_some(),
+    ));
     let vp = viewport(s, &clip, &grid);
     for (key, enabled) in [
         ("notes-prev-bar", vp.bar > 0),
@@ -759,6 +767,103 @@ fn step_insert(s: &mut Studio) {
     }
 }
 
+/// The previous or next editable MIDI clip on the same track in timeline
+/// order, skipping anything the notes editor cannot write: the clip index,
+/// how many non-editable clips the jump passes over, and the empty timeline
+/// between the two clips in ticks — zero when they are adjacent.
+fn clip_neighbor(s: &Studio, forward: bool) -> Option<(usize, usize, i64)> {
+    let track = s.song.doc().tracks().get(s.track)?;
+    let clips = track.clips();
+    let current = clips.get(s.clip)?;
+    let mut ordered: Vec<(usize, i64, i64, bool)> = clips
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            (
+                i,
+                c.start().get(),
+                c.end().get(),
+                Controller::midi_grid(c).is_ok(),
+            )
+        })
+        .collect();
+    ordered.sort_by_key(|(_, start, _, _)| *start);
+    let here = ordered.iter().position(|(i, ..)| *i == s.clip)?;
+    let (cur_start, cur_end) = (current.start().get(), current.end().get());
+    let scan: Vec<&(usize, i64, i64, bool)> = if forward {
+        ordered[here + 1..].iter().collect()
+    } else {
+        ordered[..here].iter().rev().collect()
+    };
+    // Every clip scanned before the first editable one is non-editable by
+    // construction, so the scan index is exactly the skipped-audio count.
+    for (skipped, &(i, start, end, editable)) in scan.into_iter().enumerate() {
+        if editable {
+            let gap = if forward {
+                start - cur_end
+            } else {
+                cur_start - end
+            };
+            return Some((i, skipped, gap.max(0)));
+        }
+    }
+    None
+}
+
+/// Explicit adjacent-clip navigation: move the selection to the neighboring
+/// editable MIDI clip and carry the musical cursor — the step tick and the
+/// viewport — so the musician keeps their place in the music instead of
+/// falling back to the destination's first note. The carried tick clamps
+/// into a shorter destination exactly onto the visible clip-end stop.
+fn jump_clip(s: &mut Studio, forward: bool) {
+    let Some((index, skipped, gap)) = clip_neighbor(s, forward) else {
+        return;
+    };
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return;
+    };
+    let tick = step_tick(s, &source);
+    let vp = viewport(s, &source, &grid);
+    s.select_clip(s.track, index);
+    let Some(dest) = current(s).cloned() else {
+        return;
+    };
+    let Ok(dgrid) = Controller::midi_grid(&dest) else {
+        return;
+    };
+    let len = dgrid.bars * BAR;
+    s.notes.step_cursor = Some((dest.id(), tick.clamp(0, len)));
+    let mut window = vp;
+    window.clip = dest.id();
+    s.notes.window = Some(window.clamped(dgrid.bars, visible_rows(s)));
+    s.notes.selected = None;
+    let beat = BAR / 4;
+    let direction = if forward { "later" } else { "earlier" };
+    let rel = if gap == 0 {
+        "adjacent".to_owned()
+    } else if gap % BAR == 0 {
+        let n = gap / BAR;
+        format!("{n} bar{} {direction}", if n == 1 { "" } else { "s" })
+    } else if gap % beat == 0 {
+        let n = gap / beat;
+        format!("{n} beat{} {direction}", if n == 1 { "" } else { "s" })
+    } else {
+        format!("{gap} ticks {direction}")
+    };
+    let skip = if skipped == 0 {
+        String::new()
+    } else {
+        format!(
+            " · skipped {skipped} audio clip{}",
+            if skipped == 1 { "" } else { "s" }
+        )
+    };
+    s.notice = format!("{} — {rel}{skip}", dest.name());
+}
+
 /// Perform the cursor control's action, replicating its press behavior with
 /// context re-derived from current state. Only called for enabled controls.
 fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
@@ -830,6 +935,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
                 s.notes.step_duration = Some(GRID_STEPS[next]);
                 tx.instant();
             }
+            true
+        }
+        "notes-clip-prev" | "notes-clip-next" => {
+            jump_clip(s, key == "notes-clip-next");
+            tx.instant();
             true
         }
         "notes-step-insert" => {
@@ -1046,6 +1156,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
     };
     let tid = track.id();
+    // Editable MIDI clips gain explicit adjacent-clip navigation at the
+    // left of the title band; the title shifts right exactly by the buttons.
+    let clip_nav = current(s).is_some_and(|c| Controller::midi_grid(c).is_ok());
     let title = format!(
         "{:02}    {}    /    {}",
         s.track + 1,
@@ -1056,8 +1169,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         )
     );
     panel = panel.child(
-        p.label(title, 14., 650., p.accent)
-            .absolute(16. * u, 16. * u),
+        p.label(title, 14., 560., p.accent)
+            .absolute((if clip_nav { 100. } else { 16. }) * u, 16. * u),
     );
     if rizz_engine::freeze::is_frozen(track) {
         return panel.child(
@@ -1108,6 +1221,33 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // Every toolbar control is a tree child of the composite so assistive
     // technology sees the grouping. The container takes no pointer hits
     // itself, so its empty regions fall through to the grid below.
+    // Mounted exactly when the model carries them — the editable-MIDI
+    // context — so the tree and the roving model never disagree.
+    if clip_nav {
+        for (key, name, x, forward) in [
+            ("notes-clip-prev", "‹", 16., false),
+            ("notes-clip-next", "›", 52., true),
+        ] {
+            let enabled = clip_neighbor(s, forward).is_some();
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(key, name, 32., false, move |s: &mut Studio| {
+                        jump_clip(s, forward);
+                    })
+                    .label(if forward {
+                        "Next editable clip".to_owned()
+                    } else {
+                        "Previous editable clip".to_owned()
+                    })
+                    .disabled(!enabled),
+                    key,
+                    cursor_key.as_deref() == Some(key),
+                    p.accent,
+                )
+                .absolute(x * u, 10. * u),
+            );
+        }
+    }
     if !tiers.slim {
         toolbar = toolbar.child(
             toolbar_wire(
@@ -3420,6 +3560,174 @@ mod tests {
             grid.notes
         );
         let _ = fs::remove_dir_all(&temp);
+        Ok(())
+    }
+
+    #[test]
+    fn clip_navigation_moves_between_editable_clips_retaining_the_musical_cursor()
+    -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // The default selection is track 0 clip 1, 'Lantern call' — one of
+        // the contiguous MIDI clips on Lanterns. The navigation controls
+        // mount as roving toolbar items.
+        assert_eq!((rt.state.track, rt.state.clip), (0, 1));
+        for key in ["notes-clip-prev", "notes-clip-next"] {
+            assert!(rt.find(key).is_some(), "clip navigation control {key}");
+        }
+        // Two step inserts put the musical cursor at tick 960.
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        // Navigate to the next editable clip — contiguous on this track.
+        rt.click("notes-clip-next");
+        rt.frame(0.016);
+        assert_eq!(
+            (rt.state.track, rt.state.clip),
+            (0, 2),
+            "next lands on 'Over the roofs'"
+        );
+        assert!(
+            rt.state.notice.contains("Over the roofs"),
+            "the notice names the destination: {}",
+            rt.state.notice
+        );
+        assert!(
+            rt.state.notice.contains("adjacent"),
+            "contiguous clips report no gap: {}",
+            rt.state.notice
+        );
+        // The musical cursor is retained across the jump: the next insert
+        // lands at tick 960 of the destination clip, never back at zero.
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert!(
+            grid.notes
+                .iter()
+                .any(|n| n.start == 960 && n.duration == 480),
+            "the carried cursor writes at 960 in the destination: {:?}",
+            grid.notes
+        );
+        // Navigate back through the keyboard composite: the strip controls
+        // are roving items, so Enter activates the cursor item.
+        rt.update(|_, tx| tx.focus("notes-toolbar", true));
+        rt.state.notes.toolbar_cursor = Some("notes-clip-prev".to_owned());
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(
+            (rt.state.track, rt.state.clip),
+            (0, 1),
+            "prev returns to 'Lantern call' through keyboard activation"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clip_navigation_skips_audio_and_shows_the_gap() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // Build a mixed track: paste the audio clip 'Sparks' (3840 ticks)
+        // from Night bus into the Answer gap between 'Around the corner'
+        // (ends 11520) and 'Teahouse' (starts 19200).
+        rt.update(|s, _| {
+            let audio = s.song.doc().tracks()[1].clips()[0].id();
+            let contents = s.song.ctl.copy_clip(audio).expect("copy audio clip");
+            let answer = s.song.doc().tracks()[5].id();
+            s.song
+                .ctl
+                .paste_clip(&contents, answer, 11520)
+                .expect("the gap fits the audio clip");
+            s.select_clip(5, 0);
+        });
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-clip-next").is_some(),
+            "navigation mounts on 'Around the corner'"
+        );
+        rt.click("notes-clip-next");
+        rt.frame(0.016);
+        let clip = &rt.state.song.doc().tracks()[5].clips()[rt.state.clip];
+        assert_eq!(
+            clip.name(),
+            "Teahouse",
+            "navigation skips the pasted audio clip and lands on the next editable MIDI clip"
+        );
+        assert!(
+            rt.state.notice.contains("2 bars"),
+            "the jump over empty timeline shows the gap: {}",
+            rt.state.notice
+        );
+        assert!(
+            rt.state.notice.contains("audio"),
+            "the notice reports the skipped audio clip: {}",
+            rt.state.notice
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clip_navigation_stops_visibly_at_track_edges_and_clamps_the_cursor() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // 'Lights out' is the last editable clip on Lanterns: next disables.
+        rt.update(|s, _| s.select_clip(0, 6));
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some("notes-clip-next") && e.disabled),
+            "no editable clip after the last one: next disables"
+        );
+        let count = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("notes-clip-next");
+        rt.frame(0.016);
+        assert_eq!(
+            (rt.state.track, rt.state.clip),
+            (0, 6),
+            "a disabled jump never moves the selection"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            count,
+            "a disabled jump never writes"
+        );
+        // The carried musical cursor clamps into a shorter destination:
+        // 'Lights out' is three bars, so a cursor past its end lands exactly
+        // on the visible stop rather than writing outside the music.
+        rt.update(|s, _| s.select_clip(0, 5));
+        rt.frame(0.016);
+        let id = rt.state.song.doc().tracks()[0].clips()[5].id();
+        rt.update(|s, _| {
+            s.notes.step_cursor = Some((id, 14400));
+        });
+        rt.frame(0.016);
+        rt.click("notes-clip-next");
+        rt.frame(0.016);
+        assert_eq!((rt.state.track, rt.state.clip), (0, 6));
+        let clip = rt.state.song.doc().tracks()[0].clips()[6].clone();
+        let len = Controller::midi_grid(&clip).expect("midi").bars * BAR;
+        assert_eq!(
+            step_tick(&rt.state, &clip),
+            len.min(14400),
+            "the carried cursor clamps at the destination clip end ({len})"
+        );
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some("notes-step-insert") && e.disabled),
+            "the clamped cursor sits on the visible stop: insert disabled"
+        );
+        // And at the first clip, prev disables symmetrically.
+        rt.update(|s, _| s.select_clip(0, 0));
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.key.as_deref() == Some("notes-clip-prev") && e.disabled),
+            "no editable clip before the first one: prev disables"
+        );
         Ok(())
     }
 }
