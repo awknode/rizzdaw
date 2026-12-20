@@ -163,13 +163,28 @@ impl Snapshot {
             .map(|(id, buf)| (*id, buf.as_mut_slice()))
             .collect();
         let (mut left, mut right) = ([0.; BLOCK], [0.; BLOCK]);
+        let include_master = sinks.iter().any(|sink| sink.tap.is_none());
+        let mut levels = rizz_engine::MasterLevels::default();
         progress.begin()?;
         for offset in (0..frames.end).step_by(BLOCK) {
             progress.check()?;
             let n = BLOCK.min(frames.end - offset);
-            renderer
-                .render_taps_block(&mut left[..n], &mut right[..n], &mut taps)
-                .map_err(anyhow::Error::msg)?;
+            if include_master {
+                let block = renderer
+                    .render_measured_block(
+                        &mut left[..n],
+                        &mut right[..n],
+                        &mut taps,
+                        frames.start.saturating_sub(offset),
+                    )
+                    .map_err(anyhow::Error::msg)?;
+                levels.peak = levels.peak.max(block.peak);
+                levels.clipped += block.clipped;
+            } else {
+                renderer
+                    .render_taps_block(&mut left[..n], &mut right[..n], &mut taps)
+                    .map_err(anyhow::Error::msg)?;
+            }
             ensure!(
                 renderer.engine_mut().position_samples() == (offset + n) as i64,
                 "offline engine fault"
@@ -187,6 +202,9 @@ impl Snapshot {
             progress.rendered(offset + n, frames.end);
         }
         self.check_devices(&plan)?;
+        if include_master {
+            progress.master(levels);
+        }
         progress.flush()?;
         for mut sink in sinks {
             progress.check()?;

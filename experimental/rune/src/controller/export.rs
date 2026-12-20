@@ -278,6 +278,7 @@ impl Snapshot {
         let mut dither = Dither(0x5DEE_CE66_2B58_1D01);
         let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
         let mut post = [[0.0; 2]; BLOCK];
+        let mut levels = rizz_engine::MasterLevels::default();
         // Delay the tap on the master clock *before* trimming. Only the
         // intersection of the leading silence and requested range is written.
         for _ in frames.start..delay.min(frames.end) {
@@ -292,7 +293,16 @@ impl Snapshot {
                     .render_with_track_into(id, &mut left[..n], &mut right[..n], &mut post[..n])
                     .map_err(anyhow::Error::msg)?;
             } else {
-                renderer.render_into(&mut left[..n], &mut right[..n]);
+                let block = renderer
+                    .render_measured_block(
+                        &mut left[..n],
+                        &mut right[..n],
+                        &mut [],
+                        frames.start.saturating_sub(offset),
+                    )
+                    .map_err(anyhow::Error::msg)?;
+                levels.peak = levels.peak.max(block.peak);
+                levels.clipped += block.clipped;
             }
             let engine = renderer.engine_mut();
             ensure!(
@@ -311,6 +321,9 @@ impl Snapshot {
             progress.rendered(offset + n, frames.end);
         }
         self.check_devices(&plan)?;
+        if track.is_none() {
+            progress.master(levels);
+        }
         progress.flush()
     }
 
@@ -613,6 +626,49 @@ mod tests {
     }
 
     #[test]
+    fn master_gain_after_limiter_reports_only_delivered_samples() -> Result<()> {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        let folder = Folder::new()?;
+        let mut ctl = folder.open()?;
+        let target = DeviceTarget::Master;
+        let id = ctl.insert_builtin(target, 0, BuiltinKind::Limiter)?;
+        ctl.set_builtin_param(target, id, "drive_db", 24.)?;
+        ctl.set_builtin_param(target, id, "ceiling_db", -1.)?;
+        ctl.set_master_volume(0.)?;
+        let measure = |ctl: &DocumentController, name: &str, range| -> Result<_> {
+            let progress = ExportProgress::default();
+            let job = ctl.export_wav_tracked_to(
+                &folder.0.join(name),
+                range,
+                WavDepth::Float32,
+                progress.clone(),
+            )?;
+            let path = job.join().expect("export worker")?;
+            Ok((path, progress.completed_master().context("no master peak")?))
+        };
+        let range = WavRange::Ticks(1, 961);
+        let (_, unity) = measure(&ctl, "unity.wav", range)?;
+        assert_eq!(unity.clipped, 0);
+        assert!(unity.peak > 0.51 && unity.peak < 1., "{unity:?}");
+        ctl.set_master_volume(6.)?;
+        let (wav, raised) = measure(&ctl, "raised.wav", range)?;
+        assert!(raised.clipped > 0 && raised.peak > 1., "{raised:?}");
+        assert!((raised.peak - unity.peak * 10_f32.powf(6. / 20.)).abs() < 0.001);
+        let progress = ExportProgress::default();
+        let set = ctl
+            .export_delivery_tracked_to(&folder.0, range, WavDepth::Float32, progress.clone())?
+            .join()
+            .expect("delivery worker")?;
+        assert_eq!(progress.completed_master(), Some(raised));
+        assert_eq!(fs::read(wav)?, fs::read(set.join("Master.wav"))?);
+        // Middle gap, after the limiter's lookahead. Earlier loud audio is
+        // still processed for state but is not part of this measurement.
+        let (_, gap) = measure(&ctl, "gap.wav", WavRange::Ticks(1001, 1801))?;
+        assert_eq!(gap, rizz_engine::MasterLevels::default());
+        Ok(())
+    }
+
+    #[test]
     fn cancelled_mix_and_set_never_publish_even_after_flush() -> Result<()> {
         let folder = Folder::new()?;
         let path = folder.0.join("late.wav");
@@ -620,11 +676,16 @@ mod tests {
         let result = publish_tracked(&path, &progress, |out| {
             progress.begin()?;
             out.write_all(b"staging")?;
+            progress.master(rizz_engine::MasterLevels {
+                peak: 1.5,
+                clipped: 1,
+            });
             progress.flush()?;
             assert!(progress.cancel());
             Ok(())
         });
         assert!(result.is_err());
+        assert_eq!(progress.completed_master(), None);
         assert_eq!(fs::read_dir(&folder.0)?.count(), 0);
         let ctl = folder.open()?;
         let count = fs::read_dir(&folder.0)?.count();

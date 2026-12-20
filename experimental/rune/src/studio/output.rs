@@ -338,8 +338,24 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
                 .to_string_lossy()
                 .into_owned();
             s.output.last = Some(path);
+            let level = s
+                .output
+                .progress
+                .completed_master()
+                .map_or_else(String::new, |m| {
+                    if m.clipped > 0 {
+                        format!(
+                            "MASTER CLIP · {} samples · lower master gain  ·  ",
+                            m.clipped
+                        )
+                    } else if m.peak > 0. {
+                        format!("Master peak {:.2} dBFS  ·  ", 20. * m.peak.log10())
+                    } else {
+                        "Silent master  ·  ".into()
+                    }
+                });
             format!(
-                "Rendered in {:.2} s  ·  {name}",
+                "Rendered in {:.2} s  ·  {level}{name}",
                 s.output.progress.elapsed().as_secs_f64()
             )
         }
@@ -481,7 +497,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             && let Some(phases) = s.output.progress.completed_phases()
         {
             let [setup, render, save, publish] = phases.map(|d| d.as_secs_f64());
-            status = status.help(format!("Setup {setup:.3} s · Render and encode {render:.3} s · Save {save:.3} s · Publish {publish:.3} s"));
+            let detail = s.output.progress.completed_master().filter(|m| m.peak > 0.).map_or_else(String::new, |m| {
+                format!("Master sample peak {:+.3} dBFS before output clamp · {} clipped channel samples. Master gain follows inserts including the limiter.\n", 20. * m.peak.log10(), m.clipped)
+            });
+            status = status.help(format!("{detail}Setup {setup:.3} s · Render and encode {render:.3} s · Save {save:.3} s · Publish {publish:.3} s"));
         }
         panel = panel.child(status);
     }

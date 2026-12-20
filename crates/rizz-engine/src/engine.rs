@@ -601,7 +601,7 @@ impl Engine {
     /// (R-RT-03). A host panic switches to silence-and-reset (§8); that last
     /// resort cannot make the panic machinery or its hook RT-safe.
     pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
-        self.process_callback(out, frames, &mut [], &mut [], None);
+        self.process_callback(out, frames, &mut [], &mut [], None, None);
     }
 
     /// Like [`Self::process_block`], borrowing a live source for this call only.
@@ -613,7 +613,7 @@ impl Engine {
         frames: usize,
         source: &mut dyn TrackMonitor,
     ) -> bool {
-        self.process_callback(out, frames, &mut [], &mut [], Some(source))
+        self.process_callback(out, frames, &mut [], &mut [], Some(source), None)
     }
 
     /// Like [`Self::process_block`], also reporting each frame's source
@@ -627,7 +627,7 @@ impl Engine {
         frames: usize,
         positions: &mut [i64],
     ) {
-        self.process_callback(out, frames, &mut [], positions, None);
+        self.process_callback(out, frames, &mut [], positions, None, None);
     }
 
     /// The optional offline tap borrows its destination for this call only.
@@ -637,7 +637,7 @@ impl Engine {
         frames: usize,
         mut tap: Option<(TrackId, &mut [[f32; 2]])>,
     ) {
-        self.process_with_taps(out, frames, tap.as_mut_slice());
+        self.process_with_taps(out, frames, tap.as_mut_slice(), None);
     }
 
     pub(crate) fn process_with_taps(
@@ -645,8 +645,9 @@ impl Engine {
         out: &mut [&mut [f32]],
         frames: usize,
         taps: &mut [(TrackId, &mut [[f32; 2]])],
+        measurement: Option<&mut crate::offline::MasterWindow>,
     ) {
-        self.process_callback(out, frames, taps, &mut [], None);
+        self.process_callback(out, frames, taps, &mut [], None, measurement);
     }
 
     fn process_callback(
@@ -656,12 +657,13 @@ impl Engine {
         taps: &mut [(TrackId, &mut [[f32; 2]])],
         positions: &mut [i64],
         source: Option<&mut dyn TrackMonitor>,
+        measurement: Option<&mut crate::offline::MasterWindow>,
     ) -> bool {
         let t0 = self.clock.now();
         positions.fill(-1);
         let frames = frames.min(out.iter().map(|c| c.len()).min().unwrap_or(0));
         let result = catch_unwind(AssertUnwindSafe(|| {
-            self.process_inner(out, frames, taps, positions, source)
+            self.process_inner(out, frames, taps, positions, source, measurement)
         }));
         let routed = match result {
             Ok(routed) => routed,
@@ -880,6 +882,7 @@ impl Engine {
         taps: &mut [(TrackId, &mut [[f32; 2]])],
         positions: &mut [i64],
         source: Option<&mut dyn TrackMonitor>,
+        mut measurement: Option<&mut crate::offline::MasterWindow>,
     ) -> bool {
         // 1. Bound both drains even under concurrent refills. Snapshot
         // commands first so plans submitted before them are visible too.
@@ -996,6 +999,11 @@ impl Engine {
             };
             routed |= process_graph(plan, rt, n, &tgain[..n], meters, time, io);
             let (ml, mr) = (&rt.master.l[..n], &rt.master.r[..n]);
+            // Offline only. Never split a processor block to measure a trim:
+            // a host or effect may depend on the original block boundaries.
+            if let Some(window) = measurement.as_deref_mut() {
+                window.observe(off, ml, mr);
+            }
             for i in 0..n {
                 let l = final_sample(ml[i], &mut clipped);
                 let r = final_sample(mr[i], &mut clipped);

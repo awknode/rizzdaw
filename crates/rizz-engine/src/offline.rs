@@ -33,6 +33,53 @@ impl std::fmt::Debug for OfflineRenderer {
     }
 }
 
+/// Linear stereo sample peak and count of over-range channel samples after
+/// all master inserts and the master fader, before the final device clamp.
+/// This is a sample measurement, not an intersample or encoded true peak.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MasterLevels {
+    pub peak: f32,
+    pub clipped: u64,
+}
+
+pub(crate) struct MasterWindow {
+    skip: usize,
+    levels: MasterLevels,
+}
+
+impl MasterWindow {
+    pub(crate) fn observe(&mut self, offset: usize, left: &[f32], right: &[f32]) {
+        let skip = self.skip.saturating_sub(offset);
+        for channel in [left, right] {
+            for &sample in channel.iter().skip(skip) {
+                let level = sample.abs();
+                if level.is_finite() {
+                    self.levels.peak = self.levels.peak.max(level);
+                    self.levels.clipped += u64::from(level > 1.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn master_trim_counts_channel_overs_across_internal_chunks() {
+    let mut window = MasterWindow {
+        skip: 3,
+        levels: MasterLevels::default(),
+    };
+    window.observe(0, &[8., -4.], &[3., 2.]);
+    window.observe(2, &[9., 1., -1.125], &[-8., -1., 1.25]);
+    window.observe(5, &[0., -1.5], &[0., 1.]);
+    assert_eq!(
+        window.levels,
+        MasterLevels {
+            peak: 1.5,
+            clipped: 3
+        }
+    );
+}
+
 impl OfflineRenderer {
     /// Creates a renderer for `plan` that calls `process_block` with
     /// `block` frames per call (`block` may exceed the plan's `max_block`).
@@ -168,12 +215,44 @@ impl OfflineRenderer {
         right: &mut [f32],
         taps: &mut [(rizz_core::TrackId, &mut [[f32; 2]])],
     ) -> Result<(), &'static str> {
+        self.capture(left, right, taps, None)
+    }
+
+    /// As [`Self::render_taps_block`], measuring only the master suffix
+    /// after `skip` frames of pre-roll in this call. DSP still runs from
+    /// the first frame of the block. Skipping the whole block returns zero.
+    ///
+    /// # Errors
+    /// Discard the block if its size, active plan or a track is invalid.
+    pub fn render_measured_block(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        taps: &mut [(rizz_core::TrackId, &mut [[f32; 2]])],
+        skip: usize,
+    ) -> Result<MasterLevels, &'static str> {
+        let mut window = MasterWindow {
+            skip,
+            levels: MasterLevels::default(),
+        };
+        self.capture(left, right, taps, Some(&mut window))?;
+        Ok(window.levels)
+    }
+
+    fn capture(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        taps: &mut [(rizz_core::TrackId, &mut [[f32; 2]])],
+        measurement: Option<&mut MasterWindow>,
+    ) -> Result<(), &'static str> {
         let n = left.len();
         if n == 0 || n > self.block || right.len() != n || taps.iter().any(|(_, buf)| buf.len() < n)
         {
             return Err("Invalid capture block size");
         }
-        self.engine.process_with_taps(&mut [left, right], n, taps);
+        self.engine
+            .process_with_taps(&mut [left, right], n, taps, measurement);
         if self.engine.is_faulted()
             || self.engine.active_plan().is_none_or(|p| {
                 p.has_paged_media() || taps.iter().any(|(id, _)| p.find_track(*id).is_none())

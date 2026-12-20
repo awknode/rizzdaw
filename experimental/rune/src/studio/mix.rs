@@ -3365,7 +3365,8 @@ fn strip(
             );
         if g.sections.pan_visible {
             body = body.child(
-                text("Output bus")
+                text("After FX")
+                    .help("Master fader follows all inserts, including the limiter. Raising it can clip the output.")
                     .font(CAPTION)
                     .color(t.secondary)
                     .absolute(13.0, PAN_Y + 5.0)

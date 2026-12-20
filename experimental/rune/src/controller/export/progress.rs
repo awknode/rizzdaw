@@ -21,6 +21,7 @@ struct State {
     saving: OnceLock<Duration>,
     publishing: OnceLock<Duration>,
     finished: OnceLock<Duration>,
+    master: OnceLock<rizz_engine::MasterLevels>,
     stage: AtomicU8,
     percent: AtomicU8,
 }
@@ -37,6 +38,7 @@ impl Default for ExportProgress {
             saving: OnceLock::new(),
             publishing: OnceLock::new(),
             finished: OnceLock::new(),
+            master: OnceLock::new(),
             stage: AtomicU8::new(PREPARING),
             percent: AtomicU8::new(0),
         }))
@@ -44,6 +46,15 @@ impl Default for ExportProgress {
 }
 
 impl ExportProgress {
+    /// Only delivered master frames. A cancelled or failed publication and
+    /// a stems-only job never yield a measurement, even after a full render.
+    pub fn completed_master(&self) -> Option<rizz_engine::MasterLevels> {
+        self.0.finished.get()?;
+        self.0.master.get().copied()
+    }
+    pub(super) fn master(&self, levels: rizz_engine::MasterLevels) {
+        let _ = self.0.master.set(levels);
+    }
     pub fn elapsed(&self) -> Duration {
         self.0
             .finished

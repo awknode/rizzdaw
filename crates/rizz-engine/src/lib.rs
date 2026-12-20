@@ -66,7 +66,7 @@ pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS, TrackMonit
 pub use handle::{Collector, EngineHandle, RetireQueue};
 pub use music_rack::{compile, recompile};
 pub use null_io::NullAudioIo;
-pub use offline::{OfflineRenderer, PagedRenderer};
+pub use offline::{MasterLevels, OfflineRenderer, PagedRenderer};
 pub use plan::{
     CompileIssue, CompileIssueKind, CompileReport, MASTER_MIX_PARAMS, MIX_PAN_SLOT,
     MIX_VOLUME_SLOT, NodeKind, PlanNode, RenderPlan, TRACK_MIX_PARAMS, VOLUME_FLOOR_DB,

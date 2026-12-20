@@ -2433,10 +2433,10 @@ impl Rack<'_> {
             s,
             slot,
             find_desc(params, "ceiling_db"),
-            "Ceiling",
+            "FX ceiling",
             hero,
             colors,
-        );
+        ).help("Applies at this insert. Later effects and fader gain can exceed the ceiling. Check the post-fader master peak.");
         let release = self.knob(
             s,
             slot,
