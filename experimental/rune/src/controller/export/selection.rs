@@ -4,6 +4,7 @@
 use super::*;
 use rizz_core::Clip;
 mod delivery;
+mod edges;
 pub(in crate::controller) mod player;
 
 const MAX_CUE_FRAMES: usize = 1_536_000;
@@ -28,6 +29,16 @@ fn prepare(
     clip: &Arc<Clip>,
     group: &[usize],
     cancel: ExportProgress,
+) -> Result<JoinHandle<Result<Cue>>> {
+    prepare_with_edges(ctl, clip, group, cancel, edges::Cut::Exact)
+}
+
+fn prepare_with_edges(
+    ctl: &DocumentController,
+    clip: &Arc<Clip>,
+    group: &[usize],
+    cancel: ExportProgress,
+    cut: edges::Cut,
 ) -> Result<JoinHandle<Result<Cue>>> {
     ensure!(
         !ctl.plugins_active() && ctl.offline_inserts() == 0,
@@ -81,6 +92,10 @@ fn prepare(
                 samples.iter().all(|ch| ch.len() == length),
                 "Incomplete audition"
             );
+            if matches!(cut, edges::Cut::Taper) {
+                edges::taper(&mut samples, rate);
+                cancel.check()?;
+            }
             Ok(Cue {
                 revision,
                 plan,
@@ -153,6 +168,22 @@ fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> 
         }
     }
     let cue = port.collect().expect("complete cue returned to owner");
+    let tapered = prepare_with_edges(
+        &ctl,
+        &clip,
+        &[2, 1],
+        ExportProgress::default(),
+        edges::Cut::Taper,
+    )?
+    .join()
+    .unwrap()?;
+    for (exact, preview) in cue.samples.iter().zip(&tapered.samples) {
+        assert_eq!(preview.len(), 16_850);
+        assert_eq!((preview[0], preview[16_849]), (0., 0.));
+        assert_eq!(&preview[240..16_610], &exact[240..16_610]);
+        assert_eq!(preview[120], exact[120] * 0.5);
+        assert_eq!(preview[16_729], exact[16_729] * 0.5);
+    }
     assert!(Arc::ptr_eq(&original, ctl.project()));
     assert_eq!(ctl.undo_stack().undo_len(), depth);
     let cancel = ExportProgress::default();

@@ -1,7 +1,7 @@
 //! Test-only output stage after normal engine processing. A caller must
 //! explicitly grant the whole callback to the cue. A partial stop, playing
 //! transport, wet monitor, or fault always retains its original output.
-use super::{Cue, DocumentController};
+use super::{Cue, DocumentController, edges};
 use rizz_engine::alloc_guard;
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::sync::{
@@ -41,10 +41,12 @@ struct Packet {
     ticket: Ticket,
     cue: Cue,
     at: usize,
+    release: Option<edges::Release>,
 }
 
 pub(super) struct Port {
     epoch: Arc<AtomicU64>,
+    release_epoch: Arc<AtomicU64>,
     send: Producer<Packet>,
     returned: Consumer<Packet>,
     outstanding: bool,
@@ -52,6 +54,7 @@ pub(super) struct Port {
 
 pub(super) struct Output {
     epoch: Arc<AtomicU64>,
+    release_epoch: Arc<AtomicU64>,
     pending: Consumer<Packet>,
     retired: Producer<Packet>,
     active: Option<Packet>,
@@ -61,15 +64,18 @@ pub(super) fn pair() -> (Port, Output) {
     let (send, pending) = RingBuffer::new(1);
     let (retired, returned) = RingBuffer::new(1);
     let epoch = Arc::new(AtomicU64::new(0));
+    let release_epoch = Arc::new(AtomicU64::new(0));
     (
         Port {
             epoch: epoch.clone(),
+            release_epoch: release_epoch.clone(),
             send,
             returned,
             outstanding: false,
         },
         Output {
             epoch,
+            release_epoch,
             pending,
             retired,
             active: None,
@@ -78,6 +84,13 @@ pub(super) fn pair() -> (Port, Output) {
 }
 
 impl Port {
+    // Only an explicit preview release may fade. A transport command,
+    // replaced device, changed document or new key always preempts it.
+    pub(super) fn release(&self) {
+        self.release_epoch
+            .store(self.epoch.load(Ordering::Acquire), Ordering::Release);
+    }
+
     fn cancel(&self) -> u64 {
         self.epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
     }
@@ -95,6 +108,7 @@ impl Port {
         let [l, r] = &cue.samples;
         if self.outstanding
             || ticket.epoch != self.epoch.load(Ordering::Acquire)
+            || ticket.epoch == self.release_epoch.load(Ordering::Acquire)
             || ticket.stream != now
             || cue.revision != now.revision
             || cue.plan != now.plan
@@ -106,7 +120,15 @@ impl Port {
         {
             return false;
         }
-        self.outstanding = self.send.push(Packet { ticket, cue, at: 0 }).is_ok();
+        self.outstanding = self
+            .send
+            .push(Packet {
+                ticket,
+                cue,
+                at: 0,
+                release: None,
+            })
+            .is_ok();
         self.outstanding
     }
 
@@ -156,14 +178,28 @@ impl Output {
             self.retire();
             return 0;
         }
-        let n = left.len().min(a.len() - packet.at);
+        if packet.release.is_none()
+            && packet.ticket.epoch == self.release_epoch.load(Ordering::Acquire)
+        {
+            // A cancelled queued cue must never start with a lone attack.
+            if packet.at == 0 {
+                self.retire();
+                return 0;
+            }
+            packet.release = Some(edges::Release::new(packet.at, a.len(), stream.rate));
+        }
+        let stop = packet.release.map_or(a.len(), |release| release.stop);
+        let n = left.len().min(stop.saturating_sub(packet.at));
         let end = packet.at + n;
         left[..n].copy_from_slice(&a[packet.at..end]);
         right[..n].copy_from_slice(&b[packet.at..end]);
+        if let Some(release) = packet.release {
+            release.apply(packet.at, &mut left[..n], &mut right[..n]);
+        }
         left[n..].fill(0.);
         right[n..].fill(0.);
         packet.at = end;
-        if end == a.len() {
+        if end == stop {
             self.retire();
         }
         n
@@ -300,6 +336,70 @@ impl Bridge {
         } else {
             self.output.render(stream, false, &mut [], &mut []);
         }
+    }
+}
+
+#[test]
+fn selected_mix_cue_release_is_bounded_across_callbacks_and_yields_to_transport() {
+    assert!(alloc_guard::is_installed());
+    let stream = Stream {
+        revision: 1,
+        plan: 2,
+        device: 3,
+        rate: 48_000,
+    };
+    let cue = || Cue {
+        revision: 1,
+        plan: 2,
+        rate: 48_000,
+        samples: [vec![1.; 1000], vec![-0.5; 1000]],
+    };
+    let (mut port, mut output) = pair();
+    let ticket = port.request(stream);
+    port.release();
+    assert!(!port.publish(ticket, cue(), stream));
+    let mut render = |n: usize, parked: bool| {
+        let mut left = [0.75; 257];
+        let mut right = [-0.125; 257];
+        let copied = alloc_guard::assert_no_alloc(|| {
+            output.render(stream, parked, &mut left[..n], &mut right[..n])
+        });
+        if copied == 0 {
+            assert_eq!(left, [0.75; 257]);
+            assert_eq!(right, [-0.125; 257]);
+        } else {
+            assert!(
+                left[..n]
+                    .iter()
+                    .zip(&right[..n])
+                    .all(|(&a, &b)| b == -0.5 * a)
+            );
+            assert!(left[copied..n].iter().all(|&x| x == 0.));
+        }
+        (copied, left)
+    };
+    let ticket = port.request(stream);
+    assert!(port.publish(ticket, cue(), stream));
+    port.release();
+    assert_eq!(render(17, true).0, 0);
+    assert!(port.collect().is_some());
+    for interrupt in [false, true] {
+        let ticket = port.request(stream);
+        assert!(port.publish(ticket, cue(), stream));
+        assert_eq!(render(31, true).0, 31);
+        port.release();
+        let (n, l) = render(61, true);
+        assert_eq!((n, l[0], l[60]), (61, 1., 0.84375));
+        assert!(port.collect().is_none());
+        port.release(); // no extension or restart
+        if interrupt {
+            assert_eq!(render(257, false).0, 0);
+        } else {
+            let (n, l) = render(257, true);
+            assert_eq!((n, l[59], l[119], l[179]), (180, 0.5, 0.15625, 0.));
+        }
+        assert!(port.collect().is_some());
+        assert_eq!(render(257, true).0, 0);
     }
 }
 
