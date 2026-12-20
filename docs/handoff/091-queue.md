@@ -8,7 +8,7 @@ Use each input independently on a compatible branch successor; report actual sou
 |---|---|
 | G | `cd41c53f559518f10e44cdec0e2eb25438d5418e` Windows Studio |
 | W | `f8053bafe23d2da66b9de05755a6b92098f614d4` combined release alignment, Room, bypass, stereo PWM and beat slicing trials |
-| P | `781ac70a699e921b86a42fd2cb9fea8988879a27` VST3 host tempo and common-cycle captions |
+| P | `709efefa77bc6f57fa82091b1fcc94b2cb305804` VST3 cutoff gesture rollback |
 | S | `a64d64eacaea4c056b1edaf845c94537e6e3b270` Windows chord inversion, degrees and release times |
 | O | `0d57db3bbaca5c42f00fd52dd21e1994b9ac1048` task/rune-r7-editor only: selected vs rehearsal frame comparison and split preview |
 | J | `14bfa80dbc1a22f8ad41bcc95c2cb3d1c8cb8ba8` combined Studio, backward search, corrected fade clamp, floating focus and cue prefix |
@@ -29,7 +29,7 @@ Use each input independently on a compatible branch successor; report actual sou
 | F | `c4399b3f339c0f1afb3e3800f036c222e4f2f160` VST3 |
 | E | `c284c6bf10e59226d66a2072e2a32a941cca919e` shared VM through matrix |
 | A | `790a4be3f1523a3abbb592c3f2eba4d774eb5b34` Lantern generator |
-| L | `e16021123758ba3be77039b1c5730589535b9bcc` shared division fit and cutoff rollback, VM `ef02fe4963de2fb66a028b598ac1bb270c8f9bc7` |
+| L | `59fad9f26a834b9a974903b0c8104b8ae6f842c6` shared cutoff pitch steps, VM `c787d0d8aa8cb48d0293f46d03f78cdca8e8b656` |
 | T | `74a13c755a6e95f081a236416aa33fc260d8164b` pre-single-pass comparator |
 | C | `251cba2fcef174b59c52d2cba01e2ea59245409e` frozen read only |
 
@@ -62,8 +62,7 @@ Independent native input → recovery → adversarial output. Separate physical 
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-HEADROOM-104 | ACTIVE | Q | [Started](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7896080399) Native compact and full mixer plus render preview. Check fixed −1 dB limiter, +6 dB fader, bypass, stem-only and last-mix label after change/Undo. No file publication from stale confirmation. | Linux |
-| QA-FADEMS-107 | READY | J | Native fade milliseconds: correct invalid text, touch opposite edge, reject overlap and change/Undo, Escape and OS blur, reopen after one valid change. Compare rounded samples at 44.1 and 48 kHz when supported. | Linux |
+| QA-FADEMS-107 | ACTIVE | Z | [Inspector dispatch](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7896319718) after HEADROOM disposition. Native fade milliseconds and clip name: retry invalid text, touch opposite edge, reject overlap and change/Undo, Escape and OS blur, reopen after one valid change. | Linux |
 | QA-DURATION-108 | READY | J | Q in Notes with typing enabled, supported 360 and unsupported 194 tick primary. Preserve group, insert a touching carried voicing and challenge stale carry. | Linux |
 | QA-ARRANGEKEY-103 | READY | V | Test arrangement keyboard edges across overlapping, locked and contiguous clips. Compare cursor placement and history after ties, held keys, focus loss and zero/end stops. | WI |
 | QA-CLIPNAME-102 | READY | W | Native rename in inspector with live typing armed. Verify text input, invalid name correction, OS blur and Undo. Reopen a renamed overlapping pair with automatic crossfades on and compare its PCM. | Linux |
@@ -88,8 +87,8 @@ VST3 playable controls → host-state integrity → native expression. Own task/
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-CUTOFFUNDO-98 | ACTIVE | P+L | [Mount cutoff rollback](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7895993341) in host gesture termination. Restore implicit defaults without materializing an explicit override, ignore stale replacements and balance begin/end on cancel. | IF |
-| PL-FITCYCLE-99 | READY | P+L | Offer exact beat-span and cycle-count entry for a synced LFO using the shared fit query. Show adjacent alternatives without writing on a miss; commit one explicit division with a single host gesture. | IF |
+| PL-FITCYCLE-99 | ACTIVE | P+L | [Next assignment](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7896268662) Exact beat-span and cycle-count entry for a synced LFO using the shared fit query. Show adjacent alternatives without writing on a miss; commit one explicit division with a single host gesture. | IF |
+| PL-KEYFREQ-100 | READY | P+L | Integrate keyboard cutoff pitch steps with bounded host automation. Reject endpoint overflow without emitting gestures and restore sparse representation on cancellation. | IF |
 | PL-STATERETURN-97 | READY | P | Invalidate pending synchronized conversion when host state is restored with matching displayed controls but a different patch generation. Exercise stale confirmation and fresh retry. | QA |
 | PL-PITCH-72 | READY | F+E | Install composite pitch entry with signed cents and one host gesture per commit. | QA |
 | PL-RULER-73 | READY | F+E | Render envelope time ruler from shared geometry across resize; preserve drag bounds. | IF |
@@ -112,8 +111,8 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-KEYFREQ-65 | ACTIVE | L | [Add keyboard cutoff pitch steps](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7895921077) in semitones or octaves. Preserve the initial cents offset, report endpoint refusal and cancel against the original sparse representation. | Hosts |
-| IF-FITPAIR-66 | READY | L | Preview the synchronized period pair satisfying two cycle counts over one shared beat span. Refuse partial application, recheck stale host edits and report the shortest common repeat. | Hosts |
+| IF-FITPAIR-66 | ACTIVE | L | [Preview synchronized periods](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7896232377) satisfying two cycle counts over one shared beat span. Refuse partial application, recheck stale host edits and report the shortest common repeat. | Hosts |
+| IF-CUTOFFNOTE-67 | READY | L | Expose the nearest equal-tempered note and signed cents for canonical cutoff values. Include tie handling, sparse defaults, frequency endpoints and shared display vectors. | Hosts |
 | IF-BANKERR-41 | READY | E | Specific portable-session vs raw patch import diagnostics with malformed envelope and empty-set vectors. | Hosts |
 | IF-PATCHDIFF-42 | READY | E | Filterable edited controls grouped by voice/oscillator/filter with canonical physical old and new values. | Plugin |
 | IF-BEND-43 | READY | E | Shared bend display from normalized input, center detent, semitones, cents and accessibility descriptions. | Hosts |
