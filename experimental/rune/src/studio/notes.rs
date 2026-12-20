@@ -41,6 +41,9 @@ struct NotesTiers {
     /// release readout and the inversion control with verified clearance
     /// before the right-anchored velocity cluster.
     wide: bool,
+    /// w >= 1420 with the strip visible: the octave pair completes the
+    /// band ahead of the velocity label with verified clearance.
+    octave: bool,
     /// Visible rows: three octaves at full height, two when compact, one
     /// when cramped — the viewport contract yields rows to the panel before
     /// it ever lets them overlap or escape.
@@ -247,6 +250,10 @@ pub struct State {
     /// Chord inversion for stamping: 0 root position, 1 first, 2 second.
     /// Session-only like the shape itself - never document state.
     inversion: Option<u8>,
+    /// Octave offset of the step voicing in whole octaves, independent of
+    /// the key so shifting never corrupts the root pitch itself; `None`
+    /// is zero. Session-only like the inversion.
+    step_octave: Option<i8>,
     /// Pitch of the next step-inserted note; `None` is middle C (60).
     step_key: Option<u8>,
     /// Duration of the next step-inserted note in ticks, always one of
@@ -984,6 +991,45 @@ fn inversion_intervals(shape: ChordShape, inversion: u8) -> Vec<u8> {
     voiced
 }
 
+/// Whether shifting the voicing of `shape` at `inversion` rooted at `key`
+/// by `shift` semitones keeps every tone inside the MIDI pitch range. The
+/// move is all-or-nothing: one inverted tone overflowing disables the
+/// whole action, and the exact boundary - a tone landing on 0 or 127 -
+/// still writes.
+fn octave_shift_fits(key: u8, shape: ChordShape, inversion: u8, octave: i8, shift: i16) -> bool {
+    let base = i32::from(key) + i32::from(octave) * 12;
+    inversion_intervals(shape, inversion)
+        .iter()
+        .all(|interval| {
+            let tone = base + i32::from(*interval) + i32::from(shift);
+            (0..=127).contains(&tone)
+        })
+}
+
+/// The exact absolute tones of the armed voicing right now, before the
+/// write-fit check: every pitch the octave controls reveal.
+fn voicing_tones(s: &Studio) -> Vec<u8> {
+    let key = s.notes.step_key.unwrap_or(60);
+    let octave = i32::from(s.notes.step_octave.unwrap_or(0)) * 12;
+    match s.notes.chord {
+        None => {
+            let tone = i32::from(key) + octave;
+            (0..=127)
+                .contains(&tone)
+                .then_some(tone as u8)
+                .into_iter()
+                .collect()
+        }
+        Some(shape) => inversion_intervals(shape, s.notes.inversion.unwrap_or(0))
+            .iter()
+            .filter_map(|interval| {
+                let tone = i32::from(key) + octave + i32::from(*interval);
+                (0..=127).contains(&tone).then_some(tone as u8)
+            })
+            .collect(),
+    }
+}
+
 /// What Insert would write right now: the single configured tone, or every
 /// tone of the armed chord. `None` when any part of the shape cannot write -
 /// outside the clip or past the pitch ceiling - so the control, the ghost
@@ -999,14 +1045,17 @@ fn insert_tones(s: &Studio, bars: i64, tick: i64) -> Option<Vec<u8>> {
     if !step_insert_fits(bars, tick, write_duration) {
         return None;
     }
+    let octave = s.notes.step_octave.unwrap_or(0);
     match s.notes.chord {
-        None => Some(vec![key]),
+        None => {
+            let tone = i32::from(key) + i32::from(octave) * 12;
+            (0..=127).contains(&tone).then_some(vec![tone as u8])
+        }
         Some(shape) => inversion_intervals(shape, s.notes.inversion.unwrap_or(0))
             .iter()
             .map(|interval| {
-                u8::try_from(u16::from(key) + u16::from(*interval))
-                    .ok()
-                    .filter(|&tone| tone <= 127)
+                let tone = i32::from(key) + i32::from(octave) * 12 + i32::from(*interval);
+                (0..=127).contains(&tone).then_some(tone as u8)
             })
             .collect(),
     }
@@ -1124,6 +1173,7 @@ fn keep_step_config(s: &mut Studio, tx: &mut rune::Tx) -> bool {
         return false;
     };
     s.notes.step_key = Some(note.key);
+    s.notes.step_octave = None;
     s.notes.new_velocity = Some(note.velocity);
     s.notice = format!(
         "Step entry keeps {} · velocity {}",
@@ -1520,6 +1570,21 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         items.push(("notes-chord".to_owned(), true));
         if tiers.wide && s.notes.chord.is_some() {
             items.push(("notes-inversion".to_owned(), true));
+            let octave = s.notes.step_octave.unwrap_or(0);
+            let key = s.notes.step_key.unwrap_or(60);
+            let inversion = s.notes.inversion.unwrap_or(0);
+            if tiers.octave
+                && let Some(shape) = s.notes.chord
+            {
+                items.push((
+                    "notes-octave-down".to_owned(),
+                    octave_shift_fits(key, shape, inversion, octave, -12),
+                ));
+                items.push((
+                    "notes-octave-up".to_owned(),
+                    octave_shift_fits(key, shape, inversion, octave, 12),
+                ));
+            }
         }
         if tiers.gate {
             items.push(("notes-step-gate".to_owned(), true));
@@ -2222,6 +2287,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         // 940..968 of the strip's free band; the velocity cluster anchors
         // at w-380, so the band holds both from w=1400 up with margin.
         wide: !cramped && w >= 1400. * u,
+        // The octave pair extends the band to 1032; the velocity label at
+        // w-380 clears it only from w=1416 up, so the pair yields until
+        // then rather than printing under the label.
+        octave: !cramped && w >= 1420. * u,
         rows: if cramped {
             12
         } else if compact {
@@ -3480,11 +3549,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let inversion = s.notes.inversion.unwrap_or(0);
         let voiced = inversion_intervals(shape, inversion);
         let key = s.notes.step_key.unwrap_or(60);
+        let octave = i32::from(s.notes.step_octave.unwrap_or(0)) * 12;
         let names: Vec<String> = voiced
             .iter()
             .filter_map(|i| {
-                let tone = u16::from(key) + u16::from(*i);
-                (tone <= 127).then(|| pitch(tone as u8))
+                let tone = i32::from(key) + octave + i32::from(*i);
+                (0..=127).contains(&tone).then(|| pitch(tone as u8))
             })
             .collect();
         let face = ["R", "1", "2"][(inversion % 3) as usize];
@@ -3509,6 +3579,64 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(940. * u, y - 36. * u),
         );
+        if tiers.octave {
+            // The octave actions shift the whole voicing one octave each way.
+            // The entire move disables when any inverted tone would overflow -
+            // the exact boundary still writes - and each label reveals every
+            // tone of the resulting voicing, so the musician reads the exact
+            // pitches before committing. Duration and dynamics are no part of
+            // the move: it touches the voicing offset alone.
+            for (key_name, face, shift, x) in [
+                ("notes-octave-down", "8v", -12i16, 972.),
+                ("notes-octave-up", "8^", 12i16, 1004.),
+            ] {
+                let octave = s.notes.step_octave.unwrap_or(0);
+                let fits = octave_shift_fits(key, shape, inversion, octave, shift);
+                let tones: Vec<String> = voiced
+                    .iter()
+                    .filter_map(|i| {
+                        let tone = i32::from(key)
+                            + i32::from(octave) * 12
+                            + i32::from(*i)
+                            + i32::from(shift);
+                        (0..=127).contains(&tone).then(|| pitch(tone as u8))
+                    })
+                    .collect();
+                let direction = if shift > 0 { "up" } else { "down" };
+                toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(key_name, face, 28., false, move |s| {
+                        if octave_shift_fits(
+                            s.notes.step_key.unwrap_or(60),
+                            shape,
+                            s.notes.inversion.unwrap_or(0),
+                            s.notes.step_octave.unwrap_or(0),
+                            shift,
+                        ) {
+                            let octave = s.notes.step_octave.unwrap_or(0);
+                            s.notes.step_octave = Some(octave + shift as i8 / 12);
+                        }
+                    })
+                    .label(if fits {
+                        format!(
+                            "Octave {direction} - exact voicing {}. Activate to shift the voicing one octave {direction}.",
+                            tones.join(" ")
+                        )
+                    } else {
+                        format!(
+                            "Octave {direction} - unavailable: a tone of the voicing would pass the pitch {}.",
+                            if shift > 0 { "ceiling" } else { "floor" }
+                        )
+                    })
+                    .disabled(!fits),
+                    key_name,
+                    cursor_key.as_deref() == Some(key_name),
+                    p.accent,
+                )
+                .absolute(x * u, y - 36. * u),
+            );
+            }
+        }
     }
     if tiers.gate {
         // The gate separates how long the written note sounds from how far
@@ -8401,6 +8529,249 @@ mod tests {
             "the refusal names the velocity: {}",
             rt.state.notice
         );
+        Ok(())
+    }
+    /// WI-OCTAVE-84 pure math: the shift applies to every tone of the
+    /// inversion-voiced shape, and the move is exactly the boundary - the
+    /// highest tone landing on 127 or the lowest on 0 still writes.
+    #[test]
+    fn octave_shift_fits_exactly_at_the_pitch_boundaries() {
+        // Root-position major at key 60: tones 60, 64, 67 - both moves fit.
+        assert!(octave_shift_fits(60, ChordShape::Major, 0, 0, 12));
+        assert!(octave_shift_fits(60, ChordShape::Major, 0, 0, -12));
+        // The exact ceiling: a root-position major triad tops at key+7, so
+        // key 108 shifted up lands its fifth exactly on 127 and writes.
+        assert!(
+            octave_shift_fits(108, ChordShape::Major, 0, 0, 12),
+            "fifth lands on 127 exactly"
+        );
+        assert!(
+            !octave_shift_fits(109, ChordShape::Major, 0, 0, 12),
+            "fifth passes 127"
+        );
+        // The exact floor: lowest tone 12 - 12 = 0 still writes.
+        assert!(
+            octave_shift_fits(12, ChordShape::Major, 0, 0, -12),
+            "tone 0 is valid"
+        );
+        assert!(
+            !octave_shift_fits(11, ChordShape::Major, 0, 0, -12),
+            "tone -1 is not"
+        );
+        // Inversions rotate tones up: first-inversion major at key 4 voices
+        // 8, 11, 16 - the lowest inverted tone governs the down move.
+        assert!(
+            !octave_shift_fits(4, ChordShape::Major, 1, 0, -12),
+            "inverted tone underflows"
+        );
+        assert!(
+            octave_shift_fits(8, ChordShape::Major, 1, 0, -12),
+            "8-12+4=0 exactly"
+        );
+        // The key itself may pass 127 in inversion arithmetic without a
+        // sounding tone there: what matters is the voiced tones only.
+        assert!(
+            octave_shift_fits(120, ChordShape::Major, 2, 0, -12),
+            "down from a high key fits regardless of inversion"
+        );
+    }
+
+    /// WI-OCTAVE-84 integration: the octave actions shift the stamped
+    /// voicing exactly one octave, the labels reveal every exact tone, and
+    /// duration and velocity write exactly as configured.
+    #[test]
+    fn octave_actions_shift_the_stamped_voicing_exactly() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        for (key, up) in [("notes-octave-down", false), ("notes-octave-up", true)] {
+            assert!(
+                rt.find(key).is_some(),
+                "the octave {up} control mounts with the chord armed"
+            );
+        }
+        // The up control's label reveals every exact tone of the shifted
+        // voicing: C major at key 60 shifted up voices C5 E5 G5.
+        let control = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-octave-up"))
+            .expect("octave up control");
+        assert!(
+            control
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("C5 E5 G5")),
+            "the label reveals every shifted tone: {:?}",
+            control.label
+        );
+        // Configure a non-default duration and velocity, then shift up and
+        // stamp: the tones move exactly twelve semitones, nothing else.
+        rt.update(|s, _| {
+            s.notes.step_duration = Some(240);
+            s.notes.new_velocity = Some(77);
+        });
+        rt.frame(0.016);
+        rt.click("notes-octave-up");
+        rt.frame(0.016);
+        // The inversion control's voicing label follows the shift exactly -
+        // control, ghost and write never disagree.
+        let inversion_control = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-inversion"))
+            .expect("inversion control");
+        assert!(
+            inversion_control
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("C5 E5 G5")),
+            "the inversion voicing follows the octave: {:?}",
+            inversion_control.label
+        );
+        let before = step_grid(&rt.state).notes.len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert_eq!(grid.notes.len(), before + 3, "the triad stamps three tones");
+        let mut keys: Vec<u8> = grid.notes[before..].iter().map(|n| n.key).collect();
+        keys.sort();
+        assert_eq!(keys, vec![72, 76, 79], "C5 E5 G5 exactly - one octave up");
+        for note in &grid.notes[before..] {
+            assert_eq!(note.duration, 240, "the duration is preserved exactly");
+            assert_eq!(note.velocity, 77, "the dynamics are preserved exactly");
+        }
+        // Down past the root returns exactly to the unshifted voicing.
+        rt.click("notes-octave-down");
+        rt.frame(0.016);
+        let before = step_grid(&rt.state).notes.len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        let mut keys: Vec<u8> = grid.notes[before..].iter().map(|n| n.key).collect();
+        keys.sort();
+        assert_eq!(keys, vec![60, 64, 67], "back to C4 E4 G4 exactly");
+        Ok(())
+    }
+
+    /// WI-OCTAVE-84 boundaries: the entire move disables when any inverted
+    /// tone would overflow, and the disabled control says why.
+    #[test]
+    fn octave_moves_disable_when_any_tone_would_overflow() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        // A high key: C major at 120 voices 120, 124, 127 - octave up would
+        // push every tone over, so the move disables entirely.
+        rt.update(|s, _| s.notes.step_key = Some(120));
+        rt.frame(0.016);
+        let up = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-octave-up"))
+            .expect("octave up control");
+        assert!(up.disabled, "octave up disables at the ceiling");
+        assert!(
+            !up.disabled || up.label.as_deref().is_some_and(|l| !l.is_empty()),
+            "the disabled control still explains itself"
+        );
+        // The down move still fits and writes exactly.
+        let down = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-octave-down"))
+            .expect("octave down control");
+        assert!(!down.disabled, "octave down still fits from 120");
+        // A low key with an inversion: first inversion at key 2 voices
+        // 6, 9, 14 - octave down underflows the lowest inverted tone.
+        rt.update(|s, _| {
+            s.notes.step_key = Some(2);
+            s.notes.inversion = Some(1);
+        });
+        rt.frame(0.016);
+        let down = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-octave-down"))
+            .expect("octave down control");
+        assert!(
+            down.disabled,
+            "octave down disables on the inverted underflow"
+        );
+        let up = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-octave-up"))
+            .expect("octave up control");
+        assert!(!up.disabled, "octave up still fits from the floor");
+        Ok(())
+    }
+
+    /// WI-OCTAVE-84 geometry: the pair mounts exactly at its verified
+    /// width boundary and yields below it rather than printing under the
+    /// velocity label.
+    #[test]
+    fn octave_pair_yields_below_its_verified_width() -> anyhow::Result<()> {
+        for (w, expect) in [(1400., false), (1419., false), (1420., true), (1920., true)] {
+            let mut rt = studio_runtime_sized(w, 1080.)?;
+            rt.frame(0.);
+            rt.click("notes-chord");
+            rt.frame(0.016);
+            assert_eq!(
+                rt.find("notes-octave-up").is_some(),
+                expect,
+                "octave pair at w={w}"
+            );
+            // Inversion has its own wider band and stays mounted
+            // throughout - the pair alone yields.
+            assert!(
+                rt.find("notes-inversion").is_some(),
+                "inversion stays at w={w}"
+            );
+        }
+        // At the exact boundary the pair clears every text and control in
+        // its row (structural containers enclose it legitimately).
+        let mut rt = studio_runtime_sized(1420., 1080.)?;
+        rt.frame(0.);
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        let elements = rt.elements();
+        for key in ["notes-octave-down", "notes-octave-up"] {
+            let mine = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .expect("octave control");
+            for other in &elements {
+                let structural = matches!(
+                    other.key.as_deref(),
+                    Some("notes-toolbar") | Some("notes-editor") | Some("notes-panel")
+                ) || other.key.as_deref() == Some(key);
+                // The control's own face text renders inside it - child
+                // content, not a collision.
+                let contained = other.rect[0] >= mine.rect[0]
+                    && other.rect[1] >= mine.rect[1]
+                    && other.rect[0] + other.rect[2] <= mine.rect[0] + mine.rect[2]
+                    && other.rect[1] + other.rect[3] <= mine.rect[1] + mine.rect[3];
+                if (other.text.is_some() || other.key.is_some())
+                    && !structural
+                    && !contained
+                    && !std::ptr::eq(other, mine)
+                {
+                    let overlap = mine.rect[0] < other.rect[0] + other.rect[2]
+                        && other.rect[0] < mine.rect[0] + mine.rect[2]
+                        && mine.rect[1] < other.rect[1] + other.rect[3]
+                        && other.rect[1] < mine.rect[1] + mine.rect[3];
+                    assert!(
+                        !overlap,
+                        "{key} overlaps {:?}/{:?} at the boundary",
+                        other.key.as_deref(),
+                        other.text.as_deref()
+                    );
+                }
+            }
+        }
         Ok(())
     }
 }
