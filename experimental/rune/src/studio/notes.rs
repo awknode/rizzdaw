@@ -297,6 +297,8 @@ pub struct State {
     length_entry: Option<LengthEntry>,
     /// Strum-entry draft for the multi-selection, open only while edited.
     strum_entry: Option<RepeatEntry>,
+    /// Accent-entry draft for the multi-selection, open only while edited.
+    accent_entry: Option<RepeatEntry>,
     /// Repeat-entry draft for the selected note, open only while edited.
     /// The copies validate as a whole before anything writes.
     repeat_entry: Option<RepeatEntry>,
@@ -497,6 +499,10 @@ fn open_length_entry(s: &mut Studio, tx: &mut Tx) {
     let mut edit = TextEdit::new(duration.to_string());
     edit.anchor = 0;
     edit.focus = edit.text.len();
+    s.notes.repeat_entry = None;
+    s.notes.ratchet_entry = None;
+    s.notes.strum_entry = None;
+    s.notes.accent_entry = None;
     s.notes.length_entry = Some(LengthEntry { edit, error: false });
     tx.focus("notes-length-entry".to_owned(), false);
     tx.select_all_text("notes-length-entry");
@@ -749,6 +755,8 @@ fn open_ratchet_entry(s: &mut Studio, tx: &mut Tx) -> bool {
     }
     s.notes.length_entry = None;
     s.notes.repeat_entry = None;
+    s.notes.strum_entry = None;
+    s.notes.accent_entry = None;
     s.notes.ratchet_entry = Some(RepeatEntry {
         edit: TextEdit::new(String::new()),
         error: false,
@@ -855,6 +863,8 @@ fn open_repeat_entry(s: &mut Studio, tx: &mut Tx) -> bool {
     }
     s.notes.length_entry = None;
     s.notes.ratchet_entry = None;
+    s.notes.strum_entry = None;
+    s.notes.accent_entry = None;
     s.notes.repeat_entry = Some(RepeatEntry {
         edit: TextEdit::new(String::new()),
         error: false,
@@ -910,6 +920,7 @@ fn select(s: &mut Studio, index: usize) {
     s.notes.repeat_entry = None;
     s.notes.ratchet_entry = None;
     s.notes.strum_entry = None;
+    s.notes.accent_entry = None;
     s.notes.unison.clear();
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
@@ -1544,6 +1555,14 @@ fn submit_strum_entry(s: &mut Studio, tx: &mut Tx) {
     let moves: Vec<(usize, i64)> = plan.iter().map(|(i, start, _)| (*i, *start)).collect();
     s.run(|ctl| ctl.strum_notes(&source, &moves));
     if s.notice.is_empty() {
+        // The write replaces the clip's Arc: re-anchor the primary against
+        // it exactly where it was - the move never reorders indices - so
+        // the whole spread set stays a live selection rather than orphaning
+        // against the retired Arc. The unison extras are plain indices and
+        // need no anchoring.
+        if let Some((_, i)) = s.notes.selected.clone() {
+            s.notes.selected = current(s).map(|c| (Arc::downgrade(c), i));
+        }
         let lowest = plan
             .iter()
             .min_by_key(|(_, start, _)| *start)
@@ -1569,6 +1588,170 @@ fn submit_strum_entry(s: &mut Studio, tx: &mut Tx) {
     tx.instant();
 }
 
+/// Why an accent refuses. The batch always refuses as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AccentRejection {
+    /// The entry is not a step count plus a signed velocity offset.
+    Malformed,
+    /// Some resulting velocity would pass the 1..=127 range.
+    OutOfRange,
+}
+
+/// The exact velocities an accent writes: simultaneous onsets collapse
+/// into one rhythmic step, the steps count from 1 in time order, and
+/// every nth step's voices all move by the signed offset. Positions are
+/// the literal reading - every 2nd accents steps 2, 4, 6 - so the first
+/// step accents only when the count is 1. Any voice landing outside
+/// 1..=127 refuses the whole batch; boundaries write exactly. A count
+/// beyond the selection is no error - nothing is the nth step.
+fn accent_plan(
+    notes: &[rizzdaw_rune::controller::Note],
+    members: &[usize],
+    every: i64,
+    offset: i64,
+) -> Result<Vec<(usize, u8)>, AccentRejection> {
+    if every < 1 || members.is_empty() {
+        return Err(AccentRejection::Malformed);
+    }
+    // Group member indices by onset exactly: simultaneous attacks are one
+    // rhythmic step however many voices it carries.
+    let mut steps: std::collections::BTreeMap<i64, Vec<usize>> = std::collections::BTreeMap::new();
+    for &index in members {
+        let Some(note) = notes.get(index) else {
+            return Err(AccentRejection::Malformed);
+        };
+        steps.entry(note.start).or_default().push(index);
+    }
+    let mut plan = Vec::new();
+    for (position, (_, voices)) in steps.iter().enumerate() {
+        let position = position as i64 + 1;
+        if position % every != 0 {
+            continue;
+        }
+        for &index in voices {
+            let velocity = i64::from(notes[index].velocity) + offset;
+            if !(1..=127).contains(&velocity) {
+                return Err(AccentRejection::OutOfRange);
+            }
+            plan.push((index, velocity as u8));
+        }
+    }
+    plan.sort_by_key(|(i, _)| *i);
+    Ok(plan)
+}
+
+/// Parse the accent draft: a positive step count and a signed velocity
+/// offset, exactly two tokens.
+fn parse_accent(text: &str) -> Result<(i64, i64), AccentRejection> {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    if tokens.len() != 2 {
+        return Err(AccentRejection::Malformed);
+    }
+    let every = tokens[0]
+        .parse::<i64>()
+        .map_err(|_| AccentRejection::Malformed)?;
+    let offset = tokens[1]
+        .parse::<i64>()
+        .map_err(|_| AccentRejection::Malformed)?;
+    if every < 1 {
+        return Err(AccentRejection::Malformed);
+    }
+    Ok((every, offset))
+}
+
+/// Open the accent draft for the multi-selection. Without a gathered set
+/// the key explains itself instead of opening.
+fn open_accent_entry(s: &mut Studio, tx: &mut Tx) -> bool {
+    if current(s).is_none() {
+        return false;
+    }
+    if s.notes.unison.is_empty() {
+        let has_selection = current(s)
+            .and_then(|clip| selected_note_index(s, clip))
+            .is_some();
+        if has_selection {
+            s.notice = "Accent works on a gathered attack set - press U first".into();
+            tx.instant();
+            return true;
+        }
+        return false;
+    }
+    s.notes.length_entry = None;
+    s.notes.repeat_entry = None;
+    s.notes.ratchet_entry = None;
+    s.notes.strum_entry = None;
+    s.notes.accent_entry = Some(RepeatEntry {
+        edit: TextEdit::new(String::new()),
+        error: false,
+    });
+    tx.focus("notes-accent-entry".to_owned(), false);
+    true
+}
+
+/// The accent writes every voice of every nth step or nothing at all.
+/// Velocities never reorder the grid, so the selection carries across.
+fn submit_accent_entry(s: &mut Studio, tx: &mut Tx) {
+    let Some(entry) = s.notes.accent_entry.take() else {
+        return;
+    };
+    let resolved = current(s).and_then(|clip| {
+        Controller::midi_grid(clip).ok()?;
+        Some(clip.clone())
+    });
+    let Some(source) = resolved else {
+        return;
+    };
+    let members = s.notes.unison_selection();
+    let planned = match parse_accent(&entry.edit.text) {
+        Err(rejection) => Err(rejection),
+        Ok((every, offset)) => match Controller::midi_grid(&source) {
+            Ok(grid) => accent_plan(&grid.notes, &members, every, offset),
+            Err(_) => Err(AccentRejection::Malformed),
+        },
+    };
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(rejection) => {
+            s.notice = match rejection {
+                AccentRejection::Malformed => "Accent is a step count and a signed velocity offset, like 2 -10 or 4 20 · nothing was written".to_owned(),
+                AccentRejection::OutOfRange => "The accent would push a voice out of the velocity range - use a smaller offset · nothing was written".to_owned(),
+            };
+            s.notes.accent_entry = Some(RepeatEntry {
+                edit: entry.edit,
+                error: true,
+            });
+            tx.focus("notes-accent-entry".to_owned(), false);
+            tx.instant();
+            return;
+        }
+    };
+    if plan.is_empty() {
+        s.notice = "No attack in the selection is the nth step - nothing was written".into();
+        tx.focus("notes-toolbar".to_owned(), false);
+        tx.instant();
+        return;
+    }
+    let accented = plan.len();
+    s.run(|ctl| ctl.set_note_velocities(&source, &plan));
+    if s.notice.is_empty() {
+        // Velocity writes replace the clip's Arc but never reorder indices:
+        // re-anchor the primary exactly where it was so the spread set
+        // survives the stroke and further passes chain onto it.
+        if let Some((_, i)) = s.notes.selected.clone() {
+            s.notes.selected = current(s).map(|c| (Arc::downgrade(c), i));
+        }
+        s.notice = format!("Accented {accented} voices exactly");
+        tx.focus("notes-toolbar".to_owned(), false);
+    } else {
+        s.notes.accent_entry = Some(RepeatEntry {
+            edit: entry.edit,
+            error: true,
+        });
+        tx.focus("notes-accent-entry".to_owned(), false);
+    }
+    tx.instant();
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
@@ -1589,6 +1772,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == "l" => return loop_from_selected_note(s, tx),
         rune::Key::Text(ref key) if key == "u" => return unison_attacks(s, tx),
         rune::Key::Text(ref key) if key == "s" => return open_strum_entry(s, tx),
+        rune::Key::Text(ref key) if key == "a" => return open_accent_entry(s, tx),
         rune::Key::Text(ref key) if key == "n" => {
             step_rest(s);
             tx.instant();
@@ -3094,7 +3278,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval.{}{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval; A accents every nth attack of the set.{}{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -4284,6 +4468,57 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.label(line, 11., 550., p.dim)
                     .key("notes-strum-preview")
                     .absolute(830. * u, y + 5. * u),
+            );
+        }
+        if let Some(entry) = &s.notes.accent_entry {
+            let error = entry.error;
+            let t = match s.style {
+                super::Style::Precision => Direction::Precision,
+                super::Style::Instrument => Direction::Instrument,
+                super::Style::Minimal => Direction::Technical,
+            }
+            .tokens();
+            panel = panel.child(
+                rune::text_input(&entry.edit, TextStyle::new(11., 600.).mono().lh(14.))
+                    .key("notes-accent-entry")
+                    .label("Accent step count and velocity offset")
+                    .single_line()
+                    .size(120. * u, 22. * u)
+                    .padding(3.0)
+                    .color(t.text)
+                    .fill(t.background)
+                    .radius(3.0)
+                    .border(1.0, if error { t.danger } else { t.accent })
+                    .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
+                    .help(if error {
+                        "A step count and signed velocity offset, like 2 -10. Correct it, or press Escape to cancel."
+                    } else {
+                        "Type the step count and signed velocity offset, then Enter. Simultaneous attacks count as one step and move together."
+                    })
+                    .on_edit(|s: &mut Studio| {
+                        &mut s
+                            .notes
+                            .accent_entry
+                            .as_mut()
+                            .expect("accent entry field exists only while editing")
+                            .edit
+                    })
+                    .on_submit(submit_accent_entry)
+                    .on_focus_change(move |s: &mut Studio, focused, _| {
+                        if !focused {
+                            s.notes.accent_entry = None;
+                        }
+                    })
+                    .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
+                        if event.key == rune::Key::Escape {
+                            s.notes.accent_entry = None;
+                            tx.focus("notes-toolbar".to_owned(), false);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .absolute(690. * u, y),
             );
         }
         if let Some(entry) = &s.notes.strum_entry {
@@ -8021,6 +8256,254 @@ mod tests {
         assert!(
             rt.find("notes-strum-entry").is_some(),
             "the entry reopens for correction"
+        );
+        Ok(())
+    }
+
+    /// WI-ACCENT-93 pure math: simultaneous onsets collapse into one
+    /// rhythmic step, the nth counting is exact, every voice is retained,
+    /// and out-of-range results refuse before writing.
+    #[test]
+    fn accent_plan_math_collapses_onsets_and_counts_exactly() {
+        let notes = vec![
+            // Two voices share onset 0 - one rhythmic step, both retained.
+            rizzdaw_rune::controller::Note {
+                start: 0,
+                duration: 240,
+                key: 60,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 0,
+                duration: 240,
+                key: 64,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 240,
+                duration: 240,
+                key: 67,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 72,
+                velocity: 90,
+            },
+        ];
+        let members = vec![0, 1, 2, 3];
+        // Every 2nd step: position 2 counting from 1 - the shared onset 0
+        // is position 1 exactly once, and only three distinct steps exist.
+        let plan = accent_plan(&notes, &members, 2, 20).expect("plan");
+        assert_eq!(
+            plan,
+            vec![(2, 110u8)],
+            "position 2 accents, counting the doubled onset once"
+        );
+        // Every 1st accents every step and retains every voice: the doubled
+        // onset contributes both indices.
+        let plan = accent_plan(&notes, &members, 1, -30).expect("plan");
+        assert_eq!(
+            plan,
+            vec![(0, 60u8), (1, 60u8), (2, 60u8), (3, 60u8)],
+            "every voice of every step moves together"
+        );
+        // Every 3rd of the three distinct steps accents position 3 alone:
+        // onset 480, the fourth index.
+        let plan = accent_plan(&notes, &members, 3, 5).expect("plan");
+        assert_eq!(plan, vec![(3, 95u8)], "position 3 exactly");
+        // A step count beyond the selection accents nothing but is no error.
+        let plan = accent_plan(&notes, &members, 9, 5).expect("plan");
+        assert!(plan.is_empty(), "no ninth step exists");
+        // Out of range in either direction refuses the whole batch.
+        assert!(
+            accent_plan(&notes, &members, 1, 40).is_err(),
+            "90 + 40 passes the ceiling"
+        );
+        assert!(
+            accent_plan(&notes, &members, 1, -95).is_err(),
+            "90 - 95 passes the floor"
+        );
+        // Boundary results exactly on 1 and 127 write.
+        assert_eq!(
+            accent_plan(&notes, &members, 1, 37).expect("plan")[0].1,
+            127,
+            "the ceiling itself writes"
+        );
+        assert_eq!(
+            accent_plan(&notes, &members, 1, -89).expect("plan")[0].1,
+            1,
+            "the floor itself writes"
+        );
+    }
+
+    /// WI-ACCENT-93: the entry accents every voice of the selected
+    /// simultaneous step together - one undo, dynamics exact.
+    #[test]
+    fn accent_accents_every_voice_of_a_simultaneous_step() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        let grid = step_grid(&rt.state);
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|&t| grid.notes.iter().all(|n| n.start != t))
+            .expect("a free onset");
+        rt.state
+            .song
+            .ctl
+            .insert_notes(&clip, onset, &[60, 64, 67], 240, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, onset));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("u".into()));
+        rt.frame(0.016);
+        assert_eq!(rt.state.notes.unison_selection().len(), 3, "gathered");
+        // The whole simultaneous set is one rhythmic step: every 1st step
+        // accents all three voices together.
+        key(&mut rt, rune::Key::Text("a".into()));
+        rt.frame(0.016);
+        rt.paste("1 15");
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        for key in [60u8, 64, 67] {
+            let note = grid
+                .notes
+                .iter()
+                .find(|n| n.key == key && n.start == onset)
+                .unwrap_or_else(|| panic!("key {key} present"));
+            assert_eq!(note.velocity, 105, "every voice accented exactly");
+        }
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "exactly one undo entry"
+        );
+        rt.state.song.ctl.undo()?;
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert!(
+            [60u8, 64, 67].iter().all(|&k| grid
+                .notes
+                .iter()
+                .any(|n| n.key == k && n.start == onset && n.velocity == 90)),
+            "one undo restores every voice"
+        );
+        Ok(())
+    }
+
+    /// WI-ACCENT-93 workflow chain: gather, strum, then accent every 2nd
+    /// attack of the time-spread selection - positions exact, out-of-range
+    /// rejected atomically.
+    #[test]
+    fn accent_counts_exactly_across_a_strummed_selection() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        let grid = step_grid(&rt.state);
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|&t| {
+                grid.notes.iter().all(|n| n.start != t)
+                    && [60, 64, 67, 72].iter().all(|&k| {
+                        grid.notes.iter().all(|n| {
+                            n.key != k || n.start + n.duration <= t - 240 || n.start >= t + 960
+                        })
+                    })
+            })
+            .expect("an interference-free onset");
+        rt.state
+            .song
+            .ctl
+            .insert_notes(&clip, onset, &[60, 64, 67, 72], 240, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, onset));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("u".into()));
+        rt.frame(0.016);
+        // Spread into four distinct attacks 30 ticks apart, then accent
+        // every 2nd: positions 2 and 4 are keys 64 and 72 exactly.
+        key(&mut rt, rune::Key::Text("s".into()));
+        rt.frame(0.016);
+        rt.paste("30");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.unison_selection().len(),
+            4,
+            "spread set retained"
+        );
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("a".into()));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.paste("2 20");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        for (key, expected) in [(60u8, 90u8), (64, 110), (67, 90), (72, 110)] {
+            let start = onset
+                + match key {
+                    60 => 0,
+                    64 => 30,
+                    67 => 60,
+                    _ => 90,
+                };
+            let note = grid
+                .notes
+                .iter()
+                .find(|n| n.key == key && n.start == start)
+                .unwrap_or_else(|| panic!("key {key} spread to {start}"));
+            assert_eq!(
+                note.velocity,
+                expected,
+                "key {key} at position {} accents exactly",
+                match key {
+                    60 => 1,
+                    64 => 2,
+                    67 => 3,
+                    _ => 4,
+                }
+            );
+        }
+        // Out of range refuses atomically: +40 past 110 crosses the ceiling.
+        // The submit landed focus on the toolbar - the musician clicks back
+        // into the roll before chaining the next pass.
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("a".into()));
+        rt.frame(0.016);
+        rt.paste("1 40");
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "an out-of-range accent writes nothing"
+        );
+        let grid = step_grid(&rt.state);
+        assert!(
+            grid.notes.iter().any(|n| n.key == 64 && n.velocity == 110),
+            "velocities stand exactly as before"
+        );
+        assert!(
+            rt.state.notice.contains("range") || rt.state.notice.contains("velocity"),
+            "the refusal names the cause: {}",
+            rt.state.notice
         );
         Ok(())
     }
