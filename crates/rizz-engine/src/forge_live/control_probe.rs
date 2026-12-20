@@ -67,6 +67,47 @@ const BEAT: usize = 24_000;
 enum Trial {
     Controls,
     Pitch,
+    Swell,
+    Census,
+}
+
+#[derive(Default, Debug)]
+struct Work {
+    samples: u64,
+    destinations: u64,
+    filters: u64,
+    eligible: u64,
+}
+
+// Gather voice-samples separately from service timing. The const branch
+// removes all counters in the paired run; reference uses the normal renderer.
+struct Swell<'a, const CENSUS: bool> {
+    live: ControlHook<'a>,
+    work: &'a mut [Work; 2],
+}
+
+impl<const CENSUS: bool> Hooks for Swell<'_, CENSUS> {
+    fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+        self.live.controls(inputs);
+    }
+
+    fn performance(&mut self) -> [f32; 3] {
+        self.live.performance()
+    }
+
+    fn specialize_cutoff(&self) -> bool {
+        !CENSUS
+    }
+
+    fn voice_work(&mut self, released: bool, work: u32, filters: [bool; 2], fast: bool) {
+        if CENSUS {
+            let row = &mut self.work[usize::from(released)];
+            row.samples += 1;
+            row.destinations += u64::from(work.count_ones());
+            row.filters += u64::from(filters[0]) + u64::from(filters[1]);
+            row.eligible += u64::from(fast);
+        }
+    }
 }
 
 // Overlapping releases and new attacks can have the exact same bent pitch.
@@ -106,6 +147,7 @@ impl Hooks for PitchMemo<'_> {
 }
 
 struct Part {
+    work: [Work; 2],
     generation: Box<Generation>,
     root: u8,
     left: [f32; N],
@@ -123,6 +165,7 @@ impl Part {
         };
         let patch = presets::find(name).unwrap().patch_json();
         Self {
+            work: Default::default(),
             generation: control
                 .prepare_generation(&patch, patch_parameters(&patch))
                 .unwrap(),
@@ -212,6 +255,28 @@ impl Part {
             *at = (base + i) as i64;
         }
         state.frame = (base + frames) as i64;
+        if matches!(trial, Some(Trial::Swell | Trial::Census)) {
+            let live = ControlHook::new(&state.automation);
+            let work = &mut self.work;
+            if trial == Some(Trial::Census) {
+                node.render_live(
+                    positions,
+                    &state.live_events,
+                    output.0,
+                    output.1,
+                    &mut Swell::<true> { live, work },
+                );
+            } else {
+                node.render_live(
+                    positions,
+                    &state.live_events,
+                    output.0,
+                    output.1,
+                    &mut Swell::<false> { live, work },
+                );
+            }
+            return true;
+        }
         if trial == Some(Trial::Pitch) {
             let mut hook = PitchMemo {
                 live: ControlHook::new(&state.automation),
@@ -311,6 +376,30 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
         base += frames;
     }
     assert!(sounded.into_iter().all(|active| active));
+    if trial == Trial::Census {
+        for (i, part) in pair[1].iter().enumerate() {
+            let [held, releasing] = &part.work;
+            // Four notes per 24,000 frames; all four must survive through
+            // the 18,000-frame gate. Tail length comes from the actual DSP.
+            let expected = 4 * ((base / BEAT) * (BEAT * 3 / 4) + (base % BEAT).min(BEAT * 3 / 4));
+            assert_eq!(held.samples, expected as u64);
+            assert!(releasing.samples > 0);
+            for row in &part.work {
+                assert!(row.filters >= row.samples);
+                assert!(row.eligible <= row.samples);
+                // Continuous multi-destination ramps may correctly keep
+                // every sample on the general path. Require a positive
+                // witness on the unedited pad score instead.
+                if !dense && !irregular {
+                    assert!(row.eligible > 0);
+                }
+            }
+            println!(
+                "swell part={i} dense={dense} frames={base} held={held:?} releasing={releasing:?}"
+            );
+        }
+        return;
+    }
     if trial == Trial::Pitch {
         let hits = pair[1].iter().map(|p| p.hits).sum::<usize>();
         let misses = pair[1].iter().map(|p| p.misses).sum::<usize>();
@@ -319,6 +408,16 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
     }
     if !irregular {
         for (side, mut samples) in times.into_iter().enumerate() {
+            let mut burst = 0;
+            let mut longest = 0;
+            for &ns in &samples {
+                if ns * 48_000 > N as u128 * 1_000_000_000 {
+                    burst += 1;
+                    longest = longest.max(burst);
+                } else {
+                    burst = 0;
+                }
+            }
             samples.sort_unstable();
             let n = samples.len();
             let us = |p: usize| samples[(n * p).div_ceil(100) - 1] as f64 / 1e3;
@@ -328,7 +427,7 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
                 .filter(|&&ns| ns * 48_000 > N as u128 * 1_000_000_000)
                 .count();
             println!(
-                "trial={trial:?} parts={parts} dense={dense} cached={} n={n} mean_us={mean:.2} p50={:.2} p95={:.2} p99={:.2} max={:.2} misses={misses}",
+                "trial={trial:?} parts={parts} dense={dense} cached={} n={n} mean_us={mean:.2} p50={:.2} p95={:.2} p99={:.2} max={:.2} misses={misses} longest={longest}",
                 side == 1,
                 us(50),
                 us(95),
@@ -336,6 +435,23 @@ fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool, trial: Tri
                 us(100)
             );
         }
+    }
+}
+
+#[test]
+fn swell_release_census_and_fast_path_match_irregular_edits() {
+    compare(2, 125, false, false, Trial::Census);
+    compare(2, 560, false, true, Trial::Census);
+    compare(2, 560, false, true, Trial::Swell);
+}
+
+#[test]
+#[ignore = "serialized release: separate counters and timed pairs"]
+fn swell_release_service_time() {
+    for dense in [false, true] {
+        let blocks = 48_000usize.div_ceil(N) + 1125;
+        compare(2, blocks, dense, false, Trial::Census);
+        compare(8, blocks, dense, false, Trial::Swell);
     }
 }
 

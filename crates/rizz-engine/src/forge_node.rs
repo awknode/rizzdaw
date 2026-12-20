@@ -818,6 +818,12 @@ impl ForgeNode {
 /// Preallocated host extensions. Methods run synchronously on the render thread.
 /// Keep one instance per node and transfer compatible extension state alongside it.
 pub trait Hooks {
+    #[cfg(test)]
+    fn specialize_cutoff(&self) -> bool {
+        false
+    }
+    #[cfg(test)]
+    fn voice_work(&mut self, _released: bool, _work: u32, _filters: [bool; 2], _fast: bool) {}
     // The experiment can replace only the conversion of a *changed* pitch.
     // Production is still a direct call with no scratch or extra dispatch.
     #[cfg(test)]
@@ -1274,6 +1280,28 @@ impl ForgeNode {
                 // A new gate marks every control pending, including the
                 // first sample following chase's temporary zero glide.
                 let update_glide = (slot.pending | changed) & (1 << 6) != 0;
+                // Swell trial: only the amplitude envelope and a shared
+                // cutoff ramp remain. No local source may stop its clock.
+                #[cfg(test)]
+                {
+                    let work = slot.pending | changed;
+                    let fast = work <= 1
+                        && !self.dependencies.local.contains(&true)
+                        && state.last_targets[0].is_some();
+                    hooks.voice_work(slot.released, work, self.patch.filter_enabled, fast);
+                    if hooks.specialize_cutoff()
+                        && fast
+                        && let Some(target) = state.last_targets[0]
+                    {
+                        slot.sources.env[0] = slot.env[0].next(self.patch.envelopes[0], frame.rate);
+                        if work != 0 {
+                            let dest = &self.targets[0];
+                            slot.values[0] = slot.matrix[0].smooth(dest, target) as f32;
+                            slot.pending = u32::from(!slot.matrix[0].settled(dest));
+                        }
+                        continue;
+                    }
+                }
                 slot.modulate(
                     &self.patch,
                     &self.targets,
