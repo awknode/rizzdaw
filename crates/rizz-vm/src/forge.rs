@@ -473,9 +473,12 @@ impl Draft {
             .all(|descriptor| self.value(descriptor.key) == factory_draft.value(descriptor.key));
         scalar_equal
             && self.routes() == factory_draft.routes()
-            && RATE_PATTERNS
-                .iter()
-                .all(|key| self.current["set"].get(key) == factory_draft.current["set"].get(key))
+            && RATE_PATTERNS.iter().all(|key| {
+                modulation::rate_pattern_values_equal(
+                    self.current["set"].get(key),
+                    factory_draft.current["set"].get(key),
+                )
+            })
     }
     /// Canonical Option A factory-modified state. This is a whole-patch
     /// semantic comparison, not a host-parameter-only comparison: matrix

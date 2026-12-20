@@ -1216,6 +1216,20 @@ fn factory_modification_is_whole_patch_semantics_independent_of_local_apply_stat
         "applied rate-pattern edit in {pattern_name} must not compare as factory-clean"
     );
 
+    let mut equivalent_rate_patch = pattern_patch.clone();
+    let pattern = &mut equivalent_rate_patch["set"]["lfo1.pattern"];
+    if pattern.get("mode").is_some() {
+        pattern.as_object_mut().unwrap().remove("mode");
+    } else {
+        pattern["mode"] = json!("reset");
+    }
+    let equivalent_rate_representation = Draft::new(target(), equivalent_rate_patch).unwrap();
+    assert_eq!(
+        equivalent_rate_representation.factory_modification(),
+        crate::forge::FactoryModification::Unmodified,
+        "explicit and implicit reset rate-pattern representations are semantically equivalent"
+    );
+
     let custom = Draft::new(
         target(),
         json!({"version":1,"preset":"User sound","set":{},"route":[]}),

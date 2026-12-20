@@ -131,9 +131,12 @@ fn drafts_semantically_equal(
         .iter()
         .all(|descriptor| left.value(descriptor.key) == right.value(descriptor.key))
         && left.routes() == right.routes()
-        && RATE_PATTERNS
-            .iter()
-            .all(|key| left.patch()["set"].get(key) == right.patch()["set"].get(key))
+        && RATE_PATTERNS.iter().all(|key| {
+            super::modulation::rate_pattern_values_equal(
+                left.patch()["set"].get(key),
+                right.patch()["set"].get(key),
+            )
+        })
 }
 
 fn patch_is_semantically_default(target: super::Target, patch: &serde_json::Value) -> bool {

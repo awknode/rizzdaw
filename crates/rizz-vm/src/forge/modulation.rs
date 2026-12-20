@@ -495,6 +495,24 @@ pub(super) fn check(p: &Value) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn rate_pattern_values_equal(left: Option<&Value>, right: Option<&Value>) -> bool {
+    let (Some(left), Some(right)) = (left, right) else {
+        return left.is_none() && right.is_none();
+    };
+    let (Ok(left), Ok(right)) = (
+        RatePatternEdit::from_value(left.clone()),
+        RatePatternEdit::from_value(right.clone()),
+    ) else {
+        return false;
+    };
+    left.mode() == right.mode()
+        && left.len() == right.len()
+        && (0..left.len()).all(|index| match (left.step(index), right.step(index)) {
+            (Some(left), Some(right)) => left.length == right.length && left.rate == right.rate,
+            _ => false,
+        })
+}
+
 impl Draft {
     pub fn rate_pattern(&self, key: &str) -> Option<RatePatternEdit> {
         if !RATE_PATTERNS.contains(&key) {
