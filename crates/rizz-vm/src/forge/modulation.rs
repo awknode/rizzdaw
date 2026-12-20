@@ -231,7 +231,11 @@ impl Draft {
         }
         match source {
             "velocity" | "wheel" | "pressure" => Some((0., 1.)),
-            "key" | "random" | "bend" => Some((-1., 1.)),
+            // Canonical note source playback is `(midi_key - 48) / 79`;
+            // MIDI key 0 therefore bottoms out above -1 even though key 127
+            // reaches exactly +1.
+            "key" => Some((-48. / 79., 1.)),
+            "random" | "bend" => Some((-1., 1.)),
             "constant" => Some((1., 1.)),
             _ => None,
         }

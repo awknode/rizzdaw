@@ -311,8 +311,32 @@ pub fn validate_matrix_section_vectors(
             "route":[{"slot":1,"source":"lfo1","via":"lfo1","dest":"osc1.pos","depth":1.0}]
         }),
     )?;
-    let range_cases = vec![upper_clip, lower_clip, inverted, zero_depth, self_routed];
-    let [upper_clip, lower_clip, inverted, zero_depth, self_routed] = &range_cases[..] else {
+    let key_floor = matrix_range_case(
+        target,
+        "key-lowest-note-floor",
+        json!({
+            "version":1,
+            "set":{"osc1.pos":0.4},
+            "route":[{"slot":1,"source":"key","dest":"osc1.pos","depth":0.5}]
+        }),
+    )?;
+    let range_cases = vec![
+        upper_clip,
+        lower_clip,
+        inverted,
+        zero_depth,
+        self_routed,
+        key_floor,
+    ];
+    let [
+        upper_clip,
+        lower_clip,
+        inverted,
+        zero_depth,
+        self_routed,
+        key_floor,
+    ] = &range_cases[..]
+    else {
         return Err("matrix range case count mismatch".into());
     };
     if upper_clip.range.low_text != "158.87 Hz"
@@ -413,6 +437,21 @@ pub fn validate_matrix_section_vectors(
         return Err(format!(
             "matrix self-routed range mismatch: {:?}",
             self_routed.range
+        ));
+    }
+    if key_floor.range.low_text != "0.096"
+        || key_floor.range.high_text != "0.900"
+        || key_floor.range.display_text != "0.096–0.900"
+        || key_floor.range.direction_display_text != "bipolar"
+        || key_floor.range.clipping_display_text != "extents unclipped"
+        || (key_floor.range.amount_low + 48. / 79.).abs() > 1e-12
+        || (key_floor.range.amount_high - 1.).abs() > 1e-12
+        || key_floor.range.low_clipped
+        || key_floor.range.high_clipped
+    {
+        return Err(format!(
+            "matrix key-floor range mismatch: {:?}",
+            key_floor.range
         ));
     }
     if !invalid_range_depth_edit_rejected || !invalid_range_depth_edit_preserved {
