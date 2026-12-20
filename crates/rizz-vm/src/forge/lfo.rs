@@ -1019,6 +1019,430 @@ pub fn lfo_nearest_sync_preview(
     })
 }
 
+/// Exact positive rational arithmetic used only for presentation of musical
+/// period relationships. Canonical fine values are binary floating-point
+/// values; converting their exact binary representation avoids pretending that
+/// a decimal approximation is the patch state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ExactPositiveRatio {
+    numerator: u128,
+    denominator: u128,
+}
+
+impl ExactPositiveRatio {
+    fn reduced(numerator: u128, denominator: u128) -> Result<Self, String> {
+        if numerator == 0 || denominator == 0 {
+            return Err("Forge synchronized LFO ratio requires positive nonzero values".into());
+        }
+        let divisor = gcd_u128(numerator, denominator);
+        Ok(Self {
+            numerator: numerator / divisor,
+            denominator: denominator / divisor,
+        })
+    }
+
+    fn text(self) -> String {
+        if self.denominator == 1 {
+            self.numerator.to_string()
+        } else {
+            format!("{}/{}", self.numerator, self.denominator)
+        }
+    }
+}
+
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        let next = a % b;
+        a = b;
+        b = next;
+    }
+    a.max(1)
+}
+
+fn lcm_u128(a: u128, b: u128) -> Option<u128> {
+    (a / gcd_u128(a, b)).checked_mul(b)
+}
+
+/// Exact binary decomposition of a positive normal f64 as
+/// `numerator / 2^denominator_power`, with powers of two reduced.
+fn exact_binary_fraction(value: f64) -> Result<(u128, u32), String> {
+    if !value.is_finite() || value <= 0. {
+        return Err(
+            "Forge synchronized LFO ratio fine multiplier must be finite and positive".into(),
+        );
+    }
+    let bits = value.to_bits();
+    let exponent_bits = ((bits >> 52) & 0x7ff) as i32;
+    if exponent_bits == 0 || exponent_bits == 0x7ff {
+        return Err(
+            "Forge synchronized LFO ratio fine multiplier is not a normal binary value".into(),
+        );
+    }
+    let mut numerator = (1_u128 << 52) | u128::from(bits & ((1_u64 << 52) - 1));
+    let exponent = exponent_bits - 1023 - 52;
+    let mut denominator_power = 0_u32;
+    if exponent >= 0 {
+        numerator = numerator
+            .checked_shl(exponent as u32)
+            .ok_or("Forge synchronized LFO ratio exact numerator overflow")?;
+    } else {
+        denominator_power = (-exponent) as u32;
+    }
+    while denominator_power > 0 && numerator.is_multiple_of(2) {
+        numerator /= 2;
+        denominator_power -= 1;
+    }
+    Ok((numerator, denominator_power))
+}
+
+fn exact_synchronized_period(ticks: i64, fine: f64) -> Result<ExactPositiveRatio, String> {
+    if ticks <= 0 {
+        return Err("Forge synchronized LFO ratio division period must be positive".into());
+    }
+    let (fine_minimum, fine_maximum) = canonical_physical_range("lfo1.fine")?;
+    if !fine.is_finite() || !(fine_minimum..=fine_maximum).contains(&fine) {
+        return Err("Forge synchronized LFO ratio fine multiplier must be finite and within the canonical descriptor range".into());
+    }
+    let (fine_numerator, fine_denominator_power) = exact_binary_fraction(fine)?;
+    let numerator = (ticks as u128)
+        .checked_shl(fine_denominator_power)
+        .ok_or("Forge synchronized LFO ratio exact period overflow")?;
+    ExactPositiveRatio::reduced(numerator, fine_numerator)
+}
+
+fn exact_cycle_count(
+    common: ExactPositiveRatio,
+    period: ExactPositiveRatio,
+) -> Result<u128, String> {
+    let numerator = common
+        .numerator
+        .checked_mul(period.denominator)
+        .ok_or("Forge synchronized LFO ratio exact cycle count overflow")?;
+    let denominator = common
+        .denominator
+        .checked_mul(period.numerator)
+        .ok_or("Forge synchronized LFO ratio exact cycle count overflow")?;
+    if denominator == 0 || numerator % denominator != 0 {
+        return Err("Forge synchronized LFO ratio common cycle is not an exact multiple".into());
+    }
+    Ok(numerator / denominator)
+}
+
+/// Whether a synchronized pair period relationship is available, not
+/// applicable because one side is not a fixed synchronized division, or
+/// unavailable because exact presentation cannot be formed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncRatioState {
+    Available,
+    NotApplicable,
+    Unavailable,
+}
+
+/// Read-only exact period relationship between two fixed synchronized LFOs.
+/// The ratio is ordered as the first LFO's effective period compared with the
+/// second LFO's effective period. Canonical fine is included exactly. Integer
+/// values are decimal strings rather than floats so large exact ratios remain
+/// lossless in host-neutral serialization.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncRatioView {
+    pub state: LfoSyncRatioState,
+    pub lfo_a: usize,
+    pub lfo_b: usize,
+    pub division_a: Option<String>,
+    pub division_b: Option<String>,
+    pub division_ticks_a: Option<i64>,
+    pub division_ticks_b: Option<i64>,
+    pub fine_a: Option<f64>,
+    pub fine_b: Option<f64>,
+    pub effective_period_ticks_a: Option<String>,
+    pub effective_period_ticks_b: Option<String>,
+    pub ratio_numerator: Option<String>,
+    pub ratio_denominator: Option<String>,
+    pub ratio_text: Option<String>,
+    pub first_common_cycle_ticks: Option<String>,
+    pub first_common_cycle_beats: Option<String>,
+    pub first_common_cycle_beats_text: Option<String>,
+    pub cycles_a: Option<String>,
+    pub cycles_b: Option<String>,
+    pub tempo_supplied: bool,
+    pub tempo_independent: bool,
+    pub state_reason: Option<String>,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+impl LfoSyncRatioView {
+    fn unavailable(
+        state: LfoSyncRatioState,
+        lfo_a: usize,
+        lfo_b: usize,
+        reason: String,
+        bounds: LogicalRect,
+    ) -> Self {
+        let concise = if reason.contains("free-running") {
+            "free-running"
+        } else if reason.contains("rate pattern") {
+            "rate pattern"
+        } else {
+            "unavailable"
+        };
+        let text = format!("LFO{lfo_a}/LFO{lfo_b} ratio n/a · {concise}");
+        Self {
+            state,
+            lfo_a,
+            lfo_b,
+            division_a: None,
+            division_b: None,
+            division_ticks_a: None,
+            division_ticks_b: None,
+            fine_a: None,
+            fine_b: None,
+            effective_period_ticks_a: None,
+            effective_period_ticks_b: None,
+            ratio_numerator: None,
+            ratio_denominator: None,
+            ratio_text: None,
+            first_common_cycle_ticks: None,
+            first_common_cycle_beats: None,
+            first_common_cycle_beats_text: None,
+            cycles_a: None,
+            cycles_b: None,
+            tempo_supplied: false,
+            tempo_independent: true,
+            state_reason: Some(reason.clone()),
+            text,
+            accessibility_text: format!(
+                "No exact synchronized period ratio is available for LFO {lfo_a} and LFO {lfo_b}: {reason}. The inspection is read-only and does not modify the patch."
+            ),
+            bounds,
+        }
+    }
+}
+
+fn validate_sync_ratio_tempo(bpm: Option<f64>) -> Result<bool, String> {
+    if let Some(bpm) = bpm {
+        if TempoBpm::new(bpm).is_err() {
+            return Err(
+                "Forge synchronized LFO ratio tempo must be finite and within 20..=999 BPM".into(),
+            );
+        }
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+fn validate_sync_ratio_lfo(lfo: usize) -> Result<(), String> {
+    if !(1..=4).contains(&lfo) {
+        return Err("Forge synchronized LFO ratio requires LFO indices 1..=4".into());
+    }
+    Ok(())
+}
+
+fn sync_ratio_division_ticks(division: &str) -> Result<i64, String> {
+    division
+        .parse::<Division>()
+        .map(Division::ticks)
+        .map_err(|_| format!("Forge synchronized LFO ratio division {division} is unavailable"))
+}
+
+/// Pure exact ratio view for two fixed synchronized divisions. `bpm` is
+/// validated when supplied but intentionally unused in the calculation: a
+/// beat ratio and first shared beat cycle of two synchronized divisions are
+/// tempo independent. Free-running rates must not be passed here because
+/// their tempo-independent Hz period has no fixed musical grid relationship.
+#[allow(clippy::too_many_arguments)]
+pub fn lfo_sync_ratio_pair_view(
+    lfo_a: usize,
+    division_a: &str,
+    fine_a: f64,
+    lfo_b: usize,
+    division_b: &str,
+    fine_b: f64,
+    bpm: Option<f64>,
+    bounds: LogicalRect,
+) -> Result<LfoSyncRatioView, String> {
+    validate_sync_ratio_lfo(lfo_a)?;
+    validate_sync_ratio_lfo(lfo_b)?;
+    let tempo_supplied = validate_sync_ratio_tempo(bpm)?;
+    let ticks_a = sync_ratio_division_ticks(division_a)?;
+    let ticks_b = sync_ratio_division_ticks(division_b)?;
+    let period_a = exact_synchronized_period(ticks_a, fine_a)?;
+    let period_b = exact_synchronized_period(ticks_b, fine_b)?;
+
+    let ratio = ExactPositiveRatio::reduced(
+        period_a
+            .numerator
+            .checked_mul(period_b.denominator)
+            .ok_or("Forge synchronized LFO ratio exact ratio overflow")?,
+        period_a
+            .denominator
+            .checked_mul(period_b.numerator)
+            .ok_or("Forge synchronized LFO ratio exact ratio overflow")?,
+    )?;
+    let common_numerator = lcm_u128(period_a.numerator, period_b.numerator)
+        .ok_or("Forge synchronized LFO ratio exact common-cycle overflow")?;
+    let common_denominator = gcd_u128(period_a.denominator, period_b.denominator);
+    let common = ExactPositiveRatio::reduced(common_numerator, common_denominator)?;
+    let cycles_a = exact_cycle_count(common, period_a)?;
+    let cycles_b = exact_cycle_count(common, period_b)?;
+    let beats = ExactPositiveRatio::reduced(
+        common.numerator,
+        common
+            .denominator
+            .checked_mul(960)
+            .ok_or("Forge synchronized LFO ratio beat conversion overflow")?,
+    )?;
+
+    let ratio_text = format!("{}:{}", ratio.numerator, ratio.denominator);
+    let common_ticks_text = common.text();
+    let common_beats_text = if beats.denominator == 1 && beats.numerator == 1 {
+        "1 beat".to_owned()
+    } else if beats.denominator == 1 {
+        format!("{} beats", beats.numerator)
+    } else {
+        format!("{} beats", beats.text())
+    };
+    let text = format!("LFO{lfo_a}/LFO{lfo_b} {ratio_text} · common {common_beats_text}");
+    let tempo_sentence = if let Some(bpm) = bpm {
+        format!(
+            "The supplied host tempo of {} BPM does not change this ratio because both rates are synchronized divisions.",
+            format_bpm(bpm)
+        )
+    } else {
+        "Host tempo is unavailable, but this ratio does not need it because both rates are synchronized divisions.".to_owned()
+    };
+    let accessibility_text = format!(
+        "LFO {lfo_a} to LFO {lfo_b} synchronized period ratio is exactly {ratio_text}. LFO {lfo_a} uses {division_a} with fine {fine_a:.2}, an effective period of {} ticks; LFO {lfo_b} uses {division_b} with fine {fine_b:.2}, an effective period of {} ticks. Their first shared cycle is exactly {common_beats_text} ({common_ticks_text} ticks), containing {cycles_a} LFO {lfo_a} cycles and {cycles_b} LFO {lfo_b} cycles. {tempo_sentence} This inspection is read-only and does not modify the patch.",
+        period_a.text(),
+        period_b.text(),
+    );
+    Ok(LfoSyncRatioView {
+        state: LfoSyncRatioState::Available,
+        lfo_a,
+        lfo_b,
+        division_a: Some(division_a.to_owned()),
+        division_b: Some(division_b.to_owned()),
+        division_ticks_a: Some(ticks_a),
+        division_ticks_b: Some(ticks_b),
+        fine_a: Some(fine_a),
+        fine_b: Some(fine_b),
+        effective_period_ticks_a: Some(period_a.text()),
+        effective_period_ticks_b: Some(period_b.text()),
+        ratio_numerator: Some(ratio.numerator.to_string()),
+        ratio_denominator: Some(ratio.denominator.to_string()),
+        ratio_text: Some(ratio_text),
+        first_common_cycle_ticks: Some(common_ticks_text.clone()),
+        first_common_cycle_beats: Some(beats.text()),
+        first_common_cycle_beats_text: Some(common_beats_text),
+        cycles_a: Some(cycles_a.to_string()),
+        cycles_b: Some(cycles_b.to_string()),
+        tempo_supplied,
+        tempo_independent: true,
+        state_reason: None,
+        text,
+        accessibility_text,
+        bounds,
+    })
+}
+
+enum SyncRatioDraftPeriod {
+    Ready { division: String, fine: f64 },
+    NotApplicable(String),
+}
+
+fn draft_sync_ratio_period(draft: &Draft, lfo: usize) -> Result<SyncRatioDraftPeriod, String> {
+    validate_sync_ratio_lfo(lfo)?;
+    if draft.patch()["set"]
+        .get(format!("lfo{lfo}.pattern").as_str())
+        .is_some_and(|value| value.is_object())
+    {
+        return Ok(SyncRatioDraftPeriod::NotApplicable(format!(
+            "LFO {lfo} rate pattern owns step timing"
+        )));
+    }
+    let sync_key =
+        lfo_key(lfo, "sync").ok_or("Forge synchronized LFO ratio requires an LFO index")?;
+    let sync = draft
+        .value(sync_key)
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| format!("Forge synchronized LFO ratio missing {sync_key} division state"))?;
+    if sync == "free" {
+        return Ok(SyncRatioDraftPeriod::NotApplicable(format!(
+            "LFO {lfo} is free-running, not synchronized"
+        )));
+    }
+    sync_ratio_division_ticks(&sync)?;
+    let fine_key =
+        lfo_key(lfo, "fine").ok_or("Forge synchronized LFO ratio requires an LFO index")?;
+    let fine = draft
+        .plain(fine_key)
+        .ok_or_else(|| format!("Forge synchronized LFO ratio missing {fine_key} state"))?;
+    Ok(SyncRatioDraftPeriod::Ready {
+        division: sync,
+        fine,
+    })
+}
+
+/// Exact read-only ratio view for two synchronized LFOs in canonical draft
+/// state. A free-running LFO or active rate pattern makes the pair explicitly
+/// not applicable rather than producing a false musical grid relationship.
+/// Missing host tempo does not block the exact beat ratio of two synchronized
+/// divisions because tempo cancels from both musical periods.
+pub fn lfo_sync_ratio_view(
+    draft: &Draft,
+    lfo_a: usize,
+    lfo_b: usize,
+    bpm: Option<f64>,
+    bounds: LogicalRect,
+) -> Result<LfoSyncRatioView, String> {
+    validate_sync_ratio_lfo(lfo_a)?;
+    validate_sync_ratio_lfo(lfo_b)?;
+    validate_sync_ratio_tempo(bpm)?;
+    let first = draft_sync_ratio_period(draft, lfo_a)?;
+    let second = draft_sync_ratio_period(draft, lfo_b)?;
+    let (first, second) = match (first, second) {
+        (
+            SyncRatioDraftPeriod::Ready {
+                division: division_a,
+                fine: fine_a,
+                ..
+            },
+            SyncRatioDraftPeriod::Ready {
+                division: division_b,
+                fine: fine_b,
+                ..
+            },
+        ) => ((division_a, fine_a), (division_b, fine_b)),
+        (a, b) => {
+            let mut reasons = Vec::new();
+            if let SyncRatioDraftPeriod::NotApplicable(reason) = a {
+                reasons.push(reason);
+            }
+            if let SyncRatioDraftPeriod::NotApplicable(reason) = b {
+                reasons.push(reason);
+            }
+            let reason = if reasons.is_empty() {
+                "synchronized division state is unavailable".to_owned()
+            } else {
+                reasons.join("; ")
+            };
+            return Ok(LfoSyncRatioView::unavailable(
+                LfoSyncRatioState::NotApplicable,
+                lfo_a,
+                lfo_b,
+                reason,
+                bounds,
+            ));
+        }
+    };
+    lfo_sync_ratio_pair_view(
+        lfo_a, &first.0, first.1, lfo_b, &second.0, second.1, bpm, bounds,
+    )
+}
+
 /// Serializable host-neutral rate conversion row. Fixed-division values are
 /// exact host-tempo conversion evidence; `effective_hz` includes the canonical
 /// fine multiplier. A structural rate pattern has no single fixed rate, so its

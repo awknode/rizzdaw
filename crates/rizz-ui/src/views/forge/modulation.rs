@@ -7,8 +7,8 @@ use crate::vm::forge::{
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleView, LfoChoiceView,
         LfoPreviewKind, LfoRateIncrementView, LfoRatePatternView, LfoScalarView,
-        LfoSyncPreviewState, LfoSyncToFreeConversion, lfo_section_required_height,
-        lfo_section_view,
+        LfoSyncPreviewState, LfoSyncRatioState, LfoSyncRatioView, LfoSyncToFreeConversion,
+        lfo_section_required_height, lfo_section_view, lfo_sync_ratio_view,
     },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonAction,
@@ -1070,6 +1070,25 @@ impl Editor {
         }
     }
 
+    fn sync_ratio_overview(&self, d: &Draft, width: f32) -> Option<LfoSyncRatioView> {
+        let bpm = self
+            .lfo_rate_context_host_supplied
+            .then_some(self.lfo_rate_context.bpm);
+        let bounds = forge_control::LogicalRect::new(0., 0., width, 18.);
+        let mut fallback = None;
+        for (lfo_a, lfo_b) in [(1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)] {
+            if let Ok(view) = lfo_sync_ratio_view(d, lfo_a, lfo_b, bpm, bounds) {
+                if view.state == LfoSyncRatioState::Available {
+                    return Some(view);
+                }
+                if fallback.is_none() {
+                    fallback = Some(view);
+                }
+            }
+        }
+        fallback
+    }
+
     fn matrix(&mut self, ui: &mut Ui, d: &mut Draft) {
         let width = ui.available_width();
         if width < MATRIX_SECTION_MINIMUM_WIDTH {
@@ -1097,6 +1116,21 @@ impl Editor {
             "Modulation matrix status",
             &view.accessibility_status,
         );
+        if let Some(sync_ratio) = self.sync_ratio_overview(d, width) {
+            let color = match sync_ratio.state {
+                LfoSyncRatioState::Available => theme::TEXT_DIM,
+                LfoSyncRatioState::NotApplicable => theme::TEXT_DIM.gamma_multiply(0.62),
+                LfoSyncRatioState::Unavailable => theme::WARNING,
+            };
+            let response =
+                ui.add(egui::Label::new(RichText::new(&sync_ratio.text).color(color)).truncate());
+            describe_value_readout(
+                response,
+                "synchronized LFO period ratio",
+                &sync_ratio.accessibility_text,
+                "Exact read-only synchronized-period relationship. It never modifies the patch.",
+            );
+        }
         for row in &view.rows {
             ui.push_id(row.slot, |ui| {
                 ui.add_space(4.);

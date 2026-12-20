@@ -8818,3 +8818,42 @@ fn playable_keybed_ignores_pointer_input_clipped_by_scrolling() {
         vec![KeybedIntent::NoteOff { token: *token }]
     );
 }
+
+#[test]
+fn sync_ratio_readout_is_exact_accessible_and_nonmutating() {
+    let mut h = compare_harness();
+    {
+        let (editor, draft) = h.state_mut();
+        editor.page = Page::Mod;
+        editor.set_lfo_rate_context(
+            crate::vm::forge::lfo::LfoRateContext::new(
+                120.,
+                crate::vm::forge::lfo::LfoTransportState::Stopped,
+            )
+            .unwrap(),
+        );
+        draft.set("lfo1.sync", json!("1/4T")).unwrap();
+        draft.set("lfo2.sync", json!("1/8")).unwrap();
+    }
+    let before_patch = h.state().1.patch().clone();
+    let before_revision = h.state().1.edit_revision();
+    h.run_steps(5);
+
+    let readout = h.get_by(|node| {
+        node.label()
+            .is_some_and(|label| label == "synchronized LFO period ratio")
+    });
+    let value = readout
+        .accesskit_node()
+        .value()
+        .expect("sync ratio readout must expose its exact accessible value");
+    assert!(
+        value.contains("ratio is exactly 4:3")
+            && value.contains("first shared cycle is exactly 2 beats")
+            && value.contains("containing 3 LFO 1 cycles and 4 LFO 2 cycles")
+            && value.contains("does not modify the patch"),
+        "unexpected sync ratio accessibility value: {value}"
+    );
+    assert_eq!(h.state().1.patch(), &before_patch);
+    assert_eq!(h.state().1.edit_revision(), before_revision);
+}
