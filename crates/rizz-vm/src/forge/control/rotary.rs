@@ -739,7 +739,7 @@ pub fn rotary_control_view(
         accessibility: RotaryControlAccessibility {
             role: control.role(),
             label: control.accessibility_label(caption),
-            value: control.readout(),
+            value: control.accessibility_value(),
             help: control.accessibility_help().to_owned(),
             numeric_value: normalized,
             numeric_minimum: 0.,

@@ -333,6 +333,7 @@ pub struct OscillatorStackLaneView {
     pub center: LogicalPoint,
     pub radius: f32,
     pub tuning_text: String,
+    pub tuning_accessibility_text: String,
     pub pan_text: String,
     pub accessibility_label: String,
 }
@@ -428,8 +429,14 @@ fn oscillator_stack_view(
             plot.x + inset + (plot.width - inset * 2.).max(0.) * stereo_position,
             plot.y + inset + (plot.height - inset * 2.).max(0.) * tuning_position,
         );
-        let tuning_text = pitch_readout(f64::from(detune))
-            .map(|pitch| pitch.text)
+        let detune_pitch = pitch_readout(f64::from(detune));
+        let tuning_text = detune_pitch
+            .as_ref()
+            .map(|pitch| pitch.text.clone())
+            .unwrap_or_else(|_| "pitch unavailable".into());
+        let tuning_accessibility = detune_pitch
+            .as_ref()
+            .map(|pitch| pitch.accessibility_text.clone())
             .unwrap_or_else(|_| "pitch unavailable".into());
         let pan_text = format_stack_pan(pan);
         lanes.push(OscillatorStackLaneView {
@@ -441,10 +448,11 @@ fn oscillator_stack_view(
             gain,
             center,
             radius,
-            tuning_text: tuning_text.clone(),
+            tuning_text,
+            tuning_accessibility_text: tuning_accessibility.clone(),
             pan_text: pan_text.clone(),
             accessibility_label: format!(
-                "Oscillator {oscillator} unison lane {} of {unison}, tuning {tuning_text}, pan {pan_text}",
+                "Oscillator {oscillator} unison lane {} of {unison}, tuning {tuning_accessibility}, pan {pan_text}",
                 index + 1
             ),
         });
@@ -460,7 +468,7 @@ fn oscillator_stack_view(
             format!(
                 "lane {}: {}, {}",
                 lane.index + 1,
-                lane.tuning_text,
+                lane.tuning_accessibility_text,
                 lane.pan_text
             )
         })
@@ -545,7 +553,7 @@ fn oscillator_scalar_view(
         keyboard_fine_step,
         role: control.role(),
         accessibility_label: format!("{caption} {section_title}"),
-        accessibility_value: control.readout(),
+        accessibility_value: control.accessibility_value(),
         accessibility_help: control.accessibility_help().to_owned(),
         bounds,
         focus_order,

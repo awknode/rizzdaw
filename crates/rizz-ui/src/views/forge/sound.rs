@@ -622,11 +622,6 @@ impl Editor {
             &view.title,
             &view.accessibility_status,
         );
-        describe(
-            ui.colored_label(theme::TEXT_DIM, &view.tuning_text),
-            "Oscillator tuning",
-            &view.accessibility_status,
-        );
         ui.horizontal_wrapped(|ui| {
             self.control(ui, d, &view.table.key, &view.table.caption);
             self.control(ui, d, &view.warp_mode.key, &view.warp_mode.caption);

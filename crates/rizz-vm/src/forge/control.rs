@@ -3,7 +3,7 @@
 //! The model owns canonical wire conversion, stepping, reset, formatting and
 //! accessibility text. Hosts still own drawing, focus, gestures, undo and
 //! publication.
-use super::pitch::parse_pitch_cents;
+use super::pitch::{parse_pitch_cents, pitch_readout};
 use super::{Draft, Target, json};
 use rizz_dsp::forge::params::{DESCRIPTORS, Descriptor, Taper, V1};
 use serde::Serialize;
@@ -519,6 +519,19 @@ impl ScalarControl {
         readout(self.descriptor, &self.value)
     }
 
+    /// Human-readable value for spoken accessibility. Compact visual pitch
+    /// abbreviations are expanded into semitone/cent words; other controls use
+    /// their canonical readout unchanged.
+    pub fn accessibility_value(&self) -> String {
+        if self.descriptor.unit == "cents"
+            && let Some(plain) = self.plain()
+            && let Ok(pitch) = pitch_readout(plain)
+        {
+            return pitch.accessibility_text;
+        }
+        self.readout()
+    }
+
     pub fn role(&self) -> Role {
         match self.descriptor.taper {
             Taper::Linear | Taper::Log => Role::Slider,
@@ -657,6 +670,9 @@ pub fn readout(d: &Descriptor, value: &Value) -> String {
             "r" => format!("{plain:.3}"),
             "s" if plain < 1. => format!("{:.1} ms", plain * 1000.),
             "Hz" if plain >= 1000. * (1. - 1e-12) => format!("{:.3} kHz", plain / 1000.),
+            "cents" => pitch_readout(plain)
+                .map(|pitch| pitch.text)
+                .unwrap_or_else(|_| "pitch unavailable".into()),
             "" => format!("{plain:.2}"),
             unit => format!("{plain:.2} {unit}"),
         };

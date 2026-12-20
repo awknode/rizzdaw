@@ -2924,11 +2924,11 @@ fn oscillator_section_vectors_cover_source_frame_independence_reset_and_resize()
     assert!(report.position_cancel_restored_opening_patch);
     assert_eq!(report.reset_position_normalized, 0.);
     assert!((report.reset_detune_normalized - 0.1).abs() < 1e-12);
-    assert_eq!(report.reset_detune_text, "10.00 cents");
+    assert_eq!(report.reset_detune_text, "+0st10.00ct");
     assert_eq!(report.reset_preserved_table, "Felt Tooth");
     assert_eq!(report.reset_preserved_warp_mode, "bend");
     assert!((report.reset_preserved_curve_normalized - 0.75).abs() < 1e-12);
-    assert!(report.pitch_feedback.contains("detune +0 st 25.00 ct"));
+    assert!(report.pitch_feedback.contains("detune +0st25.00ct"));
     assert!(report.pitch_feedback.contains("curve 2.000 r"));
     assert!((report.pitch_curve_normalized - 0.75).abs() < 1e-12);
     assert!(report.stale_frame_bank_rejected);
@@ -2947,12 +2947,16 @@ fn oscillator_section_vectors_cover_source_frame_independence_reset_and_resize()
     assert!(report.stack_geometry_valid);
     assert!(report.pitch_readout_exact);
     assert_eq!(report.pitch_readout_cases.len(), 6);
-    assert_eq!(report.pitch_readout_cases[1].text, "-0 st 25.00 ct");
-    assert_eq!(report.pitch_readout_cases[2].text, "+0 st 0.00 ct");
-    assert_eq!(report.pitch_readout_cases[5].text, "+1 st 0.00 ct");
+    assert_eq!(report.pitch_readout_cases[1].text, "-0st25.00ct");
+    assert_eq!(report.pitch_readout_cases[2].text, "+0st0.00ct");
+    assert_eq!(report.pitch_readout_cases[5].text, "+1st0.00ct");
     assert!(report.pitch_exact_entry_exact);
-    assert_eq!(report.pitch_exact_entry.canonical_readout, "25.00 cents");
-    assert_eq!(report.pitch_exact_entry.maximum_readout, "100.00 cents");
+    assert_eq!(
+        report.detune_accessibility_value,
+        "plus 0 semitones and 25.00 cents"
+    );
+    assert_eq!(report.pitch_exact_entry.canonical_readout, "+0st25.00ct");
+    assert_eq!(report.pitch_exact_entry.maximum_readout, "+1st0.00ct");
 }
 
 #[test]

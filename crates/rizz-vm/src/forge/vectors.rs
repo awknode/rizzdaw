@@ -2623,6 +2623,7 @@ pub struct OscillatorSectionVectorReport {
     pub pitch_feedback: String,
     pub pitch_detune_normalized: f64,
     pub pitch_curve_normalized: f64,
+    pub detune_accessibility_value: String,
     pub pitch_readout_cases: Vec<PitchReadoutVector>,
     pub pitch_readout_exact: bool,
     pub pitch_exact_entry: PitchExactEntryVectorReport,
@@ -2702,7 +2703,7 @@ fn rejected_detune_entry_nonmutating(target: Target, text: &str) -> Result<bool,
 fn validate_pitch_exact_entry_vectors(
     target: Target,
 ) -> Result<PitchExactEntryVectorReport, String> {
-    let canonical_input = "+0 st 25.00 ct";
+    let canonical_input = "+0st25.00ct";
     let (canonical_normalized, canonical_readout) =
         commit_fresh_detune_entry(target, canonical_input)?;
     let semitone_input = "0.5 st";
@@ -2710,17 +2711,17 @@ fn validate_pitch_exact_entry_vectors(
         commit_fresh_detune_entry(target, semitone_input)?;
     let maximum_input = "1 st";
     let (maximum_normalized, maximum_readout) = commit_fresh_detune_entry(target, maximum_input)?;
-    let localized_composite_input = "+0 st 25,00 ct";
+    let localized_composite_input = "+0st25,00ct";
     let (localized_composite_normalized, _) =
         commit_fresh_detune_entry(target, localized_composite_input)?;
-    let negative_rejected_nonmutating = rejected_detune_entry_nonmutating(target, "-0 st 1 ct")?;
+    let negative_rejected_nonmutating = rejected_detune_entry_nonmutating(target, "-0st1ct")?;
 
     let mut retry_draft = fresh_vector_draft(target)?;
     let retry_opening = retry_draft.patch().clone();
     let mut retry_transaction = ScalarTransaction::begin(&retry_draft, "osc1.detune")
         .ok_or("pitch vector missing retry exact-entry transaction")?;
     if retry_transaction
-        .change(&mut retry_draft, Gesture::Type("0 st bananas ct".into()))
+        .change(&mut retry_draft, Gesture::Type("0st bananas ct".into()))
         .is_ok()
     {
         return Err("malformed pitch exact entry unexpectedly committed".into());
@@ -2935,7 +2936,7 @@ pub fn validate_oscillator_section_vectors(
         && compact.stack.lanes[0].detune_cents == 0.
         && compact.stack.lanes[0].pan == 0.
         && compact.stack.lanes[0].gain == 1.
-        && compact.stack.lanes[0].tuning_text == "+0 st 0.00 ct"
+        && compact.stack.lanes[0].tuning_text == "+0st0.00ct"
         && compact.stack.lanes[0].pan_text == "centre";
     if !default_stack_single_centered {
         return Err("single-lane oscillator stack is not centered".into());
@@ -3059,7 +3060,7 @@ pub fn validate_oscillator_section_vectors(
     let pitch_feedback = pitch_view.tuning_text.clone();
     if (pitch_detune_normalized - 0.25).abs() > VECTOR_EPSILON
         || (pitch_curve_normalized - 0.75).abs() > VECTOR_EPSILON
-        || !pitch_feedback.contains("detune +0 st 25.00 ct")
+        || !pitch_feedback.contains("detune +0st25.00ct")
         || !pitch_feedback.contains("curve 2.000 r")
     {
         return Err("oscillator pitch-unit feedback mismatch".into());
@@ -3095,11 +3096,11 @@ pub fn validate_oscillator_section_vectors(
     let stack_accessibility_lists_all_lanes = pitch_view
         .stack
         .accessibility_help
-        .contains("lane 1: -0 st 25.00 ct, L 50%")
+        .contains("lane 1: minus 0 semitones and 25.00 cents, L 50%")
         && pitch_view
             .stack
             .accessibility_help
-            .contains("lane 16: +0 st 25.00 ct, R 50%")
+            .contains("lane 16: plus 0 semitones and 25.00 cents, R 50%")
         && pitch_view
             .stack
             .accessibility_help
@@ -3112,7 +3113,7 @@ pub fn validate_oscillator_section_vectors(
     let zero_detune_view = oscillator_section_view(&draft, 1, 300., compact_height)?;
     let zero_detune_all_centered = zero_detune_view.stack.lanes.iter().all(|lane| {
         lane.detune_cents == 0.
-            && lane.tuning_text == "+0 st 0.00 ct"
+            && lane.tuning_text == "+0st0.00ct"
             && (lane.center.y - zero_detune_view.frame.stack_plot_bounds.center().y).abs()
                 < VECTOR_EPSILON as f32
     });
@@ -3131,7 +3132,7 @@ pub fn validate_oscillator_section_vectors(
     let reset_preserved_warp_mode = reset_view.warp_mode.value.clone();
     if reset_position_normalized != 0.
         || (reset_detune_normalized - 0.1).abs() > VECTOR_EPSILON
-        || reset_view.tuning_controls[1].value_text != "10.00 cents"
+        || reset_view.tuning_controls[1].value_text != "+0st10.00ct"
         || reset_preserved_table != "Felt Tooth"
         || reset_preserved_warp_mode != "bend"
         || (reset_preserved_curve_normalized - 0.75).abs() > VECTOR_EPSILON
@@ -3156,33 +3157,46 @@ pub fn validate_oscillator_section_vectors(
         .iter()
         .map(|case| case.text.as_str())
         .eq([
-            "-1 st 0.00 ct",
-            "-0 st 25.00 ct",
-            "+0 st 0.00 ct",
-            "+0 st 10.00 ct",
-            "+0 st 33.33 ct",
-            "+1 st 0.00 ct",
+            "-1st0.00ct",
+            "-0st25.00ct",
+            "+0st0.00ct",
+            "+0st10.00ct",
+            "+0st33.33ct",
+            "+1st0.00ct",
         ])
         && pitch_readout_cases
             .iter()
-            .all(|case| case.roundtrip_error <= VECTOR_EPSILON);
+            .all(|case| case.roundtrip_error <= VECTOR_EPSILON)
+        && pitch_readout_cases
+            .iter()
+            .map(|case| case.accessibility_text.as_str())
+            .eq([
+                "minus 1 semitone and 0.00 cents",
+                "minus 0 semitones and 25.00 cents",
+                "plus 0 semitones and 0.00 cents",
+                "plus 0 semitones and 10.00 cents",
+                "plus 0 semitones and 33.33 cents",
+                "plus 1 semitone and 0.00 cents",
+            ]);
     if !pitch_readout_exact {
         return Err("oscillator signed pitch readout vector mismatch".into());
     }
+    let detune_accessibility_value = pitch_view.tuning_controls[1].accessibility_value.clone();
     let pitch_exact_entry = validate_pitch_exact_entry_vectors(target)?;
-    let pitch_exact_entry_exact = (pitch_exact_entry.canonical_normalized - 0.25).abs()
-        <= VECTOR_EPSILON
-        && pitch_exact_entry.canonical_readout == "25.00 cents"
+    let pitch_exact_entry_exact = (detune_accessibility_value
+        == "plus 0 semitones and 25.00 cents")
+        && (pitch_exact_entry.canonical_normalized - 0.25).abs() <= VECTOR_EPSILON
+        && pitch_exact_entry.canonical_readout == "+0st25.00ct"
         && (pitch_exact_entry.semitone_normalized - 0.5).abs() <= VECTOR_EPSILON
-        && pitch_exact_entry.semitone_readout == "50.00 cents"
+        && pitch_exact_entry.semitone_readout == "+0st50.00ct"
         && pitch_exact_entry.maximum_normalized == 1.
-        && pitch_exact_entry.maximum_readout == "100.00 cents"
+        && pitch_exact_entry.maximum_readout == "+1st0.00ct"
         && (pitch_exact_entry.localized_composite_normalized - 0.25).abs() <= VECTOR_EPSILON
         && pitch_exact_entry.negative_rejected_nonmutating
         && pitch_exact_entry.malformed_rejected_nonmutating
         && pitch_exact_entry.retry_committed
         && (pitch_exact_entry.retry_normalized - 0.25).abs() <= VECTOR_EPSILON
-        && pitch_exact_entry.retry_readout == "25.00 cents"
+        && pitch_exact_entry.retry_readout == "+0st25.00ct"
         && pitch_exact_entry.visible_text_reparse_matches;
     if !pitch_exact_entry_exact {
         return Err("oscillator pitch exact-entry vector mismatch".into());
@@ -3226,6 +3240,7 @@ pub fn validate_oscillator_section_vectors(
         pitch_feedback,
         pitch_detune_normalized,
         pitch_curve_normalized,
+        detune_accessibility_value,
         pitch_readout_cases,
         pitch_readout_exact,
         pitch_exact_entry,

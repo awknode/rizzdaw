@@ -3,7 +3,7 @@
 //! The canonical format decomposes a signed pitch offset into semitones and a
 //! positive cent remainder. One leading sign applies to the whole offset, so a
 //! small negative offset intentionally keeps a signed zero semitone component
-//! (`-0 st 25.00 ct`). This is presentation/conversion only; it does not alter
+//! (`-0st25.00ct`). This is presentation/conversion only; it does not alter
 //! canonical patch values or synthesis.
 use serde::Serialize;
 
@@ -36,7 +36,7 @@ pub fn pitch_readout(cents: f64) -> Result<PitchReadout, String> {
     let remainder_hundredths = hundredths % 10_000;
     let remainder_cents = remainder_hundredths as f64 / 100.;
     let sign = if negative { "-" } else { "+" };
-    let text = format!("{sign}{semitones} st {remainder_cents:.2} ct");
+    let text = format!("{sign}{semitones}st{remainder_cents:.2}ct");
     let semitone_word = if semitones == 1 {
         "semitone"
     } else {
@@ -96,7 +96,7 @@ fn cent_unit(unit: &str) -> bool {
 }
 
 /// Parse a signed pitch offset into cents. Accepted exact-entry forms are the
-/// canonical composite (`+0 st 25.00 ct`), decimal semitones (`0.25 st`),
+/// canonical composite (`+0st25.00ct`), decimal semitones (`0.25 st`),
 /// cents (`25 ct` or `25 cents`) and bare cent numbers (`25`). Decimal commas
 /// are accepted. One leading sign applies to the complete composite value;
 /// signed component pieces are rejected as ambiguous.
@@ -159,23 +159,23 @@ mod tests {
     #[test]
     fn signed_zero_and_exact_entry_roundtrip() {
         let negative = pitch_readout(-25.).unwrap();
-        assert_eq!(negative.text, "-0 st 25.00 ct");
+        assert_eq!(negative.text, "-0st25.00ct");
         assert_eq!(
             negative.accessibility_text,
             "minus 0 semitones and 25.00 cents"
         );
         assert_eq!(parse_pitch_cents(&negative.text).unwrap(), -25.);
         let positive = pitch_readout(25.).unwrap();
-        assert_eq!(positive.text, "+0 st 25.00 ct");
+        assert_eq!(positive.text, "+0st25.00ct");
         assert_eq!(parse_pitch_cents(&positive.text).unwrap(), 25.);
-        assert_eq!(pitch_readout(0.).unwrap().text, "+0 st 0.00 ct");
-        assert_eq!(pitch_readout(100.).unwrap().text, "+1 st 0.00 ct");
+        assert_eq!(pitch_readout(0.).unwrap().text, "+0st0.00ct");
+        assert_eq!(pitch_readout(100.).unwrap().text, "+1st0.00ct");
         assert_eq!(parse_pitch_cents("0.25 st").unwrap(), 25.);
         assert_eq!(parse_pitch_cents("25 cents").unwrap(), 25.);
         assert_eq!(parse_pitch_cents("25").unwrap(), 25.);
-        assert!(parse_pitch_cents("-0 st -25 ct").is_err());
+        assert!(parse_pitch_cents("-0st-25ct").is_err());
         assert_eq!(
-            parse_pitch_cents("-0 st 0 ct").unwrap().to_bits(),
+            parse_pitch_cents("-0st0ct").unwrap().to_bits(),
             0.0f64.to_bits()
         );
     }
