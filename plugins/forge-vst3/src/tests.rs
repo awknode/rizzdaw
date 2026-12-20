@@ -15280,6 +15280,274 @@ fn rizzdaw_native_host_rate_reconfigure_during_release_retires_tail_and_restores
 }
 
 #[cfg(target_os = "linux")]
+fn native_idle_host() -> rizz_plugin_clap::host_service::PluginHostService {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache)
+}
+
+#[cfg(target_os = "linux")]
+fn native_idle_note_events(note_id: u32) -> rizz_plugin_clap::InstrumentEvents {
+    let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(1);
+    events.note(0, note_id, 60, 100);
+    events
+}
+
+#[cfg(target_os = "linux")]
+fn native_idle_live_events() -> Vec<LiveEvent> {
+    vec![LiveEvent {
+        sample: 0,
+        gate: LiveGate::NoteOn {
+            lane: 0,
+            key: 60,
+            velocity: (100. / 127.) as f32,
+        },
+    }]
+}
+
+#[cfg(target_os = "linux")]
+fn native_idle_measure_batches(
+    processor: &mut rizz_plugin_clap::host_service::ManagedProcessor,
+    events: &rizz_plugin_clap::InstrumentEvents,
+    frames: usize,
+) -> u64 {
+    const REPETITIONS: usize = 5;
+    const BLOCKS_PER_BATCH: usize = 4;
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    let mut best = u64::MAX;
+    for _ in 0..REPETITIONS {
+        let start = Instant::now();
+        for _ in 0..BLOCKS_PER_BATCH {
+            left.fill(0.);
+            right.fill(0.);
+            processor.play(&mut left, &mut right, events);
+        }
+        best = best.min(start.elapsed().as_nanos() as u64);
+    }
+    best / (BLOCKS_PER_BATCH * frames) as u64
+}
+
+#[cfg(target_os = "linux")]
+struct NativeIdleValidation {
+    bit_exact: bool,
+    prefix_exactly_silent: bool,
+    attack_audible: bool,
+    wake_time_dependent: bool,
+    reported_tail_samples: u32,
+    silent_output_flags: u64,
+    active_output_flags: u64,
+    stopped_output_flags: u64,
+    silent_ns_per_sample: u64,
+    held_ns_per_sample: u64,
+    release_ns_per_sample: u64,
+    frames: usize,
+    silent_blocks: usize,
+    fingerprint: String,
+}
+
+#[cfg(target_os = "linux")]
+fn embedded_idle_flags_and_tail() -> (u32, u64, u64, u64) {
+    unsafe {
+        let c = instance();
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        prepare(&c, &p, 128);
+        let tail = p.getTailSamples();
+
+        let capture = |events: *mut IEventList, frames: i32| {
+            let mut left = vec![0.; frames as usize];
+            let mut right = vec![0.; frames as usize];
+            let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+            let mut output = bus(&mut channels);
+            let mut data = ProcessData {
+                numSamples: frames,
+                numOutputs: 1,
+                outputs: &mut output,
+                inputEvents: events,
+                symbolicSampleSize: FLOAT,
+                ..zeroed()
+            };
+            assert_eq!(p.process(&mut data), kResultOk);
+            (left, right, output.silenceFlags)
+        };
+
+        let (silent_left, silent_right, silent_flags) = capture(null_mut(), 128);
+        assert!(
+            silent_left
+                .iter()
+                .chain(&silent_right)
+                .all(|sample| *sample == 0.),
+            "embedded silent-input fixture unexpectedly rendered audio"
+        );
+        let note = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let (active_left, active_right, active_flags) = capture(note.as_ptr(), 128);
+        assert!(
+            active_left
+                .iter()
+                .chain(&active_right)
+                .any(|sample| sample.abs() > 0.001),
+            "embedded idle validation must include an audible active reference"
+        );
+        assert_eq!(p.setProcessing(0), kResultOk);
+        let (_, _, stopped_flags) = capture(null_mut(), 128);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+        (tail, silent_flags, active_flags, stopped_flags)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn validate_native_idle_tail_and_wake() -> NativeIdleValidation {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    const FRAMES: usize = 128;
+    const SILENT_BLOCKS: usize = 8;
+    let mut host = native_idle_host();
+    let empty = rizz_plugin_clap::InstrumentEvents::with_capacity(0);
+    let note = native_idle_note_events(600);
+    let attack_sample = (SILENT_BLOCKS * FRAMES) as u32;
+
+    let correctness = rizz_core::PluginInstanceId::new();
+    host.authorize_instrument(correctness, FORGE_ID).unwrap();
+    host.instantiate_with_id(FORGE_ID, correctness).unwrap();
+    let (mut processor, _) = host
+        .checkout_processor(correctness, 48_000, FRAMES)
+        .unwrap();
+    let mut native = (Vec::new(), Vec::new());
+    for _ in 0..SILENT_BLOCKS {
+        let block = native_play_block(&mut processor, &empty, FRAMES);
+        native.0.extend(block.0);
+        native.1.extend(block.1);
+    }
+    let attack = native_play_block(&mut processor, &note, FRAMES);
+    native.0.extend(attack.0);
+    native.1.extend(attack.1);
+    drop(processor);
+    host.poll();
+    host.remove_instance(correctness);
+
+    let live = native_idle_live_events();
+    let direct = direct_live_blocks(
+        &[
+            (0, &[]),
+            (128, &[]),
+            (256, &[]),
+            (384, &[]),
+            (512, &[]),
+            (640, &[]),
+            (768, &[]),
+            (896, &[]),
+            (i64::from(attack_sample), live.as_slice()),
+        ],
+        FRAMES,
+    );
+    let immediate = native_idle_live_events();
+    let immediate_attack = direct_live_blocks(&[(0, immediate.as_slice())], FRAMES);
+    let native_attack = (
+        native.0[SILENT_BLOCKS * FRAMES..].to_vec(),
+        native.1[SILENT_BLOCKS * FRAMES..].to_vec(),
+    );
+    let wake_time_dependent = stereo_bits(&native_attack) != stereo_bits(&immediate_attack);
+    let prefix_exactly_silent = native.0[..SILENT_BLOCKS * FRAMES]
+        .iter()
+        .chain(&native.1[..SILENT_BLOCKS * FRAMES])
+        .all(|sample| *sample == 0.);
+    let attack_audible = native_attack
+        .0
+        .iter()
+        .chain(&native_attack.1)
+        .any(|sample| sample.abs() > 0.001);
+    let fingerprint = stereo_fingerprint(&native.0, &native.1);
+
+    let measurement = rizz_core::PluginInstanceId::new();
+    host.authorize_instrument(measurement, FORGE_ID).unwrap();
+    host.instantiate_with_id(FORGE_ID, measurement).unwrap();
+    let (mut processor, _) = host
+        .checkout_processor(measurement, 48_000, FRAMES)
+        .unwrap();
+    // Warm the lazy processing-state transition before measuring callback cost.
+    let _ = native_play_block(&mut processor, &empty, FRAMES);
+    let silent_ns_per_sample = native_idle_measure_batches(&mut processor, &empty, FRAMES);
+    let measurement_note = native_idle_note_events(601);
+    let _ = native_play_block(&mut processor, &measurement_note, FRAMES);
+    let held_ns_per_sample = native_idle_measure_batches(&mut processor, &empty, FRAMES);
+    let mut release_events = rizz_plugin_clap::InstrumentEvents::with_capacity(1);
+    release_events.note(0, 601, 60, 0);
+    let _ = native_play_block(&mut processor, &release_events, FRAMES);
+    let release_ns_per_sample = native_idle_measure_batches(&mut processor, &empty, FRAMES);
+    drop(processor);
+    host.poll();
+    host.remove_instance(measurement);
+
+    let (reported_tail_samples, silent_output_flags, active_output_flags, stopped_output_flags) =
+        embedded_idle_flags_and_tail();
+    NativeIdleValidation {
+        bit_exact: stereo_bits(&native) == stereo_bits(&direct),
+        prefix_exactly_silent,
+        attack_audible,
+        wake_time_dependent,
+        reported_tail_samples,
+        silent_output_flags,
+        active_output_flags,
+        stopped_output_flags,
+        silent_ns_per_sample,
+        held_ns_per_sample,
+        release_ns_per_sample,
+        frames: FRAMES,
+        silent_blocks: SILENT_BLOCKS,
+        fingerprint,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_silent_idle_tail_flags_and_wake_match_continuous_reference() {
+    let validation = validate_native_idle_tail_and_wake();
+    assert!(
+        validation.bit_exact,
+        "silent-input native-host wake attack diverged from the continuously processing reference"
+    );
+    assert!(
+        validation.prefix_exactly_silent,
+        "silent-input native-host prefix was not exact digital silence"
+    );
+    assert!(
+        validation.attack_audible,
+        "wake attack after silent input must remain audible"
+    );
+    assert!(
+        validation.wake_time_dependent,
+        "silent-input processing must advance the time state heard by the wake attack"
+    );
+    assert_eq!(
+        validation.reported_tail_samples, 960_000,
+        "Forge must report the canonical twenty-second maximum tail at 48 kHz"
+    );
+    assert_eq!(
+        validation.active_output_flags, 0,
+        "audible active output must not be marked silent"
+    );
+    assert_eq!(
+        validation.stopped_output_flags, 3,
+        "stopped processing must mark both stereo output channels silent"
+    );
+    assert!(
+        validation.silent_ns_per_sample > 0
+            && validation.held_ns_per_sample > 0
+            && validation.release_ns_per_sample > 0,
+        "native idle CPU measurements must be nonzero"
+    );
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn rizzdaw_native_host_oscillator_level_steps_match_studio_lane() {
     const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
@@ -18616,6 +18884,48 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             && dense_irregular.final_parameter.to_bits() == dense_irregular.expected_final.to_bits(),
         "max_abs_difference": 0.0
     }));
+
+    #[cfg(target_os = "linux")]
+    {
+        let native_idle = validate_native_idle_tail_and_wake();
+        assert!(
+            native_idle.bit_exact,
+            "report native silent-input wake case failed"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "native_host_silent_idle_tail_and_wake",
+            "preset": "Wobble 1/8T",
+            "sample_rate": 48000,
+            "block_frames": native_idle.frames,
+            "silent_blocks": native_idle.silent_blocks,
+            "prefix_exactly_silent": native_idle.prefix_exactly_silent,
+            "wake_time_dependent": native_idle.wake_time_dependent,
+            "reported_tail_samples": native_idle.reported_tail_samples,
+            "reported_tail_seconds": f64::from(native_idle.reported_tail_samples) / 48000.,
+            "silent_output_flags": native_idle.silent_output_flags,
+            "active_output_flags": native_idle.active_output_flags,
+            "stopped_output_flags": native_idle.stopped_output_flags,
+            "silent_min_ns_per_sample": native_idle.silent_ns_per_sample,
+            "held_min_ns_per_sample": native_idle.held_ns_per_sample,
+            "release_min_ns_per_sample": native_idle.release_ns_per_sample,
+            "silent_vs_held_percent": 100. * native_idle.silent_ns_per_sample as f64
+                / native_idle.held_ns_per_sample.max(1) as f64,
+            "release_vs_held_percent": 100. * native_idle.release_ns_per_sample as f64
+                / native_idle.held_ns_per_sample.max(1) as f64,
+            "fingerprint": native_idle.fingerprint,
+            "comparison": "bitwise stereo f32 after eight silent native-host blocks plus a wake attack against a continuously processing shared Forge reference",
+            "cpu_basis": "best wall-clock cost of five four-block batches through the actual Linux native host in this test build; comparative diagnostic evidence, not a real-time guarantee",
+            "flag_interpretation": "VST3 output silence flags are conservative host hints: zero means not declared silent, three means both stereo channels declared silent",
+            "passed": native_idle.bit_exact
+                && native_idle.prefix_exactly_silent
+                && native_idle.attack_audible
+                && native_idle.wake_time_dependent
+                && native_idle.reported_tail_samples == 960_000
+                && native_idle.active_output_flags == 0
+                && native_idle.stopped_output_flags == 3,
+            "max_abs_difference": 0.0
+        }));
+    }
 
     let performance_results = render_performance_automation_batch();
     for (control, passed) in [WHEEL, PRESSURE, BEND].into_iter().zip(performance_results) {

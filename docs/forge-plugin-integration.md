@@ -252,7 +252,20 @@ the shared `ForgeNode` control-hook reference across those block boundaries,
 the final point at sample 655 becomes the persistent host parameter value, and
 all three actual `process` callbacks together perform zero allocator calls.
 The machine-readable parity report records the point counts, final host value,
-comparison result and allocator count. This is necessary evidence but not
+comparison result and allocator count. A native silent-idle regression then
+stages the actual Linux host, processes eight contiguous silent 128-frame
+blocks, and wakes Forge with a fresh attack. The combined output is
+bit-identical to a continuously processing shared Forge reference, the silent
+prefix is exact digital silence, and the attack remains audible at the correct
+block boundary. The attack differs from an otherwise identical immediate attack
+in this factory case, proving that silent-input processing advances the time
+state heard by the wake rather than freezing or skipping it. The embedded ABI
+reports the canonical twenty-second maximum
+tail at 48 kHz; audible active output is never marked silent, while stopped
+processing marks both stereo channels silent. Runnable exact-zero output is
+currently reported with the conservative non-silent hint, and the parity report
+records that flag together with best wall-clock silent/held/release batch costs
+as diagnostic evidence. This is necessary evidence but not
 a substitute for external host stress validation or for measurements of any
 future deterministic program-transition implementation.
 
@@ -634,6 +647,7 @@ Implemented and covered by the embedded host harness:
   seven live matrix destinations across three representative routing presets
   plus wheel/pressure/bend under sample-offset automation, dense 17-point,
   irregular-block and dense irregular 17/127/512-block cutoff automation,
+  native silent-input idle wake after eight blocks,
   host project position,
   continuous-then-loopback transport across three preset/key/velocity
   combinations and realtime/prefetch/offline processing modes, focused
