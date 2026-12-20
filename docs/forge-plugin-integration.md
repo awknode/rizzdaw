@@ -413,6 +413,15 @@ Implemented and covered by the embedded host harness:
   one sample before onset is bit-identical to a step exactly at onset, while
   delaying that step until one sample after onset is render-distinct.
   Same-sample note/parameter input order does not change the boundary phase;
+- 124 BPM D minor short-hook dry float fingerprint: the deterministic `hook`
+  draft (root 62/D, natural minor, one bar, seed zero, positive note IDs
+  40 through 45) is converted with the exact 960-PPQ constant-tempo map and
+  rendered as one bar plus one beat of
+  tail at 48 kHz (`116129` frames). The actual native Linux loader, restored
+  with the factory patch and a playing 124 BPM transport, matches the direct
+  shared Forge render bit-exactly; the comparative FNV-1a float fingerprint is
+  `8f3a848c512ef9e5`. This fingerprint is validation evidence for this
+  fixture, not an immutable DSP invariant;
 - global synced LFO phase across a mid-note host cycle: at 100 BPM a held
   note uses the Studio live position sequence 28800..29999 followed by
   25680..29760. The adapter requests host cycle music, translates active valid

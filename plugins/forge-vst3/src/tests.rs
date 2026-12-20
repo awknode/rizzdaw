@@ -1,6 +1,7 @@
 use super::*;
 use rizz_core::{
-    ConstantTempoMap, DeviceId, NativeInstrumentSlot, Passthrough, Rgb, TempoBpm, Track, TrackId,
+    ConstantTempoMap, DeviceId, NativeInstrumentSlot, Passthrough, Rgb, TempoBpm, Ticks, TimeMap,
+    Track, TrackId,
 };
 use rizz_dsp::forge::{matrix::Source, recipes};
 use rizz_engine::{
@@ -14564,6 +14565,169 @@ fn rizzdaw_native_host_pressure_bend_note_on_boundary_matches_studio_monitor_ada
         "same-sample note/parameter input order must not change the boundary phase"
     );
     host.poll();
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug)]
+struct DryHookNote {
+    start: u32,
+    end: u32,
+    key: u8,
+    velocity: u8,
+    note_id: i32,
+}
+
+#[cfg(target_os = "linux")]
+fn dry_hook_fixture() -> (Vec<DryHookNote>, usize) {
+    let pattern = rizz_engine::compose::generate(&serde_json::json!({
+        "style": "hook",
+        "root": 62,
+        "scale": "minor",
+        "bars": 1,
+    }))
+    .unwrap();
+    assert_eq!(pattern["root"], 2);
+    assert_eq!(pattern["scale"], "Minor");
+    let notes = pattern["notes"].as_array().unwrap();
+    assert_eq!(
+        notes
+            .iter()
+            .map(|note| (
+                note["key"].as_u64().unwrap(),
+                note["velocity"].as_u64().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [(62, 100), (65, 84), (69, 96), (65, 94), (64, 80), (62, 102)]
+    );
+    let map = ConstantTempoMap::new(TempoBpm::new(124.).unwrap(), 48000).unwrap();
+    let mut converted = Vec::new();
+    for (index, note) in notes.iter().enumerate() {
+        let start_tick = note["start"].as_u64().unwrap() as i64;
+        let end_tick = start_tick + note["duration"].as_u64().unwrap() as i64;
+        let start = map.ticks_to_samples(Ticks(start_tick)).get();
+        let end = map.ticks_to_samples(Ticks(end_tick)).get();
+        assert!(0 <= start && start < end);
+        converted.push(DryHookNote {
+            start: start as u32,
+            end: end as u32,
+            key: note["key"].as_u64().unwrap() as u8,
+            velocity: note["velocity"].as_u64().unwrap() as u8,
+            note_id: 40 + index as i32,
+        });
+    }
+    let frames = map.ticks_to_samples(Ticks::BAR + Ticks::BEAT).get() as usize;
+    assert_eq!(frames, 116_129);
+    (converted, frames)
+}
+
+#[cfg(target_os = "linux")]
+fn dry_hook_schedule(notes: &[DryHookNote]) -> Vec<(u32, bool, DryHookNote)> {
+    let mut schedule = Vec::new();
+    for &note in notes {
+        schedule.push((note.start, true, note));
+        schedule.push((note.end, false, note));
+    }
+    schedule.sort_by_key(|(sample, _, _)| *sample);
+    schedule
+}
+
+#[cfg(target_os = "linux")]
+fn direct_dry_hook_render(patch: &str, notes: &[DryHookNote], frames: usize) -> Stereo {
+    let mut banks = RecipeBanks::default();
+    let bound = banks.bind(patch).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::new(124.).unwrap(), 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, bound, &[]).unwrap();
+    node.set_live_transport(124., 0, 0.);
+    let mut render = RenderState::prepared(node, frames);
+    render.automation.initial = patch_parameters(patch);
+    for &(sample, on, note) in &dry_hook_schedule(notes) {
+        let event = if on {
+            AdapterEvent::NoteOn {
+                sample,
+                channel: 0,
+                pitch: note.key,
+                note_id: note.note_id,
+                velocity: f32::from(note.velocity) / 127.,
+            }
+        } else {
+            AdapterEvent::NoteOff {
+                sample,
+                channel: 0,
+                pitch: note.key,
+                note_id: note.note_id,
+            }
+        };
+        push_adapter(&mut render, event);
+    }
+    render.sort_adapter_events();
+    render.merge_and_convert(frames as i32);
+    render.adapter_events.clear();
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    assert!(render.render_live_block(0, &mut left, &mut right));
+    (left, right)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_loader_d_minor_short_hook_dry_float_fingerprint_matches_shared_runtime() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    let patch = factory_patch();
+    let (notes, frames) = dry_hook_fixture();
+    let state = native_vst3_state_envelope(&interchange_state_bytes(&patch));
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+    let instance = rizz_core::PluginInstanceId::new();
+    host.authorize_instrument(instance, FORGE_ID).unwrap();
+    assert_eq!(
+        host.restore_instance(FORGE_ID, "Forge", instance, Some(&state)),
+        rizz_plugin_clap::host_service::RestoreOutcome::Restored
+    );
+    let (mut processor, _) = host.checkout_processor(instance, 48_000, frames).unwrap();
+    let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(16);
+    for &(sample, on, note) in &dry_hook_schedule(&notes) {
+        events.note_channel(
+            sample,
+            note.note_id as u32,
+            0,
+            note.key,
+            if on { note.velocity } else { 0 },
+        );
+    }
+    let map = ConstantTempoMap::new(TempoBpm::new(124.).unwrap(), 48000).unwrap();
+    let transport = rizz_plugin_clap::PluginTransport::new(&map, 0, true, None);
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    processor.play_at(&mut left, &mut right, &events, transport);
+    drop(processor);
+    host.poll();
+    host.remove_instance(instance);
+
+    let native = (left, right);
+    let direct = direct_dry_hook_render(&patch, &notes, frames);
+    assert_eq!(
+        stereo_bits(&native),
+        stereo_bits(&direct),
+        "124 BPM D minor short-hook native-loader render diverged from shared Forge"
+    );
+    assert!(
+        native
+            .0
+            .iter()
+            .chain(&native.1)
+            .any(|sample| sample.abs() > 0.001),
+        "dry short-hook fingerprint source must render audible output"
+    );
+    let fingerprint = stereo_fingerprint(&native.0, &native.1);
+    assert_eq!(fingerprint, stereo_fingerprint(&direct.0, &direct.1));
+    println!("dry_d_minor_short_hook_124bpm_fnv1a64={fingerprint}");
 }
 
 #[cfg(target_os = "linux")]
