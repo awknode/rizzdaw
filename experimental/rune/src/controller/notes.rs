@@ -196,11 +196,12 @@ impl DocumentController {
         self.change_midi(source, "Add note", |grid| {
             let length = grid.bars * BAR;
             ensure!(
-                grid.notes.len() < 4096
-                    && (0..length).contains(&start)
-                    && key <= 127
-                    && (1..=127).contains(&velocity),
-                "Invalid note or pattern full"
+                grid.notes.len() < 4096,
+                "Pattern holds the 4096-note ceiling"
+            );
+            ensure!(
+                (0..length).contains(&start) && key <= 127 && (1..=127).contains(&velocity),
+                "Note does not fit inside the clip"
             );
             grid.notes.push(Note {
                 start,

@@ -1339,9 +1339,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         panel = panel.child(
             p.label(
                 format!(
-                    "{}    ·    {} notes    ·    {} ticks / step",
+                    "{}    ·    {} notes{}    ·    {} ticks / step",
                     grid.tone,
                     grid.notes.len(),
+                    if selected.is_some() {
+                        "    ·    1 selected"
+                    } else {
+                        ""
+                    },
                     grid.step
                 ),
                 12.,
@@ -1797,12 +1802,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         // on_press, which adds the same one-step note.
                         if d.dx.abs() > 4. || d.dy.abs() > 4. {
                             let start = base + sketch.span.0 as i64 * step;
-                            let duration = ((sketch.span.1 - sketch.span.0 + 1) as i64 * step)
-                                .min(length - start);
+                            let wanted = (sketch.span.1 - sketch.span.0 + 1) as i64 * step;
+                            // Columns past the clip end exist whenever the
+                            // zoom spans further than the music. A draw that
+                            // starts there writes nothing - and says so;
+                            // a draw crossing the boundary trims at the end
+                            // and says that too. Never a silent skip.
+                            let fits = length - start;
                             let same = current(s)
                                 .and_then(|c| Controller::midi_grid(c).ok())
                                 .is_some_and(|grid| grid.notes.len() == count);
-                            if same && duration >= 1 {
+                            if same && fits < 1 {
+                                s.notice =
+                                    "Nothing written — the draw is outside the clip end".into();
+                            } else if same {
+                                let duration = wanted.min(fits);
+                                let trimmed = wanted > fits;
                                 edit(s, &source, Some(count), |ctl| {
                                     ctl.begin_gesture("Add note");
                                     let added = ctl.add_note(&source, start, key, velocity);
@@ -1822,6 +1837,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                                     ctl.end_gesture();
                                     added
                                 });
+                                if trimmed && s.notice.is_empty() {
+                                    s.notice = "Note trimmed at the clip end".into();
+                                }
                             }
                         }
                     } else {
@@ -3727,6 +3745,141 @@ mod tests {
                 .into_iter()
                 .any(|e| e.key.as_deref() == Some("notes-clip-prev") && e.disabled),
             "no editable clip before the first one: prev disables"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn note_count_readout_shows_total_and_selection() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let total = step_grid(&rt.state).notes.len();
+        let readout = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .filter_map(|e| e.text)
+                .find(|t| t.contains("notes") && t.contains("ticks / step"))
+        };
+        let rest = readout(&rt).expect("count readout");
+        assert!(
+            rest.contains(&format!("{total} notes")),
+            "the readout carries the actual total: {rest}"
+        );
+        assert!(
+            !rest.contains("selected"),
+            "nothing selected reads as nothing selected: {rest}"
+        );
+        // Select a note through its cell: the count gains the selection.
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        let with = readout(&rt).expect("count readout with selection");
+        assert!(
+            with.contains("1 selected"),
+            "the selection count is visible: {with}"
+        );
+        assert!(
+            with.contains(&format!("{total} notes")),
+            "the total survives selection: {with}"
+        );
+        // Deleting the selected note drops both the total and the selection.
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Delete);
+        let after = readout(&rt).expect("count readout after delete");
+        assert!(
+            after.contains(&format!("{} notes", total - 1)),
+            "the total tracks the delete: {after}"
+        );
+        assert!(
+            !after.contains("selected"),
+            "the selection count clears with its note: {after}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dead_zone_draws_explain_instead_of_silently_skipping() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // 'Lights out' is three bars while the default viewport zooms four:
+        // the final bar of columns is a dead zone outside the clip.
+        rt.update(|s, _| s.select_clip(0, 6));
+        rt.frame(0.016);
+        let before = grid_len(&rt.state);
+        assert_eq!(
+            Controller::midi_grid(&rt.state.song.doc().tracks()[0].clips()[6])
+                .expect("midi")
+                .bars,
+            3,
+            "the fixture clip is three bars"
+        );
+        // A draw entirely inside the dead zone writes nothing and says why.
+        let start = rt
+            .find(&cell_key(&rt.state, 60, 11520))
+            .expect("dead-zone start cell");
+        let end = rt
+            .find(&cell_key(&rt.state, 60, 12480))
+            .expect("dead-zone end cell");
+        rt.pointer_down(start.0, start.1);
+        rt.frame(0.016);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(0.016);
+        rt.pointer_up(end.0, end.1);
+        rt.frame(0.016);
+        assert_eq!(grid_len(&rt.state), before, "a dead-zone draw never writes");
+        assert!(
+            !rt.state.notice.is_empty(),
+            "the refused draw explains itself instead of skipping silently"
+        );
+        assert!(
+            rt.state.notice.contains("clip"),
+            "the explanation names the clip boundary: {}",
+            rt.state.notice
+        );
+        // A draw starting inside the clip and ending in the dead zone lands
+        // trimmed at the clip end - and says so.
+        rt.update(|s, _| s.notice.clear());
+        let inside = rt
+            .find(&cell_key(&rt.state, 61, 11280))
+            .expect("in-clip start cell");
+        rt.pointer_down(inside.0, inside.1);
+        rt.frame(0.016);
+        rt.pointer_move(end.0, inside.1);
+        rt.frame(0.016);
+        rt.pointer_up(end.0, inside.1);
+        rt.frame(0.016);
+        let (duration, _) = note_shape(&rt.state, 61, 11280).expect("trimmed note");
+        assert_eq!(
+            duration, 240,
+            "the note trims exactly at the clip end (11520 - 11280)"
+        );
+        assert!(
+            rt.state.notice.contains("trim"),
+            "the trimmed write explains itself: {}",
+            rt.state.notice
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dead_zone_click_rejection_names_the_clip_end() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.update(|s, _| s.select_clip(0, 6));
+        rt.frame(0.016);
+        let before = grid_len(&rt.state);
+        rt.click(&cell_key(&rt.state, 60, 11520));
+        rt.frame(0.016);
+        assert_eq!(grid_len(&rt.state), before, "the click never writes");
+        assert!(
+            rt.state.notice.contains("clip"),
+            "the rejection names the clip boundary, not a generic invalid: {}",
+            rt.state.notice
+        );
+        assert!(
+            !rt.state.notice.contains("pattern full"),
+            "a boundary rejection never blames fullness: {}",
+            rt.state.notice
         );
         Ok(())
     }
