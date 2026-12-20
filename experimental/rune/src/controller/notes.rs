@@ -212,6 +212,40 @@ impl DocumentController {
         })
     }
 
+    /// Step entry: one note of an explicit duration at an explicit position.
+    /// Unlike [`Self::add_note`], which sizes to the grid step for pointer
+    /// input, the whole shape is caller-chosen — and the write refuses
+    /// entirely when any part of the note would fall outside the clip, so a
+    /// stopped insert can never partially write or silently skip.
+    pub fn insert_note(
+        &mut self,
+        source: &Arc<Clip>,
+        start: i64,
+        key: u8,
+        duration: i64,
+        velocity: u8,
+    ) -> Result<()> {
+        self.change_midi(source, "Insert note", |grid| {
+            let length = grid.bars * BAR;
+            ensure!(
+                grid.notes.len() < 4096
+                    && (0..length).contains(&start)
+                    && key <= 127
+                    && (1..=127).contains(&velocity)
+                    && duration >= 1
+                    && start + duration <= length,
+                "Note does not fit inside the clip"
+            );
+            grid.notes.push(Note {
+                start,
+                duration,
+                key,
+                velocity,
+            });
+            Ok(true)
+        })
+    }
+
     pub fn remove_note(&mut self, source: &Arc<Clip>, index: usize) -> Result<()> {
         self.change_midi(source, "Remove note", |grid| {
             ensure!(index < grid.notes.len(), "Note not found");
