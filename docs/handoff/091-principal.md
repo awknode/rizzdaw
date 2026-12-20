@@ -7,7 +7,9 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | LX-BEND-135 | Separate actual pitch rate changes, voice/tail overlap and wavetable level recalculation. Test exact reusable state against paired whole-score PCM and callback percentiles. |
 | LX-SCALE-136 | 8/16/32 instrument full graph with inserts and routing → compare offline throughput, sustained mean and deadline miss tails independently. |
 | LX-DENSITY-133 | Bound automation redraw at high point counts → retain exact step changes and visible endpoints across zoom → measure frame budget and verify navigation and clip hits. |
-| LX-CARRIER-132 | Follow legacy mix offsets through nested buses and delayed sends → display physical units separately from Gain/Pan insert automation → preserve saved levels and dry source identity. |
+| LX-MIXRANGE-142 | Build on integrated mixer-offset lanes → duplicate point ranges with their leading gap and time base → check undo, collisions and static fader identity. |
+| LX-TRIM-141 | Derive the fully playable tick interval from native source offset, render rate and timeline endpoints → constrain step entry and ghost to that interval → compare scheduled samples across rates and clip seams. |
+| LX-VOICE-140 | Attribute active and releasing voice counts, modulation routes and filter calculations with an allocation-guarded dense Swell witness → compare identical score outputs and deadline bursts. |
 | LX-POOL-122 | Inspect scheduler fixtures and graph dependencies → isolated fixed-worker prototype with bounded fallback → require deterministic summation, no callback waits, better p99 under contention. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-FREEZE-124 | Follow existing thaw metadata and direct rack ownership → determine dependency closure and tail span → offline parity, lower active work and original MIDI on thaw. |
