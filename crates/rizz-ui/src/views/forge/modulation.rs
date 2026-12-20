@@ -384,10 +384,12 @@ impl Editor {
                     } else {
                         view.preview.bounds.height
                     };
+                    let spoken_preview =
+                        format!("LFO {number}: {}", view.preview.accessibility_value);
                     describe_value_readout(
                         plot(ui, &view.preview.samples, waveform_height, AQUA),
                         &view.preview.accessibility_label,
-                        &view.preview.accessibility_value,
+                        &spoken_preview,
                         &view.preview.accessibility_help,
                     );
                     if let Some(gate) = gate {

@@ -2869,8 +2869,8 @@ fn describe_value_readout(
     value: &str,
     help: &str,
 ) -> egui::Response {
-    let spoken = format!("{label}: {value}");
     let enabled = r.enabled();
+    let spoken = value.to_owned();
     r.widget_info(|| {
         egui::WidgetInfo::labeled(egui::accesskit::Role::Label, enabled, spoken.clone())
     });
