@@ -12,6 +12,7 @@ const HALF: usize = N / 2;
 const HOP: usize = 512;
 type Pair = [Vec<f32>; 2];
 mod closing;
+mod motion;
 
 struct Link {
     previous: [Vec<C>; 2],
@@ -30,7 +31,7 @@ impl Link {
         }
     }
 
-    fn propagate(&mut self, bins: &mut [Vec<C>; 2], advance: usize) {
+    fn propagate(&mut self, bins: &mut [Vec<C>; 2], advance: usize, synthesis_hop: usize) {
         // Neither the peak map nor the motion estimate folds L+R. A signal
         // entirely in the side channel must still drive the common clock.
         for (k, energy) in self.power.iter_mut().enumerate() {
@@ -54,7 +55,7 @@ impl Link {
                 let center = TAU * k as f64 / N as f64;
                 let residual = (motion * C::from_polar(1., -center * da)).arg();
                 let omega = center + residual / da;
-                self.rotation[k] * C::from_polar(1., omega * (HOP as f64 - da))
+                self.rotation[k] * C::from_polar(1., omega * (synthesis_hop as f64 - da))
             };
             self.peaks.push((k, turn));
         }
@@ -84,6 +85,13 @@ impl Link {
 }
 
 fn synthesize(input: &Pair, target: usize) -> Pair {
+    synthesize_at(input, target, HOP)
+}
+
+// Keep the analysis window and both cut blends fixed while varying the
+// spacing between frames. Only the propagation clock and overlap change.
+fn synthesize_at(input: &Pair, target: usize, synthesis_hop: usize) -> Pair {
+    assert!(matches!(synthesis_hop, 256 | 512));
     let frames = input[0].len();
     assert_eq!(frames, input[1].len());
     assert!((N..=16_000_000).contains(&frames));
@@ -104,7 +112,7 @@ fn synthesize(input: &Pair, target: usize) -> Pair {
     let mut weights = vec![0.; target];
     let mut out = [vec![0f64; target], vec![0f64; target]];
     let mut previous = 0;
-    for at in (0..target).step_by(HOP) {
+    for at in (0..target).step_by(synthesis_hop) {
         // Round absolute positions instead of rounding a fixed hop. Use
         // the actual advance for the frequency estimate at each frame.
         let center = ((at as u64 * frames as u64 + target as u64 / 2) / target as u64) as usize;
@@ -117,7 +125,7 @@ fn synthesize(input: &Pair, target: usize) -> Pair {
             }
             forward.process_with_scratch(plane, &mut work);
         }
-        link.propagate(&mut bins, center - previous);
+        link.propagate(&mut bins, center - previous, synthesis_hop);
         previous = center;
         for plane in &mut bins {
             inverse.process_with_scratch(plane, &mut work);
