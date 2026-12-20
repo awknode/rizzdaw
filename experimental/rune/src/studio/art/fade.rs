@@ -172,7 +172,7 @@ fn submit(s: &mut Studio, tx: &mut rune::Tx) {
         }
         Err(reason) => s.notice = reason.into(),
     }
-    entry.error = true;
+    entry.rejected = Some(entry.edit.text.clone());
     s.edit.fade_entry = Some(entry);
 }
 
@@ -193,7 +193,7 @@ pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
         let matches =
             move |e: &FadeEntry| e.clip == clip && e.edge == edge && e.floating == floating;
         let plan = preview(s, entry);
-        let invalid = plan.is_err() || entry.error;
+        let invalid = plan.is_err() || entry.rejected.as_ref() == Some(&entry.edit.text);
         let caption = match plan {
             Ok(plan) => plan.caption(),
             Err(reason) => reason.to_owned(),
@@ -224,7 +224,6 @@ pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
                     .help("Type milliseconds · Enter applies · Escape cancels")
                     .on_edit_opt(move |s: &mut Studio| {
                         let entry = s.edit.fade_entry.as_mut().filter(|e| matches(e))?;
-                        entry.error = false;
                         Some(&mut entry.edit)
                     })
                     .on_submit(move |s: &mut Studio, tx| {
@@ -306,7 +305,7 @@ pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
                         edge,
                         floating,
                         edit,
-                        error: false,
+                        rejected: None,
                     });
                     let key = format!("inspector-fade-{suffix}-entry");
                     tx.focus(key.clone(), false);

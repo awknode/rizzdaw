@@ -34,7 +34,9 @@ pub(super) struct RenameEntry {
     pub revision: u64,
     pub clip: rizz_core::ClipId,
     pub edit: rune::TextEdit,
-    pub error: bool,
+    // Rune also accesses the edit for focus and selection synchronization.
+    // Tie rejection to the submitted value, never to an accessor invocation.
+    pub rejected: Option<String>,
 }
 
 pub(super) struct FadeEntry {
@@ -45,7 +47,7 @@ pub(super) struct FadeEntry {
     pub edge: FadeEdge,
     pub floating: bool,
     pub edit: rune::TextEdit,
-    pub error: bool,
+    pub rejected: Option<String>,
 }
 
 impl State {

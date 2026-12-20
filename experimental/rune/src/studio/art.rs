@@ -114,7 +114,7 @@ fn submit_clip_name(s: &mut Studio, tx: &mut rune::Tx) {
     if s.notice.is_empty() {
         tx.focus("arrangement", true);
     } else {
-        entry.error = true;
+        entry.rejected = Some(entry.edit.text.clone());
         s.edit.rename_entry = Some(entry);
     }
 }
@@ -2037,7 +2037,7 @@ impl Palette {
                 .radius(3.)
                 .border(
                     1.,
-                    if entry.error {
+                    if entry.rejected.as_ref() == Some(&entry.edit.text) {
                         Color::srgb(0xff647e)
                     } else {
                         self.accent
@@ -2047,7 +2047,6 @@ impl Palette {
                 .help("Enter saves the name · Escape cancels")
                 .on_edit_opt(move |s: &mut Studio| {
                     let entry = s.edit.rename_entry.as_mut().filter(|e| e.clip == clip)?;
-                    entry.error = false;
                     Some(&mut entry.edit)
                 })
                 .on_submit(submit_clip_name)
@@ -2092,7 +2091,7 @@ impl Palette {
                         snapshot: s.song.doc().clone(),
                         revision,
                         edit,
-                        error: false,
+                        rejected: None,
                     });
                     tx.focus("inspector-name-entry", false);
                     tx.select_all_text("inspector-name-entry".to_owned());
@@ -2605,7 +2604,9 @@ mod tests {
             rt.frame(0.016);
             press(&mut rt, rune::Key::Enter);
             assert!(rt.state.notice.contains(reason), "{}", rt.state.notice);
-            assert!(rt.state.edit.fade_entry.as_ref().unwrap().error);
+            let entry = rt.state.edit.fade_entry.as_ref().unwrap();
+            assert_eq!(entry.rejected.as_deref(), Some(input));
+            assert_eq!(entry.edit.text, input);
             assert!(std::sync::Arc::ptr_eq(&out, rt.state.song.doc()));
             assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
         }
@@ -2714,35 +2715,50 @@ mod tests {
         let track = &before.tracks()[rt.state.track];
         let original = &track.clips()[rt.state.clip];
         let depth = rt.state.song.ctl.undo_stack().undo_len();
-        let press = |rt: &mut Runtime<Studio>, key| {
-            let event = rune::KeyEvent::from(key);
-            rt.key(event.clone());
-            rt.key_up(event);
-            rt.settle_all();
+        let open = |rt: &mut Runtime<Studio>, value: &str| {
+            rt.click("inspector-name");
+            // Commit the replacement text field before sending input to it.
+            rt.frame(0.016);
+            rt.update(|_, tx| assert!(tx.focus_within("inspector-name-entry")));
+            rt.paste(value);
+            rt.frame(0.016);
+            assert_eq!(
+                rt.state.edit.rename_entry.as_ref().unwrap().edit.text,
+                value
+            );
         };
-        rt.click("inspector-name");
-        rt.settle_all();
-        rt.paste("Stale name");
+        open(&mut rt, "Stale name");
         rt.update(|s, _| {
             s.song.ctl.rename_track(track.id(), "Temporary").unwrap();
             assert!(s.song.ctl.undo().unwrap());
         });
-        rt.settle_all();
-        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        context_key(&mut rt, rune::Key::Enter);
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
-        assert!(rt.state.notice.contains("changed"));
-        rt.click("inspector-name");
-        rt.settle_all();
-        rt.paste("   ");
-        press(&mut rt, rune::Key::Enter);
-        assert!(rt.state.edit.rename_entry.as_ref().unwrap().error);
-        press(&mut rt, rune::Key::Escape);
+        assert!(rt.state.notice.contains("changed"), "{}", rt.state.notice);
+        assert!(rt.state.edit.rename_entry.is_none());
+        open(&mut rt, "   ");
+        context_key(&mut rt, rune::Key::Enter);
+        assert_eq!(
+            rt.state
+                .edit
+                .rename_entry
+                .as_ref()
+                .unwrap()
+                .rejected
+                .as_deref(),
+            Some("   ")
+        );
+        assert!(
+            rt.state.notice.contains("single-line"),
+            "{}",
+            rt.state.notice
+        );
+        context_key(&mut rt, rune::Key::Escape);
         assert!(rt.state.edit.rename_entry.is_none());
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
-        rt.click("inspector-name");
-        rt.settle_all();
-        rt.paste("Lead · 窓 03");
-        press(&mut rt, rune::Key::Enter);
+        open(&mut rt, "Lead · 窓 03");
+        context_key(&mut rt, rune::Key::Enter);
         let updated = rt
             .state
             .song
