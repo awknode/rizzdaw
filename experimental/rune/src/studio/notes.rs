@@ -1778,6 +1778,11 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
             tx.instant();
             return true;
         }
+        rune::Key::Text(ref key) if key == "c" => {
+            chain_rest(s);
+            tx.instant();
+            return true;
+        }
         rune::Key::Delete | rune::Key::Backspace => {
             let Some((weak, i)) = s.notes.selected.clone() else {
                 return false;
@@ -2347,6 +2352,67 @@ fn step_rest(s: &mut Studio) {
     let cursor = (tick + duration).min(len);
     s.notes.step_cursor = Some((source.id(), cursor));
     reveal_step_cursor(s, &source, cursor);
+}
+
+/// WI-CHAINREST-91 pure scan: the next empty step for `key`, scanning in
+/// exact `step` increments measured from the cursor - never grid-aligned,
+/// because step entry itself advances relative to wherever the cursor is.
+/// A step is empty when no note of the pitch overlaps its whole cell
+/// `[p, p + step)` at all: attacks inside the cell and sustained overlaps
+/// both fill it, and the half-open edges are exact - a note ending
+/// precisely at the step's start leaves it free. The scan stops at the
+/// clip edge and the end itself is never a candidate, because nothing can
+/// be written there.
+fn chain_rest_step(
+    notes: &[rizzdaw_rune::controller::Note],
+    key: u8,
+    from: i64,
+    step: i64,
+    len: i64,
+) -> Option<i64> {
+    let mut candidate = from + step;
+    while candidate < len {
+        let end = candidate + step;
+        let occupied = notes
+            .iter()
+            .any(|n| n.key == key && n.start < end && candidate < n.start + n.duration);
+        if !occupied {
+            return Some(candidate);
+        }
+        candidate += step;
+    }
+    None
+}
+
+/// WI-CHAINREST-91: advance the step cursor to the next empty step for the
+/// configured pitch - a chain of rests in one keystroke. Pure view state
+/// like the single rest: no edit, no undo entry, pitch, duration and
+/// velocity untouched. A wall reaching the clip edge is a failure, not a
+/// landing: the cursor retains its last valid position exactly and the
+/// notice says why.
+fn chain_rest(s: &mut Studio) {
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return;
+    };
+    let tick = step_tick(s, &source);
+    let key = s.notes.step_key.unwrap_or(60);
+    let duration = s.notes.step_duration.unwrap_or(480);
+    let len = grid.bars * BAR;
+    match chain_rest_step(&grid.notes, key, tick, duration, len) {
+        Some(cursor) => {
+            s.notes.step_cursor = Some((source.id(), cursor));
+            reveal_step_cursor(s, &source, cursor);
+        }
+        None => {
+            s.notice = format!(
+                "No empty step for {} before the clip edge - the cursor stays at the last valid position",
+                pitch(key)
+            );
+        }
+    }
 }
 
 /// The previous or next editable MIDI clip on the same track in timeline
@@ -3278,7 +3344,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval; A accents every nth attack of the set.{}{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; C chains rests to the next empty step for the configured pitch; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval; A accents every nth attack of the set.{}{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -8503,6 +8569,185 @@ mod tests {
         assert!(
             rt.state.notice.contains("range") || rt.state.notice.contains("velocity"),
             "the refusal names the cause: {}",
+            rt.state.notice
+        );
+        Ok(())
+    }
+
+    /// WI-CHAINREST-91 pure math: the scan skips sustained overlaps and
+    /// attacks alike, measures emptiness over the whole step cell, and
+    /// stops exactly at the clip edge.
+    #[test]
+    fn chain_rest_math_scans_exactly() {
+        use rizzdaw_rune::controller::Note;
+        let note = |start: i64, duration: i64, key: u8| Note {
+            start,
+            duration,
+            key,
+            velocity: 90,
+        };
+        // A sustained note covers steps 480..1440 for pitch 60.
+        let notes = vec![note(480, 960, 60)];
+        // From the origin with eighth steps: 480, 960 and 1200 are inside
+        // the sustain or attacked by it; the first empty step is 1440,
+        // exactly where the note ends - the half-open edge is free.
+        assert_eq!(
+            chain_rest_step(&notes, 60, 0, 480, 9600),
+            Some(1440),
+            "the scan lands exactly where the sustain ends"
+        );
+        // The same scan for a different pitch ignores the note entirely.
+        assert_eq!(
+            chain_rest_step(&notes, 61, 0, 480, 9600),
+            Some(480),
+            "other pitches never block"
+        );
+        // An attack inside the step cell disqualifies it even when the
+        // position itself is uncovered: a note starting at 600 overlaps
+        // the step 480..960, so the scan lands on 960.
+        let notes = vec![note(600, 120, 60)];
+        assert_eq!(
+            chain_rest_step(&notes, 60, 0, 480, 9600),
+            Some(960),
+            "a mid-step attack fills the whole step"
+        );
+        // A note ending exactly at the step's start leaves it empty.
+        let notes = vec![note(0, 480, 60)];
+        assert_eq!(
+            chain_rest_step(&notes, 60, 0, 480, 9600),
+            Some(480),
+            "the half-open edge is free exactly"
+        );
+        // A note starting exactly at the step's end leaves it empty.
+        let notes = vec![note(960, 480, 60)];
+        assert_eq!(
+            chain_rest_step(&notes, 60, 0, 480, 9600),
+            Some(480),
+            "an attack at the next step starts there, not here"
+        );
+        // The scan is cursor-relative, not grid-aligned: from 100 the
+        // candidates are 580, 1060, ...
+        let notes = vec![note(580, 480, 60)];
+        assert_eq!(
+            chain_rest_step(&notes, 60, 100, 480, 9600),
+            Some(1060),
+            "steps are measured from the cursor exactly"
+        );
+        // A solid wall to the clip edge finds nothing.
+        let notes = vec![note(0, 9600, 60)];
+        assert_eq!(
+            chain_rest_step(&notes, 60, 0, 480, 9600),
+            None,
+            "a solid wall is a failure, not a landing"
+        );
+        // The edge itself is never a candidate.
+        let notes: Vec<Note> = vec![];
+        assert_eq!(
+            chain_rest_step(&notes, 60, 9120, 480, 9600),
+            None,
+            "the clip end is not a writable step"
+        );
+        // The last in-clip step is a candidate exactly.
+        assert_eq!(
+            chain_rest_step(&notes, 60, 8640, 480, 9600),
+            Some(9120),
+            "the last in-clip step is reachable exactly"
+        );
+    }
+
+    /// WI-CHAINREST-91: "c" advances the cursor to the next empty step for
+    /// the configured pitch - no writes, no undo, settings untouched.
+    #[test]
+    fn chain_rest_advances_past_sustained_overlaps_without_writes() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        // Work on a pitch nothing else uses, fully controlled.
+        let probe = 11u8;
+        rt.state.song.ctl.insert_note(&clip, 480, probe, 960, 90)?;
+        rt.frame(0.016);
+        let clip = current(&rt.state).expect("clip").clone();
+        rt.state.song.ctl.insert_note(&clip, 2400, probe, 480, 90)?;
+        rt.frame(0.016);
+        let id = clip.id();
+        rt.update(move |s, _| {
+            s.notes.step_key = Some(probe);
+            s.notes.step_cursor = Some((id, 0));
+        });
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let notes_before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Text("c".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(1440),
+            "the scan lands exactly past the sustained wall"
+        );
+        // Again: the attack at 2400 fills step 2400..2880, so the scan
+        // from 1440 passes 1920 (empty) - landing there exactly.
+        key(&mut rt, rune::Key::Text("c".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(1920),
+            "the next empty step is exact"
+        );
+        key(&mut rt, rune::Key::Text("c".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(2880),
+            "the sustained attack's step is skipped exactly"
+        );
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            notes_before,
+            "chain rests never write"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "chain rests are not edits: undo depth unchanged"
+        );
+        assert_eq!(
+            rt.state.notes.step_key,
+            Some(probe),
+            "the configured pitch is untouched"
+        );
+        Ok(())
+    }
+
+    /// WI-CHAINREST-91: a wall reaching the clip edge is a failure - the
+    /// cursor retains its last valid position exactly and the notice says why.
+    #[test]
+    fn chain_rest_retains_the_last_valid_cursor_on_failure() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        let probe = 11u8;
+        let len = step_grid(&rt.state).bars * BAR;
+        rt.state
+            .song
+            .ctl
+            .insert_note(&clip, 480, probe, len - 480, 90)?;
+        rt.frame(0.016);
+        let id = clip.id();
+        rt.update(move |s, _| {
+            s.notes.step_key = Some(probe);
+            s.notes.step_cursor = Some((id, 0));
+        });
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("c".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(0),
+            "the cursor retains the last valid position exactly"
+        );
+        assert!(
+            rt.state.notice.contains("empty") || rt.state.notice.contains("edge"),
+            "the failure explains itself: {}",
             rt.state.notice
         );
         Ok(())
