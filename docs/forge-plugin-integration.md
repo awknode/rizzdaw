@@ -658,6 +658,14 @@ Implemented and covered by the embedded host harness:
   request each. Zero-width, zero-height and inverted host `ViewRect`s reject
   without changing the logical/native 640×360 size or painted text, and
   reapplying those last valid bounds repaints a nonblank native editor;
+- duplicate UTF-8 portable display names in existing `.vstpreset`/session
+  embedding: two distinct self-contained files named `Résonance Ø` preserve
+  the exact name, ordered first→second→first restore remains byte-exact to the
+  selected file, each renders bit-identically to its own embedded patch, and
+  malformed duplicate-name input rejects without dirty-state mutation. The
+  existing chooser is factory-only with unique display names; no Plugin-owned
+  portable-file browser/importer or display-name chooser exists, so no
+  chooser UI behavior is claimed;
 - literal mono `glide.time` 0 and 1.42-second (`0.71` normalized) comparison:
   overlapping gates make `always` and `legato` triggers bit-identical and
   1.42 seconds differ from zero; detached gates suppress travel for `legato`

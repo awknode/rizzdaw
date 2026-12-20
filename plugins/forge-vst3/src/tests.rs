@@ -11658,6 +11658,155 @@ fn vst3_preset_container_round_trip_restores_fresh_instance_bit_exactly() {
     }
 }
 
+fn duplicate_utf8_name_file(name: &str, osc1_pos: f64) -> (Vec<u8>, Vec<u8>, String) {
+    let patch = serde_json::json!({
+        "version": 1,
+        "preset": name,
+        "set": {
+            "osc1.table": "Basic",
+            "osc1.pos": osc1_pos,
+            "osc1.level": 0.5,
+            "filter1.mode": "low",
+            "filter1.cutoff": 0.5,
+            "filter1.resonance": 0.2,
+            "env1.sustain": 1.0,
+        },
+    })
+    .to_string();
+    let params = patch_parameters(&patch);
+    let session = encode_session_state(&patch, params, RecipeStateClass::Exact)
+        .unwrap()
+        .into_bytes();
+    let file = write_vstpreset_container(&session, &session);
+    (file, session, patch)
+}
+
+fn render_vstpreset_file_audio(file: &[u8], frames: i32) -> Stereo {
+    unsafe {
+        let component = instance();
+        let controller = component.cast::<IEditController>().unwrap();
+        restore_vstpreset_container(&component, &controller, file).unwrap();
+        let processor = component.cast::<IAudioProcessor>().unwrap();
+        prepare(&component, &processor, frames);
+        let on = ComWrapper::new(Events(vec![note_on(1, 60, 1.)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let audio = process(&processor, on.as_ptr(), frames);
+        assert_eq!(processor.setProcessing(0), kResultOk);
+        terminate_instance(&component);
+        audio
+    }
+}
+
+struct DuplicateUtf8PresetValidation {
+    name: String,
+    utf8_name_preserved: bool,
+    factory_display_names_unique: bool,
+    files_distinct: bool,
+    first_audio_exact: bool,
+    second_audio_exact: bool,
+    audio_distinct: bool,
+    first_selection_exact: bool,
+    second_selection_exact: bool,
+    first_reselection_exact: bool,
+    malformed_rejected: bool,
+    dirty_state_preserved: bool,
+    first_fingerprint: String,
+    second_fingerprint: String,
+}
+
+fn validate_duplicate_utf8_preset_file_identity() -> DuplicateUtf8PresetValidation {
+    unsafe {
+        let name = "Résonance Ø";
+        let factory_display_names_unique = {
+            let mut names = std::collections::BTreeSet::new();
+            presets::ALL.iter().all(|preset| names.insert(preset.name))
+        };
+        let (first_file, first_session, first_patch) = duplicate_utf8_name_file(name, 0.2);
+        let (second_file, second_session, second_patch) = duplicate_utf8_name_file(name, 0.8);
+        assert_ne!(first_file, second_file);
+        assert_ne!(first_patch, second_patch);
+
+        let first_audio = render_vstpreset_file_audio(&first_file, 256);
+        let second_audio = render_vstpreset_file_audio(&second_file, 256);
+        let first_direct = direct_forge_patch_at(&first_patch, 256, 0);
+        let second_direct = direct_forge_patch_at(&second_patch, 256, 0);
+
+        let component = instance();
+        let controller = component.cast::<IEditController>().unwrap();
+        restore_vstpreset_container(&component, &controller, &first_file).unwrap();
+        let first_selection_exact = save_state_bytes(&component) == first_session;
+        let first_selected_name = saved_patch_preset_name(&component);
+        restore_vstpreset_container(&component, &controller, &second_file).unwrap();
+        let second_selection_exact = save_state_bytes(&component) == second_session;
+        let second_selected_name = saved_patch_preset_name(&component);
+        restore_vstpreset_container(&component, &controller, &first_file).unwrap();
+        let first_reselection_exact = save_state_bytes(&component) == first_session;
+
+        assert_eq!(
+            controller.setParamNormalized(ID_FILTER1_CUTOFF, 0.37),
+            kResultOk
+        );
+        let dirty_state = save_state_bytes(&component);
+        let dirty_value = controller.getParamNormalized(ID_FILTER1_CUTOFF).to_bits();
+        let mut truncated = second_file.clone();
+        truncated.truncate(truncated.len() - 1);
+        let malformed_rejected =
+            restore_vstpreset_container(&component, &controller, &truncated).is_err();
+        let dirty_state_preserved = save_state_bytes(&component) == dirty_state
+            && controller.getParamNormalized(ID_FILTER1_CUTOFF).to_bits() == dirty_value;
+        terminate_instance(&component);
+
+        DuplicateUtf8PresetValidation {
+            name: name.to_owned(),
+            utf8_name_preserved: first_selected_name == name && second_selected_name == name,
+            factory_display_names_unique,
+            files_distinct: first_file != second_file,
+            first_audio_exact: stereo_bits(&first_audio) == stereo_bits(&first_direct),
+            second_audio_exact: stereo_bits(&second_audio) == stereo_bits(&second_direct),
+            audio_distinct: stereo_bits(&first_audio) != stereo_bits(&second_audio),
+            first_selection_exact,
+            second_selection_exact,
+            first_reselection_exact,
+            malformed_rejected,
+            dirty_state_preserved,
+            first_fingerprint: stereo_fingerprint(&first_audio.0, &first_audio.1),
+            second_fingerprint: stereo_fingerprint(&second_audio.0, &second_audio.1),
+        }
+    }
+}
+
+#[test]
+fn portable_duplicate_utf8_display_names_keep_file_identity_and_dirty_state() {
+    let validation = validate_duplicate_utf8_preset_file_identity();
+    assert!(
+        validation.utf8_name_preserved,
+        "UTF-8 display name was not preserved exactly"
+    );
+    assert!(
+        validation.factory_display_names_unique,
+        "the existing factory-only chooser must not contain duplicate display names"
+    );
+    assert!(
+        validation.files_distinct && validation.audio_distinct,
+        "the duplicate-name fixture must contain two distinguishable sounds"
+    );
+    assert!(
+        validation.first_audio_exact && validation.second_audio_exact,
+        "a selected duplicate-name file diverged from its embedded self-contained sound"
+    );
+    assert!(
+        validation.first_selection_exact
+            && validation.second_selection_exact
+            && validation.first_reselection_exact,
+        "ordered duplicate-name file selection did not retain exact file state identity"
+    );
+    assert!(
+        validation.malformed_rejected && validation.dirty_state_preserved,
+        "rejected duplicate-name file input did not preserve dirty state"
+    );
+}
+
 #[test]
 fn checked_in_linux_vstpreset_fixture_restores_bit_exactly() {
     unsafe {
@@ -19845,6 +19994,44 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
     }
+
+    let duplicate_names = validate_duplicate_utf8_preset_file_identity();
+    assert!(
+        duplicate_names.first_audio_exact && duplicate_names.second_audio_exact,
+        "report duplicate UTF-8 preset-name case failed"
+    );
+    audio_comparisons.push(serde_json::json!({
+        "name": "duplicate_utf8_preset_file_identity_dirty_state",
+        "display_name": duplicate_names.name,
+        "chooser_surface": "no Plugin-owned portable-file browser/importer or display-name chooser; the existing chooser is factory-only and non-file-backed, while evidence is limited to existing .vstpreset/session embedding",
+        "utf8_name_preserved": duplicate_names.utf8_name_preserved,
+        "factory_display_names_unique": duplicate_names.factory_display_names_unique,
+        "files_distinct": duplicate_names.files_distinct,
+        "selection_order": "first file, second file, then first file again in one instance",
+        "first_selection_exact": duplicate_names.first_selection_exact,
+        "second_selection_exact": duplicate_names.second_selection_exact,
+        "first_reselection_exact": duplicate_names.first_reselection_exact,
+        "malformed_second_file_rejected": duplicate_names.malformed_rejected,
+        "dirty_state_preserved_after_rejection": duplicate_names.dirty_state_preserved,
+        "first_audio_exact": duplicate_names.first_audio_exact,
+        "second_audio_exact": duplicate_names.second_audio_exact,
+        "audio_distinct": duplicate_names.audio_distinct,
+        "first_fingerprint": duplicate_names.first_fingerprint,
+        "second_fingerprint": duplicate_names.second_fingerprint,
+        "comparison": "ordered .vstpreset restore byte identity plus bitwise stereo f32 against each embedded self-contained patch; display text is never a lookup key",
+        "passed": duplicate_names.utf8_name_preserved
+            && duplicate_names.factory_display_names_unique
+            && duplicate_names.files_distinct
+            && duplicate_names.first_selection_exact
+            && duplicate_names.second_selection_exact
+            && duplicate_names.first_reselection_exact
+            && duplicate_names.malformed_rejected
+            && duplicate_names.dirty_state_preserved
+            && duplicate_names.first_audio_exact
+            && duplicate_names.second_audio_exact
+            && duplicate_names.audio_distinct,
+        "max_abs_difference": 0.0
+    }));
 
     let host_undo = validate_host_undo_cancellation_traces();
     assert!(
