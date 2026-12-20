@@ -122,16 +122,35 @@ impl Queue {
         clip: &Arc<Clip>,
         group: &[usize],
     ) -> Result<Press> {
+        self.press_with(sender, ctl, || {
+            Job::capture(
+                ctl,
+                clip,
+                group,
+                ExportProgress::default(),
+                edges::Cut::Taper,
+            )
+        })
+    }
+
+    pub(super) fn press_loop(
+        &mut self,
+        sender: &player::Sender,
+        ctl: &DocumentController,
+    ) -> Result<Press> {
+        self.press_with(sender, ctl, || Job::rehearsal(ctl, edges::Cut::Taper))
+    }
+
+    fn press_with(
+        &mut self,
+        sender: &player::Sender,
+        ctl: &DocumentController,
+        capture: impl FnOnce() -> Result<Job>,
+    ) -> Result<Press> {
         ensure!(self.session.owns(sender), "Audition session changed");
         ensure!(self.focused, "Audition requires editor focus");
         // Reject bad spans before disturbing a valid preview.
-        let job = Job::capture(
-            ctl,
-            clip,
-            group,
-            ExportProgress::default(),
-            edges::Cut::Taper,
-        )?;
+        let job = capture()?;
         let ticket = sender.request(ctl);
         Ok(self.enqueue(ticket, job))
     }

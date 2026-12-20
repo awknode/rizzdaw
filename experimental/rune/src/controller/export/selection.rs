@@ -70,13 +70,30 @@ impl Job {
         cancel: ExportProgress,
         cut: edges::Cut,
     ) -> Result<Self> {
+        Self::window(ctl, ctl.note_span(clip, group)?.frames, cancel, cut)
+    }
+
+    // A rehearsal window is one linear pass over the stored interval, even
+    // when transport looping is off. Round absolute endpoints independently.
+    fn rehearsal(ctl: &DocumentController, cut: edges::Cut) -> Result<Self> {
+        let (a, b) = WavRange::Loop.bounds(ctl.project())?;
+        let map = &ctl.audio.map;
+        let frames = map.ticks_to_samples(a).get()..map.ticks_to_samples(b).get();
+        Self::window(ctl, frames, ExportProgress::default(), cut)
+    }
+
+    fn window(
+        ctl: &DocumentController,
+        frames: Range<i64>,
+        cancel: ExportProgress,
+        cut: edges::Cut,
+    ) -> Result<Self> {
         ensure!(
             !ctl.plugins_active() && ctl.offline_inserts() == 0,
             "External inserts require owner-thread rendering"
         );
-        let span = ctl.note_span(clip, group)?;
-        let first = usize::try_from(span.frames.start)?;
-        let end = usize::try_from(span.frames.end)?;
+        let first = usize::try_from(frames.start)?;
+        let end = usize::try_from(frames.end)?;
         let length = end.checked_sub(first).context("Invalid scheduled range")?;
         // Bound memory independently of the amount of history. Never truncate
         // either the cue or its preroll to satisfy the budget.

@@ -22,6 +22,78 @@ fn callback(backend: &FakeBackend) -> [f32; 1024] {
 }
 
 #[test]
+fn selected_mix_cue_rehearsal_preserves_history_and_revokes_after_loop_undo() -> Result<()> {
+    use rizz_core::{BuiltinKind, edit::DeviceTarget};
+    assert!(alloc_guard::is_installed());
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Rehearsal.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    for (tick, key) in [(0, 48), (462, 72)] {
+        let source = ctl.project().track(id).unwrap().clips()[0].clone();
+        ctl.insert_note(&source, tick, key, 960, 100)?;
+    }
+    let shaper = ctl.insert_builtin(DeviceTarget::Master, 0, BuiltinKind::Shaper)?;
+    ctl.set_builtin_param(DeviceTarget::Master, shaper, "mix", 0.)?;
+    ctl.set_loop(None, false)?;
+    assert!(Job::rehearsal(&ctl, edges::Cut::Exact).is_err());
+    ctl.set_loop(Some((241, 462)), false)?;
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 48_000, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let depth = ctl.undo_stack().undo_len();
+    // No attacks inside the loop. A fresh seek instead of rendering from
+    // song start would lose the bass. Both edges include 120 frames of PDC.
+    let wav = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let full = rizz_media::decode_file(&wav)?.buffer;
+    let mut expected = Job::rehearsal(&ctl, edges::Cut::Exact)?
+        .render(|_| {})?
+        .samples;
+    for (ch, plane) in expected.iter().enumerate() {
+        assert_eq!(plane, &full.channel(ch)[6145..11670]);
+        assert!(plane.iter().any(|v| v.abs() > 1e-4));
+    }
+    edges::taper(&mut expected, 48_000);
+    let (mut q, worker) = queue::Queue::start(&sender, |_| {})?;
+    q.blur(&sender);
+    assert!(q.press_loop(&sender, &ctl).is_err());
+    q.refocus(&sender);
+    let stale = q.press_loop(&sender, &ctl)?;
+    q.wait_ready();
+    ctl.set_loop(Some((240, 480)), true)?;
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(ctl.undo()?);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(false));
+    let _fresh = q.press_loop(&sender, &ctl)?;
+    q.wait_ready();
+    stale.release(&mut sender);
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    for block in 0..11 {
+        let actual = callback(&trial);
+        for (i, frame) in actual.chunks_exact(2).enumerate() {
+            for ch in 0..2 {
+                assert_eq!(
+                    frame[ch],
+                    expected[ch].get(block * 512 + i).copied().unwrap_or(0.)
+                );
+            }
+        }
+    }
+    assert!(sender.returned());
+    assert_eq!(ctl.undo_stack().undo_len(), depth);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    drop(q);
+    worker.join().unwrap();
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> Result<()> {
     use std::{sync::mpsc::sync_channel, time::Duration};
     assert!(alloc_guard::is_installed());
