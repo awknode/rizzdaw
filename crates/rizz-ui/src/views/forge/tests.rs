@@ -8004,6 +8004,16 @@ fn filter_frequency_ruler_keyboard_cent_octave_and_accesskit_moves() {
         );
     h.run_steps(4);
     let label = "Filter 1 cutoff frequency ruler landmark";
+    let ruler_node = h.get_by_label(label).accesskit_node();
+    for action in [
+        egui::accesskit::Action::Increment,
+        egui::accesskit::Action::Decrement,
+    ] {
+        assert!(
+            ruler_node.data().supports_action(action),
+            "frequency ruler does not advertise {action:?}"
+        );
+    }
     h.get_by_label(label).focus();
     h.run_steps(2);
     let initial = h.state().1.plain("filter1.cutoff").unwrap();
@@ -8131,6 +8141,15 @@ fn off_filter_frequency_ruler_is_disabled_and_nonmutating() {
     let before = h.state().1.patch().clone();
     let node = h.get_by_label("Filter 1 cutoff frequency ruler landmark");
     assert!(node.accesskit_node().is_disabled());
+    for action in [
+        egui::accesskit::Action::Increment,
+        egui::accesskit::Action::Decrement,
+    ] {
+        assert!(
+            !node.accesskit_node().data().supports_action(action),
+            "disabled frequency ruler advertises {action:?}"
+        );
+    }
     let rect = node.rect();
     let start = rect.center();
     let end = start + vec2(rect.width() * 0.2, 0.);

@@ -418,6 +418,10 @@ impl Editor {
             node.set_numeric_value_step(view.cent_normalized_step);
             node.set_min_numeric_value(0.);
             node.set_max_numeric_value(1.);
+            if view.editable {
+                node.add_action(egui::accesskit::Action::Increment);
+                node.add_action(egui::accesskit::Action::Decrement);
+            }
         });
         let response = describe_value(
             response,
