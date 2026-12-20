@@ -317,21 +317,35 @@ mod tests {
         assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
         // A fast edit followed by Undo restores the same Arc, but the
         // old move intent is still stale. Reopen before applying it.
+        let revision = rt.state.song.ctl.document_revision();
+        let move_disabled = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("range-move-loop"))
+                .expect("Move to loop must stay mounted even when the intent is stale")
+                .disabled
+        };
+        assert!(!move_disabled(&rt));
         rt.update(|s, _| {
             s.song.ctl.set_pan(id, 0.25).unwrap();
             assert!(s.song.ctl.undo().unwrap());
         });
+        // update and settle_all both request a future commit. Unlike
+        // click, neither advances the scene inspected by elements().
         rt.settle_all();
+        rt.frame(0.016);
+        assert_ne!(revision, rt.state.song.ctl.document_revision());
         assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| !e.exiting && e.key.as_deref() == Some("range-move-loop") && e.disabled)
-        );
+        assert!(move_disabled(&rt));
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.key.as_deref() == Some("range-loop-preview")
+            && e.text.as_deref() == Some("Project changed · return to graph and select again")));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
         rt.click("range-back");
         rt.settle_all();
         rt.click("auto-range");
         rt.settle_all();
+        assert!(!move_disabled(&rt));
         rt.click("range-move-loop");
         rt.settle_all();
         let expected = vec![
