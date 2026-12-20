@@ -8493,6 +8493,43 @@ fn filter_pair_interval_accesskit_tracks_swaps_and_bypass_without_mutation() {
 }
 
 #[test]
+fn filter_frequency_ruler_accesskit_reports_pitch_tie_policy() {
+    let mut d = fixture();
+    d.set_plain("filter1.cutoff", 440. * 2_f64.powf(1. / 24.))
+        .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(4);
+    let value = h
+        .get_by_label("Filter 1 cutoff frequency ruler landmark")
+        .accesskit_node()
+        .value()
+        .expect("frequency ruler pitch-tie inspection value");
+    assert!(
+        value.contains("exactly halfway between adjacent pitches"),
+        "{value}"
+    );
+    assert!(
+        value.contains("deterministic tie resolves upward to A#4"),
+        "{value}"
+    );
+    assert!(value.contains("does not quantize the frequency"), "{value}");
+}
+
+#[test]
 fn filter_frequency_ruler_keyboard_cent_octave_and_accesskit_moves() {
     let d = fixture();
     let mut h = Harness::builder()

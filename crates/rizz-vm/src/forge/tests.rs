@@ -3441,7 +3441,7 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
         report.frequency_rollback_cases[3].end,
         Some(control::ScalarGestureEnd::Commit { changed: true })
     );
-    assert_eq!(report.frequency_inspection_case_count, 12);
+    assert_eq!(report.frequency_inspection_case_count, 13);
     assert!(report.frequency_inspection_cases_exact);
     assert_eq!(report.pair_interval_case_count, 12);
     assert!(report.pair_interval_cases_exact);
@@ -3457,6 +3457,24 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     assert!(report.frequency_inspection_spoken_explicit);
     assert!(report.frequency_inspection_disabled_explicit);
     assert!(report.frequency_inspection_nonfinite_unavailable);
+    assert!(report.frequency_inspection_sparse_defaults_exact);
+    assert!(report.frequency_inspection_descriptor_endpoints_exact);
+    assert!(report.frequency_inspection_pitch_tie_explicit);
+    assert_eq!(report.canonical_cutoff_case_count, 2);
+    assert!(report.canonical_cutoff_cases_exact);
+    assert_eq!(
+        report.canonical_cutoff_cases[0].state,
+        filter::FrequencyInspectionState::Available
+    );
+    assert_eq!(
+        report.canonical_cutoff_cases[1].state,
+        filter::FrequencyInspectionState::Disabled
+    );
+    assert!(report.canonical_cutoff_cases.iter().all(|case| {
+        case.sparse_default_implicit
+            && case.pitch_text.as_deref() == Some("B5 +21.31ct")
+            && case.tie_policy == Some(filter::FREQUENCY_PITCH_TIE_POLICY)
+    }));
     assert!(report.frequency_inspection_no_parameter_quantization);
     assert!(
         report
@@ -3470,6 +3488,15 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     assert_eq!(
         report.frequency_inspection_cases[2].pitch_text.as_deref(),
         Some("D#0 +48.68ct")
+    );
+    let tie = &report.frequency_inspection_cases[5];
+    assert_eq!(tie.nearest_midi_note, Some(70));
+    assert_eq!(tie.cents, Some(-50.));
+    assert_eq!(tie.nearest_tie, Some(true));
+    assert_eq!(tie.tie_policy, Some(filter::FREQUENCY_PITCH_TIE_POLICY));
+    assert!(
+        tie.accessibility_text
+            .contains("deterministic tie resolves upward")
     );
     assert!((report.fine_cutoff_delta - 0.001).abs() < 1e-12);
     assert_eq!(report.typed_max_resonance_normalized, 1.);
