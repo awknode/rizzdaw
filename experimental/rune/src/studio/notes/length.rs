@@ -1,4 +1,4 @@
-//! Exact tick entry adapted from WI-LENGTH-58. A draft targets one immutable
+//! Tick and repeat entry adapted from WI-LENGTH-58 and WI-REPEAT-60. A draft targets one immutable
 //! placement and selection, never whichever note is current on submit.
 use super::*;
 use rune::{TextEdit, TextStyle};
@@ -7,7 +7,67 @@ struct Target {
     clip: Weak<Clip>,
     revision: u64,
     group: Vec<usize>,
-    max: i64,
+    command: Command,
+}
+
+#[derive(Clone, Copy)]
+enum Command {
+    Length(i64),
+    Repeat,
+}
+
+// Interpret decimal beats exactly; pasted text must not overflow or round
+// to a different grid location. Bound the input before parsing integers.
+fn parse_repeat(text: &str) -> Option<(usize, i64)> {
+    if text.len() > 48 {
+        return None;
+    }
+    let mut fields = text.split_whitespace();
+    let count = fields.next()?;
+    let beats = fields.next()?;
+    let (whole, frac) = beats.split_once('.').unwrap_or((beats, ""));
+    if fields.next().is_some()
+        || whole.is_empty()
+        || frac.len() > 6
+        || beats.ends_with('.')
+        || !count
+            .bytes()
+            .chain(whole.bytes())
+            .chain(frac.bytes())
+            .all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let count = count.parse::<usize>().ok()?;
+    let scale = 10i64.pow(frac.len() as u32);
+    let fraction = if frac.is_empty() {
+        0
+    } else {
+        frac.parse().ok()?
+    };
+    let ticks = whole
+        .parse::<i64>()
+        .ok()?
+        .checked_mul(scale)?
+        .checked_add(fraction)?
+        .checked_mul(BAR / 4)?;
+    (count > 0 && ticks > 0 && ticks % scale == 0).then_some((count, ticks / scale))
+}
+
+#[test]
+fn repeat_notes_requires_exact_whole_tick_intervals() {
+    assert_eq!(parse_repeat(" 3  0.03125 "), Some((3, 30)));
+    assert_eq!(parse_repeat("2 1.250000"), Some((2, 1200)));
+    for bad in [
+        "2 0.001",
+        "3 1.000001",
+        "2 1.",
+        "-3 2",
+        "3 2 1",
+        "1 9223372036854775807.1",
+    ] {
+        assert_eq!(parse_repeat(bad), None, "{bad}");
+    }
 }
 
 impl Target {
@@ -61,7 +121,7 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
         clip: Arc::downgrade(clip),
         revision: s.song.ctl.document_revision(),
         group,
-        max,
+        command: Command::Length(max),
     };
     s.notice = format!(
         "Set {} selected to 1–{max} ticks · Enter to apply",
@@ -77,16 +137,88 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
     tx.select_all_text("notes-length-entry");
 }
 
+pub(super) fn repeat(s: &mut Studio, tx: &mut Tx) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(clip) = current(s) else { return };
+    let group = batch::indices(s, clip);
+    if group.is_empty() {
+        s.notice = "Select notes to repeat".into();
+        return;
+    }
+    // A locked or linked recipe may still be inspected, but must never
+    // advertise editable ghosts. The revision guard covers later changes.
+    if let Err(err) = Controller::editable_midi_grid(&s.song.doc().tracks()[s.track], clip) {
+        s.notice = err.to_string();
+        return;
+    }
+    let target = Target {
+        clip: Arc::downgrade(clip),
+        revision: s.song.ctl.document_revision(),
+        group,
+        command: Command::Repeat,
+    };
+    s.notice = format!(
+        "Repeat {} notes · count and beats, e.g. 3 1 or 2 0.5 · Enter applies",
+        target.group.len()
+    );
+    s.notes.length = Entry {
+        target: Some(target),
+        message: s.notice.clone(),
+        ..Default::default()
+    };
+    tx.focus("notes-repeat-entry", false);
+}
+
+pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Option<Vec<MidiNote>> {
+    let entry = &s.notes.length;
+    let target = entry.target.as_ref()?;
+    if !matches!(target.command, Command::Repeat) {
+        return None;
+    }
+    let source = target.resolve(s)?;
+    let (count, interval) = parse_repeat(&entry.edit.text)?;
+    grid.repeat_plan(
+        &target.group,
+        s.song.ctl.midi_window(&source),
+        count,
+        interval,
+    )
+    .ok()
+}
+
 fn submit(s: &mut Studio, tx: &mut Tx) {
     let Some(target) = s.notes.length.target.as_ref() else {
         return;
     };
     let Some(source) = target.resolve(s) else {
         cancel(s);
-        s.notice = "Selection changed · reopen exact length".into();
+        s.notice = "Selection changed · reopen the entry".into();
         return;
     };
-    let max = target.max;
+    let Command::Length(max) = target.command else {
+        if let Some((count, interval)) = parse_repeat(&s.notes.length.edit.text) {
+            let mut added = 0;
+            batch::edit_selection(s, &source, |ctl, indices| {
+                added = ctl.repeat_notes(&source, indices, count, interval)?;
+                Ok(())
+            });
+            if s.notice.is_empty() {
+                cancel(s);
+                s.notice = format!("Repeated {count} times · {added} notes added");
+                tx.focus("notes-grid", false);
+                return;
+            }
+        } else {
+            s.notice = "Enter a count and beats in whole ticks, e.g. 2 0.5".into();
+        }
+        s.notes.length.error = true;
+        s.notes.length.message.clone_from(&s.notice);
+        tx.focus("notes-repeat-entry", false);
+        return;
+    };
     let value = s.notes.length.edit.text.trim().parse::<i64>().ok();
     let Some(duration) = value.filter(|n| (1..=max).contains(n)) else {
         s.notice = format!("Length is whole ticks in 1..={max} · nothing was written");
@@ -103,9 +235,25 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
     tx.focus("notes-toolbar", false);
 }
 
-pub(super) fn field(s: &Studio, p: &Palette) -> Option<El> {
+pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
+    let count = target.group.len();
+    let (key, label, help, back) = match target.command {
+        Command::Length(max) if !repeat => (
+            "notes-length-entry",
+            format!("Length for {count} notes, 1 to {max} ticks"),
+            "Enter sets every selected note to this duration. Escape cancels.",
+            "notes-toolbar",
+        ),
+        Command::Repeat if repeat => (
+            "notes-repeat-entry",
+            format!("Repeat {count} selected notes: count and beat interval"),
+            "Type 3 1 for three copies a beat apart. Enter applies. Escape cancels.",
+            "notes-grid",
+        ),
+        _ => return None,
+    };
     target.resolve(s)?;
     let border = if entry.error {
         rune::Color::srgb_u8(244, 113, 99)
@@ -114,12 +262,8 @@ pub(super) fn field(s: &Studio, p: &Palette) -> Option<El> {
     };
     Some(
         rune::text_input(&entry.edit, TextStyle::new(11., 600.).mono().lh(14.))
-            .key("notes-length-entry")
-            .label(format!(
-                "Length for {} notes, 1 to {} ticks",
-                target.group.len(),
-                target.max
-            ))
+            .key(key)
+            .label(label)
             .single_line()
             .size(62. * p.scale, 22. * p.scale)
             .padding(3.)
@@ -128,7 +272,7 @@ pub(super) fn field(s: &Studio, p: &Palette) -> Option<El> {
             .radius(3.)
             .border(1., border)
             .focus_ring(2., 1., border)
-            .help("Enter sets every selected note to this duration. Escape cancels.")
+            .help(help)
             .on_edit(|s: &mut Studio| &mut s.notes.length.edit)
             .on_submit(submit)
             .on_focus_change(|s: &mut Studio, focused, _| {
@@ -136,12 +280,12 @@ pub(super) fn field(s: &Studio, p: &Palette) -> Option<El> {
                     cancel(s);
                 }
             })
-            .on_key_preview(|s: &mut Studio, event, tx: &mut Tx| {
+            .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
                 if event.key != rune::Key::Escape {
                     return false;
                 }
                 cancel(s);
-                tx.focus("notes-toolbar", false);
+                tx.focus(back, false);
                 true
             }),
     )

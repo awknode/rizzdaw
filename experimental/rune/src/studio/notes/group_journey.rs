@@ -40,6 +40,64 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn repeat_notes_previews_only_writable_groups_and_expires_on_undo() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    expected.extend([
+        (64, 1200, 360, 87),
+        (66, 1680, 194, 96),
+        (64, 2160, 360, 87),
+        (66, 2640, 194, 96),
+    ]);
+    let open = |rt: &mut Runtime<Studio>| {
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(rt, rune::Key::Text("r".into()));
+        assert!(rt.find("notes-repeat-entry").is_some());
+    };
+    open(&mut rt);
+    // Interval 1.75 meets an existing F# at 2400, after a clear E.
+    for bad in ["1 1.75", "2 0.001", "0 1", "2 9", "1 9223372036854775807.5"] {
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(bad);
+        rt.frame(0.016);
+        assert!(rt.find("roll-repeat-ghost-0").is_none());
+        key(&mut rt, rune::Key::Enter);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    }
+    key(&mut rt, rune::Key::Escape);
+    open(&mut rt);
+    rt.paste("2 1");
+    rt.frame(0.016);
+    for i in 0..4 {
+        assert!(rt.find(&format!("roll-repeat-ghost-{i}")).is_some());
+    }
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+
+    let mut rt = selected_pair()?;
+    let original = rt.state.song.doc().clone();
+    open(&mut rt);
+    rt.paste("1 1.25");
+    rt.frame(0.016);
+    assert!(rt.find("roll-repeat-ghost-1").is_some());
+    let clip = current(&rt.state).unwrap().clone();
+    rt.state.song.ctl.insert_note(&clip, 0, 41, 12, 100)?;
+    assert!(rt.state.song.ctl.undo()?);
+    key(&mut rt, rune::Key::Enter);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().redo_len(), 1);
+    Ok(())
+}
+
+#[test]
 fn split_notes_at_step_keeps_both_halves_and_stationary_selection() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let original = rt.state.song.doc().clone();

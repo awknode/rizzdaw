@@ -737,6 +737,11 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Enter => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pick_step(s, tx),
+        rune::Key::Text(ref key) if key == "r" => {
+            length::repeat(s, tx);
+            tx.instant();
+            return true;
+        }
         _ => return false,
     };
     target.is_some_and(|index| choose_note(s, tx, index))
@@ -1499,12 +1504,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } else {
         p.label(title, 14., 650., p.accent)
     };
-    panel = panel.child(
-        headline
-            .size((title_end - title_start - 8. * u).max(0.), 20. * u)
-            .truncate()
-            .absolute(title_start, 16. * u),
-    );
+    let repeat_field = length::field(s, p, true);
+    let repeating = repeat_field.is_some();
+    if let Some(field) = repeat_field {
+        panel = panel.child(field.absolute(title_start, 14. * u));
+    } else {
+        panel = panel.child(
+            headline
+                .size((title_end - title_start - 8. * u).max(0.), 20. * u)
+                .truncate()
+                .absolute(title_start, 16. * u),
+        );
+    }
     if rizz_engine::freeze::is_frozen(track) {
         return panel.child(
             p.label(
@@ -2078,7 +2089,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. P picks up the primary note's pitch and velocity for step entry. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
+            "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. P picks up the primary note's pitch and velocity for step entry. R repeats the selected phrase by count and beat interval. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Ctrl+Shift+B splits selected sustains at the step cursor. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(rows as usize)
@@ -2532,7 +2543,30 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let fits = grid.stamp_fits(&playable, cursor, step_duration, &tones);
     // The end is inclusive here: the stopped cursor sits exactly on the clip
     // end, and hiding the marker there would erase the visible stop.
-    if !tiers.narrow && !cramped && (base..=base + span).contains(&cursor) {
+    if repeating {
+        if let Some(copies) = length::preview(s, &grid) {
+            for (i, n) in copies.iter().enumerate() {
+                let Some(row) = n.key.checked_sub(low).filter(|&r| r < rows) else {
+                    continue;
+                };
+                let first = base.max(n.start);
+                let end = (base + span).min(n.start + n.duration);
+                if first >= end {
+                    continue;
+                }
+                let pixel = |tick: i64| (tick - base) as f32 / grid.step as f32 * cell_w;
+                let x = pixel(first).min(pixel(base + span) - 1.);
+                let width = (pixel(end) - x - 1.).max(1.);
+                let y = row_h * f32::from(rows - 1 - row);
+                note_grid = note_grid.child(
+                    el().key(format!("roll-repeat-ghost-{i}"))
+                        .size(width, (row_h - 2.).max(2.))
+                        .fill(p.accent.alpha(0.35))
+                        .absolute(x, y + 1.),
+                );
+            }
+        }
+    } else if !tiers.narrow && !cramped && (base..=base + span).contains(&cursor) {
         let cx =
             ((cursor - base) as f32 / grid.step as f32 * cell_w).min(vis_cols as f32 * cell_w - 2.);
         let height = row_h * f32::from(rows);
@@ -2988,7 +3022,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 )
                 .absolute(690. * u, y),
             );
-            if let Some(field) = length::field(s, p) {
+            if let Some(field) = length::field(s, p, false) {
                 panel = panel.child(field.absolute(690. * u, y));
             }
         }

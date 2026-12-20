@@ -145,6 +145,57 @@ impl Grid {
         Ok(mask)
     }
 
+    /// Plan every repeat before preview or publication. Preserve doubles
+    /// belonging to one phrase, but never combine attacks from two copies.
+    pub fn repeat_plan(
+        &self,
+        indices: &[usize],
+        window: std::ops::Range<i64>,
+        count: usize,
+        interval: i64,
+    ) -> Result<Vec<Note>> {
+        self.selection_mask(indices)?;
+        ensure!(
+            count > 0 && interval > 0,
+            "Enter a positive count and beat interval"
+        );
+        let room = MAX_NOTES.saturating_sub(self.notes.len()) / indices.len();
+        ensure!(count <= room, "Pattern has room for {room} repeats");
+        let end = window.end.min(self.bars * BAR);
+        let mut limit = end;
+        for &index in indices {
+            let n = self.notes[index];
+            ensure!(
+                n.start >= window.start && n.fits(end),
+                "Reveal all selected notes before repeating"
+            );
+            limit = limit.min((end - n.start - n.duration) / interval);
+        }
+        ensure!(
+            count as i64 <= limit,
+            "Only {limit} repeats fit before the clip end"
+        );
+        let mut occupied: HashSet<_> = self.notes.iter().map(|n| (n.start, n.key)).collect();
+        let mut copies = Vec::with_capacity(indices.len() * count);
+        for k in 1..=count {
+            let first = copies.len();
+            // count is bounded by both capacity and available whole ticks.
+            let offset = k as i64 * interval;
+            for &index in indices {
+                let mut n = self.notes[index];
+                n.start += offset;
+                ensure!(
+                    !occupied.contains(&(n.start, n.key)),
+                    "Repeat {k} meets an existing attack at tick {}",
+                    n.start
+                );
+                copies.push(n);
+            }
+            occupied.extend(copies[first..].iter().map(|n| (n.start, n.key)));
+        }
+        Ok(copies)
+    }
+
     /// Largest common duration that preserves every selected onset. A
     /// selected attack hidden before the source slip cannot be resized.
     pub fn length_limit(&self, indices: &[usize], window: std::ops::Range<i64>) -> Result<i64> {
@@ -515,6 +566,25 @@ impl DocumentController {
             Ok(true)
         })?;
         Ok(inserted)
+    }
+
+    pub fn repeat_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        count: usize,
+        interval: i64,
+    ) -> Result<usize> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
+        let mut added = 0;
+        self.change_midi(source, "Repeat selected notes", |grid| {
+            let copies = grid.repeat_plan(indices, window, count, interval)?;
+            added = copies.len();
+            grid.notes.extend(copies);
+            Ok(true)
+        })?;
+        Ok(added)
     }
 
     /// Remove distinct indices from the original snapshot in one undo step.

@@ -42,6 +42,59 @@ fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn repeat_notes_preflights_last_release_doubles_and_stationary_attacks() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 1600 - BAR)?;
+    ctl.slip_clip(id, 100)?;
+    let source = clip(&ctl, id);
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    // Second copy hits the original C at 720 for interval 240. With
+    // interval 551 it would extend two ticks past the right cut at 1700.
+    for (count, interval) in [
+        (2, 240),
+        (2, 551),
+        (usize::MAX, 1),
+        (1, i64::MAX),
+        (0, 1),
+        (1, 0),
+        (1, -1),
+    ] {
+        assert!(ctl.repeat_notes(&source, CHORD, count, interval).is_err());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+    }
+    let expected = [
+        note(813, 240, 64, 90),
+        note(837, 180, 67, 122),
+        note(790, 360, 60, 4),
+        note(1363, 240, 64, 90),
+        note(1387, 180, 67, 122),
+        note(1340, 360, 60, 4),
+    ];
+    let grid = DocumentController::midi_grid(&source)?;
+    assert_eq!(grid.repeat_plan(CHORD, 100..1700, 2, 550)?, expected);
+    assert!(grid.repeat_plan(CHORD, 250..1700, 2, 550).is_err());
+    assert_eq!(ctl.repeat_notes(&source, CHORD, 2, 550)?, 6);
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+    let result = DocumentController::midi_grid(&clip(&reopened, id))?;
+    assert_eq!(&result.notes[..4], grid.notes.as_slice());
+    assert_eq!(&result.notes[4..], &expected);
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+
+    let mut grid = grid;
+    grid.notes.push(note(240, 120, 60, 111));
+    assert_eq!(
+        grid.repeat_plan(&[2, 4], 100..1700, 1, 550)?,
+        [note(790, 360, 60, 4), note(790, 120, 60, 111)]
+    );
+    grid.notes.resize(MAX_NOTES - 1, note(500, 30, 87, 75));
+    assert!(grid.repeat_plan(&[2, 4], 100..1700, 1, 550).is_err());
+    Ok(())
+}
+
+#[test]
 fn split_notes_at_preserves_releases_across_reopen_and_undo() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     let source = clip(&ctl, id);
