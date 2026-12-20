@@ -768,6 +768,75 @@ mod tests {
     }
 
     #[test]
+    fn nested_group_pdc_preserves_parallel_duck_and_delayed_range_edges() -> Result<()> {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        use rizz_engine::mix::Role;
+        let dir = Folder::new()?;
+        let mut ctl = dir.open()?;
+        let key = ctl.project().tracks()[0].id();
+        let clip = ctl.copy_clip(ctl.project().tracks()[0].clips()[0].id())?;
+        let bed = ctl.add_track("Bed")?;
+        ctl.paste_clip(&clip, bed, 0)?;
+        let inner = ctl.add_mix_bus(Role::Group)?;
+        let outer = ctl.add_mix_bus(Role::Group)?;
+        ctl.set_mix_output(key, Some(inner))?;
+        ctl.set_mix_output(inner, Some(outer))?;
+        ctl.set_volume(key, -6.)?;
+        ctl.set_volume(bed, -6.)?;
+        ctl.set_pan(key, -1.)?;
+        ctl.set_pan(bed, 1.)?;
+        // The right channel takes a parallel path keyed by the delayed group.
+        // Duck gain must travel with the source, including at partial blocks.
+        ctl.set_mix_duck(bed, Some(inner), 18.)?;
+        let bounce = |ctl: &DocumentController, range| {
+            ctl.export_delivery_async_to(&dir.0, range, WavDepth::Float32)?
+                .join()
+                .expect("delivery worker")
+        };
+        let dry = bounce(&ctl, WavRange::Song)?;
+        let track = DeviceTarget::Track(inner);
+        let shaper = ctl.insert_builtin(track, 0, BuiltinKind::Shaper)?;
+        // Keep the 120-frame delay but remove nonlinear coloration, so the
+        // reference is an independent time shift of the undelayed graph.
+        ctl.set_builtin_param(track, shaper, "mix", 0.)?;
+        let plan = ctl.wav_snapshot().plan(None)?;
+        assert_eq!(plan.output_latency(), 120);
+        assert_eq!(plan.post_fader_delay(key), Some(120));
+        let full = bounce(&ctl, WavRange::Song)?;
+        let early = bounce(&ctl, WavRange::Ticks(1, 337))?;
+        let late = bounce(&ctl, WavRange::Ticks(577, 959))?;
+        for name in ["Master.wav", "01 - Carbon break.wav", "02 - Bed.wav"] {
+            let reference = decode_file(&dry.join(name))?.buffer;
+            let delayed = decode_file(&full.join(name))?.buffer;
+            let first = decode_file(&early.join(name))?.buffer;
+            let last = decode_file(&late.join(name))?.buffer;
+            assert!((0..2).any(|ch| reference.channel(ch).iter().any(|x| x.abs() > 1e-4)));
+            for ch in 0..2 {
+                let samples = delayed.channel(ch);
+                assert!(samples[..120].iter().all(|&x| x == 0.), "{name}");
+                let mismatch = samples[120..]
+                    .iter()
+                    .zip(reference.channel(ch))
+                    .position(|(a, b)| a != b);
+                assert_eq!(mismatch, None, "shifted {name} channel {ch}");
+                for (trim, from, to) in [(&first, 1, 337), (&last, 577, 959)] {
+                    let expected = &samples[from * 25..to * 25];
+                    assert_eq!(trim.frames(), expected.len());
+                    assert_eq!(
+                        trim.channel(ch)
+                            .iter()
+                            .zip(expected)
+                            .position(|(a, b)| a != b),
+                        None,
+                        "{name} trim {from} channel {ch}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn stem_limits_include_pre_roll_and_failures_leave_no_set() -> Result<()> {
         let folder = Folder::new()?;
         let ctl = folder.open()?;
