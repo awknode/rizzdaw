@@ -3361,6 +3361,49 @@ mod tests {
     }
 
     #[test]
+    fn clip_context_menu_dismisses_on_window_blur_without_side_effects() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = Score::load(&path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(song),
+            crate::view,
+            (1280., 720.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        let (_, x, y) = first_clip_center(&rt);
+        right_click(&mut rt, x, y);
+        assert!(rt.find("ctx-menu-popup").is_some());
+        let before = rt.state.song.doc().clone();
+        let revision = rt.state.song.ctl.document_revision();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let focus = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| e.focused && !e.exiting)
+                .filter_map(|e| e.key)
+                .collect::<Vec<_>>()
+        };
+        assert!(focus(&rt).iter().any(|k| k.starts_with("ctx-clip-")));
+        rt.window_focus(false);
+        rt.frame(0.016);
+        assert!(!rt.state.edit.context.is_open());
+        assert!(rt.find("ctx-menu-popup").is_none());
+        assert_eq!(focus(&rt), ["arrangement"]);
+        rt.window_focus(true);
+        rt.frame(0.016);
+        context_key(&mut rt, Key::Enter);
+        context_key(&mut rt, Key::Text(" ".into()));
+        rt.frame(0.016);
+        assert!(rt.find("ctx-menu-popup").is_none());
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.document_revision(), revision);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        Ok(())
+    }
+
+    #[test]
     fn clip_context_menu_opens_executes_duplicate_and_closes() -> anyhow::Result<()> {
         let mut rt = arrangement_drag_runtime()?;
         rt.frame(0.);

@@ -867,6 +867,14 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         // main window the same quick tween the arrangement controls use instead
         // of letting those stragglers fall back to instant hover flips.
         .hover_motion_within(hover_enter(), hover_exit())
+        // WI-BLUR-81: menu dismissal on deactivation must not request OS
+        // focus. The app-level hook separately releases live keyboard input.
+        .on_window_focus(|s: &mut Studio, focused, tx| {
+            if !focused && s.edit.context.is_open() {
+                edit::ctxmenu::close(s);
+                tx.instant();
+            }
+        })
         .on_drop_files(|s: &mut Studio, paths, tx| {
             if s.prompt.is_none()
                 && s.forge.replace.is_none()
