@@ -972,23 +972,27 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         );
     }
     tree = tree.child(footer_el);
-    if s.link.open && s.prompt.is_none() {
+    if s.link.open && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(link::view(s, &palette, w, h).absolute(0., 0.));
     }
-    if s.dock.modal() && s.prompt.is_none() {
+    if s.dock.modal() && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(dock::overlay(s, &palette, w, h));
     }
-    if s.commands.is_open() && s.prompt.is_none() {
+    if s.commands.is_open() && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(commands::view(s, &palette, w, h));
     }
-    if s.menus.is_open() && s.prompt.is_none() && !s.commands.is_open() {
+    if s.menus.is_open() && s.prompt.is_none() && !s.commands.is_open() && s.forge.replace.is_none()
+    {
         tree = tree.child(menus::overlay(s, &palette, w, h));
     }
-    if s.tour.is_some() && s.prompt.is_none() {
+    if s.tour.is_some() && s.prompt.is_none() && s.forge.replace.is_none() {
         tree = tree.child(tour::view(s, &palette, w, h, cx).absolute(0., 0.));
     }
     if s.prompt.is_some() {
         tree = tree.child(session::confirmation(&palette, w, h));
+    }
+    if s.forge.replace.is_some() && s.prompt.is_none() {
+        tree = tree.child(forge::replace_view(s, &palette, w, h));
     }
     tree
 }
@@ -1016,6 +1020,7 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
         }
     }
     if s.prompt.is_some()
+        || s.forge.replace.is_some()
         || s.commands.is_open()
         || s.link.open
         || s.dock.modal()
@@ -1072,6 +1077,7 @@ pub(crate) fn keybed_physical_up(s: &mut Studio, event: &rune::KeyEvent, _tx: &m
 pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused()
         || s.prompt.is_some()
+        || s.forge.replace.is_some()
         || s.commands.is_open()
         || s.link.open
         || s.dock.modal()

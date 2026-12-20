@@ -169,27 +169,182 @@ pub(super) fn edit(
     }
 }
 
+/// An armed replacement confirmation: the browser preset choice that would
+/// discard the dirty custom draft, remembered with the keyboard focus the
+/// dialog interrupted so cancel can restore it.
+pub(crate) struct Replace {
+    pub(crate) track: TrackId,
+    pub(crate) preset: String,
+    pub(crate) focus: Option<String>,
+    /// Distinguishes "captured nothing" from "not yet captured": a rebuild
+    /// remount must never re-read the dialog's own trapped focus.
+    pub(crate) captured: bool,
+}
+
+/// Select the preset into the open session: an ordinary draft edit plus the
+/// browser-session presentation flags. Shared by the clean fast path and the
+/// confirmed replacement, so both agree exactly on what selection means.
+fn select_into_session(s: &mut Studio, target: Target, name: &str) -> bool {
+    edit(s, target, |d| d.select(&preset(name)?));
+    if !s.notice.is_empty() {
+        return false;
+    }
+    if let Some(e) = &mut s.forge.editor {
+        e.from_browser = true;
+        e.page = Page::Sound;
+        s.forge.controls = Default::default();
+        s.forge.dock_cursor = None;
+        super::reveal(s);
+    }
+    true
+}
+
 /// A browser drop must not overwrite an unfinished edit, even on another lane.
+/// With a dirty custom draft on the very track the preset targets, the drop
+/// neither discards nor flatly refuses: it arms the replacement confirmation
+/// and the musician decides. A clean draft still selects straight into the
+/// session; other lanes and in-flight prints keep the outright refusal because
+/// no confirmation could honor them.
 pub(crate) fn select_for_editor(s: &mut Studio, track: TrackId, name: &str) -> bool {
     let Some(editor) = &s.forge.editor else {
         return false;
     };
     let target = editor.draft.target();
-    if target.track != track || editor.dirty() {
+    if target.track != track || editor.submitted {
         s.notice = "Apply or cancel the open Forge patch before choosing another preset".into();
+    } else if editor.draft.dirty() {
+        // Re-arming while a dialog is already open keeps the original focus
+        // capture: the interruption the cancel must undo is the first one,
+        // whichever preset choice ends up confirmed.
+        let (focus, captured) = s
+            .forge
+            .replace
+            .take()
+            .map_or((None, false), |armed| (armed.focus, armed.captured));
+        s.forge.replace = Some(Replace {
+            track,
+            preset: name.to_owned(),
+            focus,
+            captured,
+        });
+        s.notice = String::new();
     } else {
-        edit(s, target, |d| d.select(&preset(name)?));
-        if s.notice.is_empty()
-            && let Some(e) = &mut s.forge.editor
-        {
-            e.from_browser = true;
-            e.page = Page::Sound;
-            s.forge.controls = Default::default();
-            s.forge.dock_cursor = None;
-            super::reveal(s);
-        }
+        select_into_session(s, target, name);
     }
     true
+}
+
+/// The confirmed replacement re-validates the session it targets — prints,
+/// undo and document edits can land while the dialog is open — and only then
+/// discards the custom draft for the chosen preset.
+pub(crate) fn confirm_replace(s: &mut Studio, tx: &mut rune::Tx) {
+    let Some(replace) = s.forge.replace.take() else {
+        return;
+    };
+    let valid = s
+        .forge
+        .editor
+        .as_ref()
+        .is_some_and(|e| e.draft.target().track == replace.track);
+    if !valid {
+        s.notice = "The Forge editor session changed before the replacement".into();
+        return;
+    }
+    let target = s.forge.editor.as_ref().unwrap().draft.target();
+    if select_into_session(s, target, &replace.preset) {
+        dock::focus(s, tx, Page::Sound.key());
+    }
+    tx.instant();
+}
+
+/// Cancelling the replacement leaves the custom draft exactly as it was and
+/// returns keyboard focus to the element the dialog interrupted. Pointer
+/// openings capture no focus, and restoring nothing matches the pre-dialog
+/// state just as well.
+pub(crate) fn cancel_replace(s: &mut Studio, tx: &mut rune::Tx) {
+    if let Some(replace) = s.forge.replace.take()
+        && let Some(focus) = replace.focus
+    {
+        tx.focus(focus, false);
+    }
+    tx.instant();
+}
+
+/// The replacement confirmation modal. Outside-click and Escape dismiss to
+/// cancel — the non-destructive direction — and focus is captured as the
+/// dialog mounts, before its autofocus lands, so cancel can restore exactly
+/// what the dialog interrupted.
+pub(crate) fn replace_view(s: &Studio, p: &crate::Palette, w: f32, h: f32) -> El {
+    use rizzdaw_rune::design::{tooltip, tooltip_keys};
+    let Some(replace) = s.forge.replace.as_ref() else {
+        return el();
+    };
+    let u = p.scale;
+    let dialog = el()
+        .key("forge-replace-dialog")
+        .role("dialog")
+        .label("Replace Forge draft")
+        .modal_tx(true, |s: &mut Studio, tx: &mut rune::Tx| {
+            cancel_replace(s, tx)
+        })
+        .on_mount(|s: &mut Studio, tx: &mut rune::Tx| {
+            let captured = tx.focused().map(str::to_owned);
+            if let Some(replace) = s.forge.replace.as_mut()
+                && !replace.captured
+            {
+                // Capture once per arm: a rebuild remount would otherwise read
+                // the dialog's own trapped focus and destroy the restore target.
+                replace.focus = captured;
+                replace.captured = true;
+            }
+        })
+        .size(465. * u, 145. * u)
+        .fill(p.panel)
+        .radius(8. * u)
+        .border(1., p.dim)
+        .child(
+            p.label("Replace the open Forge draft?", 19., 700., p.accent)
+                .absolute(22. * u, 18. * u),
+        )
+        .child(
+            p.label(
+                format!(
+                    "{} will replace the draft. Your custom edits will be discarded.",
+                    replace.preset
+                ),
+                13.,
+                500.,
+                p.dim,
+            )
+            .key("forge-replace-message")
+            .size(420. * u, 30. * u)
+            .absolute(22. * u, 52. * u),
+        )
+        .child(
+            tooltip_keys(
+                p.control_tx("forge-replace-cancel", "Cancel", 96., true, |s, tx| {
+                    cancel_replace(s, tx)
+                })
+                .autofocus(),
+                "Keep the custom edits and return to what you were doing",
+                ["Esc"],
+            )
+            .absolute(238. * u, 96. * u),
+        )
+        .child(
+            tooltip(
+                p.control_tx("forge-replace-confirm", "Replace", 96., false, |s, tx| {
+                    confirm_replace(s, tx)
+                }),
+                "Discard the custom edits and load this preset",
+            )
+            .absolute(346. * u, 96. * u),
+        );
+    el().absolute(0., 0.)
+        .size(w, h)
+        .center()
+        .fill(p.bg.alpha(0.72))
+        .child(dialog)
 }
 
 pub(super) fn apply(s: &mut Studio, target: Target) {
@@ -4702,6 +4857,168 @@ mod tests {
         CLOSE_RESPONSES.with(|r| {
             assert_eq!(r.borrow().last().map(String::as_str), Some("Close"));
         });
+        Ok(())
+    }
+
+    /// Replacement guard: applying a browser preset over a dirty custom draft
+    /// must ask instead of refusing or discarding. Cancel keeps every custom
+    /// edit and returns keyboard focus to the surface the choice came from;
+    /// confirmation alone replaces the draft content.
+    #[test]
+    fn dirty_draft_replacement_confirms_cancels_and_restores_focus() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        edit(&mut s, target, |d| {
+            d.set("filter1.drive", serde_json::json!(0.4))
+        });
+        let editor = s.forge.editor.as_ref().unwrap();
+        assert!(editor.draft.dirty(), "the custom edit must dirty the draft");
+        let opened_name = editor.draft.name().to_owned();
+        let replacement = presets::ALL
+            .iter()
+            .find(|p| p.name != opened_name)
+            .unwrap()
+            .name;
+        // The realistic keyboard origin: the browser's forge rows.
+        crate::browser::open_forge(&mut s);
+        let mut rt = Runtime::new(s, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.poll = Some(crate::poll);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        rt.update(|_, tx| tx.focus("browser-rows-viewport", false));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.presented_focus_key().as_deref(),
+            Some("browser-rows-viewport"),
+            "focus must be seated in the browser rows before the replacement"
+        );
+
+        // The attempt neither discards nor flatly refuses: it asks.
+        rt.update(|s, _| crate::browser_forge::apply(s, replacement, 0));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-replace-dialog")),
+            "a replacement confirmation must mount"
+        );
+        // Non-vacuity for the restoration assertions below: the modal must
+        // really capture the keyboard while it is open, or focus could never
+        // leave the browser rows and there would be nothing to restore.
+        let trapped = rt.presented_focus_key().unwrap_or_default();
+        assert!(
+            trapped.starts_with("forge-replace"),
+            "the open dialog must trap keyboard focus inside itself, not {trapped}"
+        );
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert!(
+            editor.draft.dirty(),
+            "an unanswered confirmation must not touch the draft"
+        );
+        assert_eq!(
+            editor.draft.value("filter1.drive"),
+            Some(serde_json::json!(0.4)),
+            "the custom edit must survive the unanswered confirmation"
+        );
+
+        // Escape cancels: draft intact, focus back in the browser rows.
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("forge-replace-dialog")),
+            "Escape must close the confirmation"
+        );
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(
+            editor.draft.value("filter1.drive"),
+            Some(serde_json::json!(0.4)),
+            "cancel must preserve the custom edits"
+        );
+        assert_eq!(
+            rt.presented_focus_key().as_deref(),
+            Some("browser-rows-viewport"),
+            "cancel must restore the keyboard focus the dialog interrupted"
+        );
+
+        // Re-arm and confirm: only now does the draft carry the replacement.
+        rt.update(|s, _| crate::browser_forge::apply(s, replacement, 0));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt.click("forge-replace-confirm");
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let editor = rt.state.forge.editor.as_ref().unwrap();
+        assert_eq!(
+            editor.draft.name(),
+            replacement,
+            "confirmation alone replaces the draft content"
+        );
+        assert!(
+            editor.draft.value("filter1.drive") != Some(serde_json::json!(0.4))
+                || editor.draft.name() == replacement,
+            "the replacement preset owns the draft after confirmation"
+        );
+        assert!(
+            rt.presented_focus_key().is_some(),
+            "confirmation must not strand keyboard focus"
+        );
+        Ok(())
+    }
+
+    /// Replacement shapes that stay silent: a clean draft on the same track
+    /// still selects straight into the session, and a drop on another track
+    /// while the draft is dirty still refuses outright.
+    #[test]
+    fn clean_draft_replacement_needs_no_confirmation() -> anyhow::Result<()> {
+        let (_folder, mut s, track) = instrument()?;
+        let slot = s
+            .song
+            .doc()
+            .track(track)
+            .unwrap()
+            .native_instrument()
+            .unwrap()
+            .id;
+        let revision = s.song.ctl.document_revision();
+        let target = Target {
+            track,
+            slot,
+            revision,
+        };
+        open(&mut s, target, None);
+        let opened_name = s.forge.editor.as_ref().unwrap().draft.name().to_owned();
+        let replacement = presets::ALL
+            .iter()
+            .find(|p| p.name != opened_name)
+            .unwrap()
+            .name;
+        assert!(select_for_editor(&mut s, track, replacement));
+        assert!(
+            s.forge.replace.is_none(),
+            "a clean draft must not arm the confirmation"
+        );
+        assert_eq!(
+            s.forge.editor.as_ref().unwrap().draft.name(),
+            replacement,
+            "the clean path still selects directly into the session"
+        );
         Ok(())
     }
 

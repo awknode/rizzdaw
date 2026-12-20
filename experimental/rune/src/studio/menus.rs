@@ -134,7 +134,12 @@ impl State {
 }
 
 pub fn open(s: &mut Studio, menu: Menu) {
-    if s.prompt.is_none() && !s.commands.is_open() && !s.dock.modal() && !s.link.open {
+    if s.prompt.is_none()
+        && s.forge.replace.is_none()
+        && !s.commands.is_open()
+        && !s.dock.modal()
+        && !s.link.open
+    {
         let bar_hot = MENUS.iter().position(|(m, _)| *m == menu).unwrap_or(0);
         s.menus = State {
             open: Some(menu),
@@ -160,7 +165,12 @@ pub fn open_keyboard(s: &mut Studio, tx: &mut Tx, menu: Menu) {
 /// Focus a menu-bar trigger without opening it. This is the state a bare Alt
 /// tap enters on Windows: letters are now menu access keys rather than text.
 fn focus_trigger(s: &mut Studio, tx: &mut Tx, index: usize) {
-    if s.prompt.is_some() || s.commands.is_open() || s.dock.modal() || s.link.open {
+    if s.prompt.is_some()
+        || s.forge.replace.is_some()
+        || s.commands.is_open()
+        || s.dock.modal()
+        || s.link.open
+    {
         return;
     }
     let index = index % MENUS.len();

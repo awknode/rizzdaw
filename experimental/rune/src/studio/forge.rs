@@ -39,7 +39,7 @@ mod viz;
 #[path = "forge/vsection.rs"]
 mod vsection;
 use editor::edit;
-pub(super) use editor::select_for_editor;
+pub(super) use editor::{replace_view, select_for_editor};
 
 use std::rc::Rc;
 
@@ -67,6 +67,9 @@ pub struct State {
     /// Preset picker overlay for the playable surface. Session-bound: it is
     /// dropped in poll the moment no editor session exists.
     pub(crate) picker: Option<picker::Picker>,
+    /// Armed replacement confirmation: a browser preset choice that would
+    /// discard the dirty custom draft, modal until the musician decides.
+    pub(crate) replace: Option<editor::Replace>,
 }
 
 impl Default for State {
@@ -80,6 +83,7 @@ impl Default for State {
             macro_draft: None,
             playable: false,
             picker: None,
+            replace: None,
         }
     }
 }
