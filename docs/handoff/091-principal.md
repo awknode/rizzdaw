@@ -6,19 +6,18 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
 | LX-VOICEBOUND-169 | Trace retriggers and stolen pedal voices to exact source indices and first divergent sample, checking allocation guards. |
-| LX-KEYINSERT-210 | Model separate insert key and main delays through the serial drain, preserving tap ownership and actual compressor response. |
+| LX-KEYBYPASS-216 | Measure dry continuity and detector reset across compressor bypass and re-enable with unequal PDC. |
 | LX-PHRASESHIFT-207 | Move a phrase precisely to the step cursor with preview, source-relative timing and all-or-nothing collision protection. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
-| LX-THAWPATH-191 | Stress cold thaw across collection, missing pattern media and nested routing; prove old saves remain independent and recoverable. |
-| LX-SEEKEDGE-211 | Navigate exact arrangement edges with transport invalidation, preserving selection, active typing and history. |
-| LX-GLIDEBINS-203 | Sweep FFT bin alignment and stereo bleed through crossing glides, using isolated tuning and phase references. |
-| LX-GATEROLL-212 | Add exact gated subdivisions to I entry, preserving rhythmic positions and checking both clip edges and every integer release. |
-| LX-ROLLSPAN-205 | Select simultaneous and offscreen attacks by exact half-open onset range without modifying archived notes. |
+| LX-CUECACHE-217 | Reuse one completed selection across retriggers; invalidate stale work and preserve single-credit delivery. |
+| LX-BUSTAIL-219 | Bound late room decay after group compression and compare serial PCM past the cut. |
+| LX-PEAKHOLD-218 | Trial hysteresis against strongly coupled glide ownership churn with isolated controls and paired measurements. |
+| LX-REPEATDYN-214 | Integrate velocity increments in repeated phrases with full-group overflow protection. |
+| LX-OCTAVES-215 | Integrate voicing-aware octave offsets with live pitch pickup and guarded carry. |
 | LX-PWM-126 | Use existing lab oracle and corpus → test segment-local warp slope and junction smoothing → alias, retained harmonics and cost, no historical sound migration. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |
-| LX-HEADROOM-206 | Carry master headroom estimates to compact and delivery views with render-specific meter history. |
 
 Independent evidence: [editor 18/19 at X](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890611958) with chord scene retest at `94cb4c08`; [tail cut and tonal trials 5/5](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890835602). For two closely spaced partials, linked RMS error was 1.32/0.99 Hz versus 0.00021/0.00022 Hz isolated. Measure the separation boundary before changing synthesis. See the [combined inventory](091-round7-engineering.md).
 
