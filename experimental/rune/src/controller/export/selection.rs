@@ -10,6 +10,8 @@ pub(in crate::controller) mod player;
 const MAX_CUE_FRAMES: usize = 1_536_000;
 
 struct Cue {
+    // Only the editor may commit a worker result. Removed before enqueue.
+    progress: Option<ExportProgress>,
     revision: u64,
     plan: u64,
     rate: u32,
@@ -61,7 +63,7 @@ fn prepare_with_edges(
     thread::Builder::new()
         .name("rune-cue".into())
         .spawn(move || {
-            cancel.check()?;
+            cancel.begin()?;
             let compiled = snapshot.plan(None)?;
             let delay = compiled.output_latency();
             let from = first.checked_add(delay).context("Cue onset overflow")?;
@@ -94,9 +96,10 @@ fn prepare_with_edges(
             );
             if matches!(cut, edges::Cut::Taper) {
                 edges::taper(&mut samples, rate);
-                cancel.check()?;
             }
+            cancel.flush()?;
             Ok(Cue {
+                progress: Some(cancel),
                 revision,
                 plan,
                 rate,
@@ -130,7 +133,8 @@ fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> 
     let (mut port, mut output) = player::pair();
     let stream = player::Stream::capture(&ctl, 17);
     let ticket = port.request(stream);
-    let cue = prepare(&ctl, &clip, &[2, 1], ExportProgress::default())?
+    let published = ExportProgress::default();
+    let cue = prepare(&ctl, &clip, &[2, 1], published.clone())?
         .join()
         .unwrap()?;
     assert!(cue.current(&ctl));
@@ -145,6 +149,7 @@ fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> 
         assert_eq!(plane.as_slice(), &reference.channel(channel)[6145..22995]);
     }
     assert!(port.publish(ticket, cue, stream));
+    assert!(!published.cancel());
     let mut offset = 0;
     for frames in [1, 257, 31, 192, 193, 194, 89].into_iter().cycle() {
         let mut block = [[f32::NAN; 257]; 2];
@@ -168,15 +173,11 @@ fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> 
         }
     }
     let cue = port.collect().expect("complete cue returned to owner");
-    let tapered = prepare_with_edges(
-        &ctl,
-        &clip,
-        &[2, 1],
-        ExportProgress::default(),
-        edges::Cut::Taper,
-    )?
-    .join()
-    .unwrap()?;
+    let ticket = port.request(stream);
+    let delayed = ExportProgress::default();
+    let tapered = prepare_with_edges(&ctl, &clip, &[2, 1], delayed.clone(), edges::Cut::Taper)?
+        .join()
+        .unwrap()?;
     for (exact, preview) in cue.samples.iter().zip(&tapered.samples) {
         assert_eq!(preview.len(), 16_850);
         assert_eq!((preview[0], preview[16_849]), (0., 0.));
@@ -184,6 +185,13 @@ fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> 
         assert_eq!(preview[120], exact[120] * 0.5);
         assert_eq!(preview[16_729], exact[16_729] * 0.5);
     }
+    // The worker has finished, but the editor has not published yet.
+    assert!(delayed.cancel());
+    assert!(!port.publish(ticket, tapered, stream));
+    let mut untouched = [[0.75; 32]; 2];
+    let [l, r] = &mut untouched;
+    assert_eq!(output.render(stream, true, l, r), 0);
+    assert_eq!(untouched, [[0.75; 32]; 2]);
     assert!(Arc::ptr_eq(&original, ctl.project()));
     assert_eq!(ctl.undo_stack().undo_len(), depth);
     let cancel = ExportProgress::default();

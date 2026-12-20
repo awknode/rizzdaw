@@ -35,7 +35,23 @@ impl Stream {
 
 pub(super) struct Ticket {
     epoch: u64,
+    owner: Arc<AtomicU64>,
     stream: Stream,
+}
+
+// Retain a key-up identity without duplicating publication authority.
+struct ReleaseKey {
+    epoch: u64,
+    owner: Arc<AtomicU64>,
+}
+
+impl Ticket {
+    fn release_key(&self) -> ReleaseKey {
+        ReleaseKey {
+            epoch: self.epoch,
+            owner: self.owner.clone(),
+        }
+    }
 }
 struct Packet {
     ticket: Ticket,
@@ -86,9 +102,10 @@ pub(super) fn pair() -> (Port, Output) {
 impl Port {
     // Only an explicit preview release may fade. A transport command,
     // replaced device, changed document or new key always preempts it.
-    pub(super) fn release(&self) {
-        self.release_epoch
-            .store(self.epoch.load(Ordering::Acquire), Ordering::Release);
+    fn release(&mut self, key: &ReleaseKey) {
+        if Arc::ptr_eq(&key.owner, &self.epoch) && key.epoch == self.epoch.load(Ordering::Acquire) {
+            self.release_epoch.store(key.epoch, Ordering::Release);
+        }
     }
 
     fn cancel(&self) -> u64 {
@@ -98,15 +115,17 @@ impl Port {
     pub(super) fn request(&self, stream: Stream) -> Ticket {
         Ticket {
             epoch: self.cancel(),
+            owner: self.epoch.clone(),
             stream,
         }
     }
 
     // A rejected worker result is dropped here on the editor thread. Only
     // explicit collection of the previous packet releases publication credit.
-    pub(super) fn publish(&mut self, ticket: Ticket, cue: Cue, now: Stream) -> bool {
+    pub(super) fn publish(&mut self, ticket: Ticket, mut cue: Cue, now: Stream) -> bool {
         let [l, r] = &cue.samples;
         if self.outstanding
+            || !Arc::ptr_eq(&ticket.owner, &self.epoch)
             || ticket.epoch != self.epoch.load(Ordering::Acquire)
             || ticket.epoch == self.release_epoch.load(Ordering::Acquire)
             || ticket.stream != now
@@ -120,6 +139,12 @@ impl Port {
         {
             return false;
         }
+        // Cancellation and publication compete for the same transition.
+        // Single credit guarantees room, and no progress state travels to DSP.
+        let progress = cue.progress.take();
+        if progress.as_ref().is_some_and(|p| p.commit().is_err()) {
+            return false;
+        }
         self.outstanding = self
             .send
             .push(Packet {
@@ -129,6 +154,11 @@ impl Port {
                 release: None,
             })
             .is_ok();
+        if self.outstanding
+            && let Some(p) = progress
+        {
+            p.complete();
+        }
         self.outstanding
     }
 
@@ -279,6 +309,7 @@ impl Sender {
         let ticket = probe.0;
         let stream = ticket.stream;
         let cue = Cue {
+            progress: None,
             revision: stream.revision,
             plan: stream.plan,
             rate: stream.rate,
@@ -349,6 +380,7 @@ fn selected_mix_cue_release_is_bounded_across_callbacks_and_yields_to_transport(
         rate: 48_000,
     };
     let cue = || Cue {
+        progress: None,
         revision: 1,
         plan: 2,
         rate: 48_000,
@@ -356,7 +388,8 @@ fn selected_mix_cue_release_is_bounded_across_callbacks_and_yields_to_transport(
     };
     let (mut port, mut output) = pair();
     let ticket = port.request(stream);
-    port.release();
+    let stale = ticket.release_key();
+    port.release(&stale);
     assert!(!port.publish(ticket, cue(), stream));
     let mut render = |n: usize, parked: bool| {
         let mut left = [0.75; 257];
@@ -379,19 +412,25 @@ fn selected_mix_cue_release_is_bounded_across_callbacks_and_yields_to_transport(
         (copied, left)
     };
     let ticket = port.request(stream);
+    let queued = ticket.release_key();
     assert!(port.publish(ticket, cue(), stream));
-    port.release();
+    port.release(&queued);
+    port.release(&stale);
     assert_eq!(render(17, true).0, 0);
     assert!(port.collect().is_some());
     for interrupt in [false, true] {
         let ticket = port.request(stream);
+        let playing = ticket.release_key();
+        port.release(&stale);
         assert!(port.publish(ticket, cue(), stream));
+        port.release(&queued);
         assert_eq!(render(31, true).0, 31);
-        port.release();
+        port.release(&playing);
         let (n, l) = render(61, true);
         assert_eq!((n, l[0], l[60]), (61, 1., 0.84375));
         assert!(port.collect().is_none());
-        port.release(); // no extension or restart
+        port.release(&playing); // no extension or restart
+        port.release(&queued);
         if interrupt {
             assert_eq!(render(257, false).0, 0);
         } else {
@@ -413,6 +452,7 @@ fn selected_mix_cue_rejects_late_workers_and_never_overwrites_transport() {
         rate: 48_000,
     };
     let cue = || Cue {
+        progress: None,
         revision: 7,
         plan: 11,
         rate: 48_000,
