@@ -1120,7 +1120,7 @@ fn mod_page_shows_live_source_destinations() {
     assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
 }
 
-fn mod_harness(draft: Draft) -> Harness<'static, (Editor, Draft)> {
+fn mod_harness_with_editor(draft: Draft, editor: Editor) -> Harness<'static, (Editor, Draft)> {
     Harness::builder()
         .with_size(vec2(1280., 1100.))
         .with_step_dt(1. / 60.)
@@ -1129,14 +1129,18 @@ fn mod_harness(draft: Draft) -> Harness<'static, (Editor, Draft)> {
             move |ui, (e, d): &mut (Editor, Draft)| {
                 e.show(ui, d, Inputs::default());
             },
-            (
-                Editor {
-                    page: Page::Mod,
-                    ..Editor::default()
-                },
-                draft,
-            ),
+            (editor, draft),
         )
+}
+
+fn mod_harness(draft: Draft) -> Harness<'static, (Editor, Draft)> {
+    mod_harness_with_editor(
+        draft,
+        Editor {
+            page: Page::Mod,
+            ..Editor::default()
+        },
+    )
 }
 
 #[test]
@@ -1182,6 +1186,38 @@ fn lfo_section_synced_division_shows_labels_preview_and_inactive_scalars() {
             .accesskit_node()
             .is_disabled()
     );
+}
+
+#[test]
+fn lfo_rate_conversion_uses_host_supplied_tempo_and_transport() {
+    let mut editor = Editor {
+        page: Page::Mod,
+        ..Editor::default()
+    };
+    editor.set_lfo_rate_context(
+        crate::vm::forge::lfo::LfoRateContext::new(
+            60.,
+            crate::vm::forge::lfo::LfoTransportState::Playing,
+        )
+        .unwrap(),
+    );
+    let mut h = mod_harness_with_editor(fixture(), editor);
+    h.run_steps(4);
+    let conversion = h
+        .root()
+        .children_recursive()
+        .find(|node| {
+            node.accesskit_node().label().as_deref() == Some("lfo1 rate conversion display")
+        })
+        .expect("lfo1 rate conversion display");
+    assert_eq!(
+        conversion.accesskit_node().value().as_deref(),
+        Some("1/8T = 3.00 Hz at 60 BPM · transport playing")
+    );
+    let division = h.get_by_label("Division · lfo1.sync");
+    let help = division.accesskit_node().description().unwrap();
+    assert!(help.contains("tempo of 60 BPM"));
+    assert!(help.contains("transport playing"));
 }
 
 #[test]

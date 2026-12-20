@@ -305,6 +305,17 @@ impl LfoRateContext {
     }
 }
 
+impl Default for LfoRateContext {
+    /// Canonical project default tempo with a stopped transport. Embedded
+    /// hosts should replace this with their live tempo/transport context.
+    fn default() -> Self {
+        Self {
+            bpm: TempoBpm::DEFAULT.get(),
+            transport_state: LfoTransportState::Stopped,
+        }
+    }
+}
+
 /// Pure fixed-division conversion at a host-supplied tempo. `base_hz` is the
 /// division rate before the canonical fine control multiplies it.
 #[derive(Clone, Debug, PartialEq, Serialize)]

@@ -16,6 +16,7 @@ use crate::vm::forge::{
         KeybedKeyView, KeybedOwner, KeybedPhysicalKey, KeybedPointerButton, keybed_frame,
         keybed_hit_key, keybed_required_height, keybed_view,
     },
+    lfo::LfoRateContext,
     macro_strip::{macro_strip_required_height, macro_strip_view},
     modulation::destinations,
     peak::OutputLevelMeasurement,
@@ -136,6 +137,7 @@ pub struct Editor {
     audition_pointer_holds: HashMap<egui::Id, AuditionHoldToken>,
     audition_cancelled_pointer_ids: std::collections::HashSet<egui::Id>,
     audition_latched_hold: Option<(egui::Id, AuditionHoldToken)>,
+    lfo_rate_context: LfoRateContext,
     lfo: usize,
     env: usize,
 }
@@ -172,6 +174,15 @@ fn keybed_overlay_color(fill: Color32) -> Color32 {
 }
 
 impl Editor {
+    /// Update the host-supplied musical tempo and transport state used for
+    /// fixed-division LFO rate conversion. Hosts with a live transport should
+    /// call this whenever either changes before rendering; the default is the
+    /// canonical 120 BPM stopped project state, not a substitute for live host
+    /// context.
+    pub fn set_lfo_rate_context(&mut self, rate_context: LfoRateContext) {
+        self.lfo_rate_context = rate_context;
+    }
+
     /// Opt in to rendering custom-preset capture controls. Hosts must only
     /// enable this when they drain [`Self::take_save_preset_request`] and own
     /// library persistence; the default hides the controls so an embedded host

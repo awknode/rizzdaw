@@ -22,6 +22,7 @@ use rizz_ui::{
         editor::SlotEditor,
         embedding,
         keybed::keybed_intent_summary,
+        lfo::{LfoRateContext, LfoTransportState},
         peak::OutputLevelMeasurement,
         touch::audition_intent_summary,
     },
@@ -50,6 +51,8 @@ struct App {
     waveform: Vec<f32>,
     output_fixture: OutputFixture,
     output_pulse_frames: u8,
+    lfo_bpm: f64,
+    lfo_transport_playing: bool,
     notice: String,
 }
 
@@ -105,6 +108,8 @@ impl App {
             waveform: Vec::new(),
             output_fixture: OutputFixture::Within,
             output_pulse_frames: 0,
+            lfo_bpm: 120.,
+            lfo_transport_playing: false,
             notice: "Native slot harness · Apply updates local instrument state".into(),
         })
     }
@@ -244,6 +249,24 @@ impl eframe::App for App {
                 self.output_pulse_frames = 45;
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(theme::TEXT_DIM, "LFO rate context fixture");
+            for bpm in [60., 112., 120., 180.] {
+                ui.selectable_value(&mut self.lfo_bpm, bpm, format!("{bpm:.0} BPM"));
+            }
+            ui.selectable_value(&mut self.lfo_transport_playing, false, "Stopped");
+            ui.selectable_value(&mut self.lfo_transport_playing, true, "Playing");
+        });
+        if let Ok(context) = LfoRateContext::new(
+            self.lfo_bpm,
+            if self.lfo_transport_playing {
+                LfoTransportState::Playing
+            } else {
+                LfoTransportState::Stopped
+            },
+        ) {
+            self.editor.set_lfo_rate_context(context);
+        }
         let output_levels = self.next_output_measurement();
         if self.output_pulse_frames > 0 {
             ui.ctx().request_repaint();
