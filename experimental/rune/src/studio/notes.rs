@@ -2013,11 +2013,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let cell_width = cell_w - (cell_w * 0.25).min(2.);
     let cell_height = row_h - (row_h * 0.25).min(2.);
     let left = 68. * u;
+    // Include the unpainted gutter of the final column, but never take a
+    // pixel from the last writable cell. Use this same edge for sweeps.
+    let edge = (vis_cols - 1) as f32 * cell_w + cell_width;
     let mut hits = vec![None; rows as usize * vis_cols as usize];
     let mut tails = vec![false; hits.len()];
     let mut attacks = Vec::new();
     let base = bar * BAR;
     let span = vis_cols * grid.step;
+    let at_clip_end = playable.end <= base + span;
     let sounded = s
         .song
         .ctl
@@ -2221,6 +2225,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let beat = col % (cols / 4) == 0;
         let tick = base + col * grid.step;
         let writable = playable.contains(&tick) && tick < grid.bars * BAR;
+        let short_step = writable && tick + grid.step > playable.end;
         let coverage = sounded.as_ref().map_or(0., |range| {
             let start = range.start.max(tick as f64);
             let end = range.end.min((tick + grid.step) as f64);
@@ -2362,6 +2367,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         edit(s, &source, Some(count), |ctl| {
                             ctl.add_note(&source, tick, key, velocity)
                         });
+                        if short_step && s.notice.is_empty() {
+                            s.notice = "Note trimmed at the clip end".into();
+                        }
                     }
                     tx.instant();
                 });
@@ -2425,8 +2433,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             edit(s, &source, Some(count), |ctl| {
                                 ctl.insert_note(&source, start, key, duration, velocity)
                             });
-                            if duration < requested && s.notice.is_empty() {
-                                s.notice = "Note trimmed at the clip end".into();
+                            let crossed = col as f32 * cell_w + d.x >= edge;
+                            if s.notice.is_empty() && (duration < requested || crossed) {
+                                s.notice = if duration < requested || at_clip_end {
+                                    "Note trimmed at the clip end"
+                                } else {
+                                    "Note stops at the visible edge · scroll right for later bars"
+                                }
+                                .into();
                             }
                         }
                     } else {
@@ -2600,6 +2614,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
     }
     panel = panel.child(note_grid);
+    // Pointer-only feedback for a gesture originating in the right margin.
+    // Never redirect to the final note, even if a drag ends inside the roll.
+    let source = Arc::downgrade(clip);
+    let outside = move |s: &mut Studio, tx: &mut Tx| {
+        if source
+            .upgrade()
+            .is_some_and(|c| current(s).is_some_and(|now| Arc::ptr_eq(now, &c)))
+        {
+            s.notice = if at_clip_end {
+                "Nothing written · past the clip end. Choose a cell or the next clip."
+            } else {
+                "Nothing written · outside the visible grid. Scroll right for later bars."
+            }
+            .into();
+            tx.focus("notes-grid", false);
+            tx.instant();
+        }
+    };
+    let swept = outside.clone();
+    panel = panel.child(
+        el().key("roll-right-margin")
+            .size(w - left - edge, row_h * f32::from(rows))
+            .absolute(left + edge, top)
+            .hover_fill(p.dim.alpha(0.15))
+            .on_press(outside)
+            .on_drag(move |s: &mut Studio, d, tx| {
+                if d.phase == rune::Phase::Up
+                    && !d.cancelled()
+                    && (d.dx.abs() > 4. || d.dy.abs() > 4.)
+                {
+                    swept(s, tx);
+                }
+            })
+            .focusable(false),
+    );
     // Paint every visible attack in a column together, including chords.
     // The preview lives only in Studio; publish once at pointer-up. The lane
     // yields its space to the rows first at low heights.
@@ -3393,6 +3442,52 @@ mod tests {
         assert_eq!(duration, 4 * step, "four columns sized by the sweep");
         assert!(rt.state.song.ctl.undo()?, "one undo for the whole create");
         assert_eq!(grid_len(&rt.state), before);
+        Ok(())
+    }
+
+    #[test]
+    fn roll_margin_reports_empty_gestures_and_crossing_writes_once() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.);
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let (mx, _) = rt.find("roll-right-margin").unwrap();
+        let (x, y) = rt.find(&cell_key(&rt.state, 60, 14880)).unwrap();
+        let drag = |rt: &mut Runtime<Studio>, from, to| {
+            rt.state.notice.clear();
+            rt.pointer_down(from, y);
+            rt.frame(0.016);
+            rt.pointer_move(to, y);
+            rt.frame(0.016);
+            rt.pointer_up(to, y);
+            rt.frame(0.016);
+        };
+        for (from, to) in [(mx, mx), (mx - 4., mx + 4.), (mx, x)] {
+            drag(&mut rt, from, to);
+            assert!(
+                rt.state.notice.contains("Nothing written"),
+                "{}",
+                rt.state.notice
+            );
+            assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+            assert_eq!(
+                selected_note_index(&rt.state, current(&rt.state).unwrap()),
+                Some(0)
+            );
+            assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        }
+        drag(&mut rt, x, mx);
+        assert_eq!(note_shape(&rt.state, 60, 14880), Some((480, 240)));
+        assert!(rt.state.notice.contains("trimmed"));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, 15120));
+        rt.frame(0.016);
+        assert_eq!(note_shape(&rt.state, 60, 15120), Some((240, 240)));
         Ok(())
     }
 
