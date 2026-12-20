@@ -707,6 +707,13 @@ documented concurrent-ordering boundary, not silent loss of the host value. The
 audio callback participates only through atomic loads/stores and counters; it
 takes no lock and allocates nothing. Component teardown closes any open host
 gesture without cancellation writeback before dropping the component handler.
+A dedicated host-undo trace regression drives changed-drag cancellation,
+unchanged cancellation, invalid and valid exact-entry cancellation, editor
+close, and host-superseded cancellation. It validates the begin/perform/end
+grammar rather than only counting callbacks: no nested `beginEdit`, no
+`performEdit` outside an open transaction, no missing `endEdit`, fresh
+cancellation restores the opening baseline inside the same complete edit, and
+close or host supersession emits no stale restoration.
 
 `rizz_vm::forge::vectors` is the shared host-neutral conformance catalog. The
 plugin harness validates the pinned eighteen scalar, nine direct and six

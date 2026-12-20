@@ -1206,6 +1206,190 @@ fn editor_native_all_stable_scalar_ids_have_balanced_commit_and_cancel_gestures(
     }
 }
 
+#[derive(Clone)]
+struct HostUndoCancelValidation {
+    scenario_names: Vec<&'static str>,
+    complete_traces: Vec<bool>,
+    kind_traces: Vec<Vec<u8>>,
+    perform_counts: Vec<usize>,
+    restoration_exact: bool,
+    invalid_nonmutating: bool,
+    close_preserved_current: bool,
+    superseded_preserved_host: bool,
+}
+
+fn complete_host_undo_trace(events: &[(u8, ParamID, f64)], id: ParamID) -> bool {
+    let mut open = false;
+    for &(kind, event_id, _) in events {
+        if event_id != id {
+            return false;
+        }
+        match (kind, open) {
+            (0, false) => open = true,
+            (1, true) => {}
+            (2, true) => open = false,
+            _ => return false,
+        }
+    }
+    !open
+}
+
+fn validate_host_undo_cancellation_traces() -> HostUndoCancelValidation {
+    unsafe {
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let index = param_index(ID_OSC1_POS).unwrap();
+        let adapter = plugin.editor_scalar_adapter();
+        let mut scalar = adapter.lock().unwrap();
+        let opening = plugin.value(index);
+        let mut validation = HostUndoCancelValidation {
+            scenario_names: Vec::new(),
+            complete_traces: Vec::new(),
+            kind_traces: Vec::new(),
+            perform_counts: Vec::new(),
+            restoration_exact: false,
+            invalid_nonmutating: false,
+            close_preserved_current: false,
+            superseded_preserved_host: false,
+        };
+
+        let mut finish_scenario = |name: &'static str| {
+            let events = scalar_gesture_events(&recorder);
+            validation
+                .complete_traces
+                .push(complete_host_undo_trace(&events, ID_OSC1_POS));
+            validation
+                .kind_traces
+                .push(events.iter().map(|(kind, _, _)| *kind).collect());
+            validation
+                .perform_counts
+                .push(events.iter().filter(|(kind, _, _)| *kind == 1).count());
+            validation.scenario_names.push(name);
+            recorder.0.borrow_mut().clear();
+            events
+        };
+
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.70), kResultOk);
+        assert_eq!(scalar.change_position(0.80), kResultOk);
+        assert_eq!(scalar.cancel(), kResultOk);
+        assert_eq!(plugin.value(index), opening);
+        let changed_cancel = finish_scenario("changed_drag_cancel");
+        let perform_values: Vec<_> = changed_cancel
+            .iter()
+            .filter(|(kind, _, _)| *kind == 1)
+            .map(|(_, _, value)| *value)
+            .collect();
+        validation.restoration_exact = perform_values.len() == 3
+            && perform_values[0] == 0.70
+            && perform_values[1] == 0.80
+            && perform_values[2] == opening;
+
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.cancel(), kResultOk);
+        assert_eq!(plugin.value(index), opening);
+        let unchanged_cancel = finish_scenario("unchanged_cancel");
+        assert_eq!(
+            unchanged_cancel
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>(),
+            [0, 2],
+            "unchanged cancellation must be one empty host edit"
+        );
+
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.type_text("not a number"), kResultFalse);
+        assert_eq!(scalar.cancel(), kResultOk);
+        validation.invalid_nonmutating = plugin.value(index) == opening;
+        let invalid_cancel = finish_scenario("invalid_exact_cancel");
+        assert_eq!(
+            invalid_cancel
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>(),
+            [0, 2],
+            "invalid exact cancellation must be one empty host edit"
+        );
+
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.type_text("0.70"), kResultOk);
+        assert_eq!(scalar.cancel(), kResultOk);
+        assert_eq!(plugin.value(index), opening);
+        let valid_type_cancel = finish_scenario("valid_exact_cancel");
+        let perform_values: Vec<_> = valid_type_cancel
+            .iter()
+            .filter(|(kind, _, _)| *kind == 1)
+            .map(|(_, _, value)| *value)
+            .collect();
+        assert_eq!(perform_values.len(), 2);
+        assert_eq!(perform_values[1], opening);
+
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.80), kResultOk);
+        assert_eq!(scalar.close_without_writeback(), kResultOk);
+        validation.close_preserved_current = plugin.value(index) == 0.80;
+        let close_events = finish_scenario("close_without_writeback");
+        let perform_values: Vec<_> = close_events
+            .iter()
+            .filter(|(kind, _, _)| *kind == 1)
+            .map(|(_, _, value)| *value)
+            .collect();
+        assert_eq!(perform_values, [0.80]);
+
+        assert_eq!(scalar.begin("osc1.pos"), kResultOk);
+        assert_eq!(scalar.change_position(0.70), kResultOk);
+        assert_eq!(edit.setParamNormalized(ID_OSC1_POS, 0.90), kResultOk);
+        assert_eq!(scalar.cancel(), kResultFalse);
+        validation.superseded_preserved_host = plugin.value(index) == 0.90;
+        let superseded = finish_scenario("host_superseded_cancel");
+        let perform_values: Vec<_> = superseded
+            .iter()
+            .filter(|(kind, _, _)| *kind == 1)
+            .map(|(_, _, value)| *value)
+            .collect();
+        assert_eq!(
+            perform_values,
+            [0.70],
+            "stale cancellation must not emit a baseline restoration"
+        );
+
+        drop(scalar);
+        assert_eq!(plugin.terminate(), kResultOk);
+        validation
+    }
+}
+
+#[test]
+fn editor_cancellation_host_undo_traces_are_complete_without_orphans() {
+    let validation = validate_host_undo_cancellation_traces();
+    assert!(
+        validation.complete_traces.iter().all(|complete| *complete),
+        "host undo trace contains a nested, malformed or orphan gesture: {:?}",
+        validation.kind_traces
+    );
+    assert!(
+        validation.restoration_exact,
+        "fresh cancellation must restore the opening baseline inside the same host edit"
+    );
+    assert!(
+        validation.invalid_nonmutating,
+        "invalid exact-entry cancellation must be nonmutating"
+    );
+    assert!(
+        validation.close_preserved_current,
+        "editor close must preserve the current value without cancellation writeback"
+    );
+    assert!(
+        validation.superseded_preserved_host,
+        "host-superseded cancellation must preserve the authoritative host value"
+    );
+    assert_eq!(validation.perform_counts, [3, 0, 0, 2, 1, 1]);
+}
+
 #[test]
 fn editor_views_have_independent_scalar_gesture_lifetimes() {
     unsafe {
@@ -18882,6 +19066,32 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
         "passed": dense_irregular.bit_exact
             && dense_irregular.allocation_count == 0
             && dense_irregular.final_parameter.to_bits() == dense_irregular.expected_final.to_bits(),
+        "max_abs_difference": 0.0
+    }));
+
+    let host_undo = validate_host_undo_cancellation_traces();
+    assert!(
+        host_undo.complete_traces.iter().all(|complete| *complete),
+        "report host undo cancellation trace contains an orphan"
+    );
+    audio_comparisons.push(serde_json::json!({
+        "name": "host_undo_editor_cancellation_trace",
+        "control": "osc1.pos",
+        "parameter_host_id": format!("0x{ID_OSC1_POS:08x}"),
+        "scenarios": host_undo.scenario_names,
+        "kind_traces": host_undo.kind_traces,
+        "perform_counts": host_undo.perform_counts,
+        "fresh_cancel_restores_opening_baseline": host_undo.restoration_exact,
+        "invalid_exact_cancel_nonmutating": host_undo.invalid_nonmutating,
+        "close_without_writeback_preserves_current": host_undo.close_preserved_current,
+        "host_superseded_cancel_preserves_host": host_undo.superseded_preserved_host,
+        "comparison": "VST3 begin/perform/end trace grammar: no nested begin, no perform outside a transaction, no missing end, and cancellation restoration inside the same complete host edit",
+        "passed": host_undo.complete_traces.iter().all(|complete| *complete)
+            && host_undo.restoration_exact
+            && host_undo.invalid_nonmutating
+            && host_undo.close_preserved_current
+            && host_undo.superseded_preserved_host
+            && host_undo.perform_counts == [3, 0, 0, 2, 1, 1],
         "max_abs_difference": 0.0
     }));
 
