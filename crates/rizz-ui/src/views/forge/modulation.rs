@@ -7,7 +7,7 @@ use crate::vm::forge::{
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleView, LfoChoiceView,
         LfoPreviewKind, LfoRateIncrementView, LfoRatePatternView, LfoScalarView,
-        lfo_section_required_height, lfo_section_view,
+        LfoSyncPreviewState, lfo_section_required_height, lfo_section_view,
     },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonAction,
@@ -381,6 +381,16 @@ impl Editor {
                 ui.colored_label(theme::TEXT_DIM, &view.rate_display.periods.text),
                 &format!("{prefix} paired period display"),
                 &view.rate_display.periods.accessibility_text,
+            );
+            let sync_preview_color = match view.rate_display.sync_preview.state {
+                LfoSyncPreviewState::Available => theme::TEXT_DIM,
+                LfoSyncPreviewState::NotApplicable => theme::TEXT_DIM.gamma_multiply(0.62),
+                LfoSyncPreviewState::Unavailable => theme::WARNING,
+            };
+            describe(
+                ui.colored_label(sync_preview_color, &view.rate_display.sync_preview.text),
+                &format!("{prefix} nearest sync division preview"),
+                &view.rate_display.sync_preview.accessibility_text,
             );
             if !view.inactive_summary.is_empty() {
                 describe(

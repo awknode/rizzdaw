@@ -14,7 +14,7 @@ use super::control::{
     ScalarControl, position, wire,
 };
 use rizz_core::time::TempoBpm;
-use rizz_dsp::forge::params::Taper;
+use rizz_dsp::forge::params::{Taper, V1};
 use rizz_dsp::motion::division::Division;
 use rizz_dsp::motion::lfo::Rate as CanonicalLfoRate;
 use serde::Serialize;
@@ -26,6 +26,7 @@ pub const LFO_SECTION_TITLE_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_STATUS_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_RATE_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_PERIOD_HEIGHT: f32 = 18.;
+pub const LFO_SECTION_SYNC_PREVIEW_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_INCREMENT_HEIGHT: f32 = 28.;
 pub const LFO_SECTION_INCREMENT_BUTTON_WIDTH: f32 = 56.;
 pub const LFO_SECTION_INCREMENT_BUTTON_SPACING: f32 = 4.;
@@ -37,6 +38,7 @@ pub const LFO_SECTION_SPACING: f32 = 6.;
 pub const LFO_SECTION_CHOICE_SPACING: f32 = 8.;
 pub const LFO_PREVIEW_POINTS: usize = 192;
 pub const LFO_GATE_POINTS: usize = 128;
+const SYNC_PREVIEW_TICK_COMPARISON_EPSILON: f64 = 1e-9;
 
 const SCALAR_SUFFIXES: [&str; 7] = ["rate", "fine", "phase", "delay", "fade", "width", "count"];
 const SCALAR_CAPTIONS: [&str; 7] = [
@@ -144,6 +146,8 @@ pub fn lfo_section_required_height(compact: bool) -> f32 {
         + LFO_SECTION_SPACING
         + LFO_SECTION_PERIOD_HEIGHT
         + LFO_SECTION_SPACING
+        + LFO_SECTION_SYNC_PREVIEW_HEIGHT
+        + LFO_SECTION_SPACING
         + LFO_SECTION_INCREMENT_HEIGHT
         + LFO_SECTION_SPACING
         + LFO_SECTION_CHOICE_HEIGHT
@@ -171,6 +175,7 @@ pub struct LfoSectionFrame {
     pub status_bounds: LogicalRect,
     pub rate_bounds: LogicalRect,
     pub period_bounds: LogicalRect,
+    pub sync_preview_bounds: LogicalRect,
     pub rate_increment_bounds: LogicalRect,
     pub shape_bounds: LogicalRect,
     pub sync_bounds: LogicalRect,
@@ -208,7 +213,10 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
     let rate_bounds = LogicalRect::new(0., rate_y, width, LFO_SECTION_RATE_HEIGHT);
     let period_y = rate_bounds.bottom() + spacing;
     let period_bounds = LogicalRect::new(0., period_y, width, LFO_SECTION_PERIOD_HEIGHT);
-    let first_choice_y = period_bounds.bottom() + spacing;
+    let sync_preview_y = period_bounds.bottom() + spacing;
+    let sync_preview_bounds =
+        LogicalRect::new(0., sync_preview_y, width, LFO_SECTION_SYNC_PREVIEW_HEIGHT);
+    let first_choice_y = sync_preview_bounds.bottom() + spacing;
     let first_choice_width = (width - LFO_SECTION_CHOICE_SPACING).max(0.) / 2.;
     let shape_bounds = LogicalRect::new(
         0.,
@@ -272,6 +280,7 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
         status_bounds,
         rate_bounds,
         period_bounds,
+        sync_preview_bounds,
         rate_increment_bounds,
         shape_bounds,
         sync_bounds,
@@ -419,6 +428,285 @@ pub struct LfoPeriodPairView {
     pub bounds: LogicalRect,
 }
 
+/// Whether the nearest synchronized division preview is available, not
+/// applicable to the current rate mode, or unavailable because required host
+/// timing context is missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncPreviewState {
+    Available,
+    NotApplicable,
+    Unavailable,
+}
+
+/// Read-only nearest synchronized division preview for a free-running LFO.
+/// The comparison uses the effective free rate after the canonical fine
+/// multiplier, converts its period to canonical 960-PPQ ticks at the host
+/// tempo, and chooses the canonical division with the smallest absolute tick
+/// period error. Exact ties deterministically select the longer/slower
+/// division. Positive signed error means the synchronized division is slower
+/// (has a longer period) than the effective free rate; negative means faster.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncPreviewView {
+    pub state: LfoSyncPreviewState,
+    pub base_hz: Option<f64>,
+    pub fine: Option<f64>,
+    pub effective_hz: Option<f64>,
+    pub bpm: Option<f64>,
+    pub free_period_ticks: Option<f64>,
+    pub free_period_seconds: Option<f64>,
+    pub division: Option<String>,
+    pub division_ticks: Option<i64>,
+    pub division_hz: Option<f64>,
+    pub error_ticks: Option<f64>,
+    pub error_seconds: Option<f64>,
+    pub error_text: Option<String>,
+    pub exact_match: bool,
+    pub tie: bool,
+    pub tie_policy: &'static str,
+    pub text: String,
+    pub accessibility_text: String,
+    pub state_reason: Option<String>,
+    pub bounds: LogicalRect,
+}
+
+fn signed_timing_error_texts(seconds: f64) -> (String, String) {
+    let sign = if seconds.is_sign_negative() { "-" } else { "+" };
+    let absolute = seconds.abs();
+    let (value, decimals, visual_unit, spoken_unit) = if absolute < 1. {
+        (absolute * 1000., 2, "ms", "milliseconds")
+    } else {
+        (absolute, 3, "s", "seconds")
+    };
+    let (digits, exact_display) = decimal_text(value, decimals);
+    let visual = if exact_display {
+        format!("{sign}{digits} {visual_unit}")
+    } else {
+        format!("≈{sign}{digits} {visual_unit}")
+    };
+    let spoken_unit = if digits == "1" {
+        spoken_unit.strip_suffix('s').unwrap_or(spoken_unit)
+    } else {
+        spoken_unit
+    };
+    let sign_text = if seconds.is_sign_negative() {
+        "minus"
+    } else {
+        "plus"
+    };
+    let spoken = if exact_display {
+        format!("{sign_text} {digits} {spoken_unit}")
+    } else {
+        format!("approximately {sign_text} {digits} {spoken_unit}")
+    };
+    (visual, spoken)
+}
+
+fn canonical_sync_divisions() -> Result<Vec<(String, i64)>, String> {
+    let descriptor = V1::get("lfo1.sync").ok_or("Missing canonical lfo1.sync descriptor")?;
+    let Taper::Choice(items) = descriptor.taper else {
+        return Err("Canonical lfo1.sync descriptor is not a choice lane".into());
+    };
+    let mut divisions = items
+        .iter()
+        .filter(|item| **item != "free")
+        .map(|item| {
+            let parsed = item
+                .parse::<Division>()
+                .map_err(|_| format!("Forge LFO division {item} is unavailable"))?;
+            Ok(((*item).to_owned(), parsed.ticks()))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    divisions.sort_by_key(|(_, ticks)| *ticks);
+    if divisions.len() != 21
+        || divisions.first().map(|(_, ticks)| *ticks) != Some(40)
+        || divisions.last().map(|(_, ticks)| *ticks) != Some(5_760)
+    {
+        return Err("Canonical LFO synchronized division table mismatch".into());
+    }
+    Ok(divisions)
+}
+
+fn unavailable_sync_preview(
+    reason: &str,
+    text_reason: &str,
+    bounds: LogicalRect,
+) -> LfoSyncPreviewView {
+    LfoSyncPreviewView {
+        state: LfoSyncPreviewState::Unavailable,
+        base_hz: None,
+        fine: None,
+        effective_hz: None,
+        bpm: None,
+        free_period_ticks: None,
+        free_period_seconds: None,
+        division: None,
+        division_ticks: None,
+        division_hz: None,
+        error_ticks: None,
+        error_seconds: None,
+        error_text: None,
+        exact_match: false,
+        tie: false,
+        tie_policy: "ties select the longer/slower division",
+        text: format!("sync preview unavailable · {text_reason}"),
+        accessibility_text: format!(
+            "Nearest synchronized division preview is unavailable because {reason}. No division or timing error is approximated. This readout is presentation only and does not modify the patch."
+        ),
+        state_reason: Some(reason.to_owned()),
+        bounds,
+    }
+}
+
+fn not_applicable_sync_preview(
+    reason: &str,
+    text_reason: &str,
+    bounds: LogicalRect,
+) -> LfoSyncPreviewView {
+    LfoSyncPreviewView {
+        state: LfoSyncPreviewState::NotApplicable,
+        base_hz: None,
+        fine: None,
+        effective_hz: None,
+        bpm: None,
+        free_period_ticks: None,
+        free_period_seconds: None,
+        division: None,
+        division_ticks: None,
+        division_hz: None,
+        error_ticks: None,
+        error_seconds: None,
+        error_text: None,
+        exact_match: false,
+        tie: false,
+        tie_policy: "ties select the longer/slower division",
+        text: format!("sync preview n/a · {text_reason}"),
+        accessibility_text: format!(
+            "Nearest synchronized division preview is not applicable because {reason}. The preview is read-only and does not modify the patch."
+        ),
+        state_reason: Some(reason.to_owned()),
+        bounds,
+    }
+}
+
+/// Resolve the nearest canonical synchronized division for an effective free
+/// LFO rate. `bpm=None` represents a host that cannot supply tempo and yields
+/// an explicit unavailable view; invalid supplied tempo, rate or fine values
+/// are rejected rather than clamped because canonical patch descriptors already
+/// enforce those ranges.
+pub fn lfo_nearest_sync_preview(
+    free_rate_hz: f64,
+    fine: f64,
+    bpm: Option<f64>,
+    bounds: LogicalRect,
+) -> Result<LfoSyncPreviewView, String> {
+    if !free_rate_hz.is_finite() || !(0.01..=40.).contains(&free_rate_hz) {
+        return Err("Forge sync preview free rate must be finite and within 0.01..=40 Hz".into());
+    }
+    if !fine.is_finite() || !(0.5..=2.).contains(&fine) {
+        return Err("Forge sync preview fine multiplier must be finite and within 0.5..=2".into());
+    }
+    let Some(bpm) = bpm else {
+        return Ok(unavailable_sync_preview(
+            "the host tempo is unavailable",
+            "tempo unavailable",
+            bounds,
+        ));
+    };
+    if TempoBpm::new(bpm).is_err() {
+        return Err("Forge sync preview tempo must be finite and within 20..=999 BPM".into());
+    }
+    let effective_hz = free_rate_hz * fine;
+    if !effective_hz.is_finite() || effective_hz <= 0. {
+        return Err("Forge sync preview effective rate must be finite and positive".into());
+    }
+    let base_ticks = CanonicalLfoRate::FreeHz(free_rate_hz).period_ticks(bpm);
+    let free_period_ticks = base_ticks / fine;
+    let free_period_seconds = 1. / effective_hz;
+    if !free_period_ticks.is_finite() || free_period_ticks <= 0. {
+        return Err("Forge sync preview free period must be finite and positive".into());
+    }
+    let divisions = canonical_sync_divisions()?;
+    let mut best_index = 0;
+    let mut tie = false;
+    for index in 1..divisions.len() {
+        let error = (divisions[index].1 as f64 - free_period_ticks).abs();
+        let best_error = (divisions[best_index].1 as f64 - free_period_ticks).abs();
+        if error < best_error - SYNC_PREVIEW_TICK_COMPARISON_EPSILON {
+            best_index = index;
+            tie = false;
+        } else if (error - best_error).abs() <= SYNC_PREVIEW_TICK_COMPARISON_EPSILON {
+            tie = true;
+            if divisions[index].1 > divisions[best_index].1 {
+                best_index = index;
+            }
+        }
+    }
+    let (division, division_ticks) = &divisions[best_index];
+    let division_ticks = *division_ticks;
+    let division_hz = bpm * 16. / division_ticks as f64;
+    let seconds_per_tick = 60. / (bpm * 960.);
+    let division_seconds = division_ticks as f64 * seconds_per_tick;
+    let raw_error_ticks = division_ticks as f64 - free_period_ticks;
+    let raw_error_seconds = division_seconds - free_period_seconds;
+    let exact_match = raw_error_ticks.abs() <= 1e-9;
+    let error_ticks = if exact_match { 0. } else { raw_error_ticks };
+    let error_seconds = if exact_match { 0. } else { raw_error_seconds };
+    let (error_text, spoken_error) = signed_timing_error_texts(error_seconds);
+    let bpm_text = format_bpm(bpm);
+    let direction = if error_seconds < 0. {
+        "faster"
+    } else {
+        "slower"
+    };
+    let tie_text = if tie { " · tie→longer" } else { "" };
+    let text = if exact_match {
+        format!("nearest sync {division} · exact")
+    } else {
+        format!("nearest sync {division} · {error_text} {direction}{tie_text}")
+    };
+    let timing_sentence = if exact_match {
+        format!(
+            "The synchronized division exactly matches the effective free-running period at {bpm_text} BPM."
+        )
+    } else {
+        format!(
+            "The signed timing error is {spoken_error} ({error_ticks:+.2} ticks), meaning the synchronized division is {direction}; positive error means slower and negative error means faster."
+        )
+    };
+    let tie_sentence = if tie {
+        " The free period is exactly halfway between adjacent divisions; the deterministic tie selects the longer/slower division."
+    } else {
+        ""
+    };
+    Ok(LfoSyncPreviewView {
+        state: LfoSyncPreviewState::Available,
+        base_hz: Some(free_rate_hz),
+        fine: Some(fine),
+        effective_hz: Some(effective_hz),
+        bpm: Some(bpm),
+        free_period_ticks: Some(free_period_ticks),
+        free_period_seconds: Some(free_period_seconds),
+        division: Some(division.clone()),
+        division_ticks: Some(division_ticks),
+        division_hz: Some(division_hz),
+        error_ticks: Some(error_ticks),
+        error_seconds: Some(error_seconds),
+        error_text: Some(error_text),
+        exact_match,
+        tie,
+        tie_policy: "ties select the longer/slower division",
+        text,
+        accessibility_text: format!(
+            "Nearest synchronized division preview: {division} at {} Hz at {bpm_text} BPM. The effective free rate is {} Hz after the canonical fine multiplier of {fine:.2}. {timing_sentence}{tie_sentence} This preview is read-only and does not modify the patch.",
+            format_hz(division_hz),
+            format_hz(effective_hz),
+        ),
+        state_reason: None,
+        bounds,
+    })
+}
+
 /// Serializable host-neutral rate conversion row. Fixed-division values are
 /// exact host-tempo conversion evidence; `effective_hz` includes the canonical
 /// fine multiplier. A structural rate pattern has no single fixed rate, so its
@@ -436,6 +724,7 @@ pub struct LfoRateDisplayView {
     pub text: String,
     pub accessibility_text: String,
     pub periods: LfoPeriodPairView,
+    pub sync_preview: LfoSyncPreviewView,
     pub bounds: LogicalRect,
 }
 
@@ -1617,15 +1906,39 @@ fn unavailable_period_pair_view(bounds: LogicalRect) -> LfoPeriodPairView {
     }
 }
 
+struct LfoRateDisplayLayout {
+    bounds: LogicalRect,
+    period_bounds: LogicalRect,
+    sync_preview_bounds: LogicalRect,
+}
+
 fn rate_display_view(
     sync_value: &str,
     pattern_active: bool,
     free_rate_hz: f64,
     fine: f64,
     rate_context: LfoRateContext,
-    bounds: LogicalRect,
-    period_bounds: LogicalRect,
+    layout: LfoRateDisplayLayout,
 ) -> Result<LfoRateDisplayView, String> {
+    let LfoRateDisplayLayout {
+        bounds,
+        period_bounds,
+        sync_preview_bounds,
+    } = layout;
+    let pattern_sync_preview = || {
+        not_applicable_sync_preview(
+            "the rate pattern owns step timing",
+            "rate pattern active",
+            sync_preview_bounds,
+        )
+    };
+    let fixed_sync_preview = || {
+        not_applicable_sync_preview(
+            "the current rate is already synchronized",
+            "division active",
+            sync_preview_bounds,
+        )
+    };
     let bpm_text = format_bpm(rate_context.bpm);
     let transport = rate_context.transport_state.text();
     if pattern_active {
@@ -1640,6 +1953,7 @@ fn rate_display_view(
             transport_state: rate_context.transport_state,
             text: format!("rate pattern active · no single fixed rate · {transport}"),
             periods: unavailable_period_pair_view(period_bounds),
+            sync_preview: pattern_sync_preview(),
             accessibility_text: format!(
                 "A rate pattern is active, so no single fixed-division conversion describes the actual modulation phase. Division menu labels remain fixed-division equivalents at {bpm_text} BPM only. The transport is {}.",
                 if rate_context.transport_state == LfoTransportState::Playing {
@@ -1675,6 +1989,12 @@ fn rate_display_view(
             true,
             period_bounds,
         )?;
+        let sync_preview = lfo_nearest_sync_preview(
+            free_rate_hz,
+            fine,
+            Some(rate_context.bpm),
+            sync_preview_bounds,
+        )?;
         return Ok(LfoRateDisplayView {
             kind: LfoRateDisplayKind::Free,
             division: None,
@@ -1691,6 +2011,7 @@ fn rate_display_view(
                 format_hz(effective),
             ),
             periods,
+            sync_preview,
             text,
             bounds,
         });
@@ -1742,6 +2063,7 @@ fn rate_display_view(
             },
         ),
         periods,
+        sync_preview: fixed_sync_preview(),
         text,
         bounds,
     })
@@ -1874,8 +2196,11 @@ pub fn lfo_section_view(
         scalar_controls[0].physical_value,
         scalar_controls[1].physical_value,
         rate_context,
-        frame.rate_bounds,
-        frame.period_bounds,
+        LfoRateDisplayLayout {
+            bounds: frame.rate_bounds,
+            period_bounds: frame.period_bounds,
+            sync_preview_bounds: frame.sync_preview_bounds,
+        },
     )?;
 
     let analysis = LfoShape::read(draft, n).ok_or("Forge LFO analysis is unavailable")?;

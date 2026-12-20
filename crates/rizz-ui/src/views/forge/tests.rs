@@ -945,6 +945,21 @@ fn forge_lfo_shape_preview_capture() {
                 .save(folder.join("lfo-shape-preview-triangle-wide.png"))
                 .unwrap();
         }
+        h.state_mut()
+            .1
+            .set("lfo1.sync", json!("free"))
+            .expect("capture free-running LFO state");
+        h.state_mut()
+            .1
+            .set_plain("lfo1.rate", 1920. / 420.)
+            .expect("capture midpoint free LFO rate");
+        h.run_steps(5);
+        let frame = h
+            .render()
+            .expect("Forge nearest sync division preview snapshot");
+        frame
+            .save(folder.join(format!("lfo-sync-preview-tie-{name}.png")))
+            .unwrap();
     }
 }
 
@@ -1526,6 +1541,24 @@ fn lfo_section_synced_division_shows_labels_preview_and_inactive_scalars() {
             "Effective LFO period is 320 ticks, approximately 166.7 milliseconds, an exact musical ratio on the 960-PPQ grid. The canonical fine multiplier of 1.00 is included. The tick period comes from the selected division; the time period uses the host tempo of 120 BPM."
         )
     );
+    let sync_preview = h
+        .root()
+        .children_recursive()
+        .find(|node| {
+            node.accesskit_node().label().as_deref() == Some("lfo1 nearest sync division preview")
+        })
+        .expect("lfo1 nearest sync division preview");
+    assert_eq!(
+        sync_preview.accesskit_node().value().as_deref(),
+        Some("sync preview n/a · division active")
+    );
+    assert!(
+        sync_preview
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| description.contains("already synchronized")
+                && description.contains("does not modify the patch"))
+    );
     assert!(
         h.query_all_by_label_contains("Free rate is inactive while a musical division is selected")
             .count()
@@ -1816,6 +1849,25 @@ fn lfo_section_free_rate_and_free_origin_are_active_when_canonically_compatible(
                     && description.contains("without becoming tempo locked")
             })
     );
+    let sync_preview = h
+        .root()
+        .children_recursive()
+        .find(|node| {
+            node.accesskit_node().label().as_deref() == Some("lfo1 nearest sync division preview")
+        })
+        .expect("free nearest sync division preview");
+    assert_eq!(
+        sync_preview.accesskit_node().value().as_deref(),
+        Some("nearest sync 1/4 · exact")
+    );
+    assert!(
+        sync_preview
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| description.contains("exactly matches")
+                && description.contains("read-only")
+                && description.contains("does not modify the patch"))
+    );
     assert!(
         !h.get_by_label("Free rate · lfo1.rate")
             .accesskit_node()
@@ -1831,6 +1883,39 @@ fn lfo_section_free_rate_and_free_origin_are_active_when_canonically_compatible(
             .accesskit_node()
             .is_disabled()
     );
+}
+
+#[test]
+fn lfo_nearest_sync_preview_reports_deterministic_tie_without_mutation() {
+    let mut draft = fixture();
+    draft.set("lfo1.global", json!(false)).unwrap();
+    draft.set("lfo1.sync", json!("free")).unwrap();
+    draft.set_plain("lfo1.rate", 1920. / 420.).unwrap();
+    let opening_patch = draft.patch().clone();
+    let mut h = mod_harness(draft);
+    h.run_steps(4);
+
+    let preview = h
+        .root()
+        .children_recursive()
+        .find(|node| {
+            node.accesskit_node().label().as_deref() == Some("lfo1 nearest sync division preview")
+        })
+        .expect("tie nearest sync division preview");
+    assert_eq!(
+        preview.accesskit_node().value().as_deref(),
+        Some("nearest sync 1/8 · +31.25 ms slower · tie→longer")
+    );
+    assert!(
+        preview
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| description
+                .contains("signed timing error is plus 31.25 milliseconds")
+                && description.contains("deterministic tie selects the longer/slower division")
+                && description.contains("does not modify the patch"))
+    );
+    assert_eq!(h.state().1.patch(), &opening_patch);
 }
 
 #[test]
@@ -1881,6 +1966,23 @@ fn lfo_period_pair_distinguishes_approximate_and_pattern_unavailable() {
             .accesskit_node()
             .description()
             .is_some_and(|description| description.contains("unavailable rather than approximated"))
+    );
+    let sync_preview = h
+        .root()
+        .children_recursive()
+        .find(|node| {
+            node.accesskit_node().label().as_deref() == Some("lfo1 nearest sync division preview")
+        })
+        .expect("pattern nearest sync division preview");
+    assert_eq!(
+        sync_preview.accesskit_node().value().as_deref(),
+        Some("sync preview n/a · rate pattern active")
+    );
+    assert!(
+        sync_preview
+            .accesskit_node()
+            .description()
+            .is_some_and(|description| description.contains("rate pattern owns step timing"))
     );
 }
 

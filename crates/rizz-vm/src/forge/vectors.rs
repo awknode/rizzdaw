@@ -59,9 +59,9 @@ use super::keybed::{
 use super::lfo::{
     LfoChoiceCycleDirection, LfoControlActivity, LfoPeriodRatioPrecision, LfoPreviewKind,
     LfoRateContext, LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane,
-    LfoScalarTaper, LfoSectionView, LfoTransportState, lfo_choice_cycle_view,
-    lfo_division_rate_conversion, lfo_section_frame, lfo_section_required_height, lfo_section_view,
-    lfo1_section_view,
+    LfoScalarTaper, LfoSectionView, LfoSyncPreviewState, LfoTransportState, lfo_choice_cycle_view,
+    lfo_division_rate_conversion, lfo_nearest_sync_preview, lfo_section_frame,
+    lfo_section_required_height, lfo_section_view, lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -5233,6 +5233,36 @@ pub struct LfoPeriodPairVectorCase {
     pub accessibility_text: String,
 }
 
+/// One read-only nearest synchronized division preview case. Positive signed
+/// error means the synchronized division is slower/longer than the effective
+/// free rate; negative means faster/shorter. `view_nonmutating` compares the
+/// edit revision immediately before and after constructing the host-neutral
+/// view, not before and after arranging the test fixture.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncPreviewVectorCase {
+    pub id: &'static str,
+    pub state: LfoSyncPreviewState,
+    pub bpm: Option<f64>,
+    pub base_hz: Option<f64>,
+    pub fine: Option<f64>,
+    pub effective_hz: Option<f64>,
+    pub free_period_ticks: Option<f64>,
+    pub free_period_seconds: Option<f64>,
+    pub division: Option<String>,
+    pub division_ticks: Option<i64>,
+    pub division_hz: Option<f64>,
+    pub error_ticks: Option<f64>,
+    pub error_seconds: Option<f64>,
+    pub error_text: Option<String>,
+    pub exact_match: bool,
+    pub tie: bool,
+    pub tie_policy: String,
+    pub text: String,
+    pub accessibility_text: String,
+    pub state_reason: Option<String>,
+    pub view_nonmutating: bool,
+}
+
 /// Canonical machine-readable result of the cohesive LFO section vectors.
 /// Focused vector evidence for the accessible coarse/fine LFO rate increment
 /// strip. Targets are canonical patch wires; reversal means the opposite tap
@@ -5292,6 +5322,15 @@ pub struct LfoSectionVectorReport {
     pub period_tempo_context_explicit: bool,
     pub pattern_period_unavailable: bool,
     pub period_cases: Vec<LfoPeriodPairVectorCase>,
+    pub sync_preview_case_count: usize,
+    pub sync_preview_cases_exact: bool,
+    pub sync_preview_signed_error_explicit: bool,
+    pub sync_preview_deterministic_tie_explicit: bool,
+    pub sync_preview_unavailable_tempo_explicit: bool,
+    pub sync_preview_not_applicable_modes_explicit: bool,
+    pub sync_preview_nonmutating: bool,
+    pub sync_preview_invalid_inputs_rejected: bool,
+    pub sync_preview_cases: Vec<LfoSyncPreviewVectorCase>,
     pub division_choice_labels_include_hz: bool,
     pub compact_waveform_cycles: f64,
     pub compact_waveform_span_ticks: f64,
@@ -5352,6 +5391,7 @@ pub struct LfoSectionVectorReport {
     pub expanded_hit_geometry_valid: bool,
     pub preview_contract: &'static str,
     pub period_contract: &'static str,
+    pub sync_preview_contract: &'static str,
     pub entry_contract: &'static str,
     pub cycle_contract: &'static str,
     pub increment_contract: &'static str,
@@ -5476,6 +5516,7 @@ fn hit_geometry_valid(frame: &super::lfo::LfoSectionFrame, scalar_width: f32) ->
         [
             frame.rate_bounds,
             frame.period_bounds,
+            frame.sync_preview_bounds,
             frame.rate_increment_bounds,
             frame.shape_bounds,
             frame.sync_bounds,
@@ -5574,6 +5615,88 @@ fn lfo_period_pair_case(
         text: periods.text.clone(),
         accessibility_text: periods.accessibility_text.clone(),
     })
+}
+
+fn sync_preview_case_from_view(
+    id: &'static str,
+    preview: &super::lfo::LfoSyncPreviewView,
+    view_nonmutating: bool,
+) -> LfoSyncPreviewVectorCase {
+    LfoSyncPreviewVectorCase {
+        id,
+        state: preview.state,
+        bpm: preview.bpm,
+        base_hz: preview.base_hz,
+        fine: preview.fine,
+        effective_hz: preview.effective_hz,
+        free_period_ticks: preview.free_period_ticks,
+        free_period_seconds: preview.free_period_seconds,
+        division: preview.division.clone(),
+        division_ticks: preview.division_ticks,
+        division_hz: preview.division_hz,
+        error_ticks: preview.error_ticks,
+        error_seconds: preview.error_seconds,
+        error_text: preview.error_text.clone(),
+        exact_match: preview.exact_match,
+        tie: preview.tie,
+        tie_policy: preview.tie_policy.to_owned(),
+        text: preview.text.clone(),
+        accessibility_text: preview.accessibility_text.clone(),
+        state_reason: preview.state_reason.clone(),
+        view_nonmutating,
+    }
+}
+
+fn lfo_sync_preview_case(
+    target: Target,
+    id: &'static str,
+    edits: &[(&str, &str)],
+    bpm: f64,
+    pattern: bool,
+) -> Result<LfoSyncPreviewVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    for (key, text) in edits {
+        commit_scalar_type(&mut draft, key, text)?;
+    }
+    if pattern {
+        draft.pattern(
+            "lfo1.pattern",
+            Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/8"}]})),
+        )?;
+    }
+    let before = draft.edit_revision();
+    let height = lfo_section_required_height(true);
+    let view = lfo_section_view(
+        &draft,
+        1,
+        300.,
+        height,
+        LfoRateContext::new(bpm, LfoTransportState::Stopped)?,
+    )?;
+    let nonmutating = draft.edit_revision() == before;
+    Ok(sync_preview_case_from_view(
+        id,
+        &view.rate_display.sync_preview,
+        nonmutating,
+    ))
+}
+
+fn lfo_sync_preview_tempo_unavailable_case(
+    target: Target,
+) -> Result<LfoSyncPreviewVectorCase, String> {
+    let draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.edit_revision();
+    let preview = lfo_nearest_sync_preview(
+        2.,
+        1.,
+        None,
+        LogicalRect::new(0., 0., 300., super::lfo::LFO_SECTION_SYNC_PREVIEW_HEIGHT),
+    )?;
+    Ok(sync_preview_case_from_view(
+        "tempo-unavailable",
+        &preview,
+        draft.edit_revision() == before,
+    ))
 }
 
 /// Validate compact/expanded geometry, focus order, division labels,
@@ -6576,6 +6699,226 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         ));
     }
 
+    let sync_preview_cases = vec![
+        lfo_sync_preview_case(
+            target,
+            "free-exact-quarter",
+            &[("lfo1.sync", "free"), ("lfo1.rate", "2 Hz")],
+            120.,
+            false,
+        )?,
+        lfo_sync_preview_case(
+            target,
+            "free-tie-longer",
+            &[("lfo1.sync", "free"), ("lfo1.rate", "4.571428571428571 Hz")],
+            120.,
+            false,
+        )?,
+        lfo_sync_preview_case(
+            target,
+            "free-positive-error",
+            &[("lfo1.sync", "free"), ("lfo1.rate", "4.2 Hz")],
+            120.,
+            false,
+        )?,
+        lfo_sync_preview_case(
+            target,
+            "free-negative-error",
+            &[("lfo1.sync", "free"), ("lfo1.rate", "4.8 Hz")],
+            120.,
+            false,
+        )?,
+        lfo_sync_preview_case(
+            target,
+            "free-fine-effective-exact",
+            &[
+                ("lfo1.sync", "free"),
+                ("lfo1.rate", "2 Hz"),
+                ("lfo1.fine", "0.5×"),
+            ],
+            120.,
+            false,
+        )?,
+        lfo_sync_preview_case(
+            target,
+            "free-exact-tempo60",
+            &[("lfo1.sync", "free"), ("lfo1.rate", "2 Hz")],
+            60.,
+            false,
+        )?,
+        lfo_sync_preview_case(
+            target,
+            "free-fastest-division-boundary",
+            &[
+                ("lfo1.sync", "free"),
+                ("lfo1.rate", "40 Hz"),
+                ("lfo1.fine", "2×"),
+            ],
+            120.,
+            false,
+        )?,
+        lfo_sync_preview_tempo_unavailable_case(target)?,
+        lfo_sync_preview_case(target, "fixed-not-applicable", &[], 120., false)?,
+        lfo_sync_preview_case(target, "pattern-not-applicable", &[], 120., true)?,
+    ];
+    let sync_preview_cases_exact = sync_preview_cases.len() == 10
+        && sync_preview_cases[0].id == "free-exact-quarter"
+        && sync_preview_cases[0].division.as_deref() == Some("1/4")
+        && sync_preview_cases[0].division_ticks == Some(960)
+        && option_close(sync_preview_cases[0].error_ticks, Some(0.))
+        && sync_preview_cases[0].exact_match
+        && sync_preview_cases[0].text == "nearest sync 1/4 · exact"
+        && sync_preview_cases[1].id == "free-tie-longer"
+        && sync_preview_cases[1].division.as_deref() == Some("1/8")
+        && sync_preview_cases[1].division_ticks == Some(480)
+        && option_close(sync_preview_cases[1].error_ticks, Some(60.))
+        && option_close(sync_preview_cases[1].error_seconds, Some(0.03125))
+        && sync_preview_cases[1].error_text.as_deref() == Some("+31.25 ms")
+        && sync_preview_cases[1].tie
+        && !sync_preview_cases[1].exact_match
+        && sync_preview_cases[1].text == "nearest sync 1/8 · +31.25 ms slower · tie→longer"
+        && sync_preview_cases[2].id == "free-positive-error"
+        && sync_preview_cases[2].division.as_deref() == Some("1/8")
+        && option_close(sync_preview_cases[2].error_ticks, Some(22.85714285714289))
+        && option_close(
+            sync_preview_cases[2].error_seconds,
+            Some(0.011904761904761918),
+        )
+        && sync_preview_cases[2].error_text.as_deref() == Some("≈+11.9 ms")
+        && sync_preview_cases[2].text == "nearest sync 1/8 · ≈+11.9 ms slower"
+        && sync_preview_cases[3].id == "free-negative-error"
+        && sync_preview_cases[3].division.as_deref() == Some("1/16D")
+        && sync_preview_cases[3].division_ticks == Some(360)
+        && option_close(sync_preview_cases[3].error_ticks, Some(-40.))
+        && option_close(
+            sync_preview_cases[3].error_seconds,
+            Some(-0.020833333333333343),
+        )
+        && sync_preview_cases[3].error_text.as_deref() == Some("≈-20.83 ms")
+        && sync_preview_cases[3].text == "nearest sync 1/16D · ≈-20.83 ms faster"
+        && sync_preview_cases[4].id == "free-fine-effective-exact"
+        && sync_preview_cases[4].division.as_deref() == Some("1/2")
+        && option_close(sync_preview_cases[4].effective_hz, Some(1.))
+        && sync_preview_cases[4].exact_match
+        && sync_preview_cases[5].id == "free-exact-tempo60"
+        && sync_preview_cases[5].division.as_deref() == Some("1/8")
+        && sync_preview_cases[5].bpm == Some(60.)
+        && sync_preview_cases[5].exact_match
+        && sync_preview_cases[6].id == "free-fastest-division-boundary"
+        && sync_preview_cases[6].division.as_deref() == Some("1/64T")
+        && sync_preview_cases[6].division_ticks == Some(40)
+        && option_close(sync_preview_cases[6].error_ticks, Some(16.))
+        && sync_preview_cases[6].error_text.as_deref() == Some("≈+8.33 ms")
+        && sync_preview_cases[7].id == "tempo-unavailable"
+        && sync_preview_cases[7].state == LfoSyncPreviewState::Unavailable
+        && sync_preview_cases[7].division.is_none()
+        && sync_preview_cases[8].id == "fixed-not-applicable"
+        && sync_preview_cases[8].state == LfoSyncPreviewState::NotApplicable
+        && sync_preview_cases[8].text == "sync preview n/a · division active"
+        && sync_preview_cases[9].id == "pattern-not-applicable"
+        && sync_preview_cases[9].state == LfoSyncPreviewState::NotApplicable
+        && sync_preview_cases[9].text == "sync preview n/a · rate pattern active";
+    let sync_preview_signed_error_explicit = [1, 2, 3, 6].into_iter().all(|index| {
+        let case = &sync_preview_cases[index];
+        case.error_ticks.is_some()
+            && case.error_seconds.is_some()
+            && case.error_text.is_some()
+            && case
+                .accessibility_text
+                .contains("positive error means slower and negative error means faster")
+            && (case
+                .accessibility_text
+                .contains("signed timing error is plus")
+                || case
+                    .accessibility_text
+                    .contains("signed timing error is minus")
+                || case
+                    .accessibility_text
+                    .contains("signed timing error is approximately plus")
+                || case
+                    .accessibility_text
+                    .contains("signed timing error is approximately minus"))
+    });
+    let sync_preview_deterministic_tie_explicit = {
+        let case = &sync_preview_cases[1];
+        case.tie
+            && case.division.as_deref() == Some("1/8")
+            && case.tie_policy == "ties select the longer/slower division"
+            && case.accessibility_text.contains("exactly halfway")
+            && case
+                .accessibility_text
+                .contains("deterministic tie selects the longer/slower division")
+            && case.text.contains("tie→longer")
+    };
+    let sync_preview_unavailable_tempo_explicit = {
+        let case = &sync_preview_cases[7];
+        case.state == LfoSyncPreviewState::Unavailable
+            && case.bpm.is_none()
+            && case.error_ticks.is_none()
+            && case
+                .state_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("host tempo is unavailable"))
+            && case.accessibility_text.contains("unavailable")
+    };
+    let sync_preview_not_applicable_modes_explicit = {
+        let fixed = &sync_preview_cases[8];
+        let pattern = &sync_preview_cases[9];
+        fixed
+            .state_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("already synchronized"))
+            && pattern
+                .state_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("rate pattern owns step timing"))
+            && fixed.division.is_none()
+            && pattern.division.is_none()
+    };
+    let sync_preview_nonmutating = sync_preview_cases.iter().all(|case| {
+        case.view_nonmutating
+            && case
+                .accessibility_text
+                .contains("does not modify the patch")
+            && case.tie_policy == "ties select the longer/slower division"
+    });
+    let sync_preview_invalid_inputs_rejected = [
+        (f64::NAN, 1., Some(120.)),
+        (0.009, 1., Some(120.)),
+        (40.001, 1., Some(120.)),
+        (2., f64::NAN, Some(120.)),
+        (2., 0.499, Some(120.)),
+        (2., 2.001, Some(120.)),
+        (2., 1., Some(f64::NAN)),
+        (2., 1., Some(19.99)),
+        (2., 1., Some(999.01)),
+    ]
+    .into_iter()
+    .all(|(rate, fine, bpm)| {
+        lfo_nearest_sync_preview(
+            rate,
+            fine,
+            bpm,
+            LogicalRect::new(0., 0., 300., super::lfo::LFO_SECTION_SYNC_PREVIEW_HEIGHT),
+        )
+        .is_err()
+    });
+    if !sync_preview_invalid_inputs_rejected {
+        return Err("LFO sync preview invalid input rejection mismatch".into());
+    }
+
+    if !sync_preview_cases_exact
+        || !sync_preview_signed_error_explicit
+        || !sync_preview_deterministic_tie_explicit
+        || !sync_preview_unavailable_tempo_explicit
+        || !sync_preview_not_applicable_modes_explicit
+        || !sync_preview_nonmutating
+    {
+        return Err(format!(
+            "LFO sync preview vector mismatch: exact {sync_preview_cases_exact} signed {sync_preview_signed_error_explicit} tie {sync_preview_deterministic_tie_explicit} unavailable {sync_preview_unavailable_tempo_explicit} modes {sync_preview_not_applicable_modes_explicit} nonmutating {sync_preview_nonmutating} cases {sync_preview_cases:?}"
+        ));
+    }
+
     if !conversion_cases_exact
         || !invalid_rate_tempo_rejected
         || !invalid_rate_division_rejected
@@ -6626,6 +6969,15 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         period_tempo_context_explicit,
         pattern_period_unavailable,
         period_cases,
+        sync_preview_case_count: sync_preview_cases.len(),
+        sync_preview_cases_exact,
+        sync_preview_signed_error_explicit,
+        sync_preview_deterministic_tie_explicit,
+        sync_preview_unavailable_tempo_explicit,
+        sync_preview_not_applicable_modes_explicit,
+        sync_preview_nonmutating,
+        sync_preview_invalid_inputs_rejected,
+        sync_preview_cases,
         division_choice_labels_include_hz,
         compact_waveform_cycles,
         compact_waveform_span_ticks,
@@ -6686,6 +7038,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         expanded_hit_geometry_valid,
         preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; compact waveform metadata exposes exact cycle count and tick span, accessibility text speaks free-running or synced-rate state, and structural rate patterns hide the waveform rather than approximating a second clock",
         period_contract: "the paired period row exposes the same effective period in canonical 960-PPQ ticks and time units, includes canonical fine, uses host tempo for fixed divisions and for free-rate tick context, marks exact versus approximate current musical ratios without tempo-locking free rates, and leaves rate-pattern periods unavailable rather than approximated",
+        sync_preview_contract: "nearest division minimizes absolute 960-PPQ tick-period error from the effective free rate after fine; exact ties select the longer/slower division; positive signed error means slower/longer and negative means faster/shorter; missing host tempo, fixed divisions and rate patterns are explicit and never write the patch",
         entry_contract: "exact entry is canonical scalar input; coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
         cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
         increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
