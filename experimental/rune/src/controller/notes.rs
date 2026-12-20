@@ -62,6 +62,40 @@ pub fn ratchet_strikes(start: i64, duration: i64, count: usize) -> Option<Vec<(i
     Some(strikes)
 }
 
+/// The gated ratchet: the same exact attack lattice as `ratchet_strikes`,
+/// but every strike sounds for exactly `numerator / denominator` of its own
+/// spacing. The gate never moves an attack and never rounds: a subdivision
+/// leaving one strike fractional or silent is no write at all, so `None`
+/// unless every sounding length is a whole nonzero tick count. The full
+/// gate `1/1` is exactly the legato ratchet.
+pub fn ratchet_strikes_gated(
+    start: i64,
+    duration: i64,
+    count: usize,
+    numerator: i64,
+    denominator: i64,
+) -> Option<Vec<(i64, i64)>> {
+    if numerator < 1 || numerator > denominator || denominator < 1 {
+        return None;
+    }
+    let lattice = ratchet_strikes(start, duration, count)?;
+    let mut attacks = Vec::with_capacity(lattice.len());
+    // The legato lattice is contiguous, so each strike's length is exactly
+    // its attack spacing - including the last, which ends at the note end.
+    for (attack, spacing) in lattice {
+        let scaled = spacing.checked_mul(numerator)?;
+        if scaled % denominator != 0 {
+            return None;
+        }
+        let sounding = scaled / denominator;
+        if sounding < 1 {
+            return None;
+        }
+        attacks.push((attack, sounding));
+    }
+    Some(attacks)
+}
+
 fn unlocked(fields: &Value) -> Result<()> {
     ensure!(
         fields.is_object() && fields["locked"] != true && fields["org.rizzdaw.locked"] != true,
@@ -421,18 +455,32 @@ impl DocumentController {
     }
 
     /// Ratchet one note into `count` strikes inside its own span: the
-    /// original is replaced by exact contiguous copies of itself, residual
-    /// ticks distributed to the first strikes. The batch validates as a
-    /// whole before anything writes - a subdivision forcing zero-length
-    /// strikes, breaking the note ceiling, or landing an attack inside a
-    /// stationary same-pitch note refuses entirely, one undo entry or none.
-    pub fn ratchet_note(&mut self, source: &Arc<Clip>, index: usize, count: usize) -> Result<()> {
+    /// original is replaced by copies of itself on the exact attack
+    /// lattice, residual ticks distributed to the first attacks, every
+    /// strike sounding for exactly `gate` of its own spacing. The batch
+    /// validates as a whole before anything writes - a subdivision forcing
+    /// zero-length or fractional strikes, breaking the note ceiling, or
+    /// landing an attack inside a stationary same-pitch note refuses
+    /// entirely, one undo entry or none.
+    pub fn ratchet_note(
+        &mut self,
+        source: &Arc<Clip>,
+        index: usize,
+        count: usize,
+        gate: (i64, i64),
+    ) -> Result<()> {
         self.change_midi(source, "Ratchet note", |grid| {
             let Some(note) = grid.notes.get(index).copied() else {
                 bail!("Note moved · select it again");
             };
-            let Some(strikes) = ratchet_strikes(note.start, note.duration, count) else {
+            if ratchet_strikes(note.start, note.duration, count).is_none() {
                 bail!("Strikes would be zero-length - use a smaller count");
+            }
+            let Some(strikes) =
+                ratchet_strikes_gated(note.start, note.duration, count, gate.0, gate.1) else {
+                bail!(
+                    "The gate does not divide this subdivision into whole ticks - use a different count or gate"
+                );
             };
             ensure!(
                 grid.notes.len() + count - 1 <= 4096,

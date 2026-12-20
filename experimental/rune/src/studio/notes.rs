@@ -5,7 +5,7 @@ use super::{Controller, Page, Palette, Studio};
 #[cfg(test)]
 use rizz_core::PPQ;
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
-use rizzdaw_rune::controller::ratchet_strikes;
+use rizzdaw_rune::controller::ratchet_strikes_gated;
 use rizzdaw_rune::design::Direction;
 use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, el};
 use std::cell::Cell;
@@ -545,15 +545,56 @@ fn parse_repeat(text: &str, beat: i64) -> Option<(usize, i64)> {
     Some((count, interval))
 }
 
-/// The parsed ratchet draft: one whole strike count. Subdividing into a
-/// single strike is no ratchet, so the count starts at two.
-fn parse_ratchet(text: &str) -> Option<usize> {
+/// Why a ratchet draft cannot write. The zero gate is its own rejection
+/// because the musician asked for something exact - silence - that the
+/// operation refuses to write as if it were sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RatchetRejection {
+    Malformed,
+    ZeroGate,
+}
+
+/// The parsed ratchet draft: a whole strike count and the gate every
+/// strike sounds at, as the exact fraction `numerator/denominator` of its
+/// attack spacing. A bare count is the full legato gate; the fraction
+/// token is exact or the draft is nothing. Subdividing into a single
+/// strike is no ratchet, so the count starts at two, and a gate above
+/// full would overlap sibling strikes, so it is malformed like zero
+/// denominators and trailing tokens.
+fn parse_ratchet(text: &str) -> Result<(usize, i64, i64), RatchetRejection> {
     let mut parts = text.split_whitespace();
-    let count: usize = parts.next()?.parse().ok()?;
+    let count: usize = parts
+        .next()
+        .and_then(|token| token.parse().ok())
+        .ok_or(RatchetRejection::Malformed)?;
+    let gate = match parts.next() {
+        None => (1, 1),
+        Some(token) => {
+            if token == "0" {
+                return Err(RatchetRejection::ZeroGate);
+            }
+            let mut half = token.split('/');
+            let numerator: i64 = half
+                .next()
+                .and_then(|n| n.parse().ok())
+                .ok_or(RatchetRejection::Malformed)?;
+            let denominator: i64 = half
+                .next()
+                .and_then(|n| n.parse().ok())
+                .ok_or(RatchetRejection::Malformed)?;
+            if half.next().is_some() || denominator < 1 || numerator > denominator {
+                return Err(RatchetRejection::Malformed);
+            }
+            if numerator == 0 {
+                return Err(RatchetRejection::ZeroGate);
+            }
+            (numerator, denominator)
+        }
+    };
     if parts.next().is_some() || count < 2 {
-        return None;
+        return Err(RatchetRejection::Malformed);
     }
-    Some(count)
+    Ok((count, gate.0, gate.1))
 }
 
 fn ratchet_entry_text(s: &Studio) -> &str {
@@ -574,8 +615,8 @@ fn ratchet_preview(
     s.notes.ratchet_entry.as_ref()?;
     let i = selected_note_index(s, clip)?;
     let note = grid.notes.get(i)?;
-    let count = parse_ratchet(ratchet_entry_text(s))?;
-    let strikes = ratchet_strikes(note.start, note.duration, count)?;
+    let (count, numerator, denominator) = parse_ratchet(ratchet_entry_text(s)).ok()?;
+    let strikes = ratchet_strikes_gated(note.start, note.duration, count, numerator, denominator)?;
     // The preview promises only what can write: the note ceiling holds and
     // no attack collides with a stationary same-pitch note, exactly the
     // controller's own validation.
@@ -596,6 +637,23 @@ fn ratchet_preview(
             .map(|(attack, len)| (*attack, note.key, *len))
             .collect(),
     )
+}
+
+/// The exact first and last release a valid open ratchet draft would
+/// write, in grid ticks - the two numbers a legato ratchet makes obvious
+/// and a gated one does not.
+fn ratchet_release_line(s: &Studio) -> Option<String> {
+    s.notes.ratchet_entry.as_ref()?;
+    let clip = current(s)?;
+    let grid = Controller::midi_grid(clip).ok()?;
+    let strikes = ratchet_preview(s, clip, &grid)?;
+    let first = strikes.first()?;
+    let last = strikes.last()?;
+    Some(format!(
+        "first rel {} · last rel {}",
+        first.0 + first.2,
+        last.0 + last.2
+    ))
 }
 
 /// Open the ratchet draft for the selected note: the musician types the
@@ -634,9 +692,9 @@ fn submit_ratchet_entry(s: &mut Studio, tx: &mut Tx) {
         return;
     };
     match parse_ratchet(entry.edit.text.trim()) {
-        Some(count) => {
+        Ok((count, numerator, denominator)) => {
             edit(s, &source, Some(i), |ctl| {
-                ctl.ratchet_note(&source, i, count)
+                ctl.ratchet_note(&source, i, count, (numerator, denominator))
             });
             if s.notice.is_empty() {
                 tx.focus("notes-toolbar".to_owned(), false);
@@ -648,8 +706,15 @@ fn submit_ratchet_entry(s: &mut Studio, tx: &mut Tx) {
                 tx.focus("notes-ratchet-entry".to_owned(), false);
             }
         }
-        None => {
-            s.notice = "Ratchet is a strike count of two or more - like 3 or 16 - subdividing the note inside its own span · nothing was written".to_owned();
+        Err(rejection) => {
+            s.notice = match rejection {
+                RatchetRejection::ZeroGate => {
+                    "A zero gate would write silent strikes - the ratchet refuses it · nothing was written".to_owned()
+                }
+                RatchetRejection::Malformed => {
+                    "Ratchet is a strike count of two or more with an optional gate - like 3 or 16 1/2 - subdividing the note inside its own span · nothing was written".to_owned()
+                }
+            };
             s.notes.ratchet_entry = Some(RepeatEntry {
                 edit: entry.edit,
                 error: true,
@@ -2552,7 +2617,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval; T ratchets it into strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing.{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing.{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -3643,6 +3708,21 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(690. * u, y),
             );
         }
+        // While a ratchet draft parses exactly, the readout names the first
+        // and last release the gate would write - the two numbers a legato
+        // ratchet makes obvious and a gated one does not.
+        // The readout yields below w=1100, where the velocity cluster and
+        // the remove button slide into its band - the writes stay exact at
+        // every width, the display is what yields.
+        if w >= 1100. * u
+            && let Some(line) = ratchet_release_line(s)
+        {
+            panel = panel.child(
+                p.label(line, 11., 550., p.dim)
+                    .key("notes-ratchet-release")
+                    .absolute(830. * u, y + 5. * u),
+            );
+        }
         if let Some(entry) = &s.notes.ratchet_entry {
             let error = entry.error;
             let t = match s.style {
@@ -3664,9 +3744,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .border(1.0, if error { t.danger } else { t.accent })
                     .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
                     .help(if error {
-                        "A strike count of two or more, like 3 or 16. Correct it, or press Escape to cancel."
+                        "A strike count of two or more with an optional gate, like 3 or 16 1/2. Correct it, or press Escape to cancel."
                     } else {
-                        "Type the strike count, then Enter. The ghosts show the exact subdivision inside the note."
+                        "Type the strike count and an optional gate fraction, then Enter. The ghosts show the exact sounding lengths inside the note."
                     })
                     .on_edit(|s: &mut Studio| {
                         &mut s
@@ -3776,6 +3856,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rizzdaw_rune::controller::ratchet_strikes;
 
     #[test]
     fn fast_reverse_strokes_interpolate_and_allow_vertical_correction() {
@@ -7773,6 +7854,317 @@ mod tests {
             rt.state.notes.step_cursor.map(|(_, tick)| tick),
             Some(onset),
             "back exactly undoes the rest motion"
+        );
+        Ok(())
+    }
+    /// WI-STRIKEGATE-88 parse: a bare count is the full gate, a fraction
+    /// token sets the gate exactly, and zero or over-full gates are their
+    /// own rejections.
+    #[test]
+    fn ratchet_gate_parse_is_exact_about_counts_fractions_and_zero() {
+        assert_eq!(parse_ratchet("3"), Ok((3, 1, 1)), "a bare count is legato");
+        assert_eq!(parse_ratchet("4 1/2"), Ok((4, 1, 2)));
+        assert_eq!(parse_ratchet("16 3/4"), Ok((16, 3, 4)));
+        assert_eq!(parse_ratchet("4 1/1"), Ok((4, 1, 1)));
+        assert_eq!(
+            parse_ratchet("4 0/2"),
+            Err(RatchetRejection::ZeroGate),
+            "a zero numerator is the zero-gate rejection"
+        );
+        assert_eq!(
+            parse_ratchet("4 0"),
+            Err(RatchetRejection::ZeroGate),
+            "a bare zero gate is the zero-gate rejection"
+        );
+        for bad in [
+            "4 1/0", "4 5/4", "4 x", "4 1/2/3", "1", "0", "x", "", "4 2 1/2",
+        ] {
+            assert_eq!(
+                parse_ratchet(bad),
+                Err(RatchetRejection::Malformed),
+                "{bad:?} is malformed, not a write"
+            );
+        }
+    }
+
+    /// WI-STRIKEGATE-88 pure math: the attack lattice subdivides the span
+    /// exactly as the legato ratchet, and every strike sounds for exactly
+    /// the gate fraction of its own spacing or the batch refuses.
+    #[test]
+    fn ratchet_gated_strikes_preserve_the_lattice_exactly() {
+        // Even subdivision: 960 into 4 slots of 240, half gate sounds 120.
+        let strikes = ratchet_strikes_gated(0, 960, 4, 1, 2).expect("even half-gate");
+        assert_eq!(
+            strikes,
+            vec![(0, 120), (240, 120), (480, 120), (720, 120)],
+            "attacks keep the exact lattice, lengths are the gate"
+        );
+        // The residual still distributes to the first attacks: 961 into 4
+        // slots of 241, 240, 240, 240 - and half of 241 is fractional, so
+        // the whole batch refuses rather than rounding one strike.
+        assert!(
+            ratchet_strikes_gated(0, 961, 4, 1, 2).is_none(),
+            "one fractional strike refuses the batch"
+        );
+        // 963 into 3 slots of 321 each: half of 321 is fractional, but
+        // quarters of 964 divide evenly into 241 slots at three-quarters...
+        assert!(
+            ratchet_strikes_gated(0, 963, 3, 1, 2).is_none(),
+            "odd spacing at half gate is fractional"
+        );
+        // 960 into 4 at three-quarters: 180 exactly, releases inside slots.
+        let strikes = ratchet_strikes_gated(100, 960, 4, 3, 4).expect("three-quarter gate");
+        assert_eq!(
+            strikes,
+            vec![(100, 180), (340, 180), (580, 180), (820, 180)],
+            "the onset offset carries through exactly"
+        );
+        // The full gate is exactly the legato ratchet.
+        assert_eq!(
+            ratchet_strikes_gated(0, 961, 4, 1, 1),
+            ratchet_strikes(0, 961, 4),
+            "full gate is the legato lattice"
+        );
+        // Attack positions are gate-independent: the lattice is the span's.
+        for (num, den) in [(1, 2), (3, 4), (1, 1)] {
+            let gated = ratchet_strikes_gated(0, 960, 4, num, den).expect("valid gate");
+            let legato = ratchet_strikes(0, 960, 4).expect("lattice");
+            assert_eq!(
+                gated.iter().map(|(a, _)| *a).collect::<Vec<_>>(),
+                legato.iter().map(|(a, _)| *a).collect::<Vec<_>>(),
+                "the attack lattice is preserved exactly at every gate"
+            );
+        }
+        // Invalid gate shapes refuse outright.
+        assert!(
+            ratchet_strikes_gated(0, 960, 4, 0, 2).is_none(),
+            "zero gate"
+        );
+        assert!(
+            ratchet_strikes_gated(0, 960, 4, 5, 4).is_none(),
+            "over-full gate"
+        );
+        assert!(
+            ratchet_strikes_gated(0, 960, 4, 1, 0).is_none(),
+            "zero denominator"
+        );
+    }
+
+    /// WI-STRIKEGATE-88 integration: the typed gate writes gated strikes as
+    /// one undo entry, the draft previews exact sounding lengths, and the
+    /// readout shows the exact first and last release while drafting.
+    #[test]
+    fn ratchet_gate_entry_writes_gated_strikes_with_exact_releases() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let (start, key0, duration) = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            let n = grid.notes[i];
+            (n.start, n.key, n.duration)
+        };
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("t".into()));
+        rt.frame(0.016);
+        rt.paste("4 1/2");
+        rt.frame(0.016);
+        let count = 4i64;
+        let spacing = duration / count;
+        assert_eq!(
+            duration % count,
+            0,
+            "the fixture note divides evenly for this oracle"
+        );
+        let sounding = spacing / 2;
+        // The readout shows the exact first and last release while drafting.
+        let first_release = start + sounding;
+        let last_release = start + (count - 1) * spacing + sounding;
+        // The readout never overlaps another text or control (structural
+        // containers enclose it legitimately).
+        {
+            let elements = rt.elements();
+            let mine = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("notes-ratchet-release"))
+                .expect("readout element");
+            for other in &elements {
+                let structural = matches!(
+                    other.key.as_deref(),
+                    Some("notes-toolbar") | Some("notes-editor") | Some("notes-panel")
+                );
+                if (other.text.is_some() || other.key.is_some())
+                    && !structural
+                    && !std::ptr::eq(other, mine)
+                {
+                    let overlap = mine.rect[0] < other.rect[0] + other.rect[2]
+                        && other.rect[0] < mine.rect[0] + mine.rect[2]
+                        && mine.rect[1] < other.rect[1] + other.rect[3]
+                        && other.rect[1] < mine.rect[1] + mine.rect[3];
+                    assert!(
+                        !overlap,
+                        "the release readout overlaps {:?}/{:?}",
+                        other.key.as_deref(),
+                        other.text.as_deref()
+                    );
+                }
+            }
+        }
+        let line = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("first rel") && t.contains("last rel"))
+            .expect("the draft shows the exact releases");
+        assert!(
+            line.contains(&format!("first rel {first_release}")),
+            "first release exact in ticks: {line}"
+        );
+        assert!(
+            line.contains(&format!("last rel {last_release}")),
+            "last release exact in ticks: {line}"
+        );
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert_eq!(
+            grid.notes.len(),
+            before + 3,
+            "the original becomes four strikes"
+        );
+        for k in 0..count {
+            let attack = start + k * spacing;
+            assert!(
+                grid.notes
+                    .iter()
+                    .any(|n| n.start == attack && n.duration == sounding && n.key == key0),
+                "strike {k} attacks at {attack} sounding exactly {sounding}"
+            );
+        }
+        // No strike is legato-length: the gate is real, not a relabel.
+        assert!(
+            !grid
+                .notes
+                .iter()
+                .any(|n| n.start == start && n.duration == spacing),
+            "no strike sounds for the whole spacing"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the gated ratchet is exactly one undo entry"
+        );
+        Ok(())
+    }
+
+    /// WI-STRIKEGATE-88 refusals: the zero gate and the fractional
+    /// subdivision write nothing, keep the undo depth, and explain.
+    #[test]
+    fn ratchet_gate_refuses_zero_and_fractional_without_writes() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        // Zero gate: the rejection says so, nothing writes.
+        key(&mut rt, rune::Key::Text("t".into()));
+        rt.frame(0.016);
+        rt.paste("4 0/2");
+        rt.frame(0.016);
+        let before = step_grid(&rt.state).notes.clone();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes,
+            before,
+            "the zero gate writes nothing"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "the zero gate adds no undo entry"
+        );
+        assert!(
+            rt.state.notice.contains('0') || rt.state.notice.to_lowercase().contains("zero"),
+            "the rejection names the zero gate: {}",
+            rt.state.notice
+        );
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        // Fractional: a count whose spacing cannot halve into whole ticks.
+        // The oracle reads the selected note's own duration and picks the
+        // smallest count leaving at least one odd spacing at the half gate.
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let duration = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("the note is selected again");
+            grid.notes[i].duration
+        };
+        let count = (2..=9i64)
+            .find(|c| {
+                let base = duration / c;
+                let extra = duration % c;
+                base >= 2 && (0..*c).any(|i| (base + i64::from(i < extra)) % 2 == 1)
+            })
+            .expect("some small count subdivides the fixture oddly");
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("t".into()));
+        rt.frame(0.016);
+        rt.paste(&format!("{count} 1/2"));
+        rt.frame(0.016);
+        // The ghost hides: the preview never promises a fractional write.
+        assert!(
+            rt.find("notes-ratchet-ghost-1").is_none(),
+            "the preview hides when the gate cannot write exactly"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            before.len(),
+            "the fractional gate writes nothing"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "the fractional gate adds no undo entry"
+        );
+        assert!(
+            !rt.state.notice.is_empty(),
+            "the fractional refusal explains itself"
         );
         Ok(())
     }
