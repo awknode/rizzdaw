@@ -11,13 +11,12 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(super) struct Batch {
     others: BTreeSet<usize>,
-    at: Option<(Weak<Clip>, i64)>,
+    at: Option<(Weak<Clip>, i64, u64)>,
     clipboard: Vec<MidiNote>,
     preview: Option<Preview>,
 }
 
 struct Preview {
-    revision: u64,
     path: Result<Vec<(i64, usize)>, String>,
     page: usize,
 }
@@ -41,9 +40,9 @@ impl Batch {
         primary.is_some_and(|i| i == index || self.others.contains(&index))
     }
 
-    pub(super) fn insertion(&self, clip: &Arc<Clip>) -> Option<i64> {
-        let (weak, at) = self.at.as_ref()?;
-        Arc::ptr_eq(&weak.upgrade()?, clip).then_some(*at)
+    pub(super) fn insertion(&self, clip: &Arc<Clip>, revision: u64) -> Option<i64> {
+        let (weak, at, saved) = self.at.as_ref()?;
+        (*saved == revision && Arc::ptr_eq(&weak.upgrade()?, clip)).then_some(*at)
     }
 }
 
@@ -170,7 +169,7 @@ pub(super) fn toggle(s: &mut Studio, source: &Arc<Clip>, index: usize) {
 pub(super) fn anchor(s: &mut Studio, source: &Arc<Clip>, tick: i64) {
     s.notes.selected = None;
     s.notes.batch.clear();
-    s.notes.batch.at = Some((Arc::downgrade(source), tick));
+    s.notes.batch.at = Some((Arc::downgrade(source), tick, s.song.ctl.document_revision()));
     if s.notes.batch.clipboard.is_empty() {
         s.notice = "Copy notes first · Ctrl+C".into();
         return;
@@ -179,18 +178,15 @@ pub(super) fn anchor(s: &mut Studio, source: &Arc<Clip>, tick: i64) {
     let path = ctl
         .preview_notes_across(source, &s.notes.batch.clipboard, tick)
         .map_err(|err| err.to_string());
-    s.notes.batch.preview = Some(Preview {
-        revision: ctl.document_revision(),
-        path,
-        page: 0,
-    });
+    s.notes.batch.preview = Some(Preview { path, page: 0 });
     s.notice = "Shift+Left/Right reviews clips · Ctrl+V here · Ctrl+Shift+V across".into();
 }
 
 fn preview(s: &Studio) -> Option<&Preview> {
-    s.notes.batch.insertion(current(s)?)?;
-    let p = s.notes.batch.preview.as_ref()?;
-    (p.revision == s.song.ctl.document_revision()).then_some(p)
+    s.notes
+        .batch
+        .insertion(current(s)?, s.song.ctl.document_revision())?;
+    s.notes.batch.preview.as_ref()
 }
 
 pub(super) fn preview_caption(s: &Studio) -> Option<String> {
@@ -200,7 +196,7 @@ pub(super) fn preview_caption(s: &Studio) -> Option<String> {
         Ok(path) => {
             let &(tick, count) = path.get(p.page)?;
             format!(
-                "Paste {}/{} · +{count} at clip tick {tick} · {} total",
+                "Paste {}/{} · +{count} · clip starts at project tick {tick} · {} total",
                 p.page + 1,
                 path.len(),
                 s.notes.batch.clipboard.len()
@@ -290,14 +286,18 @@ pub(super) fn paste_across(s: &mut Studio) {
     let Some(source) = current(s).cloned() else {
         return;
     };
-    let Some(at) = s.notes.batch.insertion(&source) else {
+    if s.notes.batch.at.is_none() {
         s.notice = "Shift-click an empty cell to place the phrase first".into();
         return;
-    };
-    if preview(s).is_none() {
+    }
+    let Some(at) = s
+        .notes
+        .batch
+        .insertion(&source, s.song.ctl.document_revision())
+    else {
         s.notice = "Paste preview expired · Shift-click the destination again".into();
         return;
-    }
+    };
     let copied = s.notes.batch.clipboard.clone();
     let Some(first) = copied.iter().min_by_key(|n| n.start) else {
         s.notice = "Copy notes first · Ctrl+C".into();
@@ -371,12 +371,20 @@ pub(super) fn shortcut(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         'v' => {
-            let at = s
+            let at = match s
                 .notes
                 .batch
-                .insertion(&source)
-                .or_else(|| after(&notes, grid.step))
-                .unwrap_or_else(|| viewport(s, &source, &grid).start());
+                .insertion(&source, s.song.ctl.document_revision())
+            {
+                Some(at) => at,
+                None if s.notes.batch.at.is_some() => {
+                    s.notice = "Paste point expired · Shift-click the destination again".into();
+                    return true;
+                }
+                None => {
+                    after(&notes, grid.step).unwrap_or_else(|| viewport(s, &source, &grid).start())
+                }
+            };
             let copied = s.notes.batch.clipboard.clone();
             paste(s, &source, &copied, at);
         }

@@ -160,6 +160,57 @@ fn exact_length_control_clears_velocity_and_remove_at_tier_edges() -> anyhow::Re
 }
 
 #[test]
+fn step_back_retreats_and_stops_at_the_slipped_origin() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let id = current(&rt.state).unwrap().id();
+    rt.state
+        .song
+        .ctl
+        .trim_clip(id, rizz_core::edit::TrimEdge::End, -960)?;
+    rt.state.song.ctl.slip_clip(id, 360)?;
+    let doc = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    rt.state.notes.step_cursor = Some((id, 1800));
+    rt.state.notes.step_duration = Some(960);
+    rt.state.notes.step_key = Some(59);
+    rt.state.notes.new_velocity = Some(111);
+    rt.frame(0.);
+    rt.click("notes-step-back");
+    rt.frame(0.016);
+    assert_eq!(rt.state.notes.step_cursor, Some((id, 840)));
+    rt.update(|s, tx| {
+        s.notes.toolbar_cursor = Some("notes-step-back".into());
+        tx.focus("notes-toolbar", true);
+    });
+    rt.frame(0.016);
+    for _ in 0..2 {
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(rt.state.notes.step_cursor, Some((id, 360)));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("notes-step-back") && e.disabled)
+        );
+        assert_eq!(history(&rt.state), depth);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+    }
+    rt.click("notes-step-insert");
+    rt.frame(0.016);
+    assert_eq!(
+        step_grid(&rt.state).notes.last(),
+        Some(&MidiNote {
+            start: 360,
+            duration: 960,
+            key: 59,
+            velocity: 111
+        })
+    );
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn step_carry_requires_a_clear_seam_and_keeps_insert_explicit() -> anyhow::Result<()> {
     use rizz_core::edit::TrimEdge;
     let mut rt = step_runtime()?;

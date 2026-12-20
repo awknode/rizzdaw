@@ -40,6 +40,28 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn step_pick_uses_primary_and_preserves_phrase_and_cursor() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = rt.state.song.doc().clone();
+    let id = current(&rt.state).unwrap().id();
+    rt.state.notes.step_cursor = Some((id, 12_000));
+    rt.state.notes.step_duration = Some(240);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("p".into()));
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.notes.step_cursor, Some((id, 12_000)));
+    assert_eq!(rt.state.notes.step_duration, Some(240));
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    rt.click("notes-step-insert");
+    rt.frame(0.016);
+    assert_eq!(published(&rt.state).last(), Some(&(66, 12_000, 240, 96)));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn exact_length_group_uses_tightest_release_and_one_undo() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let before = rt.state.song.doc().clone();
@@ -69,6 +91,29 @@ fn exact_length_group_uses_tightest_release_and_one_undo() -> anyhow::Result<()>
     assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
     assert!(rt.state.song.ctl.undo()?);
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn exact_length_blur_retires_only_its_own_notice() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    for other_notice in [false, true] {
+        rt.click("notes-length");
+        rt.frame(0.016);
+        assert!(rt.state.notice.contains("Enter to apply"));
+        if other_notice {
+            rt.state.notice = "Export finished".into();
+        }
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        assert!(rt.find("notes-length-entry").is_none());
+        assert_eq!(
+            rt.state.notice,
+            if other_notice { "Export finished" } else { "" }
+        );
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    }
     Ok(())
 }
 
@@ -113,7 +158,19 @@ fn explicit_paste_across_keeps_clip_local_selection_and_one_undo() -> anyhow::Re
     batch::anchor(&mut rt.state, &source, 14_880);
     rt.update(|_, tx| tx.focus("notes-grid", true));
     rt.frame(0.016);
-    assert!(rt.find("notes-paste-preview").is_some());
+    let banner = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("notes-paste-preview"))
+        .unwrap();
+    assert!(banner.rect[2] >= 440., "compact preview: {:?}", banner.rect);
+    assert!(
+        banner
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("project tick 15360")
+    );
     assert!(
         batch::preview_caption(&rt.state)
             .unwrap()
@@ -132,7 +189,7 @@ fn explicit_paste_across_keeps_clip_local_selection_and_one_undo() -> anyhow::Re
     assert!(
         batch::preview_caption(&rt.state)
             .unwrap()
-            .contains("2/2 · +1")
+            .contains("2/2 · +1 · clip starts at project tick 30720")
     );
     assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
     assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
@@ -185,11 +242,23 @@ fn paste_preview_expires_after_undo_to_the_same_snapshot() -> anyhow::Result<()>
             .unwrap()
             .contains("crosses a clip boundary")
     );
-    batch::anchor(&mut rt.state, &source, 14_880);
+    // This placement fits locally. Plain paste must not silently reuse it
+    // after undo, nor fall back to the beginning of the viewport.
+    batch::anchor(&mut rt.state, &source, 12_000);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    assert!(
+        batch::preview_caption(&rt.state)
+            .unwrap()
+            .contains("1/1 · +2")
+    );
     rt.state.song.ctl.insert_note(&source, 0, 40, 30, 80)?;
     assert!(rt.state.song.ctl.undo()?);
     assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
     assert!(batch::preview_caption(&rt.state).is_none());
+    key(&mut rt, rune::Key::Command('v'));
+    assert!(rt.state.notice.contains("expired"));
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
     batch::paste_across(&mut rt.state);
     assert!(rt.state.notice.contains("expired"));
     assert!(Arc::ptr_eq(&original, rt.state.song.doc()));

@@ -25,11 +25,13 @@ pub(super) struct Entry {
     edit: TextEdit,
     target: Option<Target>,
     error: bool,
+    message: String,
 }
 
-impl Entry {
-    pub(super) fn cancel(&mut self) {
-        self.target = None;
+pub(super) fn cancel(s: &mut Studio) {
+    let entry = &mut s.notes.length;
+    if entry.target.take().is_some() && s.notice == entry.message {
+        s.notice.clear();
     }
 }
 
@@ -69,6 +71,7 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
         edit,
         target: Some(target),
         error: false,
+        message: s.notice.clone(),
     };
     tx.focus("notes-length-entry", false);
     tx.select_all_text("notes-length-entry");
@@ -79,7 +82,7 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
         return;
     };
     let Some(source) = target.resolve(s) else {
-        s.notes.length.cancel();
+        cancel(s);
         s.notice = "Selection changed · reopen exact length".into();
         return;
     };
@@ -88,10 +91,11 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
     let Some(duration) = value.filter(|n| (1..=max).contains(n)) else {
         s.notice = format!("Length is whole ticks in 1..={max} · nothing was written");
         s.notes.length.error = true;
+        s.notes.length.message.clone_from(&s.notice);
         tx.focus("notes-length-entry", false);
         return;
     };
-    s.notes.length.cancel();
+    cancel(s);
     batch::edit_selection(s, &source, |ctl, indices| {
         ctl.set_note_lengths(&source, indices, duration)
     });
@@ -129,15 +133,14 @@ pub(super) fn field(s: &Studio, p: &Palette) -> Option<El> {
             .on_submit(submit)
             .on_focus_change(|s: &mut Studio, focused, _| {
                 if !focused {
-                    s.notes.length.cancel();
+                    cancel(s);
                 }
             })
             .on_key_preview(|s: &mut Studio, event, tx: &mut Tx| {
                 if event.key != rune::Key::Escape {
                     return false;
                 }
-                s.notes.length.cancel();
-                s.notice.clear();
+                cancel(s);
                 tx.focus("notes-toolbar", false);
                 true
             }),

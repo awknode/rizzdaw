@@ -344,7 +344,7 @@ pub fn export(s: &mut Studio, tx: &mut Tx) {
 }
 
 fn select(s: &mut Studio, index: usize) {
-    s.notes.length.cancel();
+    length::cancel(s);
     s.notes.batch.clear();
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
@@ -630,6 +630,26 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+// The integrated live keybed owns K. P picks up the primary's performance
+// settings without moving the step cursor or changing the selection.
+fn pick_step(s: &mut Studio, tx: &mut Tx) -> bool {
+    let Some(note) = current(s).and_then(|clip| {
+        let index = selected_note_index(s, clip)?;
+        Controller::midi_grid(clip).ok()?.notes.get(index).copied()
+    }) else {
+        return false;
+    };
+    s.notes.step_key = Some(note.key);
+    s.notes.new_velocity = Some(note.velocity);
+    s.notice = format!(
+        "Step entry keeps {} · velocity {}",
+        pitch(note.key),
+        note.velocity
+    );
+    tx.instant();
+    true
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if note_shortcut(s, event, tx) {
         return true;
@@ -646,6 +666,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::End => edge_note(s, true),
         rune::Key::Enter => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
+        rune::Key::Text(ref key) if key == "p" => return pick_step(s, tx),
         _ => return false,
     };
     target.is_some_and(|index| choose_note(s, tx, index))
@@ -827,6 +848,10 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
             "notes-step-insert".to_owned(),
             grid.step_fits(&s.song.ctl.midi_window(clip), tick, duration),
         ));
+        items.push((
+            "notes-step-back".to_owned(),
+            tick > s.song.ctl.midi_window(clip).start,
+        ));
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
     if !tiers.cramped {
@@ -892,7 +917,11 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
             (*enabled
                 || matches!(
                     key.as_str(),
-                    "notes-step-insert" | "notes-clip-prev" | "notes-clip-next" | "notes-length"
+                    "notes-step-insert"
+                        | "notes-step-back"
+                        | "notes-clip-prev"
+                        | "notes-clip-next"
+                        | "notes-length"
                 ))
                 && Some(key) == s.notes.toolbar_cursor.as_ref()
         })
@@ -911,7 +940,8 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let items = toolbar_model(s);
-    if let Some(old @ ("notes-edge" | "notes-length")) = s.notes.toolbar_cursor.as_deref()
+    if let Some(old @ ("notes-edge" | "notes-length" | "notes-step-back" | "notes-step-insert")) =
+        s.notes.toolbar_cursor.as_deref()
         && !items.iter().any(|(key, _)| key == old)
         && matches!(&event.key, rune::Key::Enter | rune::Key::Text(_))
     {
@@ -981,14 +1011,36 @@ fn step_insert(s: &mut Studio) {
         return;
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
-    let id = source.id();
     s.run(|ctl| ctl.insert_note(&source, tick, key, duration, velocity));
     if !s.notice.is_empty() {
         return;
     }
-    let cursor = tick + duration;
-    s.notes.step_cursor = Some((id, cursor));
-    let mut vp = viewport(s, &source, &grid);
+    position_step(s, &source, &grid, tick + duration);
+}
+
+fn step_back(s: &mut Studio) {
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return;
+    };
+    let origin = s.song.ctl.midi_window(&source).start;
+    let tick = step_tick(s, &source);
+    if tick > origin {
+        let duration = s.notes.step_duration.unwrap_or(480);
+        position_step(s, &source, &grid, (tick - duration).max(origin));
+    }
+}
+
+fn position_step(
+    s: &mut Studio,
+    source: &Arc<Clip>,
+    grid: &rizzdaw_rune::controller::Grid,
+    cursor: i64,
+) {
+    s.notes.step_cursor = Some((source.id(), cursor));
+    let mut vp = viewport(s, source, grid);
     if !(vp.start()..vp.start() + vp.span()).contains(&cursor) {
         vp.bar = (cursor / BAR).clamp(0, (grid.bars - vp.zoom).max(0));
         s.notes.window = Some(vp);
@@ -1087,6 +1139,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-step-insert" => {
             step_insert(s);
+            tx.instant();
+            true
+        }
+        "notes-step-back" => {
+            step_back(s);
             tx.instant();
             true
         }
@@ -1337,12 +1394,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let summary_x = (w - 1036. * u).max(160. * u);
     // At intermediate widths the clip arrows and Snap fit, but showing
     // the selection summary as well would leave no room for the title.
-    let show_summary = !slim && snap_x - summary_x >= 168. * u;
-    let title_end = if show_summary { summary_x } else { snap_x };
+    let preview = batch::preview_caption(s);
+    let show_summary = preview.is_none() && !slim && snap_x - summary_x >= 168. * u;
+    let title_end = if preview.is_some() {
+        w - if slim { 300. } else { 500. } * u
+    } else if show_summary {
+        summary_x
+    } else {
+        snap_x
+    };
     let clip_nav = !rizz_engine::freeze::is_frozen(track)
         && current(s).is_some_and(|clip| Controller::midi_grid(clip).is_ok());
     let title_start = if clip_nav { 88. } else { 16. } * u;
-    let preview = batch::preview_caption(s);
     let headline = if let Some(text) = preview {
         p.label(text.clone(), 12., 650., p.accent)
             .key("notes-paste-preview")
@@ -1861,7 +1924,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let base = bar * BAR;
     let span = vis_cols * grid.step;
     let velocity = s.notes.new_velocity.unwrap_or(96);
-    let insertion = s.notes.batch.insertion(clip);
+    let insertion = s
+        .notes
+        .batch
+        .insertion(clip, s.song.ctl.document_revision());
     let mut preview_cells = vec![false; hits.len()];
     if let Some(drag) = s
         .notes
@@ -1923,7 +1989,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrows select, Enter seeks. Shift+Up/Down transposes the selection one semitone. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
+            "Piano roll for {}. Arrows select, Enter seeks. P picks up the primary note's pitch and velocity for step entry. Shift+Up/Down transposes the selection one semitone. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(rows as usize)
@@ -2597,6 +2663,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(446. * u, y - 36. * u),
         );
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control("notes-step-back", "Back", 52., false, step_back)
+                    .label(
+                        "Move the step cursor back by the chosen duration without deleting notes",
+                    )
+                    .disabled(cursor <= playable.start),
+                "notes-step-back",
+                cursor_key.as_deref() == Some("notes-step-back"),
+                p.accent,
+            )
+            .absolute(516. * u, y - 36. * u),
+        );
         let bar = cursor / BAR + 1;
         let beat = (cursor % BAR) / (BAR / 4) + 1;
         panel = panel.child(
@@ -2616,7 +2695,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 600.,
                 if fits { p.dim } else { p.accent },
             )
-            .absolute(526. * u, y - 30. * u),
+            .size(140. * u, 18. * u)
+            .truncate()
+            .absolute(576. * u, y - 30. * u),
         );
     }
     if !cramped {
@@ -2648,7 +2729,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     {
         let end = grid.bars * BAR;
         let enabled = |key: &str| items.iter().any(|(name, on)| name == key && *on);
-        let summary_x = if tiers.narrow { 16. } else { 622. } * u;
+        let summary_x = if tiers.narrow { 16. } else { 722. } * u;
         let summary_w = (w - 314. * u - summary_x).max(0.);
         panel = panel.child(
             p.label(
