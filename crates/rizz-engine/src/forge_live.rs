@@ -56,6 +56,9 @@ pub const MAX_CONTROL_EVENTS: usize = 3 * (MAX_POINTS + 1);
 // not, so reserve its whole queue separately. No growth on the callback.
 pub const MAX_LIVE_EVENTS: usize = 2 * MAX_HOST_EVENTS + 32 + MAX_POINTS + 1;
 
+#[cfg(test)]
+mod control_probe;
+
 pub fn normalized(index: usize, value: f64) -> f64 {
     if value.is_finite() {
         value.clamp(0.0, 1.0)

@@ -1483,6 +1483,25 @@ impl ForgeNode {
         );
     }
 
+    // Test-only specialization for the generation adapter. Arbitrary host
+    // hooks cannot promise a stable base and must still refresh every input.
+    #[cfg(test)]
+    pub(crate) fn probe_live_controls(
+        &mut self,
+        positions: &[i64],
+        events: &[LiveEvent],
+        output: (&mut [f32], &mut [f32]),
+        hooks: &mut impl Hooks,
+        queued: u32,
+    ) {
+        let refresh = if self.automation.is_empty() {
+            self.dependencies.routed | (queued & ALL_TARGETS)
+        } else {
+            ALL_TARGETS
+        };
+        self.render_block(positions, output, hooks, refresh, events, RenderClock::Live);
+    }
+
     /// Let held notes, their envelopes and LFOs advance while the musician
     /// auditions a sound at a stationary cursor. Only the lane lookup is held.
     pub(crate) fn render_live_held(

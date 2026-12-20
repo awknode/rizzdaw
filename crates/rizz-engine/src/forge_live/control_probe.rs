@@ -1,0 +1,278 @@
+//! Isolate the cost of re-converting untouched control values on every frame.
+//! Neither this hook nor its restricted refresh mask is built into a host.
+
+use super::*;
+use crate::{alloc_guard, forge_node::CONTROLS};
+use rizz_dsp::forge::matrix::TrackInput;
+use std::{array, time::Instant};
+
+struct BlockControls<'a> {
+    live: ControlHook<'a>,
+    plain: [Option<f64>; CONTROLS],
+    queued: u32,
+    performance: Option<[f32; 3]>,
+}
+
+impl<'a> BlockControls<'a> {
+    fn new(block: &'a AutomationBlock) -> Self {
+        let mut live = ControlHook::new(block);
+        let mut queued = 0;
+        let plain = array::from_fn(|i| {
+            if block.count[i] != 0 {
+                queued |= 1 << i;
+                None
+            } else {
+                DESCRIPTORS[i].denormalize(block.initial[i])
+            }
+        });
+        let performance = [WHEEL, BEND, PRESSURE]
+            .iter()
+            .all(|&i| block.count[i] == 0)
+            .then(|| live.performance());
+        Self {
+            live,
+            plain,
+            queued,
+            performance,
+        }
+    }
+}
+
+impl Hooks for BlockControls<'_> {
+    fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+        let mut moving = self.queued;
+        while moving != 0 {
+            let i = moving.trailing_zeros() as usize;
+            moving &= moving - 1;
+            self.plain[i] = DESCRIPTORS[i].denormalize(self.live.value(i, self.live.frame));
+        }
+        for (input, &plain) in inputs.iter_mut().zip(&self.plain) {
+            if let Some(value) = plain {
+                input.base_plain = f64::from(value as f32);
+                input.offset = 0.;
+            }
+        }
+        self.live.frame += 1;
+    }
+
+    fn performance(&mut self) -> [f32; 3] {
+        self.performance.unwrap_or_else(|| self.live.performance())
+    }
+}
+
+const N: usize = 256;
+const BEAT: usize = 24_000;
+
+struct Part {
+    generation: Box<Generation>,
+    root: u8,
+    left: [f32; N],
+    right: [f32; N],
+}
+
+impl Part {
+    fn new(control: &mut ControlState, i: usize) -> Self {
+        let name = if i.is_multiple_of(2) {
+            "Pine Resin"
+        } else {
+            "Soft Focus"
+        };
+        let patch = presets::find(name).unwrap().patch_json();
+        Self {
+            generation: control
+                .prepare_generation(&patch, patch_parameters(&patch))
+                .unwrap(),
+            root: 36 + 12 * ((i / 2) % 3) as u8,
+            left: [0.; N],
+            right: [0.; N],
+        }
+    }
+
+    // Prepare the same four-chord release score and automation density as
+    // forge_capacity. The timed region below covers only the live renderer.
+    fn prepare(&mut self, base: usize, frames: usize, dense: bool) {
+        let state = &mut self.generation.render;
+        state.adapter_events.clear();
+        state.automation.reset(&self.generation.params.values);
+        if dense {
+            for start in (0..frames).step_by(8) {
+                let offset = (start + 8).min(frames) - 1;
+                let x = (((base + offset) % (2 * BEAT)) as f64 / BEAT as f64 - 1.).abs();
+                for (i, value) in [
+                    (0, 0.48 + 0.36 * x),
+                    (2, 0.9 - 0.8 * x),
+                    (4, 0.35 + 0.2 * x),
+                    (WHEEL, x),
+                    (PRESSURE, 1. - x),
+                    (BEND, 0.46 + 0.08 * x),
+                ] {
+                    state
+                        .automation
+                        .push(i, offset as i32, value, frames as i32);
+                }
+            }
+        }
+        for edge in [0, BEAT * 3 / 4] {
+            let offset = (edge + BEAT - base % BEAT) % BEAT;
+            if offset >= frames {
+                continue;
+            }
+            let chords = [[0, 4, 7, 11], [0, 4, 7, 9], [0, 4, 5, 9], [2, 5, 7, 11]];
+            for interval in chords[(base + offset) / BEAT % 4] {
+                let pitch = self.root + interval;
+                let note_id = i32::from(pitch);
+                let sample = offset as u32;
+                push_adapter(
+                    state,
+                    if edge == 0 {
+                        AdapterEvent::NoteOn {
+                            sample,
+                            channel: 0,
+                            pitch,
+                            note_id,
+                            velocity: 100. / 127.,
+                        }
+                    } else {
+                        AdapterEvent::NoteOff {
+                            sample,
+                            channel: 0,
+                            pitch,
+                            note_id,
+                        }
+                    },
+                );
+            }
+        }
+        state.sort_adapter_events();
+        state.merge_and_convert(frames as i32);
+    }
+
+    fn render(&mut self, base: usize, frames: usize, cached: bool) -> bool {
+        let state = &mut self.generation.render;
+        let output = (&mut self.left[..frames], &mut self.right[..frames]);
+        if !cached {
+            return state.render_live_block(base as i64, output.0, output.1);
+        }
+        let Some(node) = &mut state.node else {
+            return false;
+        };
+        let positions = &mut state.positions[..frames];
+        for (i, at) in positions.iter_mut().enumerate() {
+            *at = (base + i) as i64;
+        }
+        state.frame = (base + frames) as i64;
+        let mut hook = BlockControls::new(&state.automation);
+        let mask = hook.queued;
+        node.probe_live_controls(positions, &state.live_events, output, &mut hook, mask);
+        true
+    }
+
+    fn finish(&mut self, frames: usize) {
+        let state = &mut self.generation.render;
+        state.finish_control_levels(frames as i32);
+        flush_automation_params(
+            &self.generation.params.values,
+            &state.automation,
+            frames as i32,
+        );
+        assert_eq!(state.dropped_events, 0);
+        assert_eq!(state.node.as_ref().unwrap().invalid_samples(), 0);
+    }
+}
+
+fn compare(parts: usize, blocks: usize, dense: bool, irregular: bool) {
+    let mut control = ControlState::new(Arc::new(ParameterBank::new(array::from_fn(
+        default_normalized,
+    ))));
+    control.sample_rate = 48_000;
+    control.maxblock = N;
+    let mut pair = array::from_fn::<_, 2, _>(|_| {
+        (0..parts)
+            .map(|i| Part::new(&mut control, i))
+            .collect::<Vec<_>>()
+    });
+    let mut times = [Vec::with_capacity(blocks), Vec::with_capacity(blocks)];
+    let mut base = 0;
+    let mut sounded = vec![false; parts];
+    assert!(alloc_guard::is_installed());
+    for block in 0..blocks {
+        let frames = if irregular {
+            [1, 127, 31, N, 2, 191][block % 6]
+        } else {
+            N
+        };
+        for side in [block % 2, 1 - block % 2] {
+            for part in &mut pair[side] {
+                // A host edit without a queue must refresh on the first frame.
+                if irregular && block == 7 {
+                    part.generation.params.values[2].store(0.125f64.to_bits(), Relaxed);
+                }
+                part.prepare(base, frames, if irregular { block % 3 == 0 } else { dense });
+            }
+            let (valid, elapsed) = alloc_guard::assert_no_alloc(|| {
+                let start = Instant::now();
+                let mut ok = true;
+                for part in &mut pair[side] {
+                    ok &= part.render(base, frames, side == 1);
+                }
+                (ok, start.elapsed().as_nanos())
+            });
+            assert!(valid);
+            if base >= 48_000 {
+                times[side].push(elapsed);
+            }
+            for part in &mut pair[side] {
+                part.finish(frames);
+            }
+        }
+        for (i, (a, b)) in pair[0].iter().zip(&pair[1]).enumerate() {
+            for (l, r) in [(&a.left, &b.left), (&a.right, &b.right)] {
+                for j in 0..frames {
+                    assert!(l[j].is_finite());
+                    assert_eq!(
+                        l[j].to_bits(),
+                        r[j].to_bits(),
+                        "part={i} frame={}",
+                        base + j
+                    );
+                    sounded[i] |= l[j].abs() > 1e-6;
+                }
+            }
+        }
+        base += frames;
+    }
+    assert!(sounded.into_iter().all(|active| active));
+    if !irregular {
+        for (side, mut samples) in times.into_iter().enumerate() {
+            samples.sort_unstable();
+            let n = samples.len();
+            let us = |p: usize| samples[(n * p).div_ceil(100) - 1] as f64 / 1e3;
+            let mean = samples.iter().sum::<u128>() as f64 / n as f64 / 1e3;
+            let misses = samples
+                .iter()
+                .filter(|&&ns| ns * 48_000 > N as u128 * 1_000_000_000)
+                .count();
+            println!(
+                "dense={dense} cached={} n={n} mean_us={mean:.2} p50={:.2} p95={:.2} p99={:.2} max={:.2} misses={misses}",
+                side == 1,
+                us(50),
+                us(95),
+                us(99),
+                us(100)
+            );
+        }
+    }
+}
+
+#[test]
+fn block_controls_match_across_edits_releases_and_irregular_callbacks() {
+    compare(2, 255, false, true);
+}
+
+#[test]
+#[ignore = "serialized release measurement only"]
+fn paired_control_service_time() {
+    for dense in [false, true] {
+        compare(8, 48_000usize.div_ceil(N) + 1125, dense, false);
+    }
+}
