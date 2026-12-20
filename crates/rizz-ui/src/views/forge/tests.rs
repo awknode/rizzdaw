@@ -898,6 +898,57 @@ fn forge_matrix_inspection_capture() {
 }
 
 #[test]
+fn forge_lfo_shape_preview_capture() {
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+
+    let Some(path) = std::env::var_os("RIZZ_FORGE_LFO_SHAPE_CAPTURE") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(path);
+    assert!(folder.is_absolute());
+    std::fs::create_dir(&folder).expect("choose a fresh capture directory");
+    for (width, height, name) in [(1280., 1100., "wide"), (420., 1400., "compact")] {
+        let renderer = WgpuTestRenderer::from_render_state(create_render_state(
+            default_wgpu_setup(),
+            egui_wgpu::RendererOptions::PREDICTABLE,
+        ));
+        let mut h = Harness::builder()
+            .with_size(vec2(width, height))
+            .with_step_dt(1. / 60.)
+            .with_context_setup(theme::install)
+            .renderer(renderer)
+            .build_ui_state(
+                move |ui, (editor, draft): &mut (Editor, Draft)| {
+                    editor.show(ui, draft, Inputs::default());
+                },
+                (
+                    Editor {
+                        page: Page::Mod,
+                        ..Editor::default()
+                    },
+                    fixture(),
+                ),
+            );
+        h.event(egui::Event::PointerGone);
+        h.run_steps(10);
+        let frame = h.render().expect("Forge LFO shape preview snapshot");
+        frame
+            .save(folder.join(format!("lfo-shape-preview-{name}.png")))
+            .unwrap();
+        if name == "wide" {
+            h.get_by_label("Cycle shape for LFO 1").click();
+            h.run_steps(5);
+            let frame = h
+                .render()
+                .expect("Forge LFO shape preview mutation snapshot");
+            frame
+                .save(folder.join("lfo-shape-preview-triangle-wide.png"))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
 fn matrix_remove_recovers_keyboard_focus_without_losing_remaining_overrides() {
     let mut h = matrix_inspection_harness();
     h.run_steps(4);
@@ -1494,10 +1545,113 @@ fn lfo_rate_conversion_uses_host_supplied_tempo_and_transport() {
         conversion.accesskit_node().value().as_deref(),
         Some("1/8T = 3.00 Hz at 60 BPM · transport playing")
     );
-    let division = h.get_by_label("Division · lfo1.sync");
+    let division = h.get_by_label("Cycle division for LFO 1");
     let help = division.accesskit_node().description().unwrap();
     assert!(help.contains("tempo of 60 BPM"));
     assert!(help.contains("transport playing"));
+}
+
+#[test]
+fn lfo_compact_shape_cycle_previews_next_choice_and_speaks_free_sync_state() {
+    let mut h = mod_harness(fixture());
+    h.run_steps(4);
+
+    let shape = h.get_by_label("Cycle shape for LFO 1");
+    assert_eq!(
+        shape.accesskit_node().value().as_deref(),
+        Some("Current: sine modulation shape. Next: triangle modulation shape.")
+    );
+    let shape_help = shape.accesskit_node().description().unwrap();
+    assert!(shape_help.contains("previews the next enabled value before activation"));
+    assert!(shape_help.contains("disabled candidates are skipped and are never written"));
+
+    let division = h.get_by_label("Cycle division for LFO 1");
+    assert_eq!(
+        division.accesskit_node().value().as_deref(),
+        Some("Current: synced division 1/8 triplet, 6.00 Hz. Next: synced division 1/16, 8.00 Hz.")
+    );
+    assert_eq!(
+        h.get_by_label("lfo1 waveform preview")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some(
+            "sine modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
+        )
+    );
+
+    h.get_by_label("Cycle shape for LFO 1").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.query_all_by_label_contains("triangle · 1/8T · transport · On")
+            .count(),
+        1
+    );
+    assert_eq!(
+        h.get_by_label("Cycle shape for LFO 1")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("Current: triangle modulation shape. Next: saw up modulation shape.")
+    );
+    assert_eq!(
+        h.get_by_label("lfo1 waveform preview")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some(
+            "triangle modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
+        )
+    );
+
+    h.state_mut().1.set("lfo1.sync", json!("free")).unwrap();
+    h.run_steps(4);
+    assert_eq!(
+        h.get_by_label("Cycle division for LFO 1")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("Current: free-running rate. Next: synced division 1/1, 0.50 Hz.")
+    );
+    assert_eq!(
+        h.get_by_label("lfo1 waveform preview")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some(
+            "triangle modulation shape; free-running rate 1.00 Hz. Preview spans 4 cycles over 7680 ticks at 120 BPM."
+        )
+    );
+}
+
+#[test]
+fn lfo_compact_cycle_skips_canonically_disabled_free_choice() {
+    let mut draft = fixture();
+    draft.set("lfo1.sync", json!("1/64T")).unwrap();
+    draft
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/4"}]})),
+        )
+        .unwrap();
+    let before = draft.patch().clone();
+    let mut h = mod_harness(draft);
+    h.run_steps(4);
+
+    let division = h.get_by_label("Cycle division for LFO 1");
+    assert_eq!(
+        division.accesskit_node().value().as_deref(),
+        Some(
+            "Current: synced division 1/64 triplet, 48.00 Hz. Next: synced division 1/1, 0.50 Hz."
+        )
+    );
+    division.click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("lfo1.sync"), Some(json!("1/1")));
+    assert_eq!(
+        h.state().1.patch()["set"]["lfo1.pattern"],
+        before["set"]["lfo1.pattern"]
+    );
 }
 
 #[test]

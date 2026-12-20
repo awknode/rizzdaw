@@ -441,6 +441,9 @@ pub struct LfoScalarView {
 pub struct LfoChoiceOptionView {
     pub value: String,
     pub label: String,
+    /// Screen-reader wording for this option. Canonical patch values remain
+    /// in `value`/`wire`; this label may use clearer free/sync wording.
+    pub accessibility_label: String,
     pub wire: Value,
     pub selected: bool,
     pub enabled: bool,
@@ -457,6 +460,39 @@ pub struct LfoChoiceView {
     pub choices: Vec<LfoChoiceOptionView>,
     pub role: Role,
     pub keyboard_step: f64,
+    pub accessibility_label: String,
+    pub accessibility_value: String,
+    pub accessibility_help: String,
+    pub bounds: LogicalRect,
+    pub focus_order: usize,
+}
+
+/// Direction used when a compact host control cycles through a choice lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LfoChoiceCycleDirection {
+    Forward,
+    Backward,
+}
+
+/// Compact choice-cycling contract. `preview_text` exposes the next enabled
+/// canonical value before activation; disabled candidates are skipped and no
+/// patch write occurs until a host explicitly applies `target_wire`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoChoiceCycleView {
+    pub key: String,
+    pub caption: String,
+    pub direction: LfoChoiceCycleDirection,
+    pub current_value: String,
+    pub current_label: String,
+    pub current_accessibility_label: String,
+    pub target_value: Option<String>,
+    pub target_label: Option<String>,
+    pub target_accessibility_label: Option<String>,
+    pub target_wire: Option<Value>,
+    pub preview_text: String,
+    pub enabled: bool,
+    pub disabled_reason: Option<String>,
     pub accessibility_label: String,
     pub accessibility_value: String,
     pub accessibility_help: String,
@@ -501,7 +537,13 @@ pub struct LfoPreviewView {
     pub samples: Vec<f32>,
     pub gate_samples: Option<Vec<f32>>,
     pub pattern: Option<LfoRatePatternView>,
+    /// Number of periodic waveform cycles in the plotted span when a waveform
+    /// is visible. Structural patterns and unavailable previews use `None`.
+    pub waveform_cycles: Option<f64>,
+    /// Canonical 120 BPM tick span backing the plotted waveform cycles.
+    pub waveform_span_ticks: Option<f64>,
     pub accessibility_label: String,
+    pub accessibility_value: String,
     pub accessibility_help: String,
 }
 
@@ -523,6 +565,12 @@ pub struct LfoSectionView {
     pub accessibility_status: String,
     pub shape: LfoChoiceView,
     pub sync: LfoChoiceView,
+    /// Compact forward-cycle projection of `shape`. Hosts render either this
+    /// alternate representation or the direct choice lane, never both.
+    pub shape_cycle: LfoChoiceCycleView,
+    /// Compact forward-cycle projection of `sync`, with the same alternate-
+    /// representation rule as `shape_cycle`.
+    pub sync_cycle: LfoChoiceCycleView,
     pub origin: LfoChoiceView,
     pub global: LfoChoiceView,
     pub bipolar: LfoChoiceView,
@@ -704,7 +752,7 @@ fn lfo_choice_view(
             ));
         }
     };
-    let choices = items
+    let choices: Vec<LfoChoiceOptionView> = items
         .iter()
         .enumerate()
         .map(|(index, item)| {
@@ -719,6 +767,7 @@ fn lfo_choice_view(
             }
             LfoChoiceOptionView {
                 value: (*item).to_owned(),
+                accessibility_label: choice_accessibility_label(control.key(), item, &label),
                 label,
                 selected: wire_value == *control.value(),
                 wire: wire_value,
@@ -735,6 +784,11 @@ fn lfo_choice_view(
             state.rate_context.transport_state.text(),
         ));
     }
+    let accessibility_value = choices
+        .iter()
+        .find(|choice| choice.selected)
+        .map(|choice| choice.accessibility_label.clone())
+        .unwrap_or_else(|| control.readout());
     Ok(LfoChoiceView {
         key: control.key().to_owned(),
         caption: caption.to_owned(),
@@ -743,10 +797,145 @@ fn lfo_choice_view(
         role: control.role(),
         keyboard_step: control.normalized_step(),
         accessibility_label: format!("{caption} {section_title}"),
-        accessibility_value: control.readout(),
+        accessibility_value,
         accessibility_help,
         bounds,
         focus_order,
+    })
+}
+
+fn preview_number(value: f64) -> String {
+    let mut text = format!("{value:.2}");
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+fn choice_accessibility_label(key: &str, value: &str, visual_label: &str) -> String {
+    if key.ends_with(".sync") {
+        if value == "free" {
+            "free-running rate".into()
+        } else {
+            let (base, qualifier) = if let Some(base) = value.strip_suffix('D') {
+                (base, " dotted")
+            } else if let Some(base) = value.strip_suffix('T') {
+                (base, " triplet")
+            } else {
+                (value, "")
+            };
+            let rate = visual_label
+                .strip_prefix(value)
+                .and_then(|suffix| suffix.strip_prefix(" · "));
+            let mut spoken = format!("synced division {base}{qualifier}");
+            if let Some(rate) = rate {
+                spoken.push_str(", ");
+                spoken.push_str(rate);
+            }
+            spoken
+        }
+    } else if key.ends_with(".shape") {
+        format!("{} modulation shape", value.replace('-', " "))
+    } else if key.ends_with(".origin") {
+        match value {
+            "transport" => "transport origin".into(),
+            "note" => "note origin".into(),
+            "free" => "free-running phase origin".into(),
+            _ => visual_label.to_owned(),
+        }
+    } else {
+        visual_label.to_owned()
+    }
+}
+
+/// Build the compact next-choice preview for one canonical choice lane.
+///
+/// The helper is pure: it never writes the draft. It scans canonical order,
+/// skipping every disabled candidate, and returns the exact wire a host may
+/// apply on activation. If no other enabled candidate exists, `enabled` is
+/// false and `target_wire` is absent, so activation must be a non-mutating
+/// no-op with `disabled_reason` available to the host.
+pub fn lfo_choice_cycle_view(
+    lane: &LfoChoiceView,
+    direction: LfoChoiceCycleDirection,
+) -> Result<LfoChoiceCycleView, String> {
+    if lane.choices.is_empty() {
+        return Err(format!("Forge LFO choice lane {} has no choices", lane.key));
+    }
+    let selected_matches = lane.choices.iter().filter(|choice| choice.selected).count();
+    if selected_matches != 1 {
+        return Err(format!(
+            "Forge LFO choice lane {} must have exactly one selected choice",
+            lane.key
+        ));
+    }
+    let selected_index = lane
+        .choices
+        .iter()
+        .position(|choice| choice.selected)
+        .ok_or_else(|| format!("Forge LFO choice lane {} has no selected choice", lane.key))?;
+    let current = &lane.choices[selected_index];
+    let len = lane.choices.len();
+    let target = (1..len).find_map(|step| {
+        let index = match direction {
+            LfoChoiceCycleDirection::Forward => (selected_index + step) % len,
+            LfoChoiceCycleDirection::Backward => (selected_index + len - step) % len,
+        };
+        let candidate = &lane.choices[index];
+        candidate.enabled.then_some(candidate)
+    });
+    let direction_text = match direction {
+        LfoChoiceCycleDirection::Forward => "forward",
+        LfoChoiceCycleDirection::Backward => "backward",
+    };
+    let disabled_reason = target.is_none().then(|| {
+        format!(
+            "no other enabled {} choice is available while cycling {direction_text}",
+            lane.caption.to_lowercase()
+        )
+    });
+    let preview_text = target.map_or_else(
+        || format!("{} · no enabled next", current.value),
+        |target| format!("{} → {}", current.value, target.value),
+    );
+    let mut accessibility_value = format!("Current: {}.", current.accessibility_label);
+    if let Some(target) = target {
+        accessibility_value.push_str(&format!(" Next: {}.", target.accessibility_label));
+    } else {
+        accessibility_value.push_str(" No other enabled choice is available.");
+    }
+    let mut accessibility_help = lane.accessibility_help.clone();
+    accessibility_help.push_str(&format!(
+        " Activation cycles {direction_text} through enabled choices only. The visible arrow previews the next enabled value before activation; disabled candidates are skipped and are never written."
+    ));
+    let section_title = lane
+        .accessibility_label
+        .strip_prefix(&lane.caption)
+        .map(str::trim_start)
+        .filter(|title| !title.is_empty())
+        .unwrap_or(&lane.accessibility_label);
+    Ok(LfoChoiceCycleView {
+        key: lane.key.clone(),
+        caption: lane.caption.clone(),
+        direction,
+        current_value: current.value.clone(),
+        current_label: current.label.clone(),
+        current_accessibility_label: current.accessibility_label.clone(),
+        target_value: target.map(|choice| choice.value.clone()),
+        target_label: target.map(|choice| choice.label.clone()),
+        target_accessibility_label: target.map(|choice| choice.accessibility_label.clone()),
+        target_wire: target.map(|choice| choice.wire.clone()),
+        preview_text,
+        enabled: target.is_some(),
+        disabled_reason,
+        accessibility_label: format!("Cycle {} for {section_title}", lane.caption.to_lowercase()),
+        accessibility_value,
+        accessibility_help,
+        bounds: lane.bounds,
+        focus_order: lane.focus_order,
     })
 }
 
@@ -921,6 +1110,8 @@ pub fn lfo_section_view(
         frame.sync_bounds,
         2,
     )?;
+    let shape_cycle = lfo_choice_cycle_view(&shape, LfoChoiceCycleDirection::Forward)?;
+    let sync_cycle = lfo_choice_cycle_view(&sync, LfoChoiceCycleDirection::Forward)?;
     let origin = lfo_choice_view(
         draft,
         &origin_control,
@@ -976,6 +1167,7 @@ pub fn lfo_section_view(
     )?;
 
     let analysis = LfoShape::read(draft, n).ok_or("Forge LFO analysis is unavailable")?;
+    let waveform_cycle_span = analysis.waveform_cycle_span(LFO_PREVIEW_POINTS);
     let waveform = analysis.waveform(LFO_PREVIEW_POINTS);
     let gate_samples = analysis
         .has_gate_motion()
@@ -1002,17 +1194,54 @@ pub fn lfo_section_view(
     } else {
         (LfoPreviewKind::Unavailable, Vec::new())
     };
+    let spoken_shape = shape
+        .choices
+        .iter()
+        .find(|choice| choice.selected)
+        .map(|choice| choice.accessibility_label.clone())
+        .unwrap_or_else(|| shape.value.clone());
+    let spoken_rate = if sync_value == "free" {
+        format!("free-running rate {}", scalar_controls[0].value_text)
+    } else {
+        sync.choices
+            .iter()
+            .find(|choice| choice.selected)
+            .map(|choice| choice.accessibility_label.clone())
+            .unwrap_or_else(|| sync.value.clone())
+    };
+    let spoken_cycle_span = waveform_cycle_span.map(|span| {
+        format!(
+            "Preview spans {} cycles over {} ticks at 120 BPM",
+            preview_number(span.cycles),
+            preview_number(span.span_ticks)
+        )
+    });
+    let accessibility_value = match kind {
+        LfoPreviewKind::Waveform => format!(
+            "{spoken_shape}; {spoken_rate}. {}.",
+            spoken_cycle_span.unwrap_or_else(|| "Preview cycle span unavailable".into())
+        ),
+        LfoPreviewKind::RatePattern => {
+            format!("{spoken_shape}; {spoken_rate}. Structural rate pattern active.")
+        }
+        LfoPreviewKind::Unavailable => {
+            format!("{spoken_shape}; {spoken_rate}. Preview unavailable.")
+        }
+    };
     let preview = LfoPreviewView {
         bounds: frame.preview_bounds,
         kind,
         samples,
         gate_samples,
         pattern,
+        waveform_cycles: waveform_cycle_span.map(|span| span.cycles),
+        waveform_span_ticks: waveform_cycle_span.map(|span| span.span_ticks),
         accessibility_label: match kind {
             LfoPreviewKind::Waveform => format!("lfo{n} waveform preview"),
             LfoPreviewKind::RatePattern => format!("lfo{n} rate pattern structure"),
             LfoPreviewKind::Unavailable => format!("LFO {n} modulation preview"),
         },
+        accessibility_value,
         accessibility_help: match kind {
             LfoPreviewKind::Waveform => "Canonical modulation waveform preview at 120 BPM, limited to eight cycles for fast rates. Delay and fade depth are shown by the gate preview when active.".into(),
             LfoPreviewKind::RatePattern => "Structural rate pattern preview. The fixed musical waveform is hidden because pattern phase is structural rather than approximated.".into(),
@@ -1069,6 +1298,8 @@ pub fn lfo_section_view(
         accessibility_status,
         shape,
         sync,
+        shape_cycle,
+        sync_cycle,
         origin,
         global,
         bipolar,

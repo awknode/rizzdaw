@@ -2851,6 +2851,18 @@ fn describe(r: egui::Response, label: &str, help: &str) -> egui::Response {
     r.on_hover_text(help)
 }
 
+fn describe_value(r: egui::Response, label: &str, value: &str, help: &str) -> egui::Response {
+    r.ctx.accesskit_node_builder(r.id, |node| {
+        node.set_label(label);
+        node.set_value(value);
+        node.set_description(help);
+    });
+    if r.gained_focus() {
+        r.scroll_to_me(None);
+    }
+    r.on_hover_text(help)
+}
+
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(theme::PANEL)

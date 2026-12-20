@@ -5,8 +5,9 @@ use crate::vm::forge::{
         EnvelopeRouteRole, EnvelopeTimeRulerView, envelope_target_selection_view, reset_envelope,
     },
     lfo::{
-        LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceView, LfoPreviewKind,
-        LfoRatePatternView, LfoScalarView, lfo_section_required_height, lfo_section_view,
+        LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleView, LfoChoiceView,
+        LfoPreviewKind, LfoRatePatternView, LfoScalarView, lfo_section_required_height,
+        lfo_section_view,
     },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonAction,
@@ -223,7 +224,6 @@ impl Editor {
     }
 
     fn lfo_choice_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &LfoChoiceView) {
-        let label = format!("{} · {}", lane.caption, lane.key);
         if lane.role == crate::vm::forge::control::Role::CheckBox {
             let selected = lane.choices.iter().find(|choice| choice.selected);
             let target = lane.choices.iter().find(|choice| !choice.selected);
@@ -232,7 +232,12 @@ impl Editor {
                 .unwrap_or(false);
             let enabled = target.is_some_and(|choice| choice.enabled);
             let response = ui.add_enabled(enabled, egui::Checkbox::new(&mut on, &lane.caption));
-            let response = describe(response, &label, &lane.accessibility_help);
+            let response = describe_value(
+                response,
+                &lane.accessibility_label,
+                &lane.accessibility_value,
+                &lane.accessibility_help,
+            );
             if response.changed()
                 && let Some(target) = target
             {
@@ -251,22 +256,48 @@ impl Editor {
                     for option in &lane.choices {
                         let widget = egui::Button::selectable(option.selected, &option.label);
                         let response = ui.add_enabled(option.enabled, widget);
-                        let response = if let Some(reason) = &option.disabled_reason {
-                            response.on_hover_text(reason)
-                        } else {
-                            response
-                        };
+                        let help = option.disabled_reason.as_ref().map_or_else(
+                            || lane.accessibility_help.clone(),
+                            |reason| format!("{} {reason}", lane.accessibility_help),
+                        );
+                        let response = describe(response, &option.accessibility_label, &help);
                         if response.clicked() {
                             selected_wire = Some(option.wire.clone());
                         }
                     }
                 })
                 .response;
-            describe(response, &label, &lane.accessibility_help);
+            describe_value(
+                response,
+                &lane.accessibility_label,
+                &lane.accessibility_value,
+                &lane.accessibility_help,
+            );
         });
         if let Some(wire) = selected_wire {
             self.error = d.set(&lane.key, wire).err();
         }
+    }
+
+    fn lfo_cycle_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &LfoChoiceCycleView) {
+        ui.vertical(|ui| {
+            ui.colored_label(theme::TEXT_DIM, &lane.caption);
+            let width = lane.bounds.width.clamp(86., 150.);
+            let button = egui::Button::new(RichText::new(&lane.preview_text).size(9.5))
+                .min_size(vec2(width, 18.));
+            let response = ui.add_enabled(lane.enabled, button);
+            let response = describe_value(
+                response,
+                &lane.accessibility_label,
+                &lane.accessibility_value,
+                &lane.accessibility_help,
+            );
+            if response.clicked()
+                && let Some(wire) = &lane.target_wire
+            {
+                self.error = d.set(&lane.key, wire.clone()).err();
+            }
+        });
     }
 
     fn lfo_scalar_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &LfoScalarView) {
@@ -327,8 +358,13 @@ impl Editor {
                 );
             }
             ui.horizontal_wrapped(|ui| {
-                self.lfo_choice_control(ui, d, &view.shape);
-                self.lfo_choice_control(ui, d, &view.sync);
+                if view.frame.compact {
+                    self.lfo_cycle_control(ui, d, &view.shape_cycle);
+                    self.lfo_cycle_control(ui, d, &view.sync_cycle);
+                } else {
+                    self.lfo_choice_control(ui, d, &view.shape);
+                    self.lfo_choice_control(ui, d, &view.sync);
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 self.lfo_choice_control(ui, d, &view.origin);
@@ -344,9 +380,10 @@ impl Editor {
                     } else {
                         view.preview.bounds.height
                     };
-                    describe(
+                    describe_value(
                         plot(ui, &view.preview.samples, waveform_height, AQUA),
                         &view.preview.accessibility_label,
+                        &view.preview.accessibility_value,
                         &view.preview.accessibility_help,
                     );
                     if let Some(gate) = gate {
