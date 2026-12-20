@@ -493,10 +493,47 @@ Implemented and covered by the embedded host harness:
   remain visibly dimmed and non-mutating, and preserve their shared focus slots
   plus explicit reasons in host inspection state; a structural rate pattern
   disables coarse rate while the canonical fine increment remains active. The
-  host currently presents the shared fixed/default 120 BPM stopped conversion
-  row; live tempo/transport wiring remains later PL-TIME work. Each increment
+  host presents the shared stopped conversion row with the fixed/default
+  120 BPM context when no usable host tempo has been published; valid host
+  tempo is supplied read-only by the nearest-sync inspection integration
+  below; musical position/PPQ wiring remains later PL-TIME work. Each increment
   is one atomic patch edit with exactly one dirty restart and no host
   automation, host-ID expansion, DSP fork or platform accessibility claim;
+- compact LFO overflow scrolling: when the byte-exact shared compact LFO
+  section exceeds a small two-column or one-column viewport, the VST3 adapter
+  lays it out at the full shared logical height inside the visible panel rather
+  than shrinking hit targets or dropping the section. Host-owned clipping and
+  wheel scrolling reveal the overflow, pointer hit routing is confined to the
+  visible panel, and keyboard focus traversal scrolls the focused control into
+  view. This is adapter presentation state only: it writes no patch, host
+  parameter, undo or DSP state;
+- free-LFO nearest-sync inspection: the VST3 Modulation page consumes the
+  byte-exact integrated shared `lfo.rs` carried by PL-SYNCNEAR input J
+  (`7e512fd4e2f97c3a1984f9b4fe2db8034e59b3a3`, consumable VM tree
+  `b7a1fc8d08dc388afd27095cc533f45cf1baa751`; file SHA-256
+  `e6f8e1640d6cea1c629eca120b1382acf0681cf3db8e11b7aa9bed964e9e872f`) and
+  selectively imports only the paired-period/nearest-sync validation surface;
+  unrelated filter-interval scope in that input tree remains unconsumed. The
+  audio processor publishes the newest VST3 process-context tempo bit pattern,
+  playing/stopped state and a revision through atomics only, after canonical
+  `TempoBpm` validation.
+  While the newest process context supplies a usable tempo the editor composes
+  the cohesive shared LFO view with that BPM and the current playing/stopped
+  transport state, so the paired period row and free-rate nearest-sync row
+  share one presentation clock. When the newest context omits the tempo flag
+  or the value is outside the canonical range, the adapter composes the shared
+  pure nearest-sync calculation with explicit `bpm=None`; the last published
+  value is discarded by the first newer process context without a usable tempo
+  rather than fabricating the 120 BPM default for that preview. If no newer
+  process callback arrives, the last published value remains available; the
+  adapter does not infer tempo loss by wall-clock timeout. The shared machine
+  alone chooses the nearest division, resolves exact ties toward the
+  longer/slower division and formats signed timing error; inspection remains
+  read-only with no gesture, patch, host-automation or undo publication. The
+  atomic revision only triggers repaint of host-owned pixels/accessibility
+  text; it is not a second modulation clock, does not alter free-running LFO
+  DSP phase, and does not claim PPQ position, time-signature state or OS
+  screen-reader plumbing;
 - filter frequency inspection: the VST3 filter inspector consumes the
   byte-exact standalone frequency-inspection block from IF-BANDS-55
   (`f45fa8433c8ce653f54d6d3f7ebcf20c1298b037`, consumable VM tree

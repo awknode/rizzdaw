@@ -172,6 +172,40 @@ fn process_context_state_to_ffi(flags: ProcessContext_::StatesAndFlags) -> u32 {
     }
 }
 
+impl Plugin {
+    fn publish_host_tempo_context(&self, context: Option<&ProcessContext>) {
+        let valid = context
+            .filter(|context| {
+                context.state
+                    & process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kTempoValid)
+                    != 0
+                    && context.tempo.is_finite()
+                    && TempoBpm::new(context.tempo).is_ok()
+            })
+            .map(|context| context.tempo);
+        let bits = valid.map_or(f64::NAN.to_bits(), f64::to_bits);
+        let transport_state = if valid.is_some() {
+            if context.is_some_and(|context| {
+                context.state
+                    & process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kPlaying)
+                    != 0
+            }) {
+                2
+            } else {
+                1
+            }
+        } else {
+            0
+        };
+        let tempo_changed = self.host_tempo_bits.swap(bits, SeqCst) != bits;
+        let transport_changed =
+            self.host_transport_state.swap(transport_state, SeqCst) != transport_state;
+        if tempo_changed || transport_changed {
+            self.host_tempo_revision.fetch_add(1, SeqCst);
+        }
+    }
+}
+
 impl IPrefetchableSupportTrait for Plugin {
     unsafe fn getPrefetchableSupport(&self, prefetchable: *mut PrefetchableSupport) -> tresult {
         if prefetchable.is_null() {
@@ -344,6 +378,7 @@ impl IAudioProcessorTrait for Plugin {
         // lifecycle echo suppression. It is a plain atomic increment and does
         // not allocate, lock or depend on a wall-clock read in the audio path.
         self.process_block_counter.fetch_add(1, SeqCst);
+        self.publish_host_tempo_context(unsafe { data.processContext.as_ref() });
         self.apply_published();
         let generation = unsafe { &mut *self.exchange.generation_ptr() };
         let params = &generation.params.values;

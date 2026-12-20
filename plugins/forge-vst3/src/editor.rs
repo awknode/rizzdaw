@@ -36,8 +36,9 @@ use rizz_vm::forge::{
     },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleDirection,
-        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateIncrementView, LfoSectionView,
-        lfo_choice_cycle_view, lfo_section_required_height, lfo_section_view,
+        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView, LfoRateIncrementView,
+        LfoSectionView, LfoSyncPreviewState, LfoTransportState, lfo_choice_cycle_view, lfo_nearest_sync_preview,
+        lfo_section_required_height, lfo_section_view,
     },
     macro_strip::{
         MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
@@ -711,11 +712,15 @@ struct EditorViewState {
     lfo_choice_bounds: [LogicalRect; LFO_CHOICE_LANES],
     lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
     lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
+    lfo_rate_display: Option<LfoRateDisplayView>,
     lfo_increment_key_consumed: Option<ConsumedKey>,
     lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
     lfo_page_bounds: LogicalRect,
+    lfo_panel_bounds: LogicalRect,
+    lfo_content_height: f32,
+    lfo_scroll: f32,
     modulation_section: ModulationSection,
     mod_section_selector_bounds: [LogicalRect; 2],
     matrix_hit_regions: [Option<RotaryControlLayout>; MATRIX_SLOT_COUNT],
@@ -786,6 +791,7 @@ struct EditorViewState {
     last_visual_revisions: [u64; SCALAR_SURFACE_COUNT],
     last_visual_values: [f64; SCALAR_SURFACE_COUNT],
     last_visual_structural_sequence: u64,
+    last_visual_host_tempo_revision: u64,
     size: ViewRect,
     scale_factor: f32,
     view: usize,
@@ -823,6 +829,9 @@ impl EditorViewState {
 /// remains Interface-owned.
 pub(crate) struct EditorView {
     scalar: Arc<Mutex<HeadlessScalarAdapter>>,
+    host_tempo_bits: Arc<AtomicU64>,
+    host_transport_state: Arc<AtomicU64>,
+    host_tempo_revision: Arc<AtomicU64>,
     output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
     output_peak_revision: Arc<AtomicU64>,
     audition_router: Arc<AuditionRouter>,
@@ -856,6 +865,7 @@ struct PaintedVisualScene {
     output_page_bounds: LogicalRect,
     output_peak_reset_bounds: LogicalRect,
     output_peak_revision: u64,
+    host_tempo_revision: u64,
     audition_page_bounds: LogicalRect,
     audition_bounds: [LogicalRect; AUDITION_SURFACE_COUNT],
     keybed_control_bounds: [LogicalRect; KEYBED_CONTROL_SURFACE_COUNT],
@@ -876,10 +886,14 @@ struct PaintedVisualScene {
     lfo_choice_bounds: [LogicalRect; LFO_CHOICE_LANES],
     lfo_choice_views: [Option<LfoChoiceView>; LFO_CHOICE_LANES],
     lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES],
+    lfo_rate_display: Option<LfoRateDisplayView>,
     lfo_scalar_enabled: [bool; LFO_SCALAR_LANES],
     lfo_focus_sequence: [usize; LFO_FOCUS_PER_SECTION],
     lfo_selector_bounds: [LogicalRect; 4],
     lfo_page_bounds: LogicalRect,
+    lfo_panel_bounds: LogicalRect,
+    lfo_content_height: f32,
+    lfo_scroll: f32,
     mod_section_selector_bounds: [LogicalRect; 2],
     matrix_hit_regions: [Option<RotaryControlLayout>; MATRIX_SLOT_COUNT],
     matrix_choice_bounds: [LogicalRect; MATRIX_SLOT_COUNT * MATRIX_CHOICE_LANES],
@@ -1291,6 +1305,7 @@ struct LfoSectionGeometry {
     origin: LogicalPoint,
     width: f32,
     height: f32,
+    content_height: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1307,6 +1322,25 @@ struct ModulationSectionsGeometry {
     selector: bool,
 }
 
+fn lfo_section_geometry(
+    selection: usize,
+    origin: LogicalPoint,
+    width: f32,
+    visible_height: f32,
+) -> Option<LfoSectionGeometry> {
+    if width < LFO_SECTION_MINIMUM_WIDTH || visible_height < 1. {
+        return None;
+    }
+    let required_height = lfo_section_required_height(width < LFO_SECTION_COMPACT_WIDTH);
+    Some(LfoSectionGeometry {
+        number: selection.clamp(1, 4),
+        origin,
+        width,
+        height: visible_height,
+        content_height: visible_height.max(required_height),
+    })
+}
+
 fn modulation_sections_geometry(
     logical_width: f32,
     surface_height: f32,
@@ -1320,7 +1354,7 @@ fn modulation_sections_geometry(
         let height = surface_height - MATRIX_SECTION_SPACING;
         if width < LFO_SECTION_MINIMUM_WIDTH
             || width < MATRIX_SECTION_MINIMUM_WIDTH
-            || height < lfo_section_required_height(width < LFO_SECTION_COMPACT_WIDTH)
+            || height < 1.
         {
             return ModulationSectionsGeometry {
                 lfo: None,
@@ -1330,12 +1364,12 @@ fn modulation_sections_geometry(
         }
         let y = FACTORY_CHROME_HEIGHT + MATRIX_SECTION_SPACING * 0.5;
         return ModulationSectionsGeometry {
-            lfo: Some(LfoSectionGeometry {
-                number: selection.clamp(1, 4),
-                origin: LogicalPoint::new(MATRIX_SECTION_SPACING, y),
+            lfo: lfo_section_geometry(
+                selection,
+                LogicalPoint::new(MATRIX_SECTION_SPACING, y),
                 width,
                 height,
-            }),
+            ),
             matrix: Some(MatrixSectionGeometry {
                 origin: LogicalPoint::new(MATRIX_SECTION_SPACING * 2. + width, y),
                 width,
@@ -1358,14 +1392,9 @@ fn modulation_sections_geometry(
         MATRIX_SECTION_SPACING,
         FACTORY_CHROME_HEIGHT + MOD_SECTION_SELECTOR_HEIGHT + 8.,
     );
-    let lfo = (section == ModulationSection::Lfo
-        && height >= lfo_section_required_height(width < LFO_SECTION_COMPACT_WIDTH))
-    .then(|| LfoSectionGeometry {
-        number: selection.clamp(1, 4),
-        origin,
-        width,
-        height,
-    });
+    let lfo = (section == ModulationSection::Lfo)
+        .then(|| lfo_section_geometry(selection, origin, width, height))
+        .flatten();
     let matrix = (section == ModulationSection::Matrix).then_some(MatrixSectionGeometry {
         origin,
         width,
@@ -1604,9 +1633,13 @@ pub(crate) struct OscillatorTestGeometry {
 #[cfg(test)]
 pub(crate) struct LfoTestGeometry {
     pub(crate) page_button: LogicalPoint,
+    pub(crate) panel_bounds: LogicalRect,
+    pub(crate) content_height: f32,
+    pub(crate) scroll: f32,
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) increment_centers: Vec<LogicalPoint>,
     pub(crate) increment_views: Vec<LfoRateIncrementView>,
+    pub(crate) rate_display: Option<LfoRateDisplayView>,
     pub(crate) scalar_centers: Vec<LogicalPoint>,
     pub(crate) integer_center: Option<LogicalPoint>,
     pub(crate) integer_bounds: LogicalRect,
@@ -1676,12 +1709,18 @@ pub(crate) struct OutputPeakTestGeometry {
 impl EditorView {
     pub(crate) fn new(
         scalar: Arc<Mutex<HeadlessScalarAdapter>>,
+        host_tempo_bits: Arc<AtomicU64>,
+        host_transport_state: Arc<AtomicU64>,
+        host_tempo_revision: Arc<AtomicU64>,
         output_peak_meter: Arc<Mutex<OutputPeakMeter>>,
         output_peak_revision: Arc<AtomicU64>,
         audition_router: Arc<AuditionRouter>,
     ) -> Self {
         Self {
             scalar,
+            host_tempo_bits,
+            host_transport_state,
+            host_tempo_revision,
             output_peak_meter,
             output_peak_revision,
             audition_router,
@@ -1773,11 +1812,15 @@ impl EditorView {
                 lfo_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 lfo_choice_views: std::array::from_fn(|_| None),
                 lfo_rate_increment_views: std::array::from_fn(|_| None),
+                lfo_rate_display: None,
                 lfo_increment_key_consumed: None,
                 lfo_scalar_enabled: [true; LFO_SCALAR_LANES],
                 lfo_focus_sequence: [usize::MAX; LFO_FOCUS_PER_SECTION],
                 lfo_selector_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 lfo_page_bounds: LogicalRect::new(0., 0., 0., 0.),
+                lfo_panel_bounds: LogicalRect::new(0., 0., 0., 0.),
+                lfo_content_height: 0.,
+                lfo_scroll: 0.,
                 modulation_section: ModulationSection::Lfo,
                 mod_section_selector_bounds: std::array::from_fn(|_| {
                     LogicalRect::new(0., 0., 0., 0.)
@@ -1854,11 +1897,65 @@ impl EditorView {
                 last_visual_revisions: [0; SCALAR_SURFACE_COUNT],
                 last_visual_values: [f64::NAN; SCALAR_SURFACE_COUNT],
                 last_visual_structural_sequence: 0,
+                last_visual_host_tempo_revision: 0,
                 size: default_rect(),
                 scale_factor: FALLBACK_SCALE_FACTOR,
                 view: 0,
             }),
         }
+    }
+
+    fn host_tempo_context(&self) -> Option<(f64, LfoTransportState)> {
+        let bits = self.host_tempo_bits.load(SeqCst);
+        if bits == 0 {
+            return None;
+        }
+        let bpm = f64::from_bits(bits);
+        if !bpm.is_finite() {
+            return None;
+        }
+        let transport = if self.host_transport_state.load(SeqCst) == 2 {
+            LfoTransportState::Playing
+        } else {
+            LfoTransportState::Stopped
+        };
+        Some((bpm, transport))
+    }
+
+    fn host_tempo_lfo_section_view(
+        &self,
+        draft: &Draft,
+        number: usize,
+        width: f32,
+        height: f32,
+    ) -> Result<LfoSectionView, String> {
+        if let Some((bpm, transport_state)) = self.host_tempo_context() {
+            return lfo_section_view(
+                draft,
+                number,
+                width,
+                height,
+                LfoRateContext::new(bpm, transport_state)?,
+            );
+        }
+        let mut view = lfo_section_view(draft, number, width, height, LfoRateContext::default())?;
+        if view.rate_display.kind == LfoRateDisplayKind::Free {
+            let base_hz = view
+                .rate_display
+                .base_hz
+                .ok_or("shared free LFO view missing base rate")?;
+            let fine = view
+                .rate_display
+                .fine
+                .ok_or("shared free LFO view missing fine multiplier")?;
+            view.rate_display.sync_preview = lfo_nearest_sync_preview(
+                base_hz,
+                fine,
+                None,
+                view.rate_display.sync_preview.bounds,
+            )?;
+        }
+        Ok(view)
     }
 
     pub(crate) fn set_view_ptr(&self, view: *mut IPlugView) {
@@ -3527,6 +3624,57 @@ impl EditorView {
         true
     }
 
+    fn scroll_lfo_focus_locked(state: &mut EditorViewState) -> bool {
+        if state.page != EditorPage::Modulation || state.lfo_panel_bounds.width <= 0. {
+            return false;
+        }
+        let control = state.focused_control;
+        let lfo_index = state.lfo_selection - 1;
+        let bounds = if let Some((control_lfo, lane)) = lfo_control_parts(control) {
+            if control_lfo != lfo_index {
+                return false;
+            }
+            if lane < LFO_CHOICE_LANES {
+                state.lfo_choice_bounds[lane]
+            } else {
+                let scalar_lane = lane - LFO_CHOICE_LANES;
+                if scalar_lane < LFO_CONTINUOUS_SCALAR_LANES {
+                    state.lfo_hit_regions[scalar_lane]
+                        .as_ref()
+                        .map(|layout| layout.bounds)
+                        .unwrap_or_default()
+                } else if scalar_lane == LFO_CONTINUOUS_SCALAR_LANES {
+                    state.lfo_integer_bounds
+                } else {
+                    LogicalRect::default()
+                }
+            }
+        } else if let Some((control_lfo, lane)) = lfo_increment_control_parts(control) {
+            if control_lfo != lfo_index {
+                return false;
+            }
+            state.lfo_rate_increment_views[lane]
+                .as_ref()
+                .map(|button| button.bounds)
+                .unwrap_or_default()
+        } else {
+            return false;
+        };
+        if bounds.width <= 0. {
+            return false;
+        }
+        let viewport = state.lfo_panel_bounds;
+        let maximum = (state.lfo_content_height - viewport.height).max(0.);
+        let opening = state.lfo_scroll;
+        if bounds.y < viewport.y {
+            state.lfo_scroll = (state.lfo_scroll - (viewport.y - bounds.y)).clamp(0., maximum);
+        } else if bounds.bottom() > viewport.bottom() {
+            state.lfo_scroll =
+                (state.lfo_scroll + (bounds.bottom() - viewport.bottom())).clamp(0., maximum);
+        }
+        state.lfo_scroll.to_bits() != opening.to_bits()
+    }
+
     fn step_lfo_focus(&self, reverse: bool) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.page != EditorPage::Modulation {
@@ -3569,6 +3717,7 @@ impl EditorView {
             visible[0]
         };
         state.focused_control = next;
+        let _ = Self::scroll_lfo_focus_locked(&mut state);
         Self::scroll_matrix_focus_locked(&mut state);
         true
     }
@@ -5787,6 +5936,7 @@ impl EditorView {
         focused_control: usize,
         gesture_control: Option<usize>,
         scale: f32,
+        lfo_scroll: f32,
         hit_regions: &mut [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES],
         integer_bounds: &mut LogicalRect,
         choice_bounds: &mut [LogicalRect; LFO_CHOICE_LANES],
@@ -5795,13 +5945,22 @@ impl EditorView {
         scalar_enabled: &mut [bool; LFO_SCALAR_LANES],
         focus_sequence: &mut [usize; LFO_FOCUS_PER_SECTION],
         selector_bounds: &mut [LogicalRect; 4],
+        panel_bounds: &mut LogicalRect,
+        content_height_out: &mut f32,
     ) -> Option<()> {
         let origin = geometry.origin;
         let panel = LogicalRect::new(origin.x, origin.y, geometry.width, geometry.height);
+        *panel_bounds = panel;
+        *content_height_out = view.frame.height;
+        let scroll = lfo_scroll.clamp(0., (view.frame.height - geometry.height).max(0.));
+        let scrolled_origin = LogicalPoint::new(origin.x, origin.y - scroll);
+        let scrolled =
+            |rect: LogicalRect| logical_offset_rect(rect, scrolled_origin);
         push_logical_fill_rect(commands, panel, 0x0012_171d, scale);
         Self::push_rect_outline(commands, panel, 0x0039_434e, scale);
+        push_logical_clip(commands, panel, scale);
 
-        let title_bounds = logical_offset_rect(view.frame.title_bounds, origin);
+        let title_bounds = scrolled(view.frame.title_bounds);
         push_left_text(
             commands,
             &clipped_text(&view.title, geometry.width - 170., 10.),
@@ -5864,7 +6023,7 @@ impl EditorView {
             status_text.push_str(" · ");
             status_text.push_str(&hint);
         }
-        let status_bounds = logical_offset_rect(view.frame.status_bounds, origin);
+        let status_bounds = scrolled(view.frame.status_bounds);
         push_left_text(
             commands,
             &clipped_text(&status_text, geometry.width - 16., 8.5),
@@ -5873,7 +6032,7 @@ impl EditorView {
             0x0072_7f89,
             scale,
         );
-        let rate_bounds = logical_offset_rect(view.rate_display.bounds, origin);
+        let rate_bounds = scrolled(view.rate_display.bounds);
         push_logical_fill_rect(commands, rate_bounds, 0x000c_1115, scale);
         Self::push_rect_outline(commands, rate_bounds, 0x0027_313a, scale);
         push_left_text(
@@ -5882,6 +6041,42 @@ impl EditorView {
             LogicalPoint::new(rate_bounds.x + 6., rate_bounds.y + 5.),
             8.,
             0x0099_b8ad,
+            scale,
+        );
+        let period_bounds = scrolled(view.rate_display.periods.bounds);
+        push_logical_fill_rect(commands, period_bounds, 0x000c_1115, scale);
+        Self::push_rect_outline(commands, period_bounds, 0x0027_313a, scale);
+        push_left_text(
+            commands,
+            &clipped_text(
+                &view.rate_display.periods.text,
+                period_bounds.width - 12.,
+                8.,
+            ),
+            LogicalPoint::new(period_bounds.x + 6., period_bounds.y + 5.),
+            8.,
+            0x007f_9a91,
+            scale,
+        );
+        let sync_preview_bounds =
+            scrolled(view.rate_display.sync_preview.bounds);
+        push_logical_fill_rect(commands, sync_preview_bounds, 0x000c_1115, scale);
+        Self::push_rect_outline(commands, sync_preview_bounds, 0x0027_313a, scale);
+        let sync_preview_color = match view.rate_display.sync_preview.state {
+            LfoSyncPreviewState::Available => 0x0075_c7aa,
+            LfoSyncPreviewState::Unavailable => 0x00a0_7868,
+            LfoSyncPreviewState::NotApplicable => 0x0072_7f89,
+        };
+        push_left_text(
+            commands,
+            &clipped_text(
+                &view.rate_display.sync_preview.text,
+                sync_preview_bounds.width - 12.,
+                8.,
+            ),
+            LogicalPoint::new(sync_preview_bounds.x + 6., sync_preview_bounds.y + 5.),
+            8.,
+            sync_preview_color,
             scale,
         );
 
@@ -5899,7 +6094,7 @@ impl EditorView {
             &view.bipolar,
         ];
         for (lane, choice) in choices.into_iter().enumerate() {
-            let bounds = logical_offset_rect(choice.bounds, origin);
+            let bounds = scrolled(choice.bounds);
             let control = lfo_choice_control_index(lfo_index, lane);
             mark_focus(choice.focus_order, control, true);
             choice_bounds[lane] = bounds;
@@ -5925,7 +6120,7 @@ impl EditorView {
             );
         }
 
-        let preview = logical_offset_rect(view.preview.bounds, origin);
+        let preview = scrolled(view.preview.bounds);
         push_logical_fill_rect(commands, preview, 0x000c_1115, scale);
         let gate_height = if view.preview.gate_samples.is_some() {
             20.
@@ -6137,9 +6332,9 @@ impl EditorView {
         {
             increment_detail = format!("{increment_detail} · {reason}");
         }
-        let mut increment_detail_x = logical_offset_rect(view.rate_increments.bounds, origin).x + 8.;
+        let mut increment_detail_x = scrolled(view.rate_increments.bounds).x + 8.;
         for (lane, button) in increment_buttons.into_iter().enumerate() {
-            let bounds = logical_offset_rect(button.bounds, origin);
+            let bounds = scrolled(button.bounds);
             let control = lfo_increment_control_index(lfo_index, lane);
             mark_focus(button.focus_order, control, true);
             let mut stored_button = button.clone();
@@ -6199,7 +6394,7 @@ impl EditorView {
                 scale,
             );
         }
-        let strip = logical_offset_rect(view.rate_increments.bounds, origin);
+        let strip = scrolled(view.rate_increments.bounds);
         if increment_detail_x < strip.right() - 8. {
             push_left_text(
                 commands,
@@ -6216,7 +6411,7 @@ impl EditorView {
         }
 
         for (scalar_lane, scalar) in view.scalar_controls.iter().enumerate() {
-            let bounds = logical_offset_rect(scalar.bounds, origin);
+            let bounds = scrolled(scalar.bounds);
             let control = lfo_scalar_control_index(lfo_index, scalar_lane);
             scalar_enabled[scalar_lane] = scalar.enabled;
             mark_focus(scalar.focus_order, control, scalar.enabled);
@@ -6313,19 +6508,24 @@ impl EditorView {
             if scalar_lane >= LFO_CONTINUOUS_SCALAR_LANES {
                 continue;
             }
-            let snapshot = ScalarSnapshot::bind(draft, &scalar.key)?;
+            let Some(snapshot) = ScalarSnapshot::bind(draft, &scalar.key) else {
+                commands.push(PaintCommand::PopClip);
+                return None;
+            };
             let gesture = if active {
                 ScalarGestureVisualState::Active
             } else {
                 ScalarGestureVisualState::Idle
             };
-            let rotary = rotary_control_view(
+            let Ok(rotary) = rotary_control_view(
                 bounds,
                 &snapshot,
                 focused && focused_control == control && scalar.enabled,
                 gesture,
-            )
-            .ok()?;
+            ) else {
+                commands.push(PaintCommand::PopClip);
+                return None;
+            };
             Self::push_rotary_control_commands_dimmed(
                 commands,
                 &rotary.paint,
@@ -6336,6 +6536,7 @@ impl EditorView {
             );
             hit_regions[scalar_lane] = Some(rotary.layout);
         }
+        commands.push(PaintCommand::PopClip);
         Some(())
     }
 
@@ -7301,6 +7502,7 @@ impl EditorView {
             lfo_selection,
             modulation_section,
             matrix_scroll,
+            lfo_scroll,
             stored_voice_scroll,
             stored_perform_scroll,
             stored_audition_scroll,
@@ -7316,6 +7518,7 @@ impl EditorView {
                 state.lfo_selection,
                 state.modulation_section,
                 state.matrix_scroll,
+                state.lfo_scroll,
                 state.voice_scroll,
                 state.perform_scroll,
                 state.audition_scroll,
@@ -7376,6 +7579,7 @@ impl EditorView {
         // leaves the scene intentionally stale and the next timer repaints it;
         // the opposite order could acknowledge a newer revision with older pixels.
         let output_peak_revision = self.output_peak_revision.load(SeqCst);
+        let host_tempo_revision = self.host_tempo_revision.load(SeqCst);
         let output_peak_meter = *self.output_peak_meter.lock().unwrap();
         let (
             snapshots,
@@ -7434,12 +7638,11 @@ impl EditorView {
             let lfo_view = (|| {
                 let (draft, _) = session.as_ref()?;
                 let geometry = lfo_geometry?;
-                lfo_section_view(
+                self.host_tempo_lfo_section_view(
                     draft,
                     geometry.number,
                     geometry.width,
-                    geometry.height,
-                    LfoRateContext::default(),
+                    geometry.content_height,
                 )
                 .ok()
             })();
@@ -7580,9 +7783,12 @@ impl EditorView {
             std::array::from_fn(|_| None);
         let mut lfo_rate_increment_views: [Option<LfoRateIncrementView>; LFO_INCREMENT_LANES] =
             std::array::from_fn(|_| None);
+        let mut lfo_rate_display = None;
         let mut lfo_scalar_enabled = [false; LFO_SCALAR_LANES];
         let mut lfo_focus_sequence = [usize::MAX; LFO_FOCUS_PER_SECTION];
         let mut lfo_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
+        let mut lfo_panel_bounds = LogicalRect::new(0., 0., 0., 0.);
+        let mut lfo_content_height = 0.;
         let mut matrix_hit_regions: [Option<RotaryControlLayout>; MATRIX_SLOT_COUNT] =
             std::array::from_fn(|_| None);
         let mut matrix_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -8523,6 +8729,7 @@ impl EditorView {
                     focused_control,
                     gesture_control,
                     scale,
+                    lfo_scroll,
                     &mut lfo_hit_regions,
                     &mut lfo_integer_bounds,
                     &mut lfo_choice_bounds,
@@ -8531,7 +8738,10 @@ impl EditorView {
                     &mut lfo_scalar_enabled,
                     &mut lfo_focus_sequence,
                     &mut lfo_selector_bounds,
+                    &mut lfo_panel_bounds,
+                    &mut lfo_content_height,
                 );
+                lfo_rate_display = Some(lfo_view.rate_display.clone());
             }
             if let (Some(geometry), Some(matrix_view)) = (matrix_geometry, matrix_view) {
                 let _ = Self::push_matrix_section_commands(
@@ -8838,6 +9048,7 @@ impl EditorView {
             output_page_bounds,
             output_peak_reset_bounds,
             output_peak_revision,
+            host_tempo_revision,
             audition_page_bounds,
             audition_bounds,
             keybed_control_bounds,
@@ -8860,10 +9071,14 @@ impl EditorView {
             lfo_choice_bounds,
             lfo_choice_views,
             lfo_rate_increment_views,
+            lfo_rate_display,
             lfo_scalar_enabled,
             lfo_focus_sequence,
             lfo_selector_bounds,
             lfo_page_bounds,
+            lfo_panel_bounds,
+            lfo_content_height,
+            lfo_scroll,
             mod_section_selector_bounds,
             matrix_hit_regions,
             matrix_choice_bounds,
@@ -9050,10 +9265,17 @@ impl EditorView {
         state.lfo_choice_bounds = scene.lfo_choice_bounds;
         state.lfo_choice_views = scene.lfo_choice_views;
         state.lfo_rate_increment_views = scene.lfo_rate_increment_views;
+        state.lfo_rate_display = scene.lfo_rate_display;
         state.lfo_scalar_enabled = scene.lfo_scalar_enabled;
         state.lfo_focus_sequence = scene.lfo_focus_sequence;
         state.lfo_selector_bounds = scene.lfo_selector_bounds;
         state.lfo_page_bounds = scene.lfo_page_bounds;
+        state.lfo_panel_bounds = scene.lfo_panel_bounds;
+        state.lfo_content_height = scene.lfo_content_height;
+        state.lfo_scroll = scene.lfo_scroll.clamp(
+            0.,
+            (scene.lfo_content_height - scene.lfo_panel_bounds.height).max(0.),
+        );
         state.mod_section_selector_bounds = scene.mod_section_selector_bounds;
         state.matrix_hit_regions = scene.matrix_hit_regions;
         state.matrix_choice_bounds = scene.matrix_choice_bounds;
@@ -9113,6 +9335,7 @@ impl EditorView {
         state.last_visual_revisions = scene.revisions;
         state.last_visual_values = scene.values;
         state.last_visual_structural_sequence = scene.structural_sequence;
+        state.last_visual_host_tempo_revision = scene.host_tempo_revision;
     }
 
     fn register_run_loop(&self) {
@@ -9232,9 +9455,11 @@ impl EditorView {
             scalar.structural_sequence()
         };
         let output_peak_revision = self.output_peak_revision.load(SeqCst);
+        let host_tempo_revision = self.host_tempo_revision.load(SeqCst);
         let refresh = {
             let state = self.state.lock().unwrap();
             state.output_peak_revision != output_peak_revision
+                || state.last_visual_host_tempo_revision != host_tempo_revision
                 || state.last_visual_structural_sequence != structural_sequence
                 || visual_states
                     .iter()
@@ -9827,6 +10052,34 @@ impl EditorView {
         changed
     }
 
+    fn scroll_lfo_at(&self, point: LogicalPoint, delta: f32) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if state.page != EditorPage::Modulation
+                || state.lfo_panel_bounds.width <= 0.
+                || !state.lfo_panel_bounds.contains(point)
+            {
+                false
+            } else {
+                let maximum =
+                    (state.lfo_content_height - state.lfo_panel_bounds.height).max(0.);
+                if maximum <= 0. {
+                    false
+                } else {
+                    let next = (state.lfo_scroll - delta * 24.).clamp(0., maximum);
+                    if next.to_bits() != state.lfo_scroll.to_bits() {
+                        state.lfo_scroll = next;
+                    }
+                    true
+                }
+            }
+        };
+        if changed {
+            self.refresh_visual();
+        }
+        changed
+    }
+
     fn scroll_matrix_at(&self, point: LogicalPoint, delta: f32) -> bool {
         let changed = {
             let mut state = self.state.lock().unwrap();
@@ -10105,6 +10358,7 @@ impl EditorView {
                     EditorPage::Play
                 } else {
                     state.focused_control = lfo_choice_control_index(state.lfo_selection - 1, 0);
+                    state.lfo_scroll = 0.;
                     EditorPage::Modulation
                 };
                 PagePress::Change
@@ -10137,6 +10391,9 @@ impl EditorView {
                     } else {
                         ModulationSection::Matrix
                     };
+                    if index == 0 {
+                        state.lfo_scroll = 0.;
+                    }
                     state.focused_control = if index == 0 {
                         lfo_choice_control_index(state.lfo_selection - 1, 0)
                     } else {
@@ -10147,10 +10404,15 @@ impl EditorView {
                     match state
                         .lfo_selector_bounds
                         .iter()
-                        .position(|bounds| bounds.width > 0. && bounds.contains(point))
+                        .position(|bounds| {
+                            bounds.width > 0.
+                                && state.lfo_panel_bounds.contains(point)
+                                && bounds.contains(point)
+                        })
                     {
                         Some(index) => {
                             state.lfo_selection = index + 1;
+                            state.lfo_scroll = 0.;
                             state.focused_control = lfo_choice_control_index(index, 0);
                             PagePress::Change
                         }
@@ -10549,6 +10811,7 @@ impl EditorView {
                     || self.scroll_perform_at(self.logical_point(x, y), units)
                     || self.scroll_voice_at(self.logical_point(x, y), units)
                     || self.scroll_audition_at(self.logical_point(x, y), units)
+                    || self.scroll_lfo_at(self.logical_point(x, y), units)
                     || self.scroll_matrix_at(self.logical_point(x, y), units)
                 {
                     return;
@@ -10573,6 +10836,7 @@ impl EditorView {
                     || self.scroll_perform_at(self.logical_point(x, y), delta)
                     || self.scroll_voice_at(self.logical_point(x, y), delta)
                     || self.scroll_audition_at(self.logical_point(x, y), delta)
+                    || self.scroll_lfo_at(self.logical_point(x, y), delta)
                     || self.scroll_matrix_at(self.logical_point(x, y), delta)
                 {
                     return;
@@ -10794,7 +11058,9 @@ impl EditorView {
                 }
                 let lfo_increment_lane = {
                     let state = self.state.lock().unwrap();
-                    if state.page != EditorPage::Modulation {
+                    if state.page != EditorPage::Modulation
+                        || !state.lfo_panel_bounds.contains(point)
+                    {
                         None
                     } else {
                         state
@@ -10825,7 +11091,9 @@ impl EditorView {
                 }
                 let lfo_choice = {
                     let mut state = self.state.lock().unwrap();
-                    if state.page != EditorPage::Modulation {
+                    if state.page != EditorPage::Modulation
+                        || !state.lfo_panel_bounds.contains(point)
+                    {
                         None
                     } else {
                         state
@@ -10967,6 +11235,7 @@ impl EditorView {
                 let lfo_integer_hit = {
                     let state = self.state.lock().unwrap();
                     if state.page == EditorPage::Modulation
+                        && state.lfo_panel_bounds.contains(point)
                         && state.lfo_integer_bounds.width > 0.
                         && state.lfo_integer_bounds.contains(point)
                     {
@@ -11346,7 +11615,9 @@ impl EditorView {
                                 .map(oscillator_hit_control_index)
                         })
                         .or_else(|| {
-                            if state.page != EditorPage::Modulation {
+                            if state.page != EditorPage::Modulation
+                                || !state.lfo_panel_bounds.contains(point)
+                            {
                                 return None;
                             }
                             state
@@ -11972,6 +12243,9 @@ impl EditorView {
         let state = self.state.lock().unwrap();
         LfoTestGeometry {
             page_button: state.lfo_page_bounds.center(),
+            panel_bounds: state.lfo_panel_bounds,
+            content_height: state.lfo_content_height,
+            scroll: state.lfo_scroll,
             choice_centers: state
                 .lfo_choice_bounds
                 .iter()
@@ -11993,6 +12267,7 @@ impl EditorView {
                 .iter()
                 .filter_map(|button| button.clone())
                 .collect(),
+            rate_display: state.lfo_rate_display.clone(),
             scalar_centers: state
                 .lfo_hit_regions
                 .iter()

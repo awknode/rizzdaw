@@ -287,6 +287,9 @@ fn editor_binding_forwards_osc1_pos_gestures_to_host_handler() {
 fn recording_editor(plugin: &ComWrapper<Plugin>) -> ComWrapper<editor::EditorView> {
     let view = ComWrapper::new(editor::EditorView::new(
         plugin.editor_scalar_adapter(),
+        plugin.host_tempo_bits.clone(),
+        plugin.host_transport_state.clone(),
+        plugin.host_tempo_revision.clone(),
         plugin.output_peak_meter.clone(),
         plugin.output_peak_revision.clone(),
         plugin.audition_router.clone(),
@@ -8782,6 +8785,56 @@ fn editor_matrix_two_column_compact_layout_coexists_with_lfo() {
         assert!(view.test_paint_has_text("Modulation matrix"));
         assert!(view.test_paint_has_text("effective +0.320"));
         assert!(view.test_paint_has_text("same as preset"));
+
+        let initial_lfo = view.test_lfo_geometry();
+        let maximum_lfo_scroll =
+            (initial_lfo.content_height - initial_lfo.panel_bounds.height).max(0.);
+        assert!(
+            maximum_lfo_scroll > 1.,
+            "compact two-column LFO content must overflow instead of disappearing"
+        );
+        assert_eq!(initial_lfo.scroll, 0.);
+        assert!(initial_lfo.integer_bounds.bottom() > initial_lfo.panel_bounds.bottom());
+        let wheel_point = initial_lfo.panel_bounds.center();
+        for _ in 0..3 {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: wheel_point.x.round() as i32,
+                y: wheel_point.y.round() as i32,
+                button: 5,
+                state: 0,
+            });
+        }
+        let scrolled_lfo = view.test_lfo_geometry();
+        assert!(
+            (scrolled_lfo.scroll - maximum_lfo_scroll).abs() < 0.01,
+            "wheel input must reach the clamped bottom of compact LFO content: scroll={} maximum={}", scrolled_lfo.scroll, maximum_lfo_scroll
+        );
+        assert!(scrolled_lfo.integer_bounds.bottom() <= scrolled_lfo.panel_bounds.bottom() + 0.01);
+        for _ in 0..3 {
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: wheel_point.x.round() as i32,
+                y: wheel_point.y.round() as i32,
+                button: 4,
+                state: 0,
+            });
+        }
+        assert_eq!(view.test_lfo_geometry().scroll, 0.);
+        let mut focus_scrolled_lfo = false;
+        for _ in 0..16 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+            if view.test_lfo_geometry().scroll > 0. {
+                focus_scrolled_lfo = true;
+                break;
+            }
+        }
+        assert!(
+            focus_scrolled_lfo,
+            "keyboard focus traversal must reveal overflowed compact LFO controls"
+        );
+
         assert_eq!(view.begin_scalar("matrix.1.depth"), kResultOk);
         assert_eq!(view.type_scalar("0.3201"), kResultOk);
         assert_eq!(view.commit_scalar(), kResultOk);
@@ -21140,7 +21193,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "lfo_sha256": "23e9789518bdad2d3848ad240576283c118f10038a573887c2b485b612dcc214",
             "mounted_geometry_exact": lfo_rate.mounted_geometry_exact,
             "rate_display_visible_exact": lfo_rate.rate_display_visible_exact,
-            "rate_context": "canonical default 120 BPM stopped presentation context; live host tempo/transport remains later PL-TIME work",
+            "rate_context": "canonical stopped presentation context; the increment evidence itself runs without a published host tempo and uses the shared default 120 BPM context, while valid host tempo is supplied only by the later nearest-sync inspection integration and playing transport/PPQ remains later PL-TIME work",
             "shared_focus_sequence_exact": lfo_rate.shared_focus_sequence_exact,
             "reverse_focus_exact": lfo_rate.reverse_focus_exact,
             "focus_path": [42, 43, 44, 45, 219, 220, 221, 222, 47],
@@ -21178,6 +21231,75 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_rate.pattern_coarse_disabled_fine_active_exact
                 && lfo_rate.pattern_fine_activation_exact
                 && lfo_rate.accessibility_contract_exact,
+            "max_abs_difference": 0.0
+        }));
+
+        let lfo_sync_preview = validate_lfo_sync_preview_contract();
+        assert!(
+            lfo_sync_preview.mounted_geometry_exact
+                && lfo_sync_preview.fixed_not_applicable_exact
+                && lfo_sync_preview.period_row_visible_exact
+                && lfo_sync_preview.unavailable_before_tempo_exact
+                && lfo_sync_preview.invalid_host_tempo_unavailable_exact
+                && lfo_sync_preview.valid_tempo_exact_match_exact
+                && lfo_sync_preview.transport_state_exact
+                && lfo_sync_preview.signed_error_tie_exact
+                && lfo_sync_preview.tempo60_exact_match_exact
+                && lfo_sync_preview.tempo_loss_unavailable_exact
+                && lfo_sync_preview.tempo_revision_refresh_exact
+                && lfo_sync_preview.accessibility_contract_exact
+                && lfo_sync_preview.inspection_readonly_nonmutation_exact
+                && lfo_sync_preview.host_event_count == 0,
+            "report LFO sync-preview case failed: {lfo_sync_preview:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_nearest_sync_preview_host_tempo_readonly",
+            "interface_input": "IF-RATEPAIR-54 + IF-SYNCPREVIEW-57 at PL-SYNCNEAR input J",
+            "interface_pin": "7e512fd4e2f97c3a1984f9b4fe2db8034e59b3a3",
+            "syncpreview_pin": "3ad3fb369f3a3fde161169da0c27bf76ae581ed6",
+            "consumable_vm_tree": "b7a1fc8d08dc388afd27095cc533f45cf1baa751",
+            "lfo_sha256": "e6f8e1640d6cea1c629eca120b1382acf0681cf3db8e11b7aa9bed964e9e872f",
+            "lfo_vector_object_canonical_json_sha256": "4742a58f0cec1aa75c48c60226215fd7f3aaf28d7cb2ade379917646b7cb5d4a",
+            "lfo_vector_matches_input_j": true,
+            "shared_consumption": "byte-exact shared lfo.rs plus selective paired-period/nearest-sync vector validation; unrelated future filter-interval scope in the same input tree remains unconsumed",
+            "mounted_geometry_exact": lfo_sync_preview.mounted_geometry_exact,
+            "fixed_not_applicable_exact": lfo_sync_preview.fixed_not_applicable_exact,
+            "period_row_visible_exact": lfo_sync_preview.period_row_visible_exact,
+            "unavailable_before_tempo_exact": lfo_sync_preview.unavailable_before_tempo_exact,
+            "invalid_host_tempo_unavailable_exact": lfo_sync_preview.invalid_host_tempo_unavailable_exact,
+            "valid_tempo_exact_match_exact": lfo_sync_preview.valid_tempo_exact_match_exact,
+            "transport_state_exact": lfo_sync_preview.transport_state_exact,
+            "signed_error_tie_exact": lfo_sync_preview.signed_error_tie_exact,
+            "tempo60_exact_match_exact": lfo_sync_preview.tempo60_exact_match_exact,
+            "tempo_loss_unavailable_exact": lfo_sync_preview.tempo_loss_unavailable_exact,
+            "tempo_revision_refresh_exact": lfo_sync_preview.tempo_revision_refresh_exact,
+            "accessibility_contract_exact": lfo_sync_preview.accessibility_contract_exact,
+            "inspection_readonly_nonmutation_exact": lfo_sync_preview.inspection_readonly_nonmutation_exact,
+            "host_event_count": lfo_sync_preview.host_event_count,
+            "fixtures": {
+                "fixed_default": "sync preview n/a · division active",
+                "initial_free_without_host_tempo": "sync preview unavailable · tempo unavailable",
+                "exact_120": "nearest sync 1/4 · exact",
+                "fixed_playing_120": "1/4 = 2.00 Hz at 120 BPM · transport playing",
+                "invalid_10": "sync preview unavailable · tempo unavailable",
+                "tie_120": "nearest sync 1/8 · +31.25 ms slower · tie→longer",
+                "exact_60": "nearest sync 1/8 · exact",
+                "after_tempo_loss": "sync preview unavailable · tempo unavailable"
+            },
+            "accessibility_surface": "the native host stores exact shared text/accessibility fields and paints the concise rows; OS screen-reader plumbing is not claimed",
+            "comparison": "the VST3 processor publishes only lock-free atomic host-tempo bits/revision from the real process context, the editor supplies valid current BPM and playing/stopped state to the cohesive shared LFO view while available, and when the newest process context has no usable canonical tempo the adapter composes the shared pure nearest-sync function with bpm=None rather than fabricating 120 BPM; nearest division, signed timing error, exact-match and tie policy come only from shared machine fields, tempo changes repaint through the atomic revision, and inspection emits no gestures, patch writes or host automation writes",
+            "passed": lfo_sync_preview.mounted_geometry_exact
+                && lfo_sync_preview.fixed_not_applicable_exact
+                && lfo_sync_preview.period_row_visible_exact
+                && lfo_sync_preview.unavailable_before_tempo_exact
+                && lfo_sync_preview.valid_tempo_exact_match_exact
+                && lfo_sync_preview.signed_error_tie_exact
+                && lfo_sync_preview.tempo60_exact_match_exact
+                && lfo_sync_preview.tempo_loss_unavailable_exact
+                && lfo_sync_preview.tempo_revision_refresh_exact
+                && lfo_sync_preview.accessibility_contract_exact
+                && lfo_sync_preview.inspection_readonly_nonmutation_exact
+                && lfo_sync_preview.host_event_count == 0,
             "max_abs_difference": 0.0
         }));
 
@@ -26680,6 +26802,24 @@ struct LfoRateIncrementValidation {
 }
 
 #[derive(Debug)]
+struct LfoSyncPreviewValidation {
+    mounted_geometry_exact: bool,
+    fixed_not_applicable_exact: bool,
+    period_row_visible_exact: bool,
+    unavailable_before_tempo_exact: bool,
+    invalid_host_tempo_unavailable_exact: bool,
+    valid_tempo_exact_match_exact: bool,
+    transport_state_exact: bool,
+    signed_error_tie_exact: bool,
+    tempo60_exact_match_exact: bool,
+    tempo_loss_unavailable_exact: bool,
+    tempo_revision_refresh_exact: bool,
+    accessibility_contract_exact: bool,
+    inspection_readonly_nonmutation_exact: bool,
+    host_event_count: usize,
+}
+
+#[derive(Debug)]
 struct FrequencyInspectionValidation {
     mounted_geometry_exact: bool,
     concise_visible_exact: bool,
@@ -27379,6 +27519,312 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
 #[cfg(not(target_os = "linux"))]
 fn validate_lfo_compact_cycle_spoken_preview() -> LfoCompactCycleValidation {
     unreachable!("native LFO compact-cycle validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("lfo1.sync", "1/4");
+        view.test_process_visual_timer();
+        let initial = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("mounted LFO rate display");
+        let mounted_geometry_exact = initial.bounds.width > 100.
+            && initial.periods.bounds.width > 100.
+            && initial.periods.bounds.height >= 18.
+            && initial.sync_preview.bounds.width > 100.
+            && initial.sync_preview.bounds.height >= 18.
+            && initial.periods.bounds.y > initial.bounds.y
+            && initial.sync_preview.bounds.y > initial.periods.bounds.y;
+        let fixed_not_applicable_exact = initial.sync_preview.state
+            == rizz_vm::forge::lfo::LfoSyncPreviewState::NotApplicable
+            && initial.sync_preview.text == "sync preview n/a · division active"
+            && view.test_paint_has_text("sync preview n/a · division active");
+        let period_row_visible_exact = initial.periods.text
+            == "period 960 ticks · 500 ms · exact grid"
+            && view.test_paint_has_text("period 960 ticks · 500 ms · exact grid");
+
+        let revision_before_playing = rig.plugin.host_tempo_revision.load(SeqCst);
+        let mut playing120 = continuous_transport_context(0, 0., 120.);
+        let _ = process_with_context(&rig.processor, null_mut(), 8, &mut playing120);
+        let revision_after_playing = rig.plugin.host_tempo_revision.load(SeqCst);
+        view.test_process_visual_timer();
+        let fixed_playing = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("playing fixed-division LFO rate display");
+        let transport_state_exact = fixed_playing.transport_state
+            == rizz_vm::forge::lfo::LfoTransportState::Playing
+            && fixed_playing.text == "1/4 = 2.00 Hz at 120 BPM · transport playing"
+            && fixed_playing
+                .accessibility_text
+                .contains("The transport is playing.")
+            && view.test_paint_has_text("1/4 = 2.00 Hz at 120 BPM · transport playing")
+            && revision_after_playing > revision_before_playing;
+        let _ = process(&rig.processor, null_mut(), 8);
+        view.test_process_visual_timer();
+
+        edit_scalar("lfo1.sync", "free");
+        edit_scalar("lfo1.rate", "2 Hz");
+        edit_scalar("lfo1.fine", "1");
+        view.test_process_visual_timer();
+        let unavailable_initial = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("free LFO rate display")
+            .sync_preview;
+        let unavailable_before_tempo_exact = unavailable_initial.state
+            == rizz_vm::forge::lfo::LfoSyncPreviewState::Unavailable
+            && unavailable_initial.bpm.is_none()
+            && unavailable_initial.division.is_none()
+            && unavailable_initial.text == "sync preview unavailable · tempo unavailable"
+            && unavailable_initial
+                .state_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("host tempo is unavailable"))
+            && view.test_paint_has_text("sync preview unavailable · tempo unavailable");
+
+        let patch_after_fixture = rig.plugin.control.lock().unwrap().patch_json.clone();
+        for _ in 0..5 {
+            let _ = process(&rig.processor, null_mut(), 8);
+            view.test_process_visual_timer();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            rig.plugin.control.lock().unwrap().patch_json,
+            patch_after_fixture
+        );
+        rig.recorder.0.borrow_mut().clear();
+        let revision_before = rig.plugin.host_tempo_revision.load(SeqCst);
+        let mut invalid10 = stopped_transport_context(0, 0., 10.);
+        process_into_context(
+            &rig.processor,
+            null_mut(),
+            8,
+            &mut [0.; 8],
+            &mut [0.; 8],
+            &mut invalid10,
+        );
+        let revision_after_invalid = rig.plugin.host_tempo_revision.load(SeqCst);
+        view.test_process_visual_timer();
+        let invalid_preview = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("invalid-tempo LFO rate display")
+            .sync_preview;
+        let invalid_host_tempo_unavailable_exact = invalid_preview.state
+            == rizz_vm::forge::lfo::LfoSyncPreviewState::Unavailable
+            && invalid_preview.bpm.is_none()
+            && invalid_preview.text == "sync preview unavailable · tempo unavailable"
+            && revision_after_invalid == revision_before;
+        let mut context120 = stopped_transport_context(0, 0., 120.);
+        let mut left = vec![0.; 8];
+        let mut right = vec![0.; 8];
+        process_into_context(
+            &rig.processor,
+            null_mut(),
+            8,
+            &mut left,
+            &mut right,
+            &mut context120,
+        );
+        let revision_after_120 = rig.plugin.host_tempo_revision.load(SeqCst);
+        view.test_process_visual_timer();
+        let valid120 = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("valid-tempo LFO rate display");
+        let sync120 = &valid120.sync_preview;
+        let valid_tempo_exact_match_exact = sync120.state
+            == rizz_vm::forge::lfo::LfoSyncPreviewState::Available
+            && sync120.bpm == Some(120.)
+            && sync120.division.as_deref() == Some("1/4")
+            && sync120.division_ticks == Some(960)
+            && sync120.error_ticks == Some(0.)
+            && sync120.error_seconds == Some(0.)
+            && sync120.exact_match
+            && !sync120.tie
+            && sync120.text == "nearest sync 1/4 · exact"
+            && valid120.periods.text == "period 960 ticks · 500 ms · exact at tempo"
+            && view.test_paint_has_text("nearest sync 1/4 · exact");
+
+        let valid_tempo_host_events_empty = rig.recorder.0.borrow().is_empty();
+        edit_scalar("lfo1.rate", "4.571428571428571 Hz");
+        let tie_fixture_write_exact = rig.recorder.0.borrow().as_slice()
+            == [(3, 0, f64::from(RestartFlags_::kParamValuesChanged))];
+        rig.recorder.0.borrow_mut().clear();
+        view.test_process_visual_timer();
+        let tie = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("tie LFO rate display")
+            .sync_preview;
+        let signed_error_tie_exact = tie.state
+            == rizz_vm::forge::lfo::LfoSyncPreviewState::Available
+            && tie.division.as_deref() == Some("1/8")
+            && tie.division_ticks == Some(480)
+            && tie.error_ticks.is_some_and(|error| (error - 60.).abs() < 1e-9)
+            && tie
+                .error_seconds
+                .is_some_and(|error| (error - 0.03125).abs() < 1e-12)
+            && tie.error_text.as_deref() == Some("+31.25 ms")
+            && tie.tie
+            && tie.tie_policy == "ties select the longer/slower division"
+            && tie.text == "nearest sync 1/8 · +31.25 ms slower · tie→longer"
+            && view.test_paint_has_text("nearest sync 1/8 · +31.25 ms slower · tie→longer");
+
+        let tie_inspection_host_events_empty = rig.recorder.0.borrow().is_empty();
+        edit_scalar("lfo1.rate", "2 Hz");
+        let reset_fixture_write_exact = rig.recorder.0.borrow().as_slice()
+            == [(3, 0, f64::from(RestartFlags_::kParamValuesChanged))];
+        rig.recorder.0.borrow_mut().clear();
+        view.test_process_visual_timer();
+        let mut context60 = stopped_transport_context(0, 0., 60.);
+        process_into_context(
+            &rig.processor,
+            null_mut(),
+            8,
+            &mut left,
+            &mut right,
+            &mut context60,
+        );
+        let revision_after_60 = rig.plugin.host_tempo_revision.load(SeqCst);
+        view.test_process_visual_timer();
+        let valid60 = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("60 BPM LFO rate display");
+        let sync60 = &valid60.sync_preview;
+        let tempo60_exact_match_exact = sync60.state
+            == rizz_vm::forge::lfo::LfoSyncPreviewState::Available
+            && sync60.bpm == Some(60.)
+            && sync60.division.as_deref() == Some("1/8")
+            && sync60.division_ticks == Some(480)
+            && sync60.exact_match
+            && sync60.text == "nearest sync 1/8 · exact"
+            && valid60.periods.text == "period 480 ticks · 500 ms · exact at tempo"
+            && view.test_paint_has_text("nearest sync 1/8 · exact")
+            && view.test_paint_has_text("period 480 ticks · 500 ms · exact at tempo");
+
+        let _ = process(&rig.processor, null_mut(), 8);
+        let revision_after_loss = rig.plugin.host_tempo_revision.load(SeqCst);
+        view.test_process_visual_timer();
+        let unavailable_after_loss = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("tempo-loss LFO rate display")
+            .sync_preview;
+        let tempo_loss_unavailable_exact = unavailable_after_loss.state
+            == rizz_vm::forge::lfo::LfoSyncPreviewState::Unavailable
+            && unavailable_after_loss.bpm.is_none()
+            && unavailable_after_loss.division.is_none()
+            && unavailable_after_loss.error_ticks.is_none()
+            && unavailable_after_loss.text == "sync preview unavailable · tempo unavailable"
+            && view.test_paint_has_text("sync preview unavailable · tempo unavailable");
+        let tempo_revision_refresh_exact = revision_after_120 > revision_before
+            && revision_after_60 > revision_after_120
+            && revision_after_loss > revision_after_60;
+
+        let accessibility_contract_exact = [sync120, &tie, &unavailable_after_loss]
+            .into_iter()
+            .all(|preview| {
+                !preview.accessibility_text.is_empty()
+                    && preview.accessibility_text.contains("does not modify the patch")
+            })
+            && sync120
+                .accessibility_text
+                .contains("exactly matches the effective free-running period")
+            && tie
+                .accessibility_text
+                .contains("positive error means slower and negative error means faster")
+            && tie.accessibility_text.contains("exactly halfway")
+            && unavailable_after_loss
+                .accessibility_text
+                .contains("No division or timing error is approximated");
+        let host_event_count = rig.recorder.0.borrow().len();
+        let inspection_readonly_nonmutation_exact = host_event_count == 0
+            && valid_tempo_host_events_empty
+            && tie_fixture_write_exact
+            && tie_inspection_host_events_empty
+            && reset_fixture_write_exact
+            && rig.plugin.control.lock().unwrap().patch_json == patch_after_fixture;
+
+        let validation = LfoSyncPreviewValidation {
+            mounted_geometry_exact,
+            fixed_not_applicable_exact,
+            period_row_visible_exact,
+            unavailable_before_tempo_exact,
+            invalid_host_tempo_unavailable_exact,
+            valid_tempo_exact_match_exact,
+            transport_state_exact,
+            signed_error_tie_exact,
+            tempo60_exact_match_exact,
+            tempo_loss_unavailable_exact,
+            tempo_revision_refresh_exact,
+            accessibility_contract_exact,
+            inspection_readonly_nonmutation_exact,
+            host_event_count,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
+    unreachable!("native LFO sync-preview validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lfo_sync_preview_host_tempo_readonly_contract() {
+    let validation = validate_lfo_sync_preview_contract();
+    assert!(
+        validation.mounted_geometry_exact
+            && validation.fixed_not_applicable_exact
+            && validation.period_row_visible_exact
+            && validation.unavailable_before_tempo_exact
+            && validation.invalid_host_tempo_unavailable_exact
+            && validation.valid_tempo_exact_match_exact
+            && validation.transport_state_exact
+            && validation.signed_error_tie_exact
+            && validation.tempo60_exact_match_exact
+            && validation.tempo_loss_unavailable_exact
+            && validation.tempo_revision_refresh_exact
+            && validation.accessibility_contract_exact
+            && validation.inspection_readonly_nonmutation_exact
+            && validation.host_event_count == 0,
+        "LFO sync-preview validation failed: {validation:?}"
+    );
 }
 
 #[cfg(target_os = "linux")]

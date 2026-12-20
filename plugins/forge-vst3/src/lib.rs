@@ -3,6 +3,7 @@
 //! only the host ABI, MIDI identity mapping, state persistence and scheduling.
 #![cfg_attr(windows, allow(clippy::unnecessary_cast))]
 
+use rizz_core::time::TempoBpm;
 use rizz_dsp::forge::{params::DESCRIPTORS, presets};
 use rizz_engine::forge_live::{
     ALL_NOTES_OFF, AdapterEvent, AutomationBlock, BEND, ControlState, Generation,
@@ -167,6 +168,14 @@ struct Plugin {
     // serialized outside the audio callback; audio consumes fixed-size commands
     // without allocation, locks or wall-clock timing.
     audition_router: Arc<audition::AuditionRouter>,
+    // Latest host tempo/transport context for read-only editor inspection. The
+    // audio callback publishes only atomics: zero tempo bits means no tempo
+    // observed yet and NaN means the newest host context explicitly has no
+    // usable canonical tempo; transport state 0/1/2 means unavailable,
+    // stopped or playing.
+    host_tempo_bits: Arc<AtomicU64>,
+    host_transport_state: Arc<AtomicU64>,
+    host_tempo_revision: Arc<AtomicU64>,
     // Lock-free measured-output channel. Audio publishes block peaks only;
     // the control-side program worker owns the single per-instance meter.
     output_peak_feed: OutputPeakFeed,
@@ -848,6 +857,9 @@ impl Plugin {
             structural_published,
             local_edit_published: Arc::new(AtomicU64::new(u64::MAX)),
         };
+        let host_tempo_bits = Arc::new(AtomicU64::new(0));
+        let host_transport_state = Arc::new(AtomicU64::new(0));
+        let host_tempo_revision = Arc::new(AtomicU64::new(0));
         let output_peak_feed = OutputPeakFeed::new();
         let output_peak_meter = Arc::new(Mutex::new(OutputPeakMeter::default()));
         let output_peak_revision = Arc::new(AtomicU64::new(0));
@@ -899,6 +911,9 @@ impl Plugin {
             automation_revision_mask: AtomicU32::new(0),
             scalar_adapters: Mutex::new(Vec::new()),
             audition_router: Arc::new(audition::AuditionRouter::new()),
+            host_tempo_bits,
+            host_transport_state,
+            host_tempo_revision,
             output_peak_feed,
             output_peak_meter,
             output_peak_revision,
