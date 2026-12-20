@@ -270,7 +270,7 @@ pub(super) fn onset_entry(s: &mut Studio, tx: &mut Tx) {
         target: Some(target),
         edit: TextEdit::new(format!("0 {end}")),
         message: s.notice.clone(),
-        error: false,
+        ..Default::default()
     };
     tx.focus("notes-onsets-entry", false);
     tx.select_all_text("notes-onsets-entry");

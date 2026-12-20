@@ -1985,6 +1985,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let vp = viewport(s, clip, &grid);
     let (bar, low, zoom) = (vp.bar, vp.low, vp.zoom);
     let selected = selected_note_index(s, clip);
+    let ghosts = if repeating {
+        length::preview(s, &grid)
+    } else {
+        None
+    };
+    let mut preview_caption = ghosts
+        .as_deref()
+        .and_then(|notes| length::preview_caption(s, notes));
     if !tiers.slim {
         toolbar = toolbar.child(
             toolbar_wire(
@@ -2048,6 +2056,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     p.accent,
                 )
                 .absolute(summary_x, 10. * u),
+            );
+        } else if (w < 1400. * u || tiers.cramped)
+            && let Some((short, full)) = preview_caption.take()
+        {
+            // At 1100 pt the lower strip has just 18 pt between step and
+            // velocity controls. Use the passive count slot, never the edge action.
+            panel = panel.child(
+                p.label(short, 12., 600., p.accent)
+                    .key("notes-preview-header")
+                    .label(full.clone())
+                    .help(full)
+                    .size(available, 18. * u)
+                    .truncate()
+                    .absolute(summary_x, 17. * u),
             );
         } else {
             panel = panel.child(
@@ -2916,10 +2938,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     });
     // The end is inclusive here: the stopped cursor sits exactly on the clip
     // end, and hiding the marker there would erase the visible stop.
-    let mut preview_caption = None;
     if repeating {
-        if let Some(copies) = length::preview(s, &grid) {
-            preview_caption = length::preview_caption(s, &copies);
+        if let Some(copies) = ghosts {
             for (i, n) in copies.iter().enumerate() {
                 let Some(row) = n.key.checked_sub(low).filter(|&r| r < rows) else {
                     continue;

@@ -293,6 +293,16 @@ fn repeat_notes_velocity_preview_rejects_one_outlier_before_writing() -> anyhow:
     key(&mut rt, rune::Key::Command('a'));
     rt.paste("2 1 -5");
     rt.frame(0.016);
+    let header = rt
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("notes-preview-header"))
+        .unwrap();
+    assert!(
+        header.rect[2] >= 160.,
+        "velocity ranges must fit: {:?}",
+        header.rect
+    );
     assert!(rt.elements().iter().any(|e| !e.exiting
         && matches!(
             e.text.as_deref(),
