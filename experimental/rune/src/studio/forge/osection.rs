@@ -19,7 +19,7 @@ use rune::{El, Phase, Shape, canvas, col, el, row, text};
 /// Deep-editor group indexes 1..=2 are oscillators 1..=2, matching the
 /// canonical section ordering the pager already uses.
 pub(super) fn oscillator_number(section: usize) -> Option<usize> {
-    (1..=2).contains(&section).then(|| section)
+    (1..=2).contains(&section).then_some(section)
 }
 
 /// Height the sound page must allocate for the cohesive section at this
@@ -232,11 +232,9 @@ pub(super) fn view(
             d,
             &cv.caption,
             t,
-            cv.bounds.width,
-            cv.bounds.height,
+            (cv.bounds.width, cv.bounds.height),
             lane_cursor(cv.focus_order - 1),
-            state,
-            dock,
+            (state, dock),
         )
         .key(format!("forge-tile-{}", d.key))
     };

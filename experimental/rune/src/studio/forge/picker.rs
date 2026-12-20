@@ -351,7 +351,7 @@ pub(crate) fn view(s: &Studio, target: Target, t: Tokens, w: f32, h: f32) -> El 
                             activate_row(s, target, match_index, &expected_key, tx);
                             return true;
                         }
-                        picker_key(s, target, &ev, tx)
+                        picker_key(s, target, ev, tx)
                     });
                 list = list.child(if ready { face.focusable(true) } else { face });
             }

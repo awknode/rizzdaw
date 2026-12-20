@@ -492,9 +492,8 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         })
     } else {
         match e.page {
-            Page::Sound => {
-                controls::view(s, &e.draft, &e.viz, t, bw, bh, ready, &dock).key("forge-sound-page")
-            }
+            Page::Sound => controls::view(s, &e.draft, &e.viz, t, (bw, bh), ready, &dock)
+                .key("forge-sound-page"),
             Page::Matrix => {
                 matrix::view(s, &e.draft, t, bw, bh, ready, &dock).key("forge-matrix-page")
             }

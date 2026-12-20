@@ -293,11 +293,9 @@ pub(super) fn view(
             d,
             &cv.caption,
             t,
-            cv.bounds.width,
-            cv.bounds.height,
+            (cv.bounds.width, cv.bounds.height),
             lane_cursor(cv.focus_order - 1),
-            state,
-            dock,
+            (state, dock),
         )
         .key(format!("forge-tile-{}", d.key))
     };
@@ -328,11 +326,9 @@ pub(super) fn view(
                     d,
                     &super::controls::concise_caption(d.key),
                     t,
-                    size,
-                    h,
+                    (size, h),
                     lane_cursor(index),
-                    state,
-                    dock,
+                    (state, dock),
                 )
                 .key(format!("forge-tile-{}", d.key)),
             );

@@ -283,11 +283,9 @@ pub(super) fn view(
             d,
             &cv.caption,
             t,
-            cv.bounds.width,
-            cv.bounds.height,
+            (cv.bounds.width, cv.bounds.height),
             cursor,
-            state,
-            dock,
+            (state, dock),
         )
         .key(format!("forge-tile-{}", d.key))
     };

@@ -150,11 +150,9 @@ pub(super) fn view(s: &Studio, draft: &Draft, t: Tokens, w: f32, enabled: bool, 
             d,
             &lane.caption,
             t,
-            lane.bounds.width,
-            lane.bounds.height,
+            (lane.bounds.width, lane.bounds.height),
             cursor(lane.focus_order, lane.enabled),
-            state,
-            dock,
+            (state, dock),
         )
         .key(format!("forge-tile-{}", d.key));
         if lane.activity == VoiceControlActivity::Inactive {

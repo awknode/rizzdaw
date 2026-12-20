@@ -191,10 +191,9 @@ fn knob(
     t: Tokens,
     target: Target,
     d: &'static Descriptor,
-    (x, label): (f64, &str),
+    (x, label, modulated): (f64, &str, &str),
     size: f32,
     cursor: Option<Cursor>,
-    modulated: &str,
     dock: &Dock,
 ) -> El {
     let colors = fx::PedalColors {
@@ -414,11 +413,9 @@ pub(super) fn tile(
     d: &'static Descriptor,
     caption: &str,
     t: Tokens,
-    w: f32,
-    h: f32,
+    (w, h): (f32, f32),
     cursor: Option<Cursor>,
-    state: &State,
-    dock: &Dock,
+    (state, dock): (&State, &Dock),
 ) -> El {
     let target = draft.target();
     let value = draft.value(d.key).unwrap_or_default();
@@ -470,10 +467,9 @@ pub(super) fn tile(
             t,
             target,
             d,
-            (x.unwrap_or_default(), &label),
+            (x.unwrap_or_default(), &label, &modulated),
             size,
             cursor,
-            &modulated,
             dock,
         ))
         .child(if let Some(edit) = entry {
@@ -612,8 +608,7 @@ pub(super) fn view(
     draft: &Draft,
     viz: &super::viz::Cache,
     t: Tokens,
-    w: f32,
-    h: f32,
+    (w, h): (f32, f32),
     enabled: bool,
     dock: &Dock,
 ) -> El {
@@ -759,11 +754,9 @@ pub(super) fn view(
                     d,
                     &concise_caption(d.key),
                     t,
-                    width,
-                    height,
+                    (width, height),
                     cursor,
-                    state,
-                    dock,
+                    (state, dock),
                 )
                 .key(format!("forge-tile-{}", d.key)),
             );

@@ -464,11 +464,9 @@ pub(super) fn view(
             d,
             &lane.caption,
             t,
-            size.width,
-            size.height,
+            (size.width, size.height),
             cur,
-            state,
-            dock,
+            (state, dock),
         )
         .key(format!("forge-tile-{}", d.key));
         if lane.activity == LfoControlActivity::Inactive {

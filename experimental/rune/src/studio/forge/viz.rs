@@ -22,12 +22,13 @@ pub(super) struct Cache {
     workers: [Option<JoinHandle<Frames>>; 2],
     filters: [Option<(Response, Vec<f32>)>; 2],
     envelopes: [Option<(EnvelopeShape, Vec<f32>)>; 3],
-    lfos: [Option<(LfoKey, Vec<f32>, Option<Vec<f32>>)>; 4],
+    lfos: [Option<LfoPlot>; 4],
 }
 
 /// LfoShape carries no equality; the plotted output derives entirely from the
 /// shape plus the point count, so identity plus revision is the cache key.
 type LfoKey = (usize, u64);
+type LfoPlot = (LfoKey, Vec<f32>, Option<Vec<f32>>);
 
 impl Cache {
     /// A frames table is still building: the poll chain must keep waking so
@@ -215,10 +216,8 @@ fn env_handle(
     key_time: Option<&'static str>,
     key_level: Option<&'static str>,
     caption: &'static str,
-    cx: f32,
-    cy: f32,
-    width: f32,
-    total_s: f32,
+    (cx, cy): (f32, f32),
+    (width, total_s): (f32, f32),
     t: Tokens,
 ) -> El {
     let dot = el().size(7., 7.).radius(3.5).fill(t.text).child(
@@ -349,10 +348,8 @@ fn env_editable(plot_el: El, draft: &Draft, n: usize, width: f32, height: f32, t
             Some(key("attack")),
             None,
             "attack time",
-            x_attack,
-            y_peak,
-            width,
-            total,
+            (x_attack, y_peak),
+            (width, total),
             t,
         ))
         .child(env_handle(
@@ -360,10 +357,8 @@ fn env_editable(plot_el: El, draft: &Draft, n: usize, width: f32, height: f32, t
             Some(key("decay")),
             Some(key("sustain")),
             "decay time and sustain level",
-            x_decay,
-            y_sustain,
-            width,
-            total,
+            (x_decay, y_sustain),
+            (width, total),
             t,
         ))
         .child(env_handle(
@@ -371,10 +366,8 @@ fn env_editable(plot_el: El, draft: &Draft, n: usize, width: f32, height: f32, t
             Some(key("release")),
             None,
             "release time",
-            x_release,
-            y_sustain,
-            width,
-            total,
+            (x_release, y_sustain),
+            (width, total),
             t,
         ))
 }

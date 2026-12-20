@@ -60,8 +60,16 @@ fn item(
         active: true,
     });
     let width = if compact { 136. } else { 144. };
-    let rotary = tile(draft, d, &view.caption, t, width, 98., cursor, state, dock)
-        .key(format!("forge-tile-{}", d.key));
+    let rotary = tile(
+        draft,
+        d,
+        &view.caption,
+        t,
+        (width, 98.),
+        cursor,
+        (state, dock),
+    )
+    .key(format!("forge-tile-{}", d.key));
 
     let mut detail = col()
         .gap(1.)
