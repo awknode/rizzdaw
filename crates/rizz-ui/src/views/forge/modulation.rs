@@ -330,13 +330,11 @@ impl Editor {
 
     fn lfo_sync_to_free_control(&mut self, ui: &mut Ui, d: &mut Draft, number: usize) {
         let index = number - 1;
-        let bpm = self.lfo_rate_context.bpm;
+        let bpm = self
+            .lfo_rate_context_host_supplied
+            .then_some(self.lfo_rate_context.bpm);
         if let Some(conversion) = self.lfo_sync_to_free[index].clone() {
-            let view = conversion.view(
-                d,
-                Some(bpm),
-                forge_control::LogicalRect::new(0., 0., 104., 18.),
-            );
+            let view = conversion.view(d, bpm, forge_control::LogicalRect::new(0., 0., 104., 18.));
             ui.horizontal(|ui| {
                 let button = egui::Button::new(RichText::new(&view.text).size(9.5))
                     .min_size(vec2(104., 18.));
@@ -350,7 +348,7 @@ impl Editor {
                     &spoken_help,
                 );
                 if response.clicked() {
-                    match conversion.commit(d, Some(bpm)) {
+                    match conversion.commit(d, bpm) {
                         Ok(true) => {
                             self.lfo_sync_to_free[index] = None;
                             self.error = None;
@@ -381,7 +379,7 @@ impl Editor {
             return;
         }
 
-        match LfoSyncToFreeConversion::capture(d, number, Some(bpm)) {
+        match LfoSyncToFreeConversion::capture(d, number, bpm) {
             Ok(preview) => {
                 let text = format!("→ free {:.2} Hz", preview.target_base_hz);
                 let button =

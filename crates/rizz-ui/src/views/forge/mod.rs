@@ -145,6 +145,7 @@ pub struct Editor {
     audition_cancelled_pointer_ids: std::collections::HashSet<egui::Id>,
     audition_latched_hold: Option<(egui::Id, AuditionHoldToken)>,
     lfo_rate_context: LfoRateContext,
+    lfo_rate_context_host_supplied: bool,
     lfo_sync_to_free: [Option<LfoSyncToFreeConversion>; 4],
     lfo: usize,
     env: usize,
@@ -184,11 +185,22 @@ fn keybed_overlay_color(fill: Color32) -> Color32 {
 impl Editor {
     /// Update the host-supplied musical tempo and transport state used for
     /// fixed-division LFO rate conversion. Hosts with a live transport should
-    /// call this whenever either changes before rendering; the default is the
-    /// canonical 120 BPM stopped project state, not a substitute for live host
-    /// context.
+    /// call this whenever either changes before rendering. The default display
+    /// context is the canonical 120 BPM stopped project state, but conversion
+    /// writes treat tempo as unavailable until this method supplies the real
+    /// host tempo; otherwise a synchronized-to-free commit could preserve the
+    /// wrong period in projects away from 120 BPM.
     pub fn set_lfo_rate_context(&mut self, rate_context: LfoRateContext) {
         self.lfo_rate_context = rate_context;
+        self.lfo_rate_context_host_supplied = true;
+    }
+
+    /// Mark host tempo as unavailable and restore the display-only default
+    /// context. Captured synchronized-to-free previews then refuse commit
+    /// instead of treating the fallback display tempo as real host evidence.
+    pub fn clear_lfo_rate_context(&mut self) {
+        self.lfo_rate_context = LfoRateContext::default();
+        self.lfo_rate_context_host_supplied = false;
     }
 
     /// Opt in to rendering custom-preset capture controls. Hosts must only

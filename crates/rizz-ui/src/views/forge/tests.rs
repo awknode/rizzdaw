@@ -3170,8 +3170,39 @@ fn lfo_period_exact_entry_commits_free_rate_and_rejects_invalid_suffix() {
 }
 
 #[test]
-fn lfo_sync_to_free_preview_commits_one_atomic_period_preserving_edit() {
+fn lfo_sync_to_free_requires_host_supplied_tempo_before_conversion() {
     let mut h = mod_harness(fixture());
+    h.run_steps(4);
+    let opening = h.state().1.patch().clone();
+    let opening_revision = h.state().1.edit_revision();
+    let preview = h.get_by_label("lfo1 synchronized-to-free conversion preview");
+    assert!(preview.accesskit_node().is_disabled());
+    assert!(
+        preview
+            .accesskit_node()
+            .value()
+            .is_some_and(|value| value.contains("tempo is unavailable"))
+    );
+    preview.click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(h.state().1.edit_revision(), opening_revision);
+}
+
+#[test]
+fn lfo_sync_to_free_preview_commits_one_atomic_period_preserving_edit() {
+    let mut editor = Editor {
+        page: Page::Mod,
+        ..Editor::default()
+    };
+    editor.set_lfo_rate_context(
+        crate::vm::forge::lfo::LfoRateContext::new(
+            120.,
+            crate::vm::forge::lfo::LfoTransportState::Stopped,
+        )
+        .unwrap(),
+    );
+    let mut h = mod_harness_with_editor(fixture(), editor);
     h.run_steps(4);
     let opening = h.state().1.patch().clone();
     let opening_revision = h.state().1.edit_revision();
@@ -3212,7 +3243,18 @@ fn lfo_sync_to_free_preview_commits_one_atomic_period_preserving_edit() {
 
 #[test]
 fn lfo_sync_to_free_rejects_changed_tempo_cancel_and_overflow_before_write() {
-    let mut h = mod_harness(fixture());
+    let mut editor = Editor {
+        page: Page::Mod,
+        ..Editor::default()
+    };
+    editor.set_lfo_rate_context(
+        crate::vm::forge::lfo::LfoRateContext::new(
+            120.,
+            crate::vm::forge::lfo::LfoTransportState::Stopped,
+        )
+        .unwrap(),
+    );
+    let mut h = mod_harness_with_editor(fixture(), editor);
     h.run_steps(4);
     let opening = h.state().1.patch().clone();
     let opening_revision = h.state().1.edit_revision();
