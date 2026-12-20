@@ -7,9 +7,10 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
 | LX-VOICEBOUND-169 | Trace retriggers and stolen pedal voices to exact source indices and first divergent sample, checking allocation guards. |
 | LX-CUEFADE-182 | Compare smooth edge windows against abrupt cue entry, including held material, cancellation and short selections. |
-| LX-CUETICKET-185 | Carry worker identity through renderer ownership, veto even silent transport commands and preserve the actual Stop ramp. |
+| LX-VOICING-190 | Preserve every inversion through gated and slipped carry; compare ghost pitches against grouped edits at MIDI limits. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
-| LX-FREEZE-124 | Follow existing thaw metadata and direct rack ownership → determine dependency closure and tail span → offline parity, lower active work and original MIDI on thaw. |
+| LX-THAWPATH-191 | Stress cold thaw across collection, missing pattern media and nested routing; prove old saves remain independent and recoverable. |
+| LX-NOTETIME-192 | Use sample-clock placement for release, partial and hidden-note duration; integrate per-degree row labels at stable grid geometry. |
 | LX-GLIDEPAIR-186 | Profile independently known moving partials before, during and after peak coalescence and splitting. |
 | LX-CUTPRE-188 | Extend bounded offline drain to pre-fader planes independently of speculative exchange; prove automation and send gain clocks against the serial renderer. |
 | LX-TITLE-187 | Bring exact clip renaming to combined Studio with stale-session guards and source preservation. |
