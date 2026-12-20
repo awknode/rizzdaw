@@ -20,6 +20,7 @@ enum Product {
 struct Destination {
     path: TextEdit,
     doc: std::sync::Weak<rizz_core::Document>,
+    revision: u64,
     rate: u32,
     depth: WavDepth,
     range: WavRange,
@@ -29,6 +30,7 @@ struct Destination {
 impl Destination {
     fn current(&self, s: &Studio) -> bool {
         self.doc.ptr_eq(&Arc::downgrade(s.song.doc()))
+            && self.revision == s.song.ctl.document_revision()
             && self.rate == s.song.ctl.render_rate()
             && self.depth == s.output.depth
             && Some(self.range) == range(s)
@@ -36,10 +38,30 @@ impl Destination {
     }
 }
 
+// A completed measurement belongs to the render snapshot. The user can
+// adjust gain, change range, or undo while the worker drains its last block.
+struct RenderStamp {
+    revision: u64,
+    gain: f32,
+    rate: u32,
+    range: WavRange,
+    depth: WavDepth,
+}
+
+impl RenderStamp {
+    fn matches(&self, s: &Studio) -> bool {
+        self.revision == s.song.ctl.document_revision()
+            && self.rate == s.song.ctl.render_rate()
+            && Some(self.range) == range(s)
+            && self.depth == s.output.depth
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     job: Option<JoinHandle<anyhow::Result<PathBuf>>>,
     progress: ExportProgress,
+    stamp: Option<RenderStamp>,
     choosing: bool,
     product: Product,
     manual: Option<Destination>,
@@ -200,6 +222,7 @@ fn choose(s: &mut Studio, tx: &mut Tx, product: Product, manual: bool) {
     let entry = Destination {
         path,
         doc,
+        revision: s.song.ctl.document_revision(),
         rate,
         depth,
         range: requested,
@@ -300,6 +323,13 @@ fn start(s: &mut Studio, path: &Path, range: WavRange, depth: WavDepth) {
     match job {
         Ok(job) => {
             let message = progress_text(&progress);
+            s.output.stamp = (s.output.product != Product::Stems).then(|| RenderStamp {
+                revision: ctl.document_revision(),
+                gain: ctl.project().master().volume_db().get(),
+                rate: ctl.render_rate(),
+                range,
+                depth,
+            });
             s.output.job = Some(job);
             s.output.progress = progress;
             s.output.manual = None;
@@ -366,8 +396,35 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     true
 }
 
+fn master_preview(s: &Studio) -> (String, String, bool) {
+    if let Some(entry) = &s.output.manual {
+        if !entry.current(s) {
+            let text = "Mix or range changed · choose the destination again".to_owned();
+            return (text.clone(), text, true);
+        }
+        if s.output.product == Product::Stems {
+            let text = "Source stems bypass master inserts and master gain.".to_owned();
+            return (text.clone(), text, false);
+        }
+    }
+    let gain = s.song.doc().master().volume_db().get();
+    let (caption, detail, warning) = super::mix::ceiling_caption(s.song.ctl.master_ceiling(), gain);
+    let advice = if warning {
+        " · lower master gain to avoid clipping"
+    } else {
+        ""
+    };
+    (
+        format!("Current stereo mix · {caption} · master {gain:+.2} dB{advice}"),
+        detail,
+        warning,
+    )
+}
+
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
+    let available = (w - 64. * u).max(0.);
+    let (preview, detail, warning) = master_preview(s);
     let mut panel = el()
         .size(w, h)
         .fill(p.panel)
@@ -376,13 +433,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(32. * u, 26. * u),
         )
         .child(
-            p.label(
-                "Render the master to one WAV, or bounce each source track with clips into a new folder.",
-                14.,
-                500.,
-                p.dim,
-            )
-            .absolute(32. * u, 70. * u),
+            p.label(preview, 14., 600., if warning { p.accent } else { p.ink })
+                .key("export-master-preview")
+                .label(detail.clone())
+                .help(detail)
+                .w(available)
+                .truncate()
+                .absolute(32. * u, 70. * u),
         );
     for (i, (key, title)) in [
         ("song", "Full song"),
@@ -485,17 +542,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(32. * u, 418. * u),
         );
-    let available = (w - 64. * u).max(0.);
     if !s.output.message.is_empty() {
+        let rendered = s.output.message.starts_with("Rendered in ");
+        let message = if rendered && let Some(stamp) = &s.output.stamp {
+            let label = if stamp.matches(s) {
+                "Rendered master"
+            } else {
+                "Earlier mix"
+            };
+            format!("{label} {:+.2} dB gain · {}", stamp.gain, s.output.message)
+        } else {
+            s.output.message.clone()
+        };
         let mut status = p
-            .label(s.output.message.clone(), 14., 650., p.accent)
+            .label(message, 14., 650., p.accent)
             .key("export-status")
             .w(available)
             .max_lines(2)
             .absolute(32. * u, 346. * u);
-        if s.output.message.starts_with("Rendered in ")
-            && let Some(phases) = s.output.progress.completed_phases()
-        {
+        if rendered && let Some(phases) = s.output.progress.completed_phases() {
             let [setup, render, save, publish] = phases.map(|d| d.as_secs_f64());
             let detail = s.output.progress.completed_master().filter(|m| m.peak > 0.).map_or_else(String::new, |m| {
                 format!("Master sample peak {:+.3} dBFS before output clamp · {} clipped channel samples. Master gain follows inserts including the limiter.\n", 20. * m.peak.log10(), m.clipped)
@@ -639,6 +704,51 @@ mod tests {
         let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
         rt.frame(0.);
         Ok(rt)
+    }
+
+    #[test]
+    fn master_ceiling_confirmation_tracks_gain_and_rejects_undo_reuse() -> anyhow::Result<()> {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        let mut rt = runtime()?;
+        rt.update(|s, _| {
+            let ctl = &mut s.song.ctl;
+            let end = ctl.project().master().devices().len();
+            ctl.insert_builtin(DeviceTarget::Master, end, BuiltinKind::Limiter)
+                .unwrap();
+            ctl.set_master_volume(6.).unwrap();
+        });
+        rt.frame(0.016);
+        let preview = |rt: &Runtime<Studio>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("export-master-preview"))
+                .unwrap()
+                .text
+                .clone()
+                .unwrap()
+        };
+        assert!(preview(&rt).contains("Est +5.00 dB"));
+        rt.click("bounce-stems-path");
+        rt.frame(0.016);
+        assert!(preview(&rt).contains("bypass master"));
+        rt.click("cancel-export");
+        rt.frame(0.016);
+        rt.click("deliver-path");
+        rt.frame(0.016);
+        assert!(preview(&rt).contains("lower master gain"));
+        let doc = rt.state.song.doc().clone();
+        rt.update(|s, _| {
+            s.song.ctl.set_master_volume(-6.).unwrap();
+            assert!(s.song.ctl.undo().unwrap());
+        });
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        assert!(preview(&rt).contains("changed"));
+        rt.click("confirm-export");
+        rt.frame(0.016);
+        assert!(!rt.state.output.busy() && rt.state.output.manual.is_none());
+        assert!(rt.state.output.message.contains("changed"));
+        Ok(())
     }
 
     #[test]

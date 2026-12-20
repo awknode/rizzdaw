@@ -60,6 +60,47 @@ fn timer_repaints_worker_status_without_input() -> anyhow::Result<()> {
 }
 
 #[test]
+fn master_ceiling_measurement_keeps_the_rendered_gain_after_edits() -> anyhow::Result<()> {
+    let mut rt = runtime()?;
+    rt.poll = Some(crate::poll);
+    rt.state.song.ctl.set_master_volume(-6.)?;
+    rt.state.song.ctl.set_loop(Some((240, 480)), true)?;
+    rt.click("range-loop");
+    rt.click("render");
+    let path = std::env::temp_dir().join(format!("gain-{}.wav", rizz_core::ProjectId::new()));
+    rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    rt.frame(0.016);
+    finish(&mut rt);
+    rt.frame(0.016);
+    assert!(rt.state.output.progress.completed_master().is_some());
+    let measurement = rt.state.output.message.clone();
+    let status = |rt: &Runtime<Studio>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("export-status"))
+            .unwrap()
+            .text
+            .clone()
+            .unwrap()
+    };
+    assert!(status(&rt).starts_with("Rendered master -6.00 dB gain"));
+    rt.update(|s, _| s.song.ctl.set_master_volume(6.).unwrap());
+    rt.frame(0.016);
+    let previous = format!("Earlier mix -6.00 dB gain · {measurement}");
+    assert_eq!(status(&rt), previous);
+    assert!(
+        super::master_preview(&rt.state)
+            .0
+            .contains("master +6.00 dB")
+    );
+    rt.update(|s, _| assert!(s.song.ctl.undo().unwrap()));
+    rt.frame(0.016);
+    assert_eq!(status(&rt), previous);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
 fn cancel_keeps_session_guarded_until_join_and_retry_has_fresh_progress() -> anyhow::Result<()> {
     let mut rt = runtime()?;
     let last = rt.state.song.ctl.source().with_file_name("previous.wav");

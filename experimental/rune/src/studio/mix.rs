@@ -3334,28 +3334,20 @@ fn strip(
             );
     } else {
         let clips = s.frame.as_ref().map_or(0, |f| f.status.master_clip_count);
-        let detail = if s.lost {
-            "OFFLINE"
+        let (detail, compact_title) = if s.lost {
+            ("OFFLINE", "MASTER · OFFLINE")
         } else if s.null {
-            "NULL AUDIO"
+            ("NULL AUDIO", "MASTER · NULL")
         } else {
-            "DEVICE"
+            ("DEVICE", "MASTER")
         };
+        let compact = !g.sections.pan_visible;
         body = body
             .child(
-                text("MASTER")
-                    .font(SECTION)
+                text(if compact { compact_title } else { "MASTER" })
+                    .font(if compact { MICRO } else { SECTION })
                     .color(t.accent)
                     .absolute(13.0, 13.0),
-            )
-            .child(
-                text(format!("STEREO BUS  /  {detail}"))
-                    .font(MICRO)
-                    .color(t.secondary)
-                    .w((width - 22.0).max(24.0))
-                    .truncate_fade()
-                    .absolute(13.0, 35.0)
-                    .a11y_hidden(),
             )
             .child(
                 text("CLIPPED SAMPLES")
@@ -3369,27 +3361,36 @@ fn strip(
                     .color(if clips > 0 { t.danger } else { t.text })
                     .absolute(width - 34.0, g.sections.button_y + 3.0),
             );
-        if g.sections.pan_visible {
-            // The graphical fader has a smaller travel range than imported
-            // levels. Use its value only during an active gesture.
-            let gain = if volume.active() {
-                volume.value()
-            } else {
-                volume_db.get()
-            };
-            let (caption, detail, warning) = ceiling_caption(s.song.ctl.master_ceiling(), gain);
+        if !compact {
             body = body.child(
-                text(caption)
-                    .key("mix-master-ceiling")
-                    .label(detail.clone())
-                    .help(detail)
-                    .font(SMALL_NUMBER)
-                    .w((width - 22.).max(24.))
+                text(format!("STEREO BUS  /  {detail}"))
+                    .font(MICRO)
+                    .color(t.secondary)
+                    .w((width - 22.0).max(24.0))
                     .truncate_fade()
-                    .color(if warning { t.danger } else { t.secondary })
-                    .absolute(13.0, PAN_Y + 5.0),
+                    .absolute(13.0, 35.0)
+                    .a11y_hidden(),
             );
         }
+        // Imported gain may exceed the fader travel. Use the graphical
+        // value only during a gesture, including in the compact header.
+        let gain = if volume.active() {
+            volume.value()
+        } else {
+            volume_db.get()
+        };
+        let (caption, explanation, warning) = ceiling_caption(s.song.ctl.master_ceiling(), gain);
+        body = body.child(
+            text(caption)
+                .key("mix-master-ceiling")
+                .label(explanation.clone())
+                .help(explanation)
+                .font(SMALL_NUMBER)
+                .w((width - 22.).max(24.))
+                .truncate_fade()
+                .color(if warning { t.danger } else { t.secondary })
+                .absolute(13.0, if compact { 32. } else { PAN_Y + 5. }),
+        );
     }
 
     if let Some((target, pan, track)) = pan_control.filter(|_| g.sections.pan_visible) {
@@ -4251,7 +4252,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     root.child(routing_overlay(s, w, h, t, routing_strips.as_slice()))
 }
 
-fn ceiling_caption(state: MasterCeiling, gain: f32) -> (String, String, bool) {
+pub(super) fn ceiling_caption(state: MasterCeiling, gain: f32) -> (String, String, bool) {
     let (face, reason) = match state {
         MasterCeiling::Absent => ("After FX", "No master limiter"),
         MasterCeiling::Bypassed => ("Limiter off", "Master limiter bypassed"),
@@ -4980,6 +4981,11 @@ mod tests {
                 "the bank must fit its {panel_h} pt client: bank rect {bank:?}"
             );
             let master = rect("mix-strip-master").expect("the master strip must exist");
+            let ceiling = rect("mix-master-ceiling").expect("compact master estimate");
+            assert!(
+                ceiling[1] >= master[1] + 24. && ceiling[1] + ceiling[3] <= master[1] + PAN_Y,
+                "estimate must clear the compact title and clipped sample counter: {ceiling:?}"
+            );
             assert!(
                 master[1] + master[3] <= bank[1] + bank[3] + 0.5,
                 "the master strip must fit inside the bank at {panel_h}: strip {master:?} bank {bank:?}"
