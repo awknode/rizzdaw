@@ -13,7 +13,7 @@ pub(super) fn echo_gap(plan: &crate::RenderPlan, doc: &Document, owner: TrackId)
 }
 
 // A parked graph has never rolled and cannot be reset by a transport Stop.
-// Only that owner can admit channel Room history in this trial.
+// Only that owner can admit channel Echo and Room history in this trial.
 pub(super) fn parked_gap(
     plan: &crate::RenderPlan,
     doc: &Document,
@@ -29,6 +29,7 @@ fn return_gap(
     parked: bool,
 ) -> Option<usize> {
     use crate::plan::DeviceSig;
+    use rizz_core::TimeMap;
     let rate = plan.config.sample_rate as usize;
     let mut gaps = Vec::<Option<usize>>::with_capacity(plan.nodes().len());
     for node in plan.nodes() {
@@ -49,6 +50,12 @@ fn return_gap(
                     // before the first wet sample. This is not a decay time:
                     // subsequent above-threshold reflections renew quiet time.
                     Role::Room if parked => *frames = frames.checked_add(rate.div_ceil(20))?,
+                    Role::Echo if parked => {
+                        // Stereo lines run in parallel. Charge a single
+                        // half-beat traversal, rounded on the compiled map.
+                        let delay = plan.time_map().ticks_to_samples(Ticks(rizz_core::PPQ / 2));
+                        *frames = frames.checked_add(usize::try_from(delay.get().max(1)).ok()?)?;
+                    }
                     Role::Room | Role::Echo => return None,
                     _ => {}
                 }
@@ -292,8 +299,8 @@ fn channel_echo_and_room_are_not_covered_by_insert_delay_budget() {
         )
         .unwrap();
         assert_eq!(echo_gap(&plan, &doc, source.target.0), None);
-        let isolated = (role == Role::Room).then_some(290_400);
-        assert_eq!(parked_gap(&plan, &doc, source.target.0), isolated);
+        let isolated = if role == Role::Room { 290_400 } else { 300_000 };
+        assert_eq!(parked_gap(&plan, &doc, source.target.0), Some(isolated));
     }
 }
 
