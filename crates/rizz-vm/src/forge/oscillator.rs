@@ -8,8 +8,8 @@
 use super::Draft;
 use super::analysis::Frames;
 use super::control::{
-    ControlSection, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, Role,
-    ScalarControl,
+    ControlSection, LogicalPoint, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
+    ROTARY_CONTROL_EXPANDED_SIZE, Role, ScalarControl,
 };
 use rizz_dsp::forge::{params::Taper, recipes};
 use serde::Serialize;
@@ -23,6 +23,7 @@ pub const OSCILLATOR_SECTION_COMPACT_PREVIEW_HEIGHT: f32 = 112.;
 pub const OSCILLATOR_SECTION_EXPANDED_PREVIEW_HEIGHT: f32 = 96.;
 pub const OSCILLATOR_SECTION_SPACING: f32 = 6.;
 pub const OSCILLATOR_SECTION_CHOICE_SPACING: f32 = 8.;
+pub const OSCILLATOR_SECTION_STACK_HEIGHT: f32 = 52.;
 
 /// Canonical oscillator-section value keys in cache/signature order. Focus
 /// order is spatial and remains table, warp mode, position, level and warp
@@ -101,7 +102,8 @@ fn preview_height(compact: bool) -> f32 {
 }
 
 /// Required logical height for the cohesive oscillator section. Compact
-/// tuning controls use two rows; expanded geometry fits one tuning row.
+/// tuning controls use two rows with the lane display below; expanded
+/// geometry fits one tuning row and places the lane display beside the primary controls.
 pub fn oscillator_section_required_height(compact: bool) -> f32 {
     let size = control_size(compact);
     let before_controls = OSCILLATOR_SECTION_TITLE_HEIGHT
@@ -113,10 +115,16 @@ pub fn oscillator_section_required_height(compact: bool) -> f32 {
         + preview_height(compact)
         + OSCILLATOR_SECTION_SPACING;
     let row_spacing = OSCILLATOR_SECTION_SPACING * 2.;
+    let tuning_rows = if compact { 2. } else { 1. };
+    let base_height = before_controls
+        + size.height
+        + row_spacing
+        + size.height * tuning_rows
+        + row_spacing * (tuning_rows - 1.);
     if compact {
-        before_controls + size.height + row_spacing + size.height + row_spacing + size.height
+        base_height + OSCILLATOR_SECTION_SPACING + OSCILLATOR_SECTION_STACK_HEIGHT
     } else {
-        before_controls + size.height + row_spacing + size.height
+        base_height
     }
 }
 
@@ -135,6 +143,8 @@ pub struct OscillatorSectionFrame {
     pub preview_bounds: LogicalRect,
     pub primary_control_bounds: [LogicalRect; 3],
     pub tuning_control_bounds: [LogicalRect; 6],
+    pub stack_bounds: LogicalRect,
+    pub stack_plot_bounds: LogicalRect,
 }
 
 /// Validate compact or expanded oscillator-section geometry. Widths under
@@ -206,6 +216,26 @@ pub fn oscillator_section_frame(width: f32, height: f32) -> Result<OscillatorSec
             )
         })
     };
+    let tuning_rows = if compact { 2. } else { 1. };
+    let tuning_bottom = tuning_y + size.height * tuning_rows + row_spacing * (tuning_rows - 1.);
+    let stack_bounds = if compact {
+        LogicalRect::new(
+            0.,
+            tuning_bottom + spacing,
+            width,
+            OSCILLATOR_SECTION_STACK_HEIGHT,
+        )
+    } else {
+        let primary_row_width = 3. * size.width + 2. * control_spacing;
+        let stack_x = primary_row_width + control_spacing;
+        LogicalRect::new(stack_x, primary_y, (width - stack_x).max(0.), size.height)
+    };
+    let stack_plot_bounds = LogicalRect::new(
+        stack_bounds.x + 10.,
+        stack_bounds.y + 21.,
+        (stack_bounds.width - 20.).max(0.),
+        (stack_bounds.height - 25.).max(0.),
+    );
     Ok(OscillatorSectionFrame {
         width,
         height,
@@ -218,6 +248,8 @@ pub fn oscillator_section_frame(width: f32, height: f32) -> Result<OscillatorSec
         preview_bounds,
         primary_control_bounds,
         tuning_control_bounds,
+        stack_bounds,
+        stack_plot_bounds,
     })
 }
 
@@ -286,6 +318,162 @@ pub struct OscillatorPreviewView {
     pub accessibility_help: String,
 }
 
+/// One display lane in the canonical unison stack. Coordinates are derived
+/// from base patch values before time-varying modulation; this is presentation
+/// geometry only and performs no audio processing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorStackLaneView {
+    pub index: usize,
+    pub offset: f32,
+    pub detune_cents: f32,
+    pub pan: f32,
+    pub centre: bool,
+    pub gain: f32,
+    pub center: LogicalPoint,
+    pub radius: f32,
+    pub tuning_text: String,
+    pub pan_text: String,
+    pub accessibility_label: String,
+}
+
+/// Host-neutral per-lane tuning and stereo-spread display for a unison stack.
+/// Horizontal position is canonical pan after spread; vertical position is
+/// signed tuning on the fixed ±100 cent parameter scale, with positive tuning
+/// visually upward despite y-down logical coordinates.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OscillatorStackView {
+    pub bounds: LogicalRect,
+    pub plot_bounds: LogicalRect,
+    pub lanes: Vec<OscillatorStackLaneView>,
+    pub lane_count_text: String,
+    pub axis_text: String,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+}
+
+fn unit_ratio(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0., 1.)
+    } else {
+        0.
+    }
+}
+
+fn stack_lane_values(
+    index: usize,
+    lanes: usize,
+    detune_cents: f32,
+    curve: f32,
+    spread: f32,
+    blend: f32,
+) -> (f32, f32, f32, bool, f32) {
+    let cents = 100. * unit_ratio(detune_cents / 100.);
+    let curve = if curve.is_finite() {
+        curve.max(0.25).clamp(0.25, 4.)
+    } else {
+        1.
+    };
+    let blend = unit_ratio(blend);
+    let offset_integer = 2 * index as i32 + 1 - lanes as i32;
+    let offset = offset_integer as f32 / (lanes.saturating_sub(1).max(1)) as f32;
+    let detune = offset.signum() * offset.abs().powf(curve) * cents;
+    let detune = if detune == 0. { 0. } else { detune };
+    let centre = if lanes == 2 {
+        index == 0
+    } else {
+        offset_integer.abs() <= 1
+    };
+    let gain = if centre { 1. - blend } else { blend };
+    let pan = offset * unit_ratio(spread);
+    let pan = if pan == 0. { 0. } else { pan };
+    (offset, detune, pan, centre, gain)
+}
+
+fn format_signed_cents(value: f32) -> String {
+    format!("{:+.2} ct", value)
+}
+
+fn format_stack_pan(value: f32) -> String {
+    if value.abs() < 0.005 {
+        "centre".into()
+    } else if value < 0. {
+        format!("L {:.0}%", -value * 100.)
+    } else {
+        format!("R {:.0}%", value * 100.)
+    }
+}
+
+fn oscillator_stack_view(
+    oscillator: usize,
+    frame: &OscillatorSectionFrame,
+    unison: usize,
+    detune_cents: f32,
+    curve: f32,
+    spread: f32,
+    blend: f32,
+) -> OscillatorStackView {
+    let plot = frame.stack_plot_bounds;
+    let mut lanes = Vec::with_capacity(unison);
+    for index in 0..unison {
+        let (offset, detune, pan, centre, gain) =
+            stack_lane_values(index, unison, detune_cents, curve, spread, blend);
+        let radius = 3.5 + gain * 1.5;
+        let inset = 5.;
+        let stereo_position = ((pan + 1.) * 0.5).clamp(0., 1.);
+        let tuning_position = (0.5 - detune / 200.).clamp(0., 1.);
+        let center = LogicalPoint::new(
+            plot.x + inset + (plot.width - inset * 2.).max(0.) * stereo_position,
+            plot.y + inset + (plot.height - inset * 2.).max(0.) * tuning_position,
+        );
+        let tuning_text = format_signed_cents(detune);
+        let pan_text = format_stack_pan(pan);
+        lanes.push(OscillatorStackLaneView {
+            index,
+            offset,
+            detune_cents: detune,
+            pan,
+            centre,
+            gain,
+            center,
+            radius,
+            tuning_text: tuning_text.clone(),
+            pan_text: pan_text.clone(),
+            accessibility_label: format!(
+                "Oscillator {oscillator} unison lane {} of {unison}, tuning {tuning_text}, pan {pan_text}",
+                index + 1
+            ),
+        });
+    }
+    let lane_count_text = if unison == 1 {
+        "1 lane".into()
+    } else {
+        format!("{unison} lanes")
+    };
+    let lane_text = lanes
+        .iter()
+        .map(|lane| {
+            format!(
+                "lane {}: {}, {}",
+                lane.index + 1,
+                lane.tuning_text,
+                lane.pan_text
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    OscillatorStackView {
+        bounds: frame.stack_bounds,
+        plot_bounds: frame.stack_plot_bounds,
+        lanes,
+        lane_count_text,
+        axis_text: "vertical ±100 ct · horizontal stereo spread".into(),
+        accessibility_label: format!("Oscillator {oscillator} unison stack display"),
+        accessibility_help: format!(
+            "Per-lane unison tuning and stereo spread from base patch values before time-varying modulation. Positive tuning is upward; left and right show stereo position. {lane_text}."
+        ),
+    }
+}
+
 /// Complete host-neutral cohesive oscillator section. Focus order is table
 /// `1`, warp mode `2`, position `3`, level `4`, warp amount `5`, then unison,
 /// detune, curve, spread, blend and random `6..=11`. The preview is a direct
@@ -304,6 +492,7 @@ pub struct OscillatorSectionView {
     pub preview: OscillatorPreviewView,
     pub primary_controls: Vec<OscillatorScalarView>,
     pub tuning_controls: Vec<OscillatorScalarView>,
+    pub stack: OscillatorStackView,
 }
 
 fn oscillator_scalar_view(
@@ -501,6 +690,17 @@ pub fn oscillator_section_view_with_frames(
         ),
     };
 
+    let unison = tuning_controls[0].physical_value.round().clamp(1., 16.) as usize;
+    let stack = oscillator_stack_view(
+        n,
+        &frame,
+        unison,
+        tuning_controls[1].physical_value as f32,
+        tuning_controls[2].physical_value as f32,
+        tuning_controls[3].physical_value as f32,
+        tuning_controls[4].physical_value as f32,
+    );
+
     Ok(OscillatorSectionView {
         number: n,
         title,
@@ -513,6 +713,7 @@ pub fn oscillator_section_view_with_frames(
         preview,
         primary_controls,
         tuning_controls,
+        stack,
     })
 }
 
