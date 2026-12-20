@@ -70,6 +70,15 @@ pub(super) fn fade_ticks_to_ms(ticks: i64, bpm: f64) -> f64 {
     ticks as f64 * 60000. / (PPQ as f64 * bpm)
 }
 
+/// WI-SPLITFADE-92: the fades a split at `cut` (clip-relative offset)
+/// leaves behind, exactly the document contract: the left part keeps the
+/// fade-in clamped to its own length with no fade-out, the right part
+/// keeps the fade-out clamped likewise with no fade-in. Returns
+/// (left fade-in, right fade-out).
+pub(super) fn split_fades(fade_in: i64, fade_out: i64, length: i64, cut: i64) -> (i64, i64) {
+    (fade_in.min(cut), fade_out.min(length - cut))
+}
+
 /// Whether the hovered browser payload becomes a timed clip or applies to the
 /// instrument already on a lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

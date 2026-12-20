@@ -100,6 +100,28 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
             let position = s.position;
             let can_split =
                 editable && !multi && clip.start().get() < position && position < clip.end().get();
+            // WI-SPLITFADE-92: the split item tells the truth before the
+            // cut commits. Inside the clip, both resulting automatic fades
+            // display exactly - the document contract clamps each end to
+            // its own part, so a cut inside a fade truncates it - while a
+            // playhead outside the clip is a blocked cut that says so
+            // instead of just greying out.
+            let split_label = if clip.start().get() < position && position < clip.end().get() {
+                let fade_in = clip.fade_in().get();
+                let fade_out = clip.fade_out().get();
+                if fade_in > 0 || fade_out > 0 {
+                    let cut = position - clip.start().get();
+                    let (left_in, right_out) =
+                        super::edit::split_fades(fade_in, fade_out, clip.length().get(), cut);
+                    format!(
+                        "Split at playhead  ·  left fades in {left_in}t  ·  right fades out {right_out}t"
+                    )
+                } else {
+                    "Split at playhead".to_owned()
+                }
+            } else {
+                "Split at playhead  ·  playhead outside the clip".to_owned()
+            };
             let step = s.drag_step_name();
             // The overlap the clip participates in, as either member. Its
             // length is derived geometry — the only length a crossfade can
@@ -116,7 +138,7 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                 Menu::item("ctx-clip-duplicate", "Duplicate", "Ctrl+D", editable),
                 Menu::item("ctx-clip-delete", "Delete", "Delete", editable),
                 Menu::separator(),
-                Menu::item("ctx-clip-split", "Split at playhead", "S", can_split),
+                Menu::item("ctx-clip-split", split_label, "S", can_split),
                 Menu::item(
                     "ctx-clip-consolidate",
                     "Consolidate clips",
@@ -2878,6 +2900,249 @@ mod tests {
         Ok(())
     }
 
+    /// The center of the clip at index 0 on track 0 - the clip the split
+    /// tests drive explicitly.
+    fn first_clip0_center(rt: &Runtime<Studio>) -> (f32, f32) {
+        let id = rt.state.song.doc().tracks()[0].clips()[0].id();
+        let key = format!("clip-{id}");
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key.as_str()))
+            .expect("clip 0 element exists");
+        (
+            element.rect[0] + element.rect[2] / 2.,
+            element.rect[1] + element.rect[3] / 2.,
+        )
+    }
+
+    /// WI-SPLITFADE-92 pure math: the resulting fades follow the document
+    /// contract exactly - the left part keeps the fade-in clamped to its
+    /// own length with no fade-out, the right part keeps the fade-out
+    /// clamped likewise with no fade-in.
+    #[test]
+    fn split_fades_math_matches_the_document_contract_exactly() {
+        // A cut beyond the fade-in keeps it whole on the left.
+        assert_eq!(
+            super::super::edit::split_fades(960, 480, 7680, 1920),
+            (960, 480),
+            "both fades survive whole when the cut clears them"
+        );
+        // A cut inside the fade-in clamps it to the left length exactly:
+        // the whole left part becomes the fade, the right starts dry.
+        assert_eq!(
+            super::super::edit::split_fades(960, 480, 7680, 480),
+            (480, 480),
+            "the fade-in truncates at the cut exactly"
+        );
+        // A cut inside the fade-out clamps it to the right length exactly.
+        assert_eq!(
+            super::super::edit::split_fades(960, 480, 7680, 7440),
+            (960, 240),
+            "the fade-out truncates at the cut exactly"
+        );
+        // A cut at the fade-in boundary keeps it whole exactly.
+        assert_eq!(
+            super::super::edit::split_fades(960, 480, 7680, 960),
+            (960, 480),
+            "the boundary is whole, not truncated"
+        );
+        // No fades, nothing to show.
+        assert_eq!(
+            super::super::edit::split_fades(0, 0, 7680, 1000),
+            (0, 0),
+            "dry stays dry"
+        );
+    }
+
+    /// WI-SPLITFADE-92: the split menu item displays both resulting fades
+    /// exactly before the cut commits, and explains blocked cuts.
+    #[test]
+    fn split_menu_displays_resulting_fades_and_blocked_cuts() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        rt.update(|s, _| {
+            s.track = 0;
+            s.clip = 0;
+        });
+        rt.frame(0.016);
+        let clip_id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        let (start, length, shape) = {
+            let c = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+            (c.start().get(), c.length().get(), c.fade_shape())
+        };
+        rt.state.song.ctl.set_fade(clip_id, 960, 240, shape)?;
+        rt.frame(0.016);
+        // Playhead inside the fade-in: the menu shows both resulting fades -
+        // the truncated left fade-in and the whole right fade-out.
+        let cut = start + 480;
+        rt.update(move |s, _| s.position = cut);
+        rt.frame(0.016);
+        let (x, y) = first_clip0_center(&rt);
+        right_click(&mut rt, x, y);
+        assert!(rt.find("ctx-menu-popup").is_some(), "clip menu opens");
+        let text = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("Split at playhead"))
+            .expect("the split item reads");
+        assert!(
+            text.contains("480") && text.contains("240") && !text.contains("960"),
+            "the truncated fade-in and the whole fade-out display exactly: {text}"
+        );
+        assert!(
+            text.contains("in") && text.contains("out"),
+            "both ends are named: {text}"
+        );
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        // Playhead clear of the fades: the full lengths display.
+        rt.update(move |s, _| s.position = start + 1920);
+        rt.frame(0.016);
+        right_click(&mut rt, x, y);
+        let text = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("Split at playhead"))
+            .expect("the split item reads");
+        assert!(
+            text.contains("960") && text.contains("240"),
+            "whole fades display exactly: {text}"
+        );
+        key(&mut rt, rune::Key::Escape);
+        rt.frame(0.016);
+        // Playhead outside the clip: the blocked cut explains itself.
+        rt.update(move |s, _| s.position = start + length + 480);
+        rt.frame(0.016);
+        right_click(&mut rt, x, y);
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("ctx-clip-split"))
+            .expect("the split item exists");
+        assert!(element.disabled, "the blocked cut is disabled");
+        let text = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("Split at playhead"))
+            .expect("the split item reads");
+        assert!(
+            text.contains("outside"),
+            "the blocked cut explains itself: {text}"
+        );
+        Ok(())
+    }
+
+    /// WI-SPLITFADE-92: splitting inside the fade writes the contract fades
+    /// exactly, preserving source offsets, gain and undo - and neighbors
+    /// are byte-identical.
+    #[test]
+    fn split_inside_fade_preserves_offsets_gain_undo_and_neighbors() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        rt.update(|s, _| {
+            s.track = 0;
+            s.clip = 0;
+        });
+        rt.frame(0.016);
+        let track = rt.state.track;
+        let clip_id = rt.state.song.doc().tracks()[track].clips()[rt.state.clip].id();
+        let original = rt.state.song.doc().tracks()[track].clips()[rt.state.clip].clone();
+        let (start, shape) = (original.start().get(), original.fade_shape());
+        let neighbor_before: Vec<(rizz_core::ClipId, i64, i64, i64)> = rt.state.song.doc().tracks()
+            [track]
+            .clips()
+            .iter()
+            .filter(|c| c.id() != clip_id)
+            .map(|c| {
+                (
+                    c.id(),
+                    c.start().get(),
+                    c.length().get(),
+                    c.source_offset().get(),
+                )
+            })
+            .collect();
+        rt.state.song.ctl.set_fade(clip_id, 960, 480, shape)?;
+        rt.state.song.ctl.set_clip_gain(clip_id, -3.0)?;
+        rt.frame(0.016);
+        // Cut inside the fade-in at 480 ticks in.
+        let cut = start + 480;
+        rt.update(move |s, _| s.position = cut);
+        rt.frame(0.016);
+        let (x, y) = first_clip0_center(&rt);
+        right_click(&mut rt, x, y);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("ctx-clip-split");
+        rt.frame(0.016);
+        let clips = rt.state.song.doc().tracks()[track].clips().to_vec();
+        let left = clips
+            .iter()
+            .find(|c| c.id() == clip_id)
+            .expect("left keeps the id");
+        assert_eq!(left.length().get(), 480, "the left part length is exact");
+        assert_eq!(left.fade_in().get(), 480, "the truncated fade-in is exact");
+        assert_eq!(left.fade_out().get(), 0, "the left part has no fade-out");
+        assert_eq!(left.gain_db().get(), -3.0, "the gain carries to the left");
+        let right = clips
+            .iter()
+            .find(|c| c.id() != clip_id && c.start().get() == cut)
+            .expect("the right part starts at the cut");
+        assert_eq!(right.fade_in().get(), 0, "the right part starts dry");
+        assert_eq!(right.fade_out().get(), 480, "the whole fade-out carries");
+        assert_eq!(right.gain_db().get(), -3.0, "the gain carries to the right");
+        // The source offset shifts by the cut length in native frames
+        // exactly: at the fixture's 120bpm and 48kHz one tick is 25 frames.
+        assert_eq!(
+            right.source_offset().get() - original.source_offset().get(),
+            480 * 25,
+            "the source offset shifts exactly in native frames"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the split is exactly one undo entry"
+        );
+        // Neighbors are byte-identical in identity, placement and offset.
+        let neighbor_after: Vec<(rizz_core::ClipId, i64, i64, i64)> = rt.state.song.doc().tracks()
+            [track]
+            .clips()
+            .iter()
+            .filter(|c| c.id() != clip_id && neighbor_before.iter().any(|(id, ..)| *id == c.id()))
+            .map(|c| {
+                (
+                    c.id(),
+                    c.start().get(),
+                    c.length().get(),
+                    c.source_offset().get(),
+                )
+            })
+            .collect();
+        assert_eq!(neighbor_before, neighbor_after, "neighbors are untouched");
+        // One undo restores the original clip whole.
+        assert!(rt.state.song.ctl.undo()?, "the split undoes");
+        rt.frame(0.016);
+        // The split reselects the right part, so read the restoration by
+        // identity: the original clip id returns whole, fades and all.
+        let restored = rt.state.song.doc().tracks()[track]
+            .clips()
+            .iter()
+            .find(|c| c.id() == clip_id)
+            .expect("the original clip id returns")
+            .clone();
+        assert_eq!(
+            restored.length().get(),
+            original.length().get(),
+            "undo restores the length"
+        );
+        assert_eq!(restored.fade_in().get(), 960, "undo restores the fade-in");
+        assert_eq!(restored.gain_db().get(), -3.0, "undo restores the gain");
+        Ok(())
+    }
+
     /// WI-RELABEL-77: the inspector's clip name edits exactly - typed text
     /// commits as one undo entry with the clip's identity, MIDI and source
     /// names completely untouched.
@@ -4055,7 +4320,7 @@ mod tests {
             Env::new(true, 1.),
         );
         rt.frame(0.);
-        let (_, x, y) = first_clip_center(&rt);
+        let (x, y) = first_clip0_center(&rt);
         right_click(&mut rt, x, y);
         assert!(rt.find("ctx-menu-popup").is_some(), "clip menu opens");
         let clips = rt.state.song.doc().tracks()[rt.state.track].clips().len();
@@ -4131,7 +4396,7 @@ mod tests {
     fn clip_context_menu_opens_executes_duplicate_and_closes() -> anyhow::Result<()> {
         let mut rt = arrangement_drag_runtime()?;
         rt.frame(0.);
-        let (_, x, y) = first_clip_center(&rt);
+        let (x, y) = first_clip0_center(&rt);
         let clips = rt.state.song.doc().tracks()[rt.state.track].clips().len();
         right_click(&mut rt, x, y);
         assert!(rt.find("ctx-menu-popup").is_some(), "clip menu opens");
@@ -4213,7 +4478,7 @@ mod tests {
     fn clip_context_menu_keyboard_wraps_and_enter_executes() -> anyhow::Result<()> {
         let mut rt = arrangement_drag_runtime()?;
         rt.frame(0.);
-        let (_, x, y) = first_clip_center(&rt);
+        let (x, y) = first_clip0_center(&rt);
         let clips = rt.state.song.doc().tracks()[rt.state.track].clips().len();
         right_click(&mut rt, x, y);
         assert!(rt.find("ctx-menu-popup").is_some());
@@ -4245,7 +4510,7 @@ mod tests {
     fn clip_context_menu_escape_light_dismiss_and_right_drag_contract() -> anyhow::Result<()> {
         let mut rt = arrangement_drag_runtime()?;
         rt.frame(0.);
-        let (_, x, y) = first_clip_center(&rt);
+        let (x, y) = first_clip0_center(&rt);
         right_click(&mut rt, x, y);
         assert!(rt.find("ctx-menu-popup").is_some());
         context_key(&mut rt, Key::Escape);
