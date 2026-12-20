@@ -211,6 +211,78 @@ fn step_back_retreats_and_stops_at_the_slipped_origin() -> anyhow::Result<()> {
 }
 
 #[test]
+fn chord_stamp_checks_upper_tones_on_carry_and_inserts_exactly_once() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let clips = rt.state.song.doc().tracks()[0].clips();
+    let (from, to) = (clips[1].id(), clips[2].id());
+    rt.state
+        .song
+        .ctl
+        .trim_clip(to, rizz_core::edit::TrimEdge::End, -480)?;
+    rt.state.song.ctl.slip_clip(to, 360)?;
+    rt.state.notes.step_cursor = Some((from, 15360));
+    rt.state.notes.step_duration = Some(240);
+    rt.state.notes.new_velocity = Some(83);
+    rt.frame(0.);
+    rt.click("notes-chord");
+    rt.frame(0.016);
+    assert_eq!(step_tones(&rt.state), [60, 64, 67]);
+    let before = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    // C is clear but the major third is already sounding across this slip.
+    navigation::carry(&mut rt.state);
+    assert!(rt.state.notice.contains("occupied"));
+    assert_eq!(rt.state.clip, 1);
+    rt.click("notes-chord");
+    rt.frame(0.016);
+    navigation::carry(&mut rt.state);
+    rt.frame(0.016);
+    assert_eq!(rt.state.clip, 2);
+    assert_eq!(step_tones(&rt.state), [60, 63, 67]);
+    for key in [
+        "notes-step-ghost",
+        "notes-step-ghost-63",
+        "notes-step-ghost-67",
+    ] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    let count = step_grid(&rt.state).notes.len();
+    rt.click("notes-step-insert");
+    rt.frame(0.016);
+    assert_eq!(
+        &step_grid(&rt.state).notes[count..],
+        &[60, 63, 67].map(|key| MidiNote {
+            start: 360,
+            duration: 240,
+            key,
+            velocity: 83
+        })
+    );
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 600)));
+    assert_eq!(history(&rt.state), (depth.0 + 1, 0));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    rt.state.notes.step_key = Some(118);
+    rt.update(|s, tx| {
+        s.notes.toolbar_cursor = Some("notes-chord".into());
+        tx.focus("notes-toolbar", true);
+    });
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(step_tones(&rt.state), [118, 122, 125, 128]);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("notes-step-insert") && e.disabled)
+    );
+    step_insert(&mut rt.state);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 600)));
+    Ok(())
+}
+
+#[test]
 fn step_carry_requires_a_clear_seam_and_keeps_insert_explicit() -> anyhow::Result<()> {
     use rizz_core::edit::TrimEdge;
     let mut rt = step_runtime()?;

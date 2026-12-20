@@ -163,6 +163,7 @@ pub struct State {
     /// Step-entry cursor: the clip tick the next inserted note lands at.
     /// Keyed by clip so switching clips never carries a foreign position.
     step_cursor: Option<(ClipId, i64)>,
+    stamp: Stamp,
     /// Pitch of the next step-inserted note; `None` is middle C (60).
     step_key: Option<u8>,
     /// Duration of the next step-inserted note in ticks, always one of
@@ -398,6 +399,49 @@ fn selected_note_index(s: &Studio, clip: &Arc<Clip>) -> Option<usize> {
         .selected
         .as_ref()
         .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i))
+}
+
+// WI-CHORD-59. The single-note case uses exactly the same preflight as
+// the chord, including carry to a slipped destination with limited space.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Stamp {
+    #[default]
+    Single,
+    Major,
+    Minor,
+    Dominant,
+}
+
+impl Stamp {
+    fn shape(self) -> (&'static str, &'static str, &'static [u8]) {
+        match self {
+            Self::Single => ("Off", "single note", &[0]),
+            Self::Major => ("Maj", "major triad", &[0, 4, 7]),
+            Self::Minor => ("Min", "minor triad", &[0, 3, 7]),
+            Self::Dominant => ("7th", "dominant seventh", &[0, 4, 7, 10]),
+        }
+    }
+}
+
+fn cycle_stamp(s: &mut Studio) {
+    s.notes.stamp = match s.notes.stamp {
+        Stamp::Single => Stamp::Major,
+        Stamp::Major => Stamp::Minor,
+        Stamp::Minor => Stamp::Dominant,
+        Stamp::Dominant => Stamp::Single,
+    };
+    s.notice = format!("Step entry · {}", s.notes.stamp.shape().1);
+}
+
+fn step_tones(s: &Studio) -> Vec<u8> {
+    let root = s.notes.step_key.unwrap_or(60);
+    s.notes
+        .stamp
+        .shape()
+        .2
+        .iter()
+        .map(|&offset| root.saturating_add(offset))
+        .collect()
 }
 
 /// Default to the first fully playable tick, including sub-tick source slips.
@@ -848,12 +892,18 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         ));
         items.push((
             "notes-step-insert".to_owned(),
-            grid.step_fits(&s.song.ctl.midi_window(clip), tick, duration),
+            grid.stamp_fits(
+                &s.song.ctl.midi_window(clip),
+                tick,
+                duration,
+                &step_tones(s),
+            ),
         ));
         items.push((
             "notes-step-back".to_owned(),
             tick > s.song.ctl.midi_window(clip).start,
         ));
+        items.push(("notes-chord".to_owned(), true));
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
     if !tiers.cramped {
@@ -942,8 +992,10 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let items = toolbar_model(s);
-    if let Some(old @ ("notes-edge" | "notes-length" | "notes-step-back" | "notes-step-insert")) =
-        s.notes.toolbar_cursor.as_deref()
+    if let Some(
+        old @ ("notes-edge" | "notes-length" | "notes-step-back" | "notes-step-insert"
+        | "notes-chord"),
+    ) = s.notes.toolbar_cursor.as_deref()
         && !items.iter().any(|(key, _)| key == old)
         && matches!(&event.key, rune::Key::Enter | rune::Key::Text(_))
     {
@@ -1006,14 +1058,15 @@ fn step_insert(s: &mut Studio) {
         return;
     };
     let tick = step_tick(s, &source);
-    let key = s.notes.step_key.unwrap_or(60);
+    let tones = step_tones(s);
     let duration = s.notes.step_duration.unwrap_or(480);
-    if !grid.step_fits(&s.song.ctl.midi_window(&source), tick, duration) {
-        s.notice = "Step cannot fit in the playable clip · adjust the duration or trim".into();
+    if !grid.stamp_fits(&s.song.ctl.midi_window(&source), tick, duration, &tones) {
+        s.notice =
+            "Step cannot fit in the playable clip · check pitch, capacity and duration".into();
         return;
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
-    s.run(|ctl| ctl.insert_note(&source, tick, key, duration, velocity));
+    s.run(|ctl| ctl.insert_notes(&source, tick, &tones, duration, velocity));
     if !s.notice.is_empty() {
         return;
     }
@@ -1141,6 +1194,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-step-insert" => {
             step_insert(s);
+            tx.instant();
+            true
+        }
+        "notes-chord" => {
+            cycle_stamp(s);
             tx.instant();
             true
         }
@@ -2398,6 +2456,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // width — so the visible stop at the clip end is apparent before the
     // control even disables.
     let cursor = step_tick(s, clip);
+    let tones = step_tones(s);
+    let step_duration = s.notes.step_duration.unwrap_or(480);
+    let fits = grid.stamp_fits(&playable, cursor, step_duration, &tones);
     // The end is inclusive here: the stopped cursor sits exactly on the clip
     // end, and hiding the marker there would erase the visible stop.
     if !tiers.narrow && !cramped && (base..=base + span).contains(&cursor) {
@@ -2410,20 +2471,27 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .fill(p.accent.alpha(0.55))
                 .absolute(cx, 0.),
         );
-        let step_key = s.notes.step_key.unwrap_or(60);
-        let row = step_key.wrapping_sub(low);
-        let duration = s.notes.step_duration.unwrap_or(480);
         // The ghost only ever promises a write that fits: past the clip end
         // the bare cursor line remains as the visible stop.
-        if step_key >= low && row < rows && grid.step_fits(&playable, cursor, duration) {
-            let gw = (duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
-            let gy = row_h * f32::from(rows - 1 - row);
-            note_grid = note_grid.child(
-                el().key("notes-step-ghost")
-                    .size(gw, (row_h - 2.).max(2.))
-                    .fill(p.accent.alpha(0.28))
-                    .absolute(cx + 1., gy + 1.),
-            );
+        if fits {
+            for (index, &tone) in tones.iter().enumerate() {
+                let Some(row) = tone.checked_sub(low).filter(|&r| r < rows) else {
+                    continue;
+                };
+                let gw = (step_duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
+                let gy = row_h * f32::from(rows - 1 - row);
+                let key = if index == 0 {
+                    "notes-step-ghost".to_owned()
+                } else {
+                    format!("notes-step-ghost-{tone}")
+                };
+                note_grid = note_grid.child(
+                    el().key(key)
+                        .size(gw, (row_h - 2.).max(2.))
+                        .fill(p.accent.alpha(0.28))
+                        .absolute(cx + 1., gy + 1.),
+                );
+            }
         }
     }
     panel = panel.child(note_grid);
@@ -2570,9 +2638,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         // right between the note navigation and the velocity cluster, one
         // transport-independent way to write exactly the intended note.
         let step_key = s.notes.step_key.unwrap_or(60);
-        let step_duration = s.notes.step_duration.unwrap_or(480);
-        let cursor = step_tick(s, clip);
-        let fits = grid.step_fits(&playable, cursor, step_duration);
         panel = panel.child(
             p.label("Step", 12., 650., p.dim)
                 .absolute(176. * u, y - 30. * u),
@@ -2657,7 +2722,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         toolbar = toolbar.child(
             toolbar_wire(
                 p.control("notes-step-insert", "Insert", 64., false, step_insert)
-                    .label("Insert note at the step cursor and advance. At clip end, Shift+End continues in an adjacent MIDI clip.")
+                    .label(format!("Insert {} at the step cursor and advance. At clip end, Shift+End continues in an adjacent MIDI clip.",s.notes.stamp.shape().1))
                     .disabled(!fits),
                 "notes-step-insert",
                 cursor_key.as_deref() == Some("notes-step-insert"),
@@ -2678,6 +2743,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(516. * u, y - 36. * u),
         );
+        let (face, name, _) = s.notes.stamp.shape();
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control(
+                    "notes-chord",
+                    face,
+                    50.,
+                    s.notes.stamp != Stamp::Single,
+                    cycle_stamp,
+                )
+                .label(format!(
+                    "Chord: {name}. Cycle single note, major, minor and dominant seventh"
+                )),
+                "notes-chord",
+                cursor_key.as_deref() == Some("notes-chord"),
+                p.accent,
+            )
+            .absolute(574. * u, y - 36. * u),
+        );
         let bar = cursor / BAR + 1;
         let beat = (cursor % BAR) / (BAR / 4) + 1;
         panel = panel.child(
@@ -2686,10 +2770,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     format!("at {bar}.{beat}")
                 } else if playable.is_empty() {
                     "no full tick".to_owned()
-                } else if grid.notes.len() >= 4096 {
+                } else if tones.iter().any(|&key| key > 127) {
+                    "lower root".to_owned()
+                } else if grid.notes.len() + tones.len() > 4096 {
                     "pattern full".to_owned()
                 } else if cursor == playable.end {
-                    "clip end · Shift+End".to_owned()
+                    "clip end ⇧End".to_owned()
                 } else {
                     "shorten step".to_owned()
                 },
@@ -2697,9 +2783,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 600.,
                 if fits { p.dim } else { p.accent },
             )
-            .size(140. * u, 18. * u)
+            .size(90. * u, 18. * u)
             .truncate()
-            .absolute(576. * u, y - 30. * u),
+            .absolute(630. * u, y - 30. * u),
         );
     }
     if !cramped {
@@ -3302,7 +3388,7 @@ mod tests {
                     && *key != "notes-editor"
                     && *key != "notes-velocity-lane"
                     && *key != "notes-step-cursor"
-                    && *key != "notes-step-ghost"
+                    && !key.starts_with("notes-step-ghost")
                     && !key.starts_with("notes-cell-")
             })
             .map(str::to_owned)

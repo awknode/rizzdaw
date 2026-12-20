@@ -103,14 +103,14 @@ fn carry_target(s: &Studio) -> Result<(usize, i64), &'static str> {
     let window = s.song.ctl.midi_window(dest);
     let tick = window.start;
     let length = s.notes.step_duration.unwrap_or(480);
-    if !next.step_fits(&window, tick, length) {
+    let tones = step_tones(s);
+    if !next.stamp_fits(&window, tick, length, &tones) {
         return Err("Step cannot fit in the next clip");
     }
-    let pitch = s.notes.step_key.unwrap_or(60);
     if next
         .notes
         .iter()
-        .any(|n| n.key == pitch && n.start < tick + length && n.start + n.duration > tick)
+        .any(|n| tones.contains(&n.key) && n.start < tick + length && n.start + n.duration > tick)
     {
         return Err("Pitch occupied in the next clip · choose another pitch");
     }

@@ -109,6 +109,21 @@ impl Grid {
             && (1..=end - tick).contains(&duration)
     }
 
+    /// Step stamps are ordered from the root up. Validate the entire voicing
+    /// against the same window and capacity used for a single step.
+    pub fn stamp_fits(
+        &self,
+        window: &std::ops::Range<i64>,
+        tick: i64,
+        duration: i64,
+        keys: &[u8],
+    ) -> bool {
+        self.step_fits(window, tick, duration)
+            && keys.len() <= MAX_NOTES - self.notes.len()
+            && keys.last().is_some_and(|&key| key <= 127)
+            && keys.windows(2).all(|pair| pair[0] < pair[1])
+    }
+
     fn selection_mask(&self, indices: &[usize]) -> Result<Vec<bool>> {
         ensure!(!indices.is_empty(), "No notes selected");
         ensure!(indices.len() <= self.notes.len(), "Too many notes selected");
@@ -347,21 +362,35 @@ impl DocumentController {
         duration: i64,
         velocity: u8,
     ) -> Result<()> {
+        self.insert_notes(source, start, &[key], duration, velocity)
+    }
+
+    pub fn insert_notes(
+        &mut self,
+        source: &Arc<Clip>,
+        start: i64,
+        keys: &[u8],
+        duration: i64,
+        velocity: u8,
+    ) -> Result<()> {
         self.ensure_midi_batch_ready()?;
         let window = self.midi_window(source);
-        self.change_midi(source, "Insert note", |grid| {
+        let label = if keys.len() == 1 {
+            "Insert note"
+        } else {
+            "Insert chord"
+        };
+        self.change_midi(source, label, |grid| {
             ensure!(
-                grid.step_fits(&window, start, duration)
-                    && key <= 127
-                    && (1..=127).contains(&velocity),
+                grid.stamp_fits(&window, start, duration, keys) && (1..=127).contains(&velocity),
                 "Note does not fit inside the clip"
             );
-            grid.notes.push(Note {
+            grid.notes.extend(keys.iter().map(|&key| Note {
                 start,
                 duration,
                 key,
                 velocity,
-            });
+            }));
             Ok(true)
         })
     }

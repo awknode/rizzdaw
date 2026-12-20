@@ -42,6 +42,41 @@ fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn chord_stamp_preflights_capacity_trim_and_pitch_before_publishing() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 600 - BAR)?;
+    ctl.slip_clip(id, 100)?;
+    let source = clip(&ctl, id);
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    let tones = [117, 121, 124, 127];
+    for (tick, keys) in [
+        (99, &tones[..]),
+        (461, &tones),
+        (460, &[118, 122, 125, 128]),
+        (460, &[60, 60]),
+        (460, &[]),
+    ] {
+        assert!(ctl.insert_notes(&source, tick, keys, 240, 99).is_err());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+    }
+    let mut grid = DocumentController::midi_grid(&source)?;
+    grid.notes.resize(MAX_NOTES - 3, note(100, 100, 40, 70));
+    assert!(grid.stamp_fits(&(100..700), 460, 240, &tones[..3]));
+    assert!(!grid.stamp_fits(&(100..700), 460, 240, &tones));
+    ctl.insert_notes(&source, 460, &tones, 240, 99)?;
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+    assert_eq!(
+        &DocumentController::midi_grid(&clip(&reopened, id))?.notes[4..],
+        &tones.map(|key| note(460, 240, key, 99))
+    );
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn legato_uses_unselected_attacks_and_keeps_doubles_and_archives() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     // Existing short C starts at 240; double it with a long overlapping C.
