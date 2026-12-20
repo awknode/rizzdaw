@@ -12,6 +12,7 @@ use rizz_core::{
 };
 use std::sync::Arc;
 
+mod isolation;
 mod returns;
 
 const FRAMES: usize = 86;
