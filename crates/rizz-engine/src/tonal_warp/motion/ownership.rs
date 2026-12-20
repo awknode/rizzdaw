@@ -1,6 +1,7 @@
 //! Diagnose peak locking on unresolved partials. The isolated controls use
 //! known source voices, not separation estimated from a production mix.
 use super::*;
+mod glides;
 mod separation;
 
 struct Frame {
