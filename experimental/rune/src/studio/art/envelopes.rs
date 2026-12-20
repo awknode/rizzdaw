@@ -145,27 +145,9 @@ impl Lane {
         let visible = &points[from..to];
         let mut ticks = Vec::with_capacity(KNOTS + SAMPLES + 1);
         let mut markers = Vec::new();
-        if visible.len() <= KNOTS {
-            for point in visible {
-                ticks.push(point.tick);
-                if visible.len() <= 24 {
-                    markers.push([x(point.tick), y(point.value)]);
-                }
-            }
-        } else {
-            // Preserve narrow excursions even in a full 4096-point pass.
-            for group in visible.chunks(visible.len().div_ceil(KNOTS / 2)) {
-                let (mut low, mut high) = (&group[0], &group[0]);
-                for pt in group {
-                    if pt.value < low.value {
-                        low = pt;
-                    }
-                    if pt.value > high.value {
-                        high = pt;
-                    }
-                }
-                ticks.extend([low.tick, high.tick]);
-            }
+        crate::automation::projection::strip_ticks(visible, &mut ticks, KNOTS);
+        if visible.len() <= 24 {
+            markers.extend(visible.iter().map(|p| [x(p.tick), y(p.value)]));
         }
         let samples = if points.len() == 1 { 1 } else { SAMPLES };
         ticks.extend(
@@ -391,6 +373,7 @@ mod tests {
         );
         assert!(path.len() < 460 && markers.is_empty());
         assert!(path.contains(&[124.625, 2.]));
+        assert!(path.windows(2).any(|w| w == [[124.75, 2.], [124.75, 10.]]));
     }
 
     #[test]

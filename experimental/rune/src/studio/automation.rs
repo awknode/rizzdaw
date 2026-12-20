@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 #[path = "automation/mix.rs"]
 mod mix;
+#[path = "automation/projection.rs"]
+pub(crate) mod projection;
 #[path = "automation/range.rs"]
 pub(super) mod range;
 
@@ -992,34 +994,30 @@ impl Graph {
             let y = self.pad + (self.h - 2. * self.pad) * i as f32 / 4.;
             art = art.rect([self.pad, y, self.w - 2. * self.pad, 1.], p.dim.alpha(0.24));
         }
-        let at = |tick| self.xy(tick, self.control.at(&points, tick).unwrap_or(base));
+        let end = self.start + self.span;
+        let visible = projection::visible(&points, self.start, end);
+        let at = |tick| self.control.at(&points, tick).unwrap_or(base);
         let path: Vec<_> = if matches!(self.control, GraphControl::Mix(_)) {
             // All three mix ramps are straight in screen coordinates. Keep
             // each knot, even when two neighbouring ticks are a pixel apart.
-            let end = self.start + self.span;
-            std::iter::once(at(self.start))
+            std::iter::once(self.xy(self.start, at(self.start)))
                 .chain(
-                    points
+                    points[visible.clone()]
                         .iter()
                         .filter(|p| self.start < p.tick && p.tick < end)
                         .map(|p| self.xy(p.tick, p.value)),
                 )
-                .chain(std::iter::once(at(end)))
+                .chain(std::iter::once(self.xy(end, at(end))))
                 .collect()
         } else {
-            (0..=512)
-                .map(|i| at(self.start + self.span * i / 512))
-                .collect()
+            projection::path(&points, self.start, self.span, at, |t, v| self.xy(t, v))
         };
         art = art.stroke(
             path,
             2. * u,
             if points.is_empty() { p.dim } else { p.accent },
         );
-        for pt in &points {
-            if !(self.start..=self.start + self.span).contains(&pt.tick) {
-                continue;
-            }
+        for pt in &points[visible.clone()] {
             let [x, y] = self.xy(pt.tick, pt.value);
             let r = if Some(*pt) == selected {
                 8. * u
@@ -1047,9 +1045,8 @@ impl Graph {
                     return;
                 }
                 if d.phase == Phase::Down {
-                    let old = points
+                    let old = points[visible.clone()]
                         .iter()
-                        .filter(|p| (self.start..=self.start + self.span).contains(&p.tick))
                         .filter_map(|p| {
                             let [x, y] = self.xy(p.tick, p.value);
                             let dist = (x - d.x).hypot(y - d.y);

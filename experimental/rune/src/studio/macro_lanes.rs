@@ -794,12 +794,15 @@ impl Graph {
                 p.ink.alpha(0.7),
             );
         }
-        let path: Vec<_> = (0..=512)
-            .map(|i| {
-                let tick = self.start + self.span * i / 512;
-                self.xy(tick, lane.at(tick).unwrap_or(base))
-            })
-            .collect();
+        let visible =
+            automation::projection::visible(&lane.points, self.start, self.start + self.span);
+        let path = automation::projection::path(
+            &lane.points,
+            self.start,
+            self.span,
+            |tick| lane.at(tick).unwrap_or(base),
+            |t, v| self.xy(t, v),
+        );
         art = art.stroke(
             path,
             2. * u,
@@ -809,10 +812,7 @@ impl Graph {
                 p.accent
             },
         );
-        for pt in &lane.points {
-            if !(self.start..=self.start + self.span).contains(&pt.tick) {
-                continue;
-            }
+        for pt in &lane.points[visible.clone()] {
             let [x, y] = self.xy(pt.tick, pt.value);
             let r = if Some(*pt) == selected {
                 8. * u
@@ -838,10 +838,8 @@ impl Graph {
                     return;
                 }
                 if d.phase == Phase::Down {
-                    let old = lane
-                        .points
+                    let old = lane.points[visible.clone()]
                         .iter()
-                        .filter(|p| (self.start..=self.start + self.span).contains(&p.tick))
                         .filter_map(|p| {
                             let [x, y] = self.xy(p.tick, p.value);
                             let dist = (x - d.x).hypot(y - d.y);
