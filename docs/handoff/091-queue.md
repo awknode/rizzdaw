@@ -77,7 +77,7 @@ Independent native evidence and disposable fixtures only. Prefer released succes
 |---|---|---|---|---|
 | QA-LINT-72 | ACTIVE | S | [Strict Windows lint](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7879665474), two-file diff and touched tests only. Carry Round 5 functional evidence. | Linux |
 | QA-SINGLE-73 | READY | K | Native single-pass master and stems, partial block and compensated trim, byte compare vs T. | Linux |
-| QA-CANCEL-74 | READY | K | Use UI successor `4acc855ef2192669207f6fdb336bbab3c99e5c0b` to observe progress, cancel, retry and verify no partial folder. | Linux |
+| QA-R6-80 | READY | H | [Single integrated checkpoint](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7880165614): native keybed, ranges and recovery, progress, cancellation, retry and targeted Windows lint. | Linux |
 | QA-RECOVER-75 | READY | T | On Windows interrupt recovery with non-ASCII path and dirty MIDI, reopen older and recovered files and compare edits. | RE |
 | QA-BANKPATH-76 | READY | T | Exercise junction, readonly folder and malformed UTF-8 bank on NTFS; verify no external writes or identity fallback. | Linux |
 | QA-HISTORY-77 | READY | T | Native Save As between drum copy and paste then close/reopen both projects; compare hashes and PCM. | RE |
@@ -146,8 +146,8 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-LINT-227 | ACTIVE | H | [Strict all-target lint successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880114773) plus affected Forge UI tests; carry [241](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880085442) and [237–240](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880045403). | Linux |
-| RE-IDENTITY-242 | READY | H | Rename only a valid embedded patch identity, require exactly one changed field and compare CLI export PCM with original. Negative: absent patch must refuse unattended render. | Linux |
+| RE-IDENTITY-242 | ACTIVE | H | [Rename only a valid embedded patch identity](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880165606), require exactly one changed field and compare CLI export PCM with original. Negative: absent patch must refuse unattended render. | Linux |
+| RE-ATTRIB-244 | READY | H | Measurement-only successor `38b9ab1cb67d54e9a486539a469d265e3a3eadd3`: serialized release forge_capacity --attribute, retain hashes and reverse-order percentiles for queue, timbre and expression attribution. | Linux |
 | RE-LATE-243 | READY | H | Late drum onset at a non-integral bar offset: compare 44.1 vs 48 kHz over 32 placements; quantify cumulative drift vs per-bar rounding. | Linux |
 | RE-NEST-229 | READY | K | Nested groups, parallel dry and PDC: compare single-pass output vs T for fractional-bar trim. | Linux |
 | RE-PULSE-230 | READY | K | Echo/reverb impulse across pre-roll, verify first and last 4096 master samples vs full render and each tap length. | Linux |
@@ -172,8 +172,8 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| LX-R6-119 | ACTIVE | T | [Round 6](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7879648642): integrate keyboard and MIDI, single-pass delivery, tempo and preset corrections. | QA |
-| LX-COST-131 | READY | H | Localize COST-238 dense vs tail delta using paired runs and identical oracle samples; isolate redundant transforms before adopting DSP changes. | RE |
+| LX-COST-131 | ACTIVE | H | [Localize COST-238](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7880173993) dense vs tail delta using paired runs and identical oracle samples; isolate redundant transforms before adopting DSP changes. | RE |
+| LX-DENSITY-133 | READY | H | Profile high-density arrangement curve sampling across zoom levels; bound redraw cost while retaining off-grid step markers and clip hits. | Integrator |
 | LX-CARRIER-132 | READY | H | Trace legacy mix-offset automation through delayed groups and expose existing read-only lane units without reinterpreting insert gain as a fader. | Integrator |
 | LX-POOL-122 | READY | H | Isolate parallel scheduler experiment on independent graph levels; compare serial deadlines and exact reduction order. | RE |
 | LX-UNIFY-123 | READY | H | Compare scheduled note ownership and pedal/pressure across live, export and VST3 irregular boundaries. | Plugin |
