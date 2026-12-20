@@ -54,6 +54,18 @@ pub fn resample_planar_with_progress(
     to_rate: u32,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Vec<Vec<f32>>, MediaError> {
+    resample_admitted(channels, from_rate, to_rate, progress, |_, _| true)
+}
+
+// Ask once before allocating output, using the configured resampler's
+// actual maximum rather than duplicating rubato's capacity calculation.
+pub(crate) fn resample_admitted(
+    channels: &[Vec<f32>],
+    from_rate: u32,
+    to_rate: u32,
+    progress: &mut dyn FnMut(f32) -> bool,
+    admit: impl FnOnce(usize, usize) -> bool,
+) -> Result<Vec<Vec<f32>>, MediaError> {
     if from_rate == 0 || to_rate == 0 {
         return Err(MediaError::Resample("sample rate is zero".to_owned()));
     }
@@ -65,6 +77,9 @@ pub fn resample_planar_with_progress(
         ));
     }
     if from_rate == to_rate || nch == 0 || frames == 0 {
+        if !admit(frames, 0) {
+            return Err(MediaError::Cancelled);
+        }
         return Ok(channels.to_vec());
     }
     let ratio = f64::from(to_rate) / f64::from(from_rate);
@@ -85,10 +100,14 @@ pub fn resample_planar_with_progress(
     let total = exact + delay;
 
     let max_out = resampler.output_frames_max();
+    let capacity = total
+        .checked_add(max_out)
+        .ok_or_else(|| MediaError::Resample("output too large".into()))?;
+    if !admit(capacity, max_out) {
+        return Err(MediaError::Cancelled);
+    }
     let mut chunk_out = vec![vec![0.0f32; max_out]; nch];
-    let mut out: Vec<Vec<f32>> = (0..nch)
-        .map(|_| Vec::with_capacity(total + max_out))
-        .collect();
+    let mut out: Vec<Vec<f32>> = (0..nch).map(|_| Vec::with_capacity(capacity)).collect();
     let mut in_off = 0usize;
     while out[0].len() < total {
         let need = resampler.input_frames_next();

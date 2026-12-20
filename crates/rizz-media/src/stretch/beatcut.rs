@@ -219,12 +219,13 @@ impl<'a> Phrase<'a> {
     }
 
     fn with_pitch(self, cents: i16) -> Result<Self, &'static str> {
-        self.pitch_while(cents, &mut |_| true)
+        self.pitch_while(cents, usize::MAX, &mut |_| true)
     }
 
     fn pitch_while(
         mut self,
         cents: i16,
+        available: usize,
         proceed: &mut dyn FnMut(Stage) -> bool,
     ) -> Result<Self, &'static str> {
         if !proceed(Stage::Prepare) {
@@ -239,13 +240,26 @@ impl<'a> Phrase<'a> {
         }
         let (rate, frames) = self.pitch_size(cents)?;
         let edges = self.pitch_edges(frames, rate)?;
-        let pcm = crate::resample_planar_with_progress(
+        let mut over = false;
+        let pcm = crate::resample::resample_admitted(
             &self.read_trim(self.trim.clone()),
             rate,
             1_000_000,
             &mut |_| proceed(Stage::Convert),
+            |capacity, chunk| {
+                over = !budget::conversion_fits(
+                    available,
+                    self.source.num_channels(),
+                    self.trim.len(),
+                    frames,
+                    capacity,
+                    chunk,
+                );
+                !over
+            },
         )
         .map_err(|err| match err {
+            crate::MediaError::Cancelled if over => budget::OVER,
             crate::MediaError::Cancelled => CANCELLED,
             _ => "Could not convert the phrase pitch",
         })?;

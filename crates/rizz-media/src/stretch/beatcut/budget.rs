@@ -4,7 +4,34 @@
 use super::*;
 use std::mem::{size_of, size_of_val};
 
-const OVER: &str = "Phrase PCM budget exceeded";
+pub(super) const OVER: &str = "Phrase PCM budget exceeded";
+
+// The filter delay and final partial chunk are removed logically, but the
+// converter's vectors keep their capacity. While shrinking to boxed slices
+// the trim and chunk are gone; allow one additional live exact plane if the
+// allocator must relocate it. Other converted planes still own their slack.
+pub(super) fn conversion_fits(
+    available: usize,
+    channels: usize,
+    trim: usize,
+    exact: usize,
+    capacity: usize,
+    chunk: usize,
+) -> bool {
+    let samples = available / size_of::<f32>();
+    let Some(reserved) = capacity.checked_mul(channels) else {
+        return false;
+    };
+    let Some(scratch) = trim
+        .checked_add(chunk)
+        .and_then(|n| n.checked_mul(channels))
+    else {
+        return false;
+    };
+    samples
+        .checked_sub(reserved)
+        .is_some_and(|free| free >= scratch.max(exact))
+}
 
 fn payload(frames: usize, channels: usize) -> Result<usize, &'static str> {
     frames
@@ -53,7 +80,7 @@ impl Revision<'_> {
                 return Err(OVER);
             }
         }
-        let candidate = Self::new(p.clone().pitch_while(cents, proceed)?);
+        let candidate = Self::new(p.clone().pitch_while(cents, available, proceed)?);
         candidate.finish_while(self, limit, proceed)
     }
 
@@ -232,10 +259,16 @@ fn beatcut_budget_charges_only_live_stereo_planes_and_refuses_one_byte_short() {
     ));
     assert_eq!(next.retained_bytes(), 98_304);
     drop(next);
-    // Up one octave: an independent 2048-frame conversion, then 4096 frames
-    // of new output. The previous revision remains playable throughout.
-    assert!(matches!(base.repitch_within(1200, 147_455), Err(OVER)));
-    let higher = base.repitch_within(1200, 147_456).unwrap();
+    // Up one octave: 4096 input + 2048 converted + 63 delay + 522
+    // output slack + 522 chunk frames, stereo. Payload alone undercounts.
+    for limit in [147_456, 152_136, 156_311] {
+        let result = base.repitch_while(1200, limit, &mut |stage| {
+            assert_eq!(stage, Stage::Prepare, "processed an unaffordable chunk");
+            true
+        });
+        assert!(matches!(result, Err(OVER)));
+    }
+    let higher = base.repitch_within(1200, 156_312).unwrap();
     assert_eq!(higher.retained_bytes(), 49_152);
     drop(higher);
     // Unpitched: the final 1024-frame trim and all prints coexist.
