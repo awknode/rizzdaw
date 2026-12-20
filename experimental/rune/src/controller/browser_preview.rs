@@ -456,6 +456,19 @@ impl BrowserPreview {
         self.audition.stop();
     }
 
+    /// Stop audible and pending playback without discarding the decoded
+    /// preview: the selection may become visible again, and replaying it
+    /// must not cost another decode.
+    pub fn silence(&mut self) {
+        self.stop();
+        self.wants_play = false;
+    }
+
+    /// Whether a completed decode will start playback uninvited.
+    pub fn playback_pending(&self) -> bool {
+        self.wants_play
+    }
+
     pub fn is_playing(&self) -> bool {
         self.audition.is_playing()
     }

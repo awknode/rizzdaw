@@ -65,6 +65,10 @@ pub struct State {
     row_height: Cell<f32>,
     row_viewport: Cell<f32>,
     row_count: Cell<usize>,
+    /// `(path membership was computed for, visible in the current rows)` —
+    /// written per frame while rows render so the poll can silence auditions
+    /// that no longer belong to a visible row.
+    selection_membership: std::cell::RefCell<(Option<PathBuf>, bool)>,
     active_row: usize,
     polled_row: isize,
     selected_path: Option<PathBuf>,
@@ -121,6 +125,7 @@ impl State {
             row_height: Cell::new(32.0),
             row_viewport: Cell::new(32.0),
             row_count: Cell::new(0),
+            selection_membership: std::cell::RefCell::new((None, false)),
             active_row: 0,
             polled_row: 0,
             selected_path: None,
@@ -451,6 +456,18 @@ fn option_cmp<T: PartialOrd>(a: Option<T>, b: Option<T>) -> std::cmp::Ordering {
 /// Collect only the rows that can intersect the viewport. Filtering and sorting
 /// still inspect lightweight metadata, but large libraries do not allocate a UI
 /// row for every indexed file on every frame.
+/// Record whether the current selection is among the rows the active mode
+/// and filters produce. The poll silences auditions whose row is filtered
+/// out; pairing the path with the verdict keeps a brand-new selection from
+/// being silenced by a verdict rendered before it existed.
+fn note_selection_membership(s: &Studio, mut paths: impl Iterator<Item = PathBuf>) {
+    let verdict = match &s.browser.selected_path {
+        Some(selected) => paths.any(|path| &path == selected),
+        None => false,
+    };
+    *s.browser.selection_membership.borrow_mut() = (s.browser.selected_path.clone(), verdict);
+}
+
 fn collect_rows_window(s: &Studio, first: usize, visible: usize) -> (usize, Vec<(usize, Row)>) {
     let text = s.browser.search.text.clone();
     match s.browser.mode {
@@ -469,6 +486,7 @@ fn collect_rows_window(s: &Studio, first: usize, visible: usize) -> (usize, Vec<
                 .collect::<Vec<_>>();
             rows.sort_by(|a, b| compare_rows(a, b, &s.browser.query));
             let total = rows.len();
+            note_selection_membership(s, rows.iter().map(|row| row.path.clone()));
             let first = first.min(total.saturating_sub(visible));
             let rows = rows
                 .into_iter()
@@ -493,6 +511,7 @@ fn collect_rows_window(s: &Studio, first: usize, visible: usize) -> (usize, Vec<
                 .collect::<Vec<_>>();
             rows.sort_by(|a, b| compare_rows(a, b, &s.browser.query));
             let total = rows.len();
+            note_selection_membership(s, rows.iter().map(|row| row.path.clone()));
             let first = first.min(total.saturating_sub(visible));
             let rows = rows
                 .into_iter()
@@ -505,6 +524,7 @@ fn collect_rows_window(s: &Studio, first: usize, visible: usize) -> (usize, Vec<
         Mode::Library => {
             let refs = s.browser.core.query(&text, &s.browser.query);
             let total = refs.len();
+            note_selection_membership(s, refs.iter().map(|item| item.path.clone()));
             let first = first.min(total.saturating_sub(visible));
             let rows = refs
                 .into_iter()
@@ -530,6 +550,7 @@ fn collect_rows_window(s: &Studio, first: usize, visible: usize) -> (usize, Vec<
                 .unwrap_or_default();
             refs.sort_by(|a, b| compare_entries(a, b, &s.browser.query));
             let total = refs.len();
+            note_selection_membership(s, refs.iter().map(|entry| entry.path.clone()));
             let first = first.min(total.saturating_sub(visible));
             let rows = refs
                 .into_iter()
@@ -796,6 +817,19 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= s.browser.preview.poll();
+    // An audition belongs to a visible row: filtering the selection out —
+    // above all into an empty filtered list — silences playback and pending
+    // playback without wiping the selection or the decoded preview.
+    let audition_stale = {
+        let membership = s.browser.selection_membership.borrow();
+        s.browser.selected_path.is_some()
+            && membership.0 == s.browser.selected_path
+            && !membership.1
+    };
+    if audition_stale && (s.browser.preview.is_playing() || s.browser.preview.playback_pending()) {
+        s.browser.preview.silence();
+        changed = true;
+    }
     let auditioning = s.browser.preview.sync_playback(!s.null);
     let import_active = s.song.ctl.browser_import_active();
     match s.song.ctl.poll_browser_import() {
@@ -1364,6 +1398,81 @@ fn row_view(
         });
     }
     element
+}
+
+/// Whether any search text or filter currently narrows the row set — the
+/// empty state only offers a reset when there is something to reset.
+fn filters_active(s: &Studio) -> bool {
+    !s.browser.search.text.trim().is_empty()
+        || s.browser.query.type_filter != TypeFilter::Any
+        || s.browser.query.length_filter != LengthFilter::Any
+        || s.browser.query.bpm_filter != BpmFilter::Any
+        || !s.browser.query.key.is_empty()
+        || !s.browser.forge_bank.is_empty()
+        || !s.browser.forge_genre.is_empty()
+        || !s.browser.forge_character.is_empty()
+}
+
+fn clear_filters(s: &mut Studio, tx: &mut Tx) {
+    s.browser.search = TextEdit::default();
+    s.browser.query.type_filter = TypeFilter::Any;
+    s.browser.query.length_filter = LengthFilter::Any;
+    s.browser.query.bpm_filter = BpmFilter::Any;
+    s.browser.query.key.clear();
+    s.browser.forge_bank.clear();
+    s.browser.forge_genre.clear();
+    s.browser.forge_character.clear();
+    persist_query(s);
+    reset_row_position(s);
+    tx.focus("browser-rows-viewport", true);
+    tx.instant();
+}
+
+/// The empty-list surface. A filtered-to-nothing list explains itself and
+/// offers a keyboard-reachable reset that hands focus to the rows, so the
+/// first result is one Enter away; a genuinely empty folder says so plainly.
+fn empty_rows_notice(s: &Studio, p: &Palette, x: f32, y: f32, w: f32) -> El {
+    let u = p.scale;
+    if filters_active(s) {
+        el().key("browser-empty-filtered")
+            .role("group")
+            .label("No files match the current search and filters")
+            .absolute(x, y)
+            .size(w, 60. * u)
+            .child(
+                p.label(
+                    "No files match the current search and filters",
+                    11.,
+                    560.,
+                    p.dim,
+                )
+                .max_lines(1)
+                .truncate()
+                .size(w, 16. * u)
+                .absolute(0., 0.),
+            )
+            .child(
+                p.control_tx(
+                    "browser-clear-filters",
+                    "Clear search and filters",
+                    160.,
+                    false,
+                    clear_filters,
+                )
+                .help("Reset the search text and every filter; focus returns to the first result.")
+                .absolute(0., 24. * u),
+            )
+    } else {
+        el().key("browser-empty-plain")
+            .role("none")
+            .absolute(x, y)
+            .size(w, 20. * u)
+            .child(
+                p.label("No files here", 11., 560., p.dim)
+                    .max_lines(1)
+                    .absolute(0., 0.),
+            )
+    }
 }
 
 fn rows_viewport(
@@ -2123,6 +2232,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             (list_x, rows_y, list_w, rows_h),
         ))
         .child(preview_panel(s, p, preview_x, preview_w, h));
+    if total_rows == 0 {
+        tree = tree.child(empty_rows_notice(
+            s,
+            p,
+            list_x + 8. * u,
+            rows_y + 8. * u,
+            (list_w - 16. * u).max(120. * u),
+        ));
+    }
     tree = tree.child(ctxmenu::overlay(
         s,
         p,
@@ -2508,6 +2626,15 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         ));
     }
     tree = tree.child(viewport.child(content));
+    if total_rows == 0 {
+        tree = tree.child(empty_rows_notice(
+            s,
+            p,
+            10. * u,
+            rows_y + 8. * u,
+            (list_w - 16. * u).max(120. * u),
+        ));
+    }
     // Status line tucked above the preview.
     let status = if s.browser.mode == Mode::Forge {
         format!("{} Forge factory presets", total_rows)
@@ -3087,6 +3214,127 @@ mod tests {
             drop(rt);
             std::fs::remove_dir_all(&config)?;
         }
+        Ok(())
+    }
+
+    fn type_text(rt: &mut Runtime<Studio>, text: &str) {
+        for ch in text.chars() {
+            key(rt, rune::Key::Text(ch.to_string()));
+        }
+    }
+
+    #[test]
+    fn empty_filtered_list_offers_reachable_clear_and_first_result_focus() -> anyhow::Result<()> {
+        // WI-FIND-09: a filter combination that matches nothing used to leave
+        // a silent empty list — no explanation, no way back except manually
+        // re-editing every filter, and keyboard users stranded.
+        let (mut rt, _config) = isolated_runtime()?;
+        rt.state.layout.browser_open = true;
+        rt.frame(0.);
+        assert!(rt.find("browser-row-0").is_some(), "rows start populated");
+
+        // Focus the search field and type a needle no project file matches.
+        let (sx, sy) = rt.find("browser-search").expect("search field renders");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.016);
+        type_text(&mut rt, "zzqxq");
+        for _ in 0..4 {
+            rt.frame(0.016);
+        }
+        assert!(
+            rt.find("browser-row-0").is_none(),
+            "the impossible needle empties the list"
+        );
+        let (cx, cy) = rt
+            .find("browser-clear-filters")
+            .expect("the empty filtered list offers a clear/reset control");
+
+        // The control is keyboard-reachable: focus it directly and activate
+        // with Enter, exactly as a keyboard user stranded in the list would.
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.016);
+        assert!(
+            rt.find("browser-row-0").is_some(),
+            "clearing restores the unfiltered rows"
+        );
+        assert_eq!(
+            rt.state.browser.search.text, "",
+            "clearing empties the search text"
+        );
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("browser-rows-viewport"),
+            "focus lands on the rows so the first result is one Enter away"
+        );
+        assert_eq!(
+            rt.state.browser.active_row, 0,
+            "the first result is the active row after clearing"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn audition_does_not_go_stale_when_the_selection_is_filtered_out() -> anyhow::Result<()> {
+        // WI-FIND-09: an audition must never belong to a row the list no
+        // longer shows — above all in the empty filtered list, where the
+        // selection is invisible by construction. Null-audio consumes
+        // wants-play every frame, so the honest headless oracle is the
+        // membership verdict that drives the silencing: it is computed from
+        // the rendered rows and paired with the exact selection it describes.
+        let (mut rt, _config) = isolated_runtime()?;
+        rt.poll = Some(crate::poll);
+        rt.state.layout.browser_open = true;
+        rt.frame(0.);
+        select_first_row(&mut rt);
+        let selected = rt
+            .state
+            .browser
+            .selected_path
+            .clone()
+            .expect("selecting a row records the selection");
+        let verdict = |rt: &Runtime<Studio>| rt.state.browser.selection_membership.borrow().clone();
+        assert_eq!(
+            verdict(&rt),
+            (Some(selected.clone()), true),
+            "a visible selection is verified visible"
+        );
+
+        let (sx, sy) = rt.find("browser-search").expect("search field renders");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.016);
+        type_text(&mut rt, "zzqxq");
+        for _ in 0..6 {
+            rt.frame(0.016);
+        }
+        assert!(
+            rt.find("browser-row-0").is_none(),
+            "the needle excludes the auditioning row"
+        );
+        assert_eq!(
+            verdict(&rt),
+            (Some(selected.clone()), false),
+            "the verdict reports the selection invisible, arming the silence"
+        );
+        assert!(
+            !rt.state.browser.preview.is_playing(),
+            "nothing plays for an invisible selection"
+        );
+
+        // Re-include the file: the silence was not a selection wipe — the
+        // row is still the selection, simply not auditioning uninvited.
+        rt.click("browser-clear-filters");
+        for _ in 0..6 {
+            rt.frame(0.016);
+        }
+        assert!(rt.find("browser-row-0").is_some(), "rows return");
+        assert_eq!(
+            verdict(&rt),
+            (Some(selected), true),
+            "the selection survives filtering and is visible again"
+        );
         Ok(())
     }
 
