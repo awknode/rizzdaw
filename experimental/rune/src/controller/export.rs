@@ -652,10 +652,18 @@ mod tests {
         };
         let range = WavRange::Ticks(1, 961);
         let (_, unity) = measure(&ctl, "unity.wav", range)?;
+        assert_eq!(
+            ctl.master_ceiling(),
+            crate::controller::MasterCeiling::Fixed(-1.)
+        );
         assert_eq!(unity.clipped, 0);
         assert!(unity.peak > 0.51 && unity.peak < 1., "{unity:?}");
         ctl.set_master_volume(6.)?;
         let (wav, raised) = measure(&ctl, "raised.wav", range)?;
+        assert_eq!(
+            ctl.master_ceiling(),
+            crate::controller::MasterCeiling::Fixed(-1.)
+        );
         assert!(raised.clipped > 0 && raised.peak > 1., "{raised:?}");
         assert!((raised.peak - unity.peak * 10_f32.powf(6. / 20.)).abs() < 0.001);
         let progress = ExportProgress::default();

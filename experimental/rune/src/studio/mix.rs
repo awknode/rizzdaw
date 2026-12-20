@@ -5,7 +5,7 @@ use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::{Db, Track, TrackId};
 use rizz_engine::mix::v2;
 use rizzdaw_rune::{
-    controller::Telemetry,
+    controller::{MasterCeiling, Telemetry},
     controls::{Control, EntryError, Input, Meter, Parameter},
     design::{CAPTION, Direction, HAIRLINE, LABEL, NUMBER, SECTION, Tokens},
     mixer::{Action, ReturnKind, SendSlot, Strip as RoutingStrip},
@@ -3370,13 +3370,24 @@ fn strip(
                     .absolute(width - 34.0, g.sections.button_y + 3.0),
             );
         if g.sections.pan_visible {
+            // The graphical fader has a smaller travel range than imported
+            // levels. Use its value only during an active gesture.
+            let gain = if volume.active() {
+                volume.value()
+            } else {
+                volume_db.get()
+            };
+            let (caption, detail, warning) = ceiling_caption(s.song.ctl.master_ceiling(), gain);
             body = body.child(
-                text("After FX")
-                    .help("Master fader follows all inserts, including the limiter. Raising it can clip the output.")
-                    .font(CAPTION)
-                    .color(t.secondary)
-                    .absolute(13.0, PAN_Y + 5.0)
-                    .a11y_hidden(),
+                text(caption)
+                    .key("mix-master-ceiling")
+                    .label(detail.clone())
+                    .help(detail)
+                    .font(SMALL_NUMBER)
+                    .w((width - 22.).max(24.))
+                    .truncate_fade()
+                    .color(if warning { t.danger } else { t.secondary })
+                    .absolute(13.0, PAN_Y + 5.0),
             );
         }
     }
@@ -4240,6 +4251,40 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     root.child(routing_overlay(s, w, h, t, routing_strips.as_slice()))
 }
 
+fn ceiling_caption(state: MasterCeiling, gain: f32) -> (String, String, bool) {
+    let (face, reason) = match state {
+        MasterCeiling::Absent => ("After FX", "No master limiter"),
+        MasterCeiling::Bypassed => ("Limiter off", "Master limiter bypassed"),
+        MasterCeiling::FollowedByFx => ("FX after limit", "Enabled inserts follow the limiter"),
+        MasterCeiling::Unavailable => ("Limit unknown", "Limiter unavailable"),
+        MasterCeiling::Variable => ("Limit varies", "Limiter ceiling is automated or modulated"),
+        MasterCeiling::Fixed(_) if gain <= rizz_engine::VOLUME_FLOOR_DB => {
+            ("Fader silent", "Master gain at the silence floor")
+        }
+        MasterCeiling::Fixed(db) => {
+            let predicted = db + gain;
+            let warning = predicted > 0.;
+            let advice = if warning {
+                " · lower the master fader to avoid clipping"
+            } else {
+                ""
+            };
+            return (
+                format!("Est {predicted:+.2} dB"),
+                format!(
+                    "Final limiter {db:.2} dB, master {gain:+.2} dB. Estimated ceiling {predicted:+.2} dBFS before clamp{advice}. See the meter for actual peaks."
+                ),
+                warning,
+            );
+        }
+    };
+    (
+        face.into(),
+        format!("{reason}. Master gain follows all inserts. Check the output meter for clipping."),
+        false,
+    )
+}
+
 fn master_width(strip_w: f32, mode: WidthMode) -> f32 {
     let extra = if mode == WidthMode::Narrow {
         34.0
@@ -4277,6 +4322,59 @@ mod tests {
             (1100.0, 430.0),
             Env::new(true, 1.),
         ))
+    }
+
+    #[test]
+    fn master_ceiling_tracks_insert_order_automation_and_fader_without_writes() -> anyhow::Result<()>
+    {
+        use rizz_core::{BuiltinKind, edit::DeviceTarget};
+        use rizz_engine::automation::{Point, Shape};
+        let mut rt = studio_runtime()?;
+        let target = DeviceTarget::Master;
+        let ctl = &mut rt.state.song.ctl;
+        assert_eq!(ctl.master_ceiling(), MasterCeiling::Absent);
+        let end = ctl.project().master().devices().len();
+        let id = ctl.insert_builtin(target, end, BuiltinKind::Limiter)?;
+        ctl.set_master_volume(6.)?;
+        assert_eq!(ctl.master_ceiling(), MasterCeiling::Fixed(-1.));
+        let revision = ctl.document_revision();
+        rt.frame(0.);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("mix-master-ceiling")
+                    && e.text.as_deref() == Some("Est +5.00 dB"))
+        );
+        let ctl = &mut rt.state.song.ctl;
+        assert_eq!(ctl.document_revision(), revision);
+        assert!(ceiling_caption(ctl.master_ceiling(), 6.).2);
+        assert!(!ceiling_caption(ctl.master_ceiling(), 1.).2);
+        ctl.set_builtin_param(target, id, "ceiling_db", -8.)?;
+        let (caption, _, warning) = ceiling_caption(ctl.master_ceiling(), 6.);
+        assert_eq!(caption, "Est -2.00 dB");
+        assert!(!warning);
+        let later = ctl.insert_builtin(target, end + 1, BuiltinKind::Delay)?;
+        assert_eq!(ctl.master_ceiling(), MasterCeiling::FollowedByFx);
+        ctl.set_builtin_enabled(target, later, false)?;
+        assert_eq!(ctl.master_ceiling(), MasterCeiling::Fixed(-8.));
+        ctl.set_builtin_enabled(target, id, false)?;
+        assert_eq!(ctl.master_ceiling(), MasterCeiling::Bypassed);
+        ctl.set_builtin_enabled(target, id, true)?;
+        ctl.edit_automation(
+            target,
+            id,
+            "ceiling_db",
+            None,
+            Some(Point {
+                tick: 480,
+                value: -3.,
+                shape: Shape::Linear,
+            }),
+        )?;
+        assert_eq!(ctl.master_ceiling(), MasterCeiling::Variable);
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.master_ceiling(), MasterCeiling::Fixed(-8.));
+        Ok(())
     }
 
     fn routing_runtime(

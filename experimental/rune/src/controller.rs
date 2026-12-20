@@ -15,6 +15,7 @@ pub mod export;
 pub mod forge;
 mod freeze;
 mod fx;
+pub use fx::MasterCeiling;
 pub mod ideas;
 mod ingest;
 mod macro_lanes;

@@ -671,6 +671,15 @@ impl RenderPlan {
         self.device(id).map(|d| d.descs)
     }
 
+    /// Whether a compiled automation curve controls this built-in parameter.
+    /// Inspect the bound curve IDs without parsing document lanes on each frame.
+    #[must_use]
+    pub fn builtin_param_automated(&self, id: DeviceId, key: &str) -> Option<bool> {
+        let device = self.device(id)?;
+        let slot = device.descs.iter().position(|desc| desc.key == key)?;
+        Some(device.curves.iter().any(|curve| curve.id as usize == slot))
+    }
+
     fn forge(&self, id: DeviceId) -> Option<&ForgeInfo> {
         self.tracks
             .iter()

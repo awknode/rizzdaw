@@ -12,7 +12,62 @@ use rizz_engine::{automation::Lanes, freeze, mix::v2, mix::validate_graph};
 
 use super::DocumentController;
 
+/// A configured steady-state ceiling before the master fader, never an
+/// observation of programme level or an assurance about rendered peaks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MasterCeiling {
+    Absent,
+    Bypassed,
+    FollowedByFx,
+    Unavailable,
+    Variable,
+    Fixed(f32),
+}
+
 impl DocumentController {
+    pub fn master_ceiling(&self) -> MasterCeiling {
+        let mut bypassed = false;
+        let mut downstream = false;
+        for slot in self.project().master().devices().iter().rev() {
+            if !matches!(slot.kind(), DeviceKind::Builtin(BuiltinKind::Limiter)) {
+                downstream |= slot.enabled();
+                continue;
+            }
+            if !slot.enabled() {
+                bypassed = true;
+                continue;
+            }
+            if downstream {
+                return MasterCeiling::FollowedByFx;
+            }
+            let id = slot.id();
+            let plan = &self.audio.plan;
+            let key = "ceiling_db";
+            if plan.device_available(id) != Some(true) {
+                return MasterCeiling::Unavailable;
+            }
+            match plan.builtin_param_automated(id, key) {
+                None => return MasterCeiling::Unavailable,
+                Some(true) => return MasterCeiling::Variable,
+                Some(false) => {}
+            }
+            if self.builtin_modulation_range(id, key).is_some() {
+                return MasterCeiling::Variable;
+            }
+            let Some((_, desc)) = find_param(builtin_params(BuiltinKind::Limiter), key) else {
+                return MasterCeiling::Unavailable;
+            };
+            return MasterCeiling::Fixed(
+                desc.clamp(slot.params().get(key).unwrap_or(desc.default)),
+            );
+        }
+        if bypassed {
+            MasterCeiling::Bypassed
+        } else {
+            MasterCeiling::Absent
+        }
+    }
+
     pub(super) fn editable_chain(&self, target: DeviceTarget) -> Result<&[Arc<DeviceSlot>]> {
         match target {
             DeviceTarget::Master => Ok(self.project().master().devices()),
