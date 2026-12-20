@@ -795,25 +795,43 @@ fn signed_timing_error_texts(seconds: f64) -> (String, String) {
     (visual, spoken)
 }
 
-fn canonical_sync_divisions() -> Result<Vec<(String, i64)>, String> {
+#[derive(Clone)]
+struct CanonicalSyncDivision {
+    value: String,
+    ticks: i64,
+    wire: Value,
+}
+
+fn canonical_sync_divisions() -> Result<Vec<CanonicalSyncDivision>, String> {
     let descriptor = V1::get("lfo1.sync").ok_or("Missing canonical lfo1.sync descriptor")?;
     let Taper::Choice(items) = descriptor.taper else {
         return Err("Canonical lfo1.sync descriptor is not a choice lane".into());
     };
+    let count = items.len();
     let mut divisions = items
         .iter()
-        .filter(|item| **item != "free")
-        .map(|item| {
+        .enumerate()
+        .filter(|(_, item)| **item != "free")
+        .map(|(index, item)| {
             let parsed = item
                 .parse::<Division>()
                 .map_err(|_| format!("Forge LFO division {item} is unavailable"))?;
-            Ok(((*item).to_owned(), parsed.ticks()))
+            let normalized = if count <= 1 {
+                0.
+            } else {
+                index as f64 / (count - 1) as f64
+            };
+            Ok(CanonicalSyncDivision {
+                value: (*item).to_owned(),
+                ticks: parsed.ticks(),
+                wire: wire(descriptor, normalized),
+            })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    divisions.sort_by_key(|(_, ticks)| *ticks);
+    divisions.sort_by_key(|division| division.ticks);
     if divisions.len() != 21
-        || divisions.first().map(|(_, ticks)| *ticks) != Some(40)
-        || divisions.last().map(|(_, ticks)| *ticks) != Some(5_760)
+        || divisions.first().map(|division| division.ticks) != Some(40)
+        || divisions.last().map(|division| division.ticks) != Some(5_760)
     {
         return Err("Canonical LFO synchronized division table mismatch".into());
     }
@@ -943,20 +961,20 @@ pub fn lfo_nearest_sync_preview(
     let mut best_index = 0;
     let mut tie = false;
     for index in 1..divisions.len() {
-        let error = (divisions[index].1 as f64 - free_period_ticks).abs();
-        let best_error = (divisions[best_index].1 as f64 - free_period_ticks).abs();
+        let error = (divisions[index].ticks as f64 - free_period_ticks).abs();
+        let best_error = (divisions[best_index].ticks as f64 - free_period_ticks).abs();
         if error < best_error - SYNC_PREVIEW_TICK_COMPARISON_EPSILON {
             best_index = index;
             tie = false;
         } else if (error - best_error).abs() <= SYNC_PREVIEW_TICK_COMPARISON_EPSILON {
             tie = true;
-            if divisions[index].1 > divisions[best_index].1 {
+            if divisions[index].ticks > divisions[best_index].ticks {
                 best_index = index;
             }
         }
     }
-    let (division, division_ticks) = &divisions[best_index];
-    let division_ticks = *division_ticks;
+    let division = divisions[best_index].value.clone();
+    let division_ticks = divisions[best_index].ticks;
     let division_hz = bpm * 16. / division_ticks as f64;
     let division_seconds = division_ticks as f64 * seconds_per_tick;
     let raw_error_ticks = division_ticks as f64 - free_period_ticks;
@@ -1126,6 +1144,396 @@ fn exact_cycle_count(
         return Err("Forge synchronized LFO ratio common cycle is not an exact multiple".into());
     }
     Ok(numerator / denominator)
+}
+
+/// Whether a requested cycle count has an exact canonical synchronized
+/// division over the supplied beat span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncFitState {
+    Exact,
+    NoMatch,
+}
+
+/// Relationship of one candidate division to the exact period requested by
+/// the host. Shorter periods are faster and complete more cycles in the same
+/// span; longer periods are slower and complete fewer cycles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoSyncFitDivisionRelation {
+    Exact,
+    ShorterFaster,
+    LongerSlower,
+}
+
+/// One exact-fit or adjacent synchronized-division candidate. The canonical
+/// wire is exposed for a later explicit host activation only: constructing
+/// this view never applies it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitDivisionView {
+    pub division: String,
+    pub wire: Value,
+    pub ticks: i64,
+    pub relation: LfoSyncFitDivisionRelation,
+    pub period_beats_numerator: String,
+    pub period_beats_denominator: String,
+    pub period_beats_text: String,
+    pub cycles_in_span_numerator: String,
+    pub cycles_in_span_denominator: String,
+    pub cycles_in_span_text: String,
+}
+
+/// Read-only exact synchronized-division fit for a requested positive number
+/// of cycles in a positive rational beat span. Exact integer and fractional
+/// components are decimal strings so host-neutral serialization does not
+/// round them through floats.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitView {
+    pub state: LfoSyncFitState,
+    pub requested_cycles: String,
+    pub span_beats_numerator: String,
+    pub span_beats_denominator: String,
+    pub span_beats_text: String,
+    pub span_ticks_numerator: String,
+    pub span_ticks_denominator: String,
+    pub span_ticks_text: String,
+    pub required_period_ticks_numerator: String,
+    pub required_period_ticks_denominator: String,
+    pub required_period_ticks_text: String,
+    pub exact: Option<LfoSyncFitDivisionView>,
+    pub shorter_faster: Option<LfoSyncFitDivisionView>,
+    pub longer_slower: Option<LfoSyncFitDivisionView>,
+    pub no_match_reason: Option<String>,
+    pub tempo_independent: bool,
+    pub application_policy: &'static str,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
+}
+
+fn exact_ratio_fields(ratio: ExactPositiveRatio) -> (String, String, String) {
+    (
+        ratio.numerator.to_string(),
+        ratio.denominator.to_string(),
+        ratio.text(),
+    )
+}
+
+fn exact_unit_text(ratio: ExactPositiveRatio, singular: &str, plural: &str) -> String {
+    if ratio.denominator == 1 {
+        let unit = if ratio.numerator == 1 {
+            singular
+        } else {
+            plural
+        };
+        format!("{} {unit}", ratio.numerator)
+    } else {
+        format!("{} {plural}", ratio.text())
+    }
+}
+
+fn exact_unit_text_parts(
+    numerator: &str,
+    denominator: &str,
+    text: &str,
+    singular: &str,
+    plural: &str,
+) -> String {
+    if denominator == "1" {
+        let unit = if numerator == "1" { singular } else { plural };
+        format!("{numerator} {unit}")
+    } else {
+        format!("{text} {plural}")
+    }
+}
+
+fn fit_division_view(
+    division: &CanonicalSyncDivision,
+    relation: LfoSyncFitDivisionRelation,
+    span_ticks_numerator: u128,
+    span_ticks_denominator: u128,
+) -> Result<LfoSyncFitDivisionView, String> {
+    let ticks = u128::try_from(division.ticks)
+        .map_err(|_| "Forge synchronized division fit period must be positive".to_owned())?;
+    let period_beats = ExactPositiveRatio::reduced(ticks, 960)?;
+    let cycles_denominator = span_ticks_denominator
+        .checked_mul(ticks)
+        .ok_or("Forge synchronized division fit exact cycle-count overflow")?;
+    let cycles = ExactPositiveRatio::reduced(span_ticks_numerator, cycles_denominator)?;
+    let (period_beats_numerator, period_beats_denominator, period_beats_text) =
+        exact_ratio_fields(period_beats);
+    let (cycles_in_span_numerator, cycles_in_span_denominator, cycles_in_span_text) =
+        exact_ratio_fields(cycles);
+    Ok(LfoSyncFitDivisionView {
+        division: division.value.clone(),
+        wire: division.wire.clone(),
+        ticks: division.ticks,
+        relation,
+        period_beats_numerator,
+        period_beats_denominator,
+        period_beats_text,
+        cycles_in_span_numerator,
+        cycles_in_span_denominator,
+        cycles_in_span_text,
+    })
+}
+
+fn compare_division_to_required(
+    division_ticks: i64,
+    required: ExactPositiveRatio,
+) -> Result<std::cmp::Ordering, String> {
+    let ticks = u128::try_from(division_ticks)
+        .map_err(|_| "Forge synchronized division fit period must be positive".to_owned())?;
+    // Compare `ticks` with `numerator / denominator` without forming the
+    // cross product. Host beat spans are exact u64 rationals, and reducing
+    // the required period can still leave denominators too large for a u128
+    // cross multiplication after multiplication by the division length.
+    let quotient = required.numerator / ticks;
+    let remainder = required.numerator % ticks;
+    Ok(match required.denominator.cmp(&quotient) {
+        std::cmp::Ordering::Less => std::cmp::Ordering::Less,
+        std::cmp::Ordering::Greater => std::cmp::Ordering::Greater,
+        std::cmp::Ordering::Equal => {
+            if remainder == 0 {
+                std::cmp::Ordering::Equal
+            } else {
+                std::cmp::Ordering::Less
+            }
+        }
+    })
+}
+
+/// Derive the canonical synchronized division whose period exactly fits
+/// `requested_cycles` cycles in `span_beats_numerator / span_beats_denominator`
+/// beats. The span is rational rather than a float, so common musical fractions
+/// such as half a beat remain exact. Hosts working in canonical ticks can pass
+/// `ticks / 960` without a tempo conversion. When no exact division exists,
+/// the nearest shorter/faster and longer/slower canonical divisions are
+/// returned as read-only adjacent alternatives; neither is applied.
+pub fn lfo_sync_fit_view(
+    requested_cycles: u64,
+    span_beats_numerator: u64,
+    span_beats_denominator: u64,
+    bounds: LogicalRect,
+) -> Result<LfoSyncFitView, String> {
+    if requested_cycles == 0 {
+        return Err(
+            "Forge synchronized division fit requested cycle count must be positive".into(),
+        );
+    }
+    if span_beats_numerator == 0 {
+        return Err("Forge synchronized division fit beat span must be positive".into());
+    }
+    if span_beats_denominator == 0 {
+        return Err(
+            "Forge synchronized division fit beat-span denominator must be positive".into(),
+        );
+    }
+    let span_ticks_numerator_raw = u128::from(span_beats_numerator)
+        .checked_mul(960)
+        .ok_or("Forge synchronized division fit exact span overflow")?;
+    let span_ticks_denominator_raw = u128::from(span_beats_denominator);
+    let required_denominator = span_ticks_denominator_raw
+        .checked_mul(u128::from(requested_cycles))
+        .ok_or("Forge synchronized division fit exact requested-period overflow")?;
+    let span_beats =
+        ExactPositiveRatio::reduced(u128::from(span_beats_numerator), span_ticks_denominator_raw)?;
+    let span_ticks =
+        ExactPositiveRatio::reduced(span_ticks_numerator_raw, span_ticks_denominator_raw)?;
+    let required = ExactPositiveRatio::reduced(span_ticks_numerator_raw, required_denominator)?;
+
+    let mut exact_division = None;
+    let mut shorter_division = None;
+    let mut longer_division = None;
+    for division in canonical_sync_divisions()? {
+        match compare_division_to_required(division.ticks, required)? {
+            std::cmp::Ordering::Less => shorter_division = Some(division),
+            std::cmp::Ordering::Equal => {
+                exact_division = Some(division);
+                break;
+            }
+            std::cmp::Ordering::Greater => {
+                longer_division = Some(division);
+                break;
+            }
+        }
+    }
+
+    let exact = exact_division
+        .as_ref()
+        .map(|division| {
+            fit_division_view(
+                division,
+                LfoSyncFitDivisionRelation::Exact,
+                span_ticks_numerator_raw,
+                span_ticks_denominator_raw,
+            )
+        })
+        .transpose()?;
+    let shorter_faster = if exact.is_some() {
+        None
+    } else {
+        shorter_division
+            .as_ref()
+            .map(|division| {
+                fit_division_view(
+                    division,
+                    LfoSyncFitDivisionRelation::ShorterFaster,
+                    span_ticks_numerator_raw,
+                    span_ticks_denominator_raw,
+                )
+            })
+            .transpose()?
+    };
+    let longer_slower = if exact.is_some() {
+        None
+    } else {
+        longer_division
+            .as_ref()
+            .map(|division| {
+                fit_division_view(
+                    division,
+                    LfoSyncFitDivisionRelation::LongerSlower,
+                    span_ticks_numerator_raw,
+                    span_ticks_denominator_raw,
+                )
+            })
+            .transpose()?
+    };
+
+    let state = if exact.is_some() {
+        LfoSyncFitState::Exact
+    } else {
+        LfoSyncFitState::NoMatch
+    };
+    let requested_text = exact_unit_text(
+        ExactPositiveRatio::reduced(u128::from(requested_cycles), 1)?,
+        "cycle",
+        "cycles",
+    );
+    let span_text = exact_unit_text(span_beats, "beat", "beats");
+    let required_text = exact_unit_text(required, "canonical tick", "canonical ticks");
+    let no_match_reason = if state == LfoSyncFitState::NoMatch {
+        Some(match (&shorter_faster, &longer_slower) {
+            (None, Some(longer)) => format!(
+                "the required period of {required_text} is shorter than every canonical synchronized division; the fastest adjacent choice is {}",
+                longer.division
+            ),
+            (Some(shorter), None) => format!(
+                "the required period of {required_text} is longer than every canonical synchronized division; the slowest adjacent choice is {}",
+                shorter.division
+            ),
+            (Some(shorter), Some(longer)) => format!(
+                "the required period of {required_text} lies between adjacent canonical synchronized divisions {} and {}",
+                shorter.division, longer.division
+            ),
+            (None, None) => "the canonical synchronized division table is empty".into(),
+        })
+    } else {
+        None
+    };
+
+    let text = if let Some(exact) = &exact {
+        format!(
+            "sync fit {} · exact {} in {}",
+            exact.division, requested_text, span_text
+        )
+    } else {
+        let mut text = "no exact sync fit".to_owned();
+        if let Some(shorter) = &shorter_faster {
+            text.push_str(&format!(" · faster {}", shorter.division));
+        }
+        if let Some(longer) = &longer_slower {
+            text.push_str(&format!(" · slower {}", longer.division));
+        }
+        text
+    };
+    let accessibility_text = if let Some(exact) = &exact {
+        format!(
+            "Exact synchronized division fit: {} completes exactly {} in {}. Its period is {} ticks ({}). The derivation is tempo independent, read-only and does not apply {} or modify the patch.",
+            exact.division,
+            requested_text,
+            span_text,
+            exact.ticks,
+            exact_unit_text_parts(
+                &exact.period_beats_numerator,
+                &exact.period_beats_denominator,
+                &exact.period_beats_text,
+                "beat",
+                "beats"
+            ),
+            exact.division,
+        )
+    } else {
+        let mut sentence = format!(
+            "No canonical synchronized division exactly fits {} in {}. The required period is {required_text}.",
+            requested_text, span_text
+        );
+        if let Some(shorter) = &shorter_faster {
+            sentence.push_str(&format!(
+                " The adjacent shorter/faster choice is {} at {} ticks, completing {} in the same span.",
+                shorter.division,
+                shorter.ticks,
+                exact_unit_text_parts(
+                    &shorter.cycles_in_span_numerator,
+                    &shorter.cycles_in_span_denominator,
+                    &shorter.cycles_in_span_text,
+                    "cycle",
+                    "cycles"
+                )
+            ));
+        }
+        if let Some(longer) = &longer_slower {
+            sentence.push_str(&format!(
+                " The adjacent longer/slower choice is {} at {} ticks, completing {} in the same span.",
+                longer.division,
+                longer.ticks,
+                exact_unit_text_parts(
+                    &longer.cycles_in_span_numerator,
+                    &longer.cycles_in_span_denominator,
+                    &longer.cycles_in_span_text,
+                    "cycle",
+                    "cycles"
+                )
+            ));
+        }
+        sentence.push_str(
+            " No division is applied and the patch is not modified. The derivation is tempo independent.",
+        );
+        sentence
+    };
+
+    let (span_beats_numerator, span_beats_denominator, span_beats_text) =
+        exact_ratio_fields(span_beats);
+    let (span_ticks_numerator, span_ticks_denominator, span_ticks_text) =
+        exact_ratio_fields(span_ticks);
+    let (
+        required_period_ticks_numerator,
+        required_period_ticks_denominator,
+        required_period_ticks_text,
+    ) = exact_ratio_fields(required);
+    Ok(LfoSyncFitView {
+        state,
+        requested_cycles: requested_cycles.to_string(),
+        span_beats_numerator,
+        span_beats_denominator,
+        span_beats_text,
+        span_ticks_numerator,
+        span_ticks_denominator,
+        span_ticks_text,
+        required_period_ticks_numerator,
+        required_period_ticks_denominator,
+        required_period_ticks_text,
+        exact,
+        shorter_faster,
+        longer_slower,
+        no_match_reason,
+        tempo_independent: true,
+        application_policy: "read-only derivation; no exact or adjacent division is applied",
+        text,
+        accessibility_text,
+        bounds,
+    })
 }
 
 /// Whether a synchronized pair period relationship is available, not
