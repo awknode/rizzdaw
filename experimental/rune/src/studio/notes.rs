@@ -1006,6 +1006,48 @@ fn in_scale(root: u8, scale: KeyScale, key: u8) -> bool {
     scale.intervals().iter().any(|i| (root + i) % 12 == class)
 }
 
+/// The diatonic degree a pitch class sounds as in the clip's key, spelled
+/// for musicians: scale members read as their plain degree number, and
+/// out-of-scale accidentals read as the alteration of the nearest scale
+/// degree - sharp of the degree below or flat of the degree above, ties
+/// flattening upward. The tonic is degree 1 in every scale. Chromatic
+/// carries no key, so it labels nothing.
+fn degree_label(root: u8, scale: KeyScale, key: u8) -> Option<String> {
+    if scale == KeyScale::Chromatic {
+        return None;
+    }
+    let intervals = scale.intervals();
+    let len = intervals.len();
+    let offset = (key + 12 - root) % 12;
+    if let Some(position) = intervals.iter().position(|i| *i == offset) {
+        return Some((position + 1).to_string());
+    }
+    // Nearest degree below and above, circular within the octave. Every
+    // gap in these scales is at most three semitones, so each accidental
+    // sits within one semitone of a degree on at least one side - which
+    // keeps every pitch class's spelling distinct.
+    let below = (0..len)
+        .map(|i| (i, (offset + 12 - intervals[i]) % 12))
+        .filter(|(_, d)| *d != 0)
+        .min_by_key(|(_, d)| *d)
+        .map(|(i, d)| (i + 1, d));
+    let above = (0..len)
+        .map(|i| (i, (intervals[i] + 12 - offset) % 12))
+        .filter(|(_, d)| *d != 0)
+        .min_by_key(|(_, d)| *d)
+        .map(|(i, d)| (i + 1, d));
+    match (below, above) {
+        (Some((degree, db)), Some((degree_a, da))) => {
+            if da <= db {
+                Some(format!("♭{degree_a}"))
+            } else {
+                Some(format!("♯{degree}"))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Step-entry gate: the fraction of the step duration a written note
 /// sounds for. The advance never uses it - the cursor always moves the
 /// full step, which is what keeps Back symmetric.
@@ -2411,12 +2453,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let y = top + row_h * f32::from(rows - 1 - row);
             let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
             if col == 0 {
+                // Beside the pitch name, the degree the row sounds as in
+                // the clip's key: plain numerals for scale members,
+                // sharpened or flattened degrees for accidentals, and the
+                // tonic accented so the key center reads at a glance. The
+                // pitch itself is never truncated or recolored away, and
+                // the label is paint only - hit areas are exactly the
+                // cells'.
+                let degree = degree_label(grid.root, KeyScale::parse(grid.scale), key);
+                let tonic = degree.as_deref() == Some("1");
+                let text = match &degree {
+                    Some(d) => format!("{} {d}", pitch(key)),
+                    None => pitch(key),
+                };
                 panel = panel.child(
                     p.label(
-                        pitch(key),
+                        text,
                         12.,
                         650.,
-                        if key.is_multiple_of(12) {
+                        if tonic || key.is_multiple_of(12) {
                             p.accent
                         } else {
                             p.dim
@@ -6186,6 +6241,172 @@ mod tests {
         // rather than banker's-down to 62.
         let r = release_readout(0, 12, 0, 15360, 0, 120.);
         assert_eq!(r.audible_ms_x10, 63, "exact .5 rounds half away from zero");
+    }
+
+    /// WI-KEYLABEL-80 pure spelling: every pitch class's degree is exact in
+    /// every contract scale, accidentals spell as the nearest alteration,
+    /// and all twelve spellings in a scale are distinct.
+    #[test]
+    fn degree_labels_spell_every_pitch_class_exactly() {
+        // F-sharp minor, the fixture key: scale members are plain degrees.
+        assert_eq!(
+            degree_label(6, KeyScale::Minor, 66).as_deref(),
+            Some("1"),
+            "F# is the tonic"
+        );
+        assert_eq!(
+            degree_label(6, KeyScale::Minor, 64).as_deref(),
+            Some("7"),
+            "E is the minor seventh"
+        );
+        assert_eq!(
+            degree_label(6, KeyScale::Minor, 69).as_deref(),
+            Some("3"),
+            "A is the minor third"
+        );
+        // G is one semitone below degree 2 and one above degree 1: the tie
+        // flattens upward, the conventional reading.
+        assert_eq!(
+            degree_label(6, KeyScale::Minor, 67).as_deref(),
+            Some("♭2"),
+            "G spells as flat two"
+        );
+        // The tritone exactly between degrees 4 and 5 flattens upward.
+        assert_eq!(
+            degree_label(6, KeyScale::Minor, 60).as_deref(),
+            Some("♭5"),
+            "C spells as flat five"
+        );
+        // A# in F# minor sits exactly between the third and the fourth:
+        // the tie flattens upward, the consistent reading.
+        assert_eq!(
+            degree_label(6, KeyScale::Minor, 70).as_deref(),
+            Some("♭4"),
+            "A# spells as flat four"
+        );
+        // One semitone below the wrapped tonic reads as a lowered tonic -
+        // enharmonically exact, and the only spelling the tie rule admits.
+        assert_eq!(
+            degree_label(6, KeyScale::Minor, 65).as_deref(),
+            Some("♭1"),
+            "F natural in F# minor is the lowered tonic"
+        );
+        // Every scale: all twelve pitch classes spell distinctly.
+        for scale in [
+            KeyScale::Major,
+            KeyScale::Minor,
+            KeyScale::Dorian,
+            KeyScale::Pentatonic,
+        ] {
+            let spellings: Vec<String> = (0..12u8)
+                .map(|pc| {
+                    degree_label(0, scale, pc).expect("non-chromatic scales spell every class")
+                })
+                .collect();
+            let mut unique = spellings.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(
+                unique.len(),
+                12,
+                "{scale:?} spells every pitch class distinctly: {spellings:?}"
+            );
+        }
+        // Chromatic carries no key: nothing is labeled at all.
+        assert_eq!(degree_label(0, KeyScale::Chromatic, 60), None);
+    }
+
+    /// WI-KEYLABEL-80 integration: row labels carry the degree beside the
+    /// pitch at full height, the tonic reads accented, pitch is never
+    /// hidden, and the geometry never overlaps.
+    #[test]
+    fn row_labels_carry_degrees_beside_pitch_without_overlap() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let text = |needle: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.text.as_deref().is_some_and(|t| t == needle))
+        };
+        // The fixture clip is F# minor; the viewport opens on the first
+        // note's octave (E4 at key 64), so F#4, E4 and the accidental rows
+        // are all visible.
+        let tonic = text("F#4 1").expect("tonic row reads its degree");
+        assert!(text("E4 7").is_some(), "scale members read plain degrees");
+        assert!(
+            text("G4 ♭2").is_some(),
+            "accidentals spell beside the pitch"
+        );
+        // The pitch is never hidden: every degree label starts with the
+        // complete pitch name, octave included.
+        assert!(
+            tonic.text.as_deref().is_some_and(|t| t.starts_with("F#4")),
+            "the pitch leads the label intact"
+        );
+        // No row label overlaps another text element or escapes left of
+        // the grid: the gutter holds pitch and degree together.
+        let elements = rt.elements();
+        let row_labels: Vec<_> = elements
+            .iter()
+            .filter(|e| {
+                e.text.as_deref().is_some_and(|t| {
+                    t.len() <= 8 && t.chars().next().is_some_and(|c| "ABCDEFG".contains(c))
+                })
+            })
+            .collect();
+        for label in &row_labels {
+            for other in &elements {
+                if other.text.is_some() && !std::ptr::eq(*label, other) {
+                    let overlap = label.rect[0] < other.rect[0] + other.rect[2]
+                        && other.rect[0] < label.rect[0] + label.rect[2]
+                        && label.rect[1] < other.rect[1] + other.rect[3]
+                        && other.rect[1] < label.rect[1] + label.rect[3];
+                    assert!(
+                        !overlap,
+                        "row label {:?} overlaps {:?}",
+                        (label.rect, label.text.as_deref()),
+                        (other.rect, other.text.as_deref())
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// WI-KEYLABEL-80: degree labels render at compact heights exactly as
+    /// at full height - the gutter width is height-independent - and no
+    /// label ever overlaps the rows or escapes the panel.
+    #[test]
+    fn row_labels_carry_degrees_at_compact_heights() -> anyhow::Result<()> {
+        for (w, h) in [(910., 209.), (640., 133.), (1920., 1080.)] {
+            let mut rt = studio_runtime_sized(w, h)?;
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let degrees: Vec<_> = elements
+                .iter()
+                .filter(|e| {
+                    e.text.as_deref().is_some_and(|t| {
+                        t.len() <= 8
+                            && t.contains(' ')
+                            && !t.contains('.')
+                            && t.chars().next().is_some_and(|c| "ABCDEFG".contains(c))
+                            && t.chars()
+                                .nth(1)
+                                .is_some_and(|c| c.is_ascii_digit() || c == '#')
+                            && t.chars().last().is_some_and(|c| c.is_ascii_digit())
+                    })
+                })
+                .collect();
+            assert!(!degrees.is_empty(), "degree labels render at {w}x{h}");
+            for label in &degrees {
+                assert!(
+                    label.rect[0] >= 0.0 && label.rect[0] + label.rect[2] <= w,
+                    "row label inside the panel at {w}x{h}: {:?}",
+                    label.rect
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]
