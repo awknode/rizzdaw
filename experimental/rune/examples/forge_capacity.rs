@@ -4,6 +4,8 @@
 //! `forge_capacity --matrix [hz [frames [tracks]]]` adds 32 tracks and two
 //! matched pad workloads. Omit trailing arguments to sweep those dimensions;
 //! e.g. `--matrix 48000 256` runs all four tiers at one device setting.
+//! `--attribute` pairs the same 48 kHz / 256 / eight-track release score
+//! with static, timbre-only, expression-only and combined automation.
 //! CSV on stdout; burst diagnostics on stderr. Misses are elapsed times over
 //! the block budget, not device xruns. No mixer, inserts, GUI or host I/O.
 use anyhow::{Context, Result, ensure};
@@ -20,12 +22,22 @@ enum Case {
     Active,
     Sustained,
     Tails,
+    Flat,
+    Timbre,
+    Expression,
     DenseAutomation,
 }
 
 impl Case {
     fn pads(self) -> bool {
-        matches!(self, Self::Tails | Self::DenseAutomation)
+        matches!(
+            self,
+            Self::Tails | Self::Flat | Self::Timbre | Self::Expression | Self::DenseAutomation
+        )
+    }
+
+    fn automated(self) -> bool {
+        self.pads() && self != Self::Tails
     }
 }
 
@@ -33,7 +45,7 @@ impl Case {
 const CONTROLS: [usize; 6] = [0, 2, 4, WHEEL, PRESSURE, BEND];
 const POINT_FRAMES: usize = 8;
 
-fn automate(automation: &mut AutomationBlock, base: usize, frames: usize, beat: usize) {
+fn automate(automation: &mut AutomationBlock, base: usize, frames: usize, beat: usize, case: Case) {
     // One point per eight frames including the final sample (at most 128
     // points/queue). Carry the previous endpoint via the real parameter bank.
     for start in (0..frames).step_by(POINT_FRAMES) {
@@ -49,6 +61,19 @@ fn automate(automation: &mut AutomationBlock, base: usize, frames: usize, beat: 
             0.46 + 0.08 * x,
         ];
         for (index, value) in CONTROLS.into_iter().zip(values) {
+            // Keep the exact six queues and offsets in every automated run.
+            // Freeze the other axis at its original normalized patch value.
+            let moving = match case {
+                Case::Expression => index >= WHEEL,
+                Case::Timbre => index < WHEEL,
+                Case::DenseAutomation => true,
+                _ => false,
+            };
+            let value = if moving {
+                value
+            } else {
+                automation.initial[index]
+            };
             automation.push(index, offset as i32, value, frames as i32);
         }
     }
@@ -76,8 +101,8 @@ impl Track {
         let state = &mut self.generation.render;
         state.adapter_events.clear();
         state.automation.reset(params);
-        if case == Case::DenseAutomation {
-            automate(&mut state.automation, base, frames, period);
+        if case.automated() {
+            automate(&mut state.automation, base, frames, period, case);
         } else if case == Case::Sustained && (base == 0 || lift) {
             state
                 .automation
@@ -136,7 +161,14 @@ impl Track {
     }
 }
 
-fn run(rate: usize, frames: usize, count: usize, case: Case) -> Result<()> {
+fn run(
+    rate: usize,
+    frames: usize,
+    count: usize,
+    case: Case,
+    fingerprint: bool,
+) -> Result<blake3::Hash> {
+    let mut pcm = blake3::Hasher::new();
     let mut control = ControlState::new(Arc::new(ParameterBank::new(std::array::from_fn(
         default_normalized,
     ))));
@@ -190,6 +222,13 @@ fn run(rate: usize, frames: usize, count: usize, case: Case) -> Result<()> {
         // release must still be sounding. Check outside the timed section.
         let before_attack = edges((block + 1) * frames, period)[0] < frames;
         for (i, track) in tracks.iter_mut().enumerate() {
+            if fingerprint {
+                for channel in [&track.left, &track.right] {
+                    for sample in channel {
+                        pcm.update(&sample.to_le_bytes());
+                    }
+                }
+            }
             let mut peak = 0_f32;
             for &sample in track.left.iter().chain(&track.right) {
                 ensure!(sample.is_finite(), "nonfinite output");
@@ -208,7 +247,7 @@ fn run(rate: usize, frames: usize, count: usize, case: Case) -> Result<()> {
                     "missing tail: track {i}, block {block}"
                 );
             }
-            if case == Case::DenseAutomation {
+            if case.automated() {
                 ensure!(
                     CONTROLS.iter().all(
                         |&index| state.automation.count[index] == frames.div_ceil(POINT_FRAMES)
@@ -282,11 +321,11 @@ fn run(rate: usize, frames: usize, count: usize, case: Case) -> Result<()> {
         us(99),
         us(100)
     );
-    Ok(())
+    Ok(pcm.finalize())
 }
 
 fn main() -> Result<()> {
-    const USAGE: &str = "forge_capacity [frames] | forge_capacity --matrix [hz [frames [tracks]]]";
+    const USAGE: &str = "forge_capacity [frames] | forge_capacity --matrix [hz [frames [tracks]]] | forge_capacity --attribute";
     const RATES: [usize; 4] = [44_100, 48_000, 88_200, 96_000];
     const SIZES: [usize; 6] = [64, 128, 256, 480, 512, 1024];
     const TRACKS: [usize; 4] = [4, 8, 16, 32];
@@ -296,6 +335,36 @@ fn main() -> Result<()> {
         println!(
             "{USAGE}\nBaseline: 48000 Hz, 64..512 frames (default 256), 4/8/16 tracks.\nMatrix defaults: Hz {RATES:?}, frames {SIZES:?} (accepts 32..1024), tracks {TRACKS:?}."
         );
+        return Ok(());
+    }
+    if first.as_deref() == Some("--attribute") {
+        ensure!(args.next().is_none(), USAGE);
+        println!(
+            "hz,frames,tracks,case,blocks,mean_us,p50_us,p95_us,p99_us,max_us,mean_pct,over_deadline"
+        );
+        let mut order = [
+            Case::Tails,
+            Case::Flat,
+            Case::Timbre,
+            Case::Expression,
+            Case::DenseAutomation,
+        ];
+        let mut reference = std::collections::BTreeMap::new();
+        for pass in 0..2 {
+            for case in order {
+                let hash = run(48_000, 256, 8, case, true)?;
+                eprintln!("pass={pass} case={case:?} all_channels={hash}");
+                let key = if case == Case::Flat {
+                    Case::Tails
+                } else {
+                    case
+                };
+                if let Some(expected) = reference.insert(key as u8, hash) {
+                    ensure!(expected == hash, "PCM mismatch at {case:?}, pass {pass}");
+                }
+            }
+            order.reverse();
+        }
         return Ok(());
     }
     let matrix = first.as_deref() == Some("--matrix");
@@ -330,7 +399,7 @@ fn main() -> Result<()> {
         for &frames in &sizes {
             for &count in &counts {
                 for &case in &cases {
-                    run(rate, frames, count, case).with_context(|| {
+                    run(rate, frames, count, case, false).with_context(|| {
                         format!("hz={rate} frames={frames} tracks={count} case={case:?}")
                     })?;
                 }
