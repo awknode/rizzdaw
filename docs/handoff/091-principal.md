@@ -4,7 +4,8 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 
 | Work | Existing implementation → next decision → adoption evidence |
 |---|---|
-| LX-COST-131 | Attribute automation cost on sustained chords → compare block-local control bases to full refresh at each sample → require matched samples, allocator guards and paired deadlines before adoption. |
+| LX-BEND-135 | Separate actual pitch rate changes, voice/tail overlap and wavetable level recalculation. Test exact reusable state against paired whole-score PCM and callback percentiles. |
+| LX-SCALE-136 | 8/16/32 instrument full graph with inserts and routing → compare offline throughput, sustained mean and deadline miss tails independently. |
 | LX-DENSITY-133 | Bound automation redraw at high point counts → retain exact step changes and visible endpoints across zoom → measure frame budget and verify navigation and clip hits. |
 | LX-CARRIER-132 | Follow legacy mix offsets through nested buses and delayed sends → display physical units separately from Gain/Pan insert automation → preserve saved levels and dry source identity. |
 | LX-POOL-122 | Inspect scheduler fixtures and graph dependencies → isolated fixed-worker prototype with bounded fallback → require deterministic summation, no callback waits, better p99 under contention. |
@@ -17,4 +18,4 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |
 | LX-TAIL-114 | Measure stopped master versus rolling effect returns → bound tail retirement using activity → preserve silence, explicit stop and fresh attacks. |
 
-Round 5 owner relay accepted on `74a13c75`: both full productions delivered sample-exact masters and aligned stems with original files preserved. [RE measured](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7879738069) 17.9248 s → 1.6629 s on a **one-bar** eleven-source control with matching fingerprints. Full production speed and private bank compatibility need original evidence.
+Round 6 owner relay on `3a452530`: both complete productions delivered sample-identical aligned unclipped outputs in 69.31 s (was 791.76) and 71.80 s (was 841.55); cancellation/retry passed. 24/24 custom presets imported, reopened and produced distinct audio. Do not repeat. Original 88-bar song delivered 12 stems in 76.05 s. Investigate six missing notes of 975, fixed PCM tempo changes, ambiguous empty patches, master headroom and drum storage. [Block control trial](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880464972) stayed experimental: only ~1.5% mean reduction. [Bend-only](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880501575) mean load 128.1/140.6%.
