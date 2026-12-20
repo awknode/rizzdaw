@@ -133,6 +133,51 @@ pub(super) fn edit_selection(
     }
 }
 
+/// Both sets include shortened sustains: they play, but also touch a trim.
+/// Indices always refer to the full archived pattern, including after a slip.
+pub(super) fn select_placement(s: &mut Studio, trimmed: bool) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return;
+    };
+    let Some(placement) = s.song.ctl.midi_placement(&source) else {
+        s.notice = "Cannot determine the played interval for this clip".into();
+        return;
+    };
+    let mut group = Vec::new();
+    let mut short = 0;
+    let mut hidden = 0;
+    for (i, note) in grid.notes.iter().enumerate() {
+        let heard = placement.played(note.start, note.duration);
+        let shortened = matches!(heard, Some((_, true)));
+        if shortened || heard.is_none() == trimmed {
+            group.push(i);
+            short += usize::from(shortened);
+            hidden += usize::from(heard.is_none());
+        }
+    }
+    // A failed search must not leave a previous, unrelated selection armed
+    // for the next edit. Never move transport to an unavailable attack.
+    let scope = if trimmed { "trimmed" } else { "played" };
+    let count = group.len();
+    if let Some((pos, _)) = group.iter().enumerate().min_by_key(|&(_, &i)| {
+        let n = grid.notes[i];
+        (n.start, n.key, i)
+    }) {
+        group.swap(0, pos);
+        let n = grid.notes[group[0]];
+        reveal_note(s, &source, n.start, n.key);
+    }
+    replace(s, group.into_iter());
+    s.notice = format!("{count} {scope} selected · {short} shortened · {hidden} hidden");
+}
+
 pub(super) fn legato(s: &mut Studio) {
     let Some(source) = current(s).cloned() else {
         return;
@@ -177,6 +222,7 @@ fn replace(s: &mut Studio, mut next: impl Iterator<Item = usize>) {
         select(s, first);
         s.notes.batch.others.extend(next);
     } else {
+        super::length::cancel(s);
         s.notes.batch.clear();
         s.notes.selected = None;
     }

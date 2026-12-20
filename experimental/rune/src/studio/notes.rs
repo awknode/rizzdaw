@@ -571,6 +571,8 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         match event.key {
             rune::Key::Command('v' | 'V') => batch::paste_across(s),
             rune::Key::Command('l' | 'L') => batch::legato(s),
+            rune::Key::Command('a' | 'A') => batch::select_placement(s, false),
+            rune::Key::Command('t' | 'T') => batch::select_placement(s, true),
             _ => return false,
         }
         tx.instant();
@@ -1638,7 +1640,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     && current(s).is_some_and(|c| Arc::ptr_eq(c, &original)) {
                     show_edge(s);
                 }
-            }).label(format!("{total} stored{selection}, {played} play, {} hidden, {} shortened. Reveal first trimmed note, Shift Home",report.hidden,report.shortened));
+            }).label(format!("{total} stored{selection}, {played} play, {} hidden, {} shortened. Shift Home reveals the first trim. Ctrl Shift T selects trimmed notes, Ctrl Shift A selects played notes.",report.hidden,report.shortened));
             toolbar = toolbar.child(
                 toolbar_wire(
                     button,
@@ -1989,7 +1991,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrows select, Enter seeks. P picks up the primary note's pitch and velocity for step entry. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
+            "Piano roll for {}. Arrows select, Enter seeks. P picks up the primary note's pitch and velocity for step entry. Shift+Up/Down transposes the selection one semitone. Ctrl+Shift+L joins each selected note to the next attack of its pitch. Shift-click toggles notes; Shift-drag empty cells selects a rectangle. Ctrl+A selects all, Ctrl+Shift+A selects played notes, Ctrl+Shift+T selects trimmed notes. Shortened notes belong to both. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes, Ctrl+Shift+V pastes across adjacent clips from a Shift-clicked empty cell. Ctrl+D duplicates. Delete removes selection.",
             clip.name()
         ))
         .row_count(rows as usize)
@@ -3972,6 +3974,64 @@ mod tests {
 
     fn step_grid(s: &Studio) -> rizzdaw_rune::controller::Grid {
         Controller::midi_grid(&s.song.doc().tracks()[s.track].clips()[s.clip]).expect("midi clip")
+    }
+
+    #[test]
+    fn select_placement_preserves_archives_and_exposes_hidden_primary() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        let clip = current(&rt.state).unwrap().clone();
+        let notes = step_grid(&rt.state).notes;
+        let choose = |rt: &mut Runtime<Studio>, command| {
+            rt.update(|_, tx| tx.focus("notes-grid", true));
+            rt.frame(0.016);
+            let event = rune::KeyEvent {
+                key: rune::Key::Command(command),
+                mods: rune::Mods {
+                    ctrl: true,
+                    cmd: true,
+                    shift: true,
+                    ..Default::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+            batch::indices(&rt.state, current(&rt.state).unwrap())
+        };
+        rt.frame(0.);
+        assert_eq!(choose(&mut rt, 'a').len(), notes.len());
+        assert!(choose(&mut rt, 't').is_empty());
+        rt.state.song.ctl.trim_clip(
+            clip.id(),
+            rizz_core::edit::TrimEdge::End,
+            913 - clip.length().get(),
+        )?;
+        let trimmed = rt.state.song.doc().clone();
+        assert_eq!(choose(&mut rt, 'a'), [0, 1]);
+        assert_eq!(choose(&mut rt, 't'), (1..notes.len()).collect::<Vec<_>>());
+        assert!(rt.state.notice.contains("1 shortened"));
+        assert!(Arc::ptr_eq(&trimmed, rt.state.song.doc()));
+        // Slip the entire first note out. The shortened second note is no
+        // longer the first edge, and Enter must not seek to the hidden one.
+        rt.state.song.ctl.slip_clip(clip.id(), 800)?;
+        let slipped = rt.state.song.doc().clone();
+        assert_eq!(choose(&mut rt, 'a'), [1, 2, 3]);
+        let edges = choose(&mut rt, 't');
+        assert_eq!(
+            edges,
+            (0..notes.len()).filter(|&i| i != 2).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            selected_note_index(&rt.state, current(&rt.state).unwrap()),
+            Some(0)
+        );
+        key(&mut rt, rune::Key::Enter);
+        assert!(rt.state.notice.contains("outside the played clip"));
+        assert!(Arc::ptr_eq(&slipped, rt.state.song.doc()));
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&trimmed, rt.state.song.doc()));
+        assert_eq!(step_grid(&rt.state).notes, notes);
+        Ok(())
     }
 
     #[test]
