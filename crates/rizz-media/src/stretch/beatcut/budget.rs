@@ -42,7 +42,7 @@ fn payload(frames: usize, channels: usize) -> Result<usize, &'static str> {
         .ok_or(OVER)
 }
 
-impl Revision<'_> {
+impl<'a> Revision<'a> {
     fn retained_bytes(&self) -> usize {
         let conversion = self.phrase.pitched.as_ref().map_or(0, |clock| {
             clock.pcm.iter().map(|p| size_of_val(&**p)).sum::<usize>()
@@ -69,7 +69,18 @@ impl Revision<'_> {
         limit: usize,
         proceed: &mut dyn FnMut(Stage) -> bool,
     ) -> Result<Self, &'static str> {
-        let p = &self.phrase;
+        self.convert_layout(self.phrase.clone(), cents, limit, proceed)
+    }
+
+    // Geometry may already include an unpublished drag. Account against
+    // the *published* conversion and prints until the entire proposal wins.
+    fn convert_layout(
+        &self,
+        p: Phrase<'a>,
+        cents: i16,
+        limit: usize,
+        proceed: &mut dyn FnMut(Stage) -> bool,
+    ) -> Result<Self, &'static str> {
         let (_, converted) = p.pitch_size(cents)?;
         let channels = p.source.num_channels();
         let available = limit.checked_sub(self.retained_bytes()).ok_or(OVER)?;
@@ -82,7 +93,7 @@ impl Revision<'_> {
                 return Err(OVER);
             }
         }
-        let candidate = Self::new(p.clone().pitch_while(cents, available, proceed)?);
+        let candidate = Self::new(p.pitch_while(cents, available, proceed)?);
         candidate.finish_while(self, limit, proceed)
     }
 

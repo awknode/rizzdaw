@@ -14,6 +14,7 @@ enum Edit {
         index: usize,
         from: Anchor,
         to: Anchor,
+        pitch: Option<i16>,
     },
 }
 
@@ -133,9 +134,31 @@ impl<'a> Work<'a> {
         } else {
             match edit {
                 Edit::Pitch(cents) => base.repitch_while(cents, limit, &mut proceed),
-                Edit::Drag { index, from, to } => base
+                Edit::Drag {
+                    index,
+                    from,
+                    to,
+                    pitch: None,
+                } => base
                     .move_anchor(index, from, to)
                     .and_then(|candidate| candidate.finish_while(&base, limit, &mut proceed)),
+                Edit::Drag {
+                    index,
+                    from,
+                    to,
+                    pitch: Some(cents),
+                } => {
+                    // The new source edge may collapse at the *old* pitch.
+                    // Validate native geometry first, then only the final
+                    // conversion. No intermediate print or skipped charge.
+                    let mut layout = base.phrase.clone();
+                    layout.pitched = None;
+                    Revision::new(layout)
+                        .move_anchor(index, from, to)
+                        .and_then(|next| {
+                            base.convert_layout(next.phrase, cents, limit, &mut proceed)
+                        })
+                }
             }
         };
         Ready { result, cancelled }
@@ -153,9 +176,84 @@ fn layout(input: &DecodedBuffer) -> Phrase<'_> {
 
 fn drag(out: usize) -> Edit {
     Edit::Drag {
+        pitch: None,
         index: 0,
         from: FROM,
         to: Anchor { file: 4100, out },
+    }
+}
+
+#[test]
+fn beatcut_mailbox_joint_pitch_and_anchor_only_validate_the_final_clock() {
+    let left: Vec<_> = (0..8192)
+        .map(|i| (i * 13 % 257) as f32 / 256. - 0.5)
+        .collect();
+    let right = left.iter().rev().copied().collect();
+    let input = DecodedBuffer::new(vec![left, right], 48_000).unwrap();
+    let mut owner = Mailbox::new(layout(&input), 384_000);
+    assert!(owner.request(&owner.cursor.clone(), Edit::Pitch(1200)));
+    let initial = owner.take().unwrap().run(|_| {});
+    owner.publish(initial).unwrap();
+    let cursor = owner.cursor.clone();
+    let previous = Arc::downgrade(owner.current.prints[0].as_ref().unwrap());
+    let to = Anchor { file: 6, out: 12 };
+    let paired = |pitch| Edit::Drag {
+        index: 0,
+        from: FROM,
+        to,
+        pitch,
+    };
+    // At +12 semitones the first six source frames collapse to three.
+    // At -12 they cover twelve. A drag followed by a pitch request would
+    // reject this valid final geometry; the reverse order prints twice.
+    for pitch in [None, Some(1200)] {
+        assert!(owner.request(&cursor, paired(pitch)));
+        let bad = owner
+            .take()
+            .unwrap()
+            .run(|stage| assert_eq!(stage, Stage::Prepare));
+        assert_eq!(
+            owner.publish(bad),
+            Err("Pitch shift collapses a warp slice")
+        );
+        assert_eq!(previous.strong_count(), 1);
+    }
+    // The old stereo revision costs (4096 + 6144) * 8 bytes. Even a
+    // budget covering the new conversion in isolation must charge it.
+    owner.limit = 240_000;
+    assert!(owner.request(&cursor, paired(Some(-1200))));
+    let over = owner
+        .take()
+        .unwrap()
+        .run(|_| panic!("over-budget conversion"));
+    assert_eq!(owner.publish(over), Err(OVER));
+    assert_eq!(previous.strong_count(), 1);
+    owner.limit = 384_000;
+    assert!(owner.request(&cursor, paired(Some(-1200))));
+    let mut starts = 0;
+    let mut slices = Vec::new();
+    let ready = owner.take().unwrap().run(|stage| match stage {
+        Stage::Prepare => starts += 1,
+        Stage::Slice(i) => slices.push(i),
+        _ => {}
+    });
+    owner.publish(ready).unwrap();
+    assert_eq!(starts, 1);
+    assert_eq!(slices, [0, 1]);
+    assert_eq!(previous.strong_count(), 0);
+    let cold = Phrase::prepare(&input, 0..8192, 6144, false, Mode::Beats, &[to])
+        .unwrap()
+        .with_pitch(-1200)
+        .unwrap();
+    assert_eq!(
+        owner.current.phrase.pitched.as_ref().unwrap().edges,
+        [0, 12, 16384]
+    );
+    for i in 0..2 {
+        assert_eq!(
+            &**owner.current.prints[i].as_ref().unwrap(),
+            cold.render(i).unwrap().as_slice()
+        );
     }
 }
 
