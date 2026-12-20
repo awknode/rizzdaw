@@ -75,10 +75,23 @@ const LIMIT: &str = "Forge score exceeds its size or note budget";
 /// Opt in only for the exact, unique v1 integer token. A boolean, string,
 /// floating point value or unknown version must never bypass print checks.
 pub fn live_midi(track: &Track) -> bool {
-    track
-        .passthrough()
-        .as_json()
-        .is_some_and(|raw| field(raw, LIVE_MIDI_KEY) == Ok(Some("1")))
+    checked_live_midi(track) == Ok(true)
+}
+
+/// Loading for playback or export must distinguish an absent marker (legacy
+/// track) from a malformed one (no safe choice of instrument).
+///
+/// # Errors
+/// Reject an ambiguous extension object or any marker other than integer v1.
+pub fn checked_live_midi(track: &Track) -> Result<bool, &'static str> {
+    let Some(raw) = track.passthrough().as_json() else {
+        return Ok(false);
+    };
+    match field(raw, LIVE_MIDI_KEY) {
+        Ok(None) => Ok(false),
+        Ok(Some("1")) => Ok(true),
+        _ => Err("Unsupported live MIDI version"),
+    }
 }
 
 /// Ordinary editable clips keep their own identities and may be empty. No

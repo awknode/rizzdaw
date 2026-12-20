@@ -635,6 +635,51 @@ fn render_applies_clip_gain_and_pcm24_writes_dithered_24_bit_wav() {
 }
 
 #[test]
+fn render_rejects_unsupported_live_markers_before_synth_fallback() {
+    use rizz_engine::forge_score::LIVE_MIDI_KEY;
+    use serde_json::json;
+
+    let temp = TempDir::new("live-marker");
+    let (media, id, _) = write_media(&temp.path, "silence.wav", vec![0.; 96_000], 48000);
+    let clip = Clip::new(ClipId::new(), id, Ticks::ZERO, Ticks(3840)).unwrap();
+    let doc = project_with_clip("marker", media, id, clip, vec![]);
+    let mut data =
+        rizz_persist::project::to_json_value(&doc, &Extensions::default(), &TestParamCodec)
+            .unwrap();
+    let track = &mut data["project"]["tracks"][0];
+    track["clips"][0]["org.rizzdaw.pattern"] = json!({
+        "version":1,"instrument":"synth","midi":{
+            "version":1,"bars":1,"tone":"Silk","root":0,"scale":"Chromatic","step":240,
+            "notes":[{"start":0,"duration":960,"key":69,"velocity":100}]
+        }
+    });
+    track[LIVE_MIDI_KEY] = json!(1);
+    track["org.rizzdaw.forge"] = json!({"version":1,"id":DeviceId::new(),"enabled":true,
+        "patch":{"version":1,"set":{"osc1.pos":0.25}}});
+    let project = temp.path.join("live.rizz.json");
+    let reference = temp.path.join("valid.wav");
+    std::fs::write(&project, data.to_string()).unwrap();
+    assert_success(&render(&project, &reference, 256, &[]));
+    assert!(read_float_wav(&reference).1.iter().any(|x| x.abs() > 0.001));
+    let out = temp.path.join("rejected.wav");
+    for marker in [json!(true), json!("1"), json!(1.0), json!(2), json!(null)] {
+        let mut invalid = data.clone();
+        let existing = invalid["project"]["tracks"][0]
+            .get_mut(LIVE_MIDI_KEY)
+            .unwrap();
+        assert_eq!(existing.as_u64(), Some(1));
+        *existing = marker;
+        let bytes = serde_json::to_vec(&invalid).unwrap();
+        std::fs::write(&project, &bytes).unwrap();
+        let failed = render(&project, &out, 256, &[]);
+        assert_eq!(failed.status.code(), Some(2), "{}", stderr(&failed));
+        assert!(stderr(&failed).contains("cannot verify live MIDI instrument"));
+        assert!(!out.exists());
+        assert_eq!(std::fs::read(&project).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn render_skips_unused_revisions_but_requires_the_live_clips_backing_wav() {
     let temp = TempDir::new("revisions");
     let (media, id, current) = write_media(&temp.path, "current.wav", vec![0.; 48000], 48000);

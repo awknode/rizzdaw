@@ -459,12 +459,15 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         print_load_warnings(&loaded);
     }
     let doc = loaded.document.clone();
-    // Persistence keeps rejected or ambiguous slots opaque. An explicit v1
-    // instrument has no compatibility print: never substitute the clip synth.
-    if let Some(track) = doc
-        .tracks()
-        .iter()
-        .find(|track| track.native_instrument().is_none() && live_midi(track))
+    // Persistence keeps rejected slots opaque. A malformed marker must not
+    // turn an explicit instrument back into the ordinary clip synth either.
+    if let Some(track) =
+        doc.tracks().iter().find(
+            |track| match rizz_engine::forge_score::checked_live_midi(track) {
+                Ok(live) => live && track.native_instrument().is_none(),
+                Err(_) => true,
+            },
+        )
     {
         eprintln!(
             "render error: cannot verify live MIDI instrument on {}",

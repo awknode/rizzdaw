@@ -5,16 +5,9 @@ use super::*;
 use rizz_engine::forge_score::LIVE_MIDI_KEY as LIVE_KEY;
 
 pub(super) fn checked_marker(track: &Track) -> Result<bool> {
-    if live_midi(track) {
-        return Ok(true);
-    }
-    ensure!(
-        !fields(track)
-            .map_err(anyhow::Error::msg)?
-            .contains_key(LIVE_KEY),
-        "Unsupported live MIDI version · original preserved"
-    );
-    Ok(false)
+    rizz_engine::forge_score::checked_live_midi(track).map_err(|reason| {
+        anyhow::anyhow!("{reason} on track {:?} · original preserved", track.name())
+    })
 }
 
 fn factory_slot(preset: &str) -> Result<NativeInstrumentSlot> {

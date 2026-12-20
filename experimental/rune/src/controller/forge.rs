@@ -203,7 +203,7 @@ pub(super) fn factory_preset(
 /// the clip synth instead. Keep unmarked compatibility prints playable.
 pub(super) fn check_live_patches(doc: &Document) -> Result<()> {
     for track in doc.tracks() {
-        if track.native_instrument().is_none() && live_midi(track) {
+        if live::checked_marker(track)? && track.native_instrument().is_none() {
             // The wire patch may lack `set`, so even read_forge_slot can fail.
             // Use the untrusted label only for diagnostics, never for binding.
             let data = fields(track).map_err(anyhow::Error::msg)?;
@@ -1165,7 +1165,11 @@ mod tests {
             rizz_persist::project::to_json_value(ctl.project(), ctl.extensions(), &codec)?;
         let name = "My missing reed";
         let wire = &mut saved["project"]["tracks"][0][FORGE_KEY];
-        wire["patch"]["preset"] = json!(name);
+        let label = wire["patch"]
+            .get_mut("preset")
+            .context("expected factory label")?;
+        assert_eq!(label.as_str(), Some("Wobble 1/8T"));
+        *label = json!(name);
         wire["patch"]["set"]["osc1.pos"] = json!(0.125);
         let custom = dir.0.join("Custom.rizz.json");
         fs::write(&custom, saved.to_string())?;
@@ -1191,11 +1195,50 @@ mod tests {
         // A label alone isn't a patch. Never synthesize the MIDI via Silk
         // when the loader cannot lift this explicit live instrument.
         let broken = dir.0.join("Broken.rizz.json");
+        let marker = rizz_engine::forge_score::LIVE_MIDI_KEY;
+        for unsupported in [json!(true), json!("1"), json!(1.0), json!(2), Value::Null] {
+            let mut invalid = saved.clone();
+            let field = invalid["project"]["tracks"][0]
+                .get_mut(marker)
+                .context("expected live marker")?;
+            assert_eq!(field.as_u64(), Some(1));
+            *field = unsupported;
+            let bytes = serde_json::to_vec(&invalid)?;
+            fs::write(&broken, &bytes)?;
+            let err = project::load(&broken)
+                .err()
+                .context("accepted bad marker")?;
+            assert!(err.to_string().contains("Unsupported live MIDI"), "{err:#}");
+            assert!(project::read_preserving(&broken).is_err());
+            assert_eq!(fs::read(&broken)?, bytes);
+        }
+        for replacement in [
+            None,
+            Some(json!(false)),
+            Some(json!({"version":1,"set":{"osc1.pos":"bad"}})),
+        ] {
+            let mut invalid = saved.clone();
+            let slot = invalid["project"]["tracks"][0][FORGE_KEY]
+                .as_object_mut()
+                .unwrap();
+            assert!(slot.remove("patch").is_some());
+            if let Some(patch) = replacement {
+                slot.insert("patch".into(), patch);
+            }
+            let bytes = serde_json::to_vec(&invalid)?;
+            fs::write(&broken, &bytes)?;
+            assert!(project::load(&broken).is_err());
+            assert!(project::read_preserving(&broken).is_err());
+            assert_eq!(fs::read(&broken)?, bytes);
+        }
         let row = &mut saved["project"]["tracks"][0];
-        row[FORGE_KEY]["patch"]
-            .as_object_mut()
-            .unwrap()
-            .remove("set");
+        assert!(
+            row[FORGE_KEY]["patch"]
+                .as_object_mut()
+                .unwrap()
+                .remove("set")
+                .is_some()
+        );
         let bytes = serde_json::to_vec(&saved)?;
         fs::write(&broken, &bytes)?;
         let error = project::load(&broken)
@@ -1207,10 +1250,13 @@ mod tests {
             "{error}"
         );
         assert_eq!(fs::read(&broken)?, bytes);
-        saved["project"]["tracks"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove(FORGE_KEY);
+        assert!(
+            saved["project"]["tracks"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(FORGE_KEY)
+                .is_some()
+        );
         fs::write(&broken, saved.to_string())?;
         assert!(project::read_preserving(&broken).is_err());
         Ok(())
