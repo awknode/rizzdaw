@@ -10,7 +10,7 @@ use rizz_core::time::PPQ;
 use rizz_dsp::forge::params::{Descriptor, V1};
 use serde::Serialize;
 
-use super::control::{parse, readout};
+use super::control::{parse_plain, readout};
 
 pub const MAX_POINTS: usize = 4096;
 pub const MAX_TICK: i64 = 1_000_000_000;
@@ -155,10 +155,7 @@ pub fn format_automation_value(d: &Descriptor, value: f64) -> Result<String, Str
 /// Parse editable point text with the same physical units, scaled Hz/ms and
 /// localized decimal handling as the shared scalar controls.
 pub fn parse_automation_value(d: &Descriptor, text: &str) -> Result<f64, String> {
-    let wire = parse(d, text)?;
-    wire.as_f64()
-        .and_then(|x| d.denormalize(x))
-        .ok_or_else(|| format!("Enter a continuous value for {}", d.key))
+    parse_plain(d, text)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

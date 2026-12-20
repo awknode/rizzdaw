@@ -697,58 +697,69 @@ fn comma_grouping_candidate(text: &str) -> Option<String> {
     Some(format!("{sign}{}", parts.concat()))
 }
 
+/// Parse continuous physical input without quantizing it through the patch's
+/// normalized wire representation. Endpoint input within the descriptor's f32
+/// representation tolerance snaps to the exact endpoint, matching `parse`.
+pub fn parse_plain(d: &Descriptor, text: &str) -> Result<f64, String> {
+    if !matches!(d.taper, Taper::Linear | Taper::Log) {
+        return Err(format!("Enter a continuous value for {}", d.key));
+    }
+    let text = text.trim();
+    let normalized = text.replace('−', "-").to_ascii_lowercase();
+    let mut body = normalized.as_str();
+    let mut factor = 1.;
+    let mut scaled_unit = false;
+    let lower = normalized.as_str();
+    if d.unit == "Hz" && lower.ends_with("khz") {
+        factor = 1000.;
+        scaled_unit = true;
+        body = body[..body.len() - 3].trim();
+    } else if d.unit == "Hz" && lower.ends_with('k') {
+        factor = 1000.;
+        scaled_unit = true;
+        body = body[..body.len() - 1].trim();
+    } else if d.unit == "s" && lower.ends_with("ms") {
+        factor = 0.001;
+        body = body[..body.len() - 2].trim();
+    } else if !d.unit.is_empty() && lower.ends_with(&d.unit.to_ascii_lowercase()) {
+        body = body[..body.len() - d.unit.len()].trim();
+    } else if d.unit == "%" && body.ends_with('%') {
+        body = body[..body.len() - 1].trim();
+    }
+    let decimal_body = body.replace(',', ".");
+    let decimal_plain = decimal_body.parse::<f64>().ok().map(|v| v * factor);
+    let grouped_plain = comma_grouping_candidate(body)
+        .and_then(|grouped| grouped.parse::<f64>().ok())
+        .map(|v| v * factor);
+    let in_range = |plain: Option<f64>| plain.is_some_and(|plain| d.normalize(plain).is_some());
+    let decimal_in_range = in_range(decimal_plain);
+    let grouped_in_range = in_range(grouped_plain);
+    if decimal_in_range && !scaled_unit && grouped_plain.is_some() && decimal_plain != grouped_plain
+    {
+        return Err(format!(
+            "Ambiguous comma grouping for {}; use a decimal point or remove grouping",
+            d.key
+        ));
+    }
+    let plain = if decimal_in_range {
+        decimal_plain
+    } else if grouped_in_range {
+        grouped_plain
+    } else {
+        decimal_plain.or(grouped_plain)
+    }
+    .ok_or_else(|| format!("Enter a number for {}", d.key))?;
+    if d.normalize(plain).is_none() {
+        return Err(format!("Outside control range: {}", d.key));
+    }
+    Ok(plain.clamp(f64::from(d.min), f64::from(d.max)))
+}
+
 pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
     let text = text.trim();
     match d.taper {
         Taper::Linear | Taper::Log => {
-            let normalized = text.replace('−', "-").to_ascii_lowercase();
-            let mut body = normalized.as_str();
-            let mut factor = 1.;
-            let mut scaled_unit = false;
-            let lower = normalized.as_str();
-            if d.unit == "Hz" && lower.ends_with("khz") {
-                factor = 1000.;
-                scaled_unit = true;
-                body = body[..body.len() - 3].trim();
-            } else if d.unit == "Hz" && lower.ends_with('k') {
-                factor = 1000.;
-                scaled_unit = true;
-                body = body[..body.len() - 1].trim();
-            } else if d.unit == "s" && lower.ends_with("ms") {
-                factor = 0.001;
-                body = body[..body.len() - 2].trim();
-            } else if !d.unit.is_empty() && lower.ends_with(&d.unit.to_ascii_lowercase()) {
-                body = body[..body.len() - d.unit.len()].trim();
-            } else if d.unit == "%" && body.ends_with('%') {
-                body = body[..body.len() - 1].trim();
-            }
-            let decimal_body = body.replace(',', ".");
-            let decimal_plain = decimal_body.parse::<f64>().ok().map(|v| v * factor);
-            let grouped_plain = comma_grouping_candidate(body)
-                .and_then(|grouped| grouped.parse::<f64>().ok())
-                .map(|v| v * factor);
-            let in_range =
-                |plain: Option<f64>| plain.is_some_and(|plain| d.normalize(plain).is_some());
-            let decimal_in_range = in_range(decimal_plain);
-            let grouped_in_range = in_range(grouped_plain);
-            if decimal_in_range
-                && !scaled_unit
-                && grouped_plain.is_some()
-                && decimal_plain != grouped_plain
-            {
-                return Err(format!(
-                    "Ambiguous comma grouping for {}; use a decimal point or remove grouping",
-                    d.key
-                ));
-            }
-            let plain = if decimal_in_range {
-                decimal_plain
-            } else if grouped_in_range {
-                grouped_plain
-            } else {
-                decimal_plain.or(grouped_plain)
-            }
-            .ok_or_else(|| format!("Enter a number for {}", d.key))?;
+            let plain = parse_plain(d, text)?;
             let normalized = d
                 .normalize(plain)
                 .ok_or_else(|| format!("Outside control range: {}", d.key))?;

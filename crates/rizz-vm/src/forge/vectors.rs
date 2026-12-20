@@ -7639,6 +7639,7 @@ pub struct AutomationLaneVectorReport {
     pub glide_ms_text: String,
     pub ratio_text: String,
     pub parsed_cutoff_hz: f64,
+    pub parsed_cutoff_physical_decimal_exact: bool,
     pub parsed_glide_seconds: f64,
     pub parsed_ratio: f64,
     pub edit_case_count: usize,
@@ -7724,6 +7725,8 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         .map_err(|e| format!("automation vector ratio format: {e}"))?;
     let parsed_cutoff_hz = parse_automation_value(cutoff, "1,25 kHz")
         .map_err(|e| format!("automation vector cutoff parse: {e}"))?;
+    let parsed_cutoff_physical_decimal_exact =
+        parse_automation_value(cutoff, "437.5 Hz").is_ok_and(|value| value == 437.5);
     let parsed_glide_seconds = parse_automation_value(glide, "180 ms")
         .map_err(|e| format!("automation vector glide parse: {e}"))?;
     let parsed_ratio = parse_automation_value(ratio, "0,625")
@@ -7949,6 +7952,7 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         glide_ms_text,
         ratio_text,
         parsed_cutoff_hz,
+        parsed_cutoff_physical_decimal_exact,
         parsed_glide_seconds,
         parsed_ratio,
         edit_case_count: edit_summaries.len(),
@@ -7988,6 +7992,7 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         || report.glide_ms_text != "180.0 ms"
         || report.ratio_text != "0.625"
         || (report.parsed_cutoff_hz - 1250.).abs() > 1e-9
+        || !report.parsed_cutoff_physical_decimal_exact
         || (report.parsed_glide_seconds - 0.18).abs() > 1e-9
         || (report.parsed_ratio - 0.625).abs() > 1e-9
         || report.edit_case_count != 8
