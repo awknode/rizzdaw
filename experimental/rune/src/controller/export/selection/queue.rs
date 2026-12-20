@@ -1,0 +1,215 @@
+//! Editor/worker only. The device still receives a single validated packet
+//! via player::Sender. Neither this mailbox nor a snapshot reaches audio.
+use super::*;
+use std::sync::{Condvar, Mutex};
+
+struct Request {
+    ticket: player::Ticket,
+    job: Job,
+}
+
+struct Reply {
+    ticket: player::Ticket,
+    cue: Result<Cue>,
+}
+
+#[derive(Default)]
+struct Mailbox {
+    active: Option<ExportProgress>,
+    pending: Option<Request>,
+    ready: Option<Reply>,
+    closed: bool,
+}
+
+// The editor has a unique handle. Closing revokes pending and in-flight
+// renders without waiting for compilation. Join on the teardown owner.
+struct Queue(Arc<(Mutex<Mailbox>, Condvar)>);
+
+impl Queue {
+    fn start(mut boundary: impl FnMut(usize) + Send + 'static) -> Result<(Self, JoinHandle<()>)> {
+        let queue = Self(Arc::default());
+        let shared = queue.0.clone();
+        let worker = thread::Builder::new()
+            .name("rune-cue-queue".into())
+            .spawn(move || {
+                let (state, changed) = &*shared;
+                loop {
+                    let Request { ticket, job } = {
+                        let mut slot = changed
+                            .wait_while(state.lock().unwrap(), |m| !m.closed && m.pending.is_none())
+                            .unwrap();
+                        if slot.closed {
+                            return;
+                        }
+                        let next = slot.pending.take().unwrap();
+                        slot.active = Some(next.job.cancel.clone());
+                        next
+                    };
+                    let cue = job.render(&mut boundary);
+                    let mut slot = state.lock().unwrap();
+                    let active = slot.active.take().unwrap();
+                    if slot.closed {
+                        return;
+                    }
+                    if !active.cancelled() && slot.pending.is_none() {
+                        debug_assert!(slot.ready.is_none());
+                        slot.ready = Some(Reply { ticket, cue });
+                        changed.notify_one();
+                    }
+                }
+            })?;
+        Ok((queue, worker))
+    }
+
+    fn request(
+        &mut self,
+        sender: &player::Sender,
+        ctl: &DocumentController,
+        clip: &Arc<Clip>,
+        group: &[usize],
+    ) -> Result<ExportProgress> {
+        // Reject bad spans before disturbing a valid preview.
+        let cancel = ExportProgress::default();
+        let job = Job::capture(ctl, clip, group, cancel.clone(), edges::Cut::Taper)?;
+        let ticket = sender.request(ctl);
+        let (state, changed) = &*self.0;
+        let mut slot = state.lock().unwrap();
+        if let Some(active) = &slot.active {
+            active.cancel();
+        }
+        let old = slot.pending.replace(Request { ticket, job });
+        let late = slot.ready.take();
+        drop(slot);
+        changed.notify_one();
+        if let Some(old) = old {
+            old.job.cancel.cancel();
+        }
+        discard(late);
+        Ok(cancel)
+    }
+
+    fn poll(
+        &mut self,
+        sender: &mut player::Sender,
+        ctl: &DocumentController,
+    ) -> Result<Option<bool>> {
+        if !sender.has_credit() {
+            return Ok(None);
+        }
+        let (state, _) = &*self.0;
+        let reply = state.lock().unwrap().ready.take();
+        let Some(Reply { ticket, cue }) = reply else {
+            return Ok(None);
+        };
+        let cue = cue?;
+        let progress = cue.progress.clone();
+        let published = sender.publish(ctl, ticket, cue);
+        if !published && let Some(progress) = progress {
+            progress.cancel();
+        }
+        Ok(Some(published))
+    }
+}
+
+fn discard(reply: Option<Reply>) {
+    if let Some(Reply { cue: Ok(cue), .. }) = reply
+        && let Some(progress) = cue.progress
+    {
+        progress.cancel();
+    }
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        let (state, changed) = &*self.0;
+        let mut slot = state.lock().unwrap();
+        slot.closed = true;
+        if let Some(active) = &slot.active {
+            active.cancel();
+        }
+        let pending = slot.pending.take();
+        let late = slot.ready.take();
+        drop(slot);
+        changed.notify_one();
+        if let Some(req) = pending {
+            req.job.cancel.cancel();
+        }
+        discard(late);
+    }
+}
+
+#[test]
+fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> Result<()> {
+    use std::{sync::mpsc::sync_channel, time::Duration};
+    let timeout = Duration::from_secs(30);
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Queue.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = |c: &DocumentController| c.project().track(id).unwrap().clips()[0].clone();
+    for (start, key) in [(960, 60), (1920, 64), (14400, 67)] {
+        ctl.insert_note(&clip(&ctl), start, key, 480, 96)?;
+    }
+    let source = clip(&ctl);
+    let (mut sender, mut bridge) = player::bridge();
+    sender.observe(&mut ctl);
+    let (started, entered) = sync_channel(1);
+    let (resume, gate) = sync_channel(1);
+    let (mut queue, worker) = Queue::start(move |at| {
+        if at == BLOCK {
+            started.send(thread::current().id()).unwrap();
+            gate.recv_timeout(timeout).unwrap();
+        }
+    })?;
+    let wait_ready = |q: &Queue| {
+        let (state, changed) = &*q.0;
+        let (slot, _) = changed
+            .wait_timeout_while(state.lock().unwrap(), timeout, |m| m.ready.is_none())
+            .unwrap();
+        assert!(slot.ready.is_some());
+    };
+    let first = queue.request(&sender, &ctl, &source, &[2])?;
+    let worker_id = entered.recv_timeout(timeout)?;
+    let middle = queue.request(&sender, &ctl, &source, &[1])?;
+    let last = queue.request(&sender, &ctl, &source, &[0])?;
+    assert!(first.cancelled() && middle.cancelled() && !last.cancelled());
+    assert_eq!(queue.poll(&mut sender, &ctl)?, None);
+    resume.send(())?;
+    assert_eq!(entered.recv_timeout(timeout)?, worker_id);
+    resume.send(())?;
+    wait_ready(&queue);
+    assert!(queue.request(&sender, &ctl, &source, &[]).is_err());
+    bridge.reconnect();
+    assert_eq!(queue.poll(&mut sender, &ctl)?, Some(false));
+    assert!(last.cancelled());
+    let late = queue.request(&sender, &ctl, &source, &[0])?;
+    assert_eq!(entered.recv_timeout(timeout)?, worker_id);
+    resume.send(())?;
+    wait_ready(&queue);
+    let valid = queue.request(&sender, &ctl, &source, &[1])?;
+    assert!(late.cancelled());
+    assert_eq!(entered.recv_timeout(timeout)?, worker_id);
+    resume.send(())?;
+    wait_ready(&queue);
+    assert_eq!(queue.poll(&mut sender, &ctl)?, Some(true));
+    assert!(!valid.cancel());
+    // A slow callback still owns the last packet, so publication must
+    // defer without consuming the new result, even if the render finished.
+    let waiting = queue.request(&sender, &ctl, &source, &[0])?;
+    assert_eq!(entered.recv_timeout(timeout)?, worker_id);
+    resume.send(())?;
+    wait_ready(&queue);
+    assert_eq!(queue.poll(&mut sender, &ctl)?, None);
+    assert!(!waiting.cancelled());
+    let running = queue.request(&sender, &ctl, &source, &[2])?;
+    assert!(waiting.cancelled());
+    assert_eq!(entered.recv_timeout(timeout)?, worker_id);
+    let pending = queue.request(&sender, &ctl, &source, &[0])?;
+    drop(queue);
+    assert!(running.cancelled() && pending.cancelled());
+    resume.send(())?;
+    worker.join().unwrap();
+    assert!(entered.try_recv().is_err());
+    Ok(())
+}

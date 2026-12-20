@@ -330,6 +330,12 @@ impl Sender {
     pub(in crate::controller) fn returned(&mut self) -> bool {
         self.port.collect().is_some()
     }
+
+    // Keep the latest result on the editor side until the callback has
+    // actually retired the superseded audio. Never consume a ticket twice.
+    pub(super) fn has_credit(&mut self) -> bool {
+        !self.port.outstanding || self.returned()
+    }
 }
 
 pub(in crate::controller) struct Probe(Ticket);

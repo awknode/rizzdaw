@@ -6,6 +6,7 @@ use rizz_core::Clip;
 mod delivery;
 mod edges;
 pub(in crate::controller) mod player;
+mod queue;
 
 const MAX_CUE_FRAMES: usize = 1_536_000;
 
@@ -42,71 +43,118 @@ fn prepare_with_edges(
     cancel: ExportProgress,
     cut: edges::Cut,
 ) -> Result<JoinHandle<Result<Cue>>> {
-    ensure!(
-        !ctl.plugins_active() && ctl.offline_inserts() == 0,
-        "External inserts require owner-thread rendering"
-    );
-    let span = ctl.note_span(clip, group)?;
-    let first = usize::try_from(span.frames.start)?;
-    let end = usize::try_from(span.frames.end)?;
-    let length = end.checked_sub(first).context("Invalid scheduled range")?;
-    // Bound memory independently of the amount of history. Never truncate
-    // either the cue or its preroll to satisfy the budget.
-    ensure!(
-        length > 0 && length <= MAX_CUE_FRAMES && end <= 28_800_000,
-        "Selection or its history is too long"
-    );
-    let revision = ctl.document_revision();
-    let plan = ctl.audio.plan.generation();
-    let rate = ctl.render_rate();
-    let snapshot = ctl.wav_snapshot();
+    let job = Job::capture(ctl, clip, group, cancel, cut)?;
     thread::Builder::new()
         .name("rune-cue".into())
-        .spawn(move || {
-            cancel.begin()?;
-            let compiled = snapshot.plan(None)?;
-            let delay = compiled.output_latency();
-            let from = first.checked_add(delay).context("Cue onset overflow")?;
-            let to = end.checked_add(delay).context("Cue release overflow")?;
-            ensure!(to <= 28_800_000, "Compensated cue exceeds preroll budget");
-            let mut renderer = OfflineRenderer::new(compiled.clone(), BLOCK)?;
-            let mut samples = [Vec::with_capacity(length), Vec::with_capacity(length)];
-            let mut scratch = [[0.; BLOCK]; 2];
-            for at in (0..to).step_by(BLOCK) {
-                cancel.check()?;
-                let n = BLOCK.min(to - at);
-                let [l, r] = &mut scratch;
-                renderer.render_into(&mut l[..n], &mut r[..n]);
-                let engine = renderer.engine_mut();
-                ensure!(
-                    !engine.is_faulted() && engine.position_samples() == (at + n) as i64,
-                    "Offline audition interrupted"
-                );
-                if at + n > from {
-                    for (dst, src) in samples.iter_mut().zip(&scratch) {
-                        dst.extend_from_slice(&src[from.saturating_sub(at)..n]);
-                    }
+        .spawn(move || job.render(|_| {}))
+        .context("Starting selection worker")
+}
+
+// A self-contained job can be replaced before compilation. The streaming
+// device and document controller stay with the editor.
+struct Job {
+    snapshot: Snapshot,
+    first: usize,
+    end: usize,
+    plan: u64,
+    revision: u64,
+    cancel: ExportProgress,
+    cut: edges::Cut,
+}
+
+impl Job {
+    fn capture(
+        ctl: &DocumentController,
+        clip: &Arc<Clip>,
+        group: &[usize],
+        cancel: ExportProgress,
+        cut: edges::Cut,
+    ) -> Result<Self> {
+        ensure!(
+            !ctl.plugins_active() && ctl.offline_inserts() == 0,
+            "External inserts require owner-thread rendering"
+        );
+        let span = ctl.note_span(clip, group)?;
+        let first = usize::try_from(span.frames.start)?;
+        let end = usize::try_from(span.frames.end)?;
+        let length = end.checked_sub(first).context("Invalid scheduled range")?;
+        // Bound memory independently of the amount of history. Never truncate
+        // either the cue or its preroll to satisfy the budget.
+        ensure!(
+            length > 0 && length <= MAX_CUE_FRAMES && end <= 28_800_000,
+            "Selection or its history is too long"
+        );
+        let revision = ctl.document_revision();
+        let plan = ctl.audio.plan.generation();
+        let snapshot = ctl.wav_snapshot();
+        Ok(Self {
+            snapshot,
+            first,
+            end,
+            plan,
+            revision,
+            cancel,
+            cut,
+        })
+    }
+
+    fn render(self, mut boundary: impl FnMut(usize)) -> Result<Cue> {
+        let Self {
+            snapshot,
+            first,
+            end,
+            plan,
+            revision,
+            cancel,
+            cut,
+        } = self;
+        let rate = snapshot.rate;
+        let length = end - first;
+        cancel.begin()?;
+        let compiled = snapshot.plan(None)?;
+        cancel.check()?;
+        let delay = compiled.output_latency();
+        let from = first.checked_add(delay).context("Cue onset overflow")?;
+        let to = end.checked_add(delay).context("Cue release overflow")?;
+        ensure!(to <= 28_800_000, "Compensated cue exceeds preroll budget");
+        let mut renderer = OfflineRenderer::new(compiled.clone(), BLOCK)?;
+        let mut samples = [Vec::with_capacity(length), Vec::with_capacity(length)];
+        let mut scratch = [[0.; BLOCK]; 2];
+        for at in (0..to).step_by(BLOCK) {
+            boundary(at);
+            cancel.check()?;
+            let n = BLOCK.min(to - at);
+            let [l, r] = &mut scratch;
+            renderer.render_into(&mut l[..n], &mut r[..n]);
+            let engine = renderer.engine_mut();
+            ensure!(
+                !engine.is_faulted() && engine.position_samples() == (at + n) as i64,
+                "Offline audition interrupted"
+            );
+            if at + n > from {
+                for (dst, src) in samples.iter_mut().zip(&scratch) {
+                    dst.extend_from_slice(&src[from.saturating_sub(at)..n]);
                 }
             }
-            snapshot.check_devices(&compiled)?;
-            cancel.check()?;
-            ensure!(
-                samples.iter().all(|ch| ch.len() == length),
-                "Incomplete audition"
-            );
-            if matches!(cut, edges::Cut::Taper) {
-                edges::taper(&mut samples, rate);
-            }
-            cancel.flush()?;
-            Ok(Cue {
-                progress: Some(cancel),
-                revision,
-                plan,
-                rate,
-                samples,
-            })
+        }
+        snapshot.check_devices(&compiled)?;
+        cancel.check()?;
+        ensure!(
+            samples.iter().all(|ch| ch.len() == length),
+            "Incomplete audition"
+        );
+        if matches!(cut, edges::Cut::Taper) {
+            edges::taper(&mut samples, rate);
+        }
+        cancel.flush()?;
+        Ok(Cue {
+            progress: Some(cancel),
+            revision,
+            plan,
+            rate,
+            samples,
         })
-        .context("Starting selection worker")
+    }
 }
 
 #[test]
