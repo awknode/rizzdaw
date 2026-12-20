@@ -1,6 +1,8 @@
 //! Snapshot-based stereo mixdown and source stems. Never borrow live processors.
 
 mod progress;
+#[cfg(test)]
+mod session_probe;
 mod stems;
 pub use progress::ExportProgress;
 
