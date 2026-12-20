@@ -48,7 +48,7 @@ fn prepare(
             let from = first.checked_add(delay).context("Cue onset overflow")?;
             let to = end.checked_add(delay).context("Cue release overflow")?;
             ensure!(to <= 28_800_000, "Compensated cue exceeds preroll budget");
-            let mut renderer = OfflineRenderer::new(compiled, BLOCK)?;
+            let mut renderer = OfflineRenderer::new(compiled.clone(), BLOCK)?;
             let mut samples = [Vec::with_capacity(length), Vec::with_capacity(length)];
             let mut scratch = [[0.; BLOCK]; 2];
             for at in (0..to).step_by(BLOCK) {
@@ -56,12 +56,18 @@ fn prepare(
                 let n = BLOCK.min(to - at);
                 let [l, r] = &mut scratch;
                 renderer.render_into(&mut l[..n], &mut r[..n]);
+                let engine = renderer.engine_mut();
+                ensure!(
+                    !engine.is_faulted() && engine.position_samples() == (at + n) as i64,
+                    "Offline audition interrupted"
+                );
                 if at + n > from {
                     for (dst, src) in samples.iter_mut().zip(&scratch) {
                         dst.extend_from_slice(&src[from.saturating_sub(at)..n]);
                     }
                 }
             }
+            snapshot.check_devices(&compiled)?;
             cancel.check()?;
             ensure!(
                 samples.iter().all(|ch| ch.len() == length),
@@ -114,6 +120,8 @@ fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> 
     assert!(cancel.cancel());
     assert!(prepare(&ctl, &clip, &[1], cancel)?.join().unwrap().is_err());
     ctl.set_pan(id, 0.25)?;
+    assert_eq!(cue.plan, ctl.audio.plan.generation());
+    assert!(!cue.current(&ctl), "fast mix edit must expire the cue");
     assert!(ctl.undo()?);
     assert!(Arc::ptr_eq(&original, ctl.project()));
     assert!(!cue.current(&ctl));
