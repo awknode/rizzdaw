@@ -2753,7 +2753,7 @@ fn oscillator_section_vectors_cover_source_frame_independence_reset_and_resize()
     let report = vectors::validate_oscillator_section_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
     assert!(!report.expanded.frame.compact);
-    assert_eq!(report.compact.frame.required_height, 506.);
+    assert_eq!(report.compact.frame.required_height, 564.);
     assert_eq!(report.expanded.frame.required_height, 416.);
     assert!(report.narrow_width_rejected);
     assert!(report.short_height_rejected);
@@ -2795,6 +2795,19 @@ fn oscillator_section_vectors_cover_source_frame_independence_reset_and_resize()
     assert!(report.pitch_feedback.contains("curve 2.000 r"));
     assert!((report.pitch_curve_normalized - 0.75).abs() < 1e-12);
     assert!(report.stale_frame_bank_rejected);
+    assert_eq!(report.default_stack_lane_count, 1);
+    assert!(report.default_stack_single_centered);
+    assert_eq!(report.max_stack_lane_count, 16);
+    assert!((report.max_stack_outer_tuning[0] + 25.).abs() < 0.0001);
+    assert!((report.max_stack_outer_tuning[1] - 25.).abs() < 0.0001);
+    assert!((report.max_stack_outer_pan[0] + 0.5).abs() < 0.0001);
+    assert!((report.max_stack_outer_pan[1] - 0.5).abs() < 0.0001);
+    assert!((report.max_stack_inner_tuning + 0.111111).abs() < 0.0001);
+    assert_eq!(report.max_stack_center_lane_count, 2);
+    assert!(report.zero_detune_all_centered);
+    assert!(report.zero_detune_spread_positions_distinct);
+    assert!(report.stack_accessibility_lists_all_lanes);
+    assert!(report.stack_geometry_valid);
 }
 
 #[test]

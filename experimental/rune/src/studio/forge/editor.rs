@@ -6051,4 +6051,142 @@ mod tests {
         );
         Ok(())
     }
+
+    /// WI-STACK-53: the canonical unison lane display mounts in the native
+    /// editor — beside the primary row when expanded, full-width below the
+    /// tuning rows when compact — carrying identical canonical labels in both
+    /// layouts. Zero detune centres every lane at +0.00 ct; spread keeps the
+    /// stereo positions distinct.
+    #[test]
+    fn osc1_unison_stack_display_labels_compact_and_full() -> anyhow::Result<()> {
+        fn view_1100(s: &Studio, _: &mut Cx<Studio>) -> El {
+            fx::view(s, 1100., 900.)
+        }
+        fn view_520(s: &Studio, _: &mut Cx<Studio>) -> El {
+            fx::view(s, 520., 900.)
+        }
+
+        fn a11y_node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if tree["key"].as_str() == Some(key) {
+                return Some(tree);
+            }
+            tree["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| a11y_node(child, key))
+        }
+
+        fn probe(
+            view: fn(&Studio, &mut Cx<Studio>) -> El,
+            width: f32,
+        ) -> anyhow::Result<(serde_json::Value, String, [f32; 4], [f32; 4])> {
+            let (_folder, mut s, _track) = instrument()?;
+            let mut rt = Runtime::new(s, view, (width, 900.), Env::new(true, 1.));
+            rt.poll = Some(crate::poll);
+            rt.click("forge-edit");
+            rt.frame(0.016);
+            rt.update(|s, _| s.forge.controls.group = 1);
+            rt.frame(0.016);
+            // Zero detune, five lanes, maximum spread.
+            let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+            rt.update(|s, _| {
+                edit(s, target, |d| {
+                    d.set("osc1.unison", serde_json::json!(5))?;
+                    d.set("osc1.detune", serde_json::json!(0.0))?;
+                    d.set("osc1.spread", serde_json::json!(1.0))
+                });
+            });
+            rt.frame(0.016);
+            rt.frame(0.016);
+            let tree = rt.accessibility_json();
+            let section = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-osc1"))
+                .map(|e| e.rect)
+                .expect("oscillator section mounted");
+            let stack = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-osc1-stack"))
+                .map(|e| e.rect)
+                .expect("unison stack display mounted");
+            let caption = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("forge-osc1-stack-caption"))
+                .and_then(|e| e.text)
+                .unwrap_or_default();
+            Ok((tree, caption, section, stack))
+        }
+
+        let (tree_full, caption_full, section_full, stack_full) = probe(view_1100, 1100.)?;
+        let (tree_compact, caption_compact, section_compact, stack_compact) =
+            probe(view_520, 520.)?;
+
+        // Canonical labels are identical across both layouts.
+        assert_eq!(
+            caption_full, "5 lanes · vertical ±100 ct · horizontal stereo spread",
+            "expanded caption: {caption_full}"
+        );
+        assert_eq!(
+            caption_compact, caption_full,
+            "compact and full layouts carry identical canonical labels"
+        );
+        for (tree, layout) in [(&tree_full, "expanded"), (&tree_compact, "compact")] {
+            let node = a11y_node(tree, "forge-osc1-stack")
+                .unwrap_or_else(|| panic!("stack node present in {layout}"));
+            assert_eq!(
+                node["name"].as_str(),
+                Some("Oscillator 1 unison stack display"),
+                "{layout} label"
+            );
+            let help = node["description"].as_str().unwrap_or_default();
+            assert!(
+                help.contains("base patch values before time-varying modulation"),
+                "{layout} help carries the canonical contract"
+            );
+            // Zero detune: every lane reads +0.00 ct.
+            for lane in 1..=5 {
+                assert!(
+                    help.contains(&format!("lane {lane}: +0.00 ct")),
+                    "{layout} lane {lane} zero-detune tuning text missing: {help}"
+                );
+            }
+            // Maximum spread: the outer lanes read as hard stereo positions
+            // and the centre lane stays centred — positions are distinct.
+            assert!(
+                help.contains("lane 1: +0.00 ct, L 100%"),
+                "{layout}: {help}"
+            );
+            assert!(
+                help.contains("lane 5: +0.00 ct, R 100%"),
+                "{layout}: {help}"
+            );
+            assert!(
+                help.contains("lane 3: +0.00 ct, centre"),
+                "{layout}: {help}"
+            );
+        }
+
+        // Canonical placement: expanded beside the primary row inside the
+        // section; compact full-width below the tuning rows.
+        assert!(
+            stack_full[0] > section_full[0] + 200.,
+            "expanded stack sits beside the primary controls: {stack_full:?}"
+        );
+        assert!(
+            (stack_compact[2] - section_compact[2]).abs() < 1.,
+            "compact stack spans the full section width: {stack_compact:?} vs {section_compact:?}"
+        );
+        assert!(
+            stack_compact[0] - section_compact[0] < 1.,
+            "compact stack is flush with the section edge"
+        );
+        assert_eq!(
+            stack_compact[3], 52.,
+            "compact stack takes the canonical height"
+        );
+        Ok(())
+    }
 }
