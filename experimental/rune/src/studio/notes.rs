@@ -139,6 +139,92 @@ fn reveal_note(s: &mut Studio, clip: &Arc<Clip>, start: i64, key: u8) {
     }
 }
 
+/// The selected note's release readout, in exact document coordinates.
+/// Grid (material) and timeline coordinates are never conflated: slipping
+/// the clip shifts the material against the window, so a note's grid tick
+/// and its timeline tick differ exactly by the slip plus the clip start.
+pub struct ReleaseReadout {
+    /// Note-off in grid (material) ticks: start + duration, as written.
+    pub grid_end: i64,
+    /// Note-off on the arrangement timeline in ticks.
+    pub timeline_end: i64,
+    /// Audible duration in tenths of milliseconds, rounded half away from
+    /// zero over the whole length - never accumulated per tick.
+    pub audible_ms_x10: i64,
+    /// The clip window cuts the note short: something sounds, but the
+    /// written release never arrives.
+    pub partial: bool,
+    /// Nothing sounds: the note lies entirely outside the clip window.
+    pub inaudible: bool,
+}
+
+/// Compute the release readout for one note. `offset_ticks` is the clip's
+/// source slip expressed in grid ticks; the audible window in material
+/// coordinates is `[offset, offset + clip_len)`, and material tick `m`
+/// sounds at timeline tick `clip_start + m - offset`.
+fn release_readout(
+    note_start: i64,
+    note_duration: i64,
+    clip_start: i64,
+    clip_len: i64,
+    offset_ticks: i64,
+    tempo_bpm: f64,
+) -> ReleaseReadout {
+    let grid_end = note_start + note_duration;
+    let window_end = offset_ticks + clip_len;
+    let audible_start = note_start.max(offset_ticks);
+    let audible_end = grid_end.min(window_end);
+    let audible_ticks = (audible_end - audible_start).max(0);
+    let inaudible = audible_ticks == 0;
+    let partial = !inaudible && audible_ticks < note_duration;
+    // Tenths of a millisecond: ticks * 600000 / (bpm * 960) = ticks * 625 /
+    // bpm exactly, rounded half away from zero at the final step only.
+    let audible_ms_x10 = if audible_ticks == 0 {
+        0
+    } else {
+        (audible_ticks as f64 * 625.0 / tempo_bpm).round() as i64
+    };
+    ReleaseReadout {
+        grid_end,
+        timeline_end: clip_start + grid_end - offset_ticks,
+        audible_ms_x10,
+        partial,
+        inaudible,
+    }
+}
+
+/// Resolve the readout for the currently selected note, converting the
+/// clip's slip from media-native frames to grid ticks with the same
+/// tempo map direction the slip gesture itself uses.
+fn selected_release(
+    s: &Studio,
+    clip: &Arc<Clip>,
+    grid: &rizzdaw_rune::controller::Grid,
+) -> Option<ReleaseReadout> {
+    let index = s
+        .notes
+        .selected
+        .as_ref()
+        .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i))?;
+    let note = grid.notes.get(index)?;
+    let doc = s.song.doc();
+    let offset_ticks = doc
+        .media()
+        .get(&clip.media())
+        .and_then(|media| rizz_core::ConstantTempoMap::new(doc.tempo(), media.native_rate()).ok())
+        .map_or(0, |map| {
+            rizz_core::TimeMap::samples_to_ticks(&map, clip.source_offset()).get()
+        });
+    Some(release_readout(
+        note.start,
+        note.duration,
+        clip.start().get(),
+        clip.length().get(),
+        offset_ticks,
+        doc.tempo().get(),
+    ))
+}
+
 #[derive(Default)]
 pub struct State {
     window: Option<Viewport>,
@@ -2920,6 +3006,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(614. * u, y - 36. * u),
         );
+        // The selected note's release, exact in both coordinate systems:
+        // the grid tick is material time, the timeline tick is arrangement
+        // time, and the two differ exactly by clip start and slip. The ms
+        // figure is what actually sounds after the clip window cuts the
+        // note - partial and inaudible releases say so explicitly. The
+        // readout mounts in the strip's free band and yields before it
+        // could crowd the velocity cluster.
+        if w >= 1360. * u
+            && let Some(readout) = selected_release(s, clip, &grid)
+        {
+            let ms = readout.audible_ms_x10 as f64 / 10.;
+            let marker = if readout.inaudible {
+                "  inaudible"
+            } else if readout.partial {
+                "  partial"
+            } else {
+                ""
+            };
+            panel = panel.child(
+                p.label(
+                    format!(
+                        "rel {} tl / {} grid  {ms:.1} ms{marker}",
+                        readout.timeline_end, readout.grid_end
+                    ),
+                    12.,
+                    600.,
+                    if readout.inaudible || readout.partial {
+                        p.accent
+                    } else {
+                        p.dim
+                    },
+                )
+                .absolute(710. * u, y - 30. * u),
+            );
+        }
         let bar = cursor / BAR + 1;
         let beat = (cursor % BAR) / (BAR / 4) + 1;
         panel = panel.child(
@@ -5948,6 +6069,123 @@ mod tests {
             "no editable clip before the first one: prev disables"
         );
         Ok(())
+    }
+
+    /// WI-GATENAME-83: the selected note's release readout is exact in both
+    /// coordinate systems. The fixture oracle: 'Lantern call' starts at
+    /// tick 15360 unslipped; its first note (start 240, duration 360) ends
+    /// at grid tick 600, timeline tick 15960, and sounds for exactly
+    /// 187.5 ms at the fixture's 120 bpm.
+    #[test]
+    fn release_readout_is_exact_in_grid_and_timeline_coordinates() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        assert!(
+            !rt.elements()
+                .into_iter()
+                .filter_map(|e| e.text)
+                .any(|t| t.contains(" tl / ")),
+            "nothing selected reads as no release readout"
+        );
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        let line = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains(" tl / "))
+            .expect("release readout appears with the selection");
+        assert!(
+            line.contains("rel 15960 tl / 600 grid"),
+            "release tick exact in both coordinates: {line}"
+        );
+        assert!(
+            line.contains("187.5 ms"),
+            "audible duration exact in ms: {line}"
+        );
+        assert!(
+            !line.contains("partial") && !line.contains("inaudible"),
+            "a fully audible note carries no marker: {line}"
+        );
+        // The readout never overlaps any other text and clears the toolbar's
+        // second control row.
+        let elements = rt.elements();
+        let mine = elements
+            .iter()
+            .find(|e| e.text.as_deref().is_some_and(|t| t.contains(" tl / ")))
+            .expect("release readout element");
+        for other in &elements {
+            if other.text.is_some() && !std::ptr::eq(other, mine) {
+                let overlap = mine.rect[0] < other.rect[0] + other.rect[2]
+                    && other.rect[0] < mine.rect[0] + mine.rect[2]
+                    && mine.rect[1] < other.rect[1] + other.rect[3]
+                    && other.rect[1] < mine.rect[1] + mine.rect[3];
+                assert!(
+                    !overlap,
+                    "release readout {:?} overlaps {:?}",
+                    mine.rect,
+                    (other.rect, other.text.as_deref())
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// WI-GATENAME-83 pure math: slip, partial releases and inaudible notes.
+    #[test]
+    fn release_readout_math_handles_slip_partial_and_inaudible() {
+        // Unslipped: grid and timeline differ exactly by the clip start.
+        let r = release_readout(240, 360, 15360, 15360, 0, 120.);
+        assert_eq!(r.grid_end, 600);
+        assert_eq!(r.timeline_end, 15960);
+        assert_eq!(r.audible_ms_x10, 1875, "360 ticks at 120 bpm is 187.5 ms");
+        assert!(!r.partial && !r.inaudible);
+
+        // Slipped 240 ticks with the note still inside the window: the
+        // timeline release moves earlier by exactly the slip while the
+        // audible length is unchanged - the two coordinate systems differ.
+        let r = release_readout(240, 360, 15360, 15360, 240, 120.);
+        assert_eq!(
+            r.timeline_end,
+            15960 - 240,
+            "slip moves the release earlier"
+        );
+        assert_eq!(r.audible_ms_x10, 1875, "fully inside the slipped window");
+        assert!(!r.partial && !r.inaudible);
+
+        // A note starting before the slipped window loses its front: only
+        // the portion inside the window sounds, and the release is partial.
+        let r = release_readout(0, 360, 15360, 15360, 240, 120.);
+        assert_eq!(
+            r.audible_ms_x10, 625,
+            "only 120 ticks remain audible: 62.5 ms"
+        );
+        assert!(r.partial, "a front-cut release is partial");
+        assert!(!r.inaudible);
+
+        // A note crossing the clip end is partial: the written release is
+        // beyond the window, only the inside portion sounds.
+        let r = release_readout(15000, 720, 0, 15360, 0, 120.);
+        assert!(r.partial, "release cut by the clip end");
+        assert!(!r.inaudible);
+        assert_eq!(r.audible_ms_x10, 1875, "360 of 720 ticks sound");
+
+        // A note starting beyond the clip end never sounds at all.
+        let r = release_readout(15360, 240, 0, 15360, 0, 120.);
+        assert!(r.inaudible, "nothing of the note is inside the window");
+        assert!(!r.partial, "inaudible is not partial");
+        assert_eq!(r.audible_ms_x10, 0);
+
+        // Slip can also push a note entirely before the window: it is
+        // inaudible even though its written length is nonzero.
+        let r = release_readout(0, 240, 0, 15360, 240, 120.);
+        assert!(r.inaudible, "slipped entirely before the window");
+
+        // Rounding is half away from zero over the whole length: 12 ticks at
+        // 120 bpm is exactly 62.5 tenths of a millisecond, rounding up to 63
+        // rather than banker's-down to 62.
+        let r = release_readout(0, 12, 0, 15360, 0, 120.);
+        assert_eq!(r.audible_ms_x10, 63, "exact .5 rounds half away from zero");
     }
 
     #[test]
