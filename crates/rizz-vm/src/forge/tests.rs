@@ -2104,6 +2104,70 @@ fn scalar_control_text_entry_accepts_displayed_units() {
 }
 
 #[test]
+fn lfo_period_exact_entry_uses_reciprocal_free_rate_and_refuses_owned_timing() {
+    let rate = V1::get("lfo1.rate").unwrap();
+    for (text, expected_hz) in [
+        ("500 ms", 2.),
+        ("2 s", 0.5),
+        ("25 ms", 40.),
+        ("100 s", 0.01),
+    ] {
+        let wire = control::parse(rate, text).unwrap();
+        let plain = rate.denormalize(wire.as_f64().unwrap()).unwrap();
+        assert!(
+            (plain - expected_hz).abs() < 1e-9,
+            "{text}: {plain} != {expected_hz}"
+        );
+    }
+    assert!(control::parse(rate, "24 ms").is_err());
+    assert!(control::parse(rate, "101 s").is_err());
+    assert!(control::parse(rate, "500 msec").is_err());
+    assert!(control::parse(rate, "0 ms").is_err());
+    let ordinary = control::parse(rate, "2 Hz").unwrap();
+    assert!(
+        (rate.denormalize(ordinary.as_f64().unwrap()).unwrap() - 2.).abs() < 1e-9,
+        "ordinary hertz entry must not become a period"
+    );
+
+    let mut free = Draft::new(target(), json!({"version":1,"set":{"lfo1.sync":"free"}})).unwrap();
+    let mut transaction = control::ScalarTransaction::begin(&free, "lfo1.rate").unwrap();
+    assert!(
+        transaction
+            .change(&mut free, control::Gesture::Type("500 ms".into()))
+            .unwrap()
+    );
+    transaction.commit(&mut free).unwrap();
+    assert!((free.plain("lfo1.rate").unwrap() - 2.).abs() < 1e-9);
+
+    let mut fixed = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let fixed_opening = fixed.patch().clone();
+    let mut transaction = control::ScalarTransaction::begin(&fixed, "lfo1.rate").unwrap();
+    let error = transaction
+        .change(&mut fixed, control::Gesture::Type("500 ms".into()))
+        .unwrap_err();
+    assert!(
+        error.contains("musical synchronization owns the period"),
+        "{error}"
+    );
+    assert_eq!(fixed.patch(), &fixed_opening);
+
+    let mut patterned = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    patterned
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({"steps":[{"length":"1/4","rate":"1/8"}]})),
+        )
+        .unwrap();
+    let patterned_opening = patterned.patch().clone();
+    let mut transaction = control::ScalarTransaction::begin(&patterned, "lfo1.rate").unwrap();
+    let error = transaction
+        .change(&mut patterned, control::Gesture::Type("500 ms".into()))
+        .unwrap_err();
+    assert!(error.contains("rate pattern owns step timing"), "{error}");
+    assert_eq!(patterned.patch(), &patterned_opening);
+}
+
+#[test]
 fn envelope_handle_layout_uses_canonical_preview_time_and_keys() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.set_plain("env1.attack", 0.1).unwrap();

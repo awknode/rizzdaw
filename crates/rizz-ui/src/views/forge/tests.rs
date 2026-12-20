@@ -3111,6 +3111,65 @@ fn macro_strip_exact_entry_is_visible_retryable_and_cancellable() {
 }
 
 #[test]
+fn lfo_period_exact_entry_commits_free_rate_and_rejects_invalid_suffix() {
+    let mut draft = fixture();
+    draft.set("lfo1.sync", json!("free")).unwrap();
+    let mut h = mod_harness(draft);
+    h.run_steps(4);
+    let label = "Free rate · lfo1.rate";
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("500 ms".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(
+        (h.state().1.plain("lfo1.rate").unwrap() - 2.).abs() < 1e-9,
+        "500 ms should commit reciprocal 2 Hz; got {:?}",
+        h.state().1.plain("lfo1.rate")
+    );
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("500 msec".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(
+        (h.state().1.plain("lfo1.rate").unwrap() - 2.).abs() < 1e-9,
+        "invalid suffix mutated the patch"
+    );
+    assert_eq!(
+        h.query_all_by_label("Enter a number for lfo1.rate").count(),
+        1,
+        "invalid suffix should remain visible as retryable exact-entry feedback"
+    );
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("2 s".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(
+        (h.state().1.plain("lfo1.rate").unwrap() - 0.5).abs() < 1e-9,
+        "2 s should commit reciprocal 0.5 Hz; got {:?}",
+        h.state().1.plain("lfo1.rate")
+    );
+    assert_eq!(
+        h.query_all_by_label("Enter a number for lfo1.rate").count(),
+        0
+    );
+}
+
+#[test]
 fn compact_performance_macro_strip_wraps_without_shrinking_targets() {
     let mut h = Harness::builder()
         .with_size(vec2(320., 620.))
