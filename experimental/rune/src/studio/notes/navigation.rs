@@ -72,15 +72,93 @@ pub(super) fn available(s: &Studio, forward: bool) -> bool {
     neighbor(s, forward).is_some()
 }
 
+// Unlike normal navigation, step carry may not skip even a single tick or
+// silently land on top of another attack. Check before clearing selection.
+fn carry_target(s: &Studio) -> Result<(usize, i64), &'static str> {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        return Err("Finish the note gesture first");
+    }
+    let source = current(s).ok_or("Select a MIDI clip first")?;
+    let track = &s.song.doc().tracks()[s.track];
+    let grid =
+        Controller::editable_midi_grid(track, source).map_err(|_| "Select editable MIDI first")?;
+    let played = s.song.ctl.midi_window(source);
+    if played.is_empty() || step_tick(s, source) != played.end || played.end > grid.bars * BAR {
+        return Err("Finish the current clip before continuing");
+    }
+    let edge = source.end();
+    let mut adjacent = track
+        .clips()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.start() <= edge && c.end() > edge);
+    let (index, dest) = adjacent
+        .next()
+        .ok_or("No adjacent clip · step cursor unchanged")?;
+    if adjacent.next().is_some() || dest.start() != edge {
+        return Err("Clips overlap at the boundary");
+    }
+    let next =
+        Controller::editable_midi_grid(track, dest).map_err(|_| "Next clip needs editable MIDI")?;
+    let window = s.song.ctl.midi_window(dest);
+    let tick = window.start;
+    let length = s.notes.step_duration.unwrap_or(480);
+    if !next.step_fits(&window, tick, length) {
+        return Err("Step cannot fit in the next clip");
+    }
+    let pitch = s.notes.step_key.unwrap_or(60);
+    if next
+        .notes
+        .iter()
+        .any(|n| n.key == pitch && n.start < tick + length && n.start + n.duration > tick)
+    {
+        return Err("Pitch occupied in the next clip · choose another pitch");
+    }
+    // A third clip beginning inside the proposed step also makes the
+    // destination ambiguous. Account for a partial tick at the slipped head.
+    let until = s
+        .song
+        .ctl
+        .midi_placement(dest)
+        .and_then(|p| p.release_tick(tick, length))
+        .ok_or("No playable step at the next clip")?;
+    if track
+        .clips()
+        .iter()
+        .any(|c| c.start() > edge && c.start().get() < until)
+    {
+        return Err("Clips overlap the next step");
+    }
+    Ok((index, tick))
+}
+
+pub(super) fn carry(s: &mut Studio) {
+    match carry_target(s) {
+        Ok((index, tick)) => {
+            if let Some(hop) =
+                neighbor(s, true).filter(|hop| hop.index == index && hop.skipped == 0)
+            {
+                navigate(s, true, hop, Some(tick));
+            } else {
+                s.notice = "Resolve the overlapping clips first".into();
+            }
+        }
+        Err(reason) => s.notice = reason.into(),
+    }
+}
+
 pub(super) fn jump(s: &mut Studio, forward: bool) {
-    let Some(Hop {
+    if let Some(hop) = neighbor(s, forward) {
+        navigate(s, forward, hop, None);
+    }
+}
+
+fn navigate(s: &mut Studio, forward: bool, hop: Hop, carry: Option<i64>) {
+    let Hop {
         index,
         skipped,
         gap,
-    }) = neighbor(s, forward)
-    else {
-        return;
-    };
+    } = hop;
     let Some(source) = current(s) else { return };
     let Ok(grid) = Controller::midi_grid(source) else {
         return;
@@ -93,7 +171,7 @@ pub(super) fn jump(s: &mut Studio, forward: bool) {
     };
     let playable = s.song.ctl.midi_window(dest);
     let end = (next.bars * BAR).min(playable.end);
-    let tick = step_tick(s, source).clamp(playable.start.min(end), end);
+    let tick = carry.unwrap_or_else(|| step_tick(s, source).clamp(playable.start.min(end), end));
     window.clip = dest.id();
     window.reveal(
         next.bars,
@@ -117,6 +195,9 @@ pub(super) fn jump(s: &mut Studio, forward: bool) {
         format!("{n} {unit}{} {direction}", if n == 1 { "" } else { "s" })
     };
     let mut notice = format!("{} — {distance}", dest.name());
+    if carry.is_some() {
+        notice.push_str(&format!(" · step at tick {tick} · Insert to write"));
+    }
     if skipped != 0 {
         notice.push_str(&format!(
             " · skipped {skipped} audio or read-only clip{}",

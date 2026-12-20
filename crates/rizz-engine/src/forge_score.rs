@@ -51,9 +51,7 @@ impl<'a> MidiPlacement<'a> {
         })
     }
 
-    /// None means no scheduled frames. A clipped sustain still counts as
-    /// played, unlike a placement edit which requires the entire duration.
-    pub fn played(&self, tick: i64, duration: i64) -> Option<(Samples, bool)> {
+    fn span(&self, tick: i64, duration: i64) -> Option<(i64, i64, bool)> {
         let frame = |t| {
             self.start
                 .checked_add(self.clock.frame(t)?.checked_sub(self.src)?)
@@ -61,7 +59,24 @@ impl<'a> MidiPlacement<'a> {
         let on = frame(tick)?;
         let off = frame(tick.checked_add(duration)?)?;
         let first = on.max(self.start);
-        (first < off.min(self.end)).then_some((Samples(first), on < self.start || off > self.end))
+        let last = off.min(self.end);
+        (first < last).then_some((first, last, on < self.start || off > self.end))
+    }
+
+    /// None means no scheduled frames. A clipped sustain still counts as
+    /// played, unlike a placement edit which requires the entire duration.
+    pub fn played(&self, tick: i64, duration: i64) -> Option<(Samples, bool)> {
+        let (first, _, shortened) = self.span(tick, duration)?;
+        Some((Samples(first), shortened))
+    }
+
+    /// First project tick at or after the exclusive end of a sounding note.
+    /// A clip starting on this tick cannot overlap the note, including slips.
+    pub fn release_tick(&self, tick: i64, duration: i64) -> Option<i64> {
+        let (_, end, _) = self.span(tick, duration)?;
+        let near = self.map.samples_to_ticks(Samples(end));
+        near.get()
+            .checked_add(i64::from(self.map.ticks_to_samples(near).get() < end))
     }
 
     /// The transport accepts whole ticks. Never round past the first frame
@@ -134,6 +149,12 @@ fn midi_tick_window_preserves_sub_tick_slips_across_rates() {
         let slipped = clip.clone().with_source_offset(Samples(src)).unwrap();
         let placement = MidiPlacement::new(&slipped, &map, 44_100).unwrap();
         assert_eq!(placement.aligned_offset(), (src == 44_100).then_some(1920));
+        assert_eq!(
+            placement.release_tick(1921, 10),
+            Some(if src < 44_100 { 3012 } else { 3011 })
+        );
+        assert_eq!(placement.release_tick(2870, 24), Some(3960));
+        assert_eq!(placement.release_tick(0, 120), None);
         assert_eq!(
             midi_tick_window(&slipped, &map, 44_100, 3840),
             Some(expected)

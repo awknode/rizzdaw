@@ -114,6 +114,78 @@ fn clip_navigation_moves_between_editable_clips_retaining_the_musical_cursor() -
 }
 
 #[test]
+fn step_carry_requires_a_clear_seam_and_keeps_insert_explicit() -> anyhow::Result<()> {
+    use rizz_core::edit::TrimEdge;
+    let mut rt = step_runtime()?;
+    let clips = rt.state.song.doc().tracks()[0].clips();
+    let (from, to) = (clips[1].id(), clips[2].id());
+    // Trim room for a slip. The note at 240..600 now sounds from the
+    // first tick of the next placement, despite its earlier stored attack.
+    rt.state.song.ctl.trim_clip(to, TrimEdge::End, -480)?;
+    rt.state.song.ctl.slip_clip(to, 360)?;
+    rt.state.notes.step_cursor = Some((from, 15_360));
+    rt.state.notes.step_key = Some(64);
+    rt.state.notes.step_duration = Some(240);
+    rt.state.notes.new_velocity = Some(83);
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        s.notes.toolbar_cursor = Some("notes-step-insert".into());
+        tx.focus("notes-toolbar", true);
+    });
+    rt.frame(0.016);
+    let carry = |rt: &mut rune::Runtime<Studio>| {
+        let event = rune::KeyEvent {
+            key: rune::Key::End,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    };
+    let original = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    carry(&mut rt);
+    assert!(rt.state.notice.contains("occupied"), "{}", rt.state.notice);
+    assert_eq!(rt.state.clip, 1);
+    assert_eq!(rt.state.notes.step_cursor, Some((from, 15_360)));
+    rt.state.notes.step_key = Some(61);
+    carry(&mut rt);
+    assert_eq!(rt.state.clip, 2);
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
+    carry(&mut rt);
+    assert_eq!(rt.state.clip, 2, "repeating the key must not skip a clip");
+    assert_eq!(history(&rt.state), depth);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        step_grid(&rt.state).notes.last(),
+        Some(&MidiNote {
+            start: 360,
+            duration: 240,
+            key: 61,
+            velocity: 83,
+        })
+    );
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 600)));
+    assert_eq!(history(&rt.state), (depth.0 + 1, 0));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    // Leave a single tick of silence between the two clips.
+    rt.state.song.ctl.trim_clip(from, TrimEdge::End, -1)?;
+    rt.state.select_clip(0, 1);
+    rt.state.notes.step_cursor = Some((from, 15_359));
+    let gap = rt.state.song.doc().clone();
+    navigation::carry(&mut rt.state);
+    assert!(rt.state.notice.contains("No adjacent"));
+    assert_eq!(rt.state.clip, 1);
+    assert!(Arc::ptr_eq(&gap, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn clip_navigation_skips_audio_and_shows_the_gap() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     rt.frame(0.);

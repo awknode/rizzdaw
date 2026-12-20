@@ -579,6 +579,11 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         tx.instant();
         return true;
     }
+    if event.key == rune::Key::End {
+        navigation::carry(s);
+        tx.instant();
+        return true;
+    }
     let semitones = match event.key {
         rune::Key::Up => 1,
         rune::Key::Down => -1,
@@ -2551,7 +2556,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         toolbar = toolbar.child(
             toolbar_wire(
                 p.control("notes-step-insert", "Insert", 64., false, step_insert)
-                    .label("Insert note at the step cursor and advance")
+                    .label("Insert note at the step cursor and advance. At clip end, Shift+End continues in an adjacent MIDI clip.")
                     .disabled(!fits),
                 "notes-step-insert",
                 cursor_key.as_deref() == Some("notes-step-insert"),
@@ -2569,8 +2574,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     "no full tick".to_owned()
                 } else if grid.notes.len() >= 4096 {
                     "pattern full".to_owned()
+                } else if cursor == playable.end {
+                    "clip end · Shift+End".to_owned()
                 } else {
-                    "at clip end".to_owned()
+                    "shorten step".to_owned()
                 },
                 12.,
                 600.,
