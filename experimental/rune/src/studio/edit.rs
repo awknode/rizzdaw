@@ -25,6 +25,9 @@ pub struct State {
     /// Exact clip-name entry draft in the inspector, open only while the
     /// field is edited. Nothing writes until the draft validates.
     pub rename_entry: Option<RenameEntry>,
+    /// Exact fade-length entry draft in the inspector, keyed by clip and
+    /// edge. Nothing writes until the draft validates.
+    pub fade_entry: Option<FadeEntry>,
     /// Arrangement insertion point while a browser file drag is overhead.
     pub file_drop: Option<FileDropTarget>,
 }
@@ -35,6 +38,36 @@ pub struct RenameEntry {
     pub clip: rizz_core::ClipId,
     pub edit: rune::TextEdit,
     pub error: bool,
+}
+
+/// The inspector's fade-length entry draft. Keyed by clip and edge so
+/// switching the selection never carries a foreign length into another clip
+/// or the opposite end.
+pub struct FadeEntry {
+    pub clip: rizz_core::ClipId,
+    pub edge: FadeEdge,
+    pub edit: rune::TextEdit,
+    pub error: bool,
+}
+
+/// WI-FADEUNIT-85: convert a millisecond count to exact timeline ticks at
+/// the song tempo, rounding half away from zero. Negative, non-finite and
+/// unrepresentable inputs are invalid - never silently zero.
+pub(super) fn fade_ms_to_ticks(ms: f64, bpm: f64) -> Option<i64> {
+    if !ms.is_finite() || ms < 0. {
+        return None;
+    }
+    let raw = ms * bpm * PPQ as f64 / 60000.;
+    if !raw.is_finite() || raw > i64::MAX as f64 {
+        return None;
+    }
+    Some(raw.round() as i64)
+}
+
+/// The honest inverse: what the rounded tick count actually sounds as in
+/// milliseconds at the song tempo - the time the entry shows before commit.
+pub(super) fn fade_ticks_to_ms(ticks: i64, bpm: f64) -> f64 {
+    ticks as f64 * 60000. / (PPQ as f64 * bpm)
 }
 
 /// Whether the hovered browser payload becomes a timed clip or applies to the
@@ -376,6 +409,93 @@ impl ClipFade {
         let (fade_in, fade_out) = self.lengths();
         if (fade_in, fade_out) != (self.fade_in, self.fade_out) {
             s.run(|ctl| ctl.set_fade(self.clip, fade_in, fade_out, self.shape));
+        }
+    }
+}
+
+impl Studio {
+    /// WI-FADEUNIT-85: commit the inspector's fade entry. The typed
+    /// milliseconds convert to exact ticks at the song tempo; invalid text,
+    /// fades beyond the clip length and fades overlapping the opposite end
+    /// all refuse with nothing written - critically, the opposite end is
+    /// never shortened to make room. A valid draft commits through the
+    /// shared atomic fade edit as one undo entry, both ends carried.
+    pub(super) fn submit_fade_entry(&mut self) {
+        let Some(entry) = self.edit.fade_entry.take() else {
+            return;
+        };
+        let Some(clip) = self
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .flat_map(|t| t.clips())
+            .find(|c| c.id() == entry.clip)
+            .map(AsRef::as_ref)
+        else {
+            return;
+        };
+        let bpm = self.song.doc().tempo().get();
+        let length = clip.length().get();
+        let (fade_in, fade_out) = (clip.fade_in().get(), clip.fade_out().get());
+        let shape = clip.fade_shape();
+        let other = match entry.edge {
+            FadeEdge::In => fade_out,
+            FadeEdge::Out => fade_in,
+        };
+        let reject = |s: &mut Studio, reason: &str, entry: FadeEntry| {
+            s.notice = format!("{reason} - nothing was written");
+            s.edit.fade_entry = Some(FadeEntry {
+                edit: entry.edit,
+                error: true,
+                ..entry
+            });
+        };
+        let parsed = entry.edit.text.trim().parse::<f64>();
+        let ticks = parsed.ok().and_then(|ms| fade_ms_to_ticks(ms, bpm));
+        let Some(ticks) = ticks else {
+            reject(
+                self,
+                "A fade is a non-negative millisecond count, like 120 or 47.5",
+                entry,
+            );
+            return;
+        };
+        if ticks > length {
+            reject(self, "That fade is longer than the whole clip", entry);
+            return;
+        }
+        if ticks + other > length {
+            reject(
+                self,
+                "That fade overlaps the opposite end - shorten the other fade first",
+                entry,
+            );
+            return;
+        }
+        let (next_in, next_out) = match entry.edge {
+            FadeEdge::In => (ticks, fade_out),
+            FadeEdge::Out => (fade_in, ticks),
+        };
+        let id = entry.clip;
+        let edge_name = match entry.edge {
+            FadeEdge::In => "in",
+            FadeEdge::Out => "out",
+        };
+        self.run(|ctl| ctl.set_fade(id, next_in, next_out, shape));
+        if self.notice.is_empty() {
+            self.notice = format!(
+                "Fade {edge_name} set to {} ticks · {:.1} ms exactly",
+                ticks,
+                fade_ticks_to_ms(ticks, bpm)
+            );
+        } else {
+            // The write itself refused: keep the draft open for correction.
+            self.edit.fade_entry = Some(FadeEntry {
+                edit: entry.edit,
+                error: true,
+                ..entry
+            });
         }
     }
 }

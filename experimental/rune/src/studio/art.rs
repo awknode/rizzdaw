@@ -2015,7 +2015,14 @@ impl Palette {
             // in explicitly labeled source units, distinct from the musical
             // bars above. It yields when the panel is too short for it to sit
             // clear of the rows.
-            let rows_bottom = (if compact { 56. + 34. } else { 77. + 34. } + 28.) * u;
+            // When the fade row mounts it sits above the footer zone: the
+            // footer yields against the fade row's bottom exactly as it
+            // does against the gain rows.
+            let rows_bottom = if !compact && 190. * u <= h {
+                (77. + 68. + 28.) * u
+            } else {
+                (if compact { 56. + 34. } else { 77. + 34. } + 28.) * u
+            };
             let footer_y = h - 15. * u;
             if footer_y >= rows_bottom + 4. * u {
                 let rate = s.song.doc().media()[&c.media()].native_rate();
@@ -2129,6 +2136,147 @@ impl Palette {
                 );
             }
             panel = panel.child(rowctl.absolute(161. * u, y));
+        }
+        // WI-FADEUNIT-85: exact fade lengths, one row under the gain rows.
+        // Each end is a click-to-edit chip opening a milliseconds entry that
+        // shows the tick-rounded truth live before commit. The row yields in
+        // compact heights and whenever it cannot sit clear of the footer
+        // zone - the drag grips on the arrangement remain the compact
+        // editing path.
+        let fade_y = ((if compact { 56. } else { 77. }) + 68.) * u;
+        let fade_fits = !compact && 190. * u <= h;
+        if fade_fits {
+            let bpm = s.song.doc().tempo().get();
+            let editing = s
+                .edit
+                .fade_entry
+                .as_ref()
+                .filter(|entry| entry.clip == c.id());
+            panel = panel.child(
+                self.label("Fades", 11.5, 550., self.dim)
+                    .absolute(14. * u, fade_y + 6. * u),
+            );
+            for (edge, suffix, chip_x) in [
+                (super::edit::FadeEdge::In, "in", 95.),
+                (super::edit::FadeEdge::Out, "out", 168.),
+            ] {
+                let ticks = match edge {
+                    super::edit::FadeEdge::In => c.fade_in().get(),
+                    super::edit::FadeEdge::Out => c.fade_out().get(),
+                };
+                let ms = super::edit::fade_ticks_to_ms(ticks, bpm);
+                let editing_this = editing.filter(|entry| entry.edge == edge);
+                if let Some(entry) = editing_this {
+                    let error = entry.error;
+                    let key = format!("inspector-fade-{suffix}-entry");
+                    // The live rounding caption: what the draft converts to
+                    // in exact ticks and what those ticks sound as, so the
+                    // musician sees the quantization before committing.
+                    let caption = entry
+                        .edit
+                        .text
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .and_then(|ms| super::edit::fade_ms_to_ticks(ms, bpm))
+                        .map(|t| {
+                            format!(
+                                "{} ticks · {:.1} ms",
+                                t,
+                                super::edit::fade_ticks_to_ms(t, bpm)
+                            )
+                        })
+                        .unwrap_or_else(|| "not a millisecond count".to_owned());
+                    panel = panel.child(
+                        rune::text_input(&entry.edit, rune::TextStyle::new(12., 650.).lh(15.))
+                            .key(key)
+                            .label(format!("Fade {suffix} in milliseconds"))
+                            .single_line()
+                            .size(70. * u, 22. * u)
+                            .padding(2.0)
+                            .color(self.ink)
+                            .fill(self.bg)
+                            .radius(3.0)
+                            .border(
+                                1.0,
+                                if error {
+                                    Color::srgb(0xff647e)
+                                } else {
+                                    self.accent
+                                },
+                            )
+                            .focus_ring(2.0, 1.0, self.ink)
+                            .help(if error {
+                                "A non-negative millisecond count inside the clip, clear of the opposite fade. Correct it, or press Escape to cancel."
+                            } else {
+                                "Type the exact fade length in milliseconds and press Enter."
+                            })
+                            .on_edit(move |s: &mut Studio| {
+                                &mut s
+                                    .edit
+                                    .fade_entry
+                                    .as_mut()
+                                    .expect("fade entry field exists only while editing")
+                                    .edit
+                            })
+                            .on_submit(|s: &mut Studio, _| s.submit_fade_entry())
+                            .on_focus_change(move |s: &mut Studio, focused, _| {
+                                if !focused {
+                                    s.edit.fade_entry = None;
+                                }
+                            })
+                            .on_key_preview(move |s: &mut Studio, event, _tx: &mut rune::Tx| {
+                                if event.key == rune::Key::Escape {
+                                    s.edit.fade_entry = None;
+                                    true
+                                } else {
+                                    false
+                                }
+                            })
+                            .absolute(chip_x * u, fade_y),
+                    );
+                    // The caption takes the remaining row width so it never
+                    // collides with the sibling end.
+                    panel = panel.child(
+                        self.label(&caption, 9., 500., self.dim)
+                            .max_w((267. - chip_x - 74.).max(40.) * u)
+                            .truncate()
+                            .absolute((chip_x + 74.) * u, fade_y + 7. * u),
+                    );
+                } else if editing.is_none() {
+                    let clip_id = c.id();
+                    panel = panel.child(
+                        el().key(format!("inspector-fade-{suffix}"))
+                            .size(66. * u, 20. * u)
+                            .radius(3.)
+                            .label(format!(
+                                "Fade {suffix} {ms:.1} milliseconds, {ticks} ticks - activate to edit exactly"
+                            ))
+                            .child(self.label(
+                                format!("{suffix} {ms:.0} ms"),
+                                10.5,
+                                600.,
+                                if ticks > 0 { self.ink } else { self.dim },
+                            ))
+                            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                                let seed = format!("{ms:.1}");
+                                let mut edit = rune::TextEdit::new(seed);
+                                edit.anchor = 0;
+                                edit.focus = edit.text.len();
+                                s.edit.fade_entry = Some(super::edit::FadeEntry {
+                                    clip: clip_id,
+                                    edge,
+                                    edit,
+                                    error: false,
+                                });
+                                let key = format!("inspector-fade-{suffix}-entry");
+                                tx.focus(key.clone(), false);
+                                tx.select_all_text(key);
+                            })
+                            .absolute(chip_x * u, fade_y),
+                    );
+                }
+            }
         }
         let area = w - x - 16. * u;
         let height = h - 30. * u;
@@ -2515,6 +2663,218 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// WI-FADEUNIT-85 pure math: milliseconds convert to exact ticks at the
+    /// song tempo, rounding half away from zero, and the rounded-back time
+    /// the entry shows is the honest inverse.
+    #[test]
+    fn fade_ms_conversion_is_exact_at_the_song_tempo() {
+        // At 120 bpm one millisecond is exactly 1.92 ticks.
+        assert_eq!(
+            super::super::edit::fade_ms_to_ticks(100., 120.),
+            Some(192),
+            "100ms exact"
+        );
+        assert_eq!(
+            super::super::edit::fade_ms_to_ticks(0., 120.),
+            Some(0),
+            "silence is exact"
+        );
+        // 101ms is 193.92 ticks - rounds to 194, and the inverse reveals it.
+        assert_eq!(
+            super::super::edit::fade_ms_to_ticks(101., 120.),
+            Some(194),
+            "rounds nearest"
+        );
+        let shown = super::super::edit::fade_ticks_to_ms(194, 120.);
+        assert!(
+            (shown - 101.0416).abs() < 0.001,
+            "the shown time is the rounded truth: {shown}"
+        );
+        // Exact halves round away from zero: no integer millisecond hits a
+        // half-tick at 120bpm, so feed the exact fractional input that does -
+        // the millisecond value converting to precisely 0.5 ticks.
+        assert_eq!(
+            super::super::edit::fade_ms_to_ticks(0.5 * 60000. / (960. * 120.), 120.),
+            Some(1),
+            "exact halves round away from zero"
+        );
+        // Tempo dependence is exact: at 140bpm 100ms is 224 ticks.
+        assert_eq!(
+            super::super::edit::fade_ms_to_ticks(100., 140.),
+            Some(224),
+            "tempo-exact"
+        );
+        // Negative and non-finite are invalid, never zero.
+        assert_eq!(
+            super::super::edit::fade_ms_to_ticks(-1., 120.),
+            None,
+            "negative refuses"
+        );
+        assert_eq!(
+            super::super::edit::fade_ms_to_ticks(f64::NAN, 120.),
+            None,
+            "NaN refuses"
+        );
+        // The inverse is exact where the forward is.
+        assert_eq!(
+            super::super::edit::fade_ticks_to_ms(192, 120.),
+            100.,
+            "inverse exact"
+        );
+    }
+
+    /// WI-FADEUNIT-85: the inspector's fade entry writes exact tick-rounded
+    /// lengths, shows the rounding before commit, and never touches the
+    /// opposite end.
+    #[test]
+    fn fade_entry_commits_tick_rounded_lengths_with_one_undo() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let clip_id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        let (in_before, out_before) = {
+            let c = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+            (c.fade_in().get(), c.fade_out().get())
+        };
+        assert!(
+            rt.find("inspector-fade-in").is_some(),
+            "the fade-in value is a clickable control"
+        );
+        rt.click("inspector-fade-in");
+        rt.frame(0.016);
+        assert!(
+            rt.find("inspector-fade-in-entry").is_some(),
+            "clicking opens the exact entry"
+        );
+        rt.paste("100");
+        rt.frame(0.016);
+        // The rounding caption is visible before commit: at 120bpm 100ms is
+        // exactly 192 ticks, and the caption says so.
+        let caption = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("192") && t.contains("tick"))
+            .expect("the tick-rounded caption shows before commit");
+        assert!(
+            caption.contains("100"),
+            "the caption carries the rounded-back time: {caption}"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        assert_eq!(clip.fade_in().get(), 192, "the rounded ticks write exactly");
+        assert_eq!(
+            clip.fade_out().get(),
+            out_before,
+            "the opposite end is never touched"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + (if in_before == 192 { 0 } else { 1 }),
+            "one undo entry for a real change"
+        );
+        assert!(
+            rt.find("inspector-fade-in-entry").is_none(),
+            "the entry closes after committing"
+        );
+        // The out fade edits independently: 50ms is exactly 96 ticks.
+        rt.click("inspector-fade-out");
+        rt.frame(0.016);
+        rt.paste("50");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        assert_eq!(clip.fade_out().get(), 96, "the out fade writes exactly");
+        assert_eq!(clip.fade_in().get(), 192, "the in fade stands");
+        let _ = clip_id;
+        Ok(())
+    }
+
+    /// WI-FADEUNIT-85: invalid, oversize and overlapping drafts reject with
+    /// nothing written - and the opposite end is never shortened to fit.
+    #[test]
+    fn fade_entry_rejects_invalid_oversize_and_overlap_atomically() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let length = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip]
+            .length()
+            .get();
+        // Seed a real opposite fade: 25% of the clip length.
+        let clip_id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        let shape =
+            rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].fade_shape();
+        rt.state.song.ctl.set_fade(clip_id, 0, length / 4, shape)?;
+        rt.frame(0.016);
+
+        // Invalid text: nothing writes, the entry stays open in error.
+        rt.click("inspector-fade-in");
+        rt.frame(0.016);
+        rt.paste("abc");
+        rt.frame(0.016);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "an invalid draft writes nothing"
+        );
+        assert!(
+            rt.find("inspector-fade-in-entry").is_some(),
+            "the entry stays open for correction"
+        );
+
+        // Oversize: 4100ms at 120bpm is exactly 7872 ticks - beyond the
+        // 7680-tick clip even with the opposite end at zero.
+        // The musician corrects the rejection by retyping the draft:
+        // backspace the wrong text away, paste the replacement.
+        for _ in 0..3 {
+            key(&mut rt, rune::Key::Backspace);
+        }
+        rt.paste("4100");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        assert_eq!(clip.fade_in().get(), 0, "oversize writes nothing");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "oversize writes nothing"
+        );
+        assert!(
+            rt.state.notice.contains("longer than the whole clip"),
+            "the oversize refusal names its own cause: {}",
+            rt.state.notice
+        );
+
+        // Overlap: 3600ms is exactly 6912 ticks - inside the clip length
+        // alone, but with the opposite quarter it crosses the end. The
+        // refusal never shortens the opposite end to fit.
+        for _ in 0..4 {
+            key(&mut rt, rune::Key::Backspace);
+        }
+        rt.paste("3600");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].clone();
+        assert_eq!(clip.fade_in().get(), 0, "overlap writes nothing");
+        assert_eq!(
+            clip.fade_out().get(),
+            length / 4,
+            "the opposite end is never shortened to fit"
+        );
+        assert!(
+            rt.state.notice.contains("overlap") || rt.state.notice.contains("opposite"),
+            "the refusal names the overlap: {}",
+            rt.state.notice
+        );
         Ok(())
     }
 
