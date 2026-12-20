@@ -6080,7 +6080,7 @@ mod tests {
             view: fn(&Studio, &mut Cx<Studio>) -> El,
             width: f32,
         ) -> anyhow::Result<(serde_json::Value, String, [f32; 4], [f32; 4])> {
-            let (_folder, mut s, _track) = instrument()?;
+            let (_folder, s, _track) = instrument()?;
             let mut rt = Runtime::new(s, view, (width, 900.), Env::new(true, 1.));
             rt.poll = Some(crate::poll);
             rt.click("forge-edit");

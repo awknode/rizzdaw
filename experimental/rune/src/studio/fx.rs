@@ -520,6 +520,22 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let control_h = if tight { 24.0 } else { 30.0 };
     let content_y = if tight { 40.0 } else { 54.0 };
     let bottom_pad = if tight { 6.0 } else { 12.0 };
+    // Chrome row width budget. The buttons end at x = 442, where the title
+    // starts; the hint right-anchors inside a 520 pt reserve. The hint only
+    // mounts when the title keeps at least a readable minimum beside it —
+    // below that the overlap the old `.max(382.)` clamp produced is avoided
+    // by dropping the hint, which is advisory text repeated in the board's
+    // own empty state.
+    const TITLE_X: f32 = 442.;
+    const HINT_W: f32 = 520.;
+    let hint_x = w - HINT_W;
+    let show_hint = !tight && hint_x - TITLE_X - 12.0 >= 120.0;
+    let title_w = (if show_hint {
+        hint_x - TITLE_X - 12.0
+    } else {
+        w - 14.0 - TITLE_X
+    })
+    .max(40.0);
     let mut panel = el()
         .key("fx-rack")
         .size(w, h)
@@ -554,9 +570,18 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .absolute(370., chrome_y),
         )
         .child(
-            text(title)
+            text(title.clone())
+                .key("fx-title")
                 .font(SECTION)
                 .color(t.text)
+                // The chrome row is absolutely positioned, so nothing stops
+                // a long track name from running under the hint (or the
+                // window edge) at narrow widths. Cap the title to whatever
+                // the row actually leaves and elide past that; the full
+                // name stays one hover away.
+                .max_w(title_w)
+                .truncate()
+                .help_when_truncated(title)
                 .absolute(442., chrome_y + 5.0),
         );
     for (key, name, x, dest) in [
@@ -583,15 +608,16 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         "Drag pedals to reorder   ·   drag vertically for control   ·   Shift fine   ·   double-click resets"
     };
     let height = (h - content_y - bottom_pad).max(1.0);
-    if !tight {
+    if show_hint {
         panel = panel.child(
             text(hint)
+                .key("fx-hint")
                 .font(CAPTION)
                 .color(if locked { t.warning } else { t.secondary })
                 // The hint lives in the full-width chrome row; LIBRARY only
                 // bounds the lower inspector column, so do not use it as the
                 // x origin. Reserve roughly the hint's own width instead.
-                .absolute((w - 520.).max(382.), 20.),
+                .absolute(hint_x, 20.),
         );
     }
     // The pedalboard replaces the chain list. On the tall Devices page it is a
@@ -4447,6 +4473,143 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.016);
+    }
+
+    fn devices_window(width: f32, height: f32) -> anyhow::Result<Runtime<Studio>> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let score = crate::score::Score::load(&path, true)?;
+        let mut rt = Runtime::new(
+            Studio::new(score),
+            crate::view,
+            (width, height),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.016);
+        rt.update(|s, _| s.switch(crate::Page::Devices));
+        rt.frame(0.016);
+        Ok(rt)
+    }
+
+    #[test]
+    fn chrome_title_and_hint_never_overlap_at_small_widths() -> anyhow::Result<()> {
+        // 1024x700 is the small-laptop floor this page still serves: the hint
+        // cannot fit beside the title and must drop rather than overlap it.
+        let mut rt = devices_window(1024., 700.)?;
+        rt.click("fx-add-reverb");
+        rt.frame(0.016);
+        let title = rect(&rt, "fx-title").expect("title mounts at 1024");
+        assert!(
+            rect(&rt, "fx-hint").is_none(),
+            "hint must drop at 1024 rather than overlap the title"
+        );
+        assert!(
+            title[0] + title[2] <= 1024.0 - 14.0 + 0.75,
+            "title {title:?} escapes the window"
+        );
+        // Both mount at 1280, side by side with no overlap.
+        let mut rt = devices_window(1280., 720.)?;
+        rt.click("fx-add-reverb");
+        rt.frame(0.016);
+        let title = rect(&rt, "fx-title").expect("title mounts at 1280");
+        let hint = rect(&rt, "fx-hint").expect("hint mounts at 1280");
+        assert!(
+            title[0] + title[2] <= hint[0] + 0.75,
+            "title {title:?} overlaps hint {hint:?}"
+        );
+        assert!(
+            hint[0] + hint[2] <= 1280.0 + 0.75,
+            "hint {hint:?} escapes the window"
+        );
+        // A longest-case track name elides inside its zone instead of
+        // colliding with the hint — 1100 is where the hint reserve starts
+        // biting, so the elision path is exercised there.
+        for (w, h) in [(1024., 700.), (1100., 720.), (1280., 720.)] {
+            let mut rt = devices_window(w, h)?;
+            rt.update(|s, _| {
+                if let Some(track) = s.song.doc().tracks().first().map(|t| t.id()) {
+                    s.run(|c| {
+                        c.rename_track(track, "A much longer name than any chrome row")
+                            .map(drop)
+                    });
+                }
+            });
+            rt.frame(0.016);
+            let title = rect(&rt, "fx-title").expect("long title still mounts");
+            if let Some(hint) = rect(&rt, "fx-hint") {
+                assert!(
+                    title[0] + title[2] <= hint[0] + 0.75,
+                    "long title {title:?} overlaps hint {hint:?} at {w}x{h}"
+                );
+            }
+            assert!(
+                title[0] + title[2] <= w - 14.0 + 0.75,
+                "long title {title:?} escapes the window at {w}x{h}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn board_empty_hint_stays_inside_the_column_at_1024() -> anyhow::Result<()> {
+        let rt = devices_window(1024., 700.)?;
+        let board = rect(&rt, "fx-board").expect("board mounts");
+        let hint = rect(&rt, "board-empty-hint").expect("empty hint mounts");
+        assert!(
+            hint[0] >= board[0] - 0.75 && hint[0] + hint[2] <= board[0] + board[2] + 0.75,
+            "empty hint {hint:?} spills outside board {board:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reverb_pedal_labels_and_footer_stay_inside_across_widths() -> anyhow::Result<()> {
+        // Devices + Reverb with the Add-to-chain library mounted: the pedal's
+        // control columns and footer chrome must stay inside the enclosure at
+        // the small floor and both canonical capture sizes.
+        for (w, h) in [(1024., 700.), (1280., 720.), (1920., 1080.)] {
+            let mut rt = devices_window(w, h)?;
+            rt.click("fx-add-reverb");
+            rt.frame(0.016);
+            let pedal = rect(&rt, "fx-pedal-builtin.reverb")
+                .unwrap_or_else(|| panic!("reverb pedal mounts at {w}x{h}"));
+            for key in [
+                "mode",
+                "predelay_ms",
+                "decay_ms",
+                "size",
+                "damping",
+                "width",
+                "mix",
+            ] {
+                let control =
+                    control_rect(&rt, key).unwrap_or_else(|| panic!("{key} mounts at {w}x{h}"));
+                let tolerance = 0.75;
+                assert!(
+                    control[0] >= pedal[0] - tolerance
+                        && control[0] + control[2] <= pedal[0] + pedal[2] + tolerance
+                        && control[1] >= pedal[1] - tolerance
+                        && control[1] + control[3] <= pedal[1] + pedal[3] + tolerance,
+                    "{key} rect {control:?} escapes pedal {pedal:?} at {w}x{h}"
+                );
+            }
+            let footswitch =
+                rect(&rt, "fx-bypass").unwrap_or_else(|| panic!("footswitch mounts at {w}x{h}"));
+            assert!(
+                footswitch[0] >= pedal[0] - 0.75
+                    && footswitch[0] + footswitch[2] <= pedal[0] + pedal[2] + 0.75
+                    && footswitch[1] + footswitch[3] <= pedal[1] + pedal[3] + 0.75,
+                "footer footswitch {footswitch:?} escapes pedal {pedal:?} at {w}x{h}"
+            );
+            // The library keeps its two-column grid inside the window.
+            let add =
+                rect(&rt, "fx-add-reverb").unwrap_or_else(|| panic!("library mounts at {w}x{h}"));
+            assert!(
+                add[0] + add[2] <= w + 0.75 && add[1] + add[3] <= h + 0.75,
+                "add-to-chain {add:?} escapes the window at {w}x{h}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

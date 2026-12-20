@@ -781,18 +781,26 @@ pub fn view(
     }
 
     if len == 0 {
+        let empty_w = content_w.min(w - 8.0);
+        let empty_text = if locked {
+            "Frozen track".to_owned()
+        } else {
+            "Empty chain   ·   click or drag an add-to-chain device".to_owned()
+        };
         content = content.child(
-            el().size(content_w.min(w - 8.0), strip_h)
+            el().size(empty_w, strip_h)
                 .absolute(0.0, 0.0)
                 .center()
                 .child(
-                    text(if locked {
-                        "Frozen track".to_owned()
-                    } else {
-                        "Empty chain   ·   click or drag an add-to-chain device".to_owned()
-                    })
-                    .font(CAPTION)
-                    .color(t.secondary),
+                    text(empty_text.clone())
+                        .key("board-empty-hint")
+                        .font(CAPTION)
+                        .color(t.secondary)
+                        // Centering an over-wide child lets it spill past both
+                        // edges of the narrow compact column. Elide inside the
+                        // column instead; the full line stays one hover away.
+                        .truncate()
+                        .help_when_truncated(empty_text),
                 ),
         );
     }

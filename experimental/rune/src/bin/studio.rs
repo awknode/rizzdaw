@@ -1272,6 +1272,28 @@ fn main() -> anyhow::Result<()> {
                 s.layout.bottom_open = true;
             }),
             ("devices", |s| s.switch(Page::Devices)),
+            ("devices-reverb", |s| {
+                // The small-window layout regression scene: a Reverb pedal
+                // open on the first track's chain so the pedal chrome,
+                // control labels and footer are all exercised at once.
+                let target = s
+                    .song
+                    .doc()
+                    .tracks()
+                    .first()
+                    .map(|track| rizz_core::edit::DeviceTarget::Track(track.id()));
+                if let Some(target) = target {
+                    let mut added = None;
+                    s.run(|c| {
+                        added =
+                            Some(c.insert_builtin(target, 0, rizz_core::BuiltinKind::Reverb)?);
+                        Ok(())
+                    });
+                    s.fx.select(added);
+                }
+                s.forge.open = false;
+                s.switch(Page::Devices);
+            }),
             ("forge-editor", forge::open_first_editor),
             ("forge-playable", forge::open_first_playable),
             ("forge-filter1", |s| {
