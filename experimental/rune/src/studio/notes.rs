@@ -793,6 +793,35 @@ fn keep_step_config(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     true
 }
 
+/// Pick up the step cursor at the selected note's onset: continue a
+/// figure from exactly where an existing note starts. Pure view state -
+/// no note data changes, no undo entry - and the viewport reveals the
+/// cursor horizontally when the onset sits outside the visible bars.
+fn pickup_step_cursor(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    let Some((clip, index)) =
+        current(s).and_then(|clip| selected_note_index(s, clip).map(|index| (clip.clone(), index)))
+    else {
+        return false;
+    };
+    // A stale selection - an index past the end after edits - refuses
+    // quietly instead of placing the cursor at a phantom position.
+    let Some(note) = Controller::midi_grid(&clip)
+        .ok()
+        .and_then(|grid| grid.notes.get(index).copied())
+    else {
+        return false;
+    };
+    s.notes.step_cursor = Some((clip.id(), note.start));
+    reveal_step_cursor(s, &clip, note.start);
+    s.notice = format!(
+        "Step cursor picks up {} at tick {}",
+        pitch(note.key),
+        note.start
+    );
+    tx.instant();
+    true
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
@@ -808,6 +837,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "k" => return keep_step_config(s, tx),
         rune::Key::Text(ref key) if key == "r" => return open_repeat_entry(s, tx),
+        rune::Key::Text(ref key) if key == "p" => return pickup_step_cursor(s, tx),
         rune::Key::Delete | rune::Key::Backspace => {
             let Some((weak, i)) = s.notes.selected.clone() else {
                 return false;
@@ -2192,7 +2222,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval.{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval; P picks the step cursor up at its onset.{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -4493,6 +4523,231 @@ mod tests {
             .into_iter()
             .find(|element| element.key.as_deref() == Some("notes-step-back"))
             .map(|element| element.disabled)
+    }
+
+    /// WI-PICKUP-76: p places the step cursor at the selected note's onset
+    /// exactly - no note data changes, no undo entry, focus untouched.
+    #[test]
+    fn pickup_places_cursor_at_selected_onset_without_writes() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // Move the cursor well away first: two inserts advance it to 960.
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        assert_eq!(rt.state.notes.step_cursor.expect("cursor").1, 960);
+        // Select the fixture's first-cell note, which starts at tick 0.
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let onset = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            grid.notes[i].start
+        };
+        let grid_before: Vec<_> = step_grid(&rt.state)
+            .notes
+            .iter()
+            .map(|n| (n.start, n.key, n.duration, n.velocity))
+            .collect();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("p".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            onset,
+            "the cursor picks up the selected onset exactly"
+        );
+        assert_eq!(onset, 0, "non-vacuous: the cursor moved 960 -> onset");
+        let grid_after: Vec<_> = step_grid(&rt.state)
+            .notes
+            .iter()
+            .map(|n| (n.start, n.key, n.duration, n.velocity))
+            .collect();
+        assert_eq!(grid_before, grid_after, "no note data changed");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "picking up the cursor is not an edit"
+        );
+        let grid_focused = rt
+            .elements()
+            .into_iter()
+            .any(|e| e.key.as_deref() == Some("notes-grid") && e.focused);
+        assert!(grid_focused, "keyboard focus stays exactly where it was");
+        Ok(())
+    }
+
+    /// WI-PICKUP-76: with no selection - or a selection gone stale - the
+    /// key is a quiet no-op and the cursor keeps its position.
+    #[test]
+    fn pickup_without_selection_or_stale_selection_changes_nothing() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.state.notes.selected = None;
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let cursor_before = rt.state.notes.step_cursor;
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("p".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor, cursor_before,
+            "no selection: cursor untouched"
+        );
+        // Stale selection: an index past the end of the grid.
+        rt.state.notes.selected = rt.state.notes.selected.clone();
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("cell"));
+        rt.frame(0.016);
+        let (weak, _) = rt.state.notes.selected.clone().expect("selected");
+        rt.state.notes.selected = Some((weak, usize::MAX - 1));
+        let cursor_before = rt.state.notes.step_cursor;
+        key(&mut rt, rune::Key::Text("p".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor, cursor_before,
+            "stale index: the phantom onset is refused, cursor untouched"
+        );
+        Ok(())
+    }
+
+    /// WI-PICKUP-76: on a long score the pickup reveals the cursor
+    /// horizontally - the viewport follows the onset back into view.
+    #[test]
+    fn pickup_reveals_the_cursor_horizontally_on_long_scores() -> anyhow::Result<()> {
+        use midly::{Format, Header, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
+        // A sixteen-bar clip with one anchor note at bar 13, through the
+        // real import path.
+        let folder =
+            std::env::temp_dir().join(format!("rune-notes-pickup-{}", rizz_core::ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        let path = folder.join("Song.rizz");
+        crate::Controller::create(&path)?;
+        let mut s = Studio::new(crate::score::Score::load(&path, true)?);
+        let track = s.song.doc().tracks()[0].id();
+        let start = 12 * BAR;
+        let mut events: Vec<(i64, u8, u8, bool)> = vec![
+            (0, 60, 100, true),
+            (240, 60, 0, false),
+            (start, 64, 100, true),
+            (start + 240, 64, 0, false),
+        ];
+        events.sort_by_key(|e| e.0);
+        let mut smf = Smf::new(Header::new(
+            Format::SingleTrack,
+            Timing::Metrical((PPQ as u16).into()),
+        ));
+        let mut prev = 0;
+        let mut track_events: Vec<TrackEvent> = events
+            .iter()
+            .map(|&(tick, key, vel, on)| {
+                let delta = ((tick - prev) as u32).into();
+                prev = tick;
+                TrackEvent {
+                    delta,
+                    kind: TrackEventKind::Midi {
+                        channel: 0.into(),
+                        message: if on {
+                            MidiMessage::NoteOn {
+                                key: key.into(),
+                                vel: vel.into(),
+                            }
+                        } else {
+                            MidiMessage::NoteOff {
+                                key: key.into(),
+                                vel: 0.into(),
+                            }
+                        },
+                    },
+                }
+            })
+            .collect();
+        track_events.push(TrackEvent {
+            delta: 0u32.into(),
+            kind: TrackEventKind::Meta(midly::MetaMessage::EndOfTrack),
+        });
+        smf.tracks.push(track_events);
+        let midi = folder.join("sixteen.mid");
+        let mut bytes = vec![];
+        smf.write_std(&mut bytes)?;
+        std::fs::write(&midi, &bytes)?;
+        let imported = s.song.ctl.import_midi(track, &midi)?;
+        let index = s.song.doc().tracks()[0]
+            .clips()
+            .iter()
+            .position(|c| c.id() == imported)
+            .expect("imported clip");
+        s.select_clip(0, index);
+        let mut rt = Runtime::new(s, crate::view, (1100., 620.), Env::new(true, 1.));
+        rt.frame(0.0);
+        let window = |rt: &Runtime<Studio>| {
+            let clip = rt.state.song.doc().tracks()[0].clips()[index].clone();
+            let g = Controller::midi_grid(&clip).expect("midi clip");
+            viewport(&rt.state, &clip, &g)
+        };
+        assert_eq!(window(&rt).bar, 0, "the viewport opens at bar 0");
+        // Scroll right until the bar-13 note is visible, select it there.
+        while rt
+            .find(&format!("notes-cell-{imported}-64-{start}"))
+            .is_none()
+        {
+            rt.click("notes-next-bar");
+            rt.frame(0.016);
+        }
+        rt.click(&format!("notes-cell-{imported}-64-{start}"));
+        rt.frame(0.016);
+        assert!(
+            rt.state.notes.selected.is_some(),
+            "the bar-13 note is selected"
+        );
+        // Scrolling the note offscreen clears the selection by design, so
+        // the reveal scenario arrives through paths that move the viewport
+        // without a scroll gesture - modeled here by rewriting the window
+        // directly, the same state every such path writes.
+        let mut vp = window(&rt);
+        vp.bar = 0;
+        rt.state.notes.window = Some(vp);
+        rt.frame(0.016);
+        assert_eq!(window(&rt).bar, 0, "the onset is outside the viewport");
+        assert!(
+            rt.state.notes.selected.is_some(),
+            "the selection survives: no scroll gesture cleared it"
+        );
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("p".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            start,
+            "the cursor picks up the bar-13 onset"
+        );
+        let vp = window(&rt);
+        let base = vp.bar * BAR;
+        assert!(
+            (base..base + vp.zoom * BAR).contains(&start),
+            "the viewport reveals the cursor horizontally: bar {} zoom {} covers tick {start}",
+            vp.bar,
+            vp.zoom
+        );
+        Ok(())
     }
 
     /// WI-STEPGATE-75: gate fractions land on exact whole ticks for every
