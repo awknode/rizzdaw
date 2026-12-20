@@ -1149,6 +1149,19 @@ fn lfo_section_synced_division_shows_labels_preview_and_inactive_scalars() {
         1
     );
     assert_eq!(h.query_all_by_label("lfo1 waveform preview").count(), 1);
+    let conversion = h
+        .root()
+        .children_recursive()
+        .find(|node| {
+            node.accesskit_node().label().as_deref() == Some("lfo1 rate conversion display")
+        })
+        .expect("lfo1 rate conversion display");
+    assert_eq!(
+        conversion.accesskit_node().description().as_deref(),
+        Some(
+            "Selected division 1/8T has a period of 320 ticks. At 120 BPM its base rate is 6.00 Hz; canonical fine 1.00 makes the effective rate 6.00 Hz. The transport is stopped. This conversion is presentation only and does not create a second clock."
+        )
+    );
     assert!(
         h.query_all_by_label_contains("Free rate is inactive while a musical division is selected")
             .count()
@@ -1184,6 +1197,19 @@ fn lfo_section_free_rate_and_free_origin_are_active_when_canonically_compatible(
         h.query_all_by_label_contains("sine · 2.00 Hz · free · On")
             .count(),
         1
+    );
+    let conversion = h
+        .root()
+        .children_recursive()
+        .find(|node| {
+            node.accesskit_node().label().as_deref() == Some("lfo1 rate conversion display")
+        })
+        .expect("lfo1 rate conversion display");
+    assert_eq!(
+        conversion.accesskit_node().description().as_deref(),
+        Some(
+            "Free rate is 2.00 Hz before the canonical fine multiplier of 1.00, giving an effective rate of 2.00 Hz. Free rate is tempo independent."
+        )
     );
     assert!(
         !h.get_by_label("Free rate · lfo1.rate")

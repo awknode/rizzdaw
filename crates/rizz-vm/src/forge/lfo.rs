@@ -13,7 +13,9 @@ use super::control::{
     ControlSection, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, Role,
     ScalarControl, wire,
 };
+use rizz_core::time::TempoBpm;
 use rizz_dsp::forge::params::Taper;
+use rizz_dsp::motion::division::Division;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -21,6 +23,7 @@ pub const LFO_SECTION_MINIMUM_WIDTH: f32 = 280.;
 pub const LFO_SECTION_COMPACT_WIDTH: f32 = 620.;
 pub const LFO_SECTION_TITLE_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_STATUS_HEIGHT: f32 = 18.;
+pub const LFO_SECTION_RATE_HEIGHT: f32 = 18.;
 pub const LFO_SECTION_CHOICE_HEIGHT: f32 = 28.;
 pub const LFO_SECTION_COMPACT_PREVIEW_HEIGHT: f32 = 112.;
 pub const LFO_SECTION_EXPANDED_PREVIEW_HEIGHT: f32 = 96.;
@@ -131,6 +134,8 @@ pub fn lfo_section_required_height(compact: bool) -> f32 {
         + LFO_SECTION_SPACING
         + LFO_SECTION_STATUS_HEIGHT
         + LFO_SECTION_SPACING
+        + LFO_SECTION_RATE_HEIGHT
+        + LFO_SECTION_SPACING
         + LFO_SECTION_CHOICE_HEIGHT
         + LFO_SECTION_SPACING
         + LFO_SECTION_CHOICE_HEIGHT
@@ -154,6 +159,7 @@ pub struct LfoSectionFrame {
     pub compact: bool,
     pub title_bounds: LogicalRect,
     pub status_bounds: LogicalRect,
+    pub rate_bounds: LogicalRect,
     pub shape_bounds: LogicalRect,
     pub sync_bounds: LogicalRect,
     pub origin_bounds: LogicalRect,
@@ -186,7 +192,9 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
     let title_bounds = LogicalRect::new(0., 0., width, LFO_SECTION_TITLE_HEIGHT);
     let status_y = title_bounds.bottom() + spacing;
     let status_bounds = LogicalRect::new(0., status_y, width, LFO_SECTION_STATUS_HEIGHT);
-    let first_choice_y = status_bounds.bottom() + spacing;
+    let rate_y = status_bounds.bottom() + spacing;
+    let rate_bounds = LogicalRect::new(0., rate_y, width, LFO_SECTION_RATE_HEIGHT);
+    let first_choice_y = rate_bounds.bottom() + spacing;
     let first_choice_width = (width - LFO_SECTION_CHOICE_SPACING).max(0.) / 2.;
     let shape_bounds = LogicalRect::new(
         0.,
@@ -245,6 +253,7 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
         compact,
         title_bounds,
         status_bounds,
+        rate_bounds,
         shape_bounds,
         sync_bounds,
         origin_bounds,
@@ -253,6 +262,121 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
         preview_bounds,
         scalar_control_bounds,
     })
+}
+
+/// Host transport state supplied with the project tempo for fixed-division
+/// rate conversion. This is presentation context only; it is not a second
+/// modulation clock and does not claim whether host playback is audible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LfoTransportState {
+    Playing,
+    Stopped,
+}
+
+impl LfoTransportState {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Playing => "transport playing",
+            Self::Stopped => "transport stopped",
+        }
+    }
+}
+
+/// Host-supplied musical tempo context for fixed-division conversion. BPM is
+/// validated against the canonical project tempo range rather than clamped.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct LfoRateContext {
+    pub bpm: f64,
+    pub transport_state: LfoTransportState,
+}
+
+impl LfoRateContext {
+    pub fn new(bpm: f64, transport_state: LfoTransportState) -> Result<Self, String> {
+        if TempoBpm::new(bpm).is_err() {
+            return Err(
+                "Forge LFO rate context tempo must be finite and within 20..=999 BPM".into(),
+            );
+        }
+        Ok(Self {
+            bpm,
+            transport_state,
+        })
+    }
+}
+
+/// Pure fixed-division conversion at a host-supplied tempo. `base_hz` is the
+/// division rate before the canonical fine control multiplies it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoDivisionRateConversion {
+    pub division: String,
+    pub ticks: i64,
+    pub bpm: f64,
+    pub base_hz: f64,
+}
+
+pub fn lfo_division_rate_conversion(
+    division: &str,
+    bpm: f64,
+) -> Result<LfoDivisionRateConversion, String> {
+    if TempoBpm::new(bpm).is_err() {
+        return Err(
+            "Forge LFO rate conversion tempo must be finite and within 20..=999 BPM".into(),
+        );
+    }
+    let parsed = division
+        .parse::<Division>()
+        .map_err(|_| format!("Forge LFO division {division} is unavailable"))?;
+    let ticks = parsed.ticks();
+    Ok(LfoDivisionRateConversion {
+        division: division.to_owned(),
+        ticks,
+        bpm,
+        base_hz: bpm * 16. / ticks as f64,
+    })
+}
+
+fn format_hz(value: f64) -> String {
+    format!("{value:.2}")
+}
+
+fn format_bpm(value: f64) -> String {
+    let mut text = format!("{value:.2}");
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+/// What the rate row can truthfully display for the current rate mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LfoRateDisplayKind {
+    FixedDivision,
+    RatePattern,
+    Free,
+}
+
+/// Serializable host-neutral rate conversion row. Fixed-division values are
+/// exact host-tempo conversion evidence; `effective_hz` includes the canonical
+/// fine multiplier. A structural rate pattern has no single fixed rate, so its
+/// conversion fields are intentionally absent rather than approximated.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoRateDisplayView {
+    pub kind: LfoRateDisplayKind,
+    pub division: Option<String>,
+    pub ticks: Option<i64>,
+    pub bpm: f64,
+    pub base_hz: Option<f64>,
+    pub fine: Option<f64>,
+    pub effective_hz: Option<f64>,
+    pub transport_state: LfoTransportState,
+    pub text: String,
+    pub accessibility_text: String,
+    pub bounds: LogicalRect,
 }
 
 /// Canonical scalar-taper identity exposed for LFO scalar lanes.
@@ -380,6 +504,7 @@ pub struct LfoSectionView {
     pub title: String,
     pub frame: LfoSectionFrame,
     pub status_text: String,
+    pub rate_display: LfoRateDisplayView,
     pub rate_label: String,
     pub division_label: Option<String>,
     pub origin_label: String,
@@ -411,6 +536,7 @@ struct LfoChoiceState<'a> {
     origin: &'a str,
     global: bool,
     pattern_active: bool,
+    rate_context: LfoRateContext,
 }
 
 fn scalar_activity(suffix: &str, shape: &str, sync: &str) -> (LfoControlActivity, bool, String) {
@@ -526,6 +652,7 @@ fn disabled_reason(
         origin,
         global,
         pattern_active,
+        ..
     } = *state;
     if candidate_valid(draft, key, candidate_wire) {
         return None;
@@ -572,9 +699,16 @@ fn lfo_choice_view(
         .map(|(index, item)| {
             let wire_value = choice_wire(control, index, items.len());
             let disabled_reason = disabled_reason(draft, control.key(), item, &wire_value, state);
+            let mut label = super::control::readout(control.descriptor(), &wire_value);
+            if control.key().ends_with(".sync")
+                && *item != "free"
+                && let Ok(conversion) = lfo_division_rate_conversion(item, state.rate_context.bpm)
+            {
+                label = format!("{label} · {} Hz", format_hz(conversion.base_hz));
+            }
             LfoChoiceOptionView {
                 value: (*item).to_owned(),
-                label: super::control::readout(control.descriptor(), &wire_value),
+                label,
                 selected: wire_value == *control.value(),
                 wire: wire_value,
                 enabled: disabled_reason.is_none(),
@@ -582,6 +716,14 @@ fn lfo_choice_view(
             }
         })
         .collect();
+    let mut accessibility_help = control.accessibility_help().to_owned();
+    if control.key().ends_with(".sync") {
+        accessibility_help.push_str(&format!(
+            " Rate conversion labels are fixed-division equivalents at the host-supplied tempo of {} BPM; {}. An active rate pattern owns the actual step timing.",
+            format_bpm(state.rate_context.bpm),
+            state.rate_context.transport_state.text(),
+        ));
+    }
     Ok(LfoChoiceView {
         key: control.key().to_owned(),
         caption: caption.to_owned(),
@@ -591,9 +733,118 @@ fn lfo_choice_view(
         keyboard_step: control.normalized_step(),
         accessibility_label: format!("{caption} {section_title}"),
         accessibility_value: control.readout(),
-        accessibility_help: control.accessibility_help().to_owned(),
+        accessibility_help,
         bounds,
         focus_order,
+    })
+}
+
+fn rate_display_view(
+    sync_value: &str,
+    pattern_active: bool,
+    free_rate_hz: f64,
+    fine: f64,
+    rate_context: LfoRateContext,
+    bounds: LogicalRect,
+) -> Result<LfoRateDisplayView, String> {
+    let bpm_text = format_bpm(rate_context.bpm);
+    let transport = rate_context.transport_state.text();
+    if pattern_active {
+        return Ok(LfoRateDisplayView {
+            kind: LfoRateDisplayKind::RatePattern,
+            division: (sync_value != "free").then(|| sync_value.to_owned()),
+            ticks: None,
+            bpm: rate_context.bpm,
+            base_hz: None,
+            fine: None,
+            effective_hz: None,
+            transport_state: rate_context.transport_state,
+            text: format!("rate pattern active · no single fixed rate · {transport}"),
+            accessibility_text: format!(
+                "A rate pattern is active, so no single fixed-division conversion describes the actual modulation phase. Division menu labels remain fixed-division equivalents at {bpm_text} BPM only. The transport is {}.",
+                if rate_context.transport_state == LfoTransportState::Playing {
+                    "playing"
+                } else {
+                    "stopped"
+                },
+            ),
+            bounds,
+        });
+    }
+    if sync_value == "free" {
+        let effective = free_rate_hz * fine;
+        let text = if (fine - 1.).abs() <= f64::EPSILON {
+            format!(
+                "free rate {} Hz · tempo independent",
+                format_hz(free_rate_hz)
+            )
+        } else {
+            format!(
+                "free rate {} Hz × fine {:.2} = {} Hz · tempo independent",
+                format_hz(free_rate_hz),
+                fine,
+                format_hz(effective),
+            )
+        };
+        return Ok(LfoRateDisplayView {
+            kind: LfoRateDisplayKind::Free,
+            division: None,
+            ticks: None,
+            bpm: rate_context.bpm,
+            base_hz: Some(free_rate_hz),
+            fine: Some(fine),
+            effective_hz: Some(effective),
+            transport_state: rate_context.transport_state,
+            accessibility_text: format!(
+                "Free rate is {} Hz before the canonical fine multiplier of {:.2}, giving an effective rate of {} Hz. Free rate is tempo independent.",
+                format_hz(free_rate_hz),
+                fine,
+                format_hz(effective),
+            ),
+            text,
+            bounds,
+        });
+    }
+    let conversion = lfo_division_rate_conversion(sync_value, rate_context.bpm)?;
+    let effective = conversion.base_hz * fine;
+    let base = format_hz(conversion.base_hz);
+    let effective_text = format_hz(effective);
+    let text = if (fine - 1.).abs() <= f64::EPSILON {
+        format!(
+            "{} = {} Hz at {} BPM · {transport}",
+            conversion.division, base, bpm_text,
+        )
+    } else {
+        format!(
+            "{} = {} Hz × fine {:.2} = {} Hz at {} BPM · {transport}",
+            conversion.division, base, fine, effective_text, bpm_text,
+        )
+    };
+    Ok(LfoRateDisplayView {
+        kind: LfoRateDisplayKind::FixedDivision,
+        division: Some(conversion.division.clone()),
+        ticks: Some(conversion.ticks),
+        bpm: rate_context.bpm,
+        base_hz: Some(conversion.base_hz),
+        fine: Some(fine),
+        effective_hz: Some(effective),
+        transport_state: rate_context.transport_state,
+        accessibility_text: format!(
+            "Selected division {} has a period of {} ticks. At {} BPM its base rate is {} Hz; canonical fine {:.2} makes the effective rate {} Hz. The transport is {}. This conversion is presentation only and does not create a second clock.",
+            conversion.division,
+            conversion.ticks,
+            bpm_text,
+            base,
+            fine,
+            effective_text,
+            if rate_context.transport_state == LfoTransportState::Playing {
+                "playing"
+            } else {
+                "stopped"
+            },
+        ),
+        text,
+        bounds,
     })
 }
 
@@ -604,6 +855,7 @@ pub fn lfo_section_view(
     n: usize,
     width: f32,
     height: f32,
+    rate_context: LfoRateContext,
 ) -> Result<LfoSectionView, String> {
     let section = lfo_section(n).ok_or("Forge LFO number must be 1 through 4")?;
     let frame = lfo_section_frame(width, height)?;
@@ -638,6 +890,7 @@ pub fn lfo_section_view(
         origin: &origin_value,
         global: global_value,
         pattern_active,
+        rate_context,
     };
     let shape = lfo_choice_view(
         draft,
@@ -701,6 +954,15 @@ pub fn lfo_section_view(
             &sync_value,
         )?);
     }
+
+    let rate_display = rate_display_view(
+        &sync_value,
+        pattern_active,
+        scalar_controls[0].physical_value,
+        scalar_controls[1].physical_value,
+        rate_context,
+        frame.rate_bounds,
+    )?;
 
     let analysis = LfoShape::read(draft, n).ok_or("Forge LFO analysis is unavailable")?;
     let waveform = analysis.waveform(LFO_PREVIEW_POINTS);
@@ -788,6 +1050,7 @@ pub fn lfo_section_view(
         title,
         frame,
         status_text,
+        rate_display,
         rate_label,
         division_label,
         origin_label: origin.value.clone(),
@@ -804,11 +1067,21 @@ pub fn lfo_section_view(
 }
 
 /// Stable LFO 1 entry point over the generic cohesive LFO contract.
-pub fn lfo1_section_view(draft: &Draft, width: f32, height: f32) -> Result<LfoSectionView, String> {
-    lfo_section_view(draft, 1, width, height)
+pub fn lfo1_section_view(
+    draft: &Draft,
+    width: f32,
+    height: f32,
+    rate_context: LfoRateContext,
+) -> Result<LfoSectionView, String> {
+    lfo_section_view(draft, 1, width, height, rate_context)
 }
 
 /// Stable LFO 2 entry point over the generic cohesive LFO contract.
-pub fn lfo2_section_view(draft: &Draft, width: f32, height: f32) -> Result<LfoSectionView, String> {
-    lfo_section_view(draft, 2, width, height)
+pub fn lfo2_section_view(
+    draft: &Draft,
+    width: f32,
+    height: f32,
+    rate_context: LfoRateContext,
+) -> Result<LfoSectionView, String> {
+    lfo_section_view(draft, 2, width, height, rate_context)
 }

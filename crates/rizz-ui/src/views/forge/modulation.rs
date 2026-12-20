@@ -6,7 +6,8 @@ use crate::vm::forge::{
     },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceView, LfoPreviewKind,
-        LfoRatePatternView, LfoScalarView, lfo_section_required_height, lfo_section_view,
+        LfoRateContext, LfoRatePatternView, LfoScalarView, LfoTransportState,
+        lfo_section_required_height, lfo_section_view,
     },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonView,
@@ -283,7 +284,11 @@ impl Editor {
             }
             let compact = width < LFO_SECTION_COMPACT_WIDTH;
             let height = lfo_section_required_height(compact);
-            let Ok(view) = lfo_section_view(d, number, width, height) else {
+            let Ok(rate_context) = LfoRateContext::new(120., LfoTransportState::Stopped) else {
+                ui.colored_label(theme::WARNING, "Unavailable LFO rate context");
+                return;
+            };
+            let Ok(view) = lfo_section_view(d, number, width, height, rate_context) else {
                 ui.colored_label(theme::WARNING, "Unavailable LFO section contract");
                 return;
             };
@@ -296,6 +301,11 @@ impl Editor {
                     &view.accessibility_status,
                 );
             });
+            describe(
+                ui.colored_label(theme::TEXT_DIM, &view.rate_display.text),
+                &format!("{prefix} rate conversion display"),
+                &view.rate_display.accessibility_text,
+            );
             if !view.inactive_summary.is_empty() {
                 describe(
                     ui.colored_label(theme::TEXT_DIM, view.inactive_summary.join(" · ")),
