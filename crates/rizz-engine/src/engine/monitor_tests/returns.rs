@@ -4,6 +4,46 @@ use super::*;
 
 const RATE: usize = 48_000;
 
+// Worker-side trial for built-in echoes. Derive the longest *reachable*
+// chain, not the total number of inserts. Detector edges conservatively
+// count as dependencies. Global PDC already covers all lookahead once.
+// No claim for unknown plug-in storage or for an echo beyond the hard cap.
+fn echo_gap(plan: &crate::RenderPlan, owner: TrackId) -> Option<usize> {
+    use crate::plan::DeviceSig;
+    let rate = plan.config.sample_rate as usize;
+    let mut gaps = Vec::<Option<usize>>::with_capacity(plan.nodes().len());
+    for node in plan.nodes() {
+        let (devices, start) = match node.kind {
+            crate::NodeKind::Track(id) => (&plan.tracks[plan.find_track(id)?].devices, id == owner),
+            crate::NodeKind::Master => (&plan.master.devices, false),
+        };
+        let mut gap = if start {
+            Some(0)
+        } else {
+            node.deps.iter().filter_map(|&i| gaps[i]).max()
+        };
+        if let Some(frames) = &mut gap {
+            for device in devices.iter().filter(|device| device.enabled) {
+                match device.sig {
+                    DeviceSig::Builtin(BuiltinKind::Delay) => {
+                        *frames = frames.checked_add(6 * rate)?
+                    }
+                    DeviceSig::Plugin { .. } => return None,
+                    _ => {}
+                }
+            }
+        }
+        gaps.push(gap);
+    }
+    let gap = gaps
+        .last()
+        .copied()
+        .flatten()?
+        .max(6 * rate)
+        .checked_add(plan.output_latency())?;
+    (gap < 30 * rate - rate / 200).then_some(gap)
+}
+
 // The longest supported single tempo delay is two beats at 20 BPM. Hold
 // through a full silent gap, even on a completely wet return. The absolute
 // budget never refreshes from output, even for a continuously noisy insert.
@@ -15,11 +55,9 @@ struct Drain {
 }
 
 impl Drain {
-    fn arm(&mut self, rate: usize, latency: usize) {
+    fn arm(&mut self, rate: usize, quiet_limit: usize) {
         self.remaining = 30 * rate;
-        // A fully wet echo can spend its entire delay in silence *before*
-        // entering the lookahead. Capture latency once, outside rendering.
-        self.quiet_limit = (6 * rate).saturating_add(latency);
+        self.quiet_limit = quiet_limit;
         self.quiet = 0;
     }
 
@@ -54,7 +92,7 @@ fn activity_cannot_keep_a_noisy_return_alive_or_resurrect_it() {
     let mut drain = Drain::default();
     let mut left = [0.25; 257];
     let mut right = [-0.5; 257];
-    drain.arm(RATE, 0);
+    drain.arm(RATE, 288_000);
     assert_eq!(drain.remaining, 1_440_000);
     drain.remaining = 241;
     alloc_guard::assert_no_alloc(|| drain.observe(RATE, &mut left, &mut right));
@@ -67,10 +105,33 @@ fn activity_cannot_keep_a_noisy_return_alive_or_resurrect_it() {
     assert!(left.iter().chain(&right).all(|&x| x == 0.));
 }
 
+#[test]
+fn quiet_deadline_accepts_a_right_only_echo_then_retires_without_rearming() {
+    for gap in [288_000, 288_128, 576_128] {
+        let mut drain = Drain::default();
+        drain.arm(RATE, gap);
+        drain.quiet = gap - 1;
+        drain.observe(RATE, &mut [0.], &mut [0.]);
+        assert_eq!(drain.remaining, 1_439_999);
+        drain.observe(RATE, &mut [0.], &mut [-0.25]);
+        assert_eq!((drain.quiet, drain.remaining), (0, 1_439_998));
+        drain.quiet = gap;
+        drain.observe(RATE, &mut [0.], &mut [0.]);
+        assert_eq!(drain.remaining, 239);
+        let mut left = [0.5; 257];
+        let mut right = [-0.25; 257];
+        alloc_guard::assert_no_alloc(|| drain.observe(RATE, &mut left, &mut right));
+        assert_eq!(drain.remaining, 0);
+        assert!(left[237] > 0. && right[237] < 0.);
+        assert!(left[238..].iter().chain(&right[238..]).all(|&x| x == 0.));
+    }
+}
+
 struct Pulse {
     target: (TrackId, DeviceId),
     sent: bool,
     open: bool,
+    parked: usize,
 }
 
 impl TrackMonitor for Pulse {
@@ -78,7 +139,8 @@ impl TrackMonitor for Pulse {
         self.target
     }
 
-    fn mix(&mut self, _: &[i64], _: i64, left: &mut [f32], right: &mut [f32]) -> bool {
+    fn mix(&mut self, positions: &[i64], _: i64, left: &mut [f32], right: &mut [f32]) -> bool {
+        self.parked += positions.iter().filter(|&&position| position == -1).count();
         if !self.sent
             && let (Some(l), Some(r)) = (left.first_mut(), right.first_mut())
         {
@@ -90,26 +152,83 @@ impl TrackMonitor for Pulse {
     }
 }
 
-#[test]
-#[ignore = "serialized release; three full graphs for 19 seconds each"]
-fn stopped_return_catches_six_second_first_echo_and_repeat() {
-    for lookahead in [false, true] {
-        compare_echo(lookahead);
-    }
-}
-
-fn compare_echo(lookahead: bool) {
-    const N: usize = 257;
-    let (live, source) = direct(track());
-    let delay = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay))
-        .with_params(
+fn delay(feedback: f32) -> Arc<DeviceSlot> {
+    Arc::new(
+        DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay)).with_params(
             ParamValues::new()
                 .with("sync", 1.)
                 .with("division", 7.)
                 .with("mix", 100.)
-                .with("feedback", 50.),
-        );
-    let mut slots = vec![Arc::new(delay)];
+                .with("feedback", feedback),
+        ),
+    )
+}
+
+#[test]
+fn parallel_delays_use_longest_path_and_over_budget_chains_are_declined() {
+    let bus = || {
+        Patch {
+            role: Role::Return,
+            ..Default::default()
+        }
+        .apply(&track().with_devices(vec![delay(0.)]))
+        .unwrap()
+    };
+    let buses = [bus(), bus()];
+    let (live, _) = direct(track());
+    let sends = buses
+        .iter()
+        .map(|b| Send {
+            target: b.id(),
+            db: 0.,
+            tap: Tap::PostFader,
+        })
+        .collect();
+    let live = Patch {
+        sends,
+        ..Default::default()
+    }
+    .apply(&live)
+    .unwrap();
+    let other = track().with_devices((0..5).map(|_| delay(0.)).collect());
+    let doc = project()
+        .with_track(Arc::new(live.clone()))
+        .with_track(Arc::new(other.clone()))
+        .with_track(Arc::new(buses[0].clone()))
+        .with_track(Arc::new(buses[1].clone()))
+        .with_master(Arc::new(
+            rizz_core::MasterBus::new().with_devices(vec![delay(0.)]),
+        ));
+    let plan = compile(
+        &doc,
+        &RampMedia,
+        &DspProcessorFactory,
+        &NoPlugins,
+        EngineConfig::new(48_000, 193),
+    )
+    .unwrap();
+    assert_eq!(echo_gap(&plan, live.id()), Some(576_000));
+    assert_eq!(echo_gap(&plan, other.id()), None);
+    assert_eq!(echo_gap(&plan, TrackId::new()), None);
+}
+
+#[test]
+#[ignore = "serialized release; three graphs, first echo and two repeats"]
+fn stopped_return_catches_six_second_first_echo_and_repeat() {
+    compare_echo(false, false);
+    compare_echo(true, false);
+    compare_echo(true, true);
+}
+
+fn compare_echo(lookahead: bool, cascade: bool) {
+    const N: usize = 257;
+    let strip = if cascade {
+        track().with_devices(vec![delay(0.)])
+    } else {
+        track()
+    };
+    let (live, source) = direct(strip);
+    let mut slots = vec![delay(50.)];
     if lookahead {
         slots.push(Arc::new(DeviceSlot::new(
             DeviceId::new(),
@@ -121,6 +240,8 @@ fn compare_echo(lookahead: bool) {
         .with_tempo(rizz_core::TempoBpm::new(20.).unwrap())
         .with_master(Arc::new(rizz_core::MasterBus::new().with_devices(slots)));
     let latency = if lookahead { 128 } else { 0 };
+    let expected_first = if cascade { 576_000 } else { 288_000 } + latency;
+    let mut drain = Drain::default();
     let mut engines = std::array::from_fn::<_, 3, _>(|_| {
         let mut p = Engine::create(EngineConfig::new(RATE as u32, 193)).unwrap();
         let plan = compile(
@@ -132,23 +253,33 @@ fn compare_echo(lookahead: bool) {
         )
         .unwrap();
         assert_eq!(plan.output_latency(), latency);
+        let gap = echo_gap(&plan, source.target.0).unwrap();
+        assert_eq!(gap, expected_first);
+        drain.arm(RATE, gap);
         p.handle.submit_plan(Arc::new(plan)).unwrap();
         p
     });
     engines[0].engine.start_without_fade();
+    // Stop 257 frames into a rolling pulse. At 48 kHz the 5 ms fade
+    // ends 240 frames into the second callback, across a 193-frame split.
+    if cascade {
+        engines[2].engine.start_without_fade();
+    }
     let mut pulses = std::array::from_fn::<_, 3, _>(|_| Pulse {
         target: source.target,
         sent: false,
         open: true,
+        parked: 0,
     });
-    let mut drain = Drain::default();
-    drain.arm(RATE, latency);
     let mut blocks = [[[0.; N]; 2]; 3];
     let mut peaks = [0_f32; 3];
     let mut missed = 0;
     let mut first = None;
     assert!(alloc_guard::is_installed());
-    for at in (0..19 * RATE).step_by(N) {
+    for at in (0..expected_first + 13 * RATE).step_by(N) {
+        if cascade && at == N {
+            engines[2].handle.transport(TransportCmd::Stop).unwrap();
+        }
         pulses[1].open = at < 2 * RATE;
         pulses[2].open = drain.remaining > 0;
         let ok = alloc_guard::assert_no_alloc(|| {
@@ -161,6 +292,9 @@ fn compare_echo(lookahead: bool) {
             ok
         });
         assert!(ok);
+        if cascade && at == N {
+            assert_eq!(pulses[2].parked, 17);
+        }
         let [reference, fixed, adaptive] = &blocks;
         for ch in 0..2 {
             for (i, &sample) in reference[ch].iter().enumerate() {
@@ -172,14 +306,14 @@ fn compare_echo(lookahead: bool) {
                 if frame >= 2 * RATE && sample != fixed[ch][i] {
                     missed += 1;
                 }
-                if frame >= 6 * RATE {
-                    let peak = &mut peaks[frame / (6 * RATE) - 1];
+                if frame >= expected_first {
+                    let peak = &mut peaks[(frame - expected_first) / (6 * RATE)];
                     *peak = peak.max(sample.abs());
                 }
             }
         }
     }
-    assert_eq!(first, Some(288_000 + latency));
+    assert_eq!(first, Some(expected_first));
     assert!(peaks.iter().all(|&x| x > 0.001));
     assert!(peaks.windows(2).all(|pair| pair[0] > pair[1]));
     assert!(missed > 0);
