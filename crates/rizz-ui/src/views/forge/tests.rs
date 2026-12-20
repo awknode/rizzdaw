@@ -6522,6 +6522,55 @@ fn oscillator_sections_expose_independent_state_frames_and_pitch_labels() {
 }
 
 #[test]
+fn osc1_detune_exact_entry_accepts_signed_zero_composite_pitch() {
+    let mut h = oscillator_detail_harness();
+    h.run_steps(4);
+    let opening = h.state().1.patch().clone();
+    let label = "Detune · osc1.detune";
+
+    h.get_by_label(label)
+        .click_modifiers(egui::Modifiers::COMMAND);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("-0st1ct".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(
+        h.get_by_role(egui::accesskit::Role::TextInput)
+            .accesskit_node()
+            .data()
+            .invalid(),
+        Some(egui::accesskit::Invalid::True),
+        "negative base-detune pitch entry remains retryable"
+    );
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.event(egui::Event::Text("+0st25.00ct".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch()["set"]["osc1.detune"], json!(0.25));
+    assert_eq!(
+        h.query_all_by_role(egui::accesskit::Role::TextInput)
+            .count(),
+        0
+    );
+    let osc1 = h.state().0.sound.oscillator_sections[0]
+        .as_ref()
+        .map(|(_, _, _, view)| view)
+        .unwrap();
+    assert_eq!(osc1.tuning_controls[1].value_text, "+0st25.00ct");
+    assert_eq!(
+        osc1.tuning_controls[1].accessibility_value,
+        "plus 0 semitones and 25.00 cents"
+    );
+}
+
+#[test]
 fn osc1_position_control_drag_commits_canonical_travel() {
     let mut h = oscillator_detail_harness();
     h.run_steps(4);
