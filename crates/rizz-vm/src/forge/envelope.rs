@@ -583,6 +583,10 @@ fn envelope_assigned_route(
     envelope: &str,
 ) -> EnvelopeAssignedRouteView {
     let sign_depth = modulation_depth_signed_text(route.depth);
+    let compact_depth = {
+        let depth = if route.depth == 0. { 0. } else { route.depth };
+        format!("{depth:+.2}")
+    };
     let depth_text =
         modulation_depth_display_text(route.base_depth, route.depth, route.depth_overridden);
     let (summary, compact_summary, action) = match role {
@@ -591,7 +595,7 @@ fn envelope_assigned_route(
                 "{} → {} depth {depth_text}",
                 route.source, route.destination
             ),
-            format!("{} {sign_depth}", route.destination),
+            format!("{} {compact_depth}", route.destination),
             "modulates",
         ),
         EnvelopeRouteRole::Via => (
@@ -599,7 +603,7 @@ fn envelope_assigned_route(
                 "{} scales {} → {} depth {depth_text}",
                 envelope, route.source, route.destination
             ),
-            format!("via {} {sign_depth}", route.destination),
+            format!("via {} {compact_depth}", route.destination),
             "scales",
         ),
     };
