@@ -377,6 +377,41 @@ impl Bridge {
 }
 
 #[test]
+fn selected_mix_cue_queue_identical_streams_cannot_exchange_authority() {
+    let stream = Stream {
+        revision: 1,
+        plan: 2,
+        device: 3,
+        rate: 48_000,
+    };
+    let cue = || Cue {
+        progress: None,
+        revision: stream.revision,
+        plan: stream.plan,
+        rate: stream.rate,
+        samples: [vec![0.25; 16], vec![-0.5; 16]],
+    };
+    let (old, _previous) = pair();
+    let (mut current, mut output) = pair();
+    let stale = old.request(stream);
+    let valid = current.request(stream);
+    assert_eq!(stale.epoch, valid.epoch);
+    let release = stale.release_key();
+    assert!(!current.publish(stale, cue(), stream));
+    assert!(current.publish(valid, cue(), stream));
+    current.release(&release);
+    let mut left = [0.; 16];
+    let mut right = [0.; 16];
+    assert_eq!(
+        alloc_guard::assert_no_alloc(|| output.render(stream, true, &mut left, &mut right)),
+        16
+    );
+    assert_eq!(left, [0.25; 16]);
+    assert_eq!(right, [-0.5; 16]);
+    assert!(current.collect().is_some());
+}
+
+#[test]
 fn selected_mix_cue_release_is_bounded_across_callbacks_and_yields_to_transport() {
     assert!(alloc_guard::is_installed());
     let stream = Stream {

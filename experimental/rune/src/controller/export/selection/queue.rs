@@ -219,5 +219,24 @@ fn selected_mix_cue_queue_replaces_waiting_work_and_closes_during_preroll() -> R
     resume.send(())?;
     worker.join().unwrap();
     assert!(entered.try_recv().is_err());
+
+    // No newer request here: dropping the sole editor must itself cancel
+    // the active render before the next block, even during long pre-roll.
+    let (started, entered) = sync_channel(1);
+    let (resume, gate) = sync_channel(1);
+    let (mut queue, worker) = Queue::start(move |at| {
+        assert!(at <= BLOCK, "render continued after teardown");
+        if at == BLOCK {
+            started.send(()).unwrap();
+            gate.recv_timeout(timeout).unwrap();
+        }
+    })?;
+    let only = queue.request(&sender, &ctl, &source, &[2])?;
+    entered.recv_timeout(timeout)?;
+    assert!(!only.cancelled());
+    drop(queue);
+    assert!(only.cancelled());
+    resume.send(())?;
+    worker.join().unwrap();
     Ok(())
 }
