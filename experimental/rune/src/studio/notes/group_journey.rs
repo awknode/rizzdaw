@@ -80,6 +80,67 @@ fn scale_key_keeps_group_and_chromatic_input_after_draft_blur() -> anyhow::Resul
 }
 
 #[test]
+fn onset_range_selects_archived_attacks_without_moving_transport_or_writing() -> anyhow::Result<()>
+{
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let position = rt.state.position;
+    let open = |rt: &mut Runtime<Studio>| {
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('g'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(rt.find("notes-onsets-entry").is_some());
+    };
+    let submit = |rt: &mut Runtime<Studio>, text: &str| {
+        key(rt, rune::Key::Command('a'));
+        rt.paste(text);
+        rt.frame(0.016);
+        key(rt, rune::Key::Enter);
+    };
+    open(&mut rt);
+    for bad in ["0", "0 0", "720 240", "-2 960", "1 15361", "1 2 3", "0 9.5"] {
+        submit(&mut rt, bad);
+        assert_pair_selected(&rt.state);
+        assert!(rt.find("notes-onsets-entry").is_some());
+    }
+    submit(&mut rt, "7920 11520");
+    let source = current(&rt.state).unwrap();
+    assert_eq!(
+        batch::indices(&rt.state, source),
+        [9, 10, 11, 12, 13, 14, 15]
+    );
+    assert_eq!(selected_note_index(&rt.state, source), Some(9));
+    open(&mut rt);
+    submit(&mut rt, "241 720"); // held first note; next attack is at the exclusive end
+    assert!(batch::indices(&rt.state, current(&rt.state).unwrap()).is_empty());
+    assert_eq!(rt.state.position, position);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    open(&mut rt);
+    rt.update(|s, _| {
+        s.song.ctl.set_pan(before.tracks()[0].id(), 0.25).unwrap();
+        assert!(s.song.ctl.undo().unwrap());
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert!(rt.find("notes-onsets-entry").is_none());
+    Ok(())
+}
+
+#[test]
 fn ratchet_note_uneven_gates_keep_last_release_and_one_undo() -> anyhow::Result<()> {
     let mut rt = studio_runtime()?;
     rt.frame(0.);

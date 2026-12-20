@@ -15,6 +15,23 @@ enum Command {
     Length(i64),
     Repeat,
     Ratchet,
+    Onsets,
+}
+
+fn parse_onsets(text: &str, end: i64) -> Option<std::ops::Range<i64>> {
+    if text.len() > 32 {
+        return None;
+    }
+    let mut fields = text.split_whitespace();
+    let tick = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
+    let start = tick(fields.next()?)?;
+    let stop = tick(fields.next()?)?;
+    (fields.next().is_none() && start < stop && stop <= end).then_some(start..stop)
 }
 
 fn parse_ratchet(text: &str) -> Option<(usize, (u32, u32))> {
@@ -168,6 +185,34 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
     tx.select_all_text("notes-length-entry");
 }
 
+pub(super) fn onset_entry(s: &mut Studio, tx: &mut Tx) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(clip) = current(s) else { return };
+    let Ok(grid) = Controller::midi_grid(clip) else {
+        return;
+    };
+    let target = Target {
+        clip: Arc::downgrade(clip),
+        revision: s.song.ctl.document_revision(),
+        group: batch::indices(s, clip),
+        command: Command::Onsets,
+    };
+    let end = grid.bars * BAR;
+    s.notice =
+        format!("Select attacks · source ticks 0 to {end} · end excluded · includes trimmed notes");
+    s.notes.length = Entry {
+        target: Some(target),
+        edit: TextEdit::new(format!("0 {end}")),
+        message: s.notice.clone(),
+        error: false,
+    };
+    tx.focus("notes-onsets-entry", false);
+    tx.select_all_text("notes-onsets-entry");
+}
+
 pub(super) fn pattern_entry(s: &mut Studio, tx: &mut Tx, ratchet: bool) {
     if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
         s.notice = "Finish the note gesture first".into();
@@ -237,7 +282,7 @@ pub(super) fn ratchet_active(s: &Studio) -> bool {
 pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Option<Vec<MidiNote>> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
-    if matches!(target.command, Command::Length(_)) {
+    if matches!(target.command, Command::Length(_) | Command::Onsets) {
         return None;
     }
     let source = target.resolve(s)?;
@@ -272,6 +317,24 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
         s.notice = "Selection changed · reopen the entry".into();
         return;
     };
+    if let Command::Onsets = target.command {
+        let Ok(grid) = Controller::midi_grid(&source) else {
+            cancel(s);
+            return;
+        };
+        let end = grid.bars * BAR;
+        if let Some(ticks) = parse_onsets(&s.notes.length.edit.text, end) {
+            cancel(s);
+            batch::select_onsets(s, &source, &grid.notes, ticks);
+            tx.focus("notes-grid", false);
+        } else {
+            s.notice = format!("Enter start and exclusive end ticks · 0 ≤ start < end ≤ {end}");
+            s.notes.length.error = true;
+            s.notes.length.message.clone_from(&s.notice);
+            tx.focus("notes-onsets-entry", false);
+        }
+        return;
+    }
     if let Command::Ratchet = target.command {
         if let Some((count, gate)) = parse_ratchet(&s.notes.length.edit.text) {
             batch::edit_selection(s, &source, |ctl, group| {
@@ -341,6 +404,12 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
             format!("Length for {count} notes, 1 to {max} ticks"),
             "Enter sets every selected note to this duration. Escape cancels.",
             "notes-toolbar",
+        ),
+        Command::Onsets if repeat => (
+            "notes-onsets-entry",
+            "Select note attacks by source tick range".into(),
+            "Start and exclusive end, e.g. 0 3840 for the first bar. Includes trimmed attacks. Escape cancels.",
+            "notes-grid",
         ),
         Command::Repeat if repeat => (
             "notes-repeat-entry",

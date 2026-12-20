@@ -162,20 +162,45 @@ pub(super) fn select_placement(s: &mut Studio, trimmed: bool) {
             hidden += usize::from(heard.is_none());
         }
     }
-    // A failed search must not leave a previous, unrelated selection armed
-    // for the next edit. Never move transport to an unavailable attack.
     let scope = if trimmed { "trimmed" } else { "played" };
     let count = group.len();
+    select_matches(s, &source, &grid.notes, group);
+    s.notice = format!("{count} {scope} selected · {short} shortened · {hidden} hidden");
+}
+
+// Select from archived source ticks. A note held across the lower bound
+// is not a new attack. Same-key doubles keep their separate recipe indices.
+pub(super) fn select_onsets(
+    s: &mut Studio,
+    source: &Arc<Clip>,
+    notes: &[MidiNote],
+    ticks: std::ops::Range<i64>,
+) {
+    let group: Vec<_> = notes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, note)| ticks.contains(&note.start).then_some(i))
+        .collect();
+    let count = group.len();
+    select_matches(s, source, notes, group);
+    s.notice = format!(
+        "{count} attacks selected · source ticks {} to {} (end excluded)",
+        ticks.start, ticks.end
+    );
+}
+
+// A valid empty search must not leave an unrelated selection armed.
+// Choose the earliest match without seeking or reordering the pattern.
+fn select_matches(s: &mut Studio, source: &Arc<Clip>, notes: &[MidiNote], mut group: Vec<usize>) {
     if let Some((pos, _)) = group.iter().enumerate().min_by_key(|&(_, &i)| {
-        let n = grid.notes[i];
+        let n = notes[i];
         (n.start, n.key, i)
     }) {
         group.swap(0, pos);
-        let n = grid.notes[group[0]];
-        reveal_note(s, &source, n.start, n.key);
+        let n = notes[group[0]];
+        reveal_note(s, source, n.start, n.key);
     }
     replace(s, group.into_iter());
-    s.notice = format!("{count} {scope} selected · {short} shortened · {hidden} hidden");
 }
 
 pub(super) fn split(s: &mut Studio) {
