@@ -251,19 +251,7 @@ pub(crate) fn schedule(
         }
     }
     for r in &mut *routes {
-        #[cfg(test)]
-        if let Some(j) = &mut r.send {
-            *j = rank[*j];
-        }
-        for j in r
-            .output
-            .iter_mut()
-            .chain(&mut r.side)
-            .chain(r.sends.iter_mut().map(|s| &mut s.0))
-            .chain(r.keys.iter_mut().map(|k| &mut k.0))
-        {
-            *j = rank[*j];
-        }
+        r.remap_edges(&rank);
     }
     for i in 0..n {
         while rank[i] != i {

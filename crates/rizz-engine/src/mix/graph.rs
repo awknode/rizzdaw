@@ -26,6 +26,20 @@ pub(crate) struct Route {
 }
 
 impl Route {
+    /// Both the audio sort and the later follower sort index the same
+    /// edges. Keep send gains, tap kinds and device identities in place.
+    pub(crate) fn remap_edges(&mut self, rank: &[usize]) {
+        for edge in self
+            .output
+            .iter_mut()
+            .chain(&mut self.side)
+            .chain(self.sends.iter_mut().map(|s| &mut s.0))
+            .chain(self.keys.iter_mut().map(|k| &mut k.0))
+        {
+            *edge = rank[*edge];
+        }
+    }
+
     pub fn destinations(&self) -> impl Iterator<Item = usize> + '_ {
         self.output
             .into_iter()
@@ -140,14 +154,7 @@ impl Graph {
             return Err("Routing cycle: check outputs, sends and duck sources".into());
         }
         for route in &mut routes {
-            for edge in [&mut route.output, &mut route.side]
-                .into_iter()
-                .flatten()
-                .chain(route.sends.iter_mut().map(|s| &mut s.0))
-                .chain(route.keys.iter_mut().map(|k| &mut k.0))
-            {
-                *edge = rank[*edge];
-            }
+            route.remap_edges(&rank);
         }
         routes.sort_unstable_by_key(|r| rank[r.document_index]);
         if solo {
