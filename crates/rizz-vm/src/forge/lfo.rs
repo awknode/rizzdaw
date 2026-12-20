@@ -293,13 +293,15 @@ pub fn lfo_section_frame(width: f32, height: f32) -> Result<LfoSectionFrame, Str
 }
 
 /// Host transport state supplied with the project tempo for fixed-division
-/// rate conversion. This is presentation context only; it is not a second
+/// rate conversion. `Unavailable` is explicit evidence absence rather than a
+/// stopped transport. This is presentation context only; it is not a second
 /// modulation clock and does not claim whether host playback is audible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LfoTransportState {
     Playing,
     Stopped,
+    Unavailable,
 }
 
 impl LfoTransportState {
@@ -307,6 +309,15 @@ impl LfoTransportState {
         match self {
             Self::Playing => "transport playing",
             Self::Stopped => "transport stopped",
+            Self::Unavailable => "transport unavailable",
+        }
+    }
+
+    fn spoken(self) -> &'static str {
+        match self {
+            Self::Playing => "playing",
+            Self::Stopped => "stopped",
+            Self::Unavailable => "unavailable",
         }
     }
 }
@@ -2268,11 +2279,7 @@ fn rate_display_view(
             sync_preview: pattern_sync_preview(),
             accessibility_text: format!(
                 "A rate pattern is active, so no single fixed-division conversion describes the actual modulation phase. Division menu labels remain fixed-division equivalents at {bpm_text} BPM only. The transport is {}.",
-                if rate_context.transport_state == LfoTransportState::Playing {
-                    "playing"
-                } else {
-                    "stopped"
-                },
+                rate_context.transport_state.spoken(),
             ),
             bounds,
         });
@@ -2368,17 +2375,161 @@ fn rate_display_view(
             base,
             fine,
             effective_text,
-            if rate_context.transport_state == LfoTransportState::Playing {
-                "playing"
-            } else {
-                "stopped"
-            },
+            rate_context.transport_state.spoken(),
         ),
         periods,
         sync_preview: fixed_sync_preview(),
         text,
         bounds,
     })
+}
+
+fn strip_sync_tempo_conversion_labels(
+    sync: &mut LfoChoiceView,
+    transport_state: LfoTransportState,
+) {
+    let key = sync.key.clone();
+    for choice in &mut sync.choices {
+        if choice.value != "free" {
+            if let Some((canonical, _)) = choice.label.split_once(" · ") {
+                choice.label = canonical.to_owned();
+            }
+            choice.accessibility_label =
+                choice_accessibility_label(&key, &choice.value, &choice.label);
+        }
+    }
+    sync.accessibility_value = sync
+        .choices
+        .iter()
+        .find(|choice| choice.selected)
+        .map(|choice| choice.accessibility_label.clone())
+        .unwrap_or_else(|| sync.value.clone());
+    if let Some(index) = sync
+        .accessibility_help
+        .find(" Rate conversion labels are fixed-division equivalents")
+    {
+        sync.accessibility_help.truncate(index);
+    }
+    if transport_state == LfoTransportState::Unavailable {
+        sync.accessibility_help.push_str(
+            " Host tempo and transport state are unavailable, so tempo-dependent rate conversion labels are omitted rather than using a fallback tempo. An active rate pattern owns the actual step timing.",
+        );
+    } else {
+        sync.accessibility_help.push_str(&format!(
+            " Host tempo is unavailable, so tempo-dependent rate conversion labels are omitted rather than using a fallback tempo. The transport is {}. An active rate pattern owns the actual step timing.",
+            transport_state.spoken(),
+        ));
+    }
+}
+
+/// Remove tempo-dependent conversion claims from an LFO section that had to be
+/// built with the standalone starting context because live host tempo evidence
+/// is unavailable. Canonical division/free-rate values remain visible, while
+/// tempo-dependent Hz and seconds/tick conversion become explicitly unavailable
+/// instead of fabricating the 120 BPM default. Supplied transport evidence is
+/// preserved; absent transport evidence is explicitly unavailable.
+pub fn lfo_section_tempo_unavailable(
+    section: &mut LfoSectionView,
+    transport_state: LfoTransportState,
+) -> Result<(), String> {
+    strip_sync_tempo_conversion_labels(&mut section.sync, transport_state);
+    section.sync_cycle = lfo_choice_cycle_view(&section.sync, section.sync_cycle.direction)?;
+
+    let display = &mut section.rate_display;
+    display.transport_state = transport_state;
+    let transport = transport_state.text();
+    let transport_sentence = if transport_state == LfoTransportState::Unavailable {
+        "The transport state is unavailable.".to_owned()
+    } else {
+        format!("The transport is {}.", transport_state.spoken())
+    };
+    match display.kind {
+        LfoRateDisplayKind::FixedDivision => {
+            let division = display
+                .division
+                .clone()
+                .unwrap_or_else(|| "division".to_owned());
+            let fine = display.fine.unwrap_or(1.);
+            display.base_hz = None;
+            display.effective_hz = None;
+            display.text = format!("{division} · host tempo unavailable · {transport}");
+            display.accessibility_text = if let Some(ticks) = display.ticks {
+                format!(
+                    "Selected division {division} has a period of {ticks} ticks, but the host tempo is unavailable, so no Hz conversion is shown. {transport_sentence} No standalone fallback tempo is used for this presentation."
+                )
+            } else {
+                format!(
+                    "Selected division {division} cannot be converted to Hz because the host tempo is unavailable. {transport_sentence} No standalone fallback tempo is used for this presentation."
+                )
+            };
+            let period_bounds = display.periods.bounds;
+            if let Some(division_ticks) = display.ticks {
+                let ticks = division_ticks as f64 / fine;
+                let (tick_text, spoken_ticks) = period_tick_texts(ticks);
+                display.periods = LfoPeriodPairView {
+                    ticks: Some(ticks),
+                    seconds: None,
+                    ratio_precision: LfoPeriodRatioPrecision::Unavailable,
+                    ratio_text: "unavailable".into(),
+                    unavailable_reason: Some("host tempo is unavailable".into()),
+                    text: format!("period {tick_text} · time unavailable · tempo unavailable"),
+                    accessibility_text: format!(
+                        "Effective LFO period is {spoken_ticks}; the time conversion is unavailable because the host tempo is unavailable. The canonical fine multiplier of {fine:.2} is included. No standalone fallback tempo is used."
+                    ),
+                    bounds: period_bounds,
+                };
+            } else {
+                display.periods = LfoPeriodPairView {
+                    ticks: None,
+                    seconds: None,
+                    ratio_precision: LfoPeriodRatioPrecision::Unavailable,
+                    ratio_text: "unavailable".into(),
+                    unavailable_reason: Some("host tempo is unavailable".into()),
+                    text: "period unavailable · tempo unavailable".into(),
+                    accessibility_text: "LFO period conversion is unavailable because the host tempo is unavailable. No standalone fallback tempo is used.".into(),
+                    bounds: period_bounds,
+                };
+            }
+        }
+        LfoRateDisplayKind::Free => {
+            let period_bounds = display.periods.bounds;
+            let seconds = display.periods.seconds;
+            let (time_text, spoken_time) = seconds
+                .filter(|seconds| seconds.is_finite() && *seconds > 0.)
+                .map(period_time_texts)
+                .unwrap_or_else(|| {
+                    (
+                        "time unavailable".to_owned(),
+                        "an unavailable time period".to_owned(),
+                    )
+                });
+            display.periods = LfoPeriodPairView {
+                ticks: None,
+                seconds,
+                ratio_precision: LfoPeriodRatioPrecision::Unavailable,
+                ratio_text: "unavailable".into(),
+                unavailable_reason: Some("host tempo is unavailable".into()),
+                text: format!("period ticks unavailable · {time_text} · tempo unavailable"),
+                accessibility_text: format!(
+                    "Effective LFO time period is {spoken_time}; the tick conversion is unavailable because the host tempo is unavailable. The time period comes from the free rate and remains tempo independent. No standalone fallback tempo is used."
+                ),
+                bounds: period_bounds,
+            };
+            let preview_bounds = display.sync_preview.bounds;
+            display.sync_preview = unavailable_sync_preview(
+                "the host tempo is unavailable",
+                "tempo unavailable",
+                preview_bounds,
+            );
+        }
+        LfoRateDisplayKind::RatePattern => {
+            display.text = format!("rate pattern active · no single fixed rate · {transport}");
+            display.accessibility_text = format!(
+                "A rate pattern is active, so no single fixed-division conversion describes the actual modulation phase. Host tempo is unavailable, so no fallback tempo is presented. {transport_sentence}"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Construct the cohesive LFO section. `n` is the canonical one-based LFO

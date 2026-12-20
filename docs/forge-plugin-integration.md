@@ -493,12 +493,14 @@ Implemented and covered by the embedded host harness:
   remain visibly dimmed and non-mutating, and preserve their shared focus slots
   plus explicit reasons in host inspection state; a structural rate pattern
   disables coarse rate while the canonical fine increment remains active. The
-  host presents the shared stopped conversion row with the fixed/default
-  120 BPM context when no usable host tempo has been published; valid host
-  tempo is supplied read-only by the nearest-sync inspection integration
-  below; musical position/PPQ wiring remains later PL-TIME work. Each increment
-  is one atomic patch edit with exactly one dirty restart and no host
-  automation, host-ID expansion, DSP fork or platform accessibility claim;
+  host presents tempo-dependent conversion rows as explicitly unavailable when
+  no usable host tempo has been published rather than treating the standalone
+  120 BPM starting context as host evidence; valid host tempo and transport
+  state are supplied read-only by the host-tempo caption integration below.
+  Musical position/PPQ wiring remains outside this presentation contract.
+  Each increment is one atomic patch edit with exactly one dirty restart and
+  no host automation, host-ID expansion, DSP fork or platform accessibility
+  claim;
 - compact LFO overflow scrolling: when the byte-exact shared compact LFO
   section exceeds a small two-column or one-column viewport, the VST3 adapter
   lays it out at the full shared logical height inside the visible panel rather
@@ -507,6 +509,25 @@ Implemented and covered by the embedded host harness:
   visible panel, and keyboard focus traversal scrolls the focused control into
   view. This is adapter presentation state only: it writes no patch, host
   parameter, undo or DSP state;
+- host-tempo LFO rate captions: the VST3 processor publishes only
+  canonical-validated process-context tempo bits, independently supplied
+  playing/stopped state and a revision through lock-free atomics. While valid
+  tempo evidence exists, the editor supplies that real BPM and transport state
+  to the shared LFO section: fixed triplet/dotted captions match the input-E
+  conversion grid at 60, 112 and 180 BPM, transport playing/stopped is
+  distinct, free rates remain tempo independent, and structural rate patterns
+  still report no single fixed rate. When tempo evidence is missing, outside
+  the canonical range or invalidated by a newer context, the shared
+  host-neutral unavailable adaptation removes tempo-dependent Hz,
+  seconds/tick conversion and division-label suffixes instead of presenting
+  the standalone 120 BPM starting context as host evidence. Transport remains
+  playing/stopped when the host supplied that state independently and is
+  explicitly unavailable when no transport context exists; free-rate seconds
+  remain visible because they are tempo independent, and free nearest-sync
+  remains explicitly unavailable. The adaptation is presentation-only: it
+  writes no patch, gesture, host automation or undo state, is not a second
+  modulation clock, does not wire PPQ position, and does not claim OS
+  accessibility plumbing;
 - free-LFO nearest-sync inspection: the VST3 Modulation page consumes the
   byte-exact integrated shared `lfo.rs` carried by PL-SYNCNEAR input J
   (`7e512fd4e2f97c3a1984f9b4fe2db8034e59b3a3`, consumable VM tree
@@ -521,10 +542,12 @@ Implemented and covered by the embedded host harness:
   the cohesive shared LFO view with that BPM and the current playing/stopped
   transport state, so the paired period row and free-rate nearest-sync row
   share one presentation clock. When the newest context omits the tempo flag
-  or the value is outside the canonical range, the adapter composes the shared
-  pure nearest-sync calculation with explicit `bpm=None`; the last published
-  value is discarded by the first newer process context without a usable tempo
-  rather than fabricating the 120 BPM default for that preview. If no newer
+  or the value is outside the canonical range, the adapter applies the shared
+  unavailable adaptation described above; for the free nearest-sync row that
+  adaptation is equivalent to composing the shared pure calculation with
+  explicit `bpm=None`. The last published value is discarded by the first
+  newer process context without a usable tempo rather than fabricating the
+  120 BPM default for that preview. If no newer
   process callback arrives, the last published value remains available; the
   adapter does not infer tempo loss by wall-clock timeout. The shared machine
   alone chooses the nearest division, resolves exact ties toward the

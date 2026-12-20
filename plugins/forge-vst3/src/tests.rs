@@ -21196,7 +21196,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "lfo_sha256": "23e9789518bdad2d3848ad240576283c118f10038a573887c2b485b612dcc214",
             "mounted_geometry_exact": lfo_rate.mounted_geometry_exact,
             "rate_display_visible_exact": lfo_rate.rate_display_visible_exact,
-            "rate_context": "canonical stopped presentation context; the increment evidence itself runs without a published host tempo and uses the shared default 120 BPM context, while valid host tempo is supplied only by the later nearest-sync inspection integration and playing transport/PPQ remains later PL-TIME work",
+            "rate_context": "increment evidence itself runs without a published host tempo, so tempo-dependent conversion claims are explicitly unavailable rather than presented as fallback 120 BPM; valid host tempo and playing/stopped state are supplied by the PL-TIME caption integration, while PPQ position remains unwired",
             "shared_focus_sequence_exact": lfo_rate.shared_focus_sequence_exact,
             "reverse_focus_exact": lfo_rate.reverse_focus_exact,
             "focus_path": [42, 43, 44, 45, 219, 220, 221, 222, 47],
@@ -21303,6 +21303,74 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_sync_preview.accessibility_contract_exact
                 && lfo_sync_preview.inspection_readonly_nonmutation_exact
                 && lfo_sync_preview.host_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
+        let lfo_tempo_caption = validate_lfo_tempo_caption_contract();
+        assert!(
+            lfo_tempo_caption.missing_tempo_fixed_unavailable_exact
+                && lfo_tempo_caption.missing_tempo_choice_conversion_omitted_exact
+                && lfo_tempo_caption.triplet_tempo_grid_exact
+                && lfo_tempo_caption.dotted_tempo_grid_exact
+                && lfo_tempo_caption.playing_transport_exact
+                && lfo_tempo_caption.invalid_tempo_unavailable_exact
+                && lfo_tempo_caption.tempo_loss_unavailable_exact
+                && lfo_tempo_caption.free_missing_tempo_exact
+                && lfo_tempo_caption.pattern_transport_unavailable_exact
+                && lfo_tempo_caption.revision_refresh_exact
+                && lfo_tempo_caption.presentation_nonmutation_exact
+                && lfo_tempo_caption.host_event_count == 0,
+            "report LFO tempo-caption case failed: {lfo_tempo_caption:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_host_tempo_rate_captions_unavailable_transport",
+            "queue_item": "PL-TIME-71",
+            "interface_input": "IF-LFORATE-35 carried by PL-TIME input E",
+            "interface_pin": "c284c6bf10e59226d66a2072e2a32a941cca919e",
+            "lforate_pin": "bd09bd3481e33add184c57c49185c60752b9d8e8",
+            "consumable_vm_tree": "f4123a2263aa3192cd7c14439b83ec57be93e74b",
+            "lforate_vectors_sha256": "02943361c4ba032bcfd3529ae90b09a603446c9521dc31369b146b6d36db0634",
+            "shared_consumption": "the pre-integrated input-E conversion machine remains the single shared implementation; valid-tempo vector semantics are unchanged, while PL-TIME adds a shared host-neutral unavailable-presentation adaptation used only when the VST3 host supplies no usable tempo evidence",
+            "missing_tempo_fixed_unavailable_exact": lfo_tempo_caption.missing_tempo_fixed_unavailable_exact,
+            "missing_tempo_choice_conversion_omitted_exact": lfo_tempo_caption.missing_tempo_choice_conversion_omitted_exact,
+            "triplet_tempo_grid_exact": lfo_tempo_caption.triplet_tempo_grid_exact,
+            "dotted_tempo_grid_exact": lfo_tempo_caption.dotted_tempo_grid_exact,
+            "playing_transport_exact": lfo_tempo_caption.playing_transport_exact,
+            "invalid_tempo_unavailable_exact": lfo_tempo_caption.invalid_tempo_unavailable_exact,
+            "tempo_loss_unavailable_exact": lfo_tempo_caption.tempo_loss_unavailable_exact,
+            "free_missing_tempo_exact": lfo_tempo_caption.free_missing_tempo_exact,
+            "pattern_transport_unavailable_exact": lfo_tempo_caption.pattern_transport_unavailable_exact,
+            "revision_refresh_exact": lfo_tempo_caption.revision_refresh_exact,
+            "presentation_nonmutation_exact": lfo_tempo_caption.presentation_nonmutation_exact,
+            "host_event_count": lfo_tempo_caption.host_event_count,
+            "fixtures": {
+                "missing_triplet": "1/8T · host tempo unavailable · transport unavailable",
+                "missing_triplet_period": "period 320 ticks · time unavailable · tempo unavailable",
+                "triplet_60": "1/8T = 3.00 Hz at 60 BPM · transport stopped",
+                "triplet_112": "1/8T = 5.60 Hz at 112 BPM · transport stopped",
+                "triplet_180": "1/8T = 9.00 Hz at 180 BPM · transport stopped",
+                "dotted_60": "1/8D = 1.33 Hz at 60 BPM · transport stopped",
+                "dotted_112": "1/8D = 2.49 Hz at 112 BPM · transport stopped",
+                "dotted_180": "1/8D = 4.00 Hz at 180 BPM · transport stopped",
+                "invalid_dotted_10": "1/8D · host tempo unavailable · transport stopped",
+                "free_missing_tempo": "free rate 2.00 Hz · tempo independent",
+                "free_missing_period": "period ticks unavailable · 500 ms · tempo unavailable",
+                "pattern_missing_transport": "rate pattern active · no single fixed rate · transport unavailable"
+            },
+            "accessibility_surface": "the native host stores and paints exact shared unavailable/conversion text; OS screen-reader plumbing is not claimed",
+            "comparison": "the VST3 processor publishes canonical-validated host tempo bits plus independently supplied playing/stopped state through lock-free atomics, the editor updates shared LFO captions when either changes, fixed triplet/dotted captions match the input-E 60/112/180 BPM conversion grid exactly, free rates remain tempo independent, structural rate patterns still report no single fixed rate, and missing/invalid/lost host tempo removes tempo-dependent Hz or seconds/tick conversion plus choice-label suffixes instead of fabricating the standalone 120 BPM default; invalid tempo preserves a separately supplied stopped/playing state while absent transport context is explicitly unavailable, and this is presentation-only evidence, not a second modulation clock or PPQ-position implementation, and emits no patch, gesture or host-automation writes",
+            "passed": lfo_tempo_caption.missing_tempo_fixed_unavailable_exact
+                && lfo_tempo_caption.missing_tempo_choice_conversion_omitted_exact
+                && lfo_tempo_caption.triplet_tempo_grid_exact
+                && lfo_tempo_caption.dotted_tempo_grid_exact
+                && lfo_tempo_caption.playing_transport_exact
+                && lfo_tempo_caption.invalid_tempo_unavailable_exact
+                && lfo_tempo_caption.tempo_loss_unavailable_exact
+                && lfo_tempo_caption.free_missing_tempo_exact
+                && lfo_tempo_caption.pattern_transport_unavailable_exact
+                && lfo_tempo_caption.revision_refresh_exact
+                && lfo_tempo_caption.presentation_nonmutation_exact
+                && lfo_tempo_caption.host_event_count == 0,
             "max_abs_difference": 0.0
         }));
 
@@ -27103,6 +27171,22 @@ struct LfoSyncPreviewValidation {
 }
 
 #[derive(Debug)]
+struct LfoTempoCaptionValidation {
+    missing_tempo_fixed_unavailable_exact: bool,
+    missing_tempo_choice_conversion_omitted_exact: bool,
+    triplet_tempo_grid_exact: bool,
+    dotted_tempo_grid_exact: bool,
+    playing_transport_exact: bool,
+    invalid_tempo_unavailable_exact: bool,
+    tempo_loss_unavailable_exact: bool,
+    free_missing_tempo_exact: bool,
+    pattern_transport_unavailable_exact: bool,
+    revision_refresh_exact: bool,
+    presentation_nonmutation_exact: bool,
+    host_event_count: usize,
+}
+
+#[derive(Debug)]
 struct LfoPeriodEntryValidation {
     mounted_free_control_exact: bool,
     exact_control_connected_exact: bool,
@@ -27688,7 +27772,7 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
             && geometry.increment_views[2].key == "lfo1.fine"
             && geometry.increment_views[3].key == "lfo1.fine";
         let rate_display_visible_exact =
-            view.test_paint_has_text("1/4 = 2.00 Hz at 120 BPM · transport stopped");
+            view.test_paint_has_text("1/4 · host tempo unavailable · transport unavailable");
         let accessibility_contract_exact = geometry.increment_views.iter().all(|button| {
             !button.accessibility_label.is_empty()
                 && button.accessibility_value.contains("Current:")
@@ -27924,8 +28008,8 @@ fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
             && initial.sync_preview.text == "sync preview n/a · division active"
             && view.test_paint_has_text("sync preview n/a · division active");
         let period_row_visible_exact = initial.periods.text
-            == "period 960 ticks · 500 ms · exact grid"
-            && view.test_paint_has_text("period 960 ticks · 500 ms · exact grid");
+            == "period 960 ticks · time unavailable · tempo unavailable"
+            && view.test_paint_has_text("period 960 ticks · time unavailable · tempo unavailable");
 
         let revision_before_playing = rig.plugin.host_tempo_revision.load(SeqCst);
         let mut playing120 = continuous_transport_context(0, 0., 120.);
@@ -27990,16 +28074,17 @@ fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
         );
         let revision_after_invalid = rig.plugin.host_tempo_revision.load(SeqCst);
         view.test_process_visual_timer();
-        let invalid_preview = view
+        let invalid_display = view
             .test_lfo_geometry()
             .rate_display
-            .expect("invalid-tempo LFO rate display")
-            .sync_preview;
+            .expect("invalid-tempo LFO rate display");
+        let invalid_preview = &invalid_display.sync_preview;
         let invalid_host_tempo_unavailable_exact = invalid_preview.state
             == rizz_vm::forge::lfo::LfoSyncPreviewState::Unavailable
             && invalid_preview.bpm.is_none()
             && invalid_preview.text == "sync preview unavailable · tempo unavailable"
-            && revision_after_invalid == revision_before;
+            && invalid_display.transport_state == rizz_vm::forge::lfo::LfoTransportState::Stopped
+            && revision_after_invalid > revision_before;
         let mut context120 = stopped_transport_context(0, 0., 120.);
         let mut left = vec![0.; 8];
         let mut right = vec![0.; 8];
@@ -28155,6 +28240,311 @@ fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
         rig.shutdown();
         validation
     }
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_tempo_caption_contract() -> LfoTempoCaptionValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("lfo1.sync", "1/8T");
+        view.test_process_visual_timer();
+        let initial = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("missing-tempo fixed-division rate display");
+        let missing_tempo_fixed_unavailable_exact = initial.text
+            == "1/8T · host tempo unavailable · transport unavailable"
+            && initial.base_hz.is_none()
+            && initial.effective_hz.is_none()
+            && initial.periods.text == "period 320 ticks · time unavailable · tempo unavailable"
+            && initial
+                .periods
+                .unavailable_reason
+                .as_deref()
+                == Some("host tempo is unavailable")
+            && initial
+                .accessibility_text
+                .contains("no Hz conversion is shown")
+            && initial
+                .accessibility_text
+                .contains("transport state is unavailable")
+            && view.test_paint_has_text("1/8T · host tempo unavailable · transport unavailable")
+            && view.test_paint_has_text("period 320 ticks · time unavailable · tempo unavailable");
+        let missing_tempo_choice_conversion_omitted_exact =
+            view.test_paint_has_text("Division · 1/8T →")
+                && !view.last_paint_commands().iter().any(|command| {
+                    matches!(
+                        command,
+                        crate::native_view::PaintCommand::Text { text, .. }
+                            if text.contains("Division · 1/8T · ")
+                    )
+                });
+
+        let revision_initial = rig.plugin.host_tempo_revision.load(SeqCst);
+        let mut left = vec![0.; 8];
+        let mut right = vec![0.; 8];
+        let mut presentation_nonmutation_exact = true;
+        let mut revision_after_first_tempo = revision_initial;
+        let mut triplet_tempo_grid_exact = true;
+        for (index, (tempo, expected)) in [
+            (60., "1/8T = 3.00 Hz at 60 BPM · transport stopped"),
+            (112., "1/8T = 5.60 Hz at 112 BPM · transport stopped"),
+            (180., "1/8T = 9.00 Hz at 180 BPM · transport stopped"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            rig.recorder.0.borrow_mut().clear();
+            let mut context = stopped_transport_context(0, 0., tempo);
+            process_into_context(
+                &rig.processor,
+                null_mut(),
+                8,
+                &mut left,
+                &mut right,
+                &mut context,
+            );
+            if index == 0 {
+                revision_after_first_tempo = rig.plugin.host_tempo_revision.load(SeqCst);
+            }
+            view.test_process_visual_timer();
+            let display = view
+                .test_lfo_geometry()
+                .rate_display
+                .expect("valid-tempo triplet rate display");
+            let events_empty = rig.recorder.0.borrow().is_empty();
+            presentation_nonmutation_exact &= events_empty;
+            triplet_tempo_grid_exact &= display.text == expected
+                && display.transport_state == rizz_vm::forge::lfo::LfoTransportState::Stopped
+                && display.bpm == tempo
+                && display.base_hz.is_some()
+                && display.effective_hz.is_some()
+                && view.test_paint_has_text(expected)
+                && events_empty;
+            if index == 0 {
+                triplet_tempo_grid_exact &=
+                    view.test_paint_has_text("Division · 1/8T · 3.00 Hz");
+            }
+        }
+
+        edit_scalar("lfo1.sync", "1/8D");
+        view.test_process_visual_timer();
+        let mut dotted_tempo_grid_exact = true;
+        for (tempo, expected) in [
+            (60., "1/8D = 1.33 Hz at 60 BPM · transport stopped"),
+            (112., "1/8D = 2.49 Hz at 112 BPM · transport stopped"),
+            (180., "1/8D = 4.00 Hz at 180 BPM · transport stopped"),
+        ] {
+            rig.recorder.0.borrow_mut().clear();
+            let mut context = stopped_transport_context(0, 0., tempo);
+            process_into_context(
+                &rig.processor,
+                null_mut(),
+                8,
+                &mut left,
+                &mut right,
+                &mut context,
+            );
+            view.test_process_visual_timer();
+            let display = view
+                .test_lfo_geometry()
+                .rate_display
+                .expect("valid-tempo dotted rate display");
+            let events_empty = rig.recorder.0.borrow().is_empty();
+            presentation_nonmutation_exact &= events_empty;
+            dotted_tempo_grid_exact &= display.text == expected
+                && display.transport_state == rizz_vm::forge::lfo::LfoTransportState::Stopped
+                && display.bpm == tempo
+                && view.test_paint_has_text(expected)
+                && events_empty;
+        }
+
+        rig.recorder.0.borrow_mut().clear();
+        let mut playing120 = continuous_transport_context(0, 0., 120.);
+        process_into_context(
+            &rig.processor,
+            null_mut(),
+            8,
+            &mut left,
+            &mut right,
+            &mut playing120,
+        );
+        view.test_process_visual_timer();
+        let playing = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("playing fixed-division rate display");
+        let playing_transport_exact = playing.transport_state
+            == rizz_vm::forge::lfo::LfoTransportState::Playing
+            && playing.text.ends_with("at 120 BPM · transport playing")
+            && playing.accessibility_text.contains("The transport is playing.")
+            && view.test_paint_has_text("transport playing")
+            && rig.recorder.0.borrow().is_empty();
+        presentation_nonmutation_exact &= rig.recorder.0.borrow().is_empty();
+
+        rig.recorder.0.borrow_mut().clear();
+        let revision_before_invalid = rig.plugin.host_tempo_revision.load(SeqCst);
+        let mut invalid10 = stopped_transport_context(0, 0., 10.);
+        process_into_context(
+            &rig.processor,
+            null_mut(),
+            8,
+            &mut left,
+            &mut right,
+            &mut invalid10,
+        );
+        let revision_after_invalid = rig.plugin.host_tempo_revision.load(SeqCst);
+        view.test_process_visual_timer();
+        let invalid = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("invalid-tempo fixed-division rate display");
+        let invalid_tempo_unavailable_exact = invalid.text
+            == "1/8D · host tempo unavailable · transport stopped"
+            && invalid.transport_state == rizz_vm::forge::lfo::LfoTransportState::Stopped
+            && invalid.base_hz.is_none()
+            && invalid.periods.text == "period 720 ticks · time unavailable · tempo unavailable"
+            && revision_after_invalid > revision_before_invalid
+            && view.test_paint_has_text("1/8D · host tempo unavailable · transport stopped")
+            && rig.recorder.0.borrow().is_empty();
+        presentation_nonmutation_exact &= rig.recorder.0.borrow().is_empty();
+
+        rig.recorder.0.borrow_mut().clear();
+        let mut valid60 = stopped_transport_context(0, 0., 60.);
+        process_into_context(
+            &rig.processor,
+            null_mut(),
+            8,
+            &mut left,
+            &mut right,
+            &mut valid60,
+        );
+        let revision_after_revalid = rig.plugin.host_tempo_revision.load(SeqCst);
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let _ = process(&rig.processor, null_mut(), 8);
+        let revision_after_loss = rig.plugin.host_tempo_revision.load(SeqCst);
+        view.test_process_visual_timer();
+        let lost = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("tempo-loss fixed-division rate display");
+        let tempo_loss_unavailable_exact = lost.text
+            == "1/8D · host tempo unavailable · transport unavailable"
+            && lost.periods.text == "period 720 ticks · time unavailable · tempo unavailable"
+            && revision_after_loss > revision_after_revalid
+            && view.test_paint_has_text("period 720 ticks · time unavailable · tempo unavailable")
+            && rig.recorder.0.borrow().is_empty();
+        presentation_nonmutation_exact &= rig.recorder.0.borrow().is_empty();
+
+        edit_scalar("lfo1.sync", "free");
+        edit_scalar("lfo1.rate", "2 Hz");
+        edit_scalar("lfo1.fine", "1");
+        view.test_process_visual_timer();
+        let free = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("missing-tempo free-rate display");
+        let free_missing_tempo_exact = free.text == "free rate 2.00 Hz · tempo independent"
+            && free.periods.text == "period ticks unavailable · 500 ms · tempo unavailable"
+            && free.periods.ticks.is_none()
+            && free.periods.seconds.is_some_and(|seconds| (seconds - 0.5).abs() < 1e-12)
+            && free.sync_preview.text == "sync preview unavailable · tempo unavailable"
+            && view.test_paint_has_text("free rate 2.00 Hz · tempo independent")
+            && view.test_paint_has_text("period ticks unavailable · 500 ms · tempo unavailable");
+
+        assert!(rig.plugin.select_factory_preset("Crosswalk"));
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let pattern = view
+            .test_lfo_geometry()
+            .rate_display
+            .expect("missing-tempo rate-pattern display");
+        let pattern_transport_unavailable_exact = pattern.kind
+            == rizz_vm::forge::lfo::LfoRateDisplayKind::RatePattern
+            && pattern.text == "rate pattern active · no single fixed rate · transport unavailable"
+            && pattern
+                .accessibility_text
+                .contains("The transport state is unavailable")
+            && view.test_paint_has_text(
+                "rate pattern active · no single fixed rate · transport unavailable",
+            );
+
+        let revision_refresh_exact = revision_after_first_tempo > revision_initial
+            && revision_after_invalid > revision_before_invalid
+            && revision_after_revalid > revision_after_invalid
+            && revision_after_loss > revision_after_revalid;
+        let host_event_count = rig.recorder.0.borrow().len();
+        let validation = LfoTempoCaptionValidation {
+            missing_tempo_fixed_unavailable_exact,
+            missing_tempo_choice_conversion_omitted_exact,
+            triplet_tempo_grid_exact,
+            dotted_tempo_grid_exact,
+            playing_transport_exact,
+            invalid_tempo_unavailable_exact,
+            tempo_loss_unavailable_exact,
+            free_missing_tempo_exact,
+            pattern_transport_unavailable_exact,
+            revision_refresh_exact,
+            presentation_nonmutation_exact,
+            host_event_count,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_tempo_caption_contract() -> LfoTempoCaptionValidation {
+    unreachable!("native LFO tempo-caption validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lfo_tempo_caption_host_contract() {
+    let validation = validate_lfo_tempo_caption_contract();
+    assert!(
+        validation.missing_tempo_fixed_unavailable_exact
+            && validation.missing_tempo_choice_conversion_omitted_exact
+            && validation.triplet_tempo_grid_exact
+            && validation.dotted_tempo_grid_exact
+            && validation.playing_transport_exact
+            && validation.invalid_tempo_unavailable_exact
+            && validation.tempo_loss_unavailable_exact
+            && validation.free_missing_tempo_exact
+            && validation.pattern_transport_unavailable_exact
+            && validation.revision_refresh_exact
+            && validation.presentation_nonmutation_exact
+            && validation.host_event_count == 0,
+        "LFO tempo-caption validation failed: {validation:?}"
+    );
 }
 
 #[cfg(target_os = "linux")]

@@ -2844,6 +2844,62 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
 }
 
 #[test]
+fn lfo_tempo_unavailable_view_omits_fallback_conversion_claims() {
+    let draft = Draft::new(
+        target(),
+        json!({"version":1,"set":{"lfo1.sync":"1/8T","lfo1.fine":0.5}}),
+    )
+    .unwrap();
+    let mut view =
+        super::lfo::lfo1_section_view(&draft, 640., 540., super::lfo::LfoRateContext::default())
+            .unwrap();
+    super::lfo::lfo_section_tempo_unavailable(
+        &mut view,
+        super::lfo::LfoTransportState::Unavailable,
+    )
+    .unwrap();
+
+    assert_eq!(
+        view.rate_display.text,
+        "1/8T · host tempo unavailable · transport unavailable"
+    );
+    assert_eq!(view.rate_display.base_hz, None);
+    assert_eq!(view.rate_display.effective_hz, None);
+    assert_eq!(
+        view.rate_display.periods.text,
+        "period 320 ticks · time unavailable · tempo unavailable"
+    );
+    assert!(
+        view.rate_display
+            .accessibility_text
+            .contains("No standalone fallback tempo is used")
+    );
+    let triplet = view
+        .sync
+        .choices
+        .iter()
+        .find(|choice| choice.value == "1/8T")
+        .unwrap();
+    assert_eq!(triplet.label, "1/8T");
+    assert!(!triplet.accessibility_label.contains("Hz"));
+    assert!(
+        !view
+            .sync
+            .choices
+            .iter()
+            .any(|choice| choice.value != "free" && choice.label.contains("Hz"))
+    );
+    assert!(!view.sync.accessibility_help.contains("120 BPM"));
+    assert!(
+        view.sync
+            .accessibility_help
+            .contains("tempo-dependent rate conversion labels are omitted")
+    );
+    assert_eq!(view.sync_cycle.current_label, "1/8T");
+    assert!(!view.sync_cycle.accessibility_value.contains("Hz"));
+}
+
+#[test]
 fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() {
     let report = vectors::validate_envelope_adsr_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);

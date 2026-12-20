@@ -37,10 +37,10 @@ use rizz_vm::forge::{
     },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleDirection,
-        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView,
-        LfoRateIncrementView, LfoSectionView, LfoSyncPreviewState, LfoSyncToFreeConversion,
+        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayView, LfoRateIncrementView,
+        LfoSectionView, LfoSyncPreviewState, LfoSyncToFreeConversion,
         LfoSyncToFreeConversionView, LfoTransportState, lfo_choice_cycle_view,
-        lfo_nearest_sync_preview, lfo_section_required_height, lfo_section_view,
+        lfo_section_required_height, lfo_section_tempo_unavailable, lfo_section_view,
     },
     macro_strip::{
         MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
@@ -1962,7 +1962,7 @@ impl EditorView {
         }
     }
 
-    fn host_tempo_context(&self) -> Option<(f64, LfoTransportState)> {
+    fn host_tempo_context(&self) -> Option<f64> {
         let bits = self.host_tempo_bits.load(SeqCst);
         if bits == 0 {
             return None;
@@ -1971,12 +1971,15 @@ impl EditorView {
         if !bpm.is_finite() {
             return None;
         }
-        let transport = if self.host_transport_state.load(SeqCst) == 2 {
-            LfoTransportState::Playing
-        } else {
-            LfoTransportState::Stopped
-        };
-        Some((bpm, transport))
+        Some(bpm)
+    }
+
+    fn host_transport_context(&self) -> LfoTransportState {
+        match self.host_transport_state.load(SeqCst) {
+            2 => LfoTransportState::Playing,
+            1 => LfoTransportState::Stopped,
+            _ => LfoTransportState::Unavailable,
+        }
     }
 
     fn host_tempo_lfo_section_view(
@@ -1986,7 +1989,8 @@ impl EditorView {
         width: f32,
         height: f32,
     ) -> Result<LfoSectionView, String> {
-        if let Some((bpm, transport_state)) = self.host_tempo_context() {
+        let transport_state = self.host_transport_context();
+        if let Some(bpm) = self.host_tempo_context() {
             return lfo_section_view(
                 draft,
                 number,
@@ -1996,22 +2000,7 @@ impl EditorView {
             );
         }
         let mut view = lfo_section_view(draft, number, width, height, LfoRateContext::default())?;
-        if view.rate_display.kind == LfoRateDisplayKind::Free {
-            let base_hz = view
-                .rate_display
-                .base_hz
-                .ok_or("shared free LFO view missing base rate")?;
-            let fine = view
-                .rate_display
-                .fine
-                .ok_or("shared free LFO view missing fine multiplier")?;
-            view.rate_display.sync_preview = lfo_nearest_sync_preview(
-                base_hz,
-                fine,
-                None,
-                view.rate_display.sync_preview.bounds,
-            )?;
-        }
+        lfo_section_tempo_unavailable(&mut view, transport_state)?;
         Ok(view)
     }
 
@@ -4116,7 +4105,7 @@ impl EditorView {
         let Some((lfo_index, lane)) = lfo_sync_free_control_parts(control) else {
             return kInvalidArgument;
         };
-        let bpm = self.host_tempo_context().map(|(bpm, _)| bpm);
+        let bpm = self.host_tempo_context();
         if lane == 1 {
             let cancelled = {
                 let mut state = self.state.lock().unwrap();
@@ -9104,7 +9093,7 @@ impl EditorView {
                     &mut lfo_choice_views,
                     &mut lfo_rate_increment_views,
                     lfo_sync_free_preview.as_ref(),
-                    self.host_tempo_context().map(|(bpm, _)| bpm),
+                    self.host_tempo_context(),
                     &mut lfo_sync_free_bounds,
                     &mut lfo_sync_free_views,
                     &mut lfo_sync_free_capture_text,

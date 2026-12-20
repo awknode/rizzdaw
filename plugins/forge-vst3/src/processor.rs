@@ -184,7 +184,7 @@ impl Plugin {
             })
             .map(|context| context.tempo);
         let bits = valid.map_or(f64::NAN.to_bits(), f64::to_bits);
-        let transport_state = if valid.is_some() {
+        let transport_state = if context.is_some() {
             if context.is_some_and(|context| {
                 context.state
                     & process_context_state_to_ffi(ProcessContext_::StatesAndFlags_::kPlaying)

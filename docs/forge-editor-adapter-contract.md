@@ -379,6 +379,19 @@ focuses and a rapid center double-click resets canonically. Step value/glide
 lanes remain outside this cohesive section and rate-pattern editing remains a
 separate structural workflow.
 
+While the host supplies canonical-valid tempo evidence, the adapter supplies
+that real BPM plus the current playing/stopped transport state to the shared
+LFO section and repaints when either atomic token changes. Fixed-division rate
+captions and division-choice suffixes are presentation-only conversions, never
+a second modulation clock. When no usable tempo evidence exists, the adapter
+applies the shared unavailable presentation rather than using the standalone
+120 BPM starting context as host evidence: division-choice tempo suffixes and
+tempo-dependent Hz/seconds/tick conversions are omitted or explicitly
+unavailable, free-rate seconds remain because they are tempo independent, and
+transport is shown as playing/stopped only when the host supplied that state;
+otherwise it is distinctly unavailable. Invalid tempo evidence invalidates the
+tempo conversion without erasing a separately supplied transport state.
+
 Fixed synchronized LFOs also mount the shared captured synchronized-to-free
 conversion beside the nearest-sync inspection row. The first explicit
 activation captures a fresh non-mutating preview from the current mirrored
