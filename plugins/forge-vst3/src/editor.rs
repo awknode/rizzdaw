@@ -37,11 +37,12 @@ use rizz_vm::forge::{
     },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleDirection,
-        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayView, LfoRateIncrementView,
-        LfoSectionView, LfoSyncPreviewState, LfoSyncRatioState, LfoSyncRatioView,
-        LfoSyncToFreeConversion, LfoSyncToFreeConversionView, LfoTransportState,
-        lfo_choice_cycle_view, lfo_section_required_height, lfo_section_tempo_unavailable,
-        lfo_section_view, lfo_sync_ratio_view,
+        LfoChoiceView, LfoPreviewKind, LfoRateContext, LfoRateDisplayKind, LfoRateDisplayView,
+        LfoRateIncrementView, LfoSectionView, LfoSyncFitDivisionRelation, LfoSyncFitView,
+        LfoSyncPreviewState,
+        LfoSyncRatioState, LfoSyncRatioView, LfoSyncToFreeConversion, LfoSyncToFreeConversionView,
+        LfoTransportState, lfo_choice_cycle_view, lfo_section_required_height,
+        lfo_section_tempo_unavailable, lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_view,
     },
     macro_strip::{
         MACRO_KEYS, MACRO_STRIP_MINIMUM_WIDTH, MacroStripView, macro_strip_hit_geometry_valid,
@@ -646,6 +647,13 @@ enum BrowserPress {
 }
 
 #[derive(Clone)]
+struct SyncFitEntryState {
+    lfo: usize,
+    query: Option<LfoSyncFitView>,
+    selected: Option<LfoSyncFitDivisionRelation>,
+}
+
+#[derive(Clone)]
 struct ExactEntryState {
     control_index: usize,
     structural_sequence: u64,
@@ -653,6 +661,7 @@ struct ExactEntryState {
     text: String,
     cursor: usize,
     error: Option<String>,
+    sync_fit: Option<SyncFitEntryState>,
 }
 
 struct EditorViewState {
@@ -2241,6 +2250,20 @@ impl EditorView {
         state.lfo_scalar_enabled[lane - LFO_CHOICE_LANES]
     }
 
+    fn sync_fit_control_visible(control_index: usize, state: &EditorViewState) -> bool {
+        if state.page != EditorPage::Modulation || state.lfo_panel_bounds.width <= 0. {
+            return false;
+        }
+        let Some((lfo_index, lane)) = lfo_control_parts(control_index) else {
+            return false;
+        };
+        lane == 1
+            && lfo_index + 1 == state.lfo_selection
+            && state.lfo_rate_display.as_ref().is_some_and(|display| {
+                display.kind == LfoRateDisplayKind::FixedDivision
+            })
+    }
+
     fn exact_control_visible(
         control_index: usize,
         page: EditorPage,
@@ -2276,6 +2299,9 @@ impl EditorView {
             return state.env_hit_regions[control_index - ENV_CONTROL_OFFSET]
                 .as_ref()
                 .map(|layout| layout.readout_rect);
+        }
+        if Self::sync_fit_control_visible(control_index, &state) {
+            return Some(state.lfo_choice_bounds[1]);
         }
         if Self::exact_lfo_control_visible(control_index, &state)
             && let Some((_, lane)) = lfo_control_parts(control_index)
@@ -2334,23 +2360,25 @@ impl EditorView {
         {
             return Some(ENV_CONTROL_OFFSET + index);
         }
-        if state.page == EditorPage::Modulation
-            && state.lfo_panel_bounds.contains(point)
-            && let Some((lane, _)) =
-                state
-                    .lfo_hit_regions
-                    .iter()
-                    .enumerate()
-                    .find(|(lane, layout)| {
-                        state.lfo_scalar_enabled[*lane]
-                            && layout.as_ref().is_some_and(|layout| {
-                                rotary_control_hit(layout, point)
-                                    && layout.readout_rect.contains(point)
-                            })
-                    })
-        {
-            let control = lfo_scalar_control_index(state.lfo_selection - 1, lane);
-            return Self::exact_lfo_control_visible(control, &state).then_some(control);
+        if state.page == EditorPage::Modulation && state.lfo_panel_bounds.contains(point) {
+            let sync_control = lfo_choice_control_index(state.lfo_selection - 1, 1);
+            if state.lfo_choice_bounds[1].width > 0.
+                && state.lfo_choice_bounds[1].contains(point)
+                && Self::sync_fit_control_visible(sync_control, &state)
+            {
+                return Some(sync_control);
+            }
+            if let Some((lane, _)) = state.lfo_hit_regions.iter().enumerate().find(
+                |(lane, layout)| {
+                    state.lfo_scalar_enabled[*lane]
+                        && layout.as_ref().is_some_and(|layout| {
+                            rotary_control_hit(layout, point) && layout.readout_rect.contains(point)
+                        })
+                },
+            ) {
+                let control = lfo_scalar_control_index(state.lfo_selection - 1, lane);
+                return Self::exact_lfo_control_visible(control, &state).then_some(control);
+            }
         }
         if state.page == EditorPage::Perform && state.perform_viewport_bounds.contains(point) {
             if let Some(index) = state.macro_hit_regions.iter().position(|layout| {
@@ -2404,8 +2432,39 @@ impl EditorView {
                 return true;
             }
         }
+        let sync_fit_control = {
+            let state = self.state.lock().unwrap();
+            Self::sync_fit_control_visible(control_index, &state)
+        };
         if self.exact_entry_active() {
             self.cancel_exact_entry();
+        }
+        if sync_fit_control {
+            let structural_sequence = self.scalar.lock().unwrap().structural_sequence();
+            let lfo = {
+                let state = self.state.lock().unwrap();
+                state.lfo_selection
+            };
+            {
+                let mut state = self.state.lock().unwrap();
+                state.focused_control = control_index;
+                state.exact_entry = Some(ExactEntryState {
+                    control_index,
+                    structural_sequence,
+                    cursor: 0,
+                    text: String::new(),
+                    opened: String::new(),
+                    error: None,
+                    sync_fit: Some(SyncFitEntryState {
+                        lfo,
+                        query: None,
+                        selected: None,
+                    }),
+                });
+            }
+            self.refresh_visual();
+            self.sync_browser_keyboard_focus();
+            return true;
         }
         let key = self.scalar_control_key(control_index);
         if key.is_none() && performance_control_parts(control_index).is_none() {
@@ -2440,6 +2499,7 @@ impl EditorView {
                 text: opening.clone(),
                 opened: opening,
                 error: None,
+                sync_fit: None,
             });
         }
         self.refresh_visual();
@@ -2448,14 +2508,17 @@ impl EditorView {
     }
 
     fn cancel_exact_entry(&self) -> bool {
-        let had_entry = {
+        let (had_entry, sync_fit_entry) = {
             let mut state = self.state.lock().unwrap();
-            state.exact_entry.take().is_some()
+            let entry = state.exact_entry.take();
+            (entry.is_some(), entry.is_some_and(|entry| entry.sync_fit.is_some()))
         };
         if !had_entry {
             return false;
         }
-        let _ = self.finish_gesture(true, false);
+        if !sync_fit_entry {
+            let _ = self.finish_gesture(true, false);
+        }
         self.refresh_visual();
         self.sync_browser_keyboard_focus();
         true
@@ -2476,6 +2539,217 @@ impl EditorView {
         parse(descriptor, text).err()
     }
 
+    fn parse_sync_fit_positive_integer(text: &str, label: &str) -> Result<u64, String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty()
+            || !trimmed.bytes().all(|byte| byte.is_ascii_digit())
+            || trimmed.len() > 20
+        {
+            return Err(format!("sync fit {label} must be a positive integer"));
+        }
+        let value = trimmed
+            .parse::<u64>()
+            .map_err(|_| format!("sync fit {label} must be a positive integer"))?;
+        if value == 0 {
+            return Err(format!("sync fit {label} must be positive"));
+        }
+        Ok(value)
+    }
+
+    fn parse_sync_fit_entry_text(text: &str) -> Result<(u64, u64, u64), String> {
+        let trimmed = text.trim();
+        let Some((cycles, span)) = trimmed.split_once(" in ") else {
+            return Err("use '<cycles> in <beats>', for example '4 in 1' or '3 in 1/2'".into());
+        };
+        let cycles = Self::parse_sync_fit_positive_integer(cycles, "cycle count")?;
+        if span.split('/').count() > 2 {
+            return Err("sync fit beat span must be an integer or exact numerator/denominator".into());
+        }
+        let mut span_parts = span.split('/');
+        let numerator = Self::parse_sync_fit_positive_integer(
+            span_parts.next().unwrap_or_default(),
+            "beat-span numerator",
+        )?;
+        let denominator = span_parts
+            .next()
+            .map(|part| Self::parse_sync_fit_positive_integer(part, "beat-span denominator"))
+            .transpose()?
+            .unwrap_or(1);
+        if span.trim().is_empty() {
+            return Err("sync fit beat span must be positive".into());
+        }
+        Ok((cycles, numerator, denominator))
+    }
+
+    fn sync_fit_status_text(
+        query: &LfoSyncFitView,
+        selected: Option<LfoSyncFitDivisionRelation>,
+    ) -> String {
+        if let Some(exact) = query.exact.as_ref() {
+            return format!("exact {} · Enter commits", exact.division);
+        }
+        let mut text = "no exact fit".to_owned();
+        if let Some(shorter) = query.shorter_faster.as_ref() {
+            text.push_str(&format!(
+                " · faster {} ({} cycles)",
+                shorter.division, shorter.cycles_in_span_text
+            ));
+        }
+        if let Some(longer) = query.longer_slower.as_ref() {
+            text.push_str(&format!(
+                " · slower {} ({} cycles)",
+                longer.division, longer.cycles_in_span_text
+            ));
+        }
+        match selected {
+            Some(LfoSyncFitDivisionRelation::ShorterFaster) => {
+                text.push_str(" · selected faster · Enter commits")
+            }
+            Some(LfoSyncFitDivisionRelation::LongerSlower) => {
+                text.push_str(" · selected slower · Enter commits")
+            }
+            _ => text.push_str(" · Up/Down selects · no write"),
+        }
+        text
+    }
+
+    fn update_exact_entry_error(control_index: usize, error: String, state: &mut EditorViewState) {
+        if state
+            .exact_entry
+            .as_ref()
+            .is_some_and(|active| active.control_index == control_index)
+        {
+            state.exact_entry.as_mut().unwrap().error = Some(error);
+        }
+    }
+
+    fn confirm_sync_fit_entry(&self, entry: ExactEntryState) -> bool {
+        let Some(fit) = entry.sync_fit.clone() else {
+            return false;
+        };
+        let set_error = |error: String| {
+            let mut state = self.state.lock().unwrap();
+            Self::update_exact_entry_error(entry.control_index, error, &mut state);
+        };
+        if self.scalar.lock().unwrap().structural_sequence() != entry.structural_sequence {
+            set_error("sync fit is stale because host state changed; reopen the entry".into());
+            self.refresh_visual();
+            return false;
+        }
+
+        let candidate = fit
+            .query
+            .as_ref()
+            .and_then(|query| {
+                fit.selected.and_then(|selected| match selected {
+                    LfoSyncFitDivisionRelation::ShorterFaster => query.shorter_faster.as_ref(),
+                    LfoSyncFitDivisionRelation::LongerSlower => query.longer_slower.as_ref(),
+                    LfoSyncFitDivisionRelation::Exact => query.exact.as_ref(),
+                })
+            })
+            .cloned();
+        let query = if candidate.is_some() {
+            fit.query.clone()
+        } else {
+            match Self::parse_sync_fit_entry_text(&entry.text) {
+                Ok((cycles, numerator, denominator)) => {
+                    let bounds = self
+                        .exact_bounds_for_control(entry.control_index)
+                        .unwrap_or_else(|| LogicalRect::new(0., 0., 300., 28.));
+                    match lfo_sync_fit_view(cycles, numerator, denominator, bounds) {
+                        Ok(query) => Some(query),
+                        Err(error) => {
+                            set_error(error);
+                            self.refresh_visual();
+                            return false;
+                        }
+                    }
+                }
+                Err(error) => {
+                    set_error(error);
+                    self.refresh_visual();
+                    return false;
+                }
+            }
+        };
+        let Some(query) = query else {
+            return false;
+        };
+        let candidate = candidate.or_else(|| query.exact.clone());
+        if let Some(candidate) = candidate {
+            if query.exact.is_none() && fit.selected.is_none() {
+                let error = Self::sync_fit_status_text(&query, None);
+                {
+                    let mut state = self.state.lock().unwrap();
+                    if state
+                        .exact_entry
+                        .as_ref()
+                        .is_some_and(|active| active.control_index == entry.control_index)
+                    {
+                        let active = state.exact_entry.as_mut().unwrap();
+                        active.error = Some(error);
+                        if let Some(active_fit) = active.sync_fit.as_mut() {
+                            active_fit.query = Some(query);
+                            active_fit.selected = None;
+                        }
+                    }
+                }
+                self.refresh_visual();
+                return false;
+            }
+            if self.scalar.lock().unwrap().structural_sequence() != entry.structural_sequence {
+                set_error("sync fit is stale because host state changed; reopen the entry".into());
+                self.refresh_visual();
+                return false;
+            }
+            let key_index = (fit.lfo.saturating_sub(1)) * 12 + 1;
+            let Some(key) = LFO_LOCAL_KEYS.get(key_index) else {
+                return false;
+            };
+            let committed = self
+                .scalar
+                .lock()
+                .unwrap()
+                .set_local_choice_wire(key, &candidate.wire);
+            if committed != kResultOk {
+                set_error("sync fit activation was refused; reopen the entry".into());
+                self.refresh_visual();
+                return false;
+            }
+            {
+                let mut state = self.state.lock().unwrap();
+                if state
+                    .exact_entry
+                    .as_ref()
+                    .is_some_and(|active| active.control_index == entry.control_index)
+                {
+                    state.exact_entry = None;
+                }
+            }
+            self.refresh_visual();
+            self.sync_browser_keyboard_focus();
+            return true;
+        }
+
+        let error = Self::sync_fit_status_text(&query, fit.selected);
+        {
+            let mut state = self.state.lock().unwrap();
+            if state
+                .exact_entry
+                .as_ref()
+                .is_some_and(|active| active.control_index == entry.control_index)
+            {
+                let active = state.exact_entry.as_mut().unwrap();
+                active.error = Some(error);
+                if let Some(active_fit) = active.sync_fit.as_mut() {
+                    active_fit.query = Some(query);
+                }
+            }
+        }
+        self.refresh_visual();
+        false
+    }
+
     fn confirm_exact_entry(&self) -> bool {
         let Some(entry) = ({
             let state = self.state.lock().unwrap();
@@ -2483,6 +2757,9 @@ impl EditorView {
         }) else {
             return false;
         };
+        if entry.sync_fit.is_some() {
+            return self.confirm_sync_fit_entry(entry);
+        }
         if entry.text == entry.opened {
             self.cancel_exact_entry();
             return true;
@@ -2579,6 +2856,7 @@ impl EditorView {
                     browser_search_focused,
                     performance_enabled,
                     lfo_exact_visible,
+                    sync_fit_visible,
                 ) = {
                     let state = self.state.lock().unwrap();
                     (
@@ -2587,11 +2865,13 @@ impl EditorView {
                         state.browser_search_focused,
                         state.performance_enabled,
                         Self::exact_lfo_control_visible(state.focused_control, &state),
+                        Self::sync_fit_control_visible(state.focused_control, &state),
                     )
                 };
                 return !browser_search_focused
                     && (Self::exact_control_visible(focused_control, page, performance_enabled)
-                        || lfo_exact_visible)
+                        || lfo_exact_visible
+                        || sync_fit_visible)
                     && self.open_exact_entry(focused_control);
             }
             return false;
@@ -2617,6 +2897,10 @@ impl EditorView {
                     entry.text.replace_range(previous..entry.cursor, "");
                     entry.cursor = previous;
                     entry.error = None;
+                    if let Some(fit) = entry.sync_fit.as_mut() {
+                        fit.query = None;
+                        fit.selected = None;
+                    }
                 }
             });
         }
@@ -2630,6 +2914,10 @@ impl EditorView {
                         .unwrap_or(entry.text.len());
                     entry.text.replace_range(entry.cursor..next, "");
                     entry.error = None;
+                    if let Some(fit) = entry.sync_fit.as_mut() {
+                        fit.query = None;
+                        fit.selected = None;
+                    }
                 }
             });
         }
@@ -2668,6 +2956,35 @@ impl EditorView {
         if key_code == VirtualKeyCodes_::KEY_UP as int16
             || key_code == VirtualKeyCodes_::KEY_DOWN as int16
         {
+            let selected = if key_code == VirtualKeyCodes_::KEY_UP as int16 {
+                LfoSyncFitDivisionRelation::ShorterFaster
+            } else {
+                LfoSyncFitDivisionRelation::LongerSlower
+            };
+            let changed = {
+                let mut state = self.state.lock().unwrap();
+                let mut changed = false;
+                if let Some(entry) = state.exact_entry.as_mut()
+                    && let Some(fit) = entry.sync_fit.as_mut()
+                    && fit.query.as_ref().is_some_and(|query| query.exact.is_none())
+                {
+                    let query = fit.query.clone().unwrap();
+                    let available = match selected {
+                        LfoSyncFitDivisionRelation::ShorterFaster => query.shorter_faster.is_some(),
+                        LfoSyncFitDivisionRelation::LongerSlower => query.longer_slower.is_some(),
+                        LfoSyncFitDivisionRelation::Exact => false,
+                    };
+                    if available {
+                        fit.selected = Some(selected);
+                        entry.error = Some(Self::sync_fit_status_text(&query, Some(selected)));
+                        changed = true;
+                    }
+                }
+                changed
+            };
+            if changed {
+                self.refresh_visual();
+            }
             return true;
         }
         let Some(character) = char::from_u32(u32::from(key)) else {
@@ -2681,6 +2998,10 @@ impl EditorView {
                 entry.text.insert(entry.cursor, character);
                 entry.cursor += character.len_utf8();
                 entry.error = None;
+                if let Some(fit) = entry.sync_fit.as_mut() {
+                    fit.query = None;
+                    fit.selected = None;
+                }
             }
         })
     }
@@ -4909,13 +5230,19 @@ impl EditorView {
         } else {
             rect.y + 3.5
         };
-        let text = clipped_text(&entry.text, rect.width - inset * 2., font_size);
+        let placeholder = entry.sync_fit.is_some() && entry.text.is_empty();
+        let entry_text = if placeholder {
+            "cycles in beats"
+        } else {
+            entry.text.as_str()
+        };
+        let text = clipped_text(entry_text, rect.width - inset * 2., font_size);
         push_left_text(
             commands,
             &text,
             LogicalPoint::new(rect.x + inset, text_top),
             font_size,
-            0x00f2_f6f4,
+            if placeholder { 0x0072_7f89 } else { 0x00f2_f6f4 },
             scale,
         );
         let prefix_width = entry.text[..entry.cursor.min(entry.text.len())]
@@ -6496,6 +6823,12 @@ impl EditorView {
                 focused && focused_control == control,
                 scale,
             );
+            if lane == 1
+                && exact_entry.is_some_and(|entry| entry.control_index == control)
+                && let Some(entry) = exact_entry
+            {
+                Self::push_exact_entry_commands(commands, bounds, entry, scale);
+            }
         }
 
         let preview = scrolled(view.preview.bounds);
@@ -12457,6 +12790,26 @@ impl EditorView {
             .exact_entry
             .as_ref()
             .map(|entry| (entry.control_index, entry.text.clone(), entry.error.clone()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_sync_fit_entry_state(
+        &self,
+    ) -> Option<(
+        usize,
+        Option<LfoSyncFitView>,
+        Option<LfoSyncFitDivisionRelation>,
+    )> {
+        self.state
+            .lock()
+            .unwrap()
+            .exact_entry
+            .as_ref()
+            .and_then(|entry| {
+                entry.sync_fit.as_ref().map(|fit| {
+                    (fit.lfo, fit.query.clone(), fit.selected)
+                })
+            })
     }
 
     #[cfg(test)]

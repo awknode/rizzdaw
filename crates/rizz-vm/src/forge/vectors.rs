@@ -51,11 +51,11 @@ use super::keybed::{
 use super::lfo::{
     LfoChoiceCycleDirection, LfoControlActivity, LfoPeriodRatioPrecision, LfoPreviewKind,
     LfoRateContext, LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane,
-    LfoScalarTaper, LfoSectionView, LfoSyncPreviewState, LfoSyncRatioState,
-    LfoSyncToFreeConversion, LfoTransportState, lfo_choice_cycle_view,
+    LfoScalarTaper, LfoSectionView, LfoSyncFitState, LfoSyncFitView, LfoSyncPreviewState,
+    LfoSyncRatioState, LfoSyncToFreeConversion, LfoTransportState, lfo_choice_cycle_view,
     lfo_division_rate_conversion, lfo_nearest_sync_preview, lfo_section_frame,
-    lfo_section_required_height, lfo_section_view, lfo_sync_ratio_pair_view, lfo_sync_ratio_view,
-    lfo1_section_view,
+    lfo_section_required_height, lfo_section_view, lfo_sync_fit_view, lfo_sync_ratio_pair_view,
+    lfo_sync_ratio_view, lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -6329,6 +6329,289 @@ fn validate_lfo_sync_ratio_vectors(target: Target) -> Result<LfoSyncRatioVectorE
     Ok(evidence)
 }
 
+/// One exact synchronized-division-fit vector. The full serializable view is
+/// retained so consumers can compare canonical wires, exact rational fields,
+/// concise text and accessibility text without reconstructing them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitVectorCase {
+    pub id: &'static str,
+    pub requested_cycles: u64,
+    pub span_beats_numerator: u64,
+    pub span_beats_denominator: u64,
+    pub view: Option<LfoSyncFitView>,
+    pub error: Option<String>,
+    pub view_nonmutating: bool,
+}
+
+/// Machine-readable evidence for exact synchronized-division fitting.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoSyncFitVectorEvidence {
+    pub case_count: usize,
+    pub cases_exact: bool,
+    pub exact_matches_exact: bool,
+    pub straight_dotted_triplet_covered: bool,
+    pub no_match_explicit: bool,
+    pub adjacent_alternatives_exact: bool,
+    pub fractional_spans_exact: bool,
+    pub boundaries_explicit: bool,
+    pub invalid_inputs_rejected: bool,
+    pub views_nonmutating: bool,
+    pub wires_exposed_without_application: bool,
+    pub accessibility_explicit: bool,
+    pub contract: &'static str,
+    pub cases: Vec<LfoSyncFitVectorCase>,
+}
+
+fn lfo_sync_fit_case(
+    target: Target,
+    id: &'static str,
+    requested_cycles: u64,
+    span_beats_numerator: u64,
+    span_beats_denominator: u64,
+) -> Result<LfoSyncFitVectorCase, String> {
+    let draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    let before = draft.patch().clone();
+    let before_revision = draft.edit_revision();
+    let result = lfo_sync_fit_view(
+        requested_cycles,
+        span_beats_numerator,
+        span_beats_denominator,
+        LogicalRect::new(0., 0., 300., 18.),
+    );
+    let view_nonmutating = draft.patch() == &before && draft.edit_revision() == before_revision;
+    let (view, error) = match result {
+        Ok(view) => (Some(view), None),
+        Err(error) => (None, Some(error)),
+    };
+    Ok(LfoSyncFitVectorCase {
+        id,
+        requested_cycles,
+        span_beats_numerator,
+        span_beats_denominator,
+        view,
+        error,
+        view_nonmutating,
+    })
+}
+
+fn lfo_sync_fit_vector_case<'a>(
+    cases: &'a [LfoSyncFitVectorCase],
+    id: &str,
+) -> Result<&'a LfoSyncFitVectorCase, String> {
+    cases
+        .iter()
+        .find(|case| case.id == id)
+        .ok_or_else(|| format!("missing synchronized division fit vector case {id}"))
+}
+
+fn lfo_sync_fit_vector_view<'a>(
+    cases: &'a [LfoSyncFitVectorCase],
+    id: &str,
+) -> Result<&'a LfoSyncFitView, String> {
+    lfo_sync_fit_vector_case(cases, id)?
+        .view
+        .as_ref()
+        .ok_or_else(|| format!("synchronized division fit vector case {id} rejected unexpectedly"))
+}
+
+fn validate_lfo_sync_fit_vectors(target: Target) -> Result<LfoSyncFitVectorEvidence, String> {
+    let mut cases = vec![
+        lfo_sync_fit_case(target, "exact-quarter-4-in-1", 4, 1, 1)?,
+        lfo_sync_fit_case(target, "exact-halfbeat-triplet", 3, 1, 2)?,
+        lfo_sync_fit_case(target, "exact-fastest-boundary", 24, 1, 1)?,
+        lfo_sync_fit_case(target, "exact-slowest-boundary", 1, 6, 1)?,
+        lfo_sync_fit_case(target, "no-match-between-5-in-1", 5, 1, 1)?,
+        lfo_sync_fit_case(target, "no-match-noninteger-7-in-1", 7, 1, 1)?,
+        lfo_sync_fit_case(target, "no-match-fractional-span", 5, 3, 2)?,
+        lfo_sync_fit_case(target, "no-match-too-fast", 32, 1, 1)?,
+        lfo_sync_fit_case(target, "no-match-too-slow", 1, 8, 1)?,
+        lfo_sync_fit_case(target, "invalid-zero-cycles", 0, 1, 1)?,
+        lfo_sync_fit_case(target, "invalid-zero-span", 4, 0, 1)?,
+        lfo_sync_fit_case(target, "invalid-zero-denominator", 4, 1, 0)?,
+    ];
+    let expected_ids = [
+        "exact-quarter-4-in-1",
+        "exact-halfbeat-triplet",
+        "exact-fastest-boundary",
+        "exact-slowest-boundary",
+        "no-match-between-5-in-1",
+        "no-match-noninteger-7-in-1",
+        "no-match-fractional-span",
+        "no-match-too-fast",
+        "no-match-too-slow",
+        "invalid-zero-cycles",
+        "invalid-zero-span",
+        "invalid-zero-denominator",
+    ];
+    let cases_exact = cases.len() == expected_ids.len()
+        && cases
+            .iter()
+            .zip(expected_ids)
+            .all(|(case, expected)| case.id == expected);
+    let exact_case = |id: &str, division: &str, required_ticks: &str, cycles: &str| {
+        lfo_sync_fit_vector_view(&cases, id).map(|view| {
+            view.state == LfoSyncFitState::Exact
+                && view.no_match_reason.is_none()
+                && view.required_period_ticks_text == required_ticks
+                && view.exact.as_ref().is_some_and(|exact| {
+                    exact.division == division
+                        && exact.ticks.to_string() == required_ticks
+                        && exact.cycles_in_span_text == cycles
+                        && exact.wire.as_str() == Some(division)
+                })
+        })
+    };
+    let exact_matches_exact = exact_case("exact-quarter-4-in-1", "1/16", "240", "4")?
+        && exact_case("exact-halfbeat-triplet", "1/16T", "160", "3")?
+        && exact_case("exact-fastest-boundary", "1/64T", "40", "24")?
+        && exact_case("exact-slowest-boundary", "1/1D", "5760", "1")?;
+    let straight_dotted_triplet_covered = exact_matches_exact;
+    let no_match_explicit = [
+        "no-match-between-5-in-1",
+        "no-match-noninteger-7-in-1",
+        "no-match-fractional-span",
+        "no-match-too-fast",
+        "no-match-too-slow",
+    ]
+    .into_iter()
+    .map(|id| lfo_sync_fit_vector_view(&cases, id))
+    .collect::<Result<Vec<_>, _>>()?
+    .into_iter()
+    .all(|view| {
+        view.state == LfoSyncFitState::NoMatch
+            && view.exact.is_none()
+            && view.no_match_reason.as_deref().is_some_and(|reason| {
+                reason.contains("required period")
+                    && reason.contains("canonical synchronized division")
+            })
+            && view.text.starts_with("no exact sync fit")
+    });
+    let between = lfo_sync_fit_vector_view(&cases, "no-match-between-5-in-1")?;
+    let noninteger = lfo_sync_fit_vector_view(&cases, "no-match-noninteger-7-in-1")?;
+    let fractional = lfo_sync_fit_vector_view(&cases, "no-match-fractional-span")?;
+    let adjacent_alternatives_exact =
+        between.shorter_faster.as_ref().is_some_and(|division| {
+            division.division == "1/32D"
+                && division.ticks == 180
+                && division.cycles_in_span_text == "16/3"
+                && division.wire.as_str() == Some("1/32D")
+        }) && between.longer_slower.as_ref().is_some_and(|division| {
+            division.division == "1/16"
+                && division.ticks == 240
+                && division.cycles_in_span_text == "4"
+                && division.wire.as_str() == Some("1/16")
+        }) && noninteger.required_period_ticks_text == "960/7"
+            && noninteger.shorter_faster.as_ref().is_some_and(|division| {
+                division.division == "1/32" && division.cycles_in_span_text == "8"
+            })
+            && noninteger.longer_slower.as_ref().is_some_and(|division| {
+                division.division == "1/16T" && division.cycles_in_span_text == "6"
+            })
+            && fractional.required_period_ticks_text == "288"
+            && fractional.shorter_faster.as_ref().is_some_and(|division| {
+                division.division == "1/16" && division.cycles_in_span_text == "6"
+            })
+            && fractional.longer_slower.as_ref().is_some_and(|division| {
+                division.division == "1/8T" && division.cycles_in_span_text == "9/2"
+            });
+    let fractional_spans_exact =
+        lfo_sync_fit_vector_view(&cases, "exact-halfbeat-triplet")?.span_beats_text == "1/2"
+            && fractional.span_beats_text == "3/2"
+            && fractional.span_ticks_text == "1440";
+    let too_fast = lfo_sync_fit_vector_view(&cases, "no-match-too-fast")?;
+    let too_slow = lfo_sync_fit_vector_view(&cases, "no-match-too-slow")?;
+    let boundaries_explicit = too_fast.shorter_faster.is_none()
+        && too_fast.longer_slower.as_ref().is_some_and(|division| {
+            division.division == "1/64T" && division.cycles_in_span_text == "24"
+        })
+        && too_fast
+            .no_match_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("shorter than every canonical"))
+        && too_slow.longer_slower.is_none()
+        && too_slow.shorter_faster.as_ref().is_some_and(|division| {
+            division.division == "1/1D" && division.cycles_in_span_text == "4/3"
+        })
+        && too_slow
+            .no_match_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("longer than every canonical"));
+    let invalid_inputs_rejected = lfo_sync_fit_vector_case(&cases, "invalid-zero-cycles")?
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("cycle count must be positive"))
+        && lfo_sync_fit_vector_case(&cases, "invalid-zero-span")?
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("beat span must be positive"))
+        && lfo_sync_fit_vector_case(&cases, "invalid-zero-denominator")?
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("denominator must be positive"));
+    let views_nonmutating = cases.iter().all(|case| case.view_nonmutating);
+    let wires_exposed_without_application =
+        cases
+            .iter()
+            .filter_map(|case| case.view.as_ref())
+            .all(|view| {
+                view.application_policy.contains("read-only")
+                    && view
+                        .application_policy
+                        .contains("no exact or adjacent division is applied")
+                    && view
+                        .exact
+                        .iter()
+                        .chain(view.shorter_faster.iter())
+                        .chain(view.longer_slower.iter())
+                        .all(|division| division.wire.as_str() == Some(division.division.as_str()))
+            });
+    let accessibility_explicit = cases
+        .iter()
+        .filter_map(|case| case.view.as_ref())
+        .all(|view| {
+            view.accessibility_text.contains("tempo independent")
+                && if view.state == LfoSyncFitState::Exact {
+                    view.accessibility_text.contains("does not apply")
+                } else {
+                    view.accessibility_text.contains("No division is applied")
+                }
+                && view.accessibility_text.contains("patch")
+        });
+    let evidence = LfoSyncFitVectorEvidence {
+        case_count: cases.len(),
+        cases_exact,
+        exact_matches_exact,
+        straight_dotted_triplet_covered,
+        no_match_explicit,
+        adjacent_alternatives_exact,
+        fractional_spans_exact,
+        boundaries_explicit,
+        invalid_inputs_rejected,
+        views_nonmutating,
+        wires_exposed_without_application,
+        accessibility_explicit,
+        contract: "synchronized division fitting derives exact canonical division periods from a positive requested cycle count and positive rational beat span on the 960-PPQ grid, exposes exact rational required periods and resulting cycle counts as decimal strings, returns explicit no-match with nearest shorter/faster and longer/slower adjacent canonical divisions at table boundaries or between choices, rejects invalid inputs, exposes canonical wires only for later explicit host activation, is tempo independent and never applies a division or mutates the patch",
+        cases: std::mem::take(&mut cases),
+    };
+    if !evidence.cases_exact
+        || !evidence.exact_matches_exact
+        || !evidence.straight_dotted_triplet_covered
+        || !evidence.no_match_explicit
+        || !evidence.adjacent_alternatives_exact
+        || !evidence.fractional_spans_exact
+        || !evidence.boundaries_explicit
+        || !evidence.invalid_inputs_rejected
+        || !evidence.views_nonmutating
+        || !evidence.wires_exposed_without_application
+        || !evidence.accessibility_explicit
+    {
+        return Err(format!(
+            "LFO synchronized division fit vector mismatch: {evidence:?}"
+        ));
+    }
+    Ok(evidence)
+}
+
 /// Focused vector evidence for the accessible coarse/fine LFO rate increment
 /// strip. Targets are canonical patch wires; reversal means the opposite tap
 /// exposes the original wire exactly when no unrelated edit intervenes.
@@ -6369,6 +6652,7 @@ pub struct LfoSectionVectorReport {
     pub rate_increments: LfoRateIncrementVectorEvidence,
     pub sync_to_free: LfoSyncToFreeVectorEvidence,
     pub sync_ratio: LfoSyncRatioVectorEvidence,
+    pub sync_fit: LfoSyncFitVectorEvidence,
     pub default_rate_label: String,
     pub default_division_label: Option<String>,
     pub default_inactive_summary: Vec<String>,
@@ -6474,6 +6758,7 @@ pub struct LfoSectionVectorReport {
     pub increment_contract: &'static str,
     pub sync_to_free_contract: &'static str,
     pub sync_ratio_contract: &'static str,
+    pub sync_fit_contract: &'static str,
 }
 
 fn choice_option<'a>(
@@ -8504,6 +8789,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
 
     let sync_to_free = validate_lfo_sync_to_free_vectors(target)?;
     let sync_ratio = validate_lfo_sync_ratio_vectors(target)?;
+    let sync_fit = validate_lfo_sync_fit_vectors(target)?;
 
     let compact_hit_geometry_valid = hit_geometry_valid(
         &compact.frame,
@@ -8527,6 +8813,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         rate_increments,
         sync_to_free,
         sync_ratio,
+        sync_fit,
         default_rate_label,
         default_division_label,
         default_inactive_summary,
@@ -8632,6 +8919,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
         sync_to_free_contract: "synchronized-to-free conversion is a captured nonmutating preview using the division base rate at the exact host tempo while canonical fine remains unchanged; missing or invalid tempo, tempo change, stale synchronized state, active rate ownership and free-rate range overflow reject before writing, successful explicit activation writes sync=free plus the paired rate atomically in one draft revision, and every rejection remains synchronized and patch-identical",
         sync_ratio_contract: "synchronized pair ratios are exact effective-period ratios ordered first LFO to second LFO, include canonical fine through exact binary rational arithmetic, expose reduced ratios plus first shared cycles in ticks and beats, remain tempo independent when host tempo is unavailable, make free-running and rate-pattern-owned LFOs explicitly not applicable, and never mutate the patch",
+        sync_fit_contract: "synchronized division fitting derives exact canonical 960-PPQ periods for a positive requested cycle count in a positive rational beat span, returns exact matches or explicit no-match with nearest shorter/faster and longer/slower adjacent divisions and exact resulting cycle counts, exposes canonical wires only for later explicit activation, and never applies either alternative or mutates the patch",
     })
 }
 

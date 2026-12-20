@@ -581,6 +581,24 @@ Implemented and covered by the embedded host harness:
   `eb8865a905db8e6aa48a0e46f451d011c45d8708`, with IF-PERIODENTRY-59 pin
   `d4c8f04a6b7fb508c732ab49ee43d48ca3e2d6d2`); unrelated synchronized
   division-stepper ordering production in that input tree remains unconsumed;
+- exact synchronized-division cycle fitting: the VST3 Modulation page consumes
+  the selective byte-exact fit production block, canonical division-table
+  helper and 12-case vector block from IF-SYNCFIT-64 input L
+  (`e16021123758ba3be77039b1c5730589535b9bcc`, consumable VM tree
+  `ef02fe4963de2fb66a028b598ac1bb270c8f9bc7`); unrelated synchronized division
+  stepping, keyboard-frequency scope and the evidence-only reference UI tree
+  remain unconsumed. Focused Enter or Control/Command activation on a fixed
+  synchronized division lane opens a host-owned `<cycles> in <beats>` overlay.
+  The cycle count is a positive integer and the beat span is a positive integer
+  or exact positive numerator/denominator; the host never derives the query
+  from float seconds or tempo. Exact matches such as `4 in 1` → `1/16` and
+  `3 in 1/2` → `1/16T` commit the shared canonical wire once through the local
+  structural patch path. A miss only displays shorter/faster and longer/slower
+  adjacent canonical divisions and exact resulting cycle counts without
+  writing; explicit Up/Down selection plus Enter commits one alternative.
+  Malformed/zero input, free-running LFOs, rate-pattern ownership and stale
+  structural replacements are nonmutating. LFO division remains outside the
+  append-only 14-ID host automation table and emits no host automation gesture;
 - captured synchronized-to-free conversion: the VST3 Modulation page consumes
   the byte-exact shared conversion machine/view/helpers and exact 14-case
   vector block from IF-SYNCHOLD-61 input D

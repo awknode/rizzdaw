@@ -382,6 +382,26 @@ and `Hz`/`kHz` remain frequency input. Fixed synchronization and structural
 rate patterns own timing and refuse period entry without mutation. A host or
 session-state replacement while the entry transaction is open invalidates
 that transaction and must not be overwritten by its stale commit.
+
+Fixed synchronized division lanes expose host-owned exact cycle fitting through
+the same Control/Command lane activation or focused Enter. The adapter overlay
+accepts only `<cycles> in <beats>`, where the cycle count is a positive integer
+and the beat span is a positive integer or exact positive
+numerator/denominator; it does not round-trip tempo-derived seconds or floats.
+The shared `lfo_sync_fit_view` query is read-only construction evidence. When
+an exact canonical division exists, one explicit Enter applies that supplied
+division wire through the canonical local structural patch path in one
+activation. When no exact division exists, the query result and overlay only
+display the adjacent shorter/faster and longer/slower canonical divisions with
+their exact resulting cycle counts; construction itself writes nothing. Up or
+Down explicitly selects an available adjacent alternative, and a later Enter
+commits that one supplied wire. Editing the text clears the stored query and
+selection before re-entry. Free-running LFOs, rate-pattern-owned timing,
+malformed input and zero counts/spans reject without mutation, and a
+structural host/state replacement closes the stale overlay before any commit.
+The division remains structural patch state: it has no host parameter ID and
+creates no host automation begin/perform/end gesture.
+
 Choice lanes apply only exact wire values supplied by the shared view,
 including JSON booleans for Global and Bipolar. Step count is a discrete
 integer stepper: upper/lower zones step exactly one count, a center click only
