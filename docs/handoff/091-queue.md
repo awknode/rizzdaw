@@ -21,7 +21,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | K | `8625cb90945aebac0724778bfd94f0bd93da6b9a` single-pass delivery; UI `4acc855ef2192669207f6fdb336bbab3c99e5c0b` |
 | F | `219d32f1f69902d0f33724056f22e6907d6e76eb` Plugin through exact-entry focus and overflow verification |
 | P | `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b` two-instance overflow isolation and suspend/resume |
-| H | `09f92ef2615af5ba849741cbaad12098237480d8` combined Studio through automation strips and grouped range editing |
+| H | `ace2a1b8bfa74ccdc4b379c20037913a7d097925` combined Studio through focus, macro persistence, browser and lint repairs |
 | D | `0b91a25b01ec93a4d83bce4cce0e9ddd8d27798f` playable Studio including viewport and voice/glide |
 | V | `535310dd3dc3d0841e90a678c73fd5733d298d9c` [IF-PAIR final](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732), VM `2002fba1a83c2e4f3e42645e53472b283f469fe6` only |
 | E | `65257228900c3b30f2e15ed87a351ac4324429bd` [IF-STACK-11](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879938414) VM `811201201db3e7d8c58d225922a6c4a7b7018b76` |
@@ -49,8 +49,8 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| WI-BROWSER-32 | ACTIVE | G | [Browser-dock sibling shift](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879794736). Caret, focus and preset identity through search and row changes. | QA |
-| WI-POINT-43 | READY | G | [Graphical automation](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879804869): verify create, move, curve, delete, undo and reopen volume, pan, filter and Forge points. Linux owns shortcuts and combined keyboard. | Linux |
+| WI-POINT-43 | ACTIVE | G | [Graphical automation](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879804869): verify create, move, curve, delete, undo and reopen volume, pan, filter and Forge points. Linux owns shortcuts and combined keyboard. | Linux |
+| WI-TIME-54 | READY | H | Verify native range fields with keyboard navigation, clipboard focus, out-of-bounds correction and track changes. Trace failing focus routes before host changes. | Linux |
 | WI-PEAK-44 | READY | G+B | Measured peak hold/reset on monitored track and master, identify unavailable signals. | QA |
 | WI-REPLACE-45 | READY | G+B | Replacement confirmation with dirty custom draft and keyboard focus restoration. | QA |
 | WI-COMPARE-33 | READY | D+V | Mount final VM, compare and restore on explicit action. Check revision, cancel and undo. | QA |
@@ -146,9 +146,9 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-OWN-239 | ACTIVE | H | [Mixed-owner diagnosis](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7879960399) for 224, 226 Browser filter and envelope strip tests. Carry 225, 228 and 226 decoder results. Preserve RE-RANGE-237 claim. | Linux |
-| RE-COST-238 | READY | H | Serialized warm release matrix 48000 256 8 with CPU, RSS and deadline percentiles. Only if target admitted. | Linux |
-| RE-LINT-227 | READY | H | Strict Linux all-target Rune lint including graph successor. | Linux |
+| RE-PERSIST-241 | ACTIVE | H | [Save after lane deletion](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880068361) and strict 227 lint successor; require verified mutation before trusting missing-preset tests. Carry [237–240](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880045403). | Linux |
+| RE-IDENTITY-242 | READY | H | Rename only a valid embedded patch identity, require exactly one changed field and compare CLI export PCM with original. Negative: absent patch must refuse unattended render. | Linux |
+| RE-LATE-243 | READY | H | Late drum onset at a non-integral bar offset: compare 44.1 vs 48 kHz over 32 placements; quantify cumulative drift vs per-bar rounding. | Linux |
 | RE-NEST-229 | READY | K | Nested groups, parallel dry and PDC: compare single-pass output vs T for fractional-bar trim. | Linux |
 | RE-PULSE-230 | READY | K | Echo/reverb impulse across pre-roll, verify first and last 4096 master samples vs full render and each tap length. | Linux |
 | RE-ARCHIVE-231 | READY | T | Collect generated MIDI, imports and drums, relocate with old path unavailable; compare relative locations and rendered hashes. | QA |
@@ -173,8 +173,8 @@ Own isolated engine, CLI guard and Lab work. Preserve legacy playback. Serialize
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | LX-R6-119 | ACTIVE | T | [Round 6](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7879648642): integrate keyboard and MIDI, single-pass delivery, tempo and preset corrections. | QA |
-| LX-RANGE-120 | READY | H | Atomic multi-point edits: selection, precise values, range paste and clone, collision refusal and one Undo. | Integrator |
-| LX-MATRIX-121 | READY | H | Scale production Forge workload, classify active/idle, tails, rate and block outliers with guarded audio. | RE |
+| LX-COST-131 | READY | H | Localize COST-238 dense vs tail delta using paired runs and identical oracle samples; isolate redundant transforms before adopting DSP changes. | RE |
+| LX-CARRIER-132 | READY | H | Trace legacy mix-offset automation through delayed groups and expose existing read-only lane units without reinterpreting insert gain as a fader. | Integrator |
 | LX-POOL-122 | READY | H | Isolate parallel scheduler experiment on independent graph levels; compare serial deadlines and exact reduction order. | RE |
 | LX-UNIFY-123 | READY | H | Compare scheduled note ownership and pedal/pressure across live, export and VST3 irregular boundaries. | Plugin |
 | LX-FREEZE-124 | READY | H | Trace Forge rack invalidation and preserve MIDI, routing, patch and automation across freeze/thaw. | RE |
