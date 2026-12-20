@@ -694,10 +694,22 @@ fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
         depth_control.value().as_deref(),
         Some("depth plus 0.320, same as preset depth")
     );
-    let depth_comparison = h.get_by_label("depth plus 0.320, same as preset depth");
-    assert_eq!(
-        depth_comparison.accesskit_node().description().as_deref(),
-        Some("+0.320 · same as preset")
+    let depth_comparison = h.get_by_label(
+        "effective +0.320 · same as preset · range 87.71Hz–7.295kHz · bipolar · extents unclipped",
+    );
+    let depth_comparison_description = depth_comparison
+        .accesskit_node()
+        .description()
+        .unwrap_or_default();
+    assert!(
+        depth_comparison_description.starts_with(
+            "+0.320 · same as preset Static bipolar modulation range for filter1.cutoff: 87.71 Hz to 7.295 kHz around patch base 799.89 Hz, using accepted effective depth plus 0.320."
+        ),
+        "{depth_comparison_description}"
+    );
+    assert!(
+        depth_comparison_description.contains("per-route worst-case bound"),
+        "{depth_comparison_description}"
     );
 
     h.get_by_label("Matrix slot 1 · Source").click();
@@ -729,12 +741,22 @@ fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
         h.get_by_label("Matrix slot 1 · Depth").value().as_deref(),
         Some("effective depth plus 0.340, preset depth plus 0.320")
     );
-    assert_eq!(
-        h.get_by_label("effective depth plus 0.340, preset depth plus 0.320")
-            .accesskit_node()
-            .description()
-            .as_deref(),
-        Some("effective +0.340 · preset +0.320")
+    let edited_comparison = h.get_by_label(
+        "effective +0.340 · preset +0.320 · range 0.160–0.840 · bipolar · extents unclipped",
+    );
+    let edited_comparison_description = edited_comparison
+        .accesskit_node()
+        .description()
+        .unwrap_or_default();
+    assert!(
+        edited_comparison_description.starts_with(
+            "effective +0.340 · preset +0.320 Static bipolar modulation range for osc1.pos: 0.160 to 0.840 around patch base 0.500, using accepted effective depth plus 0.340."
+        ),
+        "{edited_comparison_description}"
+    );
+    assert!(
+        edited_comparison_description.contains("not live playback"),
+        "{edited_comparison_description}"
     );
 
     h.get_by_label("Matrix slot 1 · Remove route").click();
@@ -746,6 +768,70 @@ fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
     assert_eq!(h.state().1.routes().len(), 1);
     assert_eq!(h.state().1.routes()[0]["slot"], json!(1));
     assert_eq!(h.state().1.routes()[0]["depth"], json!(0.));
+}
+
+#[test]
+fn matrix_modulation_range_reference_exposes_clipped_and_inverted_states() {
+    let target = Target {
+        track: TrackId::new(),
+        slot: DeviceId::new(),
+        revision: 14,
+    };
+    for (patch, expected, fragments) in [
+        (
+            json!({"version":1,"set":{"filter1.cutoff":0.8,"matrix.1.depth":0.75},"route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.2}]}),
+            "effective +0.500 · preset +0.200 · range 158.87Hz–20.000kHz · bipolar · upper clipped",
+            vec![
+                "accepted effective depth plus 0.500",
+                "upper extent is clipped at the destination maximum",
+                "per-route worst-case bound",
+            ],
+        ),
+        (
+            json!({"version":1,"set":{"filter1.cutoff":0.2,"matrix.1.depth":0.75},"route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.2}]}),
+            "effective +0.500 · preset +0.200 · range 20.00Hz–2.518kHz · bipolar · lower clipped",
+            vec![
+                "accepted effective depth plus 0.500",
+                "lower extent is clipped at the destination minimum",
+                "not live playback",
+            ],
+        ),
+        (
+            json!({"version":1,"set":{"osc1.pos":0.5},"route":[{"slot":1,"source":"lfo1","dest":"osc1.pos","depth":-0.25}]}),
+            "effective -0.250 · same as preset · range 0.250–0.750 · bipolar inverted · extents unclipped",
+            vec![
+                "The negative depth inverts modulation direction.",
+                "lower extent is not clipped",
+                "upper extent is not clipped",
+            ],
+        ),
+    ] {
+        let draft = Draft::new(target, patch).unwrap();
+        let mut h = Harness::builder()
+            .with_size(vec2(1280., 1100.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(ui, d, Inputs::default());
+                },
+                (
+                    Editor {
+                        page: Page::Mod,
+                        ..Editor::default()
+                    },
+                    draft,
+                ),
+            );
+        h.run_steps(4);
+        let detail = h.get_by_label(expected);
+        let description = detail.accesskit_node().description().unwrap_or_default();
+        for fragment in fragments {
+            assert!(
+                description.contains(fragment),
+                "{expected}: missing {fragment} in {description}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1944,7 +2030,9 @@ fn expanded_matrix_depth_comparison_keeps_remove_on_the_route_row() {
     h.run_steps(4);
     let depth = h.get_by_label("Matrix slot 1 · Depth").rect();
     let comparison = h
-        .get_by_label("depth plus 0.320, same as preset depth")
+        .get_by_label(
+            "effective +0.320 · same as preset · range 87.71Hz–7.295kHz · bipolar · extents unclipped",
+        )
         .rect();
     let remove = h.get_by_label("Matrix slot 1 · Remove route").rect();
     assert!(

@@ -8,14 +8,16 @@
 use super::Draft;
 use super::control::{
     LogicalRect, ROTARY_CONTROL_COMPACT_SIZE, ROTARY_CONTROL_EXPANDED_SIZE, Role, ScalarControl,
+    readout,
 };
 use super::modulation::{
-    RouteField, SOURCES, destinations, modulation_depth_accessibility_text,
-    modulation_depth_display_text, modulation_depth_signed_text,
+    ModulationRangePolarity, RouteField, SOURCES, destinations,
+    modulation_depth_accessibility_text, modulation_depth_display_text,
+    modulation_depth_signed_text, modulation_depth_spoken_text,
 };
 use rizz_dsp::forge::params::V1;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub const MATRIX_SECTION_MINIMUM_WIDTH: f32 = 280.;
 pub const MATRIX_SECTION_COMPACT_WIDTH: f32 = 620.;
@@ -283,6 +285,130 @@ pub struct MatrixChoiceView {
     pub focus_order: usize,
 }
 
+/// Static per-route modulation range presentation. Values are derived from
+/// the accepted effective route depth, canonical source/via ranges and the
+/// destination descriptor's normalized taper domain. They are worst-case
+/// bounds before the destination clamp, not live playback or automation output.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixModulationRangeView {
+    pub source: String,
+    pub via: Option<String>,
+    pub destination_key: String,
+    pub effective_depth: f64,
+    pub base_normalized: f64,
+    pub low_normalized: f64,
+    pub high_normalized: f64,
+    pub down: f64,
+    pub up: f64,
+    pub base_text: String,
+    pub low_text: String,
+    pub high_text: String,
+    pub low_clipped: bool,
+    pub high_clipped: bool,
+    pub polarity: ModulationRangePolarity,
+    pub inverted: bool,
+    pub display_text: String,
+    pub direction_display_text: String,
+    pub clipping_display_text: String,
+    pub accessibility_text: String,
+}
+
+fn compact_range_endpoint(text: &str) -> String {
+    text.replace(" kHz", "kHz")
+        .replace(" Hz", "Hz")
+        .replace(" ms", "ms")
+        .replace(" s", "s")
+}
+
+fn matrix_modulation_range(
+    draft: &Draft,
+    source: &str,
+    via: Option<&str>,
+    destination: &str,
+    effective_depth: f64,
+) -> Result<MatrixModulationRangeView, String> {
+    let travel = draft
+        .route_modulation_travel(source, via, destination, effective_depth)
+        .ok_or_else(|| format!("Forge modulation range is unavailable for {destination}"))?;
+    let descriptor = V1::get(destination)
+        .ok_or_else(|| format!("Forge modulation destination {destination} is unavailable"))?;
+    let base_text = readout(descriptor, &json!(travel.base));
+    let low_text = readout(descriptor, &json!(travel.low));
+    let high_text = readout(descriptor, &json!(travel.high));
+    let low_clipped = travel.base + travel.down < 0.;
+    let high_clipped = travel.base + travel.up > 1.;
+    let display_text = format!(
+        "{}–{}",
+        compact_range_endpoint(&low_text),
+        compact_range_endpoint(&high_text)
+    );
+    let mut direction_display_text = travel.polarity.text().to_owned();
+    if travel.inverted {
+        direction_display_text.push_str(" inverted");
+    }
+    if effective_depth == 0. {
+        direction_display_text.push_str(" zero depth");
+    }
+    let clipping_display_text = match (low_clipped, high_clipped) {
+        (true, true) => "lower+upper clipped",
+        (true, false) => "lower clipped",
+        (false, true) => "upper clipped",
+        (false, false) => "extents unclipped",
+    }
+    .to_owned();
+    let lower = if low_clipped {
+        "lower extent is clipped at the destination minimum"
+    } else {
+        "lower extent is not clipped"
+    };
+    let upper = if high_clipped {
+        "upper extent is clipped at the destination maximum"
+    } else {
+        "upper extent is not clipped"
+    };
+    let direction = if travel.inverted {
+        "The negative depth inverts modulation direction."
+    } else if effective_depth == 0. {
+        "Zero depth produces no modulation travel."
+    } else {
+        "The positive depth is not inverted."
+    };
+    let accessibility_text = format!(
+        "Static {} modulation range for {}: {} to {} around patch base {}, using accepted effective depth {}. The {}. The {}. {} This is a per-route worst-case bound from canonical source and via ranges before the destination clamp, not live playback; host automation and current source or via values can narrow or shift actual modulation.",
+        travel.polarity.text(),
+        destination,
+        low_text,
+        high_text,
+        base_text,
+        modulation_depth_spoken_text(effective_depth),
+        lower,
+        upper,
+        direction,
+    );
+    Ok(MatrixModulationRangeView {
+        source: source.into(),
+        via: via.map(str::to_owned),
+        destination_key: destination.into(),
+        effective_depth,
+        base_normalized: travel.base,
+        low_normalized: travel.low,
+        high_normalized: travel.high,
+        down: travel.down,
+        up: travel.up,
+        base_text,
+        low_text,
+        high_text,
+        low_clipped,
+        high_clipped,
+        polarity: travel.polarity,
+        inverted: travel.inverted,
+        display_text,
+        direction_display_text,
+        clipping_display_text,
+        accessibility_text,
+    })
+}
+
 /// Editable bipolar route-depth scalar. Exact entry remains canonical
 /// physical-unit `ScalarTransaction` input; hosts must not duplicate parsing.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -306,6 +432,7 @@ pub struct MatrixDepthView {
     pub accessibility_label: String,
     pub accessibility_value: String,
     pub accessibility_help: String,
+    pub range: MatrixModulationRangeView,
     pub bounds: LogicalRect,
     pub focus_order: usize,
 }
@@ -448,13 +575,27 @@ fn field_key(field: RouteField) -> &'static str {
     }
 }
 
+struct MatrixDepthInput<'a> {
+    slot: u64,
+    source: &'a str,
+    via: Option<&'a str>,
+    destination: &'a str,
+    base_depth: f64,
+}
+
 fn matrix_depth(
     draft: &Draft,
-    slot: u64,
-    base_depth: f64,
+    input: MatrixDepthInput<'_>,
     bounds: LogicalRect,
     focus_order: usize,
 ) -> Result<MatrixDepthView, String> {
+    let MatrixDepthInput {
+        slot,
+        source,
+        via,
+        destination,
+        base_depth,
+    } = input;
     let key = format!("matrix.{slot}.depth");
     let control = ScalarControl::bind(draft, &key)
         .ok_or_else(|| format!("Missing Forge matrix depth control {key}"))?;
@@ -463,6 +604,7 @@ fn matrix_depth(
     let physical_value = control
         .plain()
         .ok_or("Forge matrix depth scalar is unavailable")?;
+    let range = matrix_modulation_range(draft, source, via, destination, physical_value)?;
     let preset_depth_text = modulation_depth_signed_text(base_depth);
     let effective_depth_text = modulation_depth_signed_text(physical_value);
     let display_text = modulation_depth_display_text(base_depth, physical_value, depth_overridden);
@@ -500,6 +642,7 @@ fn matrix_depth(
         accessibility_label: format!("Matrix slot {slot} · Depth"),
         accessibility_value,
         accessibility_help,
+        range,
         bounds,
         focus_order,
     })
@@ -587,7 +730,19 @@ pub fn matrix_section_view(
                 row_frame.destination_bounds,
                 base + 2,
             )?,
-            depth: matrix_depth(draft, slot, base_depth, row_frame.depth_bounds, base + 3)?,
+            depth: matrix_depth(
+                draft,
+                MatrixDepthInput {
+                    slot,
+                    source: source.ok_or("Forge matrix route source is unavailable")?,
+                    via,
+                    destination: destination
+                        .ok_or("Forge matrix route destination is unavailable")?,
+                    base_depth,
+                },
+                row_frame.depth_bounds,
+                base + 3,
+            )?,
             depth_detail_bounds: row_frame.depth_detail_bounds,
             remove: button(
                 MatrixButtonAction::RemoveRoute,

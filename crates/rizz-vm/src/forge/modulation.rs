@@ -85,7 +85,7 @@ pub fn modulation_depth_signed_text(depth: f64) -> String {
     format!("{depth:+.3}")
 }
 
-fn modulation_depth_spoken_text(depth: f64) -> String {
+pub(super) fn modulation_depth_spoken_text(depth: f64) -> String {
     let sign = if depth < 0. { "minus" } else { "plus" };
     format!("{sign} {:.3}", depth.abs())
 }
@@ -148,6 +148,46 @@ pub struct ModulationTravel {
     pub high: f64,
 }
 
+/// Static polarity of one route's full source·via amount before depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModulationRangePolarity {
+    Bipolar,
+    Positive,
+    Negative,
+    Zero,
+}
+
+impl ModulationRangePolarity {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Bipolar => "bipolar",
+            Self::Positive => "positive-going",
+            Self::Negative => "negative-going",
+            Self::Zero => "zero",
+        }
+    }
+}
+
+/// Conservative normalized travel produced by one route in isolation.
+///
+/// `amount_low` and `amount_high` are the full static source·via range before
+/// depth. `down` and `up` are the signed normalized offsets after applying
+/// the accepted effective depth but before the destination clamp. This is a
+/// static worst-case bound, never live playback or a second modulation clock.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct RouteModulationTravel {
+    pub low: f64,
+    pub base: f64,
+    pub high: f64,
+    pub amount_low: f64,
+    pub amount_high: f64,
+    pub down: f64,
+    pub up: f64,
+    pub polarity: ModulationRangePolarity,
+    pub inverted: bool,
+}
+
 fn multiply_range((a_lo, a_hi): (f64, f64), (b_lo, b_hi): (f64, f64)) -> (f64, f64) {
     let products = [a_lo * b_lo, a_lo * b_hi, a_hi * b_lo, a_hi * b_hi];
     products
@@ -187,6 +227,61 @@ impl Draft {
         }
     }
 
+    fn modulation_amount_range(&self, source: &str, via: Option<&str>) -> Option<(f64, f64)> {
+        let source = self.modulation_source_range(source)?;
+        let via = match via {
+            Some(via) => self.modulation_source_range(via)?,
+            None => (1., 1.),
+        };
+        Some(multiply_range(source, via))
+    }
+
+    /// Conservative normalized travel bounds produced by one route in
+    /// isolation. `depth` must be the accepted effective physical depth after
+    /// applying any canonical `matrix.N.depth` override. Returns `None` for
+    /// unknown sources, unknown/discrete destinations or non-finite input.
+    pub fn route_modulation_travel(
+        &self,
+        source: &str,
+        via: Option<&str>,
+        destination: &str,
+        depth: f64,
+    ) -> Option<RouteModulationTravel> {
+        if !depth.is_finite() {
+            return None;
+        }
+        let descriptor = V1::get(destination)?;
+        if !matches!(descriptor.taper, Taper::Linear | Taper::Log) {
+            return None;
+        }
+        let base = super::control::position(descriptor, &self.value(destination)?)?;
+        let (amount_low, amount_high) = self.modulation_amount_range(source, via)?;
+        let scaled_lo = depth * amount_low;
+        let scaled_hi = depth * amount_high;
+        let down = scaled_lo.min(scaled_hi);
+        let up = scaled_lo.max(scaled_hi);
+        let polarity = if amount_low == 0. && amount_high == 0. {
+            ModulationRangePolarity::Zero
+        } else if amount_low < 0. && amount_high > 0. {
+            ModulationRangePolarity::Bipolar
+        } else if amount_high <= 0. {
+            ModulationRangePolarity::Negative
+        } else {
+            ModulationRangePolarity::Positive
+        };
+        Some(RouteModulationTravel {
+            low: (base + down).clamp(0., 1.),
+            base,
+            high: (base + up).clamp(0., 1.),
+            amount_low,
+            amount_high,
+            down,
+            up,
+            polarity,
+            inverted: depth < 0.,
+        })
+    }
+
     /// Conservative normalized travel bounds produced by current routes to a
     /// continuous scalar destination. Returns `None` for unknown/discrete
     /// destinations or destinations with no routes.
@@ -202,12 +297,7 @@ impl Draft {
         let base = super::control::position(descriptor, &self.value(destination)?)?;
         let (mut down, mut up) = (0., 0.);
         for route in routes {
-            let source = self.modulation_source_range(route.source)?;
-            let via = match route.via {
-                Some(via) => self.modulation_source_range(via)?,
-                None => (1., 1.),
-            };
-            let (lo, hi) = multiply_range(source, via);
+            let (lo, hi) = self.modulation_amount_range(route.source, route.via)?;
             let scaled_lo = route.depth * lo;
             let scaled_hi = route.depth * hi;
             down += scaled_lo.min(scaled_hi);

@@ -141,34 +141,47 @@ fn matrix_depth_detail(ui: &mut Ui, depth: &MatrixDepthView, width: f32) {
         ui.allocate_exact_size(vec2(width, depth.bounds.height), egui::Sense::hover());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
-        let line_height = 12.;
-        let top = rect.top() + ((rect.height() - line_height * 2.) * 0.5).max(0.);
-        painter.text(
-            pos2(rect.left(), top),
-            egui::Align2::LEFT_TOP,
-            &depth.effective_line_text,
-            theme::mono(9.),
-            theme::TEXT,
-        );
-        painter.text(
-            pos2(rect.left(), top + line_height),
-            egui::Align2::LEFT_TOP,
-            &depth.preset_line_text,
-            theme::mono(9.),
-            theme::TEXT_DIM,
-        );
+        let line_height = 11.;
+        let top = rect.top() + ((rect.height() - line_height * 5.) * 0.5).max(0.);
+        for (index, (text, color)) in [
+            (&depth.effective_line_text, theme::TEXT),
+            (&depth.preset_line_text, theme::TEXT_DIM),
+            (&depth.range.display_text, theme::TEXT),
+            (&depth.range.direction_display_text, theme::TEXT_DIM),
+            (&depth.range.clipping_display_text, theme::TEXT_DIM),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            painter.text(
+                pos2(rect.left(), top + index as f32 * line_height),
+                egui::Align2::LEFT_TOP,
+                text,
+                theme::mono(9.),
+                color,
+            );
+        }
     }
+    let detail_value = format!(
+        "{} · {} · range {} · {} · {}",
+        depth.effective_line_text,
+        depth.preset_line_text,
+        depth.range.display_text,
+        depth.range.direction_display_text,
+        depth.range.clipping_display_text
+    );
+    let detail_description = format!("{} {}", depth.display_text, depth.range.accessibility_text);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::accesskit::Role::Label,
             ui.is_enabled(),
-            depth.accessibility_value.clone(),
+            detail_value.clone(),
         )
     });
     ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_description(depth.display_text.clone());
+        node.set_description(detail_description.clone());
     });
-    response.clone().on_hover_text(&depth.display_text);
+    response.clone().on_hover_text(detail_description);
 }
 
 fn apply_matrix_depth_accessibility(ui: &mut Ui, depth: &MatrixDepthView) {

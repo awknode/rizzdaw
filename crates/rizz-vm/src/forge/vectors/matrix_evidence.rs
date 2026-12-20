@@ -2,10 +2,10 @@
 
 use super::super::control::{Gesture, LogicalRect, ScalarTransaction, rotary_control_begin};
 use super::super::matrix::{
-    MATRIX_SECTION_MAX_ROWS, MATRIX_SECTION_MINIMUM_WIDTH, MatrixSectionView,
-    matrix_section_required_height, matrix_section_view,
+    MATRIX_SECTION_MAX_ROWS, MATRIX_SECTION_MINIMUM_WIDTH, MatrixModulationRangeView,
+    MatrixSectionView, matrix_section_required_height, matrix_section_view,
 };
-use super::super::modulation::RouteField;
+use super::super::modulation::{ModulationRangePolarity, RouteField};
 use super::super::{Draft, Target, json};
 use serde::Serialize;
 
@@ -26,6 +26,15 @@ pub struct MatrixDepthPresentationVectorReport {
     pub overridden_accessibility_value: String,
 }
 
+/// One exact modulation-range witness. The nested view is serialized in full
+/// so consumers can compare endpoint text, normalized positions, clipping,
+/// polarity, inversion and accessibility without reimplementing conversion.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixRangeVectorCase {
+    pub id: &'static str,
+    pub range: MatrixModulationRangeView,
+}
+
 /// Machine-readable evidence for the cohesive modulation-matrix section.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MatrixSectionVectorReport {
@@ -40,6 +49,9 @@ pub struct MatrixSectionVectorReport {
     pub exact_edit_values: [String; 4],
     pub depth_presentation: MatrixDepthPresentationVectorReport,
     pub negative_depth_normalized: f64,
+    pub range_cases: Vec<MatrixRangeVectorCase>,
+    pub invalid_range_depth_edit_rejected: bool,
+    pub invalid_range_depth_edit_preserved: bool,
     pub removal_cleared_route_and_override: bool,
     pub cancel_restored_opening_patch: bool,
     pub depth_cancel_restored_implicit_representation: bool,
@@ -121,6 +133,22 @@ fn hit_geometry_valid(view: &MatrixSectionView) -> bool {
 
 fn route(slot: u64, source: &str, dest: &str, depth: f64) -> serde_json::Value {
     json!({"slot":slot,"source":source,"dest":dest,"depth":depth})
+}
+
+fn matrix_range_case(
+    target: Target,
+    id: &'static str,
+    patch: serde_json::Value,
+) -> Result<MatrixRangeVectorCase, String> {
+    let draft = Draft::new(target, patch)?;
+    let height = matrix_section_required_height(true, 1, true);
+    let view = matrix_section_view(&draft, 300., height)?;
+    let range = view
+        .rows
+        .first()
+        .map(|row| row.depth.range.clone())
+        .ok_or_else(|| format!("matrix range case {id} has no route"))?;
+    Ok(MatrixRangeVectorCase { id, range })
 }
 
 fn invalid_direct_routes_preserve_patch(draft: &mut Draft) -> (bool, bool, bool, bool, bool) {
@@ -229,6 +257,141 @@ pub fn validate_matrix_section_vectors(
     let negative_depth_normalized = edited_row.depth.normalized;
     if (negative_depth_normalized - 0.375).abs() > 1e-9 {
         return Err("matrix bipolar depth normalized mismatch".into());
+    }
+
+    let upper_clip_patch = json!({
+        "version":1,
+        "set":{"filter1.cutoff":0.8,"matrix.1.depth":0.75},
+        "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.2}]
+    });
+    let mut invalid_range_draft = Draft::new(target, upper_clip_patch.clone())?;
+    let invalid_range_before = invalid_range_draft.patch().clone();
+    let mut invalid_range_transaction = ScalarTransaction::begin(&invalid_range_draft, depth_key)
+        .ok_or("missing matrix range depth transaction")?;
+    let invalid_range_depth_edit_rejected = invalid_range_transaction
+        .change(&mut invalid_range_draft, Gesture::Type("2".into()))
+        .is_err();
+    let invalid_range_depth_edit_preserved = invalid_range_draft.patch() == &invalid_range_before;
+    drop(invalid_range_transaction);
+
+    let upper_clip = matrix_range_case(target, "accepted-depth-upper-clip", upper_clip_patch)?;
+    let lower_clip = matrix_range_case(
+        target,
+        "accepted-depth-lower-clip",
+        json!({
+            "version":1,
+            "set":{"filter1.cutoff":0.2,"matrix.1.depth":0.75},
+            "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.2}]
+        }),
+    )?;
+    let inverted = matrix_range_case(
+        target,
+        "inverted-bipolar-route",
+        json!({
+            "version":1,
+            "set":{"osc1.pos":0.5},
+            "route":[{"slot":1,"source":"lfo1","dest":"osc1.pos","depth":-0.25}]
+        }),
+    )?;
+    let zero_depth = matrix_range_case(
+        target,
+        "zero-depth",
+        json!({
+            "version":1,
+            "set":{},
+            "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.0}]
+        }),
+    )?;
+    let range_cases = vec![upper_clip, lower_clip, inverted, zero_depth];
+    let [upper_clip, lower_clip, inverted, zero_depth] = &range_cases[..] else {
+        return Err("matrix range case count mismatch".into());
+    };
+    if upper_clip.range.low_text != "158.87 Hz"
+        || upper_clip.range.high_text != "20.000 kHz"
+        || upper_clip.range.display_text != "158.87Hz–20.000kHz"
+        || upper_clip.range.direction_display_text != "bipolar"
+        || upper_clip.range.clipping_display_text != "upper clipped"
+        || (upper_clip.range.low_normalized - 0.3).abs() > 1e-12
+        || upper_clip.range.high_normalized != 1.
+        || upper_clip.range.low_clipped
+        || !upper_clip.range.high_clipped
+        || (upper_clip.range.effective_depth - 0.5).abs() > 1e-12
+        || upper_clip.range.inverted
+        || upper_clip.range.polarity != ModulationRangePolarity::Bipolar
+        || !upper_clip
+            .range
+            .accessibility_text
+            .contains("accepted effective depth plus 0.500")
+        || !upper_clip
+            .range
+            .accessibility_text
+            .contains("upper extent is clipped at the destination maximum")
+    {
+        return Err(format!(
+            "matrix upper-clipped range mismatch: {:?}",
+            upper_clip.range
+        ));
+    }
+    if lower_clip.range.low_text != "20.00 Hz"
+        || lower_clip.range.high_text != "2.518 kHz"
+        || lower_clip.range.display_text != "20.00Hz–2.518kHz"
+        || lower_clip.range.low_normalized != 0.
+        || (lower_clip.range.high_normalized - 0.7).abs() > 1e-12
+        || (lower_clip.range.effective_depth - 0.5).abs() > 1e-12
+        || lower_clip.range.clipping_display_text != "lower clipped"
+        || !lower_clip.range.low_clipped
+        || lower_clip.range.high_clipped
+        || !lower_clip
+            .range
+            .accessibility_text
+            .contains("lower extent is clipped at the destination minimum")
+    {
+        return Err(format!(
+            "matrix lower-clipped range mismatch: {:?}",
+            lower_clip.range
+        ));
+    }
+    if inverted.range.low_text != "0.250"
+        || inverted.range.high_text != "0.750"
+        || inverted.range.display_text != "0.250–0.750"
+        || inverted.range.direction_display_text != "bipolar inverted"
+        || inverted.range.clipping_display_text != "extents unclipped"
+        || (inverted.range.effective_depth + 0.25).abs() > 1e-12
+        || !inverted.range.inverted
+        || inverted.range.low_clipped
+        || inverted.range.high_clipped
+        || !inverted
+            .range
+            .accessibility_text
+            .contains("The negative depth inverts modulation direction.")
+    {
+        return Err(format!(
+            "matrix inverted range mismatch: {:?}",
+            inverted.range
+        ));
+    }
+    if zero_depth.range.base_text != "1.000 kHz"
+        || zero_depth.range.low_text != "1.000 kHz"
+        || zero_depth.range.high_text != "1.000 kHz"
+        || zero_depth.range.display_text != "1.000kHz–1.000kHz"
+        || zero_depth.range.direction_display_text != "bipolar zero depth"
+        || zero_depth.range.clipping_display_text != "extents unclipped"
+        || zero_depth.range.effective_depth != 0.
+        || zero_depth.range.low_normalized != zero_depth.range.high_normalized
+        || zero_depth.range.low_clipped
+        || zero_depth.range.high_clipped
+        || !zero_depth
+            .range
+            .accessibility_text
+            .contains("Zero depth produces no modulation travel.")
+    {
+        return Err(format!(
+            "matrix zero-depth range mismatch: {:?}",
+            zero_depth.range
+        ));
+    }
+    if !invalid_range_depth_edit_rejected || !invalid_range_depth_edit_preserved {
+        return Err("matrix range invalid depth edit mismatch".into());
     }
 
     let invalid_source_field = draft
@@ -407,6 +570,9 @@ pub fn validate_matrix_section_vectors(
         exact_edit_values,
         depth_presentation,
         negative_depth_normalized,
+        range_cases,
+        invalid_range_depth_edit_rejected,
+        invalid_range_depth_edit_preserved,
         removal_cleared_route_and_override,
         cancel_restored_opening_patch,
         depth_cancel_restored_implicit_representation,
