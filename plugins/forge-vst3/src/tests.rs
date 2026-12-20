@@ -15142,6 +15142,163 @@ fn rizzdaw_native_host_first_attack_expression_last_writer_reset_matches_warm_st
 }
 
 #[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_simultaneous_duplicate_steps_match_split_and_contiguous_abi() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    const FRAMES: usize = 128;
+    const AT: u32 = 64;
+    let patch = expression_first_attack_patch();
+    let state = native_vst3_state_envelope(&interchange_state_bytes(&patch));
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+
+    let run = |host: &mut rizz_plugin_clap::host_service::PluginHostService,
+               maxblock: usize,
+               final_writers: bool| {
+        let instance = rizz_core::PluginInstanceId::new();
+        host.authorize_instrument(instance, FORGE_ID).unwrap();
+        assert_eq!(
+            host.restore_instance(FORGE_ID, "Forge", instance, Some(&state)),
+            rizz_plugin_clap::host_service::RestoreOutcome::Restored
+        );
+        let (mut processor, _) = host.checkout_processor(instance, 48_000, maxblock).unwrap();
+        let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(8);
+        events.note_channel(0, 31, 0, 60, 96);
+        events.parameter(AT, ID_FILTER1_CUTOFF, 0.2);
+        events.parameter(AT, ID_WHEEL, 0.25);
+        if final_writers {
+            events.parameter(AT, ID_FILTER1_CUTOFF, 0.8);
+            events.parameter(AT, ID_WHEEL, 1.);
+        }
+        events.note_channel(120, 31, 0, 60, 0);
+        let mut left = [0.; FRAMES];
+        let mut right = [0.; FRAMES];
+        processor.play(&mut left, &mut right, &events);
+        drop(processor);
+        host.poll();
+        let captured = host.capture_state(instance).unwrap().unwrap();
+        host.remove_instance(instance);
+        ((left.to_vec(), right.to_vec()), captured)
+    };
+
+    let (contiguous, contiguous_state) = run(&mut host, FRAMES, true);
+    let (split, split_state) = run(&mut host, 64, true);
+    assert_eq!(
+        contiguous_state, split_state,
+        "split and contiguous state captures diverged"
+    );
+    let (component, _) = native_loader_state_payloads(&contiguous_state);
+    let captured: serde_json::Value = serde_json::from_slice(component).unwrap();
+    assert_eq!(
+        captured["params"][param_index(ID_FILTER1_CUTOFF).unwrap()]
+            .as_f64()
+            .unwrap(),
+        0.8,
+        "cutoff state capture did not use the last writer"
+    );
+    assert_eq!(
+        captured["params"][WHEEL].as_f64().unwrap(),
+        1.,
+        "wheel state capture did not use the last writer"
+    );
+
+    let initial_cutoff = patch_parameters(&patch)[param_index(ID_FILTER1_CUTOFF).unwrap()];
+    let direct = direct_pressure_slur_render(
+        &patch,
+        &[
+            LiveEvent {
+                sample: 0,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: midi_unit_velocity(96),
+                },
+            },
+            LiveEvent {
+                sample: 120,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+        ],
+        FRAMES,
+        &[
+            (
+                param_index(ID_FILTER1_CUTOFF).unwrap(),
+                &[(63, initial_cutoff), (64, 0.8)][..],
+            ),
+            (WHEEL, &[(63, 0.), (64, 1.)][..]),
+        ],
+    );
+    let preecho = direct_pressure_slur_render(
+        &patch,
+        &[
+            LiveEvent {
+                sample: 0,
+                gate: LiveGate::NoteOn {
+                    lane: 0,
+                    key: 60,
+                    velocity: midi_unit_velocity(96),
+                },
+            },
+            LiveEvent {
+                sample: 120,
+                gate: LiveGate::NoteOff { lane: 0 },
+            },
+        ],
+        FRAMES,
+        &[
+            (
+                param_index(ID_FILTER1_CUTOFF).unwrap(),
+                &[(63, 0.2), (64, 0.8)][..],
+            ),
+            (WHEEL, &[(63, 0.25), (64, 1.)][..]),
+        ],
+    );
+    assert_eq!(
+        stereo_bits(&contiguous),
+        stereo_bits(&direct),
+        "contiguous duplicate steps diverged from exact shared Forge steps"
+    );
+    assert_eq!(
+        stereo_bits(&split),
+        stereo_bits(&direct),
+        "split duplicate steps diverged from exact shared Forge steps"
+    );
+    assert_ne!(
+        stereo_bits(&contiguous),
+        stereo_bits(&preecho),
+        "the fixture cannot detect duplicate first-writer leakage before the step"
+    );
+    assert_eq!(
+        stereo_bits(&contiguous),
+        stereo_bits(&split),
+        "duplicate step encoding depended on whether the ABI run split at the event"
+    );
+    assert!(
+        contiguous
+            .0
+            .iter()
+            .chain(&contiguous.1)
+            .any(|sample| sample.abs() > 0.001),
+        "simultaneous duplicate-step comparison must render audible output"
+    );
+
+    let (first_writer, _) = run(&mut host, FRAMES, false);
+    assert_ne!(
+        stereo_bits(&contiguous),
+        stereo_bits(&first_writer),
+        "the fixture cannot detect first-writer duplicate precedence"
+    );
+    host.poll();
+}
+
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug)]
 struct DryHookNote {
     start: u32,

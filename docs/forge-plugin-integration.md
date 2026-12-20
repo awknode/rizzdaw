@@ -421,6 +421,14 @@ Implemented and covered by the embedded host harness:
   with the warm steady expression state, and a continuously warmed instance.
   Omitting the reset or the final wheel write is render-distinct, so the
   fixture would detect first-writer or missing-reset regressions;
+- simultaneous duplicate-step precedence: with a note already sounding from
+  sample zero, duplicate native cutoff and wheel writes coincide at sample 64
+  and resolve to their last writers (`0.8` and `1`). The actual native Linux
+  host is bit-identical across one contiguous 128-sample ABI run and two
+  64-sample ABI runs, and both match direct shared Forge rendering of the
+  exact step curve. State captured at the end of the coincident-event block is
+  identical across the two run shapes and records the last writer for both
+  controls; first-writer leakage one sample before the step is render-distinct;
 - 124 BPM D minor short-hook dry float fingerprint: the deterministic `hook`
   draft (root 62/D, natural minor, one bar, seed zero, positive note IDs
   40 through 45) is converted with the exact 960-PPQ constant-tempo map and
