@@ -5396,7 +5396,7 @@ mod tests {
         rt.update(|_, tx| tx.focus("browser-rows-viewport", false));
         rt.frame(0.016);
         assert_eq!(
-            rt.presented_focus_key().as_deref(),
+            rt.presented_focus_key(),
             Some("browser-rows-viewport"),
             "focus must be seated in the browser rows before the replacement"
         );
@@ -5446,7 +5446,7 @@ mod tests {
             "cancel must preserve the custom edits"
         );
         assert_eq!(
-            rt.presented_focus_key().as_deref(),
+            rt.presented_focus_key(),
             Some("browser-rows-viewport"),
             "cancel must restore the keyboard focus the dialog interrupted"
         );

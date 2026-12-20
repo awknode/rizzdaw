@@ -4392,19 +4392,25 @@ mod tests {
             .map(str::to_owned)
     }
 
+    fn master_overload() -> Telemetry {
+        Telemetry {
+            master: Some(MeterFrame {
+                target: MeterTarget::Master,
+                peak_l: 1.2,
+                peak_r: 0.5,
+                rms_l: 0.2,
+                rms_r: 0.1,
+            }),
+            ..Telemetry::default()
+        }
+    }
+
     #[test]
     fn measurements_flow_while_stopped_and_repeat_serials_are_ignored() {
         let mut meters = Meters::default();
-        let mut f = Telemetry::default();
         // The transport never plays in this test: live monitor measurement
         // must still reach the bus, because the engine measures regardless.
-        f.master = Some(MeterFrame {
-            target: MeterTarget::Master,
-            peak_l: 1.2,
-            peak_r: 0.5,
-            rms_l: 0.2,
-            rms_r: 0.1,
-        });
+        let mut f = master_overload();
         meters.update(Some(&f));
         assert!(
             meters.buses[&None].clipped(),
@@ -4489,14 +4495,7 @@ mod tests {
     #[test]
     fn device_loss_marks_buses_unavailable_instead_of_showing_stale_levels() {
         let mut meters = Meters::default();
-        let mut f = Telemetry::default();
-        f.master = Some(MeterFrame {
-            target: MeterTarget::Master,
-            peak_l: 1.2,
-            peak_r: 0.5,
-            rms_l: 0.2,
-            rms_r: 0.1,
-        });
+        let mut f = master_overload();
         meters.update(Some(&f));
         assert!(meters.buses[&None].available());
         assert!(meters.buses[&None].clipped());
