@@ -2530,6 +2530,77 @@ mod tests {
     }
 
     #[test]
+    fn inspector_fade_float_owns_focus_across_mixer_blur_and_close() -> anyhow::Result<()> {
+        use crate::float::{Panel, float};
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let mut studio = Studio::new(Score::load(&path, true)?);
+        studio.switch(crate::Page::Mixer);
+        let size = (1280., 720.);
+        let mut rt = rune::AppSpec::without_init("Studio", size, crate::view)
+            .with_state(studio)
+            .headless_runtime(size, Env::new(true, 1.));
+        rt.window_focus(true);
+        rt.frame(0.);
+        let editor = Panel::Editor.key();
+        rt.update(|s, tx| {
+            tx.focus("play", true);
+            float(s, Panel::Editor, tx);
+        });
+        rt.frame(0.016);
+        let open = |w: &mut Runtime<Studio>, text: &str| {
+            w.window_focus(true);
+            w.frame(0.016);
+            w.click("inspector-fade-out");
+            w.frame(0.016);
+            w.update(|_, tx| assert!(tx.focus_within("inspector-fade-out-entry")));
+            w.paste(text);
+            w.frame(0.016);
+        };
+        rt.with_window(editor, |w| open(w, "200")).unwrap();
+        // Main-window deactivation may be delivered after the float opened.
+        rt.frame(0.016);
+        assert!(rt.state.edit.fade_entry.is_some());
+        rt.with_window(editor, |w| {
+            context_key(w, Key::Enter);
+            assert!(w.state.edit.fade_entry.is_none());
+            w.update(|_, tx| assert!(tx.focus_within("inspector-fade-out")));
+        })
+        .unwrap();
+        assert!(rt.state.page == crate::Page::Mixer);
+        let committed = rt.state.song.doc().clone();
+        assert_eq!(
+            committed.tracks()[0].clips()[rt.state.clip]
+                .fade_out()
+                .get(),
+            384
+        );
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.with_window(editor, |w| {
+            open(w, "101");
+            w.window_focus(false);
+            w.frame(0.016);
+            assert!(w.state.edit.fade_entry.is_none());
+            assert!(w.find("inspector-fade-out-entry").is_none());
+            open(w, "102");
+        })
+        .unwrap();
+        // Before the secondary window drains its blur, main Escape must
+        // still leave Mixer rather than consume another window's draft.
+        rt.window_focus(true);
+        rt.update(|_, tx| assert!(tx.focus_within("play")));
+        context_key(&mut rt, Key::Escape);
+        assert!(rt.state.page == crate::Page::Arrange);
+        rt.with_window(editor, |w| open(w, "103")).unwrap();
+        assert!(rt.request_close_window(editor));
+        assert!(!rt.state.layout.float_editor);
+        assert!(rt.state.edit.fade_entry.is_none());
+        assert!(std::sync::Arc::ptr_eq(&committed, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        Ok(())
+    }
+
+    #[test]
     fn inspector_name_rejects_stale_undo_and_accepts_one_edit() -> anyhow::Result<()> {
         let mut rt = inspector_runtime()?;
         rt.frame(0.);

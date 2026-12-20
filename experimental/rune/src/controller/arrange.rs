@@ -358,6 +358,29 @@ impl DocumentController {
         Ok(())
     }
 
+    /// Scheduled PCM frames for the audio inspector. Use the same resident
+    /// buffer as MediaCacheProvider; an unavailable clip isn't scheduled.
+    pub fn audio_clip_frames(&self, clip: &Clip) -> i64 {
+        let map = self.audio.plan.time_map();
+        let rate = map.sample_rate();
+        let Some(media) = self.project().media().get(&clip.media()) else {
+            return 0;
+        };
+        let Some(pcm) = self.audio.cache.get(clip.media(), rate) else {
+            return 0;
+        };
+        // schedule_clip rescales the native offset (half away), not the
+        // remaining duration. The two differ at half-frame boundaries.
+        let native = i128::from(media.native_rate());
+        let offset =
+            (i128::from(clip.source_offset().get()) * i128::from(rate) + native / 2) / native;
+        let src = i64::try_from(offset).unwrap_or(i64::MAX);
+        let frames = i64::try_from(pcm.frames()).unwrap_or(i64::MAX);
+        let span =
+            map.ticks_to_samples(clip.end()).get() - map.ticks_to_samples(clip.start()).get();
+        span.min((frames - src).max(0))
+    }
+
     /// Set both fade lengths in ticks and their shared shape.
     pub fn set_fade(
         &mut self,
@@ -541,6 +564,40 @@ mod tests {
         assert!(ctl.move_selection(&[a, b].into(), 240, 0).is_err());
         assert!(Arc::ptr_eq(ctl.project(), &before));
         assert!(!ctl.undo_stack().can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn inspector_fade_limit_uses_resampled_pcm_and_rounded_native_offset() -> Result<()> {
+        use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+
+        let (_folder, mut ctl, _) = open(|t| {
+            let clip = &mut t["clips"][0];
+            clip["start_ticks"] = json!(17);
+            clip["length_ticks"] = json!(17);
+            clip["source_offset_frames"] = json!(191575);
+        })?;
+        let backend = FakeBackend::new();
+        let mut device = FakeDevice::new("fade", "Fade");
+        device.rates = vec![44_100];
+        device.current_rate = 44_100;
+        backend.add_device(device);
+        backend.set_default(Some("fade"));
+        ctl.audio = crate::controller::Audio::with_backend(
+            ctl.project(),
+            ctl.source(),
+            false,
+            &mut vec![],
+            Box::new(backend),
+        )?;
+        assert_eq!(ctl.render_rate(), 44_100);
+        let clip = &ctl.project().tracks()[0].clips()[0];
+        // [17, 34) spans frames [390, 781), but only 390 remain at EOF.
+        assert_eq!(ctl.audio_clip_frames(clip), 390);
+        let shifted = |offset| clip.as_ref().clone().with_source_offset(Samples(offset));
+        assert_eq!(ctl.audio_clip_frames(&shifted(0)?), 391);
+        // 191600 × 44100 / 48000 = 176032.5, rounded up to 176033.
+        assert_eq!(ctl.audio_clip_frames(&shifted(191600)?), 367);
         Ok(())
     }
 

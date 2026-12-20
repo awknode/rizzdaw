@@ -41,12 +41,22 @@ fn edge_ticks(c: &Clip, edge: FadeEdge) -> i64 {
     }
 }
 
-fn frames(map: &ConstantTempoMap, edge: FadeEdge, start: Ticks, end: Ticks, length: i64) -> i64 {
+fn frames(
+    map: &ConstantTempoMap,
+    edge: FadeEdge,
+    start: Ticks,
+    end: Ticks,
+    length: i64,
+    playable: i64,
+) -> i64 {
     let sample = |at| map.ticks_to_samples(at).get();
+    // schedule_clip rounds each absolute boundary before clamping each
+    // fade independently to the PCM span that survives the source cut.
     match edge {
         FadeEdge::In => sample(start + Ticks(length)) - sample(start),
         FadeEdge::Out => sample(end) - sample(end - Ticks(length)),
     }
+    .min(playable)
 }
 
 struct Preview {
@@ -77,11 +87,28 @@ fn selected(s: &Studio) -> Option<&Clip> {
 
 const STALE: &str = "Clip or clock changed · reopen the fade";
 
+fn can_edit(s: &Studio, floating: bool) -> bool {
+    floating == s.layout.float_editor
+        && (floating || s.page == crate::Page::Arrange)
+        && !s.lost
+        && !s.automation.active()
+        && s.prompt.is_none()
+        && s.forge.replace.is_none()
+        && !s.dock.modal()
+}
+
+fn return_focus(tx: &mut rune::Tx, floating: bool, edge: FadeEdge) {
+    let key = match (floating, edge) {
+        (false, _) => "arrangement",
+        (true, FadeEdge::In) => "inspector-fade-in",
+        (true, FadeEdge::Out) => "inspector-fade-out",
+    };
+    tx.focus(key, true);
+}
+
 fn preview(s: &Studio, entry: &FadeEntry) -> Result<Preview, &'static str> {
     let c = selected(s).ok_or(STALE)?;
-    if s.lost
-        || s.page != crate::Page::Arrange
-        || s.automation.active()
+    if !can_edit(s, entry.floating)
         || !Arc::ptr_eq(s.song.doc(), &entry.snapshot)
         || entry.revision != s.song.ctl.document_revision()
         || entry.clip != c.id()
@@ -106,7 +133,14 @@ fn preview(s: &Studio, entry: &FadeEntry) -> Result<Preview, &'static str> {
     Ok(Preview {
         ends,
         ticks: n,
-        frames: frames(&map, entry.edge, c.start(), c.end(), n),
+        frames: frames(
+            &map,
+            entry.edge,
+            c.start(),
+            c.end(),
+            n,
+            s.song.ctl.audio_clip_frames(c),
+        ),
         rate: entry.rate,
     })
 }
@@ -127,13 +161,13 @@ fn submit(s: &mut Studio, tx: &mut rune::Tx) {
                     plan.frames,
                     plan.rate
                 );
-                tx.focus("arrangement", true);
+                return_focus(tx, entry.floating, entry.edge);
                 return;
             }
         }
         Err(STALE) => {
             s.notice = STALE.into();
-            tx.focus("arrangement", true);
+            return_focus(tx, entry.floating, entry.edge);
             return;
         }
         Err(reason) => s.notice = reason.into(),
@@ -145,12 +179,19 @@ fn submit(s: &mut Studio, tx: &mut rune::Tx) {
 pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
     let u = p.scale;
     let clip = c.id();
+    let floating = s.layout.float_editor;
     let revision = s.song.ctl.document_revision();
     let mut row = el().size(245. * u, 26. * u);
-    if let Some(entry) = s.edit.fade_entry.as_ref().filter(|e| e.clip == clip) {
+    if let Some(entry) = s
+        .edit
+        .fade_entry
+        .as_ref()
+        .filter(|e| e.clip == clip && e.floating == floating)
+    {
         let edge = entry.edge;
         let suffix = if edge == FadeEdge::In { "in" } else { "out" };
-        let matches = move |e: &FadeEntry| e.clip == clip && e.edge == edge;
+        let matches =
+            move |e: &FadeEntry| e.clip == clip && e.edge == edge && e.floating == floating;
         let plan = preview(s, entry);
         let invalid = plan.is_err() || entry.error;
         let caption = match plan {
@@ -163,6 +204,7 @@ pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
             p.accent
         };
         return row
+            .key("inspector-fade-editor")
             .child(
                 p.label(format!("{suffix} ms"), 10., 600., p.dim)
                     .absolute(0., 6. * u),
@@ -185,18 +227,24 @@ pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
                         entry.error = false;
                         Some(&mut entry.edit)
                     })
-                    .on_submit(submit)
+                    .on_submit(move |s: &mut Studio, tx| {
+                        if s.edit.fade_entry.as_ref().is_some_and(matches) {
+                            submit(s, tx);
+                        }
+                    })
                     .on_focus_change(move |s: &mut Studio, focused, _| {
                         if !focused && s.edit.fade_entry.as_ref().is_some_and(matches) {
                             s.edit.fade_entry = None;
                         }
                     })
                     .on_key_preview(move |s: &mut Studio, event, tx: &mut rune::Tx| {
-                        if event.key != rune::Key::Escape {
+                        if event.key != rune::Key::Escape
+                            || !s.edit.fade_entry.as_ref().is_some_and(matches)
+                        {
                             return false;
                         }
                         s.edit.fade_entry = None;
-                        tx.focus("arrangement", true);
+                        return_focus(tx, floating, edge);
                         true
                     })
                     .absolute(40. * u, 0.),
@@ -214,15 +262,19 @@ pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
     let Ok(map) = ConstantTempoMap::new(s.song.doc().tempo(), rate) else {
         return row;
     };
+    let playable = s.song.ctl.audio_clip_frames(c);
     for (edge, suffix, x) in [(FadeEdge::In, "in", 63.), (FadeEdge::Out, "out", 155.)] {
         let n = edge_ticks(c, edge);
-        let span = frames(&map, edge, c.start(), c.end(), n);
+        let span = frames(&map, edge, c.start(), c.end(), n, playable);
         let ms = span as f64 * 1000. / f64::from(rate);
         // Seed from the tick length, not the rounded frame readout. A
         // submit without typing must round-trip at every session rate.
         let seed = n as f64 * 60000. / (rizz_core::PPQ as f64 * s.song.doc().tempo().get());
         row = row.child(
             el().key(format!("inspector-fade-{suffix}"))
+                .focusable(true)
+                .focus_ring(2., 1., p.ink)
+                .disabled(!can_edit(s, floating))
                 .size(86. * u, 22. * u)
                 .radius(3.)
                 .fill(p.bg)
@@ -236,7 +288,8 @@ pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
                         .truncate(),
                 )
                 .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
-                    if s.song.ctl.document_revision() != revision
+                    if !can_edit(s, floating)
+                        || s.song.ctl.document_revision() != revision
                         || s.song.ctl.render_rate() != rate
                         || selected(s).is_none_or(|c| c.id() != clip)
                     {
@@ -251,6 +304,7 @@ pub(super) fn row(p: &Palette, s: &Studio, c: &Clip) -> El {
                         rate,
                         clip,
                         edge,
+                        floating,
                         edit,
                         error: false,
                     });
@@ -289,6 +343,10 @@ fn inspector_fade_decimal_half_ticks_and_rounded_endpoints() {
     // At 44.1 kHz the edges are 345, 368 and 390. The two one-tick
     // fades touch and must consume exactly 45 frames, not 2 × 23.
     let map = ConstantTempoMap::new(tempo, 44_100).unwrap();
-    assert_eq!(frames(&map, FadeEdge::In, Ticks(15), Ticks(17), 1), 23);
-    assert_eq!(frames(&map, FadeEdge::Out, Ticks(15), Ticks(17), 1), 22);
+    assert_eq!(frames(&map, FadeEdge::In, Ticks(15), Ticks(17), 1, 45), 23);
+    assert_eq!(frames(&map, FadeEdge::Out, Ticks(15), Ticks(17), 1, 45), 22);
+    for edge in [FadeEdge::In, FadeEdge::Out] {
+        assert_eq!(frames(&map, edge, Ticks(17), Ticks(34), 17, 391), 391);
+        assert_eq!(frames(&map, edge, Ticks(17), Ticks(34), 17, 390), 390);
+    }
 }

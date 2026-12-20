@@ -876,7 +876,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .on_window_focus(|s: &mut Studio, focused, tx| {
             if !focused {
                 let editing = s.edit.rename_entry.take().is_some();
-                let fading = s.edit.fade_entry.take().is_some();
+                let fading = s.edit.cancel_fade(false);
                 if s.edit.context.is_open() {
                     edit::ctxmenu::close(s);
                     tx.instant();
@@ -951,7 +951,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 if notes::dismiss_entry(s, tx) {
                     return true;
                 }
-                if s.edit.fade_entry.take().is_some() {
+                if tx.focus_within("inspector-fade-editor") && s.edit.cancel_fade(false) {
                     tx.focus("arrangement", true);
                     tx.instant();
                     return true;

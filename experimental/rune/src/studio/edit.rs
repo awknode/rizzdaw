@@ -43,8 +43,18 @@ pub(super) struct FadeEntry {
     pub rate: u32,
     pub clip: rizz_core::ClipId,
     pub edge: FadeEdge,
+    pub floating: bool,
     pub edit: rune::TextEdit,
     pub error: bool,
+}
+
+impl State {
+    // Shared windows retain independent focus, but share one inspector draft.
+    pub(super) fn cancel_fade(&mut self, floating: bool) -> bool {
+        self.fade_entry
+            .take_if(|e| e.floating == floating)
+            .is_some()
+    }
 }
 
 /// Whether the hovered browser payload becomes a timed clip or applies to the

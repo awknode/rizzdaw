@@ -190,6 +190,12 @@ fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         Panel::Editor,
         super::bottom::editor_pub(s, &p, w, h - 32.),
     )
+    .on_window_focus(|s: &mut Studio, focused, tx| {
+        // Native deactivation retains the text field's logical focus in Rune.
+        if !focused && s.edit.cancel_fade(true) {
+            tx.instant();
+        }
+    })
 }
 
 fn browser_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
@@ -275,6 +281,7 @@ fn close_devices(s: &mut Studio, _tx: &mut Tx) {
     s.layout.mark();
 }
 fn close_editor(s: &mut Studio, _tx: &mut Tx) {
+    s.edit.cancel_fade(true);
     Panel::Editor.set_floated(s, false);
     s.layout.mark();
 }
