@@ -473,3 +473,84 @@ fn tailcut_pre_key_times_attack_and_release_without_leaking_into_the_return() {
         compare_drain(&score, &plan, &silent);
     }
 }
+
+// Keep a limiter on either side of the compressor. The detector needs
+// alignment at the middle insert, not at either end of the chain.
+fn insert_key(following: bool, tap: Tap, late_key: bool) -> Fixture {
+    use crate::mix::v2::DeviceKey;
+    let mut f = keyed(following, tap, crate::plan::VOLUME_FLOOR_DB, late_key);
+    let mut tracks = f.doc.tracks().to_vec();
+    let mut patch = Patch::read(&tracks[0]).unwrap();
+    let key = patch.duck_from.take().unwrap();
+    patch.duck = Duck::default();
+    let id = DeviceId::new();
+    patch.device_keys.push(DeviceKey {
+        device: id,
+        source: key,
+        tap,
+    });
+    let compressor = DeviceSlot::new(id, DeviceKind::Builtin(BuiltinKind::Compressor)).with_params(
+        ParamValues::new()
+            .with("key", 1.)
+            .with("threshold_db", -24.)
+            .with("knee_db", 0.)
+            .with("ratio", 4.)
+            .with("attack_ms", 2.)
+            .with("release_ms", 10.),
+    );
+    let mut group = tracks[0].as_ref().clone();
+    let mut chain = group.devices().to_vec();
+    chain.push(Arc::new(compressor));
+    chain.push(super::super::device(BuiltinKind::Limiter));
+    group = group.with_devices(chain);
+    tracks[0] = Arc::new(patch.apply(&group).unwrap());
+    f.doc = f.doc.with_tracks(tracks);
+    f
+}
+
+#[test]
+fn tailcut_insert_key_aligns_at_compressor_and_recovers_after_the_cut() {
+    assert!(alloc_guard::is_installed());
+    for (late_key, latency) in [(false, 384), (true, 512)] {
+        let score = insert_key(true, Tap::PreFader, late_key);
+        let plan = score.plan(BLOCK);
+        assert!(plan.report().is_clean(), "{:?}", plan.report());
+        assert_eq!(plan.output_latency(), latency);
+        let frames = CUT + latency + TAIL;
+        let oracle = |tap| {
+            insert_key(false, tap, late_key)
+                .oracle(BLOCK)
+                .render(frames)
+        };
+        let audible = oracle(Tap::PreFader);
+        let flat = oracle(Tap::PostFader);
+        let first = CUT - 300 + latency;
+        let cut = CUT + latency;
+        assert!(audible.0.iter().all(|&x| x == 0.));
+        assert_eq!(audible.1[..first], flat.1[..first]);
+        assert!(flat.1[first] > 0.01 && audible.1[first] < flat.1[first]);
+        // External peak 0.25, hard knee, 4:1 ratio, attack 96 samples.
+        let target = (20. * 0.25_f64.log10() + 24.) * -0.75;
+        let gain = |at: usize| 20. * f64::from(audible.1[at] / flat.1[at]).log10();
+        for n in [1, 96, 300] {
+            let db = target * (1. - (-(n as f64) / 96.).exp());
+            assert!((gain(first + n - 1) - db).abs() < 0.001);
+        }
+        assert!(gain(cut + 480) < -3.);
+        assert!(gain(cut + 4800).abs() < 0.01);
+        compare_drain(&score, &plan, &audible);
+
+        // A post-fader route must remain ineligible for speculative
+        // exchange even though it no longer requires a second plane.
+        let mut changed = score;
+        let mut tracks = changed.doc.tracks().to_vec();
+        let mut patch = Patch::read(&tracks[0]).unwrap();
+        patch.device_keys[0].tap = Tap::PostFader;
+        tracks[0] = Arc::new(patch.apply(&tracks[0]).unwrap());
+        changed.doc = changed.doc.with_tracks(tracks);
+        assert!(Drain::new(&changed, &plan, CUT as i64, TAIL).is_none());
+        let post = changed.plan(BLOCK);
+        assert!(Graph::try_new(&changed, &post).is_err());
+        compare_drain(&changed, &post, &flat);
+    }
+}

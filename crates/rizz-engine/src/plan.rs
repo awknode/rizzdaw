@@ -272,6 +272,9 @@ pub(crate) struct DeviceInfo {
     pub(crate) sig: DeviceSig,
     pub(crate) crush_owner: Option<TrackId>,
     pub(crate) key_peak: Option<Box<crate::key_peak::KeyPeak>>,
+    // The independent drain fixture cannot borrow a running InsertKey.
+    #[cfg(test)]
+    pub(crate) compiled_key_tap: Option<Tap>,
     pub(crate) enabled: bool,
     pub(crate) latency: u32,
     pub(crate) has_instance: bool,
@@ -1496,6 +1499,10 @@ impl Compiler<'_> {
                         key.source,
                         self.config.sample_rate,
                     )));
+                    #[cfg(test)]
+                    {
+                        d.compiled_key_tap = Some(key.tap);
+                    }
                     rt.key = Some(Box::new(InsertKey {
                         input: Input {
                             source,
@@ -1904,6 +1911,8 @@ impl Compiler<'_> {
                 sig,
                 crush_owner,
                 key_peak: None,
+                #[cfg(test)]
+                compiled_key_tap: None,
                 enabled: slot.enabled(),
                 latency,
                 has_instance,

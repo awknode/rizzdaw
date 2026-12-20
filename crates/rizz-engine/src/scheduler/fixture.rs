@@ -5,7 +5,7 @@
 
 use crate::mix::{Graph, Role, dsp::Channel, v2::Tap};
 use crate::plan::{
-    DeviceInfo, DeviceProc, DeviceRt, DeviceSig, Input, MasterRt, RtState, TrackRt,
+    DeviceInfo, DeviceProc, DeviceRt, DeviceSig, Input, InsertKey, MasterRt, RtState, TrackRt,
     volume_to_linear,
 };
 use crate::rt::{LinearSmoother, MeterAcc, PositionHistory, StereoDelay};
@@ -79,7 +79,7 @@ fn build(doc: &Document, plan: &RenderPlan, drain: bool) -> Result<RtState, &'st
         if t.devices.iter().any(|d| !d.modulation.is_empty()) {
             return Err("modulated devices require serial source history");
         }
-        if !route.keys.is_empty() {
+        if !drain && !route.keys.is_empty() {
             return Err("worker fixtures require unkeyed inserts");
         }
         if t.id != doc.tracks()[route.document_index].id() {
@@ -99,10 +99,59 @@ fn build(doc: &Document, plan: &RenderPlan, drain: bool) -> Result<RtState, &'st
         } else {
             n
         };
+        let mut devices = t
+            .devices
+            .iter()
+            .map(device)
+            .collect::<Result<Vec<_>, _>>()?;
+        // Insert keys align *before* the keyed device. A late key shifts
+        // every subsequent insert; do not charge that wait a second time
+        // at the channel detector after the chain.
+        let mut signal = arrivals[i];
+        let mut connected = 0;
+        for (info, state) in t.devices.iter().zip(&mut devices) {
+            if let Some(&(source, key)) = route.keys.iter().find(|(_, k)| k.device == info.id) {
+                if source >= i
+                    || !matches!(
+                        info.sig,
+                        DeviceSig::Builtin(rizz_core::BuiltinKind::Compressor)
+                    )
+                {
+                    return Err("expected predecessor and native compressor");
+                }
+                let predecessor = &plan.tracks[source];
+                let key_at = predecessor.departure;
+                if key.source != predecessor.id
+                    || info.key_peak.as_ref().map(|peak| peak.read().0) != Some(key.source)
+                    || info.compiled_key_tap != Some(key.tap)
+                    || (key.tap == Tap::PreFader && !predecessor.pre)
+                    || info.arrival != signal.max(key_at)
+                {
+                    return Err("compiled insert key mismatch");
+                }
+                state.key = Some(Box::new(InsertKey {
+                    tap: key.tap,
+                    input: Input {
+                        source,
+                        gain: 1.,
+                        delay: StereoDelay::new(info.arrival - key_at),
+                    },
+                    main_delay: StereoDelay::new(info.arrival - signal),
+                }));
+                connected += 1;
+            } else if info.key_peak.is_some() || info.arrival != signal {
+                return Err("unaccounted insert dependency");
+            }
+            signal = info.arrival + info.latency as usize;
+        }
+        let side_at = route.side.map_or(0, |j| plan.tracks[j].departure);
+        if connected != route.keys.len() || signal.max(side_at) != t.departure {
+            return Err("compiled channel arrival mismatch");
+        }
         tracks.push(TrackRt {
             modulation: None,
             forge: None,
-            devices: t.devices.iter().map(device).collect::<Result<_, _>>()?,
+            devices,
             l: vec![0.; frames].into_boxed_slice(),
             r: vec![0.; frames].into_boxed_slice(),
             vol: volume(&t.mix),
@@ -117,7 +166,7 @@ fn build(doc: &Document, plan: &RenderPlan, drain: bool) -> Result<RtState, &'st
             // Like Compiler::connect, do not retain a delay for an absent
             // source: process_graph skips that line until clips return.
             clip_delay: StereoDelay::new(if t.clips.is_empty() { 0 } else { arrivals[i] }),
-            signal_delay: StereoDelay::new(t.departure - arrivals[i] - t.latency as usize),
+            signal_delay: StereoDelay::new(t.departure - signal),
             side: route.side.map(|source| Input {
                 source,
                 gain: 1.,
