@@ -7,15 +7,31 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Clone, Copy)]
 enum Edit {
     Pitch(i16),
     Drag {
         index: usize,
-        from: Anchor,
-        to: Anchor,
+        changes: Box<[(Anchor, Anchor)]>,
         pitch: Option<i16>,
     },
+}
+
+impl Edit {
+    fn drag(
+        index: usize,
+        changes: &[(Anchor, Anchor)],
+        pitch: Option<i16>,
+    ) -> Result<Self, &'static str> {
+        // Reject an unrepresentable gesture before copying any coordinates.
+        if changes.is_empty() || changes.len() > 8usize.saturating_sub(index) {
+            return Err("Invalid marker range");
+        }
+        Ok(Self::Drag {
+            index,
+            changes: changes.into(),
+            pitch,
+        })
+    }
 }
 
 // Identity rather than a hash of the markers: Undo and a device round trip
@@ -136,16 +152,14 @@ impl<'a> Work<'a> {
                 Edit::Pitch(cents) => base.repitch_while(cents, limit, &mut proceed),
                 Edit::Drag {
                     index,
-                    from,
-                    to,
+                    changes,
                     pitch: None,
                 } => base
-                    .move_anchor(index, from, to)
+                    .move_anchors(index, &changes)
                     .and_then(|candidate| candidate.finish_while(&base, limit, &mut proceed)),
                 Edit::Drag {
                     index,
-                    from,
-                    to,
+                    changes,
                     pitch: Some(cents),
                 } => {
                     // The new source edge may collapse at the *old* pitch.
@@ -154,7 +168,7 @@ impl<'a> Work<'a> {
                     let mut layout = base.phrase.clone();
                     layout.pitched = None;
                     Revision::new(layout)
-                        .move_anchor(index, from, to)
+                        .move_anchors(index, &changes)
                         .and_then(|next| {
                             base.convert_layout(next.phrase, cents, limit, &mut proceed)
                         })
@@ -175,11 +189,87 @@ fn layout(input: &DecodedBuffer) -> Phrase<'_> {
 }
 
 fn drag(out: usize) -> Edit {
-    Edit::Drag {
-        pitch: None,
-        index: 0,
-        from: FROM,
-        to: Anchor { file: 4100, out },
+    Edit::drag(0, &[(FROM, Anchor { file: 4100, out })], None).unwrap()
+}
+
+#[test]
+fn beatcut_mailbox_adjacent_moves_cross_old_edges_without_intermediate_prints() {
+    let left: Vec<_> = (0..4879)
+        .map(|i| (i * 17 % 251) as f32 / 256. - 0.5)
+        .collect();
+    let right = left.iter().rev().copied().collect();
+    let input = DecodedBuffer::new(vec![left, right], 44_100).unwrap();
+    for reverse in [false, true] {
+        let anchor = |at: usize, out| Anchor {
+            file: if reverse { 5038 - at } else { 37 + at },
+            out,
+        };
+        let a = anchor(1000, 1000);
+        let b = anchor(1800, 2300);
+        let c = anchor(2750, 3300);
+        let d = anchor(4001, 4500);
+        let x = anchor(3000, 1800);
+        let y = anchor(3500, 2200);
+        let layout = |middle, next| {
+            let mut p = Phrase::prepare(
+                &input,
+                37..5038,
+                6000,
+                reverse,
+                Mode::Beats,
+                &[a, middle, next, d],
+            )
+            .unwrap();
+            p.slices[0].fraction = Some(200);
+            p.slices[3].fraction = Some(800);
+            p.with_pitch(1200).unwrap()
+        };
+        let mut owner = Mailbox::new(layout(b, c), 192_000);
+        let old = [0, 1, 2, 3, 4].map(|i| Arc::downgrade(owner.current.render(i).unwrap()));
+        let clock = Arc::downgrade(&owner.current.phrase.pitched.as_ref().unwrap().pcm);
+        let cursor = owner.cursor.clone();
+        // Neither order of two single moves works: one crosses the old
+        // source edge, the other crosses the old destination edge.
+        assert!(owner.current.move_anchor(1, b, x).is_err());
+        assert!(owner.current.move_anchor(2, c, y).is_err());
+        assert!(Edit::drag(0, &[], None).is_err());
+        assert!(Edit::drag(usize::MAX, &[(b, x)], None).is_err());
+        assert!(Edit::drag(1, &[(b, x); 8], None).is_err());
+        for (from, to, reason) in [
+            (y, c, "Anchor moved"),
+            (c, anchor(2999, 2200), "Source move collapses a neighbor"),
+            (c, anchor(3500, 1803), "Anchor would collapse a neighbor"),
+            (c, anchor(3006, 2200), "Pitch shift collapses a warp slice"),
+        ] {
+            let bad = Edit::drag(1, &[(b, x), (from, to)], None).unwrap();
+            assert!(owner.request(&cursor, bad));
+            let ready = owner
+                .take()
+                .unwrap()
+                .run(|_| panic!("rejected group rendered"));
+            assert_eq!(owner.publish(ready), Err(reason));
+            assert!(old.iter().all(|p| p.strong_count() == 1));
+        }
+        let group = Edit::drag(0, &[(a, a), (b, x), (c, y), (d, d)], None).unwrap();
+        assert!(owner.request(&cursor, group));
+        let mut printed = Vec::new();
+        let ready = owner.take().unwrap().run(|stage| match stage {
+            Stage::Slice(i) => printed.push(i),
+            Stage::Prepare | Stage::Convert => panic!("drag reconverted the source"),
+            _ => {}
+        });
+        owner.publish(ready).unwrap();
+        assert_eq!(printed, [1, 2, 3]);
+        assert_eq!(old.each_ref().map(|p| p.strong_count()), [1, 0, 0, 0, 1]);
+        assert_eq!(clock.strong_count(), 1);
+        let cold = layout(x, y);
+        assert_eq!(owner.current.phrase.slices, cold.slices);
+        for i in 0..5 {
+            assert_eq!(
+                &**owner.current.prints[i].as_ref().unwrap(),
+                cold.render(i).unwrap().as_slice()
+            );
+        }
     }
 }
 
@@ -197,12 +287,7 @@ fn beatcut_mailbox_joint_pitch_and_anchor_only_validate_the_final_clock() {
     let cursor = owner.cursor.clone();
     let previous = Arc::downgrade(owner.current.prints[0].as_ref().unwrap());
     let to = Anchor { file: 6, out: 12 };
-    let paired = |pitch| Edit::Drag {
-        index: 0,
-        from: FROM,
-        to,
-        pitch,
-    };
+    let paired = |pitch| Edit::drag(0, &[(FROM, to)], pitch).unwrap();
     // At +12 semitones the first six source frames collapse to three.
     // At -12 they cover twelve. A drag followed by a pitch request would
     // reject this valid final geometry; the reverse order prints twice.

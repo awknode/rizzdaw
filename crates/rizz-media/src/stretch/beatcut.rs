@@ -401,46 +401,73 @@ impl<'a> Revision<'a> {
         expected: Anchor,
         to: Anchor,
     ) -> Result<Self, &'static str> {
-        let Some([left, right, ..]) = self.phrase.slices.get(index..) else {
+        self.move_anchors(index, &[(expected, to)])
+    }
+
+    // Contiguous playback-order edges, each relative to the same published
+    // revision. A shifted edge may cross an old neighbor that is also moving.
+    // Only the final native and converted intervals can own samples.
+    fn move_anchors(
+        &self,
+        index: usize,
+        changes: &[(Anchor, Anchor)],
+    ) -> Result<Self, &'static str> {
+        let Some(region) = self.phrase.slices.get(index..) else {
             return Err("Missing interior anchor");
         };
-        let (low, old, high) = if self.phrase.reverse {
-            (right.file.start, left.file.start, left.file.end)
-        } else {
-            (left.file.start, left.file.end, right.file.end)
-        };
-        if expected.file != old || expected.out != left.out.end {
-            return Err("Anchor moved");
+        if changes.is_empty() || changes.len() >= region.len() {
+            return Err("Missing interior anchor");
         }
-        if to == expected {
-            return Ok(self.clone());
-        }
-        if to.out.saturating_sub(left.out.start) < 4 || right.out.end.saturating_sub(to.out) < 4 {
-            return Err("Anchor would collapse a neighbor");
-        }
-        let file = to.file;
-        if file != old && (file.saturating_sub(low) < 4 || high.saturating_sub(file) < 4) {
-            return Err("Source move collapses a neighbor");
+        for (left, (expected, _)) in region.iter().zip(changes) {
+            let file = if self.phrase.reverse {
+                left.file.start
+            } else {
+                left.file.end
+            };
+            if expected.file != file || expected.out != left.out.end {
+                return Err("Anchor moved");
+            }
         }
         let mut edited = self.clone();
-        edited.prints[index..=index + 1].fill(None);
-        edited.phrase.slices[index].out.end = to.out;
-        edited.phrase.slices[index + 1].out.start = to.out;
-        // A click without motion must not turn a fractional marker into a
-        // file anchor: it could shift the converted edge by a sample.
-        if file == old {
-            return Ok(edited);
+        let mut moved_source = false;
+        for (offset, &(from, to)) in changes.iter().enumerate() {
+            if from == to {
+                continue;
+            }
+            let i = index + offset;
+            edited.prints[i..=i + 1].fill(None);
+            let slices = &mut edited.phrase.slices;
+            slices[i].out.end = to.out;
+            slices[i + 1].out.start = to.out;
+            // Destination-only edits retain the original fractional clock.
+            if from.file == to.file {
+                continue;
+            }
+            moved_source = true;
+            if self.phrase.reverse {
+                slices[i].file.start = to.file;
+                slices[i + 1].file.end = to.file;
+            } else {
+                slices[i].file.end = to.file;
+                slices[i + 1].file.start = to.file;
+            }
+            slices[i].fraction = None;
         }
-        let phrase = &mut edited.phrase;
-        if phrase.reverse {
-            phrase.slices[index].file.start = file;
-            phrase.slices[index + 1].file.end = file;
-        } else {
-            phrase.slices[index].file.end = file;
-            phrase.slices[index + 1].file.start = file;
+        for (old, new) in region
+            .iter()
+            .zip(&edited.phrase.slices[index..=index + changes.len()])
+        {
+            if new.out.len() < 4 {
+                return Err("Anchor would collapse a neighbor");
+            }
+            // Pitched legacy slices can be shorter than four native frames.
+            if new.file != old.file && new.file.len() < 4 {
+                return Err("Source move collapses a neighbor");
+            }
         }
-        phrase.slices[index].fraction = None;
-        edited.refresh_edges()?;
+        if moved_source {
+            edited.refresh_edges()?;
+        }
         Ok(edited)
     }
 
