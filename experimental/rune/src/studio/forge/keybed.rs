@@ -362,7 +362,7 @@ pub(super) fn view(s: &Studio, e: &super::editor::Editor, t: Tokens, w: f32) -> 
             eligible(s),
             |_| {},
         )
-        .on_press(|s: &mut Studio, tx| {
+        .on_press(|s: &mut Studio, tx: &mut Tx| {
             if eligible(s) && typing::begin(s, tx) {
                 perform(s, |model| model.set_pedal(!model.pedal()));
                 tx.instant();
