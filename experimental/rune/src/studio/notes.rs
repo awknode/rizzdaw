@@ -1317,7 +1317,7 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         "notes-edge" => {
             show_edge(s);
             tx.instant();
-            return true;
+            true
         }
         "notes-clip-prev" | "notes-clip-next" => {
             navigation::jump(s, key == "notes-clip-next");
