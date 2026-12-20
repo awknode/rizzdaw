@@ -16,6 +16,8 @@ struct Slice {
     // not ownership of the sample at a boundary. May include virtual silence.
     file: Range<usize>,
     out: Range<usize>,
+    // Playback-order end in original thousandths, until explicitly moved.
+    fraction: Option<u16>,
 }
 
 #[derive(Clone)]
@@ -31,8 +33,9 @@ struct Phrase<'a> {
 // Worker-owned only. All slices share one filter history and its compensated
 // output clock. The original file spans remain available for subsequent edits.
 struct PitchClock {
-    pcm: Vec<Box<[f32]>>,
+    pcm: Arc<[Box<[f32]>]>,
     edges: Vec<usize>,
+    rate: u32,
 }
 
 impl<'a> Phrase<'a> {
@@ -43,6 +46,18 @@ impl<'a> Phrase<'a> {
         reverse: bool,
         mode: Mode,
         anchors: &[Anchor],
+    ) -> Result<Self, &'static str> {
+        Self::layout(source, trim, target, reverse, mode, anchors, false)
+    }
+
+    fn layout(
+        source: &'a DecodedBuffer,
+        trim: Range<usize>,
+        target: usize,
+        reverse: bool,
+        mode: Mode,
+        anchors: &[Anchor],
+        legacy_pitched: bool,
     ) -> Result<Self, &'static str> {
         let allowed = 16..=16_000_000;
         if !allowed.contains(&trim.len())
@@ -76,12 +91,16 @@ impl<'a> Phrase<'a> {
             if file.start < trim.start
                 || file.end > trim.end
                 || out.end > target
-                || file.len() < 4
+                || file.len() < if legacy_pitched { 1 } else { 4 }
                 || out.len() < 4
             {
-                return Err("Each anchor must leave at least four frames on both axes");
+                return Err("Invalid anchor or insufficient slice length");
             }
-            slices.push(Slice { file, out });
+            slices.push(Slice {
+                file,
+                out,
+                fraction: None,
+            });
             prev = next;
         }
         let real = trim.start..trim.end.min(source.frames());
@@ -136,46 +155,62 @@ impl<'a> Phrase<'a> {
                 }
             })
             .collect();
-        let phrase = Self::prepare(
+        let mut phrase = Self::layout(
             source,
             trim,
             target,
             settings.reverse,
             settings.mode,
             &anchors,
+            settings.pitch_cents() != 0,
         )?;
         // A legacy marker is a fraction of the full resampled buffer, not
         // a rounded file-frame offset. Never round the same marker twice.
-        phrase.with_pitch(settings.pitch_cents(), Some(&settings.markers))
+        for (slice, marker) in phrase.slices.iter_mut().zip(&settings.markers) {
+            slice.fraction = Some(marker.source);
+        }
+        phrase.with_pitch(settings.pitch_cents())
     }
 
-    fn with_pitch(mut self, cents: i16, legacy: Option<&[Marker]>) -> Result<Self, &'static str> {
-        if cents.unsigned_abs() > 1299 || legacy.is_some_and(|m| m.len() + 1 != self.slices.len()) {
-            return Err("Invalid pitch or marker count");
+    // At most 16 million input frames and 34 million converted frames.
+    // Compare both neighbors after conversion, before doing any PCM work.
+    fn pitch_edges(&self, frames: usize, rate: u32) -> Result<Vec<usize>, &'static str> {
+        let mut edges = Vec::with_capacity(self.slices.len() + 1);
+        edges.push(0);
+        let mut elapsed = 0;
+        for slice in &self.slices[..self.slices.len() - 1] {
+            elapsed += slice.file.len() as u64;
+            // Only fractional legacy markers use the rounded buffer extent.
+            // An exact file edge must not move when trailing silence changes.
+            let (num, den) = match slice.fraction {
+                Some(fraction) => (u64::from(fraction) * frames as u64, 1000),
+                None => (elapsed * 1_000_000, u64::from(rate)),
+            };
+            edges.push(((num + den / 2) / den) as usize);
+        }
+        edges.push(frames);
+        if edges.windows(2).any(|e| e[1].saturating_sub(e[0]) < 4) {
+            return Err("Pitch shift collapses a warp slice");
+        }
+        Ok(edges)
+    }
+
+    fn with_pitch(mut self, cents: i16) -> Result<Self, &'static str> {
+        if cents.unsigned_abs() > 1299 {
+            return Err("Invalid pitch");
         }
         self.pitched = None;
         if cents == 0 {
+            if self.slices.iter().any(|s| s.file.len() < 4) {
+                return Err("Removing pitch collapses a warp slice");
+            }
             return Ok(self);
         }
         let speed = 2_f64.powf(f64::from(cents) / 1200.);
         let rate = (speed * 1_000_000.).round() as u32;
         let length = self.trim.len() as u64;
         let frames = (length * 1_000_000).div_ceil(u64::from(rate)) as usize;
-        let mut edges = Vec::with_capacity(self.slices.len() + 1);
-        edges.push(0);
-        let mut elapsed = 0;
-        for (i, slice) in self.slices[..self.slices.len() - 1].iter().enumerate() {
-            elapsed += slice.file.len() as u64;
-            let (num, den) = match legacy {
-                Some(markers) => (u64::from(markers[i].source), 1000),
-                None => (elapsed, length),
-            };
-            edges.push(((num * frames as u64 + den / 2) / den) as usize);
-        }
-        edges.push(frames);
-        if edges.windows(2).any(|e| e[1].saturating_sub(e[0]) < 4) {
-            return Err("Pitch shift collapses a warp slice");
-        }
+        let edges = self.pitch_edges(frames, rate)?;
         let pcm = resample_planar(&self.read_trim(self.trim.clone()), rate, 1_000_000)
             .map_err(|_| "Could not convert the phrase pitch")?;
         if pcm
@@ -185,6 +220,7 @@ impl<'a> Phrase<'a> {
             return Err("Invalid converted phrase");
         }
         self.pitched = Some(Arc::new(PitchClock {
+            rate,
             pcm: pcm.into_iter().map(Vec::into_boxed_slice).collect(),
             edges,
         }));
@@ -279,6 +315,165 @@ impl<'a> Revision<'a> {
             *slot = Some(self.phrase.render(index)?.into());
         }
         slot.as_ref().ok_or("Missing print")
+    }
+
+    fn move_source(
+        &self,
+        index: usize,
+        expected: Anchor,
+        file: usize,
+    ) -> Result<Self, &'static str> {
+        let Some([left, right, ..]) = self.phrase.slices.get(index..) else {
+            return Err("Missing interior anchor");
+        };
+        let (low, old, high) = if self.phrase.reverse {
+            (right.file.start, left.file.start, left.file.end)
+        } else {
+            (left.file.start, left.file.end, right.file.end)
+        };
+        if expected.file != old || expected.out != left.out.end {
+            return Err("Anchor moved");
+        }
+        if file == old {
+            return Ok(self.clone());
+        }
+        if file.saturating_sub(low) < 4 || high.saturating_sub(file) < 4 {
+            return Err("Source move collapses a neighbor");
+        }
+        let mut edited = self.clone();
+        // A click without motion must not turn a fractional marker into a
+        // file anchor: it could shift the converted edge by a sample.
+        let phrase = &mut edited.phrase;
+        if phrase.reverse {
+            phrase.slices[index].file.start = file;
+            phrase.slices[index + 1].file.end = file;
+        } else {
+            phrase.slices[index].file.end = file;
+            phrase.slices[index + 1].file.start = file;
+        }
+        phrase.slices[index].fraction = None;
+        if let Some(clock) = &self.phrase.pitched {
+            let edges = phrase.pitch_edges(clock.pcm[0].len(), clock.rate)?;
+            phrase.pitched = Some(Arc::new(PitchClock {
+                rate: clock.rate,
+                pcm: clock.pcm.clone(),
+                edges,
+            }));
+        }
+        edited.prints[index..=index + 1].fill(None);
+        Ok(edited)
+    }
+}
+
+#[test]
+fn beatcut_file_time_is_independent_of_padding_and_short_legacy_slices_follow_pitch() {
+    let source =
+        DecodedBuffer::new(vec![(0..64).map(|i| i as f32 / 64.).collect()], 48_000).unwrap();
+    for reverse in [false, true] {
+        for end in [18, 19] {
+            let anchor = Anchor {
+                file: if reverse { end - 12 } else { 12 },
+                out: 10,
+            };
+            let p = Phrase::prepare(&source, 0..end, 20, reverse, Mode::Beats, &[anchor])
+                .unwrap()
+                .with_pitch(700)
+                .unwrap();
+            assert_eq!(p.pitched.unwrap().edges, [0, 8, 13]);
+        }
+        let settings = Transform {
+            reverse,
+            semitones: -12,
+            markers: vec![Marker {
+                source: 32,
+                destination: 500,
+            }],
+            ..Default::default()
+        };
+        let p = Phrase::from_transform(&source, 0..64, 64, &settings).unwrap();
+        assert_eq!(p.slices[0].file.len(), 2);
+        assert_eq!(p.pitched.as_ref().unwrap().edges, [0, 4, 128]);
+        let whole = process(&source, 0, 64, 64, &settings).unwrap();
+        for (i, s) in p.slices.iter().enumerate() {
+            assert_eq!(p.render(i).unwrap()[0], whole[0][s.out.clone()]);
+        }
+        assert!(p.with_pitch(0).is_err());
+    }
+}
+
+#[test]
+fn beatcut_source_move_keeps_mixed_clock_and_rejects_converted_collisions() {
+    let samples = (0..4588)
+        .map(|i| (i * 137 % 431) as f32 / 256. - 0.8)
+        .collect();
+    let source = DecodedBuffer::new(vec![samples], 48_000).unwrap();
+    for reverse in [false, true] {
+        let file = |i: usize| if reverse { 5038 - i } else { 37 + i };
+        let mut settings = Transform {
+            reverse,
+            semitones: -12,
+            markers: [200, 500, 800]
+                .map(|source| Marker {
+                    source,
+                    destination: source,
+                })
+                .into(),
+            ..Default::default()
+        };
+        let mut base =
+            Revision::new(Phrase::from_transform(&source, 37..5038, 6000, &settings).unwrap());
+        for i in 0..4 {
+            base.render(i).unwrap();
+        }
+        let first = Anchor {
+            file: file(1000),
+            out: 1200,
+        };
+        let middle = Anchor {
+            file: file(2501),
+            out: 3000,
+        };
+        let noop = base.move_source(1, middle, middle.file).unwrap();
+        let clock = base.phrase.pitched.as_ref().unwrap();
+        assert!(Arc::ptr_eq(clock, noop.phrase.pitched.as_ref().unwrap()));
+        assert!(
+            base.retime(0, 1200, 1300)
+                .unwrap()
+                .move_source(0, first, file(625))
+                .is_err()
+        );
+        for to in [file(3), file(2498), file(2501), usize::MAX] {
+            assert!(base.move_source(0, first, to).is_err());
+        }
+        let mut moved = base.move_source(0, first, file(625)).unwrap();
+        let changed = moved.phrase.pitched.as_ref().unwrap();
+        assert_eq!(clock.edges, [0, 2000, 5001, 8002, 10002]);
+        assert_eq!(changed.edges, [0, 1250, 5001, 8002, 10002]);
+        assert!(Arc::ptr_eq(&clock.pcm, &changed.pcm));
+        // A cold 12.5% read also resolves to 1250 frames. The untouched
+        // 50% edge must still land at 5001, not the file-rounded 5002.
+        settings.markers[0].source = 125;
+        let reference = process(&source, 37, 5001, 6000, &settings).unwrap();
+        for i in [2, 1, 3, 0] {
+            let range = base.phrase.slices[i].out.clone();
+            let rendered = moved.render(i).unwrap();
+            assert_eq!(rendered[0], reference[0][range]);
+            assert_eq!(Arc::ptr_eq(rendered, base.render(i).unwrap()), i >= 2);
+        }
+        let up = Revision::new(moved.phrase.with_pitch(1200).unwrap());
+        assert_eq!(
+            up.phrase.pitched.as_ref().unwrap().edges,
+            [0, 313, 1251, 2001, 2501]
+        );
+        let start = Anchor {
+            file: file(625),
+            out: 1200,
+        };
+        assert!(matches!(
+            up.move_source(0, start, file(4)),
+            Err("Pitch shift collapses a warp slice")
+        ));
+        assert!(up.move_source(0, start, file(8)).is_ok());
     }
 }
 
@@ -512,7 +707,7 @@ fn beatcut_exact_pitch_distinguishes_file_edges_from_fractional_markers() {
             Phrase::prepare(&source, 37..5038, 10002, reverse, Mode::Balanced, &[anchor]).unwrap();
         // The explicit edge is 2501 frames from the playback origin, not
         // the 50% fractional marker. Its exact pitched destination is 5002.
-        let pitched = phrase.with_pitch(-1200, None).unwrap();
+        let pitched = phrase.with_pitch(-1200).unwrap();
         assert_eq!(pitched.pitched.as_ref().unwrap().edges, [0, 5002, 10002]);
         let settings = Transform {
             reverse,
@@ -524,7 +719,7 @@ fn beatcut_exact_pitch_distinguishes_file_edges_from_fractional_markers() {
         let b = pitched.render(1).unwrap();
         assert_eq!(a[0], whole[0][..5002]);
         assert_eq!(b[0], whole[0][5002..]);
-        assert!(pitched.with_pitch(0, None).unwrap().pitched.is_none());
+        assert!(pitched.with_pitch(0).unwrap().pitched.is_none());
     }
 }
 
@@ -584,6 +779,11 @@ fn beatcut_pitched_stereo_uses_one_trim_clock_in_any_render_order() {
                 for (ch, data) in pcm.iter().enumerate() {
                     assert_eq!(data[0], clock.pcm[ch][edges[i]]);
                     assert_eq!(data.last(), Some(&clock.pcm[ch][edges[i + 1] - 1]));
+                    assert!(
+                        data.iter()
+                            .zip(&expected[ch][p.slices[i].out.clone()])
+                            .all(|(a, b)| a.to_bits() == b.to_bits())
+                    );
                     assembled[ch][p.slices[i].out.clone()].copy_from_slice(data);
                 }
             }
