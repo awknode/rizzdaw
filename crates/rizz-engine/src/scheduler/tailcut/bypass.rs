@@ -117,7 +117,7 @@ fn tailcut_bypass_keeps_waiting_audio_and_cold_starts_detector() {
 // Bake the expected *detector* signal in f64 for a second, unautomated
 // render. Only the right channel contains program; the dry key and its
 // send on the left intentionally differ between these two graphs.
-fn ramp_key(following: bool, tap: Tap, late: bool, baked_from: Option<usize>) -> Fixture {
+fn ramp_key(following: bool, tap: Tap, late: bool, pan: f32, baked_from: Option<usize>) -> Fixture {
     let mut f = marked(following, tap, late, 0);
     let mut tracks = f.doc.tracks().to_vec();
     let mut patch = Patch::read(&tracks[3]).unwrap();
@@ -150,6 +150,10 @@ fn ramp_key(following: bool, tap: Tap, late: bool, baked_from: Option<usize>) ->
         patch
             .apply(&tracks[3])
             .unwrap()
+            // Both controls pass through the track pan once. Only the
+            // post-fader detector sees its constant-power attenuation.
+            .with_pan(pan)
+            .unwrap()
             .with_volume_db(rizz_core::Db::new(db).unwrap())
             .unwrap(),
     );
@@ -166,22 +170,37 @@ fn tailcut_key_ramp_keeps_automation_on_source_clock_across_insert_exchange() {
         let dry = marked(false, Tap::PostFader, late, 0)
             .oracle(BLOCK)
             .render(frames);
-        for (tap, crossing) in [(Tap::PreFader, 101usize), (Tap::PostFader, 151)] {
-            let score = ramp_key(true, tap, late, None);
+        // Left-only key. At centre the post-fader level loses another
+        // 3.0103 dB, or just over 25 frames of the 0.12 dB/frame ramp.
+        for (tap, pan, crossing) in [
+            (Tap::PreFader, -1., 101usize),
+            (Tap::PostFader, -1., 151),
+            (Tap::PreFader, 0., 101),
+            (Tap::PostFader, 0., 176),
+        ] {
+            let score = ramp_key(true, tap, late, pan, None);
             let before = score.plan(BLOCK);
             let after = score.plan(BLOCK);
             assert!(before.report().is_clean(), "{:?}", before.report());
             assert_eq!(before.output_latency(), latency);
-            let expected = ramp_key(false, tap, late, None)
+            let expected = ramp_key(false, tap, late, pan, None)
                 .oracle(BLOCK)
                 .render(frames);
-            let baked = ramp_key(false, tap, late, Some(0))
+            let baked = ramp_key(false, tap, late, pan, Some(0))
                 .oracle(BLOCK)
                 .render(frames);
             // -12.0412 dBFS source, -24 dB threshold, 0.12 dB/frame.
             let first = KEY + latency + crossing;
-            assert_eq!(expected.1[..first], dry.1[..first]);
-            assert!(expected.1[first] < dry.1[first]);
+            let onset = expected
+                .1
+                .iter()
+                .zip(&dry.1)
+                .position(|(wet, flat)| wet != flat);
+            assert_eq!(onset, Some(first), "{tap:?} late={late} pan={pan}");
+            assert!(
+                expected.1[first] < dry.1[first],
+                "{tap:?} late={late} pan={pan} frame={first}"
+            );
             assert!(expected.1[CUT + latency - 1] < dry.1[CUT + latency - 1] * 0.85);
             for (i, (a, b)) in expected.1.iter().zip(&baked.1).enumerate() {
                 assert!(
@@ -224,11 +243,18 @@ fn tailcut_key_ramp_keeps_automation_on_source_clock_across_insert_exchange() {
             let switch = KEY + arrival + 179;
             let heard = switch + 256;
             let fresh_from = 179 + if late { 0 } else { 128 };
-            let cold = ramp_key(false, new_tap, late, Some(fresh_from))
+            let cold = ramp_key(false, new_tap, late, pan, Some(fresh_from))
                 .oracle(BLOCK)
                 .render(frames);
             assert!(expected.1[heard] < dry.1[heard]);
-            assert!(cold.1[heard] > expected.1[heard]);
+            // At frame 179 the centred post detector has seen only four
+            // above-threshold samples. The first fresh pre sample already
+            // compresses more. In all other cases the old detector wins.
+            if late && tap == Tap::PostFader && pan == 0. {
+                assert!(cold.1[heard] < expected.1[heard]);
+            } else {
+                assert!(cold.1[heard] > expected.1[heard]);
+            }
             if late {
                 assert!(cold.1[heard] < dry.1[heard]);
             } else {
