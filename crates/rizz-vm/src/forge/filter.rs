@@ -572,8 +572,13 @@ pub fn frequency_inspection(
             if pitch.cents < 0. { "flat" } else { "sharp" }
         )
     };
+    let pitch_clause = if pitch.nearest_tie {
+        format!("The frequency is {pitch_sentence}.")
+    } else {
+        format!("The nearest musical pitch is {pitch_sentence}.")
+    };
     let detail = format!(
-        "The octave band is centered at {}, spanning {} to {}. The nearest musical pitch is {pitch_sentence}. This readout is presentation only and does not quantize the frequency.",
+        "The octave band is centered at {}, spanning {} to {}. {pitch_clause} This readout is presentation only and does not quantize the frequency.",
         inspection_frequency_text(octave_band.center_hz),
         inspection_frequency_text(octave_band.lower_hz),
         inspection_frequency_text(octave_band.upper_hz),

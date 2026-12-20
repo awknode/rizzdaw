@@ -3233,7 +3233,7 @@ pub fn validate_filter_response_vectors(
             && ruler.inspection.state == FrequencyInspectionState::Available
             && ruler.inspection.text == default.text
     };
-    let frequency_inspection_spoken_explicit = frequency_inspection_cases[..6].iter().all(|case| {
+    let frequency_inspection_spoken_explicit = frequency_inspection_cases[..5].iter().all(|case| {
         case.accessibility_text.contains("octave band")
             && case.accessibility_text.contains("nearest musical pitch")
             && case.accessibility_text.contains("does not quantize")
@@ -3242,7 +3242,13 @@ pub fn validate_filter_response_vectors(
         .contains("A4 exactly")
         && frequency_inspection_cases[4]
             .accessibility_text
-            .contains("flat");
+            .contains("flat")
+        && frequency_inspection_cases[5]
+            .accessibility_text
+            .contains("The frequency is exactly halfway between adjacent pitches")
+        && frequency_inspection_cases[5]
+            .accessibility_text
+            .contains("deterministic tie resolves upward");
     let frequency_inspection_disabled_explicit = {
         let disabled = &frequency_inspection_cases[7];
         disabled.state == FrequencyInspectionState::Disabled
