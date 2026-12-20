@@ -224,31 +224,65 @@ impl DocumentController {
         old: Option<MixPoint>,
         new: Option<MixPoint>,
     ) -> Result<()> {
+        self.change_mix_points(id, lane, |points| {
+            if let Some(point) = old {
+                let i = points
+                    .iter()
+                    .position(|p| *p == point)
+                    .context("Point changed · select again")?;
+                points.remove(i);
+            }
+            if let Some(point) = new {
+                put_mix_point(points, point)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Replace a whole lane from an immutable editor snapshot. An undo can
+    /// restore the same document pointer after an intervening edit; require
+    /// the original revision too. The routing codec validates the final lane.
+    pub fn replace_mix_points(
+        &mut self,
+        snapshot: &Arc<Document>,
+        revision: u64,
+        id: TrackId,
+        lane: MixAutomationLane,
+        points: Vec<MixPoint>,
+    ) -> Result<()> {
         ensure!(
-            !self.history.in_gesture(),
+            Arc::ptr_eq(snapshot, self.project()) && revision == self.document_revision(),
+            "Project changed · select the range again"
+        );
+        ensure!(points.len() <= 1024, "Mixer lane point limit reached");
+        self.change_mix_points(id, lane, |dest| {
+            *dest = points;
+            Ok(())
+        })
+    }
+
+    fn change_mix_points(
+        &mut self,
+        id: TrackId,
+        lane: MixAutomationLane,
+        edit: impl FnOnce(&mut Vec<MixPoint>) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(
+            self.extensions.newer_schema.is_none(),
+            "Newer project is read-only"
+        );
+        ensure!(
+            !self.history.in_gesture() && !self.plugin_changes_pending(),
             "Finish the current gesture first"
         );
         ensure!(!self.track_locked(id)?, "Unlock the track first");
         let doc = self.project().clone();
-        let index = doc
-            .tracks()
-            .iter()
-            .position(|t| t.id() == id)
-            .context("Channel no longer exists")?;
+        let index = self.editable_route_track(id)?;
         let track = &doc.tracks()[index];
         let mut patch = v2::Patch::read(track).map_err(Error::msg)?;
-        let before = mix_points_mut(&mut patch, lane).clone();
         let points = mix_points_mut(&mut patch, lane);
-        if let Some(point) = old {
-            let i = points
-                .iter()
-                .position(|p| *p == point)
-                .context("Point changed · select again")?;
-            points.remove(i);
-        }
-        if let Some(point) = new {
-            put_mix_point(points, point)?;
-        }
+        let before = points.clone();
+        edit(points)?;
         if *points == before {
             return self.audio.ensure_ready();
         }
@@ -399,6 +433,69 @@ mod tests {
         assert_eq!(lane(&c), vec![moved]);
         let reopened = DocumentController::open(c.save_copy()?, true)?;
         assert_eq!(lane(&reopened), vec![moved]);
+        Ok(())
+    }
+
+    #[test]
+    fn mixer_range_rejects_reused_snapshots_invalid_lanes_and_swap_faults() -> Result<()> {
+        let (_dir, mut ctl, id) = song()?;
+        let lane = MixAutomationLane::Pan;
+        let snapshot = ctl.project().clone();
+        let old = ctl.document_revision();
+        let a = Point {
+            tick: 120,
+            value: -0.75,
+        };
+        let b = Point {
+            tick: 480,
+            value: 0.25,
+        };
+        ctl.replace_mix_points(&snapshot, old, id, lane, vec![a, b])?;
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &snapshot));
+        let revision = ctl.document_revision();
+        let depth = ctl.undo_stack().undo_len();
+        assert!(
+            ctl.replace_mix_points(&snapshot, old, id, lane, vec![a])
+                .is_err()
+        );
+        for points in [
+            vec![a, a],
+            vec![b, a],
+            vec![
+                a,
+                Point {
+                    value: f32::NAN,
+                    ..b
+                },
+            ],
+            vec![Point { tick: -1, ..a }],
+            vec![a, Point { value: 1.1, ..b }],
+            (0..1025).map(|tick| Point { tick, ..a }).collect(),
+        ] {
+            assert!(
+                ctl.replace_mix_points(&snapshot, revision, id, lane, points)
+                    .is_err()
+            );
+        }
+        assert_eq!(ctl.undo_stack().undo_len(), depth);
+        assert!(Arc::ptr_eq(ctl.project(), &snapshot));
+        assert!(ctl.redo()?);
+        assert_eq!(
+            v2::Patch::read(ctl.project().track(id).unwrap())
+                .map_err(Error::msg)?
+                .pan,
+            [a, b]
+        );
+        let snapshot = ctl.project().clone();
+        let revision = ctl.document_revision();
+        ctl.audio.inject_fault(true);
+        assert!(
+            ctl.replace_mix_points(&snapshot, revision, id, lane, vec![])
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(ctl.project(), &snapshot));
+        assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
         Ok(())
     }
 

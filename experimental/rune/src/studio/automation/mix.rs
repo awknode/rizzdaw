@@ -5,13 +5,28 @@ use rizz_core::TrackId;
 use rizz_engine::mix::{Point as MixPoint, v2::Patch};
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Control {
-    track: TrackId,
-    revision: u64,
+pub(crate) struct Control {
+    pub(super) track: TrackId,
+    pub(super) revision: u64,
     pub(super) lane: MixAutomationLane,
 }
 
 impl Control {
+    pub(super) fn points(self, s: &Studio) -> anyhow::Result<Vec<Point>> {
+        anyhow::ensure!(self.current(s), "Mixer lane changed · select again");
+        let track = s
+            .song
+            .doc()
+            .track(self.track)
+            .ok_or_else(|| anyhow::anyhow!("Track removed"))?;
+        let patch = Patch::read(track).map_err(anyhow::Error::msg)?;
+        Ok(graph_points(match self.lane {
+            MixAutomationLane::Volume => patch.volume,
+            MixAutomationLane::Pan => patch.pan,
+            MixAutomationLane::Filter => patch.cutoff,
+        }))
+    }
+
     pub(super) fn current(self, s: &Studio) -> bool {
         s.page == Page::Automation
             && !s.lost
@@ -54,6 +69,17 @@ impl Control {
             MixAutomationLane::Filter => format!("{value:.1} Hz"),
         }
     }
+}
+
+fn graph_points(points: Vec<MixPoint>) -> Vec<Point> {
+    points
+        .into_iter()
+        .map(|pt| Point {
+            tick: pt.tick,
+            value: pt.value.into(),
+            shape: Shape::Linear,
+        })
+        .collect()
 }
 
 /// The mix filter interpolates in octaves. An insert Filter instead uses the
@@ -149,14 +175,7 @@ pub(super) fn view(
         p.label(help, 13., 550., p.dim)
             .absolute(288. * u, h - 54. * u),
     );
-    let points = selected
-        .into_iter()
-        .map(|pt| Point {
-            tick: pt.tick,
-            value: pt.value.into(),
-            shape: Shape::Linear,
-        })
-        .collect();
+    let points = graph_points(selected);
     super::editor(
         s,
         p,
@@ -259,6 +278,63 @@ mod tests {
         let midpoint = value_at(MixAutomationLane::Filter, &points, 50).unwrap();
         assert!((midpoint - 1000.).abs() < 1e-9);
         assert_eq!(rizz_engine::automation::evaluate(&points, 50), Some(5050.));
+    }
+
+    #[test]
+    fn graphical_mixer_range_preserves_pickup_endpoint_faders_and_history() -> anyhow::Result<()> {
+        let (_dir, mut rt) = mixer()?;
+        let original = rt.state.song.doc().clone();
+        let id = original.tracks()[0].id();
+        let point = |tick, value| MixPoint { tick, value };
+        // Four-bar viewport, with a point exactly at the exclusive end.
+        let source = vec![point(120, -8.), point(480, -2.), point(15_360, -3.)];
+        let ctl = &mut rt.state.song.ctl;
+        ctl.replace_mix_points(
+            &original,
+            ctl.document_revision(),
+            id,
+            MixAutomationLane::Volume,
+            source.clone(),
+        )?;
+        rt.settle_all();
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let click = |rt: &mut Runtime<Studio>, key: &str| {
+            assert!(rt.find(key).is_some(), "missing {key}");
+            rt.click(key);
+            rt.settle_all();
+        };
+        click(&mut rt, "auto-range");
+        assert!(rt.find("range-step").is_none());
+        click(&mut rt, "range-copy");
+        click(&mut rt, "range-paste"); // destination defaults to playhead zero
+        assert!(rt.find("range-editor").is_some());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        click(&mut rt, "range-duplicate");
+        let mut expected = source.clone();
+        expected.extend([point(15_480, -8.), point(15_840, -2.)]);
+        assert_eq!(mix_points(&rt, 0), expected);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        click(&mut rt, "Undo");
+        assert_eq!(mix_points(&rt, 0), source);
+        click(&mut rt, "Redo");
+        assert_eq!(mix_points(&rt, 0), expected);
+        click(&mut rt, "auto-param-1");
+        click(&mut rt, "auto-range");
+        click(&mut rt, "range-paste");
+        assert!(rt.find("range-editor").is_some());
+        assert!(mix_points(&rt, 1).is_empty());
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        click(&mut rt, "range-back");
+        let reopened = Controller::open(rt.state.song.ctl.save_copy()?, true)?;
+        let track = reopened.project().track(id).unwrap();
+        assert_eq!(track.volume_db(), original.tracks()[0].volume_db());
+        assert_eq!(track.pan(), original.tracks()[0].pan());
+        assert_eq!(
+            Patch::read(track).map_err(anyhow::Error::msg)?.volume,
+            expected
+        );
+        Ok(())
     }
 
     #[test]

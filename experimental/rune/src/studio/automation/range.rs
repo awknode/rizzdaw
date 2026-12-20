@@ -1,6 +1,8 @@
-//! Off-thread phrase edits shared by effect and rack envelopes. Half-open
+//! Off-thread phrase edits shared by effect, mixer and rack envelopes. Half-open
 //! ranges preserve leading silence, so duplicating a bar stays on the beat.
-use super::{Control, Document, El, PPQ, Palette, Point, Shape, Studio, el};
+use super::{
+    Control, Document, El, MixAutomationLane, PPQ, Palette, Point, Shape, Studio, el, mix,
+};
 use anyhow::{Context, Result, ensure};
 use rizz_core::TrackId;
 use rizz_dsp::forge::params::Descriptor;
@@ -14,6 +16,7 @@ use std::{ops::Range, sync::Arc};
 pub(crate) enum Owner {
     Fx(Control),
     Macro(TrackId, usize),
+    Mix(mix::Control),
 }
 
 impl Owner {
@@ -21,6 +24,7 @@ impl Owner {
         match (self, other) {
             (Self::Fx(a), Self::Fx(b)) => std::ptr::eq(a.desc, b.desc),
             (Self::Macro(..), Self::Macro(..)) => true,
+            (Self::Mix(a), Self::Mix(b)) => a.lane == b.lane,
             _ => false,
         }
     }
@@ -33,6 +37,7 @@ impl Owner {
                     .points
             }
             Self::Macro(id, i) => s.song.ctl.rack_macro_lane(id, i)?.points,
+            Self::Mix(control) => control.points(s)?,
         })
     }
     fn label(self) -> String {
@@ -44,6 +49,12 @@ impl Owner {
                 c.value(c.desc.max.into())
             ),
             Self::Macro(_, i) => format!("Rack M{i} · 0 to 100%"),
+            Self::Mix(c) => match c.lane {
+                MixAutomationLane::Volume => "Volume offset · −60 to +12 dB",
+                MixAutomationLane::Pan => "Pan offset · −1 to +1",
+                MixAutomationLane::Filter => "Cutoff · 20 to 20000 Hz · log sweep",
+            }
+            .to_owned(),
         }
     }
 }
@@ -134,6 +145,29 @@ impl Editor {
     fn value(&self) -> Result<f64> {
         let text = self.fields[3].text.trim();
         match self.owner {
+            Owner::Mix(c) => {
+                let text = text.to_ascii_lowercase();
+                let (number, factor) = match c.lane {
+                    MixAutomationLane::Volume => (text.strip_suffix("db").unwrap_or(&text), 1.),
+                    MixAutomationLane::Pan => (text.as_str(), 1.),
+                    MixAutomationLane::Filter => match text.strip_suffix("khz") {
+                        Some(khz) => (khz, 1000.),
+                        None => (text.strip_suffix("hz").unwrap_or(&text), 1.),
+                    },
+                };
+                let value = number
+                    .trim()
+                    .parse::<f64>()
+                    .context("Enter a numeric mixer value")?
+                    * factor;
+                let (lo, hi) = c.lane.range();
+                ensure!(
+                    (f64::from(lo)..=f64::from(hi)).contains(&value),
+                    "Outside {}",
+                    self.owner.label()
+                );
+                Ok(value)
+            }
             Owner::Macro(..) => {
                 // Bare numbers retain their established percentage meaning.
                 let number = text.strip_suffix('%').unwrap_or(text).trim();
@@ -201,7 +235,7 @@ impl Editor {
             let phrase = copy.context("Copy automation first")?;
             ensure!(
                 self.owner.compatible(phrase.owner),
-                "Paste into the same effect parameter or another rack macro"
+                "Paste into a matching mixer lane, effect parameter or rack macro"
             );
             incoming = phrase.points.clone();
             destination = tick(&self.fields[2])?;
@@ -223,6 +257,10 @@ impl Editor {
                     bounds.start
                 }
                 Action::Curve(shape) => {
+                    ensure!(
+                        !matches!(self.owner, Owner::Mix(_)),
+                        "Mixer interpolation is fixed"
+                    );
                     for p in &mut incoming {
                         p.shape = shape;
                     }
@@ -259,6 +297,10 @@ impl Editor {
         let target = match self.owner {
             Owner::Fx(c) => c.target,
             Owner::Macro(id, _) => rizz_core::edit::DeviceTarget::Track(id),
+            Owner::Mix(c) => {
+                ensure!(c.current(s), "Mixer lane changed · select again");
+                rizz_core::edit::DeviceTarget::Track(c.track)
+            }
         };
         if let rizz_core::edit::DeviceTarget::Track(id) = target {
             ensure!(selected == Some(id), "Track changed · select again");
@@ -274,6 +316,19 @@ impl Editor {
         }
         let points = self.changed(action, s.automation_copy.as_ref())?;
         s.run(|ctl| match self.owner {
+            Owner::Mix(c) => ctl.replace_mix_points(
+                &self.snapshot,
+                c.revision,
+                c.track,
+                c.lane,
+                points
+                    .into_iter()
+                    .map(|p| rizz_engine::mix::Point {
+                        tick: p.tick,
+                        value: p.value as f32,
+                    })
+                    .collect(),
+            ),
             Owner::Fx(c) => ctl.replace_automation_points(
                 &self.snapshot,
                 c.target,
@@ -286,6 +341,9 @@ impl Editor {
             }
         });
         ensure!(s.notice.is_empty(), "{}", s.notice);
+        if matches!(self.owner, Owner::Mix(_)) {
+            s.automation.tick = None;
+        }
         Ok(())
     }
 
@@ -299,10 +357,17 @@ impl Editor {
             .child(p.label(format!("Edit points  ·  {}",self.owner.label()),17.,700.,p.accent).absolute(24.*u,24.*u))
             .child(p.control("range-back","Back to graph",132.,false,|s|s.automation.range=None).absolute(622.*u,18.*u))
             .child(p.label(format!("{count} selected  ·  end excluded  ·  {PPQ} ticks per beat  ·  playhead {}",s.position.max(0)),14.,550.,p.dim).absolute(24.*u,64.*u));
-        let units = match self.scale.map(|s| s.desc.unit) {
-            Some("Hz") => "Value · % or Hz/kHz",
-            Some("s") => "Value · % or ms/s",
-            _ => "Value",
+        let units = match self.owner {
+            Owner::Mix(c) => match c.lane {
+                MixAutomationLane::Volume => "Offset · dB",
+                MixAutomationLane::Pan => "Offset · −1 to +1",
+                MixAutomationLane::Filter => "Value · Hz or kHz",
+            },
+            _ => match self.scale.map(|s| s.desc.unit) {
+                Some("Hz") => "Value · % or Hz/kHz",
+                Some("s") => "Value · % or ms/s",
+                _ => "Value",
+            },
         };
         for (i, label) in ["First tick", "End tick", "Destination tick", units]
             .into_iter()
@@ -339,6 +404,9 @@ impl Editor {
             ("range-delete", "Delete points", Action::Delete),
         ]
         .into_iter()
+        .filter(|(_, _, action)| {
+            !matches!(self.owner, Owner::Mix(_)) || !matches!(action, Action::Curve(_))
+        })
         .enumerate()
         {
             panel = panel.child(
@@ -393,7 +461,11 @@ pub(crate) fn button(
         (w / u - 134., 20.)
     };
     p.control("auto-range", "Edit range", 104., false, move |s| {
-        if !Arc::ptr_eq(&snapshot, s.song.doc()) || s.automation.active() || s.lost {
+        if !Arc::ptr_eq(&snapshot, s.song.doc())
+            || s.automation.active()
+            || s.lost
+            || s.automation.drag.is_some()
+        {
             return;
         }
         let source = match owner.points(s) {
@@ -408,6 +480,7 @@ pub(crate) fn button(
         });
         let value = selected.map_or_else(String::new, |pt| match owner {
             Owner::Fx(_) => pt.value.to_string(),
+            Owner::Mix(_) => (pt.value as f32).to_string(),
             Owner::Macro(..) => (pt.value * 100.).to_string(),
         });
         let fields = [
@@ -427,7 +500,7 @@ pub(crate) fn button(
                 .into(),
         });
     })
-    .disabled(s.automation.active() || s.lost)
+    .disabled(s.automation.active() || s.lost || s.automation.drag.is_some())
     .absolute(x * u, y * u)
 }
 
@@ -435,6 +508,65 @@ pub(crate) fn button(
 mod tests {
     use super::*;
     use crate::{Controller, Score};
+
+    #[test]
+    fn mixer_range_uses_physical_units_and_rejects_cross_lane_pastes() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mix-range-{}", TrackId::new()));
+        std::fs::create_dir(&dir)?;
+        let file = Controller::create(&dir.join("score.rizz"))?;
+        let ctl = Controller::open(file, true)?;
+        let control = mix::Control {
+            track: ctl.project().tracks()[0].id(),
+            revision: ctl.document_revision(),
+            lane: MixAutomationLane::Volume,
+        };
+        let mut editor = Editor {
+            owner: Owner::Mix(control),
+            scale: None,
+            snapshot: ctl.project().clone(),
+            source: vec![Point {
+                tick: 125,
+                value: -6.,
+                shape: Shape::Linear,
+            }],
+            fields: ["100", "200", "400", "-2.75 dB"].map(TextEdit::new),
+            status: String::new(),
+        };
+        let phrase = editor.selection()?;
+        assert_eq!(editor.changed(Action::Value, None)?[0].value, -2.75);
+        assert_eq!(editor.changed(Action::Move, None)?[0].tick, 425);
+        assert!(editor.changed(Action::Delete, None)?.is_empty());
+        assert!(editor.changed(Action::Curve(Shape::Step), None).is_err());
+        editor.fields[2] = TextEdit::new("9223372036854775807");
+        assert!(editor.changed(Action::Paste, Some(&phrase)).is_err());
+        editor.fields[2] = TextEdit::new("400");
+        for (lane, good, expected, bad) in [
+            (
+                MixAutomationLane::Pan,
+                "-0.125",
+                -0.125,
+                ["1.01", "1 dB", "NaN"],
+            ),
+            (
+                MixAutomationLane::Filter,
+                "1.25 kHz",
+                1250.,
+                ["19 Hz", "20.1 kHz", "inf"],
+            ),
+        ] {
+            editor.owner = Owner::Mix(mix::Control { lane, ..control });
+            assert!(editor.changed(Action::Paste, Some(&phrase)).is_err());
+            editor.fields[3] = TextEdit::new(good);
+            assert_eq!(editor.changed(Action::Value, None)?[0].value, expected);
+            for text in bad {
+                editor.fields[3] = TextEdit::new(text);
+                assert!(editor.changed(Action::Value, None).is_err(), "{text}");
+            }
+        }
+        drop(ctl);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 
     #[test]
     fn grouped_points_keep_pickup_and_end_guard_and_commit_once() -> Result<()> {

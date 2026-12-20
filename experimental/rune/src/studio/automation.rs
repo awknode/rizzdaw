@@ -221,8 +221,8 @@ impl Control {
     }
 }
 
-/// Effects and mix lanes share pointer semantics, but only effects have a
-/// device owner, editable shapes, a range editor and a recording pass.
+/// Effects and mix lanes share pointer and range edits. Only effects have
+/// a device owner, editable shapes and a recording pass.
 #[derive(Clone, Copy, PartialEq)]
 enum GraphControl {
     Fx(Control),
@@ -659,17 +659,11 @@ fn editor(
         tick = Some(d.point.tick);
     }
     let selected = points.iter().find(|p| Some(p.tick) == tick).copied();
-    if let GraphControl::Fx(fx) = c {
-        panel = panel.child(range::button(
-            s,
-            p,
-            range::Owner::Fx(fx),
-            selected,
-            start,
-            span,
-            w,
-        ));
-    }
+    let owner = match c {
+        GraphControl::Fx(fx) => range::Owner::Fx(fx),
+        GraphControl::Mix(mixer) => range::Owner::Mix(mixer),
+    };
+    panel = panel.child(range::button(s, p, owner, selected, start, span, w));
     let hint = selected.map_or_else(
         || format!("{} points   ·   Click to add, drag to move", points.len()),
         |pt| format!("Tick {}    /    {}", pt.tick, c.value(pt.value)),
