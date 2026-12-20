@@ -602,6 +602,95 @@ fn legato_shortcut_joins_selected_releases_in_one_undo() -> anyhow::Result<()> {
 }
 
 #[test]
+fn phrase_end_preview_aligns_last_release_without_snapping_pickup() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let original = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    // Written [240,914) -> [766,1440), even though Snap is 240 ticks.
+    expected[0].1 = 766;
+    expected[1].1 = 1246;
+    let arm = |rt: &mut Runtime<Studio>| {
+        rt.update(|s, tx| {
+            s.notes.step_cursor = Some((source.id(), 1440));
+            tx.focus("notes-grid", true);
+        });
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('f'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(rt.find("notes-apply-move").is_some(), "{}", rt.state.notice);
+        assert!(rt.state.notice.contains("+526 ticks · last release 1440"));
+        assert!(rt.find("roll-repeat-ghost-1").is_some());
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    };
+    arm(&mut rt);
+    key(&mut rt, rune::Key::Escape);
+    assert_pair_selected(&rt.state);
+    arm(&mut rt);
+    rt.update(|s, _| s.notes.step_cursor = Some((source.id(), 1200)));
+    rt.frame(0.016);
+    assert!(rt.find("notes-apply-move").is_none());
+    arm(&mut rt);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(
+        selected_note_index(&rt.state, current(&rt.state).unwrap()),
+        Some(1)
+    );
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn phrase_end_uses_longest_hold_and_accepts_exclusive_right_edge() -> anyhow::Result<()> {
+    let rt = studio_runtime()?;
+    let mut grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+    let template = grid.notes[0];
+    let note = |start, duration| super::MidiNote {
+        start,
+        duration,
+        ..template
+    };
+    grid.notes = vec![
+        note(700, 80),
+        note(500, 400),
+        note(700, 80),
+        note(300, 150),
+        note(1300, 100),
+    ];
+    let group = &[2, 1, 0];
+    let (at, moved) = grid.phrase_end_plan(group, 400..1300, 1300)?;
+    assert_eq!(at, 900);
+    assert_eq!(moved, [note(1100, 80), note(900, 400), note(1100, 80)]);
+    // [450,850) abuts a stationary hold; one tick earlier overlaps it.
+    assert_eq!(grid.phrase_end_plan(group, 400..1300, 850)?.0, 450);
+    for end in [i64::MIN, 400, 799, 849, 900, 1301, i64::MAX] {
+        assert!(
+            grid.phrase_end_plan(group, 400..1300, end).is_err(),
+            "{end}"
+        );
+    }
+    assert!(grid.phrase_end_plan(group, 501..1300, 1300).is_err());
+    assert!(grid.phrase_end_plan(group, 400..899, 850).is_err());
+    assert!(grid.phrase_end_plan(&[1, 1], 400..1300, 1300).is_err());
+    Ok(())
+}
+
+#[test]
 fn phrase_move_preview_cancel_and_commit_preserve_offsets_and_selection() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let original = rt.state.song.doc().clone();

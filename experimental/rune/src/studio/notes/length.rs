@@ -16,7 +16,24 @@ enum Command {
     Repeat,
     Ratchet,
     Onsets,
-    Move(i64),
+    Move(Placement),
+}
+
+#[derive(Clone, Copy)]
+struct Placement {
+    cursor: i64,
+    first: i64,
+    primary: usize,
+}
+
+impl Placement {
+    fn caption(self) -> String {
+        if self.first == self.cursor {
+            format!("Move → {}", self.cursor)
+        } else {
+            format!("End → {}", self.cursor)
+        }
+    }
 }
 
 fn parse_onsets(text: &str, end: i64) -> Option<std::ops::Range<i64>> {
@@ -130,8 +147,10 @@ fn repeat_notes_requires_exact_whole_tick_intervals() {
 impl Target {
     fn resolve(&self, s: &Studio) -> Option<Arc<Clip>> {
         let clip = current(s)?;
-        if let Command::Move(at) = self.command
-            && (s.notes.step_cursor != Some((clip.id(), at)) || step_tick(s, clip) != at)
+        if let Command::Move(place) = self.command
+            && (s.notes.step_cursor != Some((clip.id(), place.cursor))
+                || step_tick(s, clip) != place.cursor
+                || selected_note_index(s, clip) != Some(place.primary))
         {
             return None;
         }
@@ -224,7 +243,7 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
     tx.select_all_text("notes-length-entry");
 }
 
-pub(super) fn move_entry(s: &mut Studio, tx: &mut Tx) {
+pub(super) fn move_entry(s: &mut Studio, tx: &mut Tx, align_end: bool) {
     if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
         s.notice = "Finish the note gesture first".into();
         return;
@@ -240,11 +259,26 @@ pub(super) fn move_entry(s: &mut Studio, tx: &mut Tx) {
     let plan = || -> anyhow::Result<_> {
         s.song.ctl.ensure_midi_batch_ready()?;
         let grid = Controller::editable_midi_grid(&s.song.doc().tracks()[s.track], &source)?;
-        let moved = grid.phrase_move_plan(&group, s.song.ctl.midi_window(&source), at)?;
+        let window = s.song.ctl.midi_window(&source);
+        let (first, moved) = if align_end {
+            grid.phrase_end_plan(&group, window, at)?
+        } else {
+            (at, grid.phrase_move_plan(&group, window, at)?)
+        };
+        let primary =
+            selected_note_index(s, &source).ok_or_else(|| anyhow::anyhow!("Select notes first"))?;
         let shift = moved[0].start - grid.notes[group[0]].start;
-        Ok((moved, shift))
+        Ok((
+            moved,
+            shift,
+            Placement {
+                cursor: at,
+                first,
+                primary,
+            },
+        ))
     };
-    let (moved, shift) = match plan() {
+    let (moved, shift, place) = match plan() {
         Ok(value) => value,
         Err(e) => {
             s.notice = e.to_string();
@@ -255,10 +289,15 @@ pub(super) fn move_entry(s: &mut Studio, tx: &mut Tx) {
         clip: Arc::downgrade(&source),
         revision: s.song.ctl.document_revision(),
         group,
-        command: Command::Move(at),
+        command: Command::Move(place),
+    };
+    let edge = if align_end {
+        "last release"
+    } else {
+        "first attack"
     };
     s.notice = format!(
-        "Move {} notes {shift:+} ticks · first attack {at} · Enter applies · Escape cancels",
+        "Move {} notes {shift:+} ticks · {edge} {at} · Enter applies · Escape cancels",
         moved.len()
     );
     s.notes.length = Entry {
@@ -386,7 +425,7 @@ pub(super) fn preview_caption(s: &Studio, notes: &[MidiNote]) -> Option<(String,
                 format!("First velocity {first} · last {last}"),
             ))
         }
-        Command::Move(at) => Some((format!("Move → {at}"), s.notes.length.message.clone())),
+        Command::Move(place) => Some((place.caption(), s.notes.length.message.clone())),
         _ => None,
     }
 }
@@ -433,7 +472,7 @@ fn apply_move(s: &mut Studio, tx: &mut Tx) {
     let Some(target) = s.notes.length.target.as_ref() else {
         return;
     };
-    let Command::Move(at) = target.command else {
+    let Command::Move(place) = target.command else {
         return;
     };
     let source = target.resolve(s);
@@ -448,10 +487,14 @@ fn apply_move(s: &mut Studio, tx: &mut Tx) {
         return;
     }
     batch::edit_selection(s, &source, |ctl, indices| {
-        ctl.move_phrase_to(&source, indices, at)
+        ctl.move_phrase_to(&source, indices, place.first)
     });
     if s.notice.is_empty() {
-        s.notice = format!("Moved phrase to tick {at}");
+        s.notice = if place.first == place.cursor {
+            format!("Moved phrase to tick {}", place.first)
+        } else {
+            format!("Moved phrase · ticks {}–{}", place.first, place.cursor)
+        };
     }
 }
 

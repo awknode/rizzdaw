@@ -228,6 +228,42 @@ impl Grid {
         Ok(strikes)
     }
 
+    /// Translate a release anchor into the same first-attack destination
+    /// used by move_phrase_to. The longest hold may not be the last attack.
+    pub fn phrase_end_plan(
+        &self,
+        indices: &[usize],
+        window: std::ops::Range<i64>,
+        release: i64,
+    ) -> Result<(i64, Vec<Note>)> {
+        let end = window.end.min(self.bars * BAR);
+        ensure!(
+            release > window.start && release <= end,
+            "Release outside the playable clip"
+        );
+        ensure!(
+            !indices.is_empty() && indices.len() <= self.notes.len(),
+            "Select notes first"
+        );
+        let mut first = end;
+        let mut last = 0;
+        for &i in indices {
+            let note = *self.notes.get(i).context("Note not found")?;
+            ensure!(
+                note.start >= window.start && note.fits(end),
+                "Reveal all selected notes before moving"
+            );
+            first = first.min(note.start);
+            last = last.max(note.start + note.duration);
+        }
+        ensure!(last != release, "Phrase already ends here");
+        let at = release
+            .checked_sub(last - first)
+            .filter(|&tick| tick >= window.start)
+            .context("Phrase would cross the clip start")?;
+        Ok((at, self.phrase_move_plan(indices, window, at)?))
+    }
+
     /// Move the earliest attack to `at` without changing the recipe order.
     /// A stationary sustain can start before the window or inside a moved
     /// note. Sweep both sets by onset, retaining the longest active tail
