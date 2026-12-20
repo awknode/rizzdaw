@@ -1,6 +1,6 @@
 # Round 7 · combined engineering inventory
 
-`task/rune-live-integration` at `a7e111d4691d3a08762f83319ad47c9b947c3d2f` (tree `2e14dddb0abbb3be4ee6d344c3abeb2c4186966f`). Development integration. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+`task/rune-live-integration` at `b62fe832c689de5850238187205d8564270b3f6c` (tree `d615b3b753c7892c7ab3e6168412a20fef0aa8a6`). Development integration. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
 
 [RE-DELTA-272 on `03ae1c30`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888920697): strict Clippy green, 13 Studio, four Rune library and two engine checks passed in isolation. Includes meter hold, steps, graphical mixer, mixer range, automation projections, nested PDC, six boundaries, raw import, unresolved names and late roots. Successor changes and full-suite consistency remain open.
 
@@ -23,11 +23,15 @@
 | `650dcd45` | Mixer range copy, duplicate, paste, move, set value and delete. Matching lanes only; preserve pickup and static faders. Use physical dB, pan and Hz/kHz with fixed interpolation. | Verify `mixer_range` across library and Studio, including stale undo revision, failed graph swap, conflicting paste and reopened end guard. |
 | `d0b65a1c` | Exact vertical step edges on FX and macro graphs, time-binned arrangement envelopes and viewport hit filtering. | 45 independent arithmetic comparisons for time-bin boundaries. Rust pulse and clip-hit checks pending. |
 | `e5172f8d`, `068981c6` | Show played, shortened and archived notes, reveal first conflict with Shift Home, seek relative to slips and reject distinct same-key attacks merging in whole-pattern Snap. | Night Market source fixture: 19 stored, two play at trim 913, one of those shortened. Verify native interactions, save/reopen and rollback. |
-| `8ebf7a82` | Shift-click an empty Notes cell then Ctrl+Shift+V distributes a phrase across contiguous clips. Unsplit releases, stationary conflicts including slipped sustains, permissions and limits checked before a single publication. Ordinary Ctrl+V stays local. | Night Market fixture arithmetic puts the second attack exactly on the following clip. [RE-SEAM-282](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888947330) pending. |
+| `8ebf7a82` | Shift-click an empty Notes cell then Ctrl+Shift+V distributes a phrase across contiguous clips. Unsplit releases, stationary conflicts including slipped sustains, permissions and limits checked before a single publication. Ordinary Ctrl+V stays local. | [RE-SEAM-282](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889312912) 3/3 at this pin: controlled seam, one undo, slipped collision, tick window. Later preview changes require separate coverage. |
 | `09451a4f`, `6dc630b5` | Shift+End at the step boundary carries pitch, velocity and duration into a contiguous playable destination. Shift+Left/Right reviews destination counts after placing a paste anchor. | Preview expires on document revision change. Verify slipped, occupied and gap cases and compact title. |
 | `a7e111d4` | [Windows exact tick entry](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889098376) adapted for selection-wide duration with the tightest playable release, stale-draft rejection and one undo. | [Independent combined checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889209662) pending. |
+| `b62fe832` | Adapted [Back](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889311958) to stop at the slipped origin. [Pitch and velocity pickup](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889409201) uses P in combined Notes because K plays the live instrument. Guarded local paste after Undo, widened preview, clarified project coordinates and cleared stale draft notices. | [Combined regressions](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889452177) pending. |
 
 ## Independent branches and experiments
+
+- `ea4bf904` independently clocks 8/16/32 resident-source passes at 48 kHz/256. Withholding four callbacks causes five predicted fallbacks in the arithmetic model, including stale reply rejection. Await measured driver/worker CPU and deadline bursts.
+- `ff91ff73` adds moving tonal envelopes and linked signed tail alignment. The overlap correction can bend pitch: check the minimum radius and the largest 1 ms frequency excursion before considering it.
 
 - `beeced09`: test-only linked spectral phase propagation. Independent analysis of 4,296 ideal phase advances: maximum complex error below 5e-13. Rendered pitch, width, beating and endpoint cancellation remain open.
 - [Shared coarse/fine LFO increments](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7889027749) `48cbc221` and [VST3 octave shift](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7889149184) `2fef64f7` are branch-only.
