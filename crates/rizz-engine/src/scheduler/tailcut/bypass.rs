@@ -117,14 +117,14 @@ fn tailcut_bypass_keeps_waiting_audio_and_cold_starts_detector() {
 // Bake the expected *detector* signal in f64 for a second, unautomated
 // render. Only the right channel contains program; the dry key and its
 // send on the left intentionally differ between these two graphs.
-fn ramp_key(following: bool, tap: Tap, late: bool, baked: bool) -> Fixture {
+fn ramp_key(following: bool, tap: Tap, late: bool, baked_from: Option<usize>) -> Fixture {
     let mut f = marked(following, tap, late, 0);
     let mut tracks = f.doc.tracks().to_vec();
     let mut patch = Patch::read(&tracks[3]).unwrap();
-    if baked {
+    if let Some(start) = baked_from {
         let mut key = vec![0.; 48_000];
         let mut program = key.clone();
-        for (i, value) in key[KEY..CUT].iter_mut().enumerate() {
+        for (i, value) in key[KEY..CUT].iter_mut().enumerate().skip(start) {
             let db = -24. + 0.12 * i.min(200) as f64;
             let fader = if tap == Tap::PostFader { -6. } else { 0. };
             *value = (0.25 * 10_f64.powf((db + fader) / 20.)) as f32;
@@ -145,7 +145,7 @@ fn ramp_key(following: bool, tap: Tap, late: bool, baked: bool) -> Fixture {
             },
         ];
     }
-    let db = if baked { 0. } else { -6. };
+    let db = if baked_from.is_some() { 0. } else { -6. };
     tracks[3] = Arc::new(
         patch
             .apply(&tracks[3])
@@ -167,15 +167,15 @@ fn tailcut_key_ramp_keeps_automation_on_source_clock_across_insert_exchange() {
             .oracle(BLOCK)
             .render(frames);
         for (tap, crossing) in [(Tap::PreFader, 101usize), (Tap::PostFader, 151)] {
-            let score = ramp_key(true, tap, late, false);
+            let score = ramp_key(true, tap, late, None);
             let before = score.plan(BLOCK);
             let after = score.plan(BLOCK);
             assert!(before.report().is_clean(), "{:?}", before.report());
             assert_eq!(before.output_latency(), latency);
-            let expected = ramp_key(false, tap, late, false)
+            let expected = ramp_key(false, tap, late, None)
                 .oracle(BLOCK)
                 .render(frames);
-            let baked = ramp_key(false, tap, late, true)
+            let baked = ramp_key(false, tap, late, Some(0))
                 .oracle(BLOCK)
                 .render(frames);
             // -12.0412 dBFS source, -24 dB threshold, 0.12 dB/frame.
@@ -213,6 +213,45 @@ fn tailcut_key_ramp_keeps_automation_on_source_clock_across_insert_exchange() {
             exchange(&mut a, &mut b);
             append(&mut b, frames, &mut out, &[31, 255, 7]);
             exact(&out[0], &out[1], &expected);
+
+            // Switch only the tap. An early key has 128 frames waiting
+            // at the compressor: the old tap cannot feed the new detector.
+            // A late key has no such queue, but 128 frames of the program
+            // are waiting instead and must survive intact.
+            let next = mismatch.plan(BLOCK);
+            assert_eq!(next.output_latency(), latency);
+            let new_tap = route.device_keys[0].tap;
+            let switch = KEY + arrival + 179;
+            let heard = switch + 256;
+            let fresh_from = 179 + if late { 0 } else { 128 };
+            let cold = ramp_key(false, new_tap, late, Some(fresh_from))
+                .oracle(BLOCK)
+                .render(frames);
+            assert!(expected.1[heard] < dry.1[heard]);
+            assert!(cold.1[heard] > expected.1[heard]);
+            if late {
+                assert!(cold.1[heard] < dry.1[heard]);
+            } else {
+                assert_eq!(cold.1[heard..], dry.1[heard..]);
+            }
+            for sizes in [&[BLOCK][..], &[3, 193, 1, 127][..]] {
+                let mut old = Drain::new(&score, &before, CUT as i64, TAIL).unwrap();
+                let mut new = Drain::new(&mismatch, &next, CUT as i64, TAIL).unwrap();
+                let mut switched = [vec![0.; frames], vec![0.; frames]];
+                append(&mut old, switch, &mut switched, sizes);
+                exchange(&mut old, &mut new);
+                append(&mut new, frames, &mut switched, sizes);
+                assert_eq!(switched[0], expected.0);
+                assert_eq!(switched[1][..heard], expected.1[..heard]);
+                for (i, (&actual, &reference)) in
+                    switched[1].iter().zip(&cold.1).enumerate().skip(heard)
+                {
+                    assert!(
+                        (actual - reference).abs() < 2e-6,
+                        "tap switch {tap:?} late={late} frame {i}: {actual} vs {reference}"
+                    );
+                }
+            }
         }
     }
 }
