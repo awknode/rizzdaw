@@ -35,8 +35,9 @@ use super::envelope::{
     envelope_adsr_view,
 };
 use super::filter::{
-    FilterResponseSectionView, FilterResponseTaper, filter_response_frame,
-    filter_response_required_height, filter1_response_view,
+    FilterResponseSectionView, FilterResponseTaper, FrequencyInspectionState,
+    filter_response_frame, filter_response_required_height, filter1_response_view,
+    frequency_inspection,
 };
 use super::keybed::{
     Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedKeyMarker, KeybedKeyMarkerFrame,
@@ -2042,6 +2043,57 @@ pub fn validate_auxiliary_envelope_vectors(
     })
 }
 
+/// One frequency-inspection vector case. Non-finite input is identified by
+/// `input` rather than serialized as a lossy floating-point value. Band and
+/// pitch fields are absent when inspection is unavailable.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FrequencyInspectionVectorCase {
+    pub id: &'static str,
+    pub input: &'static str,
+    pub enabled: bool,
+    pub state: FrequencyInspectionState,
+    pub text: String,
+    pub band_center_hz: Option<f64>,
+    pub band_lower_hz: Option<f64>,
+    pub band_upper_hz: Option<f64>,
+    pub band_label: Option<String>,
+    pub pitch_text: Option<String>,
+    pub nearest_midi_note: Option<i32>,
+    pub cents: Option<f64>,
+    pub cents_text: Option<String>,
+    pub accessibility_text: String,
+    pub disabled_reason: Option<String>,
+    pub unavailable_reason: Option<String>,
+}
+
+fn frequency_inspection_vector_case(
+    id: &'static str,
+    input: &'static str,
+    hz: f64,
+    enabled: bool,
+    disabled_reason: Option<&str>,
+) -> FrequencyInspectionVectorCase {
+    let view = frequency_inspection(hz, enabled, disabled_reason);
+    FrequencyInspectionVectorCase {
+        id,
+        input,
+        enabled,
+        state: view.state,
+        text: view.text,
+        band_center_hz: view.octave_band.as_ref().map(|band| band.center_hz),
+        band_lower_hz: view.octave_band.as_ref().map(|band| band.lower_hz),
+        band_upper_hz: view.octave_band.as_ref().map(|band| band.upper_hz),
+        band_label: view.octave_band.as_ref().map(|band| band.label.clone()),
+        pitch_text: view.pitch.as_ref().map(|pitch| pitch.text.clone()),
+        nearest_midi_note: view.pitch.as_ref().map(|pitch| pitch.nearest_midi_note),
+        cents: view.pitch.as_ref().map(|pitch| pitch.cents),
+        cents_text: view.pitch.as_ref().map(|pitch| pitch.cents_text.clone()),
+        accessibility_text: view.accessibility_text,
+        disabled_reason: view.disabled_reason,
+        unavailable_reason: view.unavailable_reason,
+    }
+}
+
 /// Canonical machine-readable result of the cohesive filter-response section
 /// vectors. The views are serializable host-neutral state; native painting,
 /// scrolling, focus delivery, undo and publication remain consumer-owned.
@@ -2060,6 +2112,14 @@ pub struct FilterResponseVectorReport {
     pub min_cutoff_x: f32,
     pub max_cutoff_x: f32,
     pub fine_cutoff_delta: f64,
+    pub frequency_inspection_case_count: usize,
+    pub frequency_inspection_cases_exact: bool,
+    pub frequency_inspection_spoken_explicit: bool,
+    pub frequency_inspection_disabled_explicit: bool,
+    pub frequency_inspection_nonfinite_unavailable: bool,
+    pub frequency_inspection_no_parameter_quantization: bool,
+    pub frequency_inspection_contract: &'static str,
+    pub frequency_inspection_cases: Vec<FrequencyInspectionVectorCase>,
     pub typed_max_resonance_wire: Value,
     pub typed_max_resonance_normalized: f64,
     pub max_resonance_handle: f32,
@@ -2184,6 +2244,117 @@ pub fn validate_filter_response_vectors(
         || (compact.resonance.keyboard_fine_step - 0.001).abs() > VECTOR_EPSILON
     {
         return Err("filter response keyboard precision vector mismatch".into());
+    }
+
+    let patch_before_frequency_inspection = draft.patch().clone();
+    let frequency_inspection_cases = vec![
+        frequency_inspection_vector_case("default-1k", "1000", 1_000., true, None),
+        frequency_inspection_vector_case("a4-exact", "440", 440., true, None),
+        frequency_inspection_vector_case("low-endpoint", "20", 20., true, None),
+        frequency_inspection_vector_case("high-endpoint", "20000", 20_000., true, None),
+        frequency_inspection_vector_case("flat-a4", "430", 430., true, None),
+        frequency_inspection_vector_case(
+            "upper-band-edge-tie",
+            "500*sqrt2",
+            500. * 2_f64.sqrt(),
+            true,
+            None,
+        ),
+        frequency_inspection_vector_case(
+            "disabled-filter",
+            "1000",
+            1_000.,
+            false,
+            Some("filter is off, so the frequency landmark cannot affect the current sound"),
+        ),
+        frequency_inspection_vector_case("nan", "NaN", f64::NAN, true, None),
+        frequency_inspection_vector_case("infinite", "+inf", f64::INFINITY, true, None),
+        frequency_inspection_vector_case(
+            "negative-infinite",
+            "-inf",
+            f64::NEG_INFINITY,
+            true,
+            None,
+        ),
+        frequency_inspection_vector_case("zero", "0", 0., true, None),
+        frequency_inspection_vector_case("negative", "-20", -20., true, None),
+    ];
+    let compact_frequency_inspection = frequency_inspection(
+        compact.cutoff.physical_value,
+        compact.preview.mode != "off",
+        None,
+    );
+    let frequency_inspection_cases_exact = {
+        let default = &frequency_inspection_cases[0];
+        let a4 = &frequency_inspection_cases[1];
+        let low = &frequency_inspection_cases[2];
+        let high = &frequency_inspection_cases[3];
+        let flat = &frequency_inspection_cases[4];
+        let edge = &frequency_inspection_cases[5];
+        default.state == FrequencyInspectionState::Available
+            && default.text == "band 1k · B5 +21.31ct"
+            && default.band_center_hz == Some(1_000.)
+            && (default.band_lower_hz.unwrap_or_default() - 707.1067811865474).abs() < 1e-9
+            && (default.band_upper_hz.unwrap_or_default() - 1414.213562373095).abs() < 1e-9
+            && default.nearest_midi_note == Some(83)
+            && (default.cents.unwrap_or_default() - 21.30948536491246).abs() < 1e-9
+            && a4.text == "band 500Hz · A4 +0.00ct"
+            && a4.cents == Some(0.)
+            && low.text == "band 15.625Hz · D#0 +48.68ct"
+            && low.band_center_hz == Some(15.625)
+            && low.nearest_midi_note == Some(15)
+            && high.text == "band 16k · D#10 +7.62ct"
+            && high.band_center_hz == Some(16_000.)
+            && high.nearest_midi_note == Some(135)
+            && flat.text == "band 500Hz · A4 -39.80ct"
+            && (flat.cents.unwrap_or_default() + 39.800236722238935).abs() < 1e-9
+            && edge.band_center_hz == Some(1_000.)
+            && edge.text == "band 1k · F5 +21.31ct"
+            && compact_frequency_inspection.state == FrequencyInspectionState::Available
+            && compact_frequency_inspection.text == default.text
+    };
+    let frequency_inspection_spoken_explicit = frequency_inspection_cases[..6].iter().all(|case| {
+        case.accessibility_text.contains("octave band")
+            && case.accessibility_text.contains("nearest musical pitch")
+            && case.accessibility_text.contains("does not quantize")
+    }) && frequency_inspection_cases[1]
+        .accessibility_text
+        .contains("A4 exactly")
+        && frequency_inspection_cases[4]
+            .accessibility_text
+            .contains("flat");
+    let frequency_inspection_disabled_explicit = {
+        let disabled = &frequency_inspection_cases[6];
+        disabled.state == FrequencyInspectionState::Disabled
+            && disabled.text == "inactive · band 1k · B5 +21.31ct"
+            && disabled
+                .accessibility_text
+                .contains("inactive because filter is off")
+            && disabled.band_center_hz == Some(1_000.)
+            && disabled.nearest_midi_note == Some(83)
+    };
+    let frequency_inspection_nonfinite_unavailable =
+        frequency_inspection_cases[7..].iter().all(|case| {
+            case.state == FrequencyInspectionState::Unavailable
+                && case.band_center_hz.is_none()
+                && case.pitch_text.is_none()
+                && case.text == "frequency inspection unavailable"
+                && case.unavailable_reason.is_some()
+                && case
+                    .accessibility_text
+                    .contains("No octave band or nearest musical pitch")
+        });
+    let frequency_inspection_no_parameter_quantization =
+        draft.patch() == &patch_before_frequency_inspection;
+    if !frequency_inspection_cases_exact
+        || !frequency_inspection_spoken_explicit
+        || !frequency_inspection_disabled_explicit
+        || !frequency_inspection_nonfinite_unavailable
+        || !frequency_inspection_no_parameter_quantization
+    {
+        return Err(format!(
+            "filter frequency inspection mismatch: exact={frequency_inspection_cases_exact} spoken={frequency_inspection_spoken_explicit} disabled={frequency_inspection_disabled_explicit} unavailable={frequency_inspection_nonfinite_unavailable} nonmutating={frequency_inspection_no_parameter_quantization}"
+        ));
     }
 
     let default_cutoff = compact.cutoff.normalized;
@@ -2335,6 +2506,14 @@ pub fn validate_filter_response_vectors(
         min_cutoff_x,
         max_cutoff_x,
         fine_cutoff_delta,
+        frequency_inspection_case_count: frequency_inspection_cases.len(),
+        frequency_inspection_cases_exact,
+        frequency_inspection_spoken_explicit,
+        frequency_inspection_disabled_explicit,
+        frequency_inspection_nonfinite_unavailable,
+        frequency_inspection_no_parameter_quantization,
+        frequency_inspection_contract: "octave bands use the exact 1 kHz-anchored power-of-two series with deterministic upper-band edge ties; nearest pitch is equal-tempered A4=440 Hz with signed cents, generalized note indices are presentation positions rather than MIDI note events, disabled and unavailable states remain explicit, and inspection never writes or quantizes the source frequency parameter",
+        frequency_inspection_cases,
         typed_max_resonance_wire,
         typed_max_resonance_normalized,
         max_resonance_handle,

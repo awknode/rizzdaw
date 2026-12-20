@@ -497,6 +497,24 @@ Implemented and covered by the embedded host harness:
   row; live tempo/transport wiring remains later PL-TIME work. Each increment
   is one atomic patch edit with exactly one dirty restart and no host
   automation, host-ID expansion, DSP fork or platform accessibility claim;
+- filter frequency inspection: the VST3 filter inspector consumes the
+  byte-exact standalone frequency-inspection block from IF-BANDS-55
+  (`f45fa8433c8ce653f54d6d3f7ebcf20c1298b037`, consumable VM tree
+  `58ad08708cafae951e727cac47bbbdc063d844ad`; extracted block SHA-256
+  `818cbcec38f3e3dee1f770f1321e668cf4566af397f498164dcf489f1c277ab6`). The
+  cutoff-ruler/editing portions of that Interface handoff remain future
+  PL-CUTOFF scope and were not imported. The host paints the shared concise
+  octave-band/nearest-pitch/signed-cents text on the existing response axis
+  and stores the supplied accessibility text in host inspection state. The
+  values are derived only through shared `frequency_inspection` from the same
+  canonical cutoff parameter: hertz and cents keep physical units, normalized
+  host automation identity is unchanged, generalized note positions such as
+  `D#10` are presentation rather than MIDI note events, an off filter remains
+  explicitly inactive while retaining mathematical inspection, and
+  non-finite/non-positive frequencies are explicitly unavailable rather than
+  approximated. Inspection is read-only: clicking or repainting it writes no
+  patch, host automation, undo or edit event, and rounded pitch/band text is
+  never written back to cutoff. OS screen-reader plumbing is not claimed;
 - matrix destination inspection and deletion focus recovery: the VST3
   Modulation page consumes the byte-exact IF-MATRIX-12 shared VM contract
   (`c284c6bf10e59226d66a2072e2a32a941cca919e`, consumable VM tree

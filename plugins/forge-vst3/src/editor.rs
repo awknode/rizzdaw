@@ -25,7 +25,8 @@ use rizz_vm::forge::{
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
     envelope::{envelope_adsr_required_height, envelope_adsr_view, envelope_target_selection_view},
     filter::{
-        FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView, filter_response_required_height,
+        FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView, FrequencyInspectionState,
+        FrequencyInspectionView, filter_response_required_height, frequency_inspection,
     },
     keybed::{
         KEYBED_DEFAULT_OCTAVE, Keybed, KeybedFrame, KeybedHoldToken, KeybedIntent, KeybedKeyMarker,
@@ -639,6 +640,7 @@ struct EditorViewState {
     filter_choice_bounds: [LogicalRect; 6],
     filter_preview_bounds: [LogicalRect; 2],
     filter_direct_enabled: [bool; 2],
+    filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
     page: EditorPage,
     filter_selection: usize,
     oscillator_selection: usize,
@@ -821,6 +823,7 @@ struct PaintedVisualScene {
     filter_choice_bounds: [LogicalRect; 6],
     filter_preview_bounds: [LogicalRect; 2],
     filter_direct_enabled: [bool; 2],
+    filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
     filter_page_bounds: LogicalRect,
     oscillator_page_bounds: LogicalRect,
     output_page_bounds: LogicalRect,
@@ -1553,6 +1556,7 @@ pub(crate) struct FilterTestGeometry {
     pub(crate) preview_bounds: Vec<LogicalRect>,
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) selector_centers: Vec<LogicalPoint>,
+    pub(crate) frequency_inspections: Vec<FrequencyInspectionView>,
 }
 
 #[cfg(test)]
@@ -1686,6 +1690,7 @@ impl EditorView {
                 filter_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_direct_enabled: [false; 2],
+                filter_frequency_inspections: std::array::from_fn(|_| None),
                 page: EditorPage::Play,
                 filter_selection: 1,
                 oscillator_selection: 1,
@@ -4931,6 +4936,7 @@ impl EditorView {
         choice_bounds: &mut [LogicalRect; 6],
         preview_bounds: &mut [LogicalRect; 2],
         direct_enabled: &mut [bool; 2],
+        frequency_inspections: &mut [Option<FrequencyInspectionView>; 2],
         selector_bounds: &mut [LogicalRect; 2],
     ) -> Option<()> {
         let origin = geometry.origin;
@@ -4991,6 +4997,14 @@ impl EditorView {
         );
 
         let filter_index = view.number - 1;
+        let filter_enabled = view.preview.mode != "off";
+        let inspection = frequency_inspection(
+            view.cutoff.physical_value,
+            filter_enabled,
+            (!filter_enabled)
+                .then_some("filter is off, so the frequency landmark cannot affect the current sound"),
+        );
+        frequency_inspections[filter_index] = Some(inspection.clone());
         let choices = [
             (
                 view.mode.bounds,
@@ -5112,6 +5126,18 @@ impl EditorView {
             LogicalPoint::new(axis_bounds.x + 8., axis_bounds.y + 4.),
             7.5,
             0x0072_7f89,
+            scale,
+        );
+        push_left_text(
+            commands,
+            &clipped_text(&inspection.text, geometry.width - 16., 7.2),
+            LogicalPoint::new(axis_bounds.x + 8., axis_bounds.y + 24.),
+            7.2,
+            match inspection.state {
+                FrequencyInspectionState::Available => 0x0099_b8ad,
+                FrequencyInspectionState::Disabled => 0x005d_6973,
+                FrequencyInspectionState::Unavailable => 0x00b7_95ff,
+            },
             scale,
         );
         let feedback_bounds = logical_offset_rect(view.frame.feedback_bounds, origin);
@@ -7312,6 +7338,8 @@ impl EditorView {
         let mut filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut filter_direct_enabled = [false; 2];
+        let mut filter_frequency_inspections: [Option<FrequencyInspectionView>; 2] =
+            std::array::from_fn(|_| None);
         let mut filter_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut oscillator_hit_regions: [Option<RotaryControlLayout>; OSC_SCALAR_SURFACE_COUNT] =
             std::array::from_fn(|_| None);
@@ -8200,6 +8228,7 @@ impl EditorView {
                     &mut filter_choice_bounds,
                     &mut filter_preview_bounds,
                     &mut filter_direct_enabled,
+                    &mut filter_frequency_inspections,
                     &mut filter_selector_bounds,
                 );
             }
@@ -8579,6 +8608,7 @@ impl EditorView {
             filter_choice_bounds,
             filter_preview_bounds,
             filter_direct_enabled,
+            filter_frequency_inspections,
             filter_page_bounds,
             oscillator_page_bounds,
             output_page_bounds,
@@ -8768,6 +8798,7 @@ impl EditorView {
         state.filter_choice_bounds = scene.filter_choice_bounds;
         state.filter_preview_bounds = scene.filter_preview_bounds;
         state.filter_direct_enabled = scene.filter_direct_enabled;
+        state.filter_frequency_inspections = scene.filter_frequency_inspections;
         state.filter_page_bounds = scene.filter_page_bounds;
         state.oscillator_page_bounds = scene.oscillator_page_bounds;
         state.output_page_bounds = scene.output_page_bounds;
@@ -11505,6 +11536,11 @@ impl EditorView {
                 .filter(|bounds| bounds.width > 0.)
                 .map(|bounds| bounds.center())
                 .collect(),
+            frequency_inspections: state
+                .filter_frequency_inspections
+                .iter()
+                .filter_map(Clone::clone)
+                .collect(),
         }
     }
 
@@ -12163,6 +12199,7 @@ impl IPlugViewTrait for EditorView {
         state.filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_direct_enabled = [false; 2];
+        state.filter_frequency_inspections = std::array::from_fn(|_| None);
         state.audition_page_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.keybed_control_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));

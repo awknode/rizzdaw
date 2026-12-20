@@ -4244,6 +4244,11 @@ fn shared_interaction_vectors_validate_against_plugin_conformance_target() {
     assert!(filter.off_preview_flat);
     assert!(!filter.off_direct_manipulation_enabled);
     assert!(filter.resonance_cancel_restored_opening_patch);
+    assert_eq!(filter.frequency_inspection_case_count, 12);
+    assert!(filter.frequency_inspection_cases_exact);
+    assert!(filter.frequency_inspection_disabled_explicit);
+    assert!(filter.frequency_inspection_nonfinite_unavailable);
+    assert!(filter.frequency_inspection_no_parameter_quantization);
     let oscillator = rizz_vm::forge::vectors::validate_oscillator_section_vectors(target)
         .unwrap_or_else(|error| panic!("oscillator section vectors: {error}"));
     assert_eq!(oscillator.focus_order, (1..=11).collect::<Vec<_>>());
@@ -5071,9 +5076,18 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
             button: 1,
             state: 0,
         });
+        assert_eq!(view.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view.type_scalar("1.0 kHz"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        assert_eq!(view.begin_scalar("filter2.cutoff"), kResultOk);
+        assert_eq!(view.type_scalar("1.0 kHz"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        view.test_process_visual_timer();
         assert!(view.test_paint_has_text("FILTER 1 / RESPONSE"));
         assert!(view.test_paint_has_text("FILTER 2 / RESPONSE"));
         assert!(view.test_paint_has_text("Small-signal response peak"));
+        assert!(view.test_paint_has_text("band 1k · B5 +21.31ct"));
+        assert!(view.test_paint_has_text("inactive · band 1k · B5 +21.31ct"));
         let response_lines = view
             .last_paint_commands()
             .iter()
@@ -5103,6 +5117,20 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
         assert_eq!(choice_centers.len(), 6);
         assert!(previews[0].width >= 600.);
         assert!(previews[1].width >= 600.);
+        assert_eq!(filter_geometry.frequency_inspections.len(), 2);
+        assert_eq!(
+            filter_geometry.frequency_inspections[0].text,
+            "band 1k · B5 +21.31ct"
+        );
+        assert_eq!(
+            filter_geometry.frequency_inspections[1].text,
+            "inactive · band 1k · B5 +21.31ct"
+        );
+        assert!(
+            filter_geometry.frequency_inspections[0]
+                .accessibility_text
+                .contains("does not quantize")
+        );
 
         recorder.0.borrow_mut().clear();
         let before = plugin.control.lock().unwrap().patch_json.clone();
@@ -20772,6 +20800,57 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && lfo_rate.accessibility_contract_exact,
             "max_abs_difference": 0.0
         }));
+
+        let frequency_inspection = validate_frequency_inspection_contract();
+        assert!(
+            frequency_inspection.mounted_geometry_exact
+                && frequency_inspection.concise_visible_exact
+                && frequency_inspection.exact_frequency_fields_exact
+                && frequency_inspection.signed_cents_update_exact
+                && frequency_inspection.generalized_pitch_exact
+                && frequency_inspection.disabled_explicit_exact
+                && frequency_inspection.unavailable_contract_exact
+                && frequency_inspection.spoken_accessibility_exact
+                && frequency_inspection.physical_units_parameter_identity_exact
+                && frequency_inspection.inspection_readonly_nonmutation_exact,
+            "report filter frequency-inspection case failed: {frequency_inspection:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "filter_frequency_inspection_readonly_shared_contract",
+            "interface_input": "IF-BANDS-55",
+            "interface_pin": "f45fa8433c8ce653f54d6d3f7ebcf20c1298b037",
+            "consumable_vm_tree": "58ad08708cafae951e727cac47bbbdc063d844ad",
+            "frequency_inspection_block_sha256": "818cbcec38f3e3dee1f770f1321e668cf4566af397f498164dcf489f1c277ab6",
+            "shared_consumption": "selective byte-exact frequency-inspection block only; cutoff-ruler/editing portions of IF-BANDS remain future PL-CUTOFF scope",
+            "mounted_geometry_exact": frequency_inspection.mounted_geometry_exact,
+            "concise_visible_exact": frequency_inspection.concise_visible_exact,
+            "default_text": "band 1k · B5 +21.31ct",
+            "fixture": "both cutoff parameters are explicitly set to 1.0 kHz before initial inspection evidence; later 430 Hz and 20 kHz host-backed scalar edits exercise signed cents and generalized pitch",
+            "signed_cents_text": "band 500Hz · A4 -39.80ct",
+            "generalized_pitch_text": "band 16k · D#10 +7.62ct",
+            "inactive_text": "inactive · band 1k · B5 +21.31ct",
+            "exact_frequency_fields_exact": frequency_inspection.exact_frequency_fields_exact,
+            "signed_cents_update_exact": frequency_inspection.signed_cents_update_exact,
+            "generalized_pitch_exact": frequency_inspection.generalized_pitch_exact,
+            "disabled_explicit_exact": frequency_inspection.disabled_explicit_exact,
+            "unavailable_contract_exact": frequency_inspection.unavailable_contract_exact,
+            "spoken_accessibility_exact": frequency_inspection.spoken_accessibility_exact,
+            "physical_units_parameter_identity_exact": frequency_inspection.physical_units_parameter_identity_exact,
+            "inspection_readonly_nonmutation_exact": frequency_inspection.inspection_readonly_nonmutation_exact,
+            "accessibility_surface": "the native editor stores and paints shared concise/accessibility strings; OS screen-reader plumbing is not claimed",
+            "comparison": "the VST3 filter inspector derives octave band, nearest pitch and signed cents only through the shared frequency_inspection view from the same canonical filter cutoff parameter, preserves hertz/cents physical units and normalized parameter identity, presents generalized note indices such as D#10 as presentation rather than MIDI events, keeps off-filter mathematical inspection explicitly inactive, keeps nonfinite/non-positive input explicitly unavailable through shared vectors, and clicking/repainting the read-only inspection performs no patch mutation or host automation",
+            "passed": frequency_inspection.mounted_geometry_exact
+                && frequency_inspection.concise_visible_exact
+                && frequency_inspection.exact_frequency_fields_exact
+                && frequency_inspection.signed_cents_update_exact
+                && frequency_inspection.generalized_pitch_exact
+                && frequency_inspection.disabled_explicit_exact
+                && frequency_inspection.unavailable_contract_exact
+                && frequency_inspection.spoken_accessibility_exact
+                && frequency_inspection.physical_units_parameter_identity_exact
+                && frequency_inspection.inspection_readonly_nonmutation_exact,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let host_undo = validate_host_undo_cancellation_traces();
@@ -26168,6 +26247,20 @@ struct LfoRateIncrementValidation {
 }
 
 #[derive(Debug)]
+struct FrequencyInspectionValidation {
+    mounted_geometry_exact: bool,
+    concise_visible_exact: bool,
+    exact_frequency_fields_exact: bool,
+    signed_cents_update_exact: bool,
+    generalized_pitch_exact: bool,
+    disabled_explicit_exact: bool,
+    unavailable_contract_exact: bool,
+    spoken_accessibility_exact: bool,
+    physical_units_parameter_identity_exact: bool,
+    inspection_readonly_nonmutation_exact: bool,
+}
+
+#[derive(Debug)]
 struct KeybedOctaveRangeValidation {
     octave_step_no_event_exact: bool,
     transposed_attack_order_exact: bool,
@@ -26837,6 +26930,177 @@ fn validate_lfo_rate_increment_contract() -> LfoRateIncrementValidation {
 #[cfg(not(target_os = "linux"))]
 fn validate_lfo_compact_cycle_spoken_preview() -> LfoCompactCycleValidation {
     unreachable!("native LFO compact-cycle validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_filter_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        edit_scalar("filter2.cutoff", "1.0 kHz");
+        view.test_process_visual_timer();
+        let geometry = view.test_filter_geometry();
+        let inspections = geometry.frequency_inspections.clone();
+        let first = inspections
+            .first()
+            .expect("filter1 inspection must be mounted")
+            .clone();
+        let second = inspections
+            .get(1)
+            .expect("filter2 inspection must be mounted")
+            .clone();
+        let compact_height_exact =
+            (rizz_vm::forge::filter::filter_response_required_height(true) - 430.).abs() < 1e-6;
+        let mounted_geometry_exact = inspections.len() == 2
+            && compact_height_exact
+            && geometry.preview_bounds.len() == 2
+            && geometry.preview_bounds.iter().all(|bounds| bounds.width >= 600.);
+        let concise_visible_exact = view.test_paint_has_text("band 1k · B5 +21.31ct")
+            && view.test_paint_has_text("inactive · band 1k · B5 +21.31ct");
+        let exact_frequency_fields_exact = first.state
+            == rizz_vm::forge::filter::FrequencyInspectionState::Available
+            && first.hz.is_some_and(|hz| (hz - 1_000.).abs() < 1e-9)
+            && first
+                .octave_band
+                .as_ref()
+                .is_some_and(|band| {
+                    band.center_hz == 1_000.
+                        && band.label == "1k"
+                        && (band.lower_hz - 707.1067811865474).abs() < 1e-9
+                        && (band.upper_hz - 1414.213562373095).abs() < 1e-9
+                })
+            && first.pitch.as_ref().is_some_and(|pitch| {
+                pitch.nearest_midi_note == 83
+                    && pitch.note_name == "B5"
+                    && pitch.octave == 5
+                    && (pitch.cents - 21.30948536491246).abs() < 1e-9
+                    && pitch.cents_text == "+21.31ct"
+                    && pitch.text == "B5 +21.31ct"
+            });
+        let disabled_explicit_exact = second.state
+            == rizz_vm::forge::filter::FrequencyInspectionState::Disabled
+            && second.text == "inactive · band 1k · B5 +21.31ct"
+            && second.disabled_reason.as_deref()
+                == Some("filter is off, so the frequency landmark cannot affect the current sound")
+            && second.hz.is_some_and(|hz| (hz - 1_000.).abs() < 1e-9)
+            && second.pitch.as_ref().is_some_and(|pitch| pitch.nearest_midi_note == 83);
+        let spoken_accessibility_exact = first.accessibility_text.contains("octave band")
+            && first.accessibility_text.contains("nearest musical pitch")
+            && first.accessibility_text.contains("does not quantize")
+            && second.accessibility_text.contains("inactive because filter is off");
+
+        let patch_before_inspection_click = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        let axis_point = geometry.preview_bounds[0].center();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: axis_point.x.round() as i32,
+            y: (geometry.preview_bounds[0].bottom() + 28.).round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.test_process_visual_timer();
+        let inspection_readonly_nonmutation_exact = rig.plugin.control.lock().unwrap().patch_json
+            == patch_before_inspection_click
+            && rig.recorder.0.borrow().is_empty();
+
+        edit_scalar("filter1.cutoff", "430 Hz");
+        view.test_process_visual_timer();
+        let flat = view.test_filter_geometry().frequency_inspections[0].clone();
+        let signed_cents_update_exact = flat.hz.is_some_and(|hz| (hz - 430.).abs() < 1e-9)
+            && flat.text == "band 500Hz · A4 -39.80ct"
+            && flat.pitch.as_ref().is_some_and(|pitch| {
+                pitch.nearest_midi_note == 69
+                    && pitch.note_name == "A4"
+                    && pitch.cents < 0.
+                    && (pitch.cents + 39.800236722238935).abs() < 1e-9
+                    && pitch.cents_text == "-39.80ct"
+            })
+            && flat.accessibility_text.contains("flat")
+            && view.test_paint_has_text("band 500Hz · A4 -39.80ct");
+        let host_cutoff_normalized = edit.getParamNormalized(ID_FILTER1_CUTOFF);
+        let host_cutoff_plain = edit.normalizedParamToPlain(ID_FILTER1_CUTOFF, host_cutoff_normalized);
+        let physical_units_parameter_identity_exact = (host_cutoff_plain - 430.).abs() < 1e-6
+            && flat.hz.is_some_and(|hz| (hz - host_cutoff_plain).abs() < 1e-6);
+
+        edit_scalar("filter1.cutoff", "20 kHz");
+        view.test_process_visual_timer();
+        let high = view.test_filter_geometry().frequency_inspections[0].clone();
+        let generalized_pitch_exact = high.text == "band 16k · D#10 +7.62ct"
+            && high.pitch.as_ref().is_some_and(|pitch| {
+                pitch.nearest_midi_note == 135
+                    && pitch.note_name == "D#10"
+                    && pitch.octave == 10
+            })
+            && view.test_paint_has_text("band 16k · D#10 +7.62ct");
+
+        let unavailable_states = [
+            rizz_vm::forge::filter::frequency_inspection(f64::NAN, true, None),
+            rizz_vm::forge::filter::frequency_inspection(f64::INFINITY, true, None),
+            rizz_vm::forge::filter::frequency_inspection(f64::NEG_INFINITY, true, None),
+            rizz_vm::forge::filter::frequency_inspection(0., true, None),
+            rizz_vm::forge::filter::frequency_inspection(-20., true, None),
+        ];
+        let unavailable_contract_exact = unavailable_states.iter().all(|inspection| {
+            inspection.state == rizz_vm::forge::filter::FrequencyInspectionState::Unavailable
+                && inspection.hz.is_none()
+                && inspection.octave_band.is_none()
+                && inspection.pitch.is_none()
+                && inspection.text == "frequency inspection unavailable"
+                && inspection.unavailable_reason.is_some()
+                && inspection
+                    .accessibility_text
+                    .contains("No octave band or nearest musical pitch")
+        });
+
+        let validation = FrequencyInspectionValidation {
+            mounted_geometry_exact,
+            concise_visible_exact,
+            exact_frequency_fields_exact,
+            signed_cents_update_exact,
+            generalized_pitch_exact,
+            disabled_explicit_exact,
+            unavailable_contract_exact,
+            spoken_accessibility_exact,
+            physical_units_parameter_identity_exact,
+            inspection_readonly_nonmutation_exact,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
+    unreachable!("native frequency-inspection validation is Linux-only")
 }
 
 fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
