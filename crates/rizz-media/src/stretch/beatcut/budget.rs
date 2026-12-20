@@ -4,6 +4,8 @@
 use super::*;
 use std::mem::{size_of, size_of_val};
 
+mod mailbox;
+
 pub(super) const OVER: &str = "Phrase PCM budget exceeded";
 
 // The filter delay and final partial chunk are removed logically, but the
