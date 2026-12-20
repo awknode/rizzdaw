@@ -20,6 +20,10 @@ use crate::vm::forge::{
     modulation::destinations,
     peak::OutputLevelMeasurement,
     performance::performance_mapping_view,
+    replacement::{
+        ReplacementAction, ReplacementConfirmation, ReplacementDraftSnapshot,
+        ReplacementFocusTarget,
+    },
     touch::{
         AuditionControlKind, AuditionControlView, AuditionHoldToken, AuditionIntent, AuditionTouch,
         audition_touch_required_height, audition_touch_view,
@@ -30,7 +34,7 @@ use crate::{
         self,
         signal::{AQUA, LILAC},
     },
-    vm::forge::{Action, Draft, Inputs},
+    vm::forge::{Action, Draft, Inputs, Preset},
     widgets::Knob,
 };
 use egui::{Align2, Color32, RichText, Stroke, Ui, pos2, vec2};
@@ -101,8 +105,13 @@ pub struct Editor {
     error: Option<String>,
     browser: PresetBrowser,
     browser_scrolled_cursor: Option<usize>,
+    replacement_confirmation: ReplacementConfirmation,
+    replacement_baseline: Option<ReplacementDraftSnapshot>,
+    replacement_return_focus_id: Option<egui::Id>,
+    replacement_restore_focus: Option<egui::Id>,
     preset_keyboard_scope: bool,
     preset_picker_was_open: bool,
+    preset_browser_interaction_active: bool,
     pending_playable_focus: Option<egui::Id>,
     save_name: String,
     save_preset_request: Option<crate::vm::forge::Preset>,
@@ -655,6 +664,147 @@ impl Editor {
         });
     }
 
+    fn preset_match<'a>(
+        &self,
+        presets: &'a [Preset],
+        match_index: usize,
+        expected_name: &str,
+    ) -> Result<&'a Preset, String> {
+        let matches = self.browser.matching_indices(presets);
+        let preset_index = *matches
+            .get(match_index)
+            .ok_or("Stale Forge preset browser row")?;
+        let preset = &presets[preset_index];
+        if preset.name != expected_name {
+            return Err("Stale Forge preset browser row".into());
+        }
+        Ok(preset)
+    }
+
+    fn request_preset_activation(
+        &mut self,
+        draft: &Draft,
+        preset: &Preset,
+        presets: &[Preset],
+        return_focus: ReplacementFocusTarget,
+        focus_id: Option<egui::Id>,
+    ) -> Result<ReplacementAction, String> {
+        let baseline = self
+            .replacement_baseline
+            .clone()
+            .unwrap_or_else(|| ReplacementDraftSnapshot::capture(draft));
+        let assessment = self.replacement_confirmation.request_snapshot(
+            &baseline,
+            preset,
+            presets,
+            return_focus,
+        )?;
+        if assessment.action == ReplacementAction::Confirm {
+            self.replacement_return_focus_id = focus_id;
+        }
+        Ok(assessment.action)
+    }
+
+    /// Explicit filtered-row activation. Returns true when the reference
+    /// picker should close immediately; destructive activation is nonmutating
+    /// and continues through the pending confirmation prompt.
+    fn activate_preset_match(
+        &mut self,
+        draft: &mut Draft,
+        presets: &[Preset],
+        match_index: usize,
+        expected_name: &str,
+        focus_id: Option<egui::Id>,
+    ) -> Result<bool, String> {
+        if self.replacement_confirmation.pending_view().is_some() {
+            return Ok(false);
+        }
+        let preset = self.preset_match(presets, match_index, expected_name)?;
+        let return_focus = ReplacementFocusTarget::PresetRow {
+            match_index: Some(match_index),
+            preset_name: expected_name.to_owned(),
+        };
+        match self.request_preset_activation(draft, preset, presets, return_focus, focus_id)? {
+            ReplacementAction::Confirm => Ok(false),
+            ReplacementAction::NoopSamePreset => {
+                self.browser.clear_query_to_selection(presets, draft.name());
+                Ok(true)
+            }
+            ReplacementAction::SelectNow => {
+                self.browser
+                    .choose_match_named(draft, presets, match_index, expected_name)?;
+                self.replacement_baseline = Some(ReplacementDraftSnapshot::capture(draft));
+                Ok(true)
+            }
+        }
+    }
+
+    /// Render the pending replacement prompt. Cancellation is first in focus
+    /// order, nonmutating, and restores the activating host focus object when
+    /// the reference host has one; row-keyboard cancellation falls back to the
+    /// canonical cursor row reveal/focus path.
+    fn show_replacement_confirmation(
+        &mut self,
+        ui: &mut Ui,
+        draft: &mut Draft,
+        picker_id: Option<egui::Id>,
+        escape_pressed: bool,
+    ) {
+        let Some(assessment) = self.replacement_confirmation.pending_view().cloned() else {
+            return;
+        };
+        ui.end_row();
+        ui.separator();
+        let title = ui.colored_label(theme::WARNING, RichText::new(&assessment.title).strong());
+        describe(title, &assessment.title, &assessment.accessibility_text);
+        let body = ui.label(&assessment.body);
+        describe(
+            body,
+            "Preset replacement consequences",
+            &assessment.accessibility_text,
+        );
+        ui.horizontal(|ui| {
+            let cancel = describe(
+                ui.button(&assessment.cancel_label),
+                &assessment.cancel_label,
+                "Cancel replacement without changing the draft and return focus to the activating preset control.",
+            );
+            if cancel.clicked() || escape_pressed {
+                if let Some(cancellation) = self.replacement_confirmation.cancel() {
+                    self.browser_scrolled_cursor = None;
+                    self.replacement_restore_focus = self.replacement_return_focus_id.take();
+                    if matches!(
+                        cancellation.return_focus,
+                        ReplacementFocusTarget::PresetRow { .. }
+                    ) && let Some(id) = picker_id
+                    {
+                        egui::Popup::open_id(ui.ctx(), id.with("popup"));
+                    }
+                }
+                return;
+            }
+            let confirm = describe(
+                ui.button(&assessment.confirm_label),
+                &assessment.confirm_label,
+                "Confirm replacement and discard the sound described by this warning.",
+            );
+            if confirm.clicked()
+                && let Some(candidate) = self.replacement_confirmation.confirm()
+            {
+                match self.browser.choose(draft, &candidate) {
+                    Ok(_) => {
+                        self.replacement_baseline = Some(ReplacementDraftSnapshot::capture(draft));
+                        self.replacement_return_focus_id = None;
+                        if let Some(id) = picker_id {
+                            egui::Popup::close_id(ui.ctx(), id.with("popup"));
+                        }
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
+        });
+    }
+
     fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
         card(ui, "PRESETS", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -697,6 +847,19 @@ impl Editor {
                 let enter_pressed = preset_enter_pressed(ui);
                 let search_focused =
                     search_is_focused || (enter_pressed && search.lost_focus());
+                let replacement_pending = self.replacement_confirmation.pending_view().is_some();
+                let browser_interaction_active =
+                    search_is_focused || picker_open || replacement_pending;
+                if !replacement_pending
+                    && !browser_interaction_active
+                    && !self.preset_browser_interaction_active
+                {
+                    // Browser preview deliberately mutates the draft for audible
+                    // audition. Replacement safety is therefore assessed against
+                    // the draft as it was before this browsing interaction began.
+                    self.replacement_baseline = Some(ReplacementDraftSnapshot::capture(draft));
+                }
+                self.preset_browser_interaction_active = browser_interaction_active;
                 if search.changed() {
                     self.browser.set_query(query_text);
                 }
@@ -708,7 +871,11 @@ impl Editor {
                         .map(|view| view.search_help.as_str())
                         .unwrap_or("Filter presets by name or exact factory metadata."),
                 );
-                if search_escape_focused && escape_pressed {
+                if self.replacement_restore_focus == Some(search_id) {
+                    ui.ctx().memory_mut(|memory| memory.request_focus(search_id));
+                    self.replacement_restore_focus = None;
+                }
+                if search_escape_focused && escape_pressed && !replacement_pending {
                     let selected_name = draft.name().to_owned();
                     self.browser
                         .clear_query_to_selection(inputs.presets, &selected_name);
@@ -744,15 +911,70 @@ impl Editor {
                         search_focused || (picker_open && self.preset_keyboard_scope);
                     let browse = if keyboard_scope { preset_browse_key(ui) } else { 0 };
                     if keyboard_scope && browse != 0 {
-                        self.error = self
-                            .browser
-                            .preview_move(draft, inputs.presets, browse)
-                            .err();
+                        if !replacement_pending {
+                            let mut probe = self.browser.clone();
+                            if let Some(match_index) = probe.move_cursor(matches.len(), browse) {
+                                let preset = matches[match_index];
+                                let return_focus = if search_focused {
+                                    ReplacementFocusTarget::PresetSearch
+                                } else {
+                                    ReplacementFocusTarget::PresetRow {
+                                        match_index: Some(match_index),
+                                        preset_name: preset.name.clone(),
+                                    }
+                                };
+                                match self.request_preset_activation(
+                                    draft,
+                                    preset,
+                                    inputs.presets,
+                                    return_focus,
+                                    search_focused.then_some(search_id),
+                                ) {
+                                    Ok(ReplacementAction::SelectNow) => {
+                                        self.error = self
+                                            .browser
+                                            .preview_move(draft, inputs.presets, browse)
+                                            .err();
+                                    }
+                                    Ok(ReplacementAction::NoopSamePreset) => {
+                                        // Move keyboard navigation without mutating the draft.
+                                        self.browser = probe;
+                                    }
+                                    Ok(ReplacementAction::Confirm) => {
+                                        // Move navigation without mutating, then detach the picker
+                                        // so the destructive choice is presented as one explicit
+                                        // confirmation rather than hidden inside the list.
+                                        self.browser = probe;
+                                        egui::Popup::close_id(ui.ctx(), picker_id.with("popup"));
+                                    }
+                                    Err(error) => self.error = Some(error),
+                                }
+                            }
+                        }
                     } else if search_focused && !picker_open && enter_pressed {
-                        self.error = self
-                            .browser
-                            .preview_key(draft, inputs.presets, PresetBrowseKey::Submit)
-                            .err();
+                        if !replacement_pending
+                            && let Some(match_index) =
+                                self.browser.submission_index(matches.len())
+                        {
+                            let preset = matches[match_index];
+                            match self.request_preset_activation(
+                                draft,
+                                preset,
+                                inputs.presets,
+                                ReplacementFocusTarget::PresetSearch,
+                                Some(search_id),
+                            ) {
+                                Ok(ReplacementAction::SelectNow) => {
+                                    self.error = self
+                                        .browser
+                                        .preview_key(draft, inputs.presets, PresetBrowseKey::Submit)
+                                        .err();
+                                }
+                                Ok(ReplacementAction::NoopSamePreset)
+                                | Ok(ReplacementAction::Confirm) => {}
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
                     }
                     let mut preset_row_focused = false;
                     let title = draft.name();
@@ -785,6 +1007,12 @@ impl Editor {
                                                 &row.accessibility_help,
                                             );
                                             preset_row_focused |= choice.has_focus();
+                                            if self.replacement_restore_focus == Some(choice.id) {
+                                                ui.ctx().memory_mut(|memory| {
+                                                    memory.request_focus(choice.id);
+                                                });
+                                                self.replacement_restore_focus = None;
+                                            }
                                             if row.cursor {
                                                 if scrolled_cursor != Some(row.match_index) {
                                                     ui.ctx().memory_mut(|memory| {
@@ -801,16 +1029,18 @@ impl Editor {
                                                 );
                                             }
                                             if choice.clicked() {
-                                                match self.browser.choose_match_named(
+                                                match self.activate_preset_match(
                                                     draft,
                                                     inputs.presets,
                                                     row.match_index,
                                                     &row.name,
+                                                    Some(choice.id),
                                                 ) {
-                                                    Ok(_) => egui::Popup::close_id(
+                                                    Ok(true) => egui::Popup::close_id(
                                                         ui.ctx(),
                                                         picker_id.with("popup"),
                                                     ),
+                                                    Ok(false) => {}
                                                     Err(error) => self.error = Some(error),
                                                 }
                                             }
@@ -881,6 +1111,7 @@ impl Editor {
                         &view.status_accessibility,
                     );
                 }
+                self.show_replacement_confirmation(ui, draft, Some(picker_id), escape_pressed);
                 if self.custom_preset_capture {
                     ui.separator();
                     ui.end_row();

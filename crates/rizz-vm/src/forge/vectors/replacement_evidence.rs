@@ -2,8 +2,8 @@
 
 use super::super::browser::PresetBrowser;
 use super::super::replacement::{
-    ReplacementAction, ReplacementConfirmation, ReplacementFocusTarget, ReplacementOriginKind,
-    assess_preset_replacement,
+    ReplacementAction, ReplacementConfirmation, ReplacementDraftSnapshot, ReplacementFocusTarget,
+    ReplacementOriginKind, assess_preset_replacement,
 };
 use super::super::{Draft, Preset, Target, json};
 use serde::Serialize;
@@ -33,6 +33,8 @@ pub struct ReplacementConfirmationVectorReport {
     pub same_clean_action: ReplacementAction,
     pub same_dirty_action: ReplacementAction,
     pub same_dirty_candidate: String,
+    pub audition_baseline_action: ReplacementAction,
+    pub audition_dirty_baseline_action: ReplacementAction,
     pub confirm_returns_candidate_once: bool,
     pub confirmed_selection_applies_canonical_browser_choice: bool,
     pub semantic_contract: &'static str,
@@ -137,8 +139,31 @@ pub fn validate_replacement_confirmation_vectors(
         && confirm_draft.patch() == &wobble.patch
         && browser.query().is_empty();
 
+    let mut audition_draft = Draft::new(target, wobble.patch.clone())?;
+    let audition_baseline = ReplacementDraftSnapshot::capture(&audition_draft);
+    audition_draft.select(&deep)?;
+    let mut audition_state = ReplacementConfirmation::new();
+    let audition_baseline = audition_state.request_snapshot(
+        &audition_baseline,
+        &deep,
+        std::slice::from_ref(&wobble),
+        ReplacementFocusTarget::PresetPicker,
+    )?;
+
+    let mut edited_before_audition = Draft::new(target, wobble.patch.clone())?;
+    edited_before_audition.set_plain("osc1.pos", 0.62)?;
+    let edited_audition_baseline = ReplacementDraftSnapshot::capture(&edited_before_audition);
+    edited_before_audition.select(&deep)?;
+    let mut edited_audition_state = ReplacementConfirmation::new();
+    let audition_dirty_baseline = edited_audition_state.request_snapshot(
+        &edited_audition_baseline,
+        &deep,
+        std::slice::from_ref(&wobble),
+        ReplacementFocusTarget::PresetPicker,
+    )?;
+
     let report = ReplacementConfirmationVectorReport {
-        case_count: 8,
+        case_count: 10,
         clean_factory_action: clean.action,
         clean_factory_origin_kind: clean.origin_kind,
         clean_factory_origin_missing: clean.origin_missing,
@@ -160,6 +185,8 @@ pub fn validate_replacement_confirmation_vectors(
         same_clean_action: same_clean.action,
         same_dirty_action: same_dirty.action,
         same_dirty_candidate: same_dirty.candidate_name,
+        audition_baseline_action: audition_baseline.action,
+        audition_dirty_baseline_action: audition_dirty_baseline.action,
         confirm_returns_candidate_once,
         confirmed_selection_applies_canonical_browser_choice,
         semantic_contract: "explicit preset activation is a no-op only for the same current sound; clean factory and library-backed custom origins select immediately, while dirty drafts and non-default custom patches with missing origin require confirmation; cancellation is nonmutating and returns the activating focus identity",
@@ -188,6 +215,8 @@ pub fn validate_replacement_confirmation_vectors(
         || report.same_dirty_candidate != wobble.name
         || !report.confirm_returns_candidate_once
         || !report.confirmed_selection_applies_canonical_browser_choice
+        || report.audition_baseline_action != ReplacementAction::SelectNow
+        || report.audition_dirty_baseline_action != ReplacementAction::Confirm
     {
         return Err(format!(
             "replacement confirmation vector semantic mismatch: {}",

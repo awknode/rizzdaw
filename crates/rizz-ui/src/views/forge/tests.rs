@@ -874,6 +874,13 @@ fn full_bank_search_and_page_switches_keep_controls_reachable() {
         h.run_steps(3);
         h.get_by_label("Study 128").click();
         h.run_steps(3);
+        assert_eq!(
+            h.state().1.name(),
+            "Wobble 1/8T",
+            "dirty draft replacement requires confirmation"
+        );
+        h.get_by_label("Replace current sound").click();
+        h.run_steps(3);
         assert_eq!(h.state().1.name(), "Study 128");
         for page in ["Oscillators", "Filter", "Mod", "Instrument"] {
             h.get_by_label(page).click();
@@ -4867,6 +4874,340 @@ fn compact_open_preset_list_accepts_arrow_navigation_without_search_focus() {
     h.run_steps(3);
     assert_eq!(h.state().1.name(), "Study 002");
     assert_eq!(h.state().0.browser.cursor(), Some(1));
+}
+
+#[test]
+fn dirty_draft_replacement_confirmation_cancel_restores_row_focus_without_mutation() {
+    let mut draft = fixture();
+    draft.set_plain("osc1.pos", 0.62).unwrap();
+    let opening = draft.patch().clone();
+    let presets = bank(&fixture());
+    let waveform = [0., 1., -1., 0.];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        waveform: &waveform,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Study 002")
+        .click();
+    h.run_steps(4);
+
+    assert_eq!(h.state().1.patch(), &opening, "prompt must not replace");
+    assert!(
+        h.query_all_by_label("Replace dirty draft with Study 002?")
+            .count()
+            > 0
+    );
+    assert!(h.query_all_by_label("Keep current sound").count() > 0);
+    assert!(h.query_all_by_label("Replace current sound").count() > 0);
+
+    h.get_by_label("Keep current sound").click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &opening, "cancel must not mutate");
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Study 002")
+            .is_focused(),
+        "cancel must return focus to the activating row"
+    );
+}
+
+#[test]
+fn dirty_draft_replacement_confirmation_confirm_applies_candidate() {
+    let mut draft = fixture();
+    draft.set_plain("osc1.pos", 0.62).unwrap();
+    let opening = draft.patch().clone();
+    let presets = bank(&fixture());
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Study 002")
+        .click();
+    h.run_steps(4);
+    h.get_by_label("Replace current sound").click();
+    h.run_steps(4);
+
+    assert_eq!(h.state().1.name(), "Study 002");
+    assert_ne!(h.state().1.patch(), &opening);
+    assert_eq!(h.query_all_by_label("Keep current sound").count(), 0);
+}
+
+#[test]
+fn clean_factory_row_activation_replaces_without_confirmation() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Study 002")
+        .click();
+    h.run_steps(4);
+
+    assert_eq!(h.state().1.name(), "Study 002");
+    assert_eq!(h.query_all_by_label("Replace current sound").count(), 0);
+}
+
+#[test]
+fn audition_preview_does_not_make_clean_origin_require_confirmation() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+
+    assert_eq!(
+        h.state().1.name(),
+        "Study 002",
+        "clean-origin audition continues"
+    );
+    assert_eq!(h.query_all_by_label("Replace current sound").count(), 0);
+}
+
+#[test]
+fn search_replacement_confirmation_cancel_restores_search_focus_without_mutation() {
+    let mut draft = fixture();
+    draft.set_plain("osc1.pos", 0.62).unwrap();
+    let opening = draft.patch().clone();
+    let presets = bank(&fixture());
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Find preset").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("study 002".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+
+    assert_eq!(
+        h.state().1.patch(),
+        &opening,
+        "search confirmation must not replace"
+    );
+    assert!(
+        h.query_all_by_label("Replace dirty draft with Study 002?")
+            .count()
+            > 0
+    );
+    h.get_by_label("Keep current sound").click();
+    h.run_steps(4);
+
+    assert_eq!(
+        h.state().1.patch(),
+        &opening,
+        "search cancel must not mutate"
+    );
+    assert!(
+        h.get_by_label("Find preset").is_focused(),
+        "cancel must return focus to the activating search field"
+    );
+}
+
+#[test]
+fn missing_custom_origin_prompts_even_without_local_edits() {
+    let custom_patch =
+        json!({"version":1,"preset":"Missing Custom","set":{"osc1.pos":0.25},"route":[]});
+    let draft = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 14,
+        },
+        custom_patch,
+    )
+    .unwrap();
+    let presets =
+        vec![Preset::from_factory(rizz_dsp::forge::presets::find("Wobble 1/8T").unwrap()).unwrap()];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Wobble 1/8T")
+        .click();
+    h.run_steps(4);
+
+    assert_eq!(h.state().1.name(), "Missing Custom");
+    assert!(
+        h.query_all_by_label("Replace custom patch with Wobble 1/8T?")
+            .count()
+            > 0
+    );
+}
+
+#[test]
+fn library_backed_custom_origin_replaces_without_confirmation() {
+    let custom = Preset {
+        name: "Saved Custom".into(),
+        patch: json!({"version":1,"preset":"Saved Custom","set":{"osc1.pos":0.25},"route":[]}),
+        mappings: vec![],
+    };
+    let draft = Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 14,
+        },
+        custom.patch.clone(),
+    )
+    .unwrap();
+    let presets = vec![
+        custom,
+        Preset::from_factory(rizz_dsp::forge::presets::find("Wobble 1/8T").unwrap()).unwrap(),
+    ];
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Wobble 1/8T")
+        .click();
+    h.run_steps(4);
+
+    assert_eq!(h.state().1.name(), "Wobble 1/8T");
+    assert_eq!(h.query_all_by_label("Replace current sound").count(), 0);
+}
+
+#[test]
+fn same_current_preset_activation_is_a_noop_without_confirmation() {
+    let draft = fixture();
+    let presets = bank(&draft);
+    let opening_revision = draft.edit_revision();
+    let opening = draft.patch().clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(760., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            move |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(
+                    ui,
+                    d,
+                    Inputs {
+                        presets: &presets,
+                        ..Inputs::default()
+                    },
+                );
+            },
+            (Editor::default(), draft),
+        );
+    h.run_steps(4);
+    h.get_by_label("Choose preset").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Wobble 1/8T")
+        .click();
+    h.run_steps(4);
+
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(h.state().1.edit_revision(), opening_revision);
+    assert_eq!(h.query_all_by_label("Replace current sound").count(), 0);
 }
 
 #[test]

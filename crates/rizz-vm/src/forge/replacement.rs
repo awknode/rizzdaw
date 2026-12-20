@@ -50,6 +50,31 @@ pub struct ReplacementAssessment {
     pub confirm_focus_order: u32,
 }
 
+/// Snapshot of the draft state relevant to replacement safety. Hosts capture
+/// this before an audition/browse interaction because canonical preview may
+/// deliberately mutate the working draft; the confirmation decision must still
+/// use the pre-interaction dirty/origin state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReplacementDraftSnapshot {
+    target: super::Target,
+    original: serde_json::Value,
+    current: serde_json::Value,
+    name: String,
+    dirty: bool,
+}
+
+impl ReplacementDraftSnapshot {
+    pub fn capture(draft: &Draft) -> Self {
+        Self {
+            target: draft.target(),
+            original: draft.original().clone(),
+            current: draft.patch().clone(),
+            name: draft.name().to_owned(),
+            dirty: draft.dirty(),
+        }
+    }
+}
+
 /// Host-independent identity of the control that started replacement.
 /// Hosts translate this identity to their own focus/row objects.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -120,15 +145,15 @@ fn origin_text(kind: ReplacementOriginKind) -> &'static str {
 }
 
 /// Assess one explicit preset activation without mutating the draft.
-pub fn assess_preset_replacement(
-    draft: &Draft,
+pub fn assess_snapshot_replacement(
+    snapshot: &ReplacementDraftSnapshot,
     candidate: &Preset,
     library: &[Preset],
 ) -> Result<ReplacementAssessment, String> {
     validate(&candidate.patch)?;
-    let original = Draft::new(draft.target(), draft.original().clone())?;
+    let original = Draft::new(snapshot.target, snapshot.original.clone())?;
     let original_factory_state = original.factory_modification();
-    let local_dirty = draft.dirty();
+    let local_dirty = snapshot.dirty;
     let origin_kind = if local_dirty || original_factory_state == FactoryModification::Modified {
         ReplacementOriginKind::DirtyDraft
     } else if original_factory_state == FactoryModification::Unmodified {
@@ -142,8 +167,8 @@ pub fn assess_preset_replacement(
         .iter()
         .any(|preset| preset.name.eq_ignore_ascii_case(&origin_name));
     let origin_missing = !origin_has_factory && !origin_has_library_entry;
-    let same_sound = candidate.name == draft.name()
-        && drafts_semantically_equal(draft.target(), draft.patch(), &candidate.patch);
+    let same_sound = candidate.name == snapshot.name
+        && drafts_semantically_equal(snapshot.target, &snapshot.current, &candidate.patch);
 
     let action = if same_sound {
         ReplacementAction::NoopSamePreset
@@ -153,7 +178,7 @@ pub fn assess_preset_replacement(
             ReplacementOriginKind::CleanFactoryLoad => ReplacementAction::SelectNow,
             ReplacementOriginKind::AppliedCustomPatch => {
                 if origin_missing
-                    && !patch_is_semantically_default(draft.target(), draft.original())
+                    && !patch_is_semantically_default(snapshot.target, &snapshot.original)
                 {
                     ReplacementAction::Confirm
                 } else {
@@ -194,29 +219,27 @@ pub fn assess_preset_replacement(
             if origin_kind == ReplacementOriginKind::DirtyDraft {
                 (
                     format!("Replace dirty draft with {}?", candidate.name),
-                    if candidate.name == draft.name() {
+                    if candidate.name == snapshot.name {
                         if local_dirty {
                             format!(
                                 "{} has unapplied local changes. Reloading the same preset discards those changes.",
-                                draft.name()
+                                snapshot.name
                             )
                         } else {
                             format!(
                                 "{} is already modified from the factory preset. Reloading the same preset discards that edited sound.",
-                                draft.name()
+                                snapshot.name
                             )
                         }
                     } else if local_dirty {
                         format!(
                             "{} is a dirty draft with unapplied changes. Replacing it with {} discards those changes.",
-                            draft.name(),
-                            candidate.name
+                            snapshot.name, candidate.name
                         )
                     } else {
                         format!(
                             "{} is already modified from the factory preset. Replacing it with {} discards that edited sound.",
-                            draft.name(),
-                            candidate.name
+                            snapshot.name, candidate.name
                         )
                     },
                 )
@@ -258,6 +281,21 @@ pub fn assess_preset_replacement(
     })
 }
 
+/// Assess the current draft directly. Hosts that support non-destructive
+/// browsing/audition should prefer an explicitly captured
+/// [`ReplacementDraftSnapshot`] from before the interaction.
+pub fn assess_preset_replacement(
+    draft: &Draft,
+    candidate: &Preset,
+    library: &[Preset],
+) -> Result<ReplacementAssessment, String> {
+    assess_snapshot_replacement(
+        &ReplacementDraftSnapshot::capture(draft),
+        candidate,
+        library,
+    )
+}
+
 impl ReplacementConfirmation {
     pub fn new() -> Self {
         Self::default()
@@ -277,10 +315,23 @@ impl ReplacementConfirmation {
         library: &[Preset],
         return_focus: ReplacementFocusTarget,
     ) -> Result<ReplacementAssessment, String> {
+        let snapshot = ReplacementDraftSnapshot::capture(draft);
+        self.request_snapshot(&snapshot, candidate, library, return_focus)
+    }
+
+    /// Snapshot-aware activation request used when a host browse interaction
+    /// may already have auditioned/mutated the working draft.
+    pub fn request_snapshot(
+        &mut self,
+        snapshot: &ReplacementDraftSnapshot,
+        candidate: &Preset,
+        library: &[Preset],
+        return_focus: ReplacementFocusTarget,
+    ) -> Result<ReplacementAssessment, String> {
         if self.pending.is_some() {
             return Err("Forge preset replacement confirmation is already pending".into());
         }
-        let assessment = assess_preset_replacement(draft, candidate, library)?;
+        let assessment = assess_snapshot_replacement(snapshot, candidate, library)?;
         if assessment.action == ReplacementAction::Confirm {
             self.pending = Some(PendingReplacement {
                 candidate: candidate.clone(),
