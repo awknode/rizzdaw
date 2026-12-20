@@ -201,6 +201,67 @@ pub(super) fn select_placement(s: &mut Studio, trimmed: bool) {
     s.notice = format!("{count} {scope} selected · {short} shortened · {hidden} hidden");
 }
 
+// A disabled rehearsal is still a useful selection ruler. Missing bounds
+// leave the previous selection intact; a valid empty search disarms it.
+pub(super) fn select_loop(s: &mut Studio, attacks: bool) -> anyhow::Result<String> {
+    use anyhow::Context;
+    use rizz_core::{ConstantTempoMap, TimeMap};
+    anyhow::ensure!(
+        s.notes.drag.is_none() && s.notes.create.is_none() && s.notes.stroke.is_none(),
+        "Finish the note gesture first"
+    );
+    let source = current(s).context("Select a MIDI clip first")?.clone();
+    let doc = s.song.doc();
+    let (a, b) = doc.loop_range().context("Set a rehearsal loop first")?;
+    let map = ConstantTempoMap::new(doc.tempo(), s.song.ctl.render_rate())?;
+    let window = map.ticks_to_samples(a).get()..map.ticks_to_samples(b).get();
+    let placement = s
+        .song
+        .ctl
+        .midi_placement(&source)
+        .context("Missing playback clock")?;
+    let grid = Controller::midi_grid(&source)?;
+    let primary = selected_note_index(s, &source);
+    let mut group = Vec::new();
+    let mut preferred = None;
+    for (i, n) in grid.notes.iter().enumerate() {
+        let Some(frames) = placement.scheduled_frames(n.start, n.duration) else {
+            continue;
+        };
+        if frames.end <= window.start || frames.start >= window.end {
+            continue;
+        }
+        if attacks
+            && !placement
+                .scheduled_attack(n.start, n.duration)
+                .is_some_and(|at| window.contains(&at.get()))
+        {
+            continue;
+        }
+        let order = (Some(i) != primary, frames.start, n.key, i, group.len());
+        if preferred.is_none_or(|old| order < old) {
+            preferred = Some(order);
+        }
+        group.push(i);
+    }
+    if let Some((_, _, key, i, pos)) = preferred {
+        group.swap(0, pos);
+        let n = grid.notes[i];
+        let visible = placement
+            .visible_source_ticks(n.start..n.start + n.duration)
+            .context("Missing played source edge")?;
+        reveal_note(s, &source, visible.start.floor() as i64, key);
+    }
+    let count = group.len();
+    replace(s, group.into_iter());
+    let scope = if attacks { "attacks" } else { "sounding notes" };
+    Ok(format!(
+        "{count} {scope} selected · loop ticks {}–{}",
+        a.get(),
+        b.get()
+    ))
+}
+
 // Select from archived source ticks. A note held across the lower bound
 // is not a new attack. Same-key doubles keep their separate recipe indices.
 pub(super) fn select_onsets(

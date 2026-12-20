@@ -997,6 +997,10 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
                 s.notice = reveal_loop_gap(s).unwrap_or_else(|e| e.to_string());
             }
             rune::Key::End => loop_selection(s, true),
+            rune::Key::PageUp | rune::Key::PageDown => {
+                s.notice = batch::select_loop(s, event.key == rune::Key::PageUp)
+                    .unwrap_or_else(|e| e.to_string());
+            }
             rune::Key::Command('b' | 'B') => batch::split(s),
             rune::Key::Command('a' | 'A') => batch::select_placement(s, false),
             rune::Key::Command('t' | 'T') => batch::select_placement(s, true),
@@ -2768,7 +2772,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .role("grid")
         .label(format!(
             concat!(
-                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. ",
+                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+P compares with the stored loop. Ctrl+Shift+Home reveals its first missed edge without seeking. Ctrl+Shift+End extends the loop to cover the selection without toggling playback. Ctrl+Shift+Page Up selects attacks in the loop, Page Down with the same modifiers includes held notes. ",
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",

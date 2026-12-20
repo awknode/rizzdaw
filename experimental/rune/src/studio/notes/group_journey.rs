@@ -306,6 +306,47 @@ fn notes_loop_extend_keeps_outer_margins_and_enablement_in_one_edit() -> anyhow:
 }
 
 #[test]
+fn notes_rehearsal_window_distinguishes_attacks_sustains_and_absent_bounds() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let source = current(&rt.state).unwrap().clone();
+    let position = rt.state.position;
+    rt.state.song.ctl.set_loop(None, false)?;
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    let choose = |rt: &mut Runtime<Studio>, key| {
+        let doc = rt.state.song.doc().clone();
+        let event = rune::KeyEvent {
+            key,
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(&doc, rt.state.song.doc()));
+        assert_eq!(rt.state.position, position);
+        batch::indices(&rt.state, &source)
+    };
+    assert_eq!(choose(&mut rt, rune::Key::PageUp), [0, 1]);
+    assert!(rt.state.notice.contains("Set a rehearsal loop"));
+    rt.state.song.ctl.set_loop(Some((15600, 16274)), false)?;
+    assert_eq!(choose(&mut rt, rune::Key::PageUp), [0, 1]);
+    assert_eq!(selected_note_index(&rt.state, &source), Some(1));
+    // First note releases at 15960. Second attacks at 16080.
+    rt.state.song.ctl.set_loop(Some((15959, 16080)), false)?;
+    assert!(choose(&mut rt, rune::Key::PageUp).is_empty());
+    assert_eq!(choose(&mut rt, rune::Key::PageDown), [0]);
+    rt.state.song.ctl.set_loop(Some((15960, 16081)), true)?;
+    assert_eq!(choose(&mut rt, rune::Key::PageDown), [1]);
+    assert_eq!(choose(&mut rt, rune::Key::PageUp), [1]);
+    Ok(())
+}
+
+#[test]
 fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> anyhow::Result<()> {
     use rizz_core::{Ticks, edit::TrimEdge};
     let mut rt = studio_runtime()?;
@@ -356,6 +397,9 @@ fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> any
         Some((Ticks(15360), Ticks(15600)))
     );
     assert!(rt.state.song.doc().loop_enabled());
+    assert!(batch::select_loop(&mut rt.state, true)?.starts_with("0 attacks"));
+    assert!(batch::select_loop(&mut rt.state, false)?.starts_with("1 sounding"));
+    assert_eq!(batch::indices(&rt.state, current(&rt.state).unwrap()), [0]);
     assert!(rt.state.song.ctl.undo()?);
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     Ok(())
