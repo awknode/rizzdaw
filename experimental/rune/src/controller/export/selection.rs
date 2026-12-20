@@ -76,9 +76,18 @@ impl Job {
     // A rehearsal window is one linear pass over the stored interval, even
     // when transport looping is off. Round absolute endpoints independently.
     fn rehearsal(ctl: &DocumentController, cut: edges::Cut) -> Result<Self> {
+        Self::with_lead(ctl, cut, 0)
+    }
+
+    // Audible lead is musical time, distinct from hidden graph warm-up.
+    // Subtract before mapping to frames; a rounded duration can start a
+    // sample early. The stored loop and its exclusive end are untouched.
+    fn with_lead(ctl: &DocumentController, cut: edges::Cut, lead_ticks: i64) -> Result<Self> {
+        ensure!(lead_ticks >= 0, "Negative rehearsal lead");
         let (a, b) = WavRange::Loop.bounds(ctl.project())?;
+        let start = Ticks((a.get() - lead_ticks).max(0));
         let map = &ctl.audio.map;
-        let frames = map.ticks_to_samples(a).get()..map.ticks_to_samples(b).get();
+        let frames = map.ticks_to_samples(start).get()..map.ticks_to_samples(b).get();
         Self::window(ctl, frames, ExportProgress::default(), cut)
     }
 

@@ -141,6 +141,17 @@ impl Queue {
         self.press_with(sender, ctl, || Job::rehearsal(ctl, edges::Cut::Taper))
     }
 
+    pub(super) fn press_lead(
+        &mut self,
+        sender: &player::Sender,
+        ctl: &DocumentController,
+        lead_ticks: i64,
+    ) -> Result<Press> {
+        self.press_with(sender, ctl, || {
+            Job::with_lead(ctl, edges::Cut::Taper, lead_ticks)
+        })
+    }
+
     fn press_with(
         &mut self,
         sender: &player::Sender,

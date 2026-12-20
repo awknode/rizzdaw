@@ -53,6 +53,70 @@ fn selected_mix_cue_rehearsal_rounds_both_edges_with_transport_loop_enabled() ->
 }
 
 #[test]
+fn selected_mix_cue_lead_matches_absolute_master_and_rejects_tempo_undo() -> Result<()> {
+    let folder = super::super::tests::Folder::new()?;
+    let file = DocumentController::create(&folder.0.join("Lead.rizz"))?;
+    let mut ctl = DocumentController::open(file, true)?;
+    ctl.set_tempo(120.)?;
+    let id = ctl.add_forge_track("Gold Finch")?;
+    let clip = ctl.project().track(id).unwrap().clips()[0].clone();
+    ctl.insert_note(&clip, 0, 64, 960, 96)?;
+    ctl.set_loop(Some((241, 462)), false)?;
+    let doc = ctl.project().clone();
+    let trial = device();
+    let (mut sender, bridge) = player::bridge();
+    ctl.audio = Audio::cue_trial(&doc, ctl.source(), trial.clone(), 44_100, Some(bridge))?;
+    sender.observe(&mut ctl);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    let wav = ctl.export_wav_with(WavRange::Ticks(0, 960), WavDepth::Float32)?;
+    let master = rizz_media::decode_file(&wav)?.buffer;
+    // 5535 - 5513 = 22 but the first tick falls at frame 23.
+    for (lead, start) in [(240, 23), (241, 0), (i64::MAX, 0)] {
+        let job = Job::with_lead(&ctl, edges::Cut::Exact, lead)?;
+        assert_eq!((job.first, job.end), (start, 10612));
+        let cue = job.render(|_| {})?;
+        for (ch, plane) in cue.samples.iter().enumerate() {
+            assert_eq!(plane, &master.channel(ch)[start..10612]);
+            assert!(plane[..5000].iter().any(|x| x.abs() > 1e-4));
+        }
+    }
+    let (mut q, worker) = queue::Queue::start(&sender, |_| {})?;
+    let late = q.press_lead(&sender, &ctl, 240)?;
+    q.wait_ready();
+    ctl.set_tempo(96.)?;
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(ctl.undo()?);
+    assert_eq!(callback(&trial), [0.; 1024]);
+    assert!(Arc::ptr_eq(&doc, ctl.project()));
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(false));
+    let _fresh = q.press_lead(&sender, &ctl, 240)?;
+    q.wait_ready();
+    late.release(&mut sender);
+    assert!(q.press_lead(&sender, &ctl, -1).is_err());
+    assert_eq!(q.poll(&mut sender, &ctl)?, Some(true));
+    let mut expected = [0, 1].map(|ch| master.channel(ch)[23..10612].to_vec());
+    edges::taper(&mut expected, 44_100);
+    for block in 0..21 {
+        for (i, frame) in callback(&trial).chunks_exact(2).enumerate() {
+            for ch in 0..2 {
+                assert_eq!(
+                    frame[ch],
+                    expected[ch].get(block * 512 + i).copied().unwrap_or(0.)
+                );
+            }
+        }
+    }
+    assert!(sender.returned());
+    drop(q);
+    worker.join().unwrap();
+    // The bare loop fits; the lead would exceed the shared cue limit.
+    ctl.set_loop(Some((70000, 70240)), false)?;
+    assert!(Job::rehearsal(&ctl, edges::Cut::Exact).is_ok());
+    assert!(Job::with_lead(&ctl, edges::Cut::Exact, 70000).is_err());
+    Ok(())
+}
+
+#[test]
 fn selected_mix_cue_rehearsal_preserves_history_and_revokes_after_loop_undo() -> Result<()> {
     use rizz_core::{BuiltinKind, edit::DeviceTarget};
     assert!(alloc_guard::is_installed());
