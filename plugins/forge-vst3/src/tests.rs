@@ -12495,6 +12495,199 @@ fn factory_browser_status_survives_two_instance_session_reopen() {
     }
 }
 
+fn automation_id_value_snapshot(edit: &ComPtr<IEditController>) -> Vec<(ParamID, u64)> {
+    unsafe {
+        assert_eq!(edit.getParameterCount(), PARAM_COUNT as i32);
+        (0..PARAM_COUNT as i32)
+            .map(|index| {
+                let mut info: ParameterInfo = zeroed();
+                assert_eq!(edit.getParameterInfo(index, &mut info), kResultOk);
+                (info.id, edit.getParamNormalized(info.id).to_bits())
+            })
+            .collect()
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct HiddenRestoreTwoViewValidation {
+    preopen_ids_match_source: bool,
+    preopen_values_match_source: bool,
+    postopen_ids_match_source: bool,
+    postopen_values_match_source: bool,
+    postplay_values_match_source: bool,
+    view_open_host_event_count: usize,
+    distinct_view_handles: bool,
+    first_notes_audible: bool,
+    first_notes_bit_exact: bool,
+    source_fingerprint: String,
+    restored_fingerprint: String,
+    frames: usize,
+}
+
+#[cfg(target_os = "linux")]
+fn validate_hidden_restore_two_views() -> HiddenRestoreTwoViewValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let frames = 256;
+        let source = ComWrapper::new(Plugin::new());
+        let source_component = source.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(source_component.initialize(null_mut()), kResultOk);
+        let source_edit = source.to_com_ptr::<IEditController>().unwrap();
+        let flood = presets::ALL
+            .iter()
+            .position(|preset| preset.name == "Flood Lock")
+            .unwrap();
+        assert_eq!(
+            source_edit.setParamNormalized(ID_PROGRAM_CHANGE, normalized_program(flood)),
+            kResultOk
+        );
+        for (id, value) in [
+            (ID_FILTER1_CUTOFF, 0.35),
+            (ID_OSC2_LEVEL, 0.73),
+            (ID_WHEEL, 0.40),
+            (ID_PRESSURE, 0.60),
+            (ID_BEND, 0.75),
+        ] {
+            assert_eq!(source_edit.setParamNormalized(id, value), kResultOk);
+        }
+        let source_snapshot = automation_id_value_snapshot(&source_edit);
+        let saved = save_state_bytes(&source_component);
+
+        let source_processor = source.to_com_ptr::<IAudioProcessor>().unwrap();
+        prepare(&source_component, &source_processor, frames);
+        let source_events = ComWrapper::new(Events(vec![note_on(1, 60, 0.8), note_on(1, 64, 0.9)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let source_output = process(&source_processor, source_events.as_ptr(), frames);
+        let source_fingerprint = stereo_fingerprint(&source_output.0, &source_output.1);
+        terminate_instance(&source_component);
+
+        let restored = ComWrapper::new(Plugin::new());
+        let restored_component = restored.to_com_ptr::<IComponent>().unwrap();
+        assert_eq!(restored_component.initialize(null_mut()), kResultOk);
+        let restored_edit = restored.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(
+            restored_edit.setComponentHandler(handler.as_ptr()),
+            kResultOk
+        );
+
+        let restore_stream = stream_from_bytes(&saved);
+        let restore_ptr = restore_stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        assert_eq!(
+            restored_component.setState(restore_ptr),
+            kResultOk,
+            "hidden component restore must succeed before any editor view exists"
+        );
+        restore_stream.position.set(0);
+        assert_eq!(
+            restored_edit.setComponentState(restore_ptr),
+            kResultOk,
+            "hidden controller component-state handoff must succeed before any editor view exists"
+        );
+        let preopen_snapshot = automation_id_value_snapshot(&restored_edit);
+        let preopen_ids_match_source = preopen_snapshot
+            .iter()
+            .map(|(id, _)| *id)
+            .eq(source_snapshot.iter().map(|(id, _)| *id));
+        let preopen_values_match_source = preopen_snapshot
+            .iter()
+            .map(|(_, value)| *value)
+            .eq(source_snapshot.iter().map(|(_, value)| *value));
+
+        let restored_processor = restored.to_com_ptr::<IAudioProcessor>().unwrap();
+        prepare(&restored_component, &restored_processor, frames);
+        let raw_view1 = restored_edit.createView(ViewType::kEditor);
+        let raw_view2 = restored_edit.createView(ViewType::kEditor);
+        assert!(!raw_view1.is_null());
+        assert!(!raw_view2.is_null());
+        assert_ne!(raw_view1, raw_view2);
+        let view1 = ComPtr::<IPlugView>::from_raw(raw_view1).unwrap();
+        let view2 = ComPtr::<IPlugView>::from_raw(raw_view2).unwrap();
+        let parent = native_test_parent();
+        let parent_handle = parent.handle() as *mut c_void;
+        assert_eq!(view1.attached(parent_handle, editor_platform()), kResultOk);
+        assert_eq!(view2.attached(parent_handle, editor_platform()), kResultOk);
+        let postopen_snapshot = automation_id_value_snapshot(&restored_edit);
+        let postopen_ids_match_source = postopen_snapshot
+            .iter()
+            .map(|(id, _)| *id)
+            .eq(source_snapshot.iter().map(|(id, _)| *id));
+        let postopen_values_match_source = postopen_snapshot
+            .iter()
+            .map(|(_, value)| *value)
+            .eq(source_snapshot.iter().map(|(_, value)| *value));
+        let view_open_host_event_count = recorder.0.borrow().len();
+
+        let restored_events =
+            ComWrapper::new(Events(vec![note_on(1, 60, 0.8), note_on(1, 64, 0.9)]))
+                .to_com_ptr::<IEventList>()
+                .unwrap();
+        let restored_output = process(&restored_processor, restored_events.as_ptr(), frames);
+        let restored_fingerprint = stereo_fingerprint(&restored_output.0, &restored_output.1);
+        let first_notes_audible = restored_output
+            .0
+            .iter()
+            .chain(&restored_output.1)
+            .any(|sample| sample.abs() > 1e-6);
+        let first_notes_bit_exact = stereo_bits(&source_output) == stereo_bits(&restored_output);
+        let postplay_snapshot = automation_id_value_snapshot(&restored_edit);
+        let postplay_values_match_source = postplay_snapshot
+            .iter()
+            .map(|(_, value)| *value)
+            .eq(source_snapshot.iter().map(|(_, value)| *value));
+
+        assert_eq!(view2.removed(), kResultOk);
+        assert_eq!(view1.removed(), kResultOk);
+        terminate_instance(&restored_component);
+        HiddenRestoreTwoViewValidation {
+            preopen_ids_match_source,
+            preopen_values_match_source,
+            postopen_ids_match_source,
+            postopen_values_match_source,
+            postplay_values_match_source,
+            view_open_host_event_count,
+            distinct_view_handles: true,
+            first_notes_audible,
+            first_notes_bit_exact,
+            source_fingerprint,
+            restored_fingerprint,
+            frames: frames as usize,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn hidden_session_restore_then_two_views_preserve_automation_ids_and_first_notes() {
+    let validation = validate_hidden_restore_two_views();
+    assert!(
+        validation.preopen_ids_match_source && validation.postopen_ids_match_source,
+        "hidden restore or two-view open changed the host automation ID map"
+    );
+    assert!(
+        validation.preopen_values_match_source
+            && validation.postopen_values_match_source
+            && validation.postplay_values_match_source,
+        "hidden restore, two-view open or first playback changed restored parameter values"
+    );
+    assert_eq!(
+        validation.view_open_host_event_count, 0,
+        "opening restored views must not emit automation writeback or undo gestures"
+    );
+    assert!(validation.distinct_view_handles);
+    assert!(
+        validation.first_notes_audible,
+        "restored first-note chord was not audible"
+    );
+    assert!(
+        validation.first_notes_bit_exact,
+        "restored first-note chord diverged: source {} restored {}",
+        validation.source_fingerprint, validation.restored_fingerprint
+    );
+}
+
 #[test]
 fn session_state_round_trip_preserves_patch_and_parameters() {
     unsafe {
@@ -19068,6 +19261,40 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             && dense_irregular.final_parameter.to_bits() == dense_irregular.expected_final.to_bits(),
         "max_abs_difference": 0.0
     }));
+
+    #[cfg(target_os = "linux")]
+    {
+        let hidden_restore = validate_hidden_restore_two_views();
+        audio_comparisons.push(serde_json::json!({
+            "name": "hidden_restore_two_view_automation_ids_first_notes",
+            "source": "Flood Lock plus cutoff/osc2 level/wheel/pressure/bend host state saved with no editor created",
+            "restore_order": "component setState then controller setComponentState while hidden; two production editor views open afterward",
+            "frames_per_block": hidden_restore.frames,
+            "preopen_automation_ids_match_source": hidden_restore.preopen_ids_match_source,
+            "preopen_values_match_source": hidden_restore.preopen_values_match_source,
+            "postopen_automation_ids_match_source": hidden_restore.postopen_ids_match_source,
+            "postopen_values_match_source": hidden_restore.postopen_values_match_source,
+            "postplay_values_match_source": hidden_restore.postplay_values_match_source,
+            "view_open_host_event_count": hidden_restore.view_open_host_event_count,
+            "distinct_view_handles": hidden_restore.distinct_view_handles,
+            "first_notes": "keys 60/64, velocities 0.8/0.9, onset sample 1",
+            "first_notes_audible": hidden_restore.first_notes_audible,
+            "first_notes_bit_exact": hidden_restore.first_notes_bit_exact,
+            "source_fingerprint": hidden_restore.source_fingerprint,
+            "restored_fingerprint": hidden_restore.restored_fingerprint,
+            "comparison": "bit-exact stereo first-note chord and exact automation ID/value snapshot before opening, after opening two views and after playback",
+            "passed": hidden_restore.preopen_ids_match_source
+                && hidden_restore.preopen_values_match_source
+                && hidden_restore.postopen_ids_match_source
+                && hidden_restore.postopen_values_match_source
+                && hidden_restore.postplay_values_match_source
+                && hidden_restore.view_open_host_event_count == 0
+                && hidden_restore.distinct_view_handles
+                && hidden_restore.first_notes_audible
+                && hidden_restore.first_notes_bit_exact,
+            "max_abs_difference": 0.0
+        }));
+    }
 
     let host_undo = validate_host_undo_cancellation_traces();
     assert!(

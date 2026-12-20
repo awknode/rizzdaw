@@ -637,6 +637,13 @@ Implemented and covered by the embedded host harness:
   host-superseded cancellation close without stale writeback. The trace grammar
   rejects nested begins, performs outside a transaction and orphan end-less
   gestures;
+- hidden restore before editor creation: a saved Flood Lock state with edited
+  scalar and performance values restores through component `setState` plus the
+  controller component-state handoff before any view exists. Two production
+  editor views then open with distinct native handles, the automation ID/value
+  snapshot remains exact before opening, after opening and after playback, view
+  creation emits no writeback or undo gesture, and the first keys-60/64 chord is
+  bit-identical to the hidden source instance;
 - literal mono `glide.time` 0 and 1.42-second (`0.71` normalized) comparison:
   overlapping gates make `always` and `legato` triggers bit-identical and
   1.42 seconds differ from zero; detached gates suppress travel for `legato`
