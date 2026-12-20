@@ -51,10 +51,12 @@ fn return_gap(
                     // subsequent above-threshold reflections renew quiet time.
                     Role::Room if parked => *frames = frames.checked_add(rate.div_ceil(20))?,
                     Role::Echo if parked => {
-                        // Stereo lines run in parallel. Charge a single
-                        // half-beat traversal, rounded on the compiled map.
+                        // Balance follows feedback. A one-sided impulse can
+                        // be muted on its first pass but cross on the next.
+                        // Double the rounded line length, not the beat time.
                         let delay = plan.time_map().ticks_to_samples(Ticks(rizz_core::PPQ / 2));
-                        *frames = frames.checked_add(usize::try_from(delay.get().max(1)).ok()?)?;
+                        let line = usize::try_from(delay.get().max(1)).ok()?;
+                        *frames = frames.checked_add(line.checked_mul(2)?)?;
                     }
                     Role::Room | Role::Echo => return None,
                     _ => {}
@@ -299,7 +301,7 @@ fn channel_echo_and_room_are_not_covered_by_insert_delay_budget() {
         )
         .unwrap();
         assert_eq!(echo_gap(&plan, &doc, source.target.0), None);
-        let isolated = if role == Role::Room { 290_400 } else { 300_000 };
+        let isolated = if role == Role::Room { 290_400 } else { 312_000 };
         assert_eq!(parked_gap(&plan, &doc, source.target.0), Some(isolated));
     }
 }

@@ -215,7 +215,7 @@ fn chain(bpm: f64) -> (Document, Target) {
 }
 
 #[test]
-fn channel_echo_and_room_charge_one_rounded_half_beat_per_stereo_pair() {
+fn channel_echo_and_room_charge_two_separately_rounded_traversals() {
     for (rate, bpm, echo) in [
         (44_100, 137., 9657),
         (48_000, 20., 72000),
@@ -230,7 +230,7 @@ fn channel_echo_and_room_charge_one_rounded_half_beat_per_stereo_pair() {
             EngineConfig::new(rate, 193),
         )
         .unwrap();
-        let expected = 6 * rate as usize + rate as usize / 20 + echo + plan.output_latency();
+        let expected = 6 * rate as usize + rate as usize / 20 + 2 * echo + plan.output_latency();
         assert_eq!(returns::echo_gap(&plan, &doc, target.0), None);
         assert_eq!(parked_gap(&plan, &doc, target.0), Some(expected));
     }
@@ -278,7 +278,7 @@ fn isolated_return_room_echo_chain_cross_feedback_and_cancellation() {
                 n
             )));
             if at == 0 {
-                assert_eq!(parked.active.as_ref().unwrap().gap, 362_528);
+                assert_eq!(parked.active.as_ref().unwrap().gap, 434_528);
             }
             for (i, expected) in pcm[at..at + n].iter().enumerate() {
                 assert_eq!([out[0][i], out[1][i]], *expected, "frame {}", at + i);
@@ -293,5 +293,80 @@ fn isolated_return_room_echo_chain_cross_feedback_and_cancellation() {
         assert_eq!(out, [[0.; N]; 2]);
         assert_eq!(control.retired.pop().unwrap().epoch, epoch);
     }
-    println!("echo/room gap=362528 first={FIRST}:{first} cross={CROSS}:{cross}");
+    println!("echo/room gap=434528 first={FIRST}:{first} cross={CROSS}:{cross}");
+}
+
+#[test]
+#[ignore = "serialized release: hard balance hides the first traversal, crossed repeats renew quiet time"]
+fn isolated_return_room_echo_hidden_first_traversal_and_natural_retirement() {
+    assert!(alloc_guard::is_installed());
+    let echo = Patch {
+        role: Role::Echo,
+        ..Default::default()
+    }
+    .apply(&track().with_pan(1.).unwrap())
+    .unwrap();
+    let (live, source) = direct(track().with_volume_db(Db::new(-150.).unwrap()).unwrap());
+    let live = Patch {
+        sends: vec![Send {
+            target: echo.id(),
+            db: 0.,
+            tap: Tap::PreFader,
+        }],
+        ..Default::default()
+    }
+    .apply(&live)
+    .unwrap();
+    let limiter = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Limiter));
+    let master =
+        rizz_core::MasterBus::new().with_devices(vec![returns::delay(0.), Arc::new(limiter)]);
+    let doc = project()
+        .with_track(Arc::new(live))
+        .with_track(Arc::new(echo))
+        .with_tempo(rizz_core::TempoBpm::new(20.).unwrap())
+        .with_master(Arc::new(master));
+    let target = source.target;
+    // At this level only traversals 2, 4 and 6 exceed the quiet threshold
+    // on the audible side. The timer must renew twice before retiring.
+    let hit = [0.005, 0.];
+    const GAP: usize = 432_128;
+    let pcm = rolling(&doc, target, hit, 1, LIMIT);
+    let audible = |s: &[f32; 2]| s[1].abs() > 1e-6;
+    assert!(pcm.iter().all(|s| s[0] == 0.));
+    assert_eq!(pcm.iter().position(audible), Some(GAP));
+    assert!((pcm[GAP][1] - 0.000_608_19).abs() < 1e-7);
+    assert!(pcm[576_128..576_192].iter().any(audible));
+    let last = pcm.iter().rposition(audible).unwrap();
+    assert!((720_128..720_192).contains(&last), "{last}");
+    let stop = last + 1 + GAP + 240;
+    let mut transport = prepare(&doc);
+    let (mut control, mut parked) = pair();
+    let epoch = control.cancel();
+    assert!(control.publish(epoch, &doc, target));
+    let mut input = Pulse {
+        epoch,
+        target,
+        next: Some(hit),
+    };
+    let mut out = [[0.; N]; 2];
+    for (at, n) in schedule(LIMIT, 1) {
+        let rendered = alloc_guard::assert_no_alloc(|| {
+            parked.process_frames(&mut transport.engine, &mut out, &mut input, n)
+        });
+        assert_eq!(rendered, at < stop, "{at} stop={stop}");
+        if at == 0 {
+            assert_eq!(parked.active.as_ref().unwrap().gap, GAP);
+        }
+        for (i, s) in pcm[at..at + n].iter().enumerate() {
+            let gain = (stop - 1).saturating_sub(at + i).min(240) as f32 / 240.;
+            assert_eq!(
+                [out[0][i], out[1][i]],
+                s.map(|x| x * gain),
+                "frame {}",
+                at + i
+            );
+        }
+    }
+    assert_eq!(control.retired.pop().unwrap().epoch, epoch);
+    println!("hard balance first={GAP} last={last} stop={stop}");
 }
