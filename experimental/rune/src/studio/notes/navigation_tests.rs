@@ -443,6 +443,52 @@ fn step_gate_final_release_and_onset_pickup_preserve_performance() -> anyhow::Re
 }
 
 #[test]
+fn step_octave_exact_limits_keep_focus_and_do_not_edit_the_pickup() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    rt.state.notes.step_key = Some(99);
+    rt.state.notes.stamp = Stamp::Major;
+    rt.state.notes.inversion = 2;
+    rt.state.notes.pitch_rows = Some(12);
+    let original = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    rt.frame(0.);
+    rt.click("notes-octave-up");
+    rt.frame(0.016);
+    assert_eq!(step_tones(&rt.state), [118, 123, 127]);
+    assert_eq!(rt.state.notes.step_key, Some(99));
+    assert!(octave_target(&rt.state, 1).is_none());
+    assert!(rt.find("notes-step-ghost-127").is_some());
+    rt.update(|_, tx| tx.focus("notes-toolbar", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(
+        rt.state.notes.toolbar_cursor.as_deref(),
+        Some("notes-octave-up")
+    );
+    assert!(rt.file_dialog().is_none());
+    rt.update(|s, tx| {
+        s.notes.step_key = Some(5);
+        s.notes.step_octave = 0;
+        s.notes.toolbar_cursor = Some("notes-octave-down".into());
+        tx.focus("notes-toolbar", true);
+    });
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    // Inversion puts the actual bass at MIDI zero although the nominal
+    // root is below zero. A further down-shift must reject all voices.
+    assert_eq!(step_tones(&rt.state), [0, 5, 9]);
+    assert!(octave_target(&rt.state, -1).is_none());
+    assert!(rt.find("notes-step-ghost").is_some());
+    rt.click("notes-inversion");
+    rt.frame(0.016);
+    assert!(rt.find("notes-step-ghost").is_none());
+    step_insert(&mut rt.state);
+    assert_eq!(history(&rt.state), depth);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn chord_stamp_inversion_carries_the_sounding_octave_and_rejects_overflow() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     let clips = rt.state.song.doc().tracks()[0].clips();
@@ -488,13 +534,19 @@ fn chord_stamp_inversion_carries_the_sounding_octave_and_rejects_overflow() -> a
     assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     assert_eq!(history(&rt.state), depth);
-    rt.update(|s, _| s.notes.step_key = Some(48));
+    rt.update(|s, _| {
+        s.notes.step_key = Some(60);
+        shift_octave(s, -1);
+    });
     rt.settle_all();
     assert_eq!(step_tones(&rt.state), [55, 60, 64]);
     step_insert(&mut rt.state);
     assert!(rt.state.notice.contains("occupied"));
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
-    rt.update(|s, _| s.notes.step_key = Some(111));
+    rt.update(|s, _| {
+        s.notes.step_key = Some(111);
+        shift_octave(s, 1);
+    });
     rt.settle_all();
     for ghost in [
         "notes-step-ghost",

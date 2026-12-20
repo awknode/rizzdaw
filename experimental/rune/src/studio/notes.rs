@@ -46,6 +46,7 @@ struct NotesTiers {
     /// Left edge of the optional pair of pitch zoom buttons.
     pitch_controls: Option<f32>,
     key_controls: bool,
+    octave_controls: bool,
 }
 
 /// Visible slice of the roll: `zoom` bars starting at `bar`, pitches
@@ -89,6 +90,7 @@ impl Viewport {
     // the sounding interval, even on a twelve-row roll at MIDI 127.
     fn reveal_voicing(&mut self, bars: i64, rows: u8, tick: i64, tones: &[u8]) {
         if let (Some(&bass), Some(&top)) = (tones.first(), tones.last())
+            && bass <= 127
             && top <= 127
             && top.saturating_sub(bass) < rows
         {
@@ -182,6 +184,8 @@ pub struct State {
     carried: Option<(ClipId, i64, u64)>,
     stamp: Stamp,
     inversion: u8,
+    // Session-only offset. The picked root remains intact across octave changes.
+    step_octave: i8,
     /// Pitch of the next step-inserted note; `None` is middle C (60).
     step_key: Option<u8>,
     /// Cursor advance in ticks, always one of
@@ -471,13 +475,10 @@ enum Stamp {
 impl Stamp {
     // WI-INVERT-78. Rotate the lowest voices up one octave. Preserve
     // overflow pitches here so stamp_fits rejects the entire voicing.
-    fn tones(self, root: u8, inversion: u8) -> Vec<u8> {
+    fn intervals(self, inversion: u8) -> impl Iterator<Item = u8> {
         let offsets = self.shape().2;
         let (raised, bass) = offsets.split_at(usize::from(inversion) % offsets.len());
-        bass.iter()
-            .map(|&i| root + i)
-            .chain(raised.iter().map(|&i| root + i + 12))
-            .collect()
+        bass.iter().copied().chain(raised.iter().map(|&i| i + 12))
     }
 
     fn shape(self) -> (&'static str, &'static str, &'static [u8]) {
@@ -502,10 +503,64 @@ fn cycle_stamp(s: &mut Studio) {
     reveal_stamp(s);
 }
 
+fn step_root(s: &Studio) -> i16 {
+    i16::from(s.notes.step_key.unwrap_or(60)) + 12 * i16::from(s.notes.step_octave)
+}
+
 fn step_tones(s: &Studio) -> Vec<u8> {
+    // A second inversion can sound entirely in range even when its
+    // theoretical root is below zero. Never drop or clamp a single voice.
+    let root = step_root(s);
     s.notes
         .stamp
-        .tones(s.notes.step_key.unwrap_or(60), s.notes.inversion)
+        .intervals(s.notes.inversion)
+        .map(|interval| u8::try_from(root + i16::from(interval)).unwrap_or(u8::MAX))
+        .collect()
+}
+
+fn octave_target(s: &Studio, direction: i8) -> Option<Vec<u8>> {
+    let root = step_root(s) + 12 * i16::from(direction);
+    s.notes
+        .stamp
+        .intervals(s.notes.inversion)
+        .map(|interval| {
+            u8::try_from(root + i16::from(interval))
+                .ok()
+                .filter(|&tone| tone <= 127)
+        })
+        .collect()
+}
+
+fn shift_octave(s: &mut Studio, direction: i8) {
+    if octave_target(s, direction).is_some() {
+        s.notes.step_octave += direction;
+        reveal_stamp(s);
+        s.notice = format!(
+            "Step octave {:+} · P picks up an unshifted pitch",
+            s.notes.step_octave
+        );
+    }
+}
+
+fn shift_semitone(s: &mut Studio, up: bool) {
+    let root = step_root(s);
+    if (up && root < 127) || (!up && root > 0) {
+        let next = root + if up { 1 } else { -1 };
+        // Rebase at a MIDI boundary only when the original key would
+        // overflow. A negative virtual root can always climb back to zero.
+        let key = next - 12 * i16::from(s.notes.step_octave);
+        let key = if key < 0 {
+            s.notes.step_octave -= 1;
+            key + 12
+        } else if key > 127 {
+            s.notes.step_octave += 1;
+            key - 12
+        } else {
+            key
+        };
+        s.notes.step_key = Some(key as u8);
+        reveal_stamp(s);
+    }
 }
 
 fn reveal_stamp(s: &mut Studio) {
@@ -854,6 +909,7 @@ fn pick_step(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     };
     s.notes.step_key = Some(note.key);
+    s.notes.step_octave = 0;
     s.notes.new_velocity = Some(note.velocity);
     reveal_stamp(s);
     s.notice = format!(
@@ -1145,7 +1201,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         }
     }
     if !tiers.narrow && !tiers.cramped {
-        let key = s.notes.step_key.unwrap_or(60);
+        let key = step_root(s);
         let duration = s.notes.step_duration.unwrap_or(480);
         let tick = step_tick(s, clip);
         items.push(("notes-step-key-down".to_owned(), key > 0));
@@ -1172,6 +1228,10 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         items.push(("notes-step-gate".to_owned(), true));
         if tiers.key_controls && s.notes.stamp != Stamp::Single {
             items.push(("notes-inversion".to_owned(), true));
+        }
+        if tiers.octave_controls {
+            items.push(("notes-octave-down".into(), octave_target(s, -1).is_some()));
+            items.push(("notes-octave-up".into(), octave_target(s, 1).is_some()));
         }
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
@@ -1239,6 +1299,10 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
                 || matches!(
                     key.as_str(),
                     "notes-step-insert"
+                        | "notes-octave-down"
+                        | "notes-octave-up"
+                        | "notes-step-key-down"
+                        | "notes-step-key-up"
                         | "notes-step-back"
                         | "notes-step-dur-up"
                         | "notes-step-dur-down"
@@ -1271,6 +1335,8 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         | "notes-chord"
         | "notes-step-gate"
         | "notes-inversion"
+        | "notes-octave-down"
+        | "notes-octave-up"
         | "notes-scale"
         | "notes-scale-root"
         | "notes-step-dur-up"
@@ -1479,17 +1545,13 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
             tx.instant();
             true
         }
-        "notes-step-key-down" => {
-            let key = s.notes.step_key.unwrap_or(60);
-            s.notes.step_key = Some(key.saturating_sub(1));
-            reveal_stamp(s);
+        "notes-step-key-down" | "notes-step-key-up" => {
+            shift_semitone(s, key == "notes-step-key-up");
             tx.instant();
             true
         }
-        "notes-step-key-up" => {
-            let key = s.notes.step_key.unwrap_or(60);
-            s.notes.step_key = Some((key + 1).min(127));
-            reveal_stamp(s);
+        "notes-octave-down" | "notes-octave-up" => {
+            shift_octave(s, if key == "notes-octave-up" { 1 } else { -1 });
             tx.instant();
             true
         }
@@ -1857,6 +1919,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         pitch_controls: (!cramped && w >= pitch_x + 124. * u).then_some(pitch_x),
         // The combined pitch controls finish at 1168 logical points.
         key_controls: w >= 1280. * u,
+        octave_controls: w >= 1420. * u,
         rows: if cramped {
             12
         } else if compact {
@@ -3172,7 +3235,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         // Step entry: pitch, duration and insert-and-advance read left to
         // right between the note navigation and the velocity cluster, one
         // transport-independent way to write exactly the intended note.
-        let step_key = s.notes.step_key.unwrap_or(60);
+        let step_key = step_root(s);
         panel = panel.child(
             p.label("Step", 12., 650., p.dim)
                 .absolute(176. * u, y - 30. * u),
@@ -3182,24 +3245,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let enabled = if j == 0 { step_key > 0 } else { step_key < 127 };
             toolbar = toolbar.child(
                 toolbar_wire(
-                    p.control(&key, face, 28., false, move |s| {
-                        let key = s.notes.step_key.unwrap_or(60);
-                        s.notes.step_key = Some(if j == 0 {
-                            key.saturating_sub(1)
-                        } else {
-                            (key + 1).min(127)
-                        });
-                        reveal_stamp(s);
-                    })
-                    .label(format!(
-                        "Step pitch {}",
-                        if j == 0 {
-                            "down one semitone"
-                        } else {
-                            "up one semitone"
-                        }
-                    ))
-                    .disabled(!enabled),
+                    p.control(&key, face, 28., false, move |s| shift_semitone(s, j == 1))
+                        .label(format!(
+                            "Step pitch {}",
+                            if j == 0 {
+                                "down one semitone"
+                            } else {
+                                "up one semitone"
+                            }
+                        ))
+                        .disabled(!enabled),
                     &key,
                     cursor_key.as_deref() == Some(key.as_str()),
                     p.accent,
@@ -3208,8 +3263,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
         panel = panel.child(
-            p.label(pitch(step_key), 12., 700., p.ink)
-                .absolute(238. * u, y - 30. * u),
+            p.label(
+                format!(
+                    "{}{}",
+                    pitch_class(step_key.rem_euclid(12) as u8),
+                    step_key.div_euclid(12) - 1
+                ),
+                12.,
+                700.,
+                p.ink,
+            )
+            .absolute(238. * u, y - 30. * u),
         );
         for (j, suffix) in ["down", "up"].into_iter().enumerate() {
             let key = format!("notes-step-dur-{suffix}");
@@ -3304,7 +3368,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         ).absolute(630.*u,y-36.*u));
         if tiers.key_controls && s.notes.stamp != Stamp::Single {
             let names = if tones.iter().any(|&key| key > 127) {
-                "Lower root".to_owned()
+                if step_key < 0 {
+                    "Raise root"
+                } else {
+                    "Lower root"
+                }
+                .to_owned()
             } else {
                 tones
                     .iter()
@@ -3337,6 +3406,40 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(768. * u, y - 36. * u),
             );
         }
+        if tiers.octave_controls {
+            for (j, (key, face, direction)) in [
+                ("notes-octave-down", "−8va", -1),
+                ("notes-octave-up", "+8va", 1),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let target = octave_target(s, direction);
+                let label = target.as_ref().map_or_else(
+                    || "Pitch outside MIDI range".to_owned(),
+                    |notes| {
+                        notes
+                            .iter()
+                            .copied()
+                            .map(pitch)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    },
+                );
+                toolbar = toolbar.child(
+                    toolbar_wire(
+                        p.control(key, face, 44., false, move |s| shift_octave(s, direction))
+                            .label(format!("Shift step octave {direction:+}: {label}"))
+                            .help(label)
+                            .disabled(target.is_none()),
+                        key,
+                        cursor_key.as_deref() == Some(key),
+                        p.accent,
+                    )
+                    .absolute((912. + 48. * j as f32) * u, y - 36. * u),
+                );
+            }
+        }
         let bar = cursor / BAR + 1;
         let beat = (cursor % BAR) / (BAR / 4) + 1;
         panel = panel.child(
@@ -3348,7 +3451,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 } else if playable.is_empty() {
                     "no full tick".to_owned()
                 } else if tones.iter().any(|&key| key > 127) {
-                    "lower root".to_owned()
+                    if step_key < 0 {
+                        "raise root"
+                    } else {
+                        "lower root"
+                    }
+                    .to_owned()
                 } else if grid.notes.len() + tones.len() > 4096 {
                     "pattern full".to_owned()
                 } else if cursor == playable.end {
@@ -3396,6 +3504,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         let enabled = |key: &str| items.iter().any(|(name, on)| name == key && *on);
         let summary_x = if tiers.narrow {
             16.
+        } else if tiers.octave_controls {
+            1012.
         } else if tiers.key_controls && s.notes.stamp != Stamp::Single {
             916.
         } else {

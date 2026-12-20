@@ -548,12 +548,14 @@ fn step_pick_uses_primary_and_preserves_phrase_and_cursor() -> anyhow::Result<()
     let id = current(&rt.state).unwrap().id();
     rt.state.notes.step_cursor = Some((id, 12_000));
     rt.state.notes.step_duration = Some(240);
+    rt.state.notes.step_octave = -1;
     rt.update(|_, tx| tx.focus("notes-grid", true));
     rt.frame(0.016);
     key(&mut rt, rune::Key::Text("p".into()));
     assert_pair_selected(&rt.state);
     assert_eq!(rt.state.notes.step_cursor, Some((id, 12_000)));
     assert_eq!(rt.state.notes.step_duration, Some(240));
+    assert_eq!(rt.state.notes.step_octave, 0);
     assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
     rt.click("notes-step-insert");
     rt.frame(0.016);

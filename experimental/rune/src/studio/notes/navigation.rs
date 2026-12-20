@@ -215,8 +215,13 @@ fn navigate(s: &mut Studio, forward: bool, hop: Hop, carry: Option<i64>) {
     window.clip = dest.id();
     let rows = visible_rows(s);
     let tones = step_tones(s);
-    if tones.last().is_some_and(|&top| top > 127) {
-        window.reveal(next.bars, rows, tick, s.notes.step_key.unwrap_or(60));
+    if tones.iter().any(|&tone| tone > 127) {
+        window.reveal(
+            next.bars,
+            rows,
+            tick,
+            super::step_root(s).clamp(0, 127) as u8,
+        );
     } else {
         window.reveal_voicing(next.bars, rows, tick, &tones);
     }
