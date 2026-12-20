@@ -22,6 +22,16 @@ fn trace_at(
     hop: usize,
     half_spacing: impl Fn(usize) -> f64,
 ) -> (Pair, Vec<Frame>) {
+    trace_carrier(input, target, hop, BASE, half_spacing)
+}
+
+fn trace_carrier(
+    input: &Pair,
+    target: usize,
+    hop: usize,
+    carrier: f64,
+    half_spacing: impl Fn(usize) -> f64,
+) -> (Pair, Vec<Frame>) {
     let mut trace = Vec::new();
     let raw = synthesize_observed(input, target, hop, |output, center, link| {
         if !(HALF..=RATE - HALF).contains(&center) {
@@ -30,7 +40,7 @@ fn trace_at(
         // Follow the trajectories through their nearest FFT bins. Resolve
         // ties towards the lower peak and verify the applied complex turn.
         let drift = half_spacing(center);
-        let owners = [BASE - drift, BASE + drift].map(|hz| {
+        let owners = [carrier - drift, carrier + drift].map(|hz| {
             let bin = (hz * N as f64 / RATE as f64).round() as usize;
             let &(peak, turn) = link
                 .peaks
