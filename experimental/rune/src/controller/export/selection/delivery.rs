@@ -88,9 +88,9 @@ fn selected_mix_cue_blur_revokes_inflight_replacement_and_audible_release() -> R
     assert!(attack.iter().any(|x| x.abs() > 1e-5));
     held.release(&mut sender);
     let cb = trial.callbacks().unwrap();
-    let mut prefix = [0.; 128];
+    let mut prefix = [0_f32; 128];
     alloc_guard::assert_no_alloc(|| cb.render(&mut prefix, 2));
-    assert!(prefix.iter().any(|x| x.abs() > 1e-5));
+    assert!(prefix.iter().any(|&x| x.abs() > 1e-5));
     // A session switch 64 frames into the 240-frame release supersedes
     // the fade. A new window's first attack must be independent of it.
     q.blur(&sender);
