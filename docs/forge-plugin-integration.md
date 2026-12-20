@@ -652,6 +652,12 @@ Implemented and covered by the embedded host harness:
   the 44.1 kHz subject leaves the 96 kHz peer program/patch identity untouched,
   and the peer post-change block remains bit-identical to its uninterrupted
   shared-runtime reference;
+- zero-size resize and repeated scale bounds: five host-acknowledged content
+  scale changes preserve logical 1280×720 geometry through physical sizes
+  2560×1440, 960×540, 1600×900, 1280×720 and 640×360 with one host resize
+  request each. Zero-width, zero-height and inverted host `ViewRect`s reject
+  without changing the logical/native 640×360 size or painted text, and
+  reapplying those last valid bounds repaints a nonblank native editor;
 - literal mono `glide.time` 0 and 1.42-second (`0.71` normalized) comparison:
   overlapping gates make `always` and `legato` triggers bit-identical and
   1.42 seconds differ from zero; detached gates suppress travel for `legato`

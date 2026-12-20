@@ -18587,6 +18587,180 @@ fn dual_rate_wet_instances_isolate_program_change_and_track_transport_jumps() {
     );
 }
 
+#[cfg(target_os = "linux")]
+struct ResizeBoundsValidation {
+    scale_sizes: Vec<(u32, u32)>,
+    scale_resize_requests: usize,
+    zero_width_result: tresult,
+    zero_height_result: tresult,
+    inverted_width_result: tresult,
+    size_after_invalid: (i32, i32, i32, i32),
+    native_size_after_invalid: Option<(u32, u32)>,
+    paint_nonempty_after_invalid: bool,
+    paint_has_text_after_invalid: bool,
+    restore_result: tresult,
+    restored_size: (i32, i32, i32, i32),
+    native_restored_size: Option<(u32, u32)>,
+    paint_nonempty_after_restore: bool,
+    paint_has_text_after_restore: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn resize_paint_state(view: &ComWrapper<editor::EditorView>) -> (bool, bool) {
+    let commands = view.last_paint_commands();
+    (
+        !commands.is_empty(),
+        commands
+            .iter()
+            .any(|command| matches!(command, crate::native_view::PaintCommand::Text { .. })),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn validate_zero_width_scale_resize_bounds() -> ResizeBoundsValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let raw_view = edit.createView(ViewType::kEditor);
+        assert!(!raw_view.is_null());
+        let production_view = ComPtr::<IPlugView>::from_raw(raw_view).unwrap();
+        assert_eq!(production_view.removed(), kResultFalse);
+        drop(production_view);
+
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let scale = view_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("editor must expose VST3 content scale support");
+        let frame = ComWrapper::new(RecordingPlugFrame::default());
+        frame.acknowledge.set(true);
+        let frame_ptr = frame.to_com_ptr::<IPlugFrame>().unwrap();
+        assert_eq!(view_ptr.setFrame(frame_ptr.as_ptr()), kResultOk);
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let native = view.native_handle();
+        assert_ne!(native, 0);
+
+        let mut size: ViewRect = zeroed();
+        let mut scale_sizes = Vec::new();
+        for factor in [2., 0.75, 1.25, 1., 0.5] {
+            assert_eq!(scale.setContentScaleFactor(factor), kResultOk);
+            assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+            let width = u32::try_from(size.right.saturating_sub(size.left)).unwrap();
+            let height = u32::try_from(size.bottom.saturating_sub(size.top)).unwrap();
+            scale_sizes.push((width, height));
+            let (nonempty, has_text) = resize_paint_state(&view);
+            assert!(
+                nonempty && has_text,
+                "scale {factor} produced a blank editor at {width}x{height}"
+            );
+            assert_eq!(parent.child_size(native), Some((width, height)));
+        }
+
+        let mut zero_width = ViewRect {
+            left: 9,
+            top: 11,
+            right: 9,
+            bottom: 300,
+        };
+        let zero_width_result = view_ptr.onSize(&mut zero_width);
+        let mut zero_height = ViewRect {
+            left: 9,
+            top: 11,
+            right: 300,
+            bottom: 11,
+        };
+        let zero_height_result = view_ptr.onSize(&mut zero_height);
+        let mut inverted_width = ViewRect {
+            left: 300,
+            top: 11,
+            right: 9,
+            bottom: 300,
+        };
+        let inverted_width_result = view_ptr.onSize(&mut inverted_width);
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        let size_after_invalid = (size.left, size.top, size.right, size.bottom);
+        let native_size_after_invalid = parent.child_size(native);
+        let (paint_nonempty_after_invalid, paint_has_text_after_invalid) =
+            resize_paint_state(&view);
+
+        let mut restore = ViewRect {
+            left: size_after_invalid.0,
+            top: size_after_invalid.1,
+            right: size_after_invalid.2,
+            bottom: size_after_invalid.3,
+        };
+        let restore_result = view_ptr.onSize(&mut restore);
+        assert_eq!(view_ptr.getSize(&mut size), kResultOk);
+        let restored_size = (size.left, size.top, size.right, size.bottom);
+        let native_restored_size = parent.child_size(native);
+        let (paint_nonempty_after_restore, paint_has_text_after_restore) =
+            resize_paint_state(&view);
+
+        let validation = ResizeBoundsValidation {
+            scale_sizes,
+            scale_resize_requests: frame.requests.borrow().len(),
+            zero_width_result,
+            zero_height_result,
+            inverted_width_result,
+            size_after_invalid,
+            native_size_after_invalid,
+            paint_nonempty_after_invalid,
+            paint_has_text_after_invalid,
+            restore_result,
+            restored_size,
+            native_restored_size,
+            paint_nonempty_after_restore,
+            paint_has_text_after_restore,
+        };
+        assert_eq!(view_ptr.setFrame(null_mut()), kResultOk);
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+        validation
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_zero_width_resize_and_repeated_scale_changes_keep_last_valid_bounds_visible() {
+    let validation = validate_zero_width_scale_resize_bounds();
+    assert_eq!(
+        validation.scale_sizes,
+        vec![
+            (2560, 1440),
+            (960, 540),
+            (1600, 900),
+            (1280, 720),
+            (640, 360)
+        ],
+        "repeated host scale acknowledgements did not preserve logical editor size"
+    );
+    assert_eq!(
+        validation.scale_resize_requests, 5,
+        "each distinct scale change must be published to the host frame exactly once"
+    );
+    assert_eq!(validation.zero_width_result, kInvalidArgument);
+    assert_eq!(validation.zero_height_result, kInvalidArgument);
+    assert_eq!(validation.inverted_width_result, kInvalidArgument);
+    assert_eq!(validation.size_after_invalid, (0, 0, 640, 360));
+    assert_eq!(validation.native_size_after_invalid, Some((640, 360)));
+    assert!(
+        validation.paint_nonempty_after_invalid && validation.paint_has_text_after_invalid,
+        "rejecting a zero-size host resize must leave the last valid painted editor intact"
+    );
+    assert_eq!(validation.restore_result, kResultOk);
+    assert_eq!(validation.restored_size, validation.size_after_invalid);
+    assert_eq!(validation.native_restored_size, Some((640, 360)));
+    assert!(
+        validation.paint_nonempty_after_restore && validation.paint_has_text_after_restore,
+        "returning to the last valid bounds produced a blank editor"
+    );
+}
+
 #[test]
 fn host_musical_position_anchors_tempo_synced_modulation() {
     unsafe {
@@ -19627,6 +19801,50 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             && dual_rate.subject_postchange_finite,
         "max_abs_difference": 0.0
     }));
+
+    #[cfg(target_os = "linux")]
+    {
+        let resize_bounds = validate_zero_width_scale_resize_bounds();
+        assert_eq!(
+            resize_bounds.zero_width_result, kInvalidArgument,
+            "report zero-width resize case failed"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "zero_width_resize_repeated_scale_last_valid_bounds",
+            "scale_sequence": [2., 0.75, 1.25, 1., 0.5],
+            "scale_sizes": resize_bounds.scale_sizes,
+            "scale_resize_requests": resize_bounds.scale_resize_requests,
+            "zero_width_result": resize_bounds.zero_width_result,
+            "zero_height_result": resize_bounds.zero_height_result,
+            "inverted_width_result": resize_bounds.inverted_width_result,
+            "size_after_invalid": resize_bounds.size_after_invalid,
+            "native_size_after_invalid": resize_bounds.native_size_after_invalid,
+            "paint_nonempty_after_invalid": resize_bounds.paint_nonempty_after_invalid,
+            "paint_has_text_after_invalid": resize_bounds.paint_has_text_after_invalid,
+            "restore_result": resize_bounds.restore_result,
+            "restored_size": resize_bounds.restored_size,
+            "native_restored_size": resize_bounds.native_restored_size,
+            "paint_nonempty_after_restore": resize_bounds.paint_nonempty_after_restore,
+            "paint_has_text_after_restore": resize_bounds.paint_has_text_after_restore,
+            "comparison": "Linux native X11 child size and retained paint commands through five host-acknowledged scale changes, rejected zero-width/zero-height/inverted ViewRects and explicit return to the last valid bounds",
+            "passed": resize_bounds.scale_sizes
+                == [(2560, 1440), (960, 540), (1600, 900), (1280, 720), (640, 360)]
+                && resize_bounds.scale_resize_requests == 5
+                && resize_bounds.zero_width_result == kInvalidArgument
+                && resize_bounds.zero_height_result == kInvalidArgument
+                && resize_bounds.inverted_width_result == kInvalidArgument
+                && resize_bounds.size_after_invalid == (0, 0, 640, 360)
+                && resize_bounds.native_size_after_invalid == Some((640, 360))
+                && resize_bounds.paint_nonempty_after_invalid
+                && resize_bounds.paint_has_text_after_invalid
+                && resize_bounds.restore_result == kResultOk
+                && resize_bounds.restored_size == resize_bounds.size_after_invalid
+                && resize_bounds.native_restored_size == Some((640, 360))
+                && resize_bounds.paint_nonempty_after_restore
+                && resize_bounds.paint_has_text_after_restore,
+            "max_abs_difference": 0.0
+        }));
+    }
 
     let host_undo = validate_host_undo_cancellation_traces();
     assert!(
