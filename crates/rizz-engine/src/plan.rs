@@ -400,6 +400,10 @@ pub(crate) struct TrackInfo {
     /// Parallel to TrackRt::inputs; None is direct, Some is a send.
     pub(crate) sends: Vec<Option<Tap>>,
     pub(crate) side_tap: Tap,
+    // Independent serial fixtures must reject an edited detector even
+    // when the replacement key has identical latency and tap geometry.
+    #[cfg(test)]
+    pub(crate) compiled_duck: Option<(TrackId, crate::mix::v2::Duck)>,
     pub(crate) pre: bool,
     pub(crate) id: TrackId,
     pub(crate) clips: Vec<ClipSched>,
@@ -1189,6 +1193,8 @@ impl Compiler<'_> {
                 forge: forge_info,
                 sends: Vec::new(),
                 side_tap: route.duck.key_tap,
+                #[cfg(test)]
+                compiled_duck: None,
                 pre: false,
                 id: t.id(),
                 clips,
@@ -1530,6 +1536,10 @@ impl Compiler<'_> {
                 states[i].clip_delay = self.delay(arrivals[i] - intrinsic)?;
             }
             if let Some(j) = route.side {
+                #[cfg(test)]
+                {
+                    tracks[i].compiled_duck = Some((tracks[j].id, route.duck));
+                }
                 tracks[j].pre |= route.duck.key_tap == Tap::PreFader;
                 nodes[i].deps.push(j);
                 states[i].signal_delay = self.delay(departures[i] - signal)?;

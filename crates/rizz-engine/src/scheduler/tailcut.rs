@@ -427,6 +427,54 @@ fn keyed(following: bool, tap: Tap, db: f32, late_key: bool) -> Fixture {
 }
 
 #[test]
+fn tailcut_rejects_stale_channel_detector_even_when_timing_matches() {
+    let mut f = keyed(true, Tap::PostFader, 0., false);
+    let plan = f.plan(BLOCK);
+    let original = f.doc.tracks().to_vec();
+    let route = Patch::read(&original[0]).unwrap();
+    let duck = route.duck;
+    for candidate in [
+        Duck {
+            amount_db: 6.,
+            ..duck
+        },
+        Duck {
+            attack_ms: 12.,
+            ..duck
+        },
+        Duck {
+            release_ms: 75.,
+            ..duck
+        },
+        Duck {
+            full_depth_dbfs: -24.,
+            ..duck
+        },
+    ] {
+        let mut tracks = original.clone();
+        let mut changed = route.clone();
+        changed.duck = candidate;
+        tracks[0] = Arc::new(changed.apply(&original[0]).unwrap());
+        f.doc = f.doc.with_tracks(tracks);
+        assert_eq!(Patch::read(&f.doc.tracks()[0]).unwrap().duck, candidate);
+        assert!(matches!(
+            fixture::drain_runtime(&f.doc, &plan),
+            Err("compiled channel detector mismatch")
+        ));
+    }
+    // The program is already a direct input to the group and its
+    // departure matches the dry key. A source change must still fail.
+    let mut tracks = original.clone();
+    let mut redirected = route;
+    redirected.duck_from = Some(original[2].id());
+    tracks[0] = Arc::new(redirected.apply(&original[0]).unwrap());
+    f.doc = f.doc.with_tracks(tracks);
+    assert!(Drain::new(&f, &plan, CUT as i64, TAIL).is_none());
+    f.doc = f.doc.with_tracks(original);
+    assert!(Drain::new(&f, &plan, CUT as i64, TAIL).is_some());
+}
+
+#[test]
 fn tailcut_pre_key_times_attack_and_release_without_leaking_into_the_return() {
     assert!(alloc_guard::is_installed());
     let floor = crate::plan::VOLUME_FLOOR_DB;

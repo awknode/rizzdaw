@@ -67,6 +67,12 @@ fn build(doc: &Document, plan: &RenderPlan, drain: bool) -> Result<RtState, &'st
         if t.pre && !drain {
             return Err("worker fixtures require post-fader sends");
         }
+        let detector = route
+            .side
+            .map(|j| (doc.tracks()[routes[j].document_index].id(), route.duck));
+        if detector != t.compiled_duck {
+            return Err("compiled channel detector mismatch");
+        }
         if let Some(j) = route.side
             && (route.duck.key_tap != t.side_tap
                 || (t.side_tap == Tap::PreFader && !plan.tracks[j].pre))
