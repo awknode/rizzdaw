@@ -3,11 +3,13 @@
 //! silent output only on fully parked blocks. No shared delay histories,
 //! processor handover, second device owner or mixing of two limited masters.
 //! Frozen clipless fixture only: no hosting, live edits or seek mirroring.
-use super::returns::{Drain, echo_gap};
+use super::returns::{Drain, parked_gap};
 use super::*;
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+
+mod room;
 
 const N: usize = 257;
 type Block = [[f32; N]; 2];
@@ -76,7 +78,7 @@ impl Control {
         }
         let config = EngineConfig::new(48_000, 193);
         let plan = compile(doc, &RampMedia, &DspProcessorFactory, &NoPlugins, config).unwrap();
-        let Some(gap) = echo_gap(&plan, doc, target.0) else {
+        let Some(gap) = parked_gap(&plan, doc, target.0) else {
             return false;
         };
         let mut parts = Engine::create(config).unwrap();

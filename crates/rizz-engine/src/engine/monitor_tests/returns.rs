@@ -9,6 +9,25 @@ const RATE: usize = 48_000;
 // count as dependencies. Global PDC already covers all lookahead once.
 // No claim for unknown plug-in storage or for an echo beyond the hard cap.
 pub(super) fn echo_gap(plan: &crate::RenderPlan, doc: &Document, owner: TrackId) -> Option<usize> {
+    return_gap(plan, doc, owner, false)
+}
+
+// A parked graph has never rolled and cannot be reset by a transport Stop.
+// Only that owner can admit channel Room history in this trial.
+pub(super) fn parked_gap(
+    plan: &crate::RenderPlan,
+    doc: &Document,
+    owner: TrackId,
+) -> Option<usize> {
+    return_gap(plan, doc, owner, true)
+}
+
+fn return_gap(
+    plan: &crate::RenderPlan,
+    doc: &Document,
+    owner: TrackId,
+    parked: bool,
+) -> Option<usize> {
     use crate::plan::DeviceSig;
     let rate = plan.config.sample_rate as usize;
     let mut gaps = Vec::<Option<usize>>::with_capacity(plan.nodes().len());
@@ -23,15 +42,16 @@ pub(super) fn echo_gap(plan: &crate::RenderPlan, doc: &Document, owner: TrackId)
             node.deps.iter().filter_map(|&i| gaps[i]).max()
         };
         if let Some(frames) = &mut gap {
-            // A channel echo adds half a beat on top of any inserts. We do
-            // not yet model that storage or its reset on transport stop.
-            if let crate::NodeKind::Track(id) = node.kind
-                && matches!(
-                    Patch::read(doc.track(id)?).ok()?.role,
-                    Role::Echo | Role::Room
-                )
-            {
-                return None;
+            if let crate::NodeKind::Track(id) = node.kind {
+                match Patch::read(doc.track(id)?).ok()?.role {
+                    // One traversal of the longest tap + diffuser pair is
+                    // 36.79 + 4.39 + 6.73 ms. Budget 50 ms per serial Room
+                    // before the first wet sample. This is not a decay time:
+                    // subsequent above-threshold reflections renew quiet time.
+                    Role::Room if parked => *frames = frames.checked_add(rate.div_ceil(20))?,
+                    Role::Room | Role::Echo => return None,
+                    _ => {}
+                }
             }
             for device in devices.iter().filter(|device| device.enabled) {
                 match device.sig {
@@ -272,6 +292,8 @@ fn channel_echo_and_room_are_not_covered_by_insert_delay_budget() {
         )
         .unwrap();
         assert_eq!(echo_gap(&plan, &doc, source.target.0), None);
+        let isolated = (role == Role::Room).then_some(290_400);
+        assert_eq!(parked_gap(&plan, &doc, source.target.0), isolated);
     }
 }
 
