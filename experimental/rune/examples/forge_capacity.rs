@@ -6,6 +6,8 @@
 //! e.g. `--matrix 48000 256` runs all four tiers at one device setting.
 //! `--attribute` pairs the same 48 kHz / 256 / eight-track release score
 //! with static, timbre-only, expression-only and combined automation.
+//! `--bend` separates moving pitch from fixed detuning and wheel/pressure
+//! with the same six parameter queues. Both probes reverse order on pass two.
 //! CSV on stdout; burst diagnostics on stderr. Misses are elapsed times over
 //! the block budget, not device xruns. No mixer, inserts, GUI or host I/O.
 use anyhow::{Context, Result, ensure};
@@ -24,16 +26,16 @@ enum Case {
     Tails,
     Flat,
     Timbre,
+    Detuned,
+    BendOnly,
+    WheelPressure,
     Expression,
     DenseAutomation,
 }
 
 impl Case {
     fn pads(self) -> bool {
-        matches!(
-            self,
-            Self::Tails | Self::Flat | Self::Timbre | Self::Expression | Self::DenseAutomation
-        )
+        !matches!(self, Self::Idle | Self::Active | Self::Sustained)
     }
 
     fn automated(self) -> bool {
@@ -64,6 +66,8 @@ fn automate(automation: &mut AutomationBlock, base: usize, frames: usize, beat: 
             // Keep the exact six queues and offsets in every automated run.
             // Freeze the other axis at its original normalized patch value.
             let moving = match case {
+                Case::BendOnly => index == BEND,
+                Case::WheelPressure => matches!(index, WHEEL | PRESSURE),
                 Case::Expression => index >= WHEEL,
                 Case::Timbre => index < WHEEL,
                 Case::DenseAutomation => true,
@@ -194,8 +198,14 @@ fn run(
         let patch = presets::find(name)
             .context("missing factory preset")?
             .patch_json();
+        let mut values = patch_parameters(&patch);
+        // One static +16 cent offset from the first sample. Starting the bank
+        // at the endpoint avoids accidentally timing a ramp on the first chord.
+        if case == Case::Detuned {
+            values[BEND] = 0.54;
+        }
         tracks.push(Track {
-            generation: control.prepare_generation(&patch, patch_parameters(&patch))?,
+            generation: control.prepare_generation(&patch, values)?,
             root,
             left: vec![0.; frames],
             right: vec![0.; frames],
@@ -325,7 +335,7 @@ fn run(
 }
 
 fn main() -> Result<()> {
-    const USAGE: &str = "forge_capacity [frames] | forge_capacity --matrix [hz [frames [tracks]]] | forge_capacity --attribute";
+    const USAGE: &str = "forge_capacity [frames] | forge_capacity --matrix [hz [frames [tracks]]] | forge_capacity --attribute | forge_capacity --bend";
     const RATES: [usize; 4] = [44_100, 48_000, 88_200, 96_000];
     const SIZES: [usize; 6] = [64, 128, 256, 480, 512, 1024];
     const TRACKS: [usize; 4] = [4, 8, 16, 32];
@@ -337,31 +347,63 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
-    if first.as_deref() == Some("--attribute") {
+    if matches!(first.as_deref(), Some("--attribute" | "--bend")) {
         ensure!(args.next().is_none(), USAGE);
         println!(
             "hz,frames,tracks,case,blocks,mean_us,p50_us,p95_us,p99_us,max_us,mean_pct,over_deadline"
         );
-        let mut order = [
-            Case::Tails,
-            Case::Flat,
-            Case::Timbre,
-            Case::Expression,
-            Case::DenseAutomation,
-        ];
+        let bend = first.as_deref() == Some("--bend");
+        let mut order = if bend {
+            [
+                Case::Flat,
+                Case::Detuned,
+                Case::BendOnly,
+                Case::WheelPressure,
+                Case::Expression,
+            ]
+        } else {
+            [
+                Case::Tails,
+                Case::Flat,
+                Case::Timbre,
+                Case::Expression,
+                Case::DenseAutomation,
+            ]
+        };
         let mut reference = std::collections::BTreeMap::new();
         for pass in 0..2 {
             for case in order {
                 let hash = run(48_000, 256, 8, case, true)?;
                 eprintln!("pass={pass} case={case:?} all_channels={hash}");
-                let key = if case == Case::Flat {
-                    Case::Tails
-                } else {
-                    case
-                };
-                if let Some(expected) = reference.insert(key as u8, hash) {
+                if let Some(expected) = reference.insert(case as u8, hash) {
                     ensure!(expected == hash, "PCM mismatch at {case:?}, pass {pass}");
                 }
+            }
+            let pcm = |case: Case| reference[&(case as u8)];
+            if bend {
+                ensure!(
+                    pcm(Case::Flat) != pcm(Case::Detuned),
+                    "fixed detuning had no effect"
+                );
+                ensure!(
+                    pcm(Case::BendOnly) != pcm(Case::Flat)
+                        && pcm(Case::BendOnly) != pcm(Case::Detuned),
+                    "moving bend had no distinct output"
+                );
+                ensure!(
+                    pcm(Case::Expression) != pcm(Case::WheelPressure),
+                    "bend lost with expression"
+                );
+                eprintln!(
+                    "pass={pass} wheel_pressure_changes_pcm={} with_bend={}",
+                    pcm(Case::Flat) != pcm(Case::WheelPressure),
+                    pcm(Case::BendOnly) != pcm(Case::Expression)
+                );
+            } else {
+                ensure!(
+                    pcm(Case::Flat) == pcm(Case::Tails),
+                    "static queues changed release PCM"
+                );
             }
             order.reverse();
         }
