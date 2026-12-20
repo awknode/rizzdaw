@@ -53,6 +53,8 @@ mod rt;
 mod scheduler;
 mod stream_source;
 mod synth;
+#[cfg(test)]
+mod tonal_warp;
 
 pub use adapters::{
     MediaBuffer, MediaProvider, NoPlugins, PluginCheckoutError, PluginDevice, PluginProvider,
