@@ -25,8 +25,9 @@ use rizz_vm::forge::{
     embedding::{EMBEDDING_PREFERENCE, FALLBACK_SCALE_FACTOR, effective_scale_factor},
     envelope::{envelope_adsr_required_height, envelope_adsr_view, envelope_target_selection_view},
     filter::{
-        FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView, FrequencyInspectionState,
-        FrequencyInspectionView, filter_response_required_height, frequency_inspection,
+        FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyRulerView, FilterResponseSectionView,
+        FrequencyInspectionState, FrequencyInspectionView, filter_frequency_axis_travel,
+        filter_response_required_height,
     },
     keybed::{
         KEYBED_DEFAULT_OCTAVE, Keybed, KeybedFrame, KeybedHoldToken, KeybedIntent, KeybedKeyMarker,
@@ -87,6 +88,7 @@ const ENV_SURFACE_COUNT: usize = ENV_CONTINUOUS_SURFACE_COUNT + 1;
 const FILTER_CONTROL_OFFSET: usize = ENV_CONTROL_OFFSET + ENV_SURFACE_COUNT;
 const FILTER_LOCAL_SURFACE_COUNT: usize = FILTER_LOCAL_KEYS.len();
 const FILTER_RESONANCE_SURFACE_COUNT: usize = 2;
+const FILTER_RULER_SURFACE_COUNT: usize = 2;
 const FILTER_SECTION_SPACING: f32 = 8.;
 const FILTER_PAGE_MINIMUM_TWO_COLUMN_WIDTH: f32 =
     FILTER_RESPONSE_MINIMUM_WIDTH * 2. + FILTER_SECTION_SPACING * 3.;
@@ -145,6 +147,8 @@ pub(crate) const COMPARE_RESTORE_CONTROL: usize = COMPARE_ENTRY_CONTROL + 1;
 const MATRIX_INSPECTION_CONTROL_OFFSET: usize = COMPARE_RESTORE_CONTROL + 1;
 const LFO_INCREMENT_CONTROL_OFFSET: usize =
     MATRIX_INSPECTION_CONTROL_OFFSET + MATRIX_INSPECTION_SURFACE_COUNT;
+const FILTER_RULER_CONTROL_OFFSET: usize =
+    LFO_INCREMENT_CONTROL_OFFSET + LFO_INCREMENT_SURFACE_COUNT;
 const AUDITION_SECTION_SPACING: f32 = 8.;
 const AUDITION_SECTION_TITLE_HEIGHT: f32 = 22.;
 const AUDITION_MAX_CONTENT_WIDTH: f32 = 760.;
@@ -263,6 +267,19 @@ fn filter_resonance_control_index(filter_index: usize) -> usize {
 
 fn filter_choice_control_index(filter_index: usize, lane: usize) -> usize {
     filter_control_index(filter_index, 1 + lane)
+}
+
+fn filter_frequency_ruler_control_index(filter_index: usize) -> usize {
+    FILTER_RULER_CONTROL_OFFSET + filter_index
+}
+
+fn filter_frequency_ruler_control_parts(control: usize) -> Option<usize> {
+    if !(FILTER_RULER_CONTROL_OFFSET..FILTER_RULER_CONTROL_OFFSET + FILTER_RULER_SURFACE_COUNT)
+        .contains(&control)
+    {
+        return None;
+    }
+    Some(control - FILTER_RULER_CONTROL_OFFSET)
 }
 
 fn oscillator_control_index(oscillator_index: usize, lane: usize) -> usize {
@@ -538,6 +555,11 @@ enum PointerDrag {
         width: f32,
         height: f32,
     },
+    FilterFrequency {
+        start: LogicalPoint,
+        filter: usize,
+        width: f32,
+    },
     Oscillator {
         start: LogicalPoint,
         oscillator: usize,
@@ -566,6 +588,7 @@ impl PointerDrag {
         match self {
             Self::Scalar { control, .. } => *control,
             Self::Filter { filter, .. } => filter - 1,
+            Self::FilterFrequency { filter, .. } => filter_frequency_ruler_control_index(filter - 1),
             Self::Oscillator { oscillator, .. } => oscillator + 1,
             Self::Performance { mapping, .. } => performance_control_index(*mapping),
             Self::AuditionKey { .. } => audition_control_index(0),
@@ -640,6 +663,8 @@ struct EditorViewState {
     filter_choice_bounds: [LogicalRect; 6],
     filter_preview_bounds: [LogicalRect; 2],
     filter_direct_enabled: [bool; 2],
+    filter_frequency_rulers: [Option<FilterFrequencyRulerView>; 2],
+    filter_frequency_ruler_bounds: [LogicalRect; 2],
     filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
     page: EditorPage,
     filter_selection: usize,
@@ -823,6 +848,8 @@ struct PaintedVisualScene {
     filter_choice_bounds: [LogicalRect; 6],
     filter_preview_bounds: [LogicalRect; 2],
     filter_direct_enabled: [bool; 2],
+    filter_frequency_rulers: [Option<FilterFrequencyRulerView>; 2],
+    filter_frequency_ruler_bounds: [LogicalRect; 2],
     filter_frequency_inspections: [Option<FrequencyInspectionView>; 2],
     filter_page_bounds: LogicalRect,
     oscillator_page_bounds: LogicalRect,
@@ -1557,6 +1584,8 @@ pub(crate) struct FilterTestGeometry {
     pub(crate) choice_centers: Vec<LogicalPoint>,
     pub(crate) selector_centers: Vec<LogicalPoint>,
     pub(crate) frequency_inspections: Vec<FrequencyInspectionView>,
+    pub(crate) frequency_rulers: Vec<FilterFrequencyRulerView>,
+    pub(crate) frequency_ruler_bounds: Vec<LogicalRect>,
 }
 
 #[cfg(test)]
@@ -1690,6 +1719,8 @@ impl EditorView {
                 filter_choice_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_preview_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_direct_enabled: [false; 2],
+                filter_frequency_rulers: std::array::from_fn(|_| None),
+                filter_frequency_ruler_bounds: std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.)),
                 filter_frequency_inspections: std::array::from_fn(|_| None),
                 page: EditorPage::Play,
                 filter_selection: 1,
@@ -1859,7 +1890,10 @@ impl EditorView {
             .contains(&index)
         {
             Some(FILTER_LOCAL_KEYS[index - FILTER_CONTROL_OFFSET].into())
-        } else if index < OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT {
+        } else if filter_frequency_ruler_control_parts(index).is_some() {
+            None
+        } else if (OSC_CONTROL_OFFSET..OSC_CONTROL_OFFSET + OSC_LOCAL_SURFACE_COUNT).contains(&index)
+        {
             Some(OSCILLATOR_LOCAL_KEYS[index - OSC_CONTROL_OFFSET].into())
         } else if index < LFO_CONTROL_OFFSET + LFO_LOCAL_SURFACE_COUNT {
             Some(LFO_LOCAL_KEYS[index - LFO_CONTROL_OFFSET].into())
@@ -3243,6 +3277,53 @@ impl EditorView {
         }
     }
 
+    fn filter_frequency_key_input(&self, key_code: int16, modifiers: int16) -> bool {
+        if key_code != VirtualKeyCodes_::KEY_LEFT as int16
+            && key_code != VirtualKeyCodes_::KEY_RIGHT as int16
+        {
+            return false;
+        }
+        let Some(units) = keyboard_step_units(key_code, modifiers) else {
+            return false;
+        };
+        let (filter, ruler) = {
+            let state = self.state.lock().unwrap();
+            if state.page != EditorPage::Filters {
+                return false;
+            }
+            let Some(filter_index) = filter_frequency_ruler_control_parts(state.focused_control)
+            else {
+                return false;
+            };
+            let Some(ruler) = state.filter_frequency_rulers[filter_index].clone() else {
+                return false;
+            };
+            (filter_index + 1, ruler)
+        };
+        if !ruler.editable {
+            return false;
+        }
+        let octave_mode = modifiers & KeyModifier_::kShiftKey as int16 != 0;
+        let amount = units
+            * if octave_mode {
+                ruler.octave_step
+            } else {
+                ruler.cent_step
+            };
+        let result = if octave_mode {
+            self.scalar
+                .lock()
+                .unwrap()
+                .move_filter_frequency_octaves_once(filter, amount)
+        } else {
+            self.scalar
+                .lock()
+                .unwrap()
+                .move_filter_frequency_cents_once(filter, amount)
+        };
+        result == kResultOk
+    }
+
     fn reset_focused_scalar(&self) -> tresult {
         let control = self.state.lock().unwrap().focused_control;
         if self.begin_scalar_index(control) != kResultOk {
@@ -3279,6 +3360,54 @@ impl EditorView {
                     .filter(|(_, bounds)| bounds.width > 0.)
                     .map(|(index, _)| env_target_control_index(index)),
             );
+        }
+        if visible.is_empty() {
+            return false;
+        }
+        let current = state.focused_control;
+        let next = if let Some(position) = visible.iter().position(|control| *control == current) {
+            if reverse {
+                visible[position.checked_sub(1).unwrap_or(visible.len() - 1)]
+            } else {
+                visible[(position + 1) % visible.len()]
+            }
+        } else if reverse {
+            visible[visible.len() - 1]
+        } else {
+            visible[0]
+        };
+        state.focused_control = next;
+        true
+    }
+
+    fn step_filter_focus(&self, reverse: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.page != EditorPage::Filters {
+            return false;
+        }
+        let mut visible = Vec::new();
+        for filter_index in 0..2 {
+            let section_visible = state.filter_preview_bounds[filter_index].width > 0.
+                || state.filter_frequency_ruler_bounds[filter_index].width > 0.
+                || state.filter_hit_regions[filter_index].is_some()
+                || state.filter_choice_bounds[filter_index * 3..filter_index * 3 + 3]
+                    .iter()
+                    .any(|bounds| bounds.width > 0.);
+            if !section_visible {
+                continue;
+            }
+            visible.push(filter_index);
+            if state.filter_hit_regions[filter_index].is_some() {
+                visible.push(filter_resonance_control_index(filter_index));
+            }
+            for lane in 0..3 {
+                if state.filter_choice_bounds[filter_index * 3 + lane].width > 0. {
+                    visible.push(filter_choice_control_index(filter_index, lane));
+                }
+            }
+            if state.filter_frequency_ruler_bounds[filter_index].width > 0. {
+                visible.push(filter_frequency_ruler_control_index(filter_index));
+            }
         }
         if visible.is_empty() {
             return false;
@@ -4936,6 +5065,8 @@ impl EditorView {
         choice_bounds: &mut [LogicalRect; 6],
         preview_bounds: &mut [LogicalRect; 2],
         direct_enabled: &mut [bool; 2],
+        frequency_rulers: &mut [Option<FilterFrequencyRulerView>; 2],
+        frequency_ruler_bounds: &mut [LogicalRect; 2],
         frequency_inspections: &mut [Option<FrequencyInspectionView>; 2],
         selector_bounds: &mut [LogicalRect; 2],
     ) -> Option<()> {
@@ -4997,13 +5128,7 @@ impl EditorView {
         );
 
         let filter_index = view.number - 1;
-        let filter_enabled = view.preview.mode != "off";
-        let inspection = frequency_inspection(
-            view.cutoff.physical_value,
-            filter_enabled,
-            (!filter_enabled)
-                .then_some("filter is off, so the frequency landmark cannot affect the current sound"),
-        );
+        let inspection = view.frequency_ruler.inspection.clone();
         frequency_inspections[filter_index] = Some(inspection.clone());
         let choices = [
             (
@@ -5120,18 +5245,109 @@ impl EditorView {
         }
 
         let axis_bounds = logical_offset_rect(view.frame.axis_bounds, origin);
+        frequency_rulers[filter_index] = Some(view.frequency_ruler.clone());
+        frequency_ruler_bounds[filter_index] = axis_bounds;
+        let ruler_focused = focused
+            && focused_control == filter_frequency_ruler_control_index(filter_index);
+        let ruler_active = gesture_control
+            == Some(filter_frequency_ruler_control_index(filter_index));
+        if ruler_focused || ruler_active {
+            Self::push_rect_outline(
+                commands,
+                LogicalRect::new(
+                    axis_bounds.x + 2.,
+                    axis_bounds.y + 1.,
+                    (axis_bounds.width - 4.).max(1.),
+                    (axis_bounds.height - 2.).max(1.),
+                ),
+                if ruler_active { 0x0099_b8ad } else { 0x0075_c7aa },
+                scale,
+            );
+        }
+        let axis_heading = view
+            .frequency_ruler
+            .disabled_reason
+            .as_deref()
+            .unwrap_or(&view.axis_text);
         push_left_text(
             commands,
-            &clipped_text(&view.axis_text, geometry.width - 16., 7.5),
+            &clipped_text(axis_heading, (geometry.width - 82.).max(1.), 7.5),
             LogicalPoint::new(axis_bounds.x + 8., axis_bounds.y + 4.),
             7.5,
-            0x0072_7f89,
+            if view.frequency_ruler.editable { 0x0072_7f89 } else { 0x005d_6973 },
             scale,
         );
         push_left_text(
             commands,
+            &view.frequency_ruler.cutoff_text,
+            LogicalPoint::new((axis_bounds.right() - 72.).max(axis_bounds.x + 8.), axis_bounds.y + 4.),
+            7.5,
+            if view.frequency_ruler.editable { 0x00e5_f0ea } else { 0x005d_6973 },
+            scale,
+        );
+        let axis_y = axis_bounds.y + 16.;
+        let (rx1, ry1) = Self::scale_point(LogicalPoint::new(axis_bounds.x, axis_y), scale);
+        let (rx2, ry2) = Self::scale_point(LogicalPoint::new(axis_bounds.right(), axis_y), scale);
+        commands.push(PaintCommand::Line {
+            x1: rx1,
+            y1: ry1,
+            x2: rx2,
+            y2: ry2,
+            width: 1,
+            color: 0x0039_434e,
+        });
+        for landmark in &view.frequency_ruler.landmarks {
+            let x = axis_bounds.x + landmark.x.clamp(0., 1.) * axis_bounds.width;
+            let top = axis_y - if landmark.major { 5. } else { 3. };
+            let bottom = axis_y + if landmark.major { 5. } else { 3. };
+            let (tx1, ty1) = Self::scale_point(LogicalPoint::new(x, top), scale);
+            let (tx2, ty2) = Self::scale_point(LogicalPoint::new(x, bottom), scale);
+            commands.push(PaintCommand::Line {
+                x1: tx1,
+                y1: ty1,
+                x2: tx2,
+                y2: ty2,
+                width: 1,
+                color: if landmark.major { 0x0072_7f89 } else { 0x0039_434e },
+            });
+            if landmark.show_label && axis_bounds.width >= 240. {
+                let font_size = 5.8;
+                let estimated_width = landmark.label.len() as f32 * font_size * 0.55;
+                let label_x = if landmark.x <= 0.001 {
+                    axis_bounds.x
+                } else if landmark.x >= 0.999 {
+                    axis_bounds.right() - estimated_width
+                } else if landmark.label == "10 kHz" {
+                    x - estimated_width - 4.
+                } else {
+                    x - estimated_width * 0.5
+                };
+                push_left_text(
+                    commands,
+                    &landmark.label,
+                    LogicalPoint::new(label_x.max(axis_bounds.x), axis_y + 7.),
+                    font_size,
+                    0x005d_6973,
+                    scale,
+                );
+            }
+        }
+        let cutoff_x = axis_bounds.x
+            + view.frequency_ruler.cutoff_x.clamp(0., 1.) * axis_bounds.width;
+        let (cx1, cy1) = Self::scale_point(LogicalPoint::new(cutoff_x, axis_y - 7.), scale);
+        let (cx2, cy2) = Self::scale_point(LogicalPoint::new(cutoff_x, axis_y + 12.), scale);
+        commands.push(PaintCommand::Line {
+            x1: cx1,
+            y1: cy1,
+            x2: cx2,
+            y2: cy2,
+            width: 2,
+            color: if view.frequency_ruler.editable { 0x0099_b8ad } else { 0x005d_6973 },
+        });
+        push_left_text(
+            commands,
             &clipped_text(&inspection.text, geometry.width - 16., 7.2),
-            LogicalPoint::new(axis_bounds.x + 8., axis_bounds.y + 24.),
+            LogicalPoint::new(axis_bounds.x + 8., axis_bounds.y + 30.),
             7.2,
             match inspection.state {
                 FrequencyInspectionState::Available => 0x0099_b8ad,
@@ -7338,6 +7554,10 @@ impl EditorView {
         let mut filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut filter_direct_enabled = [false; 2];
+        let mut filter_frequency_rulers: [Option<FilterFrequencyRulerView>; 2] =
+            std::array::from_fn(|_| None);
+        let mut filter_frequency_ruler_bounds =
+            std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         let mut filter_frequency_inspections: [Option<FrequencyInspectionView>; 2] =
             std::array::from_fn(|_| None);
         let mut filter_selector_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -8228,6 +8448,8 @@ impl EditorView {
                     &mut filter_choice_bounds,
                     &mut filter_preview_bounds,
                     &mut filter_direct_enabled,
+                    &mut filter_frequency_rulers,
+                    &mut filter_frequency_ruler_bounds,
                     &mut filter_frequency_inspections,
                     &mut filter_selector_bounds,
                 );
@@ -8608,6 +8830,8 @@ impl EditorView {
             filter_choice_bounds,
             filter_preview_bounds,
             filter_direct_enabled,
+            filter_frequency_rulers,
+            filter_frequency_ruler_bounds,
             filter_frequency_inspections,
             filter_page_bounds,
             oscillator_page_bounds,
@@ -8798,6 +9022,8 @@ impl EditorView {
         state.filter_choice_bounds = scene.filter_choice_bounds;
         state.filter_preview_bounds = scene.filter_preview_bounds;
         state.filter_direct_enabled = scene.filter_direct_enabled;
+        state.filter_frequency_rulers = scene.filter_frequency_rulers;
+        state.filter_frequency_ruler_bounds = scene.filter_frequency_ruler_bounds;
         state.filter_frequency_inspections = scene.filter_frequency_inspections;
         state.filter_page_bounds = scene.filter_page_bounds;
         state.oscillator_page_bounds = scene.oscillator_page_bounds;
@@ -10885,6 +11111,55 @@ impl EditorView {
                     }
                     return;
                 }
+                let filter_frequency_ruler = {
+                    let state = self.state.lock().unwrap();
+                    state
+                        .filter_frequency_ruler_bounds
+                        .iter()
+                        .enumerate()
+                        .find(|(_, bounds)| bounds.width > 0. && bounds.contains(point))
+                        .map(|(index, bounds)| {
+                            (
+                                index + 1,
+                                *bounds,
+                                state.filter_frequency_rulers[index]
+                                    .as_ref()
+                                    .is_some_and(|ruler| ruler.editable),
+                            )
+                        })
+                };
+                if let Some((filter, bounds, editable)) = filter_frequency_ruler {
+                    {
+                        let mut state = self.state.lock().unwrap();
+                        state.focused_control = filter_frequency_ruler_control_index(filter - 1);
+                    }
+                    if editable
+                        && self
+                            .scalar
+                            .lock()
+                            .unwrap()
+                            .begin_filter_frequency_drag(filter)
+                            == kResultOk
+                    {
+                        let native = self.state.lock().unwrap().native.clone();
+                        if native.as_ref().is_some_and(|native| native.grab_pointer()) {
+                            let mut state = self.state.lock().unwrap();
+                            state.pointer_drag = Some(PointerDrag::FilterFrequency {
+                                start: point,
+                                filter,
+                                width: bounds.width.max(1.),
+                            });
+                            state.pointer_grabbed = true;
+                            drop(state);
+                            self.refresh_visual();
+                        } else {
+                            let _ = self.scalar.lock().unwrap().cancel_filter_frequency_drag();
+                        }
+                    } else {
+                        self.refresh_visual();
+                    }
+                    return;
+                }
                 let filter_preview = {
                     let state = self.state.lock().unwrap();
                     state
@@ -11153,6 +11428,15 @@ impl EditorView {
                     };
                     drag
                 };
+                if matches!(drag, PointerDrag::FilterFrequency { .. })
+                    && state & HOST_RESERVED_MASK != 0
+                {
+                    self.state.lock().unwrap().pointer_drag = None;
+                    self.release_pointer_capture();
+                    let _ = self.scalar.lock().unwrap().cancel_filter_frequency_drag();
+                    self.refresh_visual();
+                    return;
+                }
                 let result = match drag {
                     PointerDrag::Scalar { start, .. } => {
                         let modifiers = rotary_input_modifiers(
@@ -11176,6 +11460,12 @@ impl EditorView {
                         f64::from((point.x - start.x) / width),
                         f64::from((start.y - point.y) / height),
                     ),
+                    PointerDrag::FilterFrequency { start, width, .. } => {
+                        match filter_frequency_axis_travel(point.x - start.x, width) {
+                            Ok(travel) => self.scalar.lock().unwrap().drag_filter_frequency(travel),
+                            Err(_) => kResultFalse,
+                        }
+                    }
                     PointerDrag::Oscillator {
                         start,
                         width,
@@ -11275,6 +11565,11 @@ impl EditorView {
                         f64::from((start.y - point.y) / height),
                     );
                     let _ = self.scalar.lock().unwrap().commit_filter_drag();
+                } else if let Some(PointerDrag::FilterFrequency { start, width, .. }) = drag {
+                    if let Ok(travel) = filter_frequency_axis_travel(point.x - start.x, width) {
+                        let _ = self.scalar.lock().unwrap().drag_filter_frequency(travel);
+                    }
+                    let _ = self.scalar.lock().unwrap().commit_filter_frequency_drag();
                 } else if let Some(PointerDrag::Oscillator {
                     start,
                     width,
@@ -11311,6 +11606,8 @@ impl EditorView {
                 self.release_pointer_capture();
                 if matches!(drag, Some(PointerDrag::Filter { .. })) {
                     let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+                } else if matches!(drag, Some(PointerDrag::FilterFrequency { .. })) {
+                    let _ = self.scalar.lock().unwrap().cancel_filter_frequency_drag();
                 } else if matches!(
                     drag,
                     Some(PointerDrag::AuditionKey { .. } | PointerDrag::AuditionVelocity { .. })
@@ -11540,6 +11837,17 @@ impl EditorView {
                 .filter_frequency_inspections
                 .iter()
                 .filter_map(Clone::clone)
+                .collect(),
+            frequency_rulers: state
+                .filter_frequency_rulers
+                .iter()
+                .filter_map(Clone::clone)
+                .collect(),
+            frequency_ruler_bounds: state
+                .filter_frequency_ruler_bounds
+                .iter()
+                .filter(|bounds| bounds.width > 0.)
+                .copied()
                 .collect(),
         }
     }
@@ -12199,6 +12507,8 @@ impl IPlugViewTrait for EditorView {
         state.filter_choice_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_preview_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_direct_enabled = [false; 2];
+        state.filter_frequency_rulers = std::array::from_fn(|_| None);
+        state.filter_frequency_ruler_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
         state.filter_frequency_inspections = std::array::from_fn(|_| None);
         state.audition_page_bounds = LogicalRect::new(0., 0., 0., 0.);
         state.audition_bounds = std::array::from_fn(|_| LogicalRect::new(0., 0., 0., 0.));
@@ -12256,6 +12566,8 @@ impl IPlugViewTrait for EditorView {
                 self.release_pointer_capture();
                 if matches!(drag, PointerDrag::Filter { .. }) {
                     let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+                } else if matches!(drag, PointerDrag::FilterFrequency { .. }) {
+                    let _ = self.scalar.lock().unwrap().cancel_filter_frequency_drag();
                 } else if matches!(
                     drag,
                     PointerDrag::AuditionKey { .. } | PointerDrag::AuditionVelocity { .. }
@@ -12282,6 +12594,7 @@ impl IPlugViewTrait for EditorView {
                 | KeyModifier_::kAlternateKey as int16;
             if modifiers & host_reserved == 0
                 && (self.step_playable_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
+                    || self.step_filter_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self
                         .step_oscillator_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
                     || self.step_lfo_focus(modifiers & KeyModifier_::kShiftKey as int16 != 0)
@@ -12440,6 +12753,16 @@ impl IPlugViewTrait for EditorView {
                 });
                 return kResultOk;
             }
+        }
+        if self.filter_frequency_key_input(key_code, modifiers) {
+            if let Some(index) = arrow_key_index(key_code) {
+                self.state.lock().unwrap().consumed_arrow_keys[index] = Some(ConsumedKey {
+                    key_code,
+                    modifiers,
+                });
+            }
+            self.refresh_visual();
+            return kResultOk;
         }
         if key_code == VirtualKeyCodes_::KEY_DELETE as int16
             || key_code == VirtualKeyCodes_::KEY_HOME as int16
@@ -12623,6 +12946,8 @@ impl IPlugViewTrait for EditorView {
             self.release_pointer_capture();
             if matches!(drag, PointerDrag::Filter { .. }) {
                 let _ = self.scalar.lock().unwrap().cancel_filter_drag();
+            } else if matches!(drag, PointerDrag::FilterFrequency { .. }) {
+                let _ = self.scalar.lock().unwrap().cancel_filter_frequency_drag();
             } else if matches!(
                 drag,
                 PointerDrag::AuditionKey { .. } | PointerDrag::AuditionVelocity { .. }

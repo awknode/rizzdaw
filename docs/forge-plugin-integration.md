@@ -501,20 +501,46 @@ Implemented and covered by the embedded host harness:
   byte-exact standalone frequency-inspection block from IF-BANDS-55
   (`f45fa8433c8ce653f54d6d3f7ebcf20c1298b037`, consumable VM tree
   `58ad08708cafae951e727cac47bbbdc063d844ad`; extracted block SHA-256
-  `818cbcec38f3e3dee1f770f1321e668cf4566af397f498164dcf489f1c277ab6`). The
-  cutoff-ruler/editing portions of that Interface handoff remain future
-  PL-CUTOFF scope and were not imported. The host paints the shared concise
-  octave-band/nearest-pitch/signed-cents text on the existing response axis
-  and stores the supplied accessibility text in host inspection state. The
-  values are derived only through shared `frequency_inspection` from the same
-  canonical cutoff parameter: hertz and cents keep physical units, normalized
-  host automation identity is unchanged, generalized note positions such as
-  `D#10` are presentation rather than MIDI note events, an off filter remains
-  explicitly inactive while retaining mathematical inspection, and
-  non-finite/non-positive frequencies are explicitly unavailable rather than
-  approximated. Inspection is read-only: clicking or repainting it writes no
-  patch, host automation, undo or edit event, and rounded pitch/band text is
-  never written back to cutoff. OS screen-reader plumbing is not claimed;
+  `818cbcec38f3e3dee1f770f1321e668cf4566af397f498164dcf489f1c277ab6`). At
+  that inspection boundary the cutoff-ruler/editing portions were not yet
+  imported; they are covered by the following ruler entry. The host paints the
+  shared concise octave-band/nearest-pitch/signed-cents text on the existing
+  response axis and stores the supplied accessibility text in host inspection
+  state. The values are derived only through shared `frequency_inspection`
+  from the same canonical cutoff parameter: hertz and cents keep physical
+  units, normalized host automation identity is unchanged, generalized note
+  positions such as `D#10` are presentation rather than MIDI note events, an
+  off filter remains explicitly inactive while retaining mathematical
+  inspection, and non-finite/non-positive frequencies are explicitly
+  unavailable rather than approximated. Inspection is read-only: clicking or
+  repainting it writes no patch, host automation, undo or edit event, and
+  rounded pitch/band text is never written back to cutoff. OS screen-reader
+  plumbing is not claimed;
+- filter physical-frequency ruler: the VST3 filter page consumes the shared
+  IF-CUTOFF-53 ruler contract (`5f19504450ee21d963183a1ac5efcac4247b6f4b`) as
+  carried together with the already-consumed inspection block in the
+  byte-exact IF-BANDS-55 integrated `filter.rs`
+  (`f45fa8433c8ce653f54d6d3f7ebcf20c1298b037`; integrated file SHA-256
+  `c04801cf165a24c06c035abcf99990370244260d0aa02a334d4c39cdbc650b44`). Fixed
+  20 Hz through 20 kHz landmarks are painted read-only at their supplied
+  logarithmic positions. Only the cutoff landmark edits canonical state, and
+  it uses the existing host-backed `filter1.cutoff`/`filter2.cutoff`
+  automation IDs rather than new parameter IDs or local-patch replacement.
+  Pointer input captures the pointer, converts same-unit horizontal travel
+  through shared `filter_frequency_axis_travel`, and adds normalized axis
+  travel without a physical-Hz round trip, so equivalent logical travel is
+  scale-invariant. Unshifted horizontal arrows are one-cent physical-ratio
+  edits and Shift+horizontal arrows are one-octave physical-ratio edits;
+  vertical keys are not ruler movement. Endpoint saturation is
+  exactly normalized zero/one. Every pointer drag and keyboard increment is a
+  balanced host `beginEdit`/`performEdit`/`endEdit` gesture, including an
+  endpoint no-op (which performs no edit). Escape, host capture loss, focus
+  loss and host-reserved modifier takeover cancel through the shared
+  transaction and restore the exact opening representation before `endEdit`.
+  An off filter paints the supplied disabled reason and disabled inspection
+  state, does not capture or mutate, and keeps its shared focus
+  slot/accessibility metadata in host inspection state. Native
+  platform accessibility objects remain unclaimed;
 - matrix destination inspection and deletion focus recovery: the VST3
   Modulation page consumes the byte-exact IF-MATRIX-12 shared VM contract
   (`c284c6bf10e59226d66a2072e2a32a941cca919e`, consumable VM tree

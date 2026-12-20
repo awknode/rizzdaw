@@ -15,7 +15,7 @@ use rizz_vm::forge::{
         ScalarSnapshot, ScalarTransaction, rotary_control_drag_begin, rotary_control_drag_input,
     },
     envelope::reset_envelope,
-    filter::{FilterDrag, FilterResponseSectionView, filter_response_view},
+    filter::{FilterDrag, FilterFrequencyEdit, FilterResponseSectionView, filter_response_view},
     macro_strip::MACRO_KEYS,
     matrix::MATRIX_SECTION_MAX_ROWS,
     modulation::RouteField,
@@ -202,6 +202,15 @@ struct SharedFilterGesture {
     drag: FilterDrag,
 }
 
+struct SharedFilterFrequencyGesture {
+    filter: usize,
+    host_index: usize,
+    structural_revision: u64,
+    host_revision: u64,
+    draft: Draft,
+    edit: FilterFrequencyEdit,
+}
+
 type FilterSectionCacheEntry = (Response, u32, u32, FilterResponseSectionView);
 type OscillatorSectionCacheEntry = (
     [serde_json::Value; OSCILLATOR_SECTION_VALUE_SUFFIXES.len()],
@@ -235,6 +244,7 @@ pub(crate) struct HeadlessScalarAdapter {
     channel: HostGestureChannel,
     gesture: Option<SharedScalarGesture>,
     filter_gesture: Option<SharedFilterGesture>,
+    filter_frequency_gesture: Option<SharedFilterFrequencyGesture>,
     performance_gesture: Option<SharedPerformanceGesture>,
     filter_section_cache: [Option<FilterSectionCacheEntry>; 2],
     oscillator_frames: [Option<Frames>; 2],
@@ -250,6 +260,7 @@ impl HeadlessScalarAdapter {
             channel,
             gesture: None,
             filter_gesture: None,
+            filter_frequency_gesture: None,
             performance_gesture: None,
             filter_section_cache: std::array::from_fn(|_| None),
             oscillator_frames: std::array::from_fn(|_| None),
@@ -360,6 +371,8 @@ impl HeadlessScalarAdapter {
         let draft = if let Some(gesture) = self.gesture.as_ref() {
             Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
         } else if let Some(gesture) = self.filter_gesture.as_ref() {
+            Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
+        } else if let Some(gesture) = self.filter_frequency_gesture.as_ref() {
             Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
         } else if let Some(gesture) = self.performance_gesture.as_ref() {
             Draft::new(gesture.draft.target(), gesture.draft.patch().clone()).ok()?
@@ -524,6 +537,7 @@ impl HeadlessScalarAdapter {
     ) -> tresult {
         if self.gesture.is_some()
             || self.filter_gesture.is_some()
+            || self.filter_frequency_gesture.is_some()
             || self.performance_gesture.is_some()
         {
             return kResultFalse;
@@ -624,6 +638,7 @@ impl HeadlessScalarAdapter {
         if mapping_index >= PERFORMANCE_MAPPING_LIMIT
             || self.gesture.is_some()
             || self.filter_gesture.is_some()
+            || self.filter_frequency_gesture.is_some()
             || self.performance_gesture.is_some()
         {
             return kResultFalse;
@@ -856,6 +871,7 @@ impl HeadlessScalarAdapter {
         if !(1..=2).contains(&filter)
             || self.gesture.is_some()
             || self.filter_gesture.is_some()
+            || self.filter_frequency_gesture.is_some()
             || self.performance_gesture.is_some()
         {
             return kResultFalse;
@@ -967,6 +983,200 @@ impl HeadlessScalarAdapter {
         self.finish_filter(true, false)
     }
 
+    fn filter_frequency_fresh(
+        gesture: &SharedFilterFrequencyGesture,
+        channel: &HostGestureChannel,
+    ) -> bool {
+        channel.structural_sequence() == gesture.structural_revision
+            && channel.revision(gesture.host_index) == gesture.host_revision
+            && !channel.host_write_in_progress(gesture.host_index)
+    }
+
+    fn filter_frequency_normalized(draft: &Draft, filter: usize) -> Option<f64> {
+        ScalarControl::bind(draft, &format!("filter{filter}.cutoff"))
+            .map(|control| control.normalized())
+    }
+
+    fn perform_filter_frequency_gesture(
+        gesture: &SharedFilterFrequencyGesture,
+        channel: &HostGestureChannel,
+    ) -> tresult {
+        let Some(normalized) = Self::filter_frequency_normalized(&gesture.draft, gesture.filter)
+        else {
+            return kResultFalse;
+        };
+        if Self::host_superseded(gesture.host_index, gesture.host_revision, channel) {
+            kResultFalse
+        } else {
+            Self::perform_preserving_host(channel, gesture.host_index, gesture.host_revision, normalized)
+        }
+    }
+
+    pub(crate) fn begin_filter_frequency_drag(&mut self, filter: usize) -> tresult {
+        if !(1..=2).contains(&filter)
+            || self.gesture.is_some()
+            || self.filter_gesture.is_some()
+            || self.filter_frequency_gesture.is_some()
+            || self.performance_gesture.is_some()
+        {
+            return kResultFalse;
+        }
+        let host_index = filter - 1;
+        let mut mirrored = None;
+        for _ in 0..4 {
+            let structural_revision = self.channel.structural_sequence();
+            let Some((host_revision, draft)) =
+                self.mirrored_draft_with_probe(host_index, &mut |_| {})
+            else {
+                return kResultFalse;
+            };
+            if structural_revision == self.channel.structural_sequence() {
+                mirrored = Some((structural_revision, host_revision, draft));
+                break;
+            }
+        }
+        let Some((structural_revision, host_revision, draft)) = mirrored else {
+            return kResultFalse;
+        };
+        let Some(edit) = FilterFrequencyEdit::begin(&draft, filter) else {
+            return kResultFalse;
+        };
+        let Some(baseline) = Self::filter_frequency_normalized(&draft, filter) else {
+            return kResultFalse;
+        };
+        let result = self.channel.begin_edit(host_index);
+        if result == kResultOk {
+            self.channel.note_editor_gesture_baseline(host_index, baseline);
+            self.filter_frequency_gesture = Some(SharedFilterFrequencyGesture {
+                filter,
+                host_index,
+                structural_revision,
+                host_revision,
+                draft,
+                edit,
+            });
+        }
+        result
+    }
+
+    pub(crate) fn drag_filter_frequency(&mut self, travel: f64) -> tresult {
+        if !travel.is_finite() {
+            return kResultFalse;
+        }
+        let Some(gesture) = self.filter_frequency_gesture.as_mut() else {
+            return kResultFalse;
+        };
+        if !Self::filter_frequency_fresh(gesture, &self.channel) {
+            return kResultFalse;
+        }
+        match gesture.edit.drag_axis(&mut gesture.draft, travel) {
+            Ok(true) => Self::perform_filter_frequency_gesture(gesture, &self.channel),
+            Ok(false) => kResultOk,
+            Err(_) => kResultFalse,
+        }
+    }
+
+    fn finish_filter_frequency(&mut self, cancel: bool, close: bool) -> tresult {
+        let Some(mut gesture) = self.filter_frequency_gesture.take() else {
+            return kResultFalse;
+        };
+        if close {
+            return self.channel.end_edit(gesture.host_index);
+        }
+        let fresh = Self::filter_frequency_fresh(&gesture, &self.channel);
+        let filter = gesture.filter;
+        let host_index = gesture.host_index;
+        let host_revision = gesture.host_revision;
+        let mut result = if fresh { kResultOk } else { kResultFalse };
+        if fresh {
+            let end = if cancel {
+                gesture.edit.cancel(&mut gesture.draft)
+            } else {
+                gesture.edit.commit(&mut gesture.draft)
+            };
+            match end {
+                Ok(ScalarGestureEnd::Cancel { restored: true }) => {
+                    if let Some(normalized) = Self::filter_frequency_normalized(&gesture.draft, filter)
+                    {
+                        let restore =
+                            if Self::host_superseded(host_index, host_revision, &self.channel) {
+                                kResultFalse
+                            } else {
+                                Self::perform_preserving_host(
+                                    &self.channel,
+                                    host_index,
+                                    host_revision,
+                                    normalized,
+                                )
+                            };
+                        if restore != kResultOk {
+                            result = restore;
+                        }
+                    } else {
+                        result = kResultFalse;
+                    }
+                }
+                Ok(ScalarGestureEnd::Cancel { .. }) | Ok(ScalarGestureEnd::Commit { .. }) => {}
+                Err(_) => result = kResultFalse,
+            }
+        }
+        if !fresh {
+            let _ = Self::reconcile_host_value(&self.channel, host_index);
+        }
+        let end = self.channel.end_edit(host_index);
+        if result == kResultOk { end } else { result }
+    }
+
+    pub(crate) fn commit_filter_frequency_drag(&mut self) -> tresult {
+        self.finish_filter_frequency(false, false)
+    }
+
+    pub(crate) fn cancel_filter_frequency_drag(&mut self) -> tresult {
+        self.finish_filter_frequency(true, false)
+    }
+
+    fn move_filter_frequency_once(&mut self, filter: usize, amount: f64, cents: bool) -> tresult {
+        if !amount.is_finite() || self.begin_filter_frequency_drag(filter) != kResultOk {
+            return kResultFalse;
+        }
+        let moved = {
+            let Some(gesture) = self.filter_frequency_gesture.as_mut() else {
+                return kResultFalse;
+            };
+            if !Self::filter_frequency_fresh(gesture, &self.channel) {
+                kResultFalse
+            } else {
+                let result = if cents {
+                    gesture.edit.move_cents(&mut gesture.draft, amount)
+                } else {
+                    gesture.edit.move_octaves(&mut gesture.draft, amount)
+                };
+                match result {
+                    Ok(true) => Self::perform_filter_frequency_gesture(gesture, &self.channel),
+                    Ok(false) => kResultOk,
+                    Err(_) => kResultFalse,
+                }
+            }
+        };
+        if moved != kResultOk {
+            let _ = self.cancel_filter_frequency_drag();
+            return kResultFalse;
+        }
+        self.commit_filter_frequency_drag()
+    }
+
+    pub(crate) fn move_filter_frequency_octaves_once(
+        &mut self,
+        filter: usize,
+        octaves: f64,
+    ) -> tresult {
+        self.move_filter_frequency_once(filter, octaves, false)
+    }
+
+    pub(crate) fn move_filter_frequency_cents_once(&mut self, filter: usize, cents: f64) -> tresult {
+        self.move_filter_frequency_once(filter, cents, true)
+    }
+
     fn begin_transaction_with_probe(
         &self,
         key: &str,
@@ -1015,6 +1225,7 @@ impl HeadlessScalarAdapter {
         }
         if self.gesture.is_some()
             || self.filter_gesture.is_some()
+            || self.filter_frequency_gesture.is_some()
             || self.performance_gesture.is_some()
         {
             return kResultFalse;
@@ -1385,8 +1596,17 @@ impl HeadlessScalarAdapter {
         } else {
             kResultOk
         };
+        let frequency_result = if self.filter_frequency_gesture.is_some() {
+            self.finish_filter_frequency(false, true)
+        } else {
+            kResultOk
+        };
         self.filter_gesture.take();
         self.performance_gesture.take();
-        result
+        if result == kResultOk {
+            frequency_result
+        } else {
+            result
+        }
     }
 }

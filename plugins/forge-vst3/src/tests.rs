@@ -5088,6 +5088,8 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
         assert!(view.test_paint_has_text("Small-signal response peak"));
         assert!(view.test_paint_has_text("band 1k · B5 +21.31ct"));
         assert!(view.test_paint_has_text("inactive · band 1k · B5 +21.31ct"));
+        assert!(view.test_paint_has_text("20 Hz"));
+        assert!(view.test_paint_has_text("20 kHz"));
         let response_lines = view
             .last_paint_commands()
             .iter()
@@ -5130,6 +5132,307 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
             filter_geometry.frequency_inspections[0]
                 .accessibility_text
                 .contains("does not quantize")
+        );
+
+        let ruler_bounds = filter_geometry.frequency_ruler_bounds;
+        let rulers = filter_geometry.frequency_rulers;
+        assert_eq!(ruler_bounds.len(), 2);
+        assert_eq!(rulers.len(), 2);
+        assert!(ruler_bounds[0].width >= 600.);
+        assert_eq!(rulers[0].key, "filter1.cutoff");
+        assert_eq!(rulers[1].key, "filter2.cutoff");
+        assert_eq!(rulers[0].landmarks.len(), 10);
+        assert_eq!(rulers[0].landmarks[0].hz, 20.);
+        assert_eq!(rulers[0].landmarks[0].x, 0.);
+        assert_eq!(rulers[0].landmarks[9].hz, 20_000.);
+        assert_eq!(rulers[0].landmarks[9].x, 1.);
+        assert!(rulers[0].editable);
+        assert_eq!(rulers[0].disabled_reason, None);
+        assert!(!rulers[1].editable);
+        assert_eq!(
+            rulers[1].disabled_reason.as_deref(),
+            Some("filter is off, so the frequency landmark cannot affect the current sound")
+        );
+        assert_eq!(rulers[0].focus_order, 6);
+        assert!(rulers[0].accessibility_label.contains("frequency ruler"));
+        assert!(rulers[0].accessibility_value.contains("Cutoff"));
+        assert!(rulers[0].accessibility_help.contains("cancellation"));
+
+        let cutoff_index = param_index(ID_FILTER1_CUTOFF).unwrap();
+        let cutoff_bounds = ruler_bounds[0];
+        let ruler_x = (cutoff_bounds.x + cutoff_bounds.width * 0.25).round() as i32;
+        let ruler_y = cutoff_bounds.center().y.round() as i32;
+        let ruler_dx = (cutoff_bounds.width * 0.1).round().max(1.) as i32;
+        let opening_normalized = plugin.value(cutoff_index);
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        assert!(view.test_pointer_capture_active());
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        assert!(!view.test_pointer_capture_active());
+        let ruler_travel = rizz_vm::forge::filter::filter_frequency_axis_travel(
+            ruler_dx as f32,
+            cutoff_bounds.width,
+        )
+        .unwrap();
+        let expected_normalized = opening_normalized + ruler_travel;
+        assert!(
+            (plugin.value(cutoff_index) - expected_normalized).abs() < 1e-10,
+            "ruler pointer travel must use normalized axis travel without a Hz round trip: actual={:.17} expected={:.17} opening={:.17} dx={} width={}",
+            plugin.value(cutoff_index),
+            expected_normalized,
+            opening_normalized,
+            ruler_dx,
+            cutoff_bounds.width
+        );
+        let events = recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>(),
+            [0, 1, 2],
+            "one ruler pointer drag must produce one balanced host gesture: {events:?}"
+        );
+        assert!(
+            (events[1].2 - expected_normalized).abs() < 1e-10,
+            "ruler performEdit must carry the normalized axis result: {events:?}"
+        );
+        drop(events);
+
+        let cancel_patch = plugin.control.lock().unwrap().patch_json.clone();
+        let cancel_opening = plugin.value(cutoff_index);
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            state: 1,
+        });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        assert!(!view.test_pointer_capture_active());
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            cancel_patch,
+            "Escape cancellation must restore the exact opening patch representation"
+        );
+        let events = recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>(),
+            [0, 1, 1, 2],
+            "ruler cancellation must perform the opening value before endEdit: {events:?}"
+        );
+        assert!(
+            (events[2].2 - cancel_opening).abs() < 1e-10,
+            "ruler cancellation must restore the opening host value: {events:?}"
+        );
+        drop(events);
+
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::CaptureLost);
+        assert!(!view.test_pointer_capture_active());
+        assert_eq!(
+            plugin.control.lock().unwrap().patch_json,
+            cancel_patch,
+            "capture-loss cancellation must restore the exact opening representation"
+        );
+
+        recorder.0.borrow_mut().clear();
+        let mut before_hz = DESCRIPTORS[cutoff_index]
+            .denormalize(plugin.value(cutoff_index))
+            .unwrap();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultOk,
+            "unshifted ruler arrow keys must use the shared one-cent increment"
+        );
+        let cent_hz = before_hz * 2_f64.powf(1. / 1200.);
+        let cent_normalized = DESCRIPTORS[cutoff_index].normalize(cent_hz).unwrap();
+        assert!(
+            (plugin.value(cutoff_index) - cent_normalized).abs() < 1e-10,
+            "one-cent keyboard movement must be a physical ratio edit"
+        );
+        before_hz = cent_hz;
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_RIGHT as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk,
+            "shifted ruler arrow keys must use the shared one-octave increment"
+        );
+        let octave_normalized = DESCRIPTORS[cutoff_index]
+            .normalize(before_hz * 2.)
+            .unwrap();
+        assert!(
+            (plugin.value(cutoff_index) - octave_normalized).abs() < 1e-10,
+            "one-octave keyboard movement must multiply frequency exactly by two"
+        );
+        let events = recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>(),
+            [0, 1, 2, 0, 1, 2],
+            "each ruler keyboard increment must be a complete host gesture: {events:?}"
+        );
+        drop(events);
+
+        for _ in 0..20 {
+            assert_eq!(
+                view_ptr.onKeyDown(
+                    0,
+                    VirtualKeyCodes_::KEY_RIGHT as int16,
+                    KeyModifier_::kShiftKey as int16,
+                ),
+                kResultOk
+            );
+        }
+        assert_eq!(
+            plugin.value(cutoff_index),
+            1.,
+            "octave keyboard movement must clamp exactly at the upper endpoint"
+        );
+        recorder.0.borrow_mut().clear();
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_RIGHT as int16,
+                KeyModifier_::kShiftKey as int16,
+            ),
+            kResultOk
+        );
+        assert_eq!(plugin.value(cutoff_index), 1.);
+        let events = recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>(),
+            [0, 2],
+            "an endpoint no-op keyboard edit must still close its host gesture without performEdit: {events:?}"
+        );
+        drop(events);
+        assert_eq!(
+            view_ptr.onKeyDown(
+                0,
+                VirtualKeyCodes_::KEY_RIGHT as int16,
+                KeyModifier_::kControlKey as int16,
+            ),
+            kResultFalse,
+            "host-reserved modifiers must not become frequency-ruler edits"
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                view_ptr.onKeyDown(
+                    0,
+                    VirtualKeyCodes_::KEY_LEFT as int16,
+                    KeyModifier_::kShiftKey as int16,
+                ),
+                kResultOk,
+                "octave keyboard movement must divide frequency exactly by two"
+            );
+        }
+
+        let disabled_patch = plugin.control.lock().unwrap().patch_json.clone();
+        let disabled_center = ruler_bounds[1].center();
+        recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: disabled_center.x.round() as i32,
+            y: disabled_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert!(!view.test_pointer_capture_active());
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0),
+            kResultFalse,
+            "an off filter's ruler must expose the disabled reason without mutation"
+        );
+        assert_eq!(plugin.control.lock().unwrap().patch_json, disabled_patch);
+        assert!(
+            recorder.0.borrow().is_empty(),
+            "disabled ruler input must not emit host automation"
+        );
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: cutoff_centers[0].x.round() as i32,
+            y: cutoff_centers[0].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: cutoff_centers[0].x.round() as i32,
+            y: cutoff_centers[0].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(view.test_focused_control(), 0);
+        let mut focus_sequence = vec![0];
+        for _ in 0..12 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0),
+                kResultOk
+            );
+            focus_sequence.push(view.test_focused_control());
+        }
+        assert_eq!(focus_sequence[1..5], [15, 16, 17, 18]);
+        assert!(focus_sequence[5] > 22);
+        assert_eq!(focus_sequence[6..11], [1, 19, 20, 21, 22]);
+        assert_eq!(focus_sequence[11], focus_sequence[5] + 1);
+        assert_eq!(
+            focus_sequence[12], 0,
+            "filter focus must cycle through cutoff, resonance, mode, cascade, negative and ruler for both sections"
         );
 
         recorder.0.borrow_mut().clear();
@@ -5365,6 +5668,83 @@ fn editor_filter_sections_bind_canonical_controls_and_atomic_direct_drag() {
             state: 0,
         });
         assert!(view.test_paint_has_text("FILTER 2 / RESPONSE"));
+
+        assert_eq!(view_ptr.removed(), kResultOk);
+        assert_eq!(plugin.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn editor_frequency_ruler_pointer_travel_is_scale_invariant() {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let plugin = ComWrapper::new(Plugin::new());
+        let edit = plugin.to_com_ptr::<IEditController>().unwrap();
+        let recorder = ComWrapper::new(RecordingComponentHandler::default());
+        let handler = recorder.to_com_ptr::<IComponentHandler>().unwrap();
+        assert_eq!(edit.setComponentHandler(handler.as_ptr()), kResultOk);
+        let view = recording_editor(&plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let scale = view_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("editor must expose content scale support");
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_filter_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        assert_eq!(view.begin_scalar("filter1.cutoff"), kResultOk);
+        assert_eq!(view.type_scalar("1.0 kHz"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+
+        let cutoff_index = param_index(ID_FILTER1_CUTOFF).unwrap();
+        let opening = plugin.value(cutoff_index);
+        let logical_dx = 32.;
+        let mut deltas = Vec::new();
+        for factor in [1., 1.5] {
+            assert_eq!(scale.setContentScaleFactor(factor), kResultOk);
+            assert_eq!(edit.setParamNormalized(ID_FILTER1_CUTOFF, opening), kResultOk);
+            let bounds = view.test_filter_geometry().frequency_ruler_bounds[0];
+            let start_x = ((bounds.x + 20.) * factor).round() as i32;
+            let y = (bounds.center().y * factor).round() as i32;
+            let end_x = start_x + (logical_dx * factor).round() as i32;
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: start_x,
+                y,
+                button: 1,
+                state: 0,
+            });
+            view.handle_native_event(native_view::NativeInputEvent::Motion {
+                x: end_x,
+                y,
+                state: 1,
+            });
+            view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+                x: end_x,
+                y,
+                button: 1,
+                state: 0,
+            });
+            deltas.push(plugin.value(cutoff_index) - opening);
+        }
+        assert!(
+            (deltas[0] - deltas[1]).abs() < 1e-6,
+            "the same logical ruler travel must produce the same normalized edit across host scale factors: {deltas:?}"
+        );
 
         assert_eq!(view_ptr.removed(), kResultOk);
         assert_eq!(plugin.terminate(), kResultOk);
@@ -20821,7 +21201,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "interface_pin": "f45fa8433c8ce653f54d6d3f7ebcf20c1298b037",
             "consumable_vm_tree": "58ad08708cafae951e727cac47bbbdc063d844ad",
             "frequency_inspection_block_sha256": "818cbcec38f3e3dee1f770f1321e668cf4566af397f498164dcf489f1c277ab6",
-            "shared_consumption": "selective byte-exact frequency-inspection block only; cutoff-ruler/editing portions of IF-BANDS remain future PL-CUTOFF scope",
+            "shared_consumption": "byte-exact frequency-inspection block; the shared cutoff ruler mounted later is validated in filter_frequency_ruler_shared_contract",
             "mounted_geometry_exact": frequency_inspection.mounted_geometry_exact,
             "concise_visible_exact": frequency_inspection.concise_visible_exact,
             "default_text": "band 1k · B5 +21.31ct",
@@ -20838,7 +21218,7 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "physical_units_parameter_identity_exact": frequency_inspection.physical_units_parameter_identity_exact,
             "inspection_readonly_nonmutation_exact": frequency_inspection.inspection_readonly_nonmutation_exact,
             "accessibility_surface": "the native editor stores and paints shared concise/accessibility strings; OS screen-reader plumbing is not claimed",
-            "comparison": "the VST3 filter inspector derives octave band, nearest pitch and signed cents only through the shared frequency_inspection view from the same canonical filter cutoff parameter, preserves hertz/cents physical units and normalized parameter identity, presents generalized note indices such as D#10 as presentation rather than MIDI events, keeps off-filter mathematical inspection explicitly inactive, keeps nonfinite/non-positive input explicitly unavailable through shared vectors, and clicking/repainting the read-only inspection performs no patch mutation or host automation",
+            "comparison": "the VST3 filter inspector derives octave band, nearest pitch and signed cents only through the shared frequency_inspection view from the same canonical filter cutoff parameter, preserves hertz/cents physical units and normalized parameter identity, presents generalized note indices such as D#10 as presentation rather than MIDI events, keeps off-filter mathematical inspection explicitly inactive, keeps nonfinite/non-positive input explicitly unavailable through shared vectors, and gives inspection no independent write path; a host-reserved click plus repaint performs no patch mutation or host automation, while ordinary unmodified ruler drags are validated separately in filter_frequency_ruler_shared_contract",
             "passed": frequency_inspection.mounted_geometry_exact
                 && frequency_inspection.concise_visible_exact
                 && frequency_inspection.exact_frequency_fields_exact
@@ -20849,6 +21229,59 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && frequency_inspection.spoken_accessibility_exact
                 && frequency_inspection.physical_units_parameter_identity_exact
                 && frequency_inspection.inspection_readonly_nonmutation_exact,
+            "max_abs_difference": 0.0
+        }));
+
+        let frequency_ruler = validate_frequency_ruler_contract();
+        assert!(
+            frequency_ruler.mounted_geometry_exact
+                && frequency_ruler.fixed_landmarks_exact
+                && frequency_ruler.focus_accessibility_exact
+                && frequency_ruler.pointer_capture_gesture_exact
+                && frequency_ruler.cancellation_exact
+                && frequency_ruler.capture_loss_cancellation_exact
+                && frequency_ruler.focus_loss_cancellation_exact
+                && frequency_ruler.host_reserved_nonmutation_exact
+                && frequency_ruler.keyboard_increment_exact
+                && frequency_ruler.endpoint_exact
+                && frequency_ruler.scale_invariant_exact
+                && frequency_ruler.disabled_reason_nonmutation_exact,
+            "report filter frequency-ruler case failed: {frequency_ruler:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "filter_frequency_ruler_shared_contract",
+            "interface_input": "IF-CUTOFF-53 carried in the integrated IF-BANDS-55 filter.rs",
+            "interface_pin": "5f19504450ee21d963183a1ac5efcac4247b6f4b",
+            "integrated_interface_pin": "f45fa8433c8ce653f54d6d3f7ebcf20c1298b037",
+            "consumable_vm_tree": "60de741b42ad032e0a9e642525b0a1365d8654bf",
+            "integrated_consumable_vm_tree": "58ad08708cafae951e727cac47bbbdc063d844ad",
+            "integrated_filter_rs_sha256": "c04801cf165a24c06c035abcf99990370244260d0aa02a334d4c39cdbc650b44",
+            "mounted_geometry_exact": frequency_ruler.mounted_geometry_exact,
+            "fixed_landmarks_exact": frequency_ruler.fixed_landmarks_exact,
+            "focus_accessibility_exact": frequency_ruler.focus_accessibility_exact,
+            "pointer_capture_gesture_exact": frequency_ruler.pointer_capture_gesture_exact,
+            "cancellation_exact": frequency_ruler.cancellation_exact,
+            "capture_loss_cancellation_exact": frequency_ruler.capture_loss_cancellation_exact,
+            "focus_loss_cancellation_exact": frequency_ruler.focus_loss_cancellation_exact,
+            "host_reserved_nonmutation_exact": frequency_ruler.host_reserved_nonmutation_exact,
+            "keyboard_increment_exact": frequency_ruler.keyboard_increment_exact,
+            "endpoint_exact": frequency_ruler.endpoint_exact,
+            "scale_invariant_exact": frequency_ruler.scale_invariant_exact,
+            "disabled_reason_nonmutation_exact": frequency_ruler.disabled_reason_nonmutation_exact,
+            "accessibility_surface": "the native editor stores shared label/value/help/disabled evidence in host inspection state and paints disabled state; OS screen-reader plumbing is not claimed",
+            "comparison": "the VST3 frequency ruler paints ten fixed physical-frequency landmarks read-only at exact logarithmic positions, edits only canonical filter1/2 cutoff through existing host-backed automation IDs, uses normalized axis travel with no Hz round trip for pointer input, preserves horizontal one-cent/unshifted and one-octave/Shift keyboard ratio edits while rejecting vertical keys, exactly saturates endpoints, balances each host begin/perform/end gesture, captures the pointer, restores the exact opening representation on Escape, capture loss, focus loss or host-reserved cancellation, is scale-invariant across host scale factors, and exposes off-filter disabled nonmutation with the shared reason",
+            "passed": frequency_ruler.mounted_geometry_exact
+                && frequency_ruler.fixed_landmarks_exact
+                && frequency_ruler.focus_accessibility_exact
+                && frequency_ruler.pointer_capture_gesture_exact
+                && frequency_ruler.cancellation_exact
+                && frequency_ruler.capture_loss_cancellation_exact
+                && frequency_ruler.focus_loss_cancellation_exact
+                && frequency_ruler.host_reserved_nonmutation_exact
+                && frequency_ruler.keyboard_increment_exact
+                && frequency_ruler.endpoint_exact
+                && frequency_ruler.scale_invariant_exact
+                && frequency_ruler.disabled_reason_nonmutation_exact,
             "max_abs_difference": 0.0
         }));
     }
@@ -26261,6 +26694,22 @@ struct FrequencyInspectionValidation {
 }
 
 #[derive(Debug)]
+struct FrequencyRulerValidation {
+    mounted_geometry_exact: bool,
+    fixed_landmarks_exact: bool,
+    focus_accessibility_exact: bool,
+    pointer_capture_gesture_exact: bool,
+    cancellation_exact: bool,
+    capture_loss_cancellation_exact: bool,
+    focus_loss_cancellation_exact: bool,
+    host_reserved_nonmutation_exact: bool,
+    keyboard_increment_exact: bool,
+    endpoint_exact: bool,
+    scale_invariant_exact: bool,
+    disabled_reason_nonmutation_exact: bool,
+}
+
+#[derive(Debug)]
 struct KeybedOctaveRangeValidation {
     octave_step_no_event_exact: bool,
     transposed_attack_order_exact: bool,
@@ -27024,7 +27473,7 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
             x: axis_point.x.round() as i32,
             y: (geometry.preview_bounds[0].bottom() + 28.).round() as i32,
             button: 1,
-            state: 0,
+            state: 4,
         });
         view.test_process_visual_timer();
         let inspection_readonly_nonmutation_exact = rig.plugin.control.lock().unwrap().patch_json
@@ -27101,6 +27550,469 @@ fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
 #[cfg(not(target_os = "linux"))]
 fn validate_frequency_inspection_contract() -> FrequencyInspectionValidation {
     unreachable!("native frequency-inspection validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let scale = view_ptr
+            .cast::<IPlugViewContentScaleSupport>()
+            .expect("editor must expose content scale support");
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_filter_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        edit_scalar("filter2.cutoff", "1.0 kHz");
+        view.test_process_visual_timer();
+
+        let cutoff_index = param_index(ID_FILTER1_CUTOFF).unwrap();
+        let geometry = view.test_filter_geometry();
+        let rulers = geometry.frequency_rulers.clone();
+        let ruler_bounds = geometry.frequency_ruler_bounds.clone();
+        let first = rulers[0].clone();
+        let second = rulers[1].clone();
+        let mounted_geometry_exact = ruler_bounds.len() == 2
+            && ruler_bounds.iter().all(|bounds| bounds.width >= 600.)
+            && first.key == "filter1.cutoff"
+            && second.key == "filter2.cutoff"
+            && first.editable
+            && !second.editable
+            && view.test_paint_has_text("20 Hz")
+            && view.test_paint_has_text("20 kHz")
+            && view.test_paint_has_text(&first.cutoff_text);
+        let expected_landmarks: [(f64, &str, bool); 10] = [
+            (20., "20 Hz", true),
+            (50., "50 Hz", false),
+            (100., "100 Hz", true),
+            (200., "200 Hz", false),
+            (500., "500 Hz", false),
+            (1_000., "1 kHz", true),
+            (2_000., "2 kHz", false),
+            (5_000., "5 kHz", false),
+            (10_000., "10 kHz", true),
+            (20_000., "20 kHz", true),
+        ];
+        let fixed_landmarks_exact = first.landmarks.len() == expected_landmarks.len()
+            && first.landmarks.iter().zip(expected_landmarks).all(|(landmark, expected)| {
+                let expected_x = (expected.0 / 20.).ln() / 1_000f64.ln();
+                (landmark.hz - expected.0).abs() < 1e-9
+                    && (f64::from(landmark.x) - expected_x).abs() < 1e-6
+                    && landmark.label == expected.1
+                    && landmark.major == expected.2
+            })
+            && (first.cutoff_hz - 1_000.).abs() < 1e-9;
+
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: geometry.cutoff_centers[0].x.round() as i32,
+            y: geometry.cutoff_centers[0].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: geometry.cutoff_centers[0].x.round() as i32,
+            y: geometry.cutoff_centers[0].y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let mut focus_sequence = vec![view.test_focused_control()];
+        let mut focus_steps_exact = focus_sequence[0] == 0;
+        for _ in 0..12 {
+            focus_steps_exact &=
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_TAB as int16, 0) == kResultOk;
+            focus_sequence.push(view.test_focused_control());
+        }
+        let focus_sequence_exact = focus_steps_exact
+            && focus_sequence[1..5] == [15, 16, 17, 18]
+            && focus_sequence[5] > 22
+            && focus_sequence[6..11] == [1, 19, 20, 21, 22]
+            && focus_sequence[11] == focus_sequence[5] + 1
+            && focus_sequence[12] == 0;
+        let focus_accessibility_exact = focus_sequence_exact
+            && first.focus_order == 6
+            && first.accessibility_label == "Filter 1 cutoff frequency ruler landmark"
+            && first.accessibility_value.contains("Cutoff")
+            && first.accessibility_value.contains("does not quantize")
+            && first.accessibility_help.contains("Semantic octave commands")
+            && first.accessibility_help.contains("cancellation")
+            && second.disabled_reason.as_deref()
+                == Some("filter is off, so the frequency landmark cannot affect the current sound");
+
+        let ruler_x = (ruler_bounds[0].x + 20.).round() as i32;
+        let ruler_y = ruler_bounds[0].center().y.round() as i32;
+        let ruler_dx = 40;
+        let opening = rig.plugin.value(cutoff_index);
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        let capture_started = view.test_pointer_capture_active();
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        let travel = rizz_vm::forge::filter::filter_frequency_axis_travel(
+            ruler_dx as f32,
+            ruler_bounds[0].width,
+        )
+        .unwrap();
+        let expected_position = opening + travel;
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let pointer_capture_gesture_exact = capture_started
+            && !view.test_pointer_capture_active()
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 2])
+            && (events[1].2 - expected_position).abs() < 1e-10
+            && (rig.plugin.value(cutoff_index) - expected_position).abs() < 1e-10;
+
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        let cancellation_opening = rig.plugin.value(cutoff_index);
+        let cancellation_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            state: 1,
+        });
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let escape_cancellation_exact = !view.test_pointer_capture_active()
+            && rig.plugin.control.lock().unwrap().patch_json == cancellation_patch
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 1, 2])
+            && (events[2].2 - cancellation_opening).abs() < 1e-10;
+
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        let capture_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::CaptureLost);
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let capture_loss_cancellation_exact = !view.test_pointer_capture_active()
+            && rig.plugin.control.lock().unwrap().patch_json == capture_patch
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 1, 2]);
+
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        let focus_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            state: 1,
+        });
+        assert_eq!(view_ptr.onFocus(0), kResultOk);
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let focus_loss_cancellation_exact = !view.test_pointer_capture_active()
+            && rig.plugin.control.lock().unwrap().patch_json == focus_patch
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 1, 1, 2]);
+        assert_eq!(view_ptr.onFocus(1), kResultOk);
+
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        let reserved_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 0,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx,
+            y: ruler_y,
+            state: 1,
+        });
+        view.handle_native_event(native_view::NativeInputEvent::Motion {
+            x: ruler_x + ruler_dx + 8,
+            y: ruler_y,
+            state: 5,
+        });
+        let motion_cancel_exact = !view.test_pointer_capture_active()
+            && rig.plugin.control.lock().unwrap().patch_json == reserved_patch;
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: ruler_x,
+            y: ruler_y,
+            button: 1,
+            state: 4,
+        });
+        let host_reserved_nonmutation_exact = motion_cancel_exact
+            && !view.test_pointer_capture_active()
+            && rig.plugin.control.lock().unwrap().patch_json == reserved_patch
+            && rig.recorder.0.borrow().is_empty();
+
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        rig.recorder.0.borrow_mut().clear();
+        let vertical_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let vertical_key_rejected = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_UP as int16, 0)
+            == kResultFalse
+            && rig.plugin.control.lock().unwrap().patch_json == vertical_patch
+            && rig.recorder.0.borrow().is_empty();
+        let cent_before = DESCRIPTORS[cutoff_index]
+            .denormalize(rig.plugin.value(cutoff_index))
+            .unwrap();
+        let cent_key = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0) == kResultOk;
+        let cent_hz = cent_before * 2_f64.powf(1. / 1200.);
+        let cent_exact = cent_key
+            && (rig.plugin.value(cutoff_index) - DESCRIPTORS[cutoff_index].normalize(cent_hz).unwrap())
+                .abs()
+                < 1e-10;
+        let octave_key = view_ptr.onKeyDown(
+            0,
+            VirtualKeyCodes_::KEY_RIGHT as int16,
+            KeyModifier_::kShiftKey as int16,
+        ) == kResultOk;
+        let octave_exact = octave_key
+            && (rig.plugin.value(cutoff_index)
+                - DESCRIPTORS[cutoff_index].normalize(cent_hz * 2.).unwrap())
+            .abs()
+                < 1e-10;
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let keyboard_increment_exact = vertical_key_rejected
+            && cent_exact
+            && octave_exact
+            && events
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .eq([0, 1, 2, 0, 1, 2]);
+
+        for _ in 0..20 {
+            assert_eq!(
+                view_ptr.onKeyDown(
+                    0,
+                    VirtualKeyCodes_::KEY_RIGHT as int16,
+                    KeyModifier_::kShiftKey as int16,
+                ),
+                kResultOk
+            );
+        }
+        let upper_endpoint_exact = rig.plugin.value(cutoff_index) == 1.;
+        rig.recorder.0.borrow_mut().clear();
+        let endpoint_noop_key = view_ptr.onKeyDown(
+            0,
+            VirtualKeyCodes_::KEY_RIGHT as int16,
+            KeyModifier_::kShiftKey as int16,
+        ) == kResultOk;
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let upper_noop_exact = endpoint_noop_key
+            && rig.plugin.value(cutoff_index) == 1.
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 2]);
+
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        for _ in 0..20 {
+            assert_eq!(
+                view_ptr.onKeyDown(
+                    0,
+                    VirtualKeyCodes_::KEY_LEFT as int16,
+                    KeyModifier_::kShiftKey as int16,
+                ),
+                kResultOk
+            );
+        }
+        let lower_endpoint_exact = rig.plugin.value(cutoff_index) == 0.;
+        rig.recorder.0.borrow_mut().clear();
+        let lower_noop_key = view_ptr.onKeyDown(
+            0,
+            VirtualKeyCodes_::KEY_LEFT as int16,
+            KeyModifier_::kShiftKey as int16,
+        ) == kResultOk;
+        let events = rig
+            .recorder
+            .0
+            .borrow()
+            .iter()
+            .filter(|(_, id, _)| *id == ID_FILTER1_CUTOFF)
+            .copied()
+            .collect::<Vec<_>>();
+        let endpoint_exact = upper_endpoint_exact
+            && upper_noop_exact
+            && lower_endpoint_exact
+            && lower_noop_key
+            && rig.plugin.value(cutoff_index) == 0.
+            && events.iter().map(|(kind, _, _)| *kind).eq([0, 2]);
+
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        let scale_opening = rig.plugin.value(cutoff_index);
+        let logical_dx = 32.;
+        let mut scale_deltas = Vec::new();
+        for factor in [1., 1.5] {
+            assert_eq!(scale.setContentScaleFactor(factor), kResultOk);
+            assert_eq!(
+                edit.setParamNormalized(ID_FILTER1_CUTOFF, scale_opening),
+                kResultOk
+            );
+            let bounds = view.test_filter_geometry().frequency_ruler_bounds[0];
+            let start_x = ((bounds.x + 20.) * factor).round() as i32;
+            let y = (bounds.center().y * factor).round() as i32;
+            let end_x = start_x + (logical_dx * factor).round() as i32;
+            view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+                x: start_x,
+                y,
+                button: 1,
+                state: 0,
+            });
+            view.handle_native_event(native_view::NativeInputEvent::Motion {
+                x: end_x,
+                y,
+                state: 1,
+            });
+            view.handle_native_event(native_view::NativeInputEvent::ButtonRelease {
+                x: end_x,
+                y,
+                button: 1,
+                state: 0,
+            });
+            scale_deltas.push(rig.plugin.value(cutoff_index) - scale_opening);
+            for _ in 0..5 {
+                let _ = process(&rig.processor, null_mut(), 64);
+            }
+        }
+        let scale_invariant_exact = (scale_deltas[0] - scale_deltas[1]).abs() < 1e-6;
+        assert_eq!(scale.setContentScaleFactor(1.), kResultOk);
+
+        edit_scalar("filter1.cutoff", "1.0 kHz");
+        let disabled_patch = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let disabled_center = ruler_bounds[1].center();
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: disabled_center.x.round() as i32,
+            y: disabled_center.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let disabled_key = view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RIGHT as int16, 0);
+        let disabled_reason_nonmutation_exact = !view.test_pointer_capture_active()
+            && disabled_key == kResultFalse
+            && rig.plugin.control.lock().unwrap().patch_json == disabled_patch
+            && rig.recorder.0.borrow().is_empty()
+            && second.disabled_reason.as_deref()
+                == Some("filter is off, so the frequency landmark cannot affect the current sound")
+            && view.test_paint_has_text(
+                "filter is off, so the frequency landmark cannot affect the current sound",
+            );
+
+        let validation = FrequencyRulerValidation {
+            mounted_geometry_exact,
+            fixed_landmarks_exact,
+            focus_accessibility_exact,
+            pointer_capture_gesture_exact,
+            cancellation_exact: escape_cancellation_exact,
+            capture_loss_cancellation_exact,
+            focus_loss_cancellation_exact,
+            host_reserved_nonmutation_exact,
+            keyboard_increment_exact,
+            endpoint_exact,
+            scale_invariant_exact,
+            disabled_reason_nonmutation_exact,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_frequency_ruler_contract() -> FrequencyRulerValidation {
+    unreachable!("native frequency-ruler validation is Linux-only")
 }
 
 fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {

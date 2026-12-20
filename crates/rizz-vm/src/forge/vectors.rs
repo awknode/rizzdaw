@@ -35,9 +35,10 @@ use super::envelope::{
     envelope_adsr_view,
 };
 use super::filter::{
-    FilterResponseSectionView, FilterResponseTaper, FrequencyInspectionState,
-    filter_response_frame, filter_response_required_height, filter1_response_view,
-    frequency_inspection,
+    FilterDrag, FilterFrequencyEdit, FilterResponseSectionView, FilterResponseTaper,
+    FrequencyInspectionState, filter_cutoff_axis_x_at_hz, filter_cutoff_hz_at_axis_x,
+    filter_cutoff_text_at_axis_x, filter_frequency_axis_travel, filter_response_frame,
+    filter_response_required_height, filter1_response_view, frequency_inspection,
 };
 use super::keybed::{
     Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedKeyMarker, KeybedKeyMarkerFrame,
@@ -2043,6 +2044,30 @@ pub fn validate_auxiliary_envelope_vectors(
     })
 }
 
+/// One exact cutoff axis conversion case. `axis_x` is the normalized wire
+/// position used for mutation; `hz` and `value_text` are presentation-only
+/// physical-unit feedback derived through the canonical log taper.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterCutoffAxisMappingVector {
+    pub input_x: f64,
+    pub axis_x: f64,
+    pub hz: f64,
+    pub inverse_x: f64,
+    pub inverse_error: f64,
+    pub value_text: String,
+}
+
+/// One host-scale conversion case for frequency-ruler pointer travel. Width
+/// and delta are in the same host unit; scale changes both together and the
+/// normalized travel must remain invariant.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterFrequencyScaleVector {
+    pub scale: f32,
+    pub width: f32,
+    pub delta: f32,
+    pub travel: f64,
+}
+
 /// One frequency-inspection vector case. Non-finite input is identified by
 /// `input` rather than serialized as a lossy floating-point value. Band and
 /// pitch fields are absent when inspection is unavailable.
@@ -2111,7 +2136,31 @@ pub struct FilterResponseVectorReport {
     pub typed_max_cutoff_normalized: f64,
     pub min_cutoff_x: f32,
     pub max_cutoff_x: f32,
-    pub fine_cutoff_delta: f64,
+    pub cutoff_axis_mapping_case_count: usize,
+    pub cutoff_axis_mapping_exact: bool,
+    pub cutoff_axis_mapping_cases: Vec<FilterCutoffAxisMappingVector>,
+    pub cutoff_axis_inverse_outside_rejected: bool,
+    pub cutoff_axis_nonfinite_rejected: bool,
+    pub cutoff_axis_wrong_key_rejected: bool,
+    pub cutoff_axis_filter2_matches_filter1: bool,
+    pub cutoff_axis_response_frequency_x_exact: bool,
+    pub cutoff_axis_visible_units_exact: bool,
+    pub cutoff_axis_mapping_contract: &'static str,
+    pub frequency_ruler_landmark_count: usize,
+    pub frequency_ruler_positions_exact: bool,
+    pub frequency_ruler_labels_exact: bool,
+    pub frequency_ruler_focus_order: usize,
+    pub frequency_ruler_scale_cases: Vec<FilterFrequencyScaleVector>,
+    pub frequency_ruler_scale_invariant: bool,
+    pub frequency_ruler_octave_up_hz: f64,
+    pub frequency_ruler_cent_up_hz: f64,
+    pub frequency_ruler_interval_roundtrip_error_hz: f64,
+    pub frequency_ruler_endpoint_moves_exact: bool,
+    pub frequency_ruler_scale_endpoint_exact: bool,
+    pub frequency_ruler_scale_cancel_exact: bool,
+    pub frequency_ruler_cancel_restored_opening_patch: bool,
+    pub frequency_ruler_off_edit_unavailable: bool,
+    pub frequency_ruler_contract: &'static str,
     pub frequency_inspection_case_count: usize,
     pub frequency_inspection_cases_exact: bool,
     pub frequency_inspection_spoken_explicit: bool,
@@ -2120,6 +2169,14 @@ pub struct FilterResponseVectorReport {
     pub frequency_inspection_no_parameter_quantization: bool,
     pub frequency_inspection_contract: &'static str,
     pub frequency_inspection_cases: Vec<FrequencyInspectionVectorCase>,
+    pub pointer_min_cutoff_normalized: f64,
+    pub pointer_min_cutoff_hz: f64,
+    pub pointer_min_cutoff_text: String,
+    pub pointer_max_cutoff_normalized: f64,
+    pub pointer_max_cutoff_hz: f64,
+    pub pointer_max_cutoff_text: String,
+    pub pointer_cutoff_endpoint_saturation_exact: bool,
+    pub fine_cutoff_delta: f64,
     pub typed_max_resonance_wire: Value,
     pub typed_max_resonance_normalized: f64,
     pub max_resonance_handle: f32,
@@ -2170,6 +2227,93 @@ fn commit_scalar_type(draft: &mut Draft, key: &str, text: &str) -> Result<(), St
     transaction.change(draft, Gesture::Type(text.into()))?;
     transaction.commit(draft)?;
     Ok(())
+}
+
+fn cutoff_axis_mapping_vector(input_x: f64) -> Result<FilterCutoffAxisMappingVector, String> {
+    let axis_x = input_x.clamp(0., 1.);
+    let hz = filter_cutoff_hz_at_axis_x("filter1.cutoff", input_x)?;
+    let inverse_x = filter_cutoff_axis_x_at_hz("filter1.cutoff", hz)?;
+    Ok(FilterCutoffAxisMappingVector {
+        input_x,
+        axis_x,
+        hz,
+        inverse_x,
+        inverse_error: (inverse_x - axis_x).abs(),
+        value_text: filter_cutoff_text_at_axis_x("filter1.cutoff", input_x)?,
+    })
+}
+
+fn validate_cutoff_axis_mapping()
+-> Result<(Vec<FilterCutoffAxisMappingVector>, bool, bool, bool, bool), String> {
+    let inputs = [-0.25, 0., 1. / 3., 0.5, 2. / 3., 1., 1.25];
+    let cases = inputs
+        .into_iter()
+        .map(cutoff_axis_mapping_vector)
+        .collect::<Result<Vec<_>, _>>()?;
+    let expected = [
+        (0., 20., "20.00 Hz"),
+        (0., 20., "20.00 Hz"),
+        (1. / 3., 200., "200.00 Hz"),
+        (0.5, 632.4555320336759, "632.46 Hz"),
+        (2. / 3., 2000., "2.000 kHz"),
+        (1., 20_000., "20.000 kHz"),
+        (1., 20_000., "20.000 kHz"),
+    ];
+    let exact = cases.len() == expected.len()
+        && cases.iter().zip(expected).all(|(case, expected)| {
+            case.axis_x == expected.0
+                && (case.hz - expected.1).abs() < 1e-9
+                && case.inverse_error < 1e-12
+                && case.value_text == expected.2
+        });
+    if !exact {
+        return Err(format!("filter cutoff axis mapping mismatch: {cases:?}"));
+    }
+    let inverse_outside_rejected = filter_cutoff_axis_x_at_hz("filter1.cutoff", 19.999).is_err()
+        && filter_cutoff_axis_x_at_hz("filter1.cutoff", 20_000.001).is_err();
+    let nonfinite_rejected = filter_cutoff_hz_at_axis_x("filter1.cutoff", f64::NAN).is_err()
+        && filter_cutoff_axis_x_at_hz("filter1.cutoff", f64::INFINITY).is_err()
+        && filter_cutoff_text_at_axis_x("filter1.cutoff", f64::NEG_INFINITY).is_err();
+    let wrong_key_rejected = filter_cutoff_hz_at_axis_x("osc1.pos", 0.5).is_err()
+        && filter_cutoff_axis_x_at_hz("filter1.resonance", 200.).is_err();
+    let filter2_matches_filter1 = filter_cutoff_hz_at_axis_x("filter2.cutoff", 0.5)?
+        == filter_cutoff_hz_at_axis_x("filter1.cutoff", 0.5)?
+        && filter_cutoff_axis_x_at_hz("filter2.cutoff", 200.)?
+            == filter_cutoff_axis_x_at_hz("filter1.cutoff", 200.)?
+        && filter_cutoff_text_at_axis_x("filter2.cutoff", 0.5)?
+            == filter_cutoff_text_at_axis_x("filter1.cutoff", 0.5)?;
+    if !inverse_outside_rejected || !nonfinite_rejected || !wrong_key_rejected {
+        return Err("filter cutoff axis rejection mismatch".into());
+    }
+    if !filter2_matches_filter1 {
+        return Err("filter cutoff axis filters diverged".into());
+    }
+    Ok((
+        cases,
+        inverse_outside_rejected,
+        nonfinite_rejected,
+        wrong_key_rejected,
+        filter2_matches_filter1,
+    ))
+}
+
+fn drag_cutoff_endpoint(
+    draft: &mut Draft,
+    height: f32,
+    cutoff_delta: f64,
+) -> Result<(f64, f64, String), String> {
+    let mut drag = FilterDrag::begin(draft, 1).ok_or("filter endpoint drag is unavailable")?;
+    let changed = drag.change(draft, cutoff_delta, 0.)?;
+    let end = drag.commit(draft)?;
+    if !changed || end != (ScalarGestureEnd::Commit { changed: true }) {
+        return Err("filter endpoint drag did not commit one saturated change".into());
+    }
+    let view = filter1_response_view(draft, 300., height)?;
+    Ok((
+        view.cutoff.normalized,
+        view.cutoff.physical_value,
+        view.cutoff.value_text,
+    ))
 }
 
 /// Validate compact/expanded geometry, focus order, canonical tapers, physical
@@ -2246,6 +2390,85 @@ pub fn validate_filter_response_vectors(
         return Err("filter response keyboard precision vector mismatch".into());
     }
 
+    let (
+        cutoff_axis_mapping_cases,
+        cutoff_axis_inverse_outside_rejected,
+        cutoff_axis_nonfinite_rejected,
+        cutoff_axis_wrong_key_rejected,
+        cutoff_axis_filter2_matches_filter1,
+    ) = validate_cutoff_axis_mapping()?;
+    let cutoff_axis_response_frequency_x_exact = cutoff_axis_mapping_cases.iter().all(|case| {
+        (f64::from(super::analysis::Response::frequency_x(case.hz)) - case.inverse_x).abs() < 1e-6
+    });
+    let cutoff_axis_visible_units_exact = compact.cutoff.unit == "Hz"
+        && compact.cutoff.value_text == "1.000 kHz"
+        && compact.axis_text.starts_with("20 Hz – 20 kHz")
+        && compact.preview.min_hz == 20.
+        && compact.preview.max_hz == 20_000.
+        && (compact.cutoff.physical_value - 1000.).abs() < 1e-9
+        && (compact.cutoff.normalized - filter_cutoff_axis_x_at_hz("filter1.cutoff", 1000.)?).abs()
+            < 1e-12;
+    if !cutoff_axis_response_frequency_x_exact || !cutoff_axis_visible_units_exact {
+        return Err("filter cutoff visible unit/default mapping mismatch".into());
+    }
+
+    let ruler = compact.frequency_ruler.clone();
+    let expected_landmark_positions = [
+        0.,
+        0.1326466695573459,
+        0.2329900014453396,
+        1. / 3.,
+        0.4659800028906792,
+        0.5663233347786729,
+        2. / 3.,
+        0.7993133362240125,
+        0.8996566681120063,
+        1.,
+    ];
+    let expected_landmark_labels = [
+        "20 Hz", "50 Hz", "100 Hz", "200 Hz", "500 Hz", "1 kHz", "2 kHz", "5 kHz", "10 kHz",
+        "20 kHz",
+    ];
+    let frequency_ruler_positions_exact = ruler.landmarks.len()
+        == expected_landmark_positions.len()
+        && ruler
+            .landmarks
+            .iter()
+            .zip(expected_landmark_positions)
+            .all(|(landmark, expected)| (f64::from(landmark.x) - expected).abs() < 1e-6);
+    let frequency_ruler_labels_exact = ruler
+        .landmarks
+        .iter()
+        .map(|landmark| landmark.label.as_str())
+        .eq(expected_landmark_labels)
+        && ruler
+            .landmarks
+            .iter()
+            .filter(|landmark| landmark.major)
+            .count()
+            == 5
+        && ruler
+            .landmarks
+            .iter()
+            .all(|landmark| landmark.show_label == landmark.major)
+        && expanded
+            .frequency_ruler
+            .landmarks
+            .iter()
+            .all(|landmark| landmark.show_label == landmark.major);
+    if !frequency_ruler_positions_exact
+        || !frequency_ruler_labels_exact
+        || ruler.focus_order != 6
+        || !ruler.editable
+        || ruler.octave_step != 1.
+        || ruler.cent_step != 1.
+        || (ruler.octave_normalized_step - 0.10034333188794373).abs() > 1e-12
+        || (ruler.cent_normalized_step - 0.10034333188794373 / 1200.).abs() > 1e-15
+        || (ruler.cutoff_hz - 1000.).abs() > 1e-9
+    {
+        return Err("filter frequency ruler landmark view mismatch".into());
+    }
+
     let patch_before_frequency_inspection = draft.patch().clone();
     let frequency_inspection_cases = vec![
         frequency_inspection_vector_case("default-1k", "1000", 1_000., true, None),
@@ -2279,11 +2502,6 @@ pub fn validate_filter_response_vectors(
         frequency_inspection_vector_case("zero", "0", 0., true, None),
         frequency_inspection_vector_case("negative", "-20", -20., true, None),
     ];
-    let compact_frequency_inspection = frequency_inspection(
-        compact.cutoff.physical_value,
-        compact.preview.mode != "off",
-        None,
-    );
     let frequency_inspection_cases_exact = {
         let default = &frequency_inspection_cases[0];
         let a4 = &frequency_inspection_cases[1];
@@ -2310,8 +2528,8 @@ pub fn validate_filter_response_vectors(
             && (flat.cents.unwrap_or_default() + 39.800236722238935).abs() < 1e-9
             && edge.band_center_hz == Some(1_000.)
             && edge.text == "band 1k · F5 +21.31ct"
-            && compact_frequency_inspection.state == FrequencyInspectionState::Available
-            && compact_frequency_inspection.text == default.text
+            && ruler.inspection.state == FrequencyInspectionState::Available
+            && ruler.inspection.text == default.text
     };
     let frequency_inspection_spoken_explicit = frequency_inspection_cases[..6].iter().all(|case| {
         case.accessibility_text.contains("octave band")
@@ -2355,6 +2573,125 @@ pub fn validate_filter_response_vectors(
         return Err(format!(
             "filter frequency inspection mismatch: exact={frequency_inspection_cases_exact} spoken={frequency_inspection_spoken_explicit} disabled={frequency_inspection_disabled_explicit} unavailable={frequency_inspection_nonfinite_unavailable} nonmutating={frequency_inspection_no_parameter_quantization}"
         ));
+    }
+
+    let frequency_ruler_scale_cases = [0.75, 1., 1.5, 2., 3.]
+        .into_iter()
+        .map(|scale| {
+            let width = 300. * scale;
+            let delta = 150. * scale;
+            let travel = filter_frequency_axis_travel(delta, width)?;
+            Ok(FilterFrequencyScaleVector {
+                scale,
+                width,
+                delta,
+                travel,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let frequency_ruler_scale_invariant = frequency_ruler_scale_cases
+        .iter()
+        .all(|case| (case.travel - 0.5).abs() < 1e-6)
+        && filter_frequency_axis_travel(1., 0.).is_err()
+        && filter_frequency_axis_travel(f32::NAN, 300.).is_err();
+    if !frequency_ruler_scale_invariant {
+        return Err("filter frequency ruler scale conversion mismatch".into());
+    }
+
+    let ruler_opening_patch = draft.patch().clone();
+    let mut interval_edit =
+        FilterFrequencyEdit::begin(&draft, 1).ok_or("frequency ruler edit unavailable")?;
+    interval_edit.move_octaves(&mut draft, 1.)?;
+    let frequency_ruler_octave_up_hz = ScalarControl::bind(&draft, "filter1.cutoff")
+        .and_then(|control| control.plain())
+        .ok_or("frequency ruler octave result missing")?;
+    interval_edit.move_cents(&mut draft, 1.)?;
+    let frequency_ruler_cent_up_hz = ScalarControl::bind(&draft, "filter1.cutoff")
+        .and_then(|control| control.plain())
+        .ok_or("frequency ruler cent result missing")?;
+    interval_edit.move_cents(&mut draft, -1.)?;
+    interval_edit.move_octaves(&mut draft, -1.)?;
+    let frequency_ruler_interval_roundtrip_error_hz =
+        (ScalarControl::bind(&draft, "filter1.cutoff")
+            .and_then(|control| control.plain())
+            .ok_or("frequency ruler roundtrip result missing")?
+            - 1000.)
+            .abs();
+    let interval_cancel = interval_edit.cancel(&mut draft)?;
+    let frequency_ruler_cancel_restored_opening_patch = draft.patch() == &ruler_opening_patch;
+    if (frequency_ruler_octave_up_hz - 2000.).abs() > 1e-6
+        || (frequency_ruler_cent_up_hz - 2001.1555790131096).abs() > 1e-6
+        || frequency_ruler_interval_roundtrip_error_hz > 1e-6
+        || interval_cancel != (ScalarGestureEnd::Cancel { restored: true })
+        || !frequency_ruler_cancel_restored_opening_patch
+    {
+        return Err(format!(
+            "filter frequency ruler interval/cancel mismatch: octave={frequency_ruler_octave_up_hz} cent={frequency_ruler_cent_up_hz} roundtrip={frequency_ruler_interval_roundtrip_error_hz}"
+        ));
+    }
+
+    let mut frequency_ruler_endpoint_moves_exact = true;
+    for (octaves, cents, expected_normalized, expected_hz) in [
+        (10_000., 0., 1., 20_000.),
+        (-10_000., 0., 0., 20.),
+        (0., 12_000_000., 1., 20_000.),
+        (0., -12_000_000., 0., 20.),
+    ] {
+        let mut edit =
+            FilterFrequencyEdit::begin(&draft, 1).ok_or("frequency endpoint edit unavailable")?;
+        if octaves != 0. {
+            edit.move_octaves(&mut draft, octaves)?;
+        } else {
+            edit.move_cents(&mut draft, cents)?;
+        }
+        edit.commit(&mut draft)?;
+        let control = ScalarControl::bind(&draft, "filter1.cutoff")
+            .ok_or("frequency endpoint result missing")?;
+        frequency_ruler_endpoint_moves_exact &= control.normalized() == expected_normalized
+            && (control.plain().unwrap_or_default() - expected_hz).abs() < 1e-9;
+        commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+    }
+    if !frequency_ruler_endpoint_moves_exact {
+        return Err("filter frequency octave/cent endpoint mismatch".into());
+    }
+
+    let mut frequency_ruler_scale_endpoint_exact = true;
+    let mut frequency_ruler_scale_cancel_exact = true;
+    for scale in [0.75, 1., 1.5, 2., 3.] {
+        for (direction, expected_normalized, expected_hz) in [(1., 1., 20_000.), (-1., 0., 20.)] {
+            let opening = draft.patch().clone();
+            let travel = filter_frequency_axis_travel(direction * 600. * scale, 300. * scale)?;
+            let mut edit =
+                FilterFrequencyEdit::begin(&draft, 1).ok_or("frequency scale edit unavailable")?;
+            edit.drag_axis(&mut draft, travel)?;
+            frequency_ruler_scale_endpoint_exact &= ScalarControl::bind(&draft, "filter1.cutoff")
+                .is_some_and(|control| {
+                    control.normalized() == expected_normalized
+                        && control.plain() == Some(expected_hz)
+                });
+            let end = edit.cancel(&mut draft)?;
+            frequency_ruler_scale_cancel_exact &=
+                end == (ScalarGestureEnd::Cancel { restored: true }) && draft.patch() == &opening;
+        }
+    }
+    if !frequency_ruler_scale_endpoint_exact || !frequency_ruler_scale_cancel_exact {
+        return Err("filter frequency ruler scale endpoint/cancel mismatch".into());
+    }
+
+    let (pointer_min_cutoff_normalized, pointer_min_cutoff_hz, pointer_min_cutoff_text) =
+        drag_cutoff_endpoint(&mut draft, compact_height, -2.)?;
+    commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+    let (pointer_max_cutoff_normalized, pointer_max_cutoff_hz, pointer_max_cutoff_text) =
+        drag_cutoff_endpoint(&mut draft, compact_height, 2.)?;
+    commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+    let pointer_cutoff_endpoint_saturation_exact = pointer_min_cutoff_normalized == 0.
+        && pointer_min_cutoff_hz == 20.
+        && pointer_min_cutoff_text == "20.00 Hz"
+        && pointer_max_cutoff_normalized == 1.
+        && pointer_max_cutoff_hz == 20_000.
+        && pointer_max_cutoff_text == "20.000 kHz";
+    if !pointer_cutoff_endpoint_saturation_exact {
+        return Err("filter cutoff pointer endpoint saturation mismatch".into());
     }
 
     let default_cutoff = compact.cutoff.normalized;
@@ -2424,9 +2761,17 @@ pub fn validate_filter_response_vectors(
     commit_scalar_type(&mut draft, "filter1.mode", "off")?;
     let off_view = filter1_response_view(&draft, 300., compact_height)?;
     let off_preview_flat = off_view.preview.samples.iter().all(|sample| *sample == 0.);
+    let frequency_ruler_off_edit_unavailable = FilterFrequencyEdit::begin(&draft, 1).is_none()
+        && !off_view.frequency_ruler.editable
+        && off_view
+            .frequency_ruler
+            .disabled_reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("filter is off"));
     if !off_preview_flat
         || off_view.preview.direct_manipulation_enabled
         || off_view.preview.peak_db.is_some()
+        || !frequency_ruler_off_edit_unavailable
     {
         return Err("filter response off preview is not truthful".into());
     }
@@ -2505,15 +2850,47 @@ pub fn validate_filter_response_vectors(
         typed_max_cutoff_normalized,
         min_cutoff_x,
         max_cutoff_x,
-        fine_cutoff_delta,
+        cutoff_axis_mapping_case_count: cutoff_axis_mapping_cases.len(),
+        cutoff_axis_mapping_exact: true,
+        cutoff_axis_mapping_cases,
+        cutoff_axis_inverse_outside_rejected,
+        cutoff_axis_nonfinite_rejected,
+        cutoff_axis_wrong_key_rejected,
+        cutoff_axis_filter2_matches_filter1,
+        cutoff_axis_response_frequency_x_exact,
+        cutoff_axis_visible_units_exact,
+        cutoff_axis_mapping_contract: "normalized response-axis x is the cutoff wire position; physical Hz conversion is logarithmic descriptor readout only, pointer x saturates outside endpoints, physical-frequency inverse input rejects out-of-range values, and direct drags must mutate normalized x without a Hz round-trip",
+        frequency_ruler_landmark_count: ruler.landmarks.len(),
+        frequency_ruler_positions_exact,
+        frequency_ruler_labels_exact,
+        frequency_ruler_focus_order: ruler.focus_order,
+        frequency_ruler_scale_cases,
+        frequency_ruler_scale_invariant,
+        frequency_ruler_octave_up_hz,
+        frequency_ruler_cent_up_hz,
+        frequency_ruler_interval_roundtrip_error_hz,
+        frequency_ruler_endpoint_moves_exact,
+        frequency_ruler_scale_endpoint_exact,
+        frequency_ruler_scale_cancel_exact,
+        frequency_ruler_cancel_restored_opening_patch,
+        frequency_ruler_off_edit_unavailable,
+        frequency_ruler_contract: "the editable cutoff landmark writes the canonical cutoff wire; fixed ruler landmarks are physical-frequency read-only references at exact logarithmic positions; octave and cent commands are physical-ratio edits clamped exactly at descriptor endpoints; pointer travel is scale-invariant normalized axis movement; endpoint drags and cancellation are exact across host scale factors; cancellation restores exact opening representation; the control is disabled while the filter is off",
         frequency_inspection_case_count: frequency_inspection_cases.len(),
         frequency_inspection_cases_exact,
         frequency_inspection_spoken_explicit,
         frequency_inspection_disabled_explicit,
         frequency_inspection_nonfinite_unavailable,
         frequency_inspection_no_parameter_quantization,
-        frequency_inspection_contract: "octave bands use the exact 1 kHz-anchored power-of-two series with deterministic upper-band edge ties; nearest pitch is equal-tempered A4=440 Hz with signed cents, generalized note indices are presentation positions rather than MIDI note events, disabled and unavailable states remain explicit, and inspection never writes or quantizes the source frequency parameter",
+        frequency_inspection_contract: "frequency inspection is derived presentation only: octave bands use exact powers of two around 1 kHz with geometric edges and deterministic upper-band edge ties, nearest pitch exposes the continuous MIDI position rounded to a note plus signed cents, disabled controls are explicitly inactive while retaining the mathematical readout, non-finite or non-positive input is unavailable rather than approximated, and inspection never writes or quantizes the source parameter",
         frequency_inspection_cases,
+        pointer_min_cutoff_normalized,
+        pointer_min_cutoff_hz,
+        pointer_min_cutoff_text,
+        pointer_max_cutoff_normalized,
+        pointer_max_cutoff_hz,
+        pointer_max_cutoff_text,
+        pointer_cutoff_endpoint_saturation_exact,
+        fine_cutoff_delta,
         typed_max_resonance_wire,
         typed_max_resonance_normalized,
         max_resonance_handle,

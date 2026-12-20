@@ -8,12 +8,15 @@
 //! atomic two-scalar mutation and exact cancellation.
 
 use super::analysis::Response;
-use super::control::{ControlSection, LogicalRect, Role, ScalarControl, ScalarGestureEnd};
+use super::control::{
+    ControlSection, Gesture, LogicalRect, Role, ScalarControl, ScalarGestureEnd, ScalarTransaction,
+    readout,
+};
 use super::direct::{
     DirectScalar, restore_representation as restore_scalar_representation, write_wires,
 };
 use super::{Draft, Target};
-use rizz_dsp::forge::params::Taper;
+use rizz_dsp::forge::params::{Descriptor, Taper, V1};
 use serde::Serialize;
 
 /// Canonical scalar keys controlled by one filter-response handle.
@@ -42,6 +45,53 @@ pub fn handle_layout(response: &Response) -> FilterHandleLayout {
     }
 }
 
+fn cutoff_descriptor(key: &str) -> Result<&'static Descriptor, String> {
+    if !matches!(key, "filter1.cutoff" | "filter2.cutoff") {
+        return Err(format!("{key} is not a Forge filter cutoff control"));
+    }
+    V1::get(key).ok_or_else(|| format!("Missing Forge cutoff descriptor {key}"))
+}
+
+fn cutoff_axis_x(x: f64) -> Result<f64, String> {
+    if !x.is_finite() {
+        return Err("Forge cutoff axis position must be finite".into());
+    }
+    Ok(x.clamp(0., 1.))
+}
+
+/// Physical cutoff frequency at a normalized horizontal position on the
+/// canonical logarithmic response axis. Pointer positions outside the axis
+/// saturate to the endpoint for readout/hover feedback. Direct manipulation
+/// must still mutate the normalized wire position directly; it must not
+/// round-trip edits through this physical Hz value.
+pub fn filter_cutoff_hz_at_axis_x(key: &str, x: f64) -> Result<f64, String> {
+    let x = cutoff_axis_x(x)?;
+    cutoff_descriptor(key)?
+        .denormalize(x)
+        .ok_or_else(|| format!("Missing Forge cutoff conversion for {key}"))
+}
+
+/// Canonical normalized axis/wire position for a physical cutoff frequency.
+/// Unlike pointer readout conversion, out-of-range frequencies are rejected
+/// rather than clamped so callers cannot silently quantize invalid input.
+pub fn filter_cutoff_axis_x_at_hz(key: &str, hz: f64) -> Result<f64, String> {
+    let descriptor = cutoff_descriptor(key)?;
+    if !hz.is_finite() || hz < f64::from(descriptor.min) || hz > f64::from(descriptor.max) {
+        return Err(format!("Outside control range: {key}"));
+    }
+    descriptor
+        .normalize(hz)
+        .ok_or_else(|| format!("Outside control range: {key}"))
+}
+
+/// Canonical visible frequency readout at a normalized axis position. This
+/// deliberately uses the shared scalar readout so hosts do not duplicate the
+/// descriptor's Hz/kHz presentation rules.
+pub fn filter_cutoff_text_at_axis_x(key: &str, x: f64) -> Result<String, String> {
+    let x = cutoff_axis_x(x)?;
+    Ok(readout(cutoff_descriptor(key)?, &serde_json::json!(x)))
+}
+
 pub const FILTER_RESPONSE_MINIMUM_WIDTH: f32 = 280.;
 pub const FILTER_RESPONSE_COMPACT_WIDTH: f32 = 520.;
 pub const FILTER_RESPONSE_TITLE_HEIGHT: f32 = 18.;
@@ -54,6 +104,23 @@ pub const FILTER_RESPONSE_CHOICE_HEIGHT: f32 = 28.;
 pub const FILTER_RESPONSE_SPACING: f32 = 6.;
 pub const FILTER_RESPONSE_CHOICE_SPACING: f32 = 8.;
 pub const FILTER_RESPONSE_CONTROL_PAIR_SPACING: f32 = 16.;
+/// Canonical octave command size exposed by the editable frequency landmark.
+pub const FILTER_FREQUENCY_OCTAVE_STEP: f64 = 1.;
+/// Canonical fine-cent command size exposed by the editable frequency landmark.
+pub const FILTER_FREQUENCY_CENT_STEP: f64 = 1.;
+
+const FILTER_FREQUENCY_LANDMARKS: [(f64, bool); 10] = [
+    (20., true),
+    (50., false),
+    (100., true),
+    (200., false),
+    (500., false),
+    (1_000., true),
+    (2_000., false),
+    (5_000., false),
+    (10_000., true),
+    (20_000., true),
+];
 
 fn control_size(compact: bool) -> super::embedding::LogicalSize {
     if compact {
@@ -284,6 +351,31 @@ pub struct FilterResponsePreviewView {
     pub accessibility_help: String,
 }
 
+fn ruler_frequency_label(hz: f64) -> String {
+    if hz >= 1_000. {
+        let khz = hz / 1_000.;
+        if khz.fract() == 0. {
+            format!("{} kHz", khz as u64)
+        } else {
+            format!("{khz:.1} kHz")
+        }
+    } else {
+        format!("{} Hz", hz as u64)
+    }
+}
+
+/// One fixed logarithmic frequency-ruler landmark. Positions are normalized
+/// cutoff-wire/axis positions, not pixels; major labels are the sparse set a
+/// host should prefer when width is limited.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterFrequencyLandmarkView {
+    pub hz: f64,
+    pub x: f32,
+    pub label: String,
+    pub major: bool,
+    pub show_label: bool,
+}
+
 /// Whether frequency inspection is available, inactive because its owning
 /// control is disabled, or unavailable because the input has no meaningful
 /// musical frequency representation.
@@ -495,6 +587,195 @@ pub fn frequency_inspection(
     }
 }
 
+/// Editable cutoff landmark and fixed frequency ruler under the response
+/// preview. The landmark writes the same canonical cutoff wire as the rotary
+/// cutoff control; octave and fine-cent movement are semantic ratio edits,
+/// while pointer travel remains normalized axis movement independent of host
+/// scale. The control is unavailable while the filter is off because then the
+/// edit cannot affect the current sound.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterFrequencyRulerView {
+    pub key: String,
+    pub bounds: LogicalRect,
+    pub landmarks: Vec<FilterFrequencyLandmarkView>,
+    pub cutoff_x: f32,
+    pub cutoff_hz: f64,
+    pub cutoff_text: String,
+    pub inspection: FrequencyInspectionView,
+    pub octave_step: f64,
+    pub cent_step: f64,
+    pub octave_normalized_step: f64,
+    pub cent_normalized_step: f64,
+    pub editable: bool,
+    pub disabled_reason: Option<String>,
+    pub accessibility_label: String,
+    pub accessibility_value: String,
+    pub accessibility_help: String,
+    pub focus_order: usize,
+}
+
+/// Fixed ruler landmarks resolved through the canonical logarithmic cutoff
+/// descriptor. Frequencies outside the descriptor or non-cutoff keys are
+/// rejected rather than silently clipped.
+pub fn filter_frequency_landmarks(key: &str) -> Result<Vec<FilterFrequencyLandmarkView>, String> {
+    FILTER_FREQUENCY_LANDMARKS
+        .into_iter()
+        .map(|(hz, major)| {
+            let x = filter_cutoff_axis_x_at_hz(key, hz)?;
+            Ok(FilterFrequencyLandmarkView {
+                hz,
+                x: x as f32,
+                label: ruler_frequency_label(hz),
+                major,
+                show_label: major,
+            })
+        })
+        .collect()
+}
+
+/// Scale-invariant normalized horizontal travel across the frequency ruler.
+/// `dx` and `width` must use the same unit. They may be logical points or any
+/// consistently scaled host unit; the ratio is unchanged by host scale.
+pub fn filter_frequency_axis_travel(dx: f32, width: f32) -> Result<f64, String> {
+    if !dx.is_finite() || !width.is_finite() || width <= 0. {
+        return Err("Forge frequency ruler travel requires finite input and positive width".into());
+    }
+    Ok(f64::from(dx / width))
+}
+
+fn frequency_ruler_view(
+    cutoff_control: &ScalarControl,
+    n: usize,
+    bounds: LogicalRect,
+    direct_manipulation_enabled: bool,
+) -> Result<FilterFrequencyRulerView, String> {
+    let key = cutoff_control.key();
+    let landmarks = filter_frequency_landmarks(key)?;
+    let cutoff_hz = cutoff_control
+        .plain()
+        .ok_or_else(|| format!("Missing Forge cutoff conversion for {key}"))?;
+    let cutoff_x = cutoff_control.normalized() as f32;
+    let cutoff_text = cutoff_control.readout();
+    let major_text = landmarks
+        .iter()
+        .filter(|landmark| landmark.show_label)
+        .map(|landmark| landmark.label.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let disabled_reason = (!direct_manipulation_enabled).then(|| {
+        "filter is off, so the frequency landmark cannot affect the current sound".to_owned()
+    });
+    let octave_normalized_step = 2_f64.ln()
+        / (f64::from(cutoff_control.descriptor().max) / f64::from(cutoff_control.descriptor().min))
+            .ln();
+    let inspection = frequency_inspection(
+        cutoff_hz,
+        direct_manipulation_enabled,
+        disabled_reason.as_deref(),
+    );
+    Ok(FilterFrequencyRulerView {
+        key: key.to_owned(),
+        bounds,
+        landmarks,
+        cutoff_x,
+        cutoff_hz,
+        cutoff_text: cutoff_text.clone(),
+        inspection: inspection.clone(),
+        octave_step: FILTER_FREQUENCY_OCTAVE_STEP,
+        cent_step: FILTER_FREQUENCY_CENT_STEP,
+        octave_normalized_step,
+        cent_normalized_step: octave_normalized_step / 1200.,
+        editable: direct_manipulation_enabled,
+        disabled_reason,
+        accessibility_label: format!("Filter {n} cutoff frequency ruler landmark"),
+        accessibility_value: format!(
+            "Cutoff {cutoff_text} at {:.1}% of the logarithmic frequency axis. Labeled landmarks: {major_text}. {}",
+            cutoff_x * 100.,
+            inspection.accessibility_text,
+        ),
+        accessibility_help: "Drag horizontally across the logarithmic ruler to edit cutoff. Semantic octave commands multiply or divide frequency by two; fine-cent commands move one cent. Movement saturates exactly at the descriptor endpoints, and cancellation restores the opening value.".into(),
+        focus_order: 6,
+    })
+}
+
+/// One editable frequency-ruler gesture. Direct pointer movement adds
+/// normalized axis travel to the opening wire position without a physical-Hz
+/// round-trip. Octave and cent commands are ratio edits in physical frequency
+/// and clamp at the exact descriptor endpoints. Cancellation delegates to the
+/// scalar transaction and therefore restores the exact opening representation.
+#[derive(Clone, Debug)]
+pub struct FilterFrequencyEdit {
+    transaction: ScalarTransaction,
+    baseline_x: f64,
+}
+
+impl FilterFrequencyEdit {
+    pub fn begin(draft: &Draft, n: usize) -> Option<Self> {
+        if draft.value(&format!("filter{n}.mode"))?.as_str()? == "off" {
+            return None;
+        }
+        let keys = FilterKeys::for_filter(n)?;
+        let transaction = ScalarTransaction::begin(draft, keys.cutoff)?;
+        let baseline_x = transaction.control().normalized();
+        Some(Self {
+            transaction,
+            baseline_x,
+        })
+    }
+
+    /// Apply cumulative normalized horizontal ruler travel measured from the
+    /// beginning of this gesture. Hosts obtain the travel with
+    /// [`filter_frequency_axis_travel`] after converting input into one
+    /// consistent logical or scaled unit.
+    pub fn drag_axis(&mut self, draft: &mut Draft, travel: f64) -> Result<bool, String> {
+        if !travel.is_finite() {
+            return Err("Forge frequency ruler travel must be finite".into());
+        }
+        self.transaction
+            .change(draft, Gesture::SetPosition(self.baseline_x + travel))
+    }
+
+    /// Move by a signed number of octaves from the current value, clamping at
+    /// exact descriptor endpoints when the interval would leave the range.
+    pub fn move_octaves(&mut self, draft: &mut Draft, octaves: f64) -> Result<bool, String> {
+        if !octaves.is_finite() {
+            return Err("Forge frequency octave move must be finite".into());
+        }
+        let control = self.transaction.control();
+        let descriptor = control.descriptor();
+        let current = control
+            .plain()
+            .ok_or_else(|| format!("Missing Forge cutoff conversion for {}", control.key()))?;
+        let minimum = f64::from(descriptor.min);
+        let maximum = f64::from(descriptor.max);
+        let target = if octaves >= (maximum / current).log2() {
+            maximum
+        } else if octaves <= (minimum / current).log2() {
+            minimum
+        } else {
+            current * 2_f64.powf(octaves)
+        };
+        self.transaction.change(draft, Gesture::SetPlain(target))
+    }
+
+    /// Move by a signed number of cents from the current value, clamping at
+    /// exact descriptor endpoints when the interval would leave the range.
+    pub fn move_cents(&mut self, draft: &mut Draft, cents: f64) -> Result<bool, String> {
+        if !cents.is_finite() {
+            return Err("Forge frequency cent move must be finite".into());
+        }
+        self.move_octaves(draft, cents / 1200.)
+    }
+
+    pub fn commit(self, draft: &mut Draft) -> Result<ScalarGestureEnd, String> {
+        self.transaction.commit(draft)
+    }
+
+    pub fn cancel(self, draft: &mut Draft) -> Result<ScalarGestureEnd, String> {
+        self.transaction.cancel(draft)
+    }
+}
+
 /// Complete compact or expanded filter cutoff/resonance section.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FilterResponseSectionView {
@@ -506,6 +787,7 @@ pub struct FilterResponseSectionView {
     pub accessibility_status: String,
     pub frame: FilterResponseFrame,
     pub preview: FilterResponsePreviewView,
+    pub frequency_ruler: FilterFrequencyRulerView,
     pub cutoff: FilterResponseScalarView,
     pub resonance: FilterResponseScalarView,
     pub mode: FilterResponseChoiceView,
@@ -615,8 +897,13 @@ fn on_off(value: bool) -> &'static str {
     if value { "on" } else { "off" }
 }
 
-fn frequency_text(x: f32) -> String {
-    let hz = Response::MIN_HZ * (Response::MAX_HZ / Response::MIN_HZ).powf(f64::from(x));
+fn frequency_text(n: usize, x: f32) -> String {
+    let Some(key) = FilterKeys::for_filter(n).map(|keys| keys.cutoff) else {
+        return "outside response axis".into();
+    };
+    let Ok(hz) = filter_cutoff_hz_at_axis_x(key, f64::from(x)) else {
+        return "outside response axis".into();
+    };
     if hz >= 1000. {
         format!("{:.2} kHz", hz / 1000.)
     } else {
@@ -659,7 +946,7 @@ pub fn filter_response_view(
         .ok_or_else(|| format!("Missing Forge control {negative_key}"))?;
 
     let cutoff = scalar_view(
-        cutoff_control,
+        cutoff_control.clone(),
         "Cutoff",
         section_title,
         frame.cutoff_control_bounds,
@@ -706,7 +993,10 @@ pub fn filter_response_view(
         on_off(response.cascade()),
     );
     let gain_text = if let Some(peak_db) = curve.peak_db {
-        let where_text = curve.peak_x.map(frequency_text).unwrap_or_default();
+        let where_text = curve
+            .peak_x
+            .map(|x| frequency_text(n, x))
+            .unwrap_or_default();
         if curve.positive_peak_clamped {
             format!(
                 "Small-signal response peak {peak_db:+.1} dB at {where_text} · display clamps above +36 dB"
@@ -747,15 +1037,22 @@ pub fn filter_response_view(
         accessibility_label: format!("Filter {n} frequency response"),
         accessibility_help: "Canonical small-signal frequency response at 48 kHz. Horizontal position is logarithmic frequency; positive vertical response is gain in decibels. Drag the response horizontally for cutoff and vertically for resonance while the filter is not off.".into(),
     };
+    let frequency_ruler = frequency_ruler_view(
+        &cutoff_control,
+        n,
+        frame.axis_bounds,
+        direct_manipulation_enabled,
+    )?;
     Ok(FilterResponseSectionView {
         number: n,
         title: format!("{} / RESPONSE", section.title().to_ascii_uppercase()),
         status_text,
         gain_text,
-        axis_text: "20 Hz – 20 kHz · ±36 dB · canonical small-signal response at 48 kHz".into(),
+        axis_text: "20 Hz – 20 kHz · editable cutoff landmark · ±36 dB · canonical small-signal response at 48 kHz".into(),
         accessibility_status,
         frame,
         preview,
+        frequency_ruler,
         cutoff,
         resonance,
         mode,
