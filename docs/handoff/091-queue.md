@@ -21,7 +21,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | K | `8625cb90945aebac0724778bfd94f0bd93da6b9a` single-pass delivery; UI `4acc855ef2192669207f6fdb336bbab3c99e5c0b` |
 | F | `219d32f1f69902d0f33724056f22e6907d6e76eb` Plugin through exact-entry focus and overflow verification |
 | P | `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b` two-instance overflow isolation and suspend/resume |
-| H | `ace2a1b8bfa74ccdc4b379c20037913a7d097925` combined Studio through focus, macro persistence, browser and lint repairs |
+| H | `3a452530d5156897fd35fd58c1068b24e546de14` combined Studio through focus, macro persistence, browser and lint repairs |
 | D | `0b91a25b01ec93a4d83bce4cce0e9ddd8d27798f` playable Studio including viewport and voice/glide |
 | V | `535310dd3dc3d0841e90a678c73fd5733d298d9c` [IF-PAIR final](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732), VM `2002fba1a83c2e4f3e42645e53472b283f469fe6` only |
 | E | `65257228900c3b30f2e15ed87a351ac4324429bd` [IF-STACK-11](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879938414) VM `811201201db3e7d8c58d225922a6c4a7b7018b76` |
@@ -31,7 +31,7 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | B | `03e87eb9d7ef0b2df26c741f8b99e992cf6bfee2` Interface through IF-PEAK-16 |
 | M | `cf8f1c62ed9ce326edb71b51ed26ac2e41496fb6` [Interface pedal FINAL](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7873974683), VM only `7d660c9b122cde202a69b63cc9c7aecc625194a4` |
 | R | `3210bc9fa2d7a5397094f4ace04557317a161b7d` Studio wet monitor and idle verification |
-| G | `ab6e46db24e4ed7255f32ac8b62f6f6df33b3c03` Windows Studio playable keyboard |
+| G | `e24ac2c51570f66bb39053b8bf42fa35435c39f4` Windows Studio playable keyboard and browser dock |
 | I | `2bfc53a2c666cf5bb0768a00480adf13762c2a68` [final shared implementation](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7866610676), VM `9d7906045a30e9ba1e16c38b24eed70fa51e5203` only; reference UI is behavioral evidence |
 | Z | `e0b08e18b752f08d6bc912b11727ffba74faa5d0` [corrected ENV2/3 reset](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7869674426), VM `694362580655062d0bf02c9a3e4342fd6485b4a9`. Supersedes `f6e8da8a` for all consumers. |
 | Y | `e8ab9879092a65b41488d7e96f067fed5d226bfe` [five portable edited-patch fixtures](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7866786682) |
@@ -101,8 +101,8 @@ Own `task/forge-plugin`, VST3 host adapters, native editor and host fixtures. Pr
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-DEPTH-52 | ACTIVE | B | [After PL-STALE-45](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7879924567) integrate shared stored, override and effective signed amounts. | QA |
-| PL-STACK-65 | READY | E | Mount shared stack visual in VST3, verify editor resize, displayed values and unchanged DSP. | QA |
+| PL-STACK-65 | ACTIVE | E | [After PL-DEPTH-52](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7880101473) mount shared stack visual in VST3, verify editor resize, displayed values and unchanged DSP. | QA |
+| PL-EXPR-66 | READY | H | Compare VST3 first attack with cold Studio bend, wheel and pressure plus last-writer reset. Check offsets 0 and 1 against the warm steady state. | Linux |
 | PL-REPLACE-53 | READY | B | Shared replacement confirmation: protect dirty host state on same-name imports, cancel and editor reopen. | QA |
 | PL-PEAK-54 | READY | B | Shared measured clipping hold/reset per instance, no gain changes. | QA |
 | PL-LEGACY-55 | READY | H | Audit raw self-contained patches, explicit rejection of invalid envelope and absent named program. | Linux |
@@ -146,7 +146,7 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-PERSIST-241 | ACTIVE | H | [Save after lane deletion](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880068361) and strict 227 lint successor; require verified mutation before trusting missing-preset tests. Carry [237–240](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880045403). | Linux |
+| RE-LINT-227 | ACTIVE | H | [Strict all-target lint successor](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880114773) plus affected Forge UI tests; carry [241](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880085442) and [237–240](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7880045403). | Linux |
 | RE-IDENTITY-242 | READY | H | Rename only a valid embedded patch identity, require exactly one changed field and compare CLI export PCM with original. Negative: absent patch must refuse unattended render. | Linux |
 | RE-LATE-243 | READY | H | Late drum onset at a non-integral bar offset: compare 44.1 vs 48 kHz over 32 placements; quantify cumulative drift vs per-bar rounding. | Linux |
 | RE-NEST-229 | READY | K | Nested groups, parallel dry and PDC: compare single-pass output vs T for fractional-bar trim. | Linux |
