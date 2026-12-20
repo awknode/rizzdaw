@@ -27,7 +27,7 @@ pub enum Surface {
 /// their own path because opening a folder row can navigate the listing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    Clip(Option<super::art::SplitRead>),
+    Clip(Option<crate::art::SplitRead>),
     Track,
     Empty {
         lane: Option<usize>,
@@ -140,6 +140,13 @@ pub enum Entry {
 }
 
 impl Entry {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Item(item) => ROW + 15. * item.label.lines().skip(1).count() as f32,
+            Self::Separator => SEP,
+        }
+    }
+
     pub fn item(
         key: &'static str,
         label: impl Into<String>,
@@ -187,10 +194,7 @@ fn item_index(entries: &[Entry], key: &str) -> Option<usize> {
 fn entry_y(entries: &[Entry], index: usize) -> (f32, f32) {
     let mut y = PAD;
     for (i, entry) in entries.iter().enumerate() {
-        let height = match entry {
-            Entry::Item(_) => ROW,
-            Entry::Separator => SEP,
-        };
+        let height = entry.height();
         if i == index {
             return (y, height);
         }
@@ -200,13 +204,7 @@ fn entry_y(entries: &[Entry], index: usize) -> (f32, f32) {
 }
 
 fn content_height(entries: &[Entry]) -> f32 {
-    PAD + entries
-        .iter()
-        .map(|entry| match entry {
-            Entry::Item(_) => ROW,
-            Entry::Separator => SEP,
-        })
-        .sum::<f32>()
+    PAD + entries.iter().map(Entry::height).sum::<f32>()
 }
 
 fn item_keys(entries: &[Entry]) -> Vec<&'static str> {
@@ -390,9 +388,9 @@ pub fn overlay(
             );
             continue;
         };
-        let (top, _) = entry_y(&list, index);
+        let (top, item_height) = entry_y(&list, index);
         let y = (top - scroll) * u;
-        if y + ROW * u < 0. || y > height {
+        if y + item_height * u < 0. || y > height {
             continue;
         }
         let key = item.key;
@@ -408,7 +406,7 @@ pub fn overlay(
             } else {
                 format!("{} {}", item.label, item.shortcut)
             })
-            .size((WIDTH - 12.) * u, (ROW - 4.) * u)
+            .size((WIDTH - 12.) * u, (item_height - 4.) * u)
             .radius(4. * u)
             .focusable(true)
             .aria_disabled(!item.enabled)
@@ -449,14 +447,18 @@ pub fn overlay(
         let ink = if item.enabled { p.ink } else { p.dim };
         // As in the menu bar, the check column is reserved even for action
         // items so labels align across the whole menu.
-        let mut children = el().size((WIDTH - 12.) * u, (ROW - 4.) * u);
+        let mut children = el().size((WIDTH - 12.) * u, (item_height - 4.) * u);
         if checked == Some(true) {
             children = children.child(p.label("✓", 12., 700., p.accent).absolute(6. * u, 4. * u));
         }
-        children = children.child(
-            p.label(&item.label, 12.5, 550., ink)
-                .absolute(22. * u, 5. * u),
-        );
+        for (i, line) in item.label.lines().enumerate() {
+            let label = if i == 0 {
+                p.label(line, 12.5, 550., ink)
+            } else {
+                p.label(line, 10.5, 500., p.dim)
+            };
+            children = children.child(label.absolute(22. * u, (5. + i as f32 * 15.) * u));
+        }
         if !item.shortcut.is_empty() {
             children = children.child(
                 p.label(item.shortcut, 10.5, 550., p.dim)

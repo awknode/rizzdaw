@@ -140,6 +140,7 @@ pub(crate) struct SplitRead {
     left_in: i64,
     right_out: i64,
     right_offset: i64,
+    windows: Option<[rizzdaw_rune::controller::AudioWindow; 2]>,
 }
 
 impl SplitRead {
@@ -151,6 +152,13 @@ impl SplitRead {
         }
         let ctl = &s.song.ctl;
         let (l, r) = ctl.preview_split(clip, s.position).ok()?;
+        let windows = if crate::Controller::midi_grid(&l).is_ok() || ctl.drum_rack(clip).is_ok() {
+            None
+        } else {
+            ctl.audio_window(&l)
+                .zip(ctl.audio_window(&r))
+                .map(|(left, right)| [left, right])
+        };
         let rate = ctl.render_rate();
         let map = rizz_core::ConstantTempoMap::new(s.song.doc().tempo(), rate).ok()?;
         let span = |c: &rizz_core::Clip, edge, length| {
@@ -171,7 +179,30 @@ impl SplitRead {
             left_in: span(&l, FadeEdge::In, l.fade_in().get()),
             right_out: span(&r, FadeEdge::Out, r.fade_out().get()),
             right_offset: r.source_offset().get(),
+            windows,
         })
+    }
+
+    fn label(&self) -> String {
+        let Some([left, right]) = self.windows else {
+            return "Split at playhead".into();
+        };
+        let seam = match left.splice_delta(right) {
+            Some(0) => "aligned".to_owned(),
+            Some(n) if n > 0 => format!("skip {n}f"),
+            Some(n) => format!("repeat {}f", n.unsigned_abs()),
+            None => "silence at cut".to_owned(),
+        };
+        format!(
+            "Split · {seam} · {} Hz\nLeft {}f + {} silent · in {}f\nRight {}f + {} silent · out {}f",
+            self.rate,
+            left.played,
+            left.silent,
+            self.left_in,
+            right.played,
+            right.silent,
+            self.right_out
+        )
     }
 
     fn current(&self, s: &Studio) -> bool {
@@ -199,8 +230,7 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
             let position = s.position;
             let split = match preview {
                 Some(p) if editable && !multi && p.current(s) => {
-                    let label = format!("Split · in {}f · out {}f", p.left_in, p.right_out);
-                    Menu::item("ctx-clip-split", label, "", true)
+                    Menu::item("ctx-clip-split", p.label(), "", true)
                 }
                 _ => {
                     let label = if position <= clip.start().get() || position >= clip.end().get() {

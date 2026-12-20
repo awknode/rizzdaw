@@ -10,6 +10,28 @@ use serde_json::{Map, Value};
 
 use super::DocumentController;
 
+/// All quantities in render-rate frames. `offset` is in the converted
+/// source. `silent` counts only the portion past the decoded file end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioWindow {
+    pub offset: i64,
+    pub played: i64,
+    pub silent: i64,
+}
+
+impl AudioWindow {
+    /// Positive skips source frames, negative repeats them. A silent side
+    /// has no adjacent audio at the cut and therefore no audible splice.
+    pub fn splice_delta(self, right: Self) -> Option<i64> {
+        if self.played == 0 || self.silent != 0 || right.played == 0 {
+            return None;
+        }
+        right
+            .offset
+            .checked_sub(self.offset.checked_add(self.played)?)
+    }
+}
+
 enum Change {
     Fades,
     Rename,
@@ -361,14 +383,14 @@ impl DocumentController {
     /// Scheduled PCM frames for the audio inspector. Use the same resident
     /// buffer as MediaCacheProvider; an unavailable clip isn't scheduled.
     pub fn audio_clip_frames(&self, clip: &Clip) -> i64 {
+        self.audio_window(clip).map_or(0, |w| w.played)
+    }
+
+    pub fn audio_window(&self, clip: &Clip) -> Option<AudioWindow> {
         let map = self.audio.plan.time_map();
         let rate = map.sample_rate();
-        let Some(media) = self.project().media().get(&clip.media()) else {
-            return 0;
-        };
-        let Some(pcm) = self.audio.cache.get(clip.media(), rate) else {
-            return 0;
-        };
+        let media = self.project().media().get(&clip.media())?;
+        let pcm = self.audio.cache.get(clip.media(), rate)?;
         // schedule_clip rescales the native offset (half away), not the
         // remaining duration. The two differ at half-frame boundaries.
         let native = i128::from(media.native_rate());
@@ -378,7 +400,12 @@ impl DocumentController {
         let frames = i64::try_from(pcm.frames()).unwrap_or(i64::MAX);
         let span =
             map.ticks_to_samples(clip.end()).get() - map.ticks_to_samples(clip.start()).get();
-        span.min((frames - src).max(0))
+        let played = span.min((frames - src).max(0));
+        Some(AudioWindow {
+            offset: src,
+            played,
+            silent: span - played,
+        })
     }
 
     /// Set both fade lengths in ticks and their shared shape.
@@ -625,6 +652,41 @@ mod tests {
         assert_eq!(ctl.audio_clip_frames(&shifted(0)?), 391);
         // 191600 × 44100 / 48000 = 176032.5, rounded up to 176033.
         assert_eq!(ctl.audio_clip_frames(&shifted(191600)?), 367);
+        let window = |clip: &Clip| ctl.audio_window(clip).unwrap();
+        assert_eq!(
+            window(clip),
+            AudioWindow {
+                offset: 176010,
+                played: 390,
+                silent: 1
+            }
+        );
+        let (l, r) = ctl.preview_split(clip.id(), 19)?;
+        assert_eq!(
+            window(&l),
+            AudioWindow {
+                offset: 176010,
+                played: 46,
+                silent: 0
+            }
+        );
+        assert_eq!(
+            window(&r),
+            AudioWindow {
+                offset: 176055,
+                played: 345,
+                silent: 0
+            }
+        );
+        assert_eq!(window(&l).splice_delta(window(&r)), Some(-1));
+        let (l, r) = ctl.preview_split(clip.id(), 18)?;
+        assert_eq!(window(&l).splice_delta(window(&r)), Some(0));
+        assert_eq!(window(&r).silent, 1);
+        assert_eq!(window(&l).splice_delta(window(&shifted(192000)?)), None);
+        // At tick 17 the left half ends at 390. A 16-tick native
+        // offset is 400 frames, which converts to 368 instead of 367.
+        let left = shifted(0)?.with_start(Ticks(1))?.with_length(Ticks(16))?;
+        assert_eq!(window(&left).splice_delta(window(&shifted(400)?)), Some(1));
         Ok(())
     }
 
