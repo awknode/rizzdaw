@@ -3,7 +3,7 @@
 //! never claim, share or touch the plan's interior state. Check the result
 //! against a fresh OfflineRenderer (including its actual compiler-built state).
 
-use crate::mix::{Graph, Role, dsp::Channel};
+use crate::mix::{Graph, Role, dsp::Channel, v2::Tap};
 use crate::plan::{
     DeviceInfo, DeviceProc, DeviceRt, DeviceSig, Input, MasterRt, RtState, TrackRt,
     volume_to_linear,
@@ -13,6 +13,16 @@ use crate::{MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, TRACK_MIX_PARAMS};
 use rizz_core::{Document, processor::ParamBlock};
 
 pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'static str> {
+    build(doc, plan, false)
+}
+
+/// Only the serial source-cut trial keeps ownership of both halves of
+/// each track plane for every block, including the final partial block.
+pub(super) fn drain_runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'static str> {
+    build(doc, plan, true)
+}
+
+fn build(doc: &Document, plan: &RenderPlan, drain: bool) -> Result<RtState, &'static str> {
     if plan.has_paged_media() {
         return Err("worker fixtures require resident media");
     }
@@ -54,8 +64,14 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
     for (i, (route, t)) in routes.iter().zip(&plan.tracks).enumerate() {
         // Reserve exchanges a single block per plane. A pre-fader tap
         // requires a second, persistent half even after a successful swap.
-        if t.pre {
+        if t.pre && !drain {
             return Err("worker fixtures require post-fader sends");
+        }
+        if let Some(j) = route.side
+            && (route.duck.key_tap != t.side_tap
+                || (t.side_tap == Tap::PreFader && !plan.tracks[j].pre))
+        {
+            return Err("sidechain tap mismatch");
         }
         if t.forge.is_some() {
             return Err("native instruments require serial voice state");
@@ -78,12 +94,17 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
             || !patch.volume.is_empty()
             || !patch.pan.is_empty()
             || !patch.cutoff.is_empty();
+        let frames = if t.pre {
+            n.checked_mul(2).ok_or("pre plane too large")?
+        } else {
+            n
+        };
         tracks.push(TrackRt {
             modulation: None,
             forge: None,
             devices: t.devices.iter().map(device).collect::<Result<_, _>>()?,
-            l: audio(),
-            r: audio(),
+            l: vec![0.; frames].into_boxed_slice(),
+            r: vec![0.; frames].into_boxed_slice(),
             vol: volume(&t.mix),
             pan: smoother(t.mix.get(MIX_PAN_SLOT), TRACK_MIX_PARAMS[1].smoothing_ms),
             audible: smoother(if t.audible { 1. } else { 0. }, 5.),
@@ -109,13 +130,19 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
     for (i, route) in routes.iter().enumerate() {
         // Preserve the compiled input order, including the distinction
         // between the unity output and each individual send gain.
-        let direct = route.output.into_iter().map(|j| (j, 1.));
+        let direct = route.output.into_iter().map(|j| (j, 1., None));
         let sends = route
             .sends
             .iter()
-            .map(|&(j, s)| (j, volume_to_linear(s.db)));
-        for (j, gain) in direct.chain(sends) {
+            .map(|&(j, s)| (j, volume_to_linear(s.db), Some(s.tap)));
+        for (j, gain, tap) in direct.chain(sends) {
             if route.through || routes[j].needed {
+                let ordinal = tracks[j].inputs.len();
+                if plan.tracks[j].sends.get(ordinal) != Some(&tap)
+                    || (tap == Some(Tap::PreFader) && !plan.tracks[i].pre)
+                {
+                    return Err("compiled send tap mismatch");
+                }
                 tracks[j].inputs.push(Input {
                     source: i,
                     gain,
@@ -123,6 +150,13 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
                 });
             }
         }
+    }
+    if tracks
+        .iter()
+        .zip(&plan.tracks)
+        .any(|(t, p)| t.inputs.len() != p.sends.len())
+    {
+        return Err("compiled input count mismatch");
     }
     Ok(RtState {
         stream: None,

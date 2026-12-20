@@ -41,7 +41,11 @@ impl<'a> Drain<'a> {
             .checked_add(tail as i64)?;
         // The fixture runtime rejects score, hosted devices, loops and paged
         // media. Their source-stop policies need separate treatment.
-        let graph = Graph::try_new(f, plan).ok()?;
+        let graph = Graph {
+            rt: crate::scheduler::fixture::drain_runtime(&f.doc, plan).ok()?,
+            meters: rtrb::RingBuffer::new(128).0,
+            cursor: 0,
+        };
         Some(Self {
             plan,
             graph,
@@ -208,8 +212,9 @@ fn compare_drain(score: &Fixture, plan: &RenderPlan, silent: &(Vec<f32>, Vec<f32
 }
 
 #[test]
-fn tailcut_declines_pre_fader_planes_before_processing() {
+fn tailcut_only_admits_matching_pre_fader_planes_outside_exchange() {
     let mut f = session(true, true);
+    let stale = f.plan(BLOCK);
     let mut tracks = f.doc.tracks().to_vec();
     let mut patch = Patch::read(&tracks[0]).unwrap();
     patch.sends[0].tap = Tap::PreFader;
@@ -217,7 +222,13 @@ fn tailcut_declines_pre_fader_planes_before_processing() {
     f.doc = f.doc.with_tracks(tracks);
     let plan = f.plan(BLOCK);
     assert!(plan.report().is_clean(), "{:?}", plan.report());
-    assert!(Drain::new(&f, &plan, CUT as i64, TAIL).is_none());
+    assert!(Graph::try_new(&f, &plan).is_err());
+    assert!(Drain::new(&f, &stale, CUT as i64, TAIL).is_none());
+    let drain = Drain::new(&f, &plan, CUT as i64, TAIL).unwrap();
+    for (i, track) in drain.graph.rt.tracks.iter().enumerate() {
+        let frames = if i == 0 { 2 * BLOCK } else { BLOCK };
+        assert_eq!((track.l.len(), track.r.len()), (frames, frames));
+    }
 }
 
 // Keep only the last wanted sample. Each return has one echo with its
@@ -296,4 +307,56 @@ fn tailcut_two_post_sends_follow_independent_wet_envelopes() {
         assert!((measured - db).abs() < 0.001, "{hit}: {measured} dB");
     }
     compare_drain(&score, &plan, &silent);
+}
+
+fn split_taps(following: bool, pre: usize, db: f32) -> Fixture {
+    let mut f = parallel(following, true);
+    let mut tracks = f.doc.tracks().to_vec();
+    let source = tracks.last_mut().unwrap();
+    let mut patch = Patch::read(source).unwrap();
+    patch.sends[pre].tap = Tap::PreFader;
+    *source = Arc::new(
+        patch
+            .apply(source)
+            .unwrap()
+            .with_volume_db(rizz_core::Db::new(db).unwrap())
+            .unwrap(),
+    );
+    f.doc = f.doc.with_tracks(tracks);
+    f
+}
+
+#[test]
+fn tailcut_pre_survives_silent_fader_while_post_follows_gain() {
+    let frames = CUT + 256 + TAIL;
+    for pre in [0, 1] {
+        let unity = split_taps(false, pre, 0.).oracle(BLOCK).render(frames);
+        for db in [-12., crate::plan::VOLUME_FLOOR_DB] {
+            let score = split_taps(true, pre, db);
+            let plan = score.plan(BLOCK);
+            assert!(plan.report().is_clean(), "{:?}", plan.report());
+            assert_eq!(plan.output_latency(), 256);
+            assert!(Graph::try_new(&score, &plan).is_err());
+            let silent = split_taps(false, pre, db).oracle(BLOCK).render(frames);
+            // Dry and both fully wet deliveries are temporally isolated.
+            // Test both orders: the return carrying the extra limiter can
+            // be either the one that survives or the one that goes silent.
+            for (actual, reference, hit, bypass) in [
+                (&silent.0, &unity.0, 6680, false),
+                (&silent.0, &unity.0, 12680, pre == 0),
+                (&silent.1, &unity.1, 18680, pre == 1),
+            ] {
+                assert!(reference[hit].abs() > 1e-5);
+                if bypass {
+                    assert_eq!(actual[hit], reference[hit]);
+                } else if db == crate::plan::VOLUME_FLOOR_DB {
+                    assert_eq!(actual[hit], 0.);
+                } else {
+                    let ratio = actual[hit] / reference[hit];
+                    assert!((ratio - 0.25118864).abs() < 1e-5, "{hit}: {ratio}");
+                }
+            }
+            compare_drain(&score, &plan, &silent);
+        }
+    }
 }
