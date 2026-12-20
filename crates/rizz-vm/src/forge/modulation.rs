@@ -198,6 +198,16 @@ fn multiply_range((a_lo, a_hi): (f64, f64), (b_lo, b_hi): (f64, f64)) -> (f64, f
         })
 }
 
+fn square_range((lo, hi): (f64, f64)) -> (f64, f64) {
+    if lo <= 0. && hi >= 0. {
+        (0., lo.abs().max(hi.abs()).powi(2))
+    } else if lo >= 0. {
+        (lo * lo, hi * hi)
+    } else {
+        (hi * hi, lo * lo)
+    }
+}
+
 impl Draft {
     pub(crate) fn modulation_source_range(&self, source: &str) -> Option<(f64, f64)> {
         if let Some(n) = source.strip_prefix("lfo")
@@ -228,12 +238,18 @@ impl Draft {
     }
 
     fn modulation_amount_range(&self, source: &str, via: Option<&str>) -> Option<(f64, f64)> {
-        let source = self.modulation_source_range(source)?;
-        let via = match via {
+        let source_range = self.modulation_source_range(source)?;
+        if via == Some(source) {
+            // Canonical playback evaluates one shared sample as source² when
+            // source and via are the same signal; independent interval
+            // multiplication would falsely retain opposite-signed travel.
+            return Some(square_range(source_range));
+        }
+        let via_range = match via {
             Some(via) => self.modulation_source_range(via)?,
             None => (1., 1.),
         };
-        Some(multiply_range(source, via))
+        Some(multiply_range(source_range, via_range))
     }
 
     /// Conservative normalized travel bounds produced by one route in

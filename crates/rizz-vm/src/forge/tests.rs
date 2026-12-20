@@ -3104,7 +3104,7 @@ fn matrix_section_vectors_cover_routes_depth_removal_full_invalid_and_cancel() {
         ["lfo2", "macro1", "osc1.pos", "-0.250"]
     );
     assert!((report.negative_depth_normalized - 0.375).abs() < 1e-12);
-    assert_eq!(report.range_cases.len(), 4);
+    assert_eq!(report.range_cases.len(), 5);
     assert_eq!(
         report.range_cases[0].range.display_text,
         "158.87Hz–20.000kHz"
@@ -3120,6 +3120,11 @@ fn matrix_section_vectors_cover_routes_depth_removal_full_invalid_and_cancel() {
         report.range_cases[3].range.direction_display_text,
         "bipolar zero depth"
     );
+    assert_eq!(
+        report.range_cases[4].range.direction_display_text,
+        "positive-going"
+    );
+    assert_eq!(report.range_cases[4].range.display_text, "0.500–1.000");
     assert!(report.invalid_range_depth_edit_rejected);
     assert!(report.invalid_range_depth_edit_preserved);
     assert!(report.removal_cleared_route_and_override);

@@ -302,8 +302,17 @@ pub fn validate_matrix_section_vectors(
             "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.0}]
         }),
     )?;
-    let range_cases = vec![upper_clip, lower_clip, inverted, zero_depth];
-    let [upper_clip, lower_clip, inverted, zero_depth] = &range_cases[..] else {
+    let self_routed = matrix_range_case(
+        target,
+        "self-routed-bipolar-lfo",
+        json!({
+            "version":1,
+            "set":{"osc1.pos":0.5},
+            "route":[{"slot":1,"source":"lfo1","via":"lfo1","dest":"osc1.pos","depth":1.0}]
+        }),
+    )?;
+    let range_cases = vec![upper_clip, lower_clip, inverted, zero_depth, self_routed];
+    let [upper_clip, lower_clip, inverted, zero_depth, self_routed] = &range_cases[..] else {
         return Err("matrix range case count mismatch".into());
     };
     if upper_clip.range.low_text != "158.87 Hz"
@@ -388,6 +397,22 @@ pub fn validate_matrix_section_vectors(
         return Err(format!(
             "matrix zero-depth range mismatch: {:?}",
             zero_depth.range
+        ));
+    }
+    if self_routed.range.low_text != "0.500"
+        || self_routed.range.high_text != "1.000"
+        || self_routed.range.display_text != "0.500–1.000"
+        || self_routed.range.direction_display_text != "positive-going"
+        || self_routed.range.clipping_display_text != "upper clipped"
+        || (self_routed.range.amount_low - 0.).abs() > 1e-12
+        || (self_routed.range.amount_high - 1.).abs() > 1e-12
+        || self_routed.range.polarity != ModulationRangePolarity::Positive
+        || self_routed.range.low_clipped
+        || !self_routed.range.high_clipped
+    {
+        return Err(format!(
+            "matrix self-routed range mismatch: {:?}",
+            self_routed.range
         ));
     }
     if !invalid_range_depth_edit_rejected || !invalid_range_depth_edit_preserved {
