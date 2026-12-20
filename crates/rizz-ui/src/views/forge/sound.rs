@@ -70,6 +70,99 @@ pub(super) fn contextual_destination_feedback(ui: &mut Ui, d: &Draft, prefix: &s
     }
 }
 
+fn stack_local_rect(
+    origin: egui::Pos2,
+    section_origin: crate::vm::forge::control::LogicalRect,
+    logical: crate::vm::forge::control::LogicalRect,
+) -> egui::Rect {
+    egui::Rect::from_min_size(
+        pos2(
+            origin.x + logical.x - section_origin.x,
+            origin.y + logical.y - section_origin.y,
+        ),
+        vec2(logical.width, logical.height),
+    )
+}
+
+fn oscillator_stack_display(
+    ui: &mut Ui,
+    stack: &crate::vm::forge::oscillator::OscillatorStackView,
+    color: Color32,
+) {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(stack.bounds.width, stack.bounds.height),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 6., theme::BG);
+    painter.rect_stroke(
+        rect,
+        6.,
+        Stroke::new(1., theme::STROKE),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        rect.left_top() + vec2(8., 8.),
+        Align2::LEFT_CENTER,
+        &stack.lane_count_text,
+        theme::medium(10.),
+        color,
+    );
+    painter.text(
+        rect.right_top() + vec2(-8., 8.),
+        Align2::RIGHT_CENTER,
+        &stack.axis_text,
+        theme::mono(9.),
+        theme::TEXT_DIM,
+    );
+    let plot = stack_local_rect(rect.min, stack.bounds, stack.plot_bounds);
+    painter.rect_filled(plot, 4., theme::RAISED.gamma_multiply(0.45));
+    painter.rect_stroke(
+        plot,
+        4.,
+        Stroke::new(1., theme::STROKE.gamma_multiply(0.7)),
+        egui::StrokeKind::Inside,
+    );
+    let centre_x = plot.center().x;
+    let centre_y = plot.center().y;
+    painter.vline(
+        centre_x,
+        plot.y_range(),
+        Stroke::new(1., theme::STROKE.gamma_multiply(0.6)),
+    );
+    painter.hline(
+        plot.x_range(),
+        centre_y,
+        Stroke::new(1., theme::STROKE.gamma_multiply(0.6)),
+    );
+    for lane in &stack.lanes {
+        let point = pos2(
+            rect.left() + lane.center.x - stack.bounds.x,
+            rect.top() + lane.center.y - stack.bounds.y,
+        );
+        let lane_color = if lane.centre { theme::TEXT } else { color };
+        painter.circle(
+            point,
+            lane.radius + 1.,
+            lane_color.gamma_multiply(0.13),
+            Stroke::new(1., lane_color.gamma_multiply(0.38)),
+        );
+        painter.circle_filled(point, lane.radius, lane_color.gamma_multiply(0.72));
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Label,
+            ui.is_enabled(),
+            stack.accessibility_label.clone(),
+        )
+    });
+    describe(
+        response,
+        &stack.accessibility_label,
+        &stack.accessibility_help,
+    );
+}
+
 impl Editor {
     fn host_reserved_direct_modifiers(ui: &Ui) -> bool {
         ui.input(|input| {
@@ -548,16 +641,31 @@ impl Editor {
         let response = describe(plot_response, &view.preview.accessibility_label, help);
         oscillator_position_marker(ui, response.rect, view.preview.position, color);
         self.oscillator_direct(ui, d, number, &response);
-        ui.horizontal_wrapped(|ui| {
-            for control in &view.primary_controls {
-                self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for control in &view.tuning_controls {
-                self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
-            }
-        });
+        if view.frame.compact {
+            ui.horizontal_wrapped(|ui| {
+                for control in &view.primary_controls {
+                    self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for control in &view.tuning_controls {
+                    self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
+                }
+            });
+            oscillator_stack_display(ui, &view.stack, color);
+        } else {
+            ui.horizontal(|ui| {
+                for control in &view.primary_controls {
+                    self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
+                }
+                oscillator_stack_display(ui, &view.stack, color);
+            });
+            ui.horizontal_wrapped(|ui| {
+                for control in &view.tuning_controls {
+                    self.control_sized(ui, d, &control.key, &control.caption, control.bounds.width);
+                }
+            });
+        }
     }
 
     pub(super) fn sound_page(&mut self, ui: &mut Ui, d: &mut Draft) {

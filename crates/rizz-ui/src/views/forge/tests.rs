@@ -1720,6 +1720,70 @@ fn wide_oscillator_page_groups_control_rows_and_keeps_voice_routing_visible() {
 }
 
 #[test]
+fn oscillator_stack_display_is_accessible_and_follows_expanded_and_compact_geometry() {
+    let mut wide = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    wide.run_steps(4);
+    let position = wide.get_by_label("Position · osc1.pos").rect();
+    let stack = wide
+        .get_by_label("Oscillator 1 unison stack display")
+        .rect();
+    assert!(
+        stack.left() > position.right()
+            && stack.top() < position.bottom()
+            && stack.bottom() > position.top(),
+        "expanded stack should share the primary control row: {position:?} / {stack:?}"
+    );
+    wide.state_mut().1.set("osc1.unison", json!(4)).unwrap();
+    wide.state_mut().1.set_plain("osc1.detune", 20.).unwrap();
+    wide.state_mut().1.set_plain("osc1.spread", 1.).unwrap();
+    wide.run_steps(4);
+    assert_eq!(
+        wide.query_all_by_label("Oscillator 1 unison stack display")
+            .count(),
+        1
+    );
+
+    let mut compact = Harness::builder()
+        .with_size(vec2(500., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Oscillators,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    compact.run_steps(4);
+    let random = compact.get_by_label("Random · osc1.random").rect();
+    let stack = compact
+        .get_by_label("Oscillator 1 unison stack display")
+        .rect();
+    assert!(
+        stack.top() >= random.bottom() - 1.,
+        "compact stack should sit below the wrapped tuning controls: {random:?} / {stack:?}"
+    );
+}
+
+#[test]
 fn wide_mod_page_places_matrix_in_initial_viewport() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 720.))
