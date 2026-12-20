@@ -6,17 +6,17 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
 | LX-VOICEBOUND-169 | Trace retriggers and stolen pedal voices to exact source indices and first divergent sample, checking allocation guards. |
-| LX-CUEVOICE-172 | Single-credit delivery of prepared selection audio into the configured stream. Cancel on transport, generation or device change, with off-thread reclamation. |
-| LX-REPEAT-171 | Expand the Windows single-note repeat to whole selections. Preview exact attacks, then validate all repetitions and commit once. |
+| LX-CUEBRIDGE-177 | Route the test cue through the negotiated renderer. Probe partial Stop, wet priority, same-rate replacement and guarded retirement. |
+| LX-KEYROWS-176 | Integrate document key and scale into placement-aware Notes; prove unchanged attacks and stable grouped editing. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-FREEZE-124 | Follow existing thaw metadata and direct rack ownership → determine dependency closure and tail span → offline parity, lower active work and original MIDI on thaw. |
-| LX-PEAKMAP-173 | Trace peak ownership when detuned partials cross FFT bins and compare against separately stretched voices. |
+| LX-PHASESCAN-178 | Vary separation and stereo overlap to localize when two partials become independently trackable under linked propagation. |
 | LX-TAILCUT-174 | Cut off source reads at the chosen frame while preserving bounded effect tails; compare to an explicit silent continuation. |
 | LX-PWM-126 | Use existing lab oracle and corpus → test segment-local warp slope and junction smoothing → alias, retained harmonics and cost, no historical sound migration. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |
-| LX-REARM-168 | Verify valid renewal during an isolated drain fade and reject late input across retirement pressure. |
+| LX-MIXSEAM-179 | Copy grouped mixer automation to a half-open loop with explicit occupancy, stale-target and range guards. |
 
 Focused [O verification](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888920697): strict Clippy and 19 tests passed, including the initial replay model, mixer range and graphical projection. [SEAM](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7889312912) passed 3/3 at `8ebf7a82`. The preview successor, grouped lengths, step controls, paced service and tonal closing trials await independent verification. See the [combined inventory](091-round7-engineering.md).
 
