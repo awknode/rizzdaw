@@ -2,7 +2,7 @@
 //! name boundaries in original file frames and output frames, never samples
 //! in a previously stretched print. Every search stays inside its own slice.
 use super::*;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Anchor {
@@ -10,7 +10,7 @@ struct Anchor {
     out: usize,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Slice {
     // Always ascending. Reverse changes the read direction and slice order,
     // not ownership of the sample at a boundary. May include virtual silence.
@@ -18,13 +18,14 @@ struct Slice {
     out: Range<usize>,
 }
 
+#[derive(Clone)]
 struct Phrase<'a> {
     source: &'a DecodedBuffer,
     trim: Range<usize>,
     reverse: bool,
     hop: usize,
     slices: Vec<Slice>,
-    pitched: Option<PitchClock>,
+    pitched: Option<Arc<PitchClock>>,
 }
 
 // Worker-owned only. All slices share one filter history and its compensated
@@ -183,10 +184,10 @@ impl<'a> Phrase<'a> {
         {
             return Err("Invalid converted phrase");
         }
-        self.pitched = Some(PitchClock {
+        self.pitched = Some(Arc::new(PitchClock {
             pcm: pcm.into_iter().map(Vec::into_boxed_slice).collect(),
             edges,
-        });
+        }));
         Ok(self)
     }
 
@@ -229,6 +230,137 @@ impl<'a> Phrase<'a> {
             return Err("Invalid stretched output");
         }
         Ok(output)
+    }
+}
+
+// Worker-local scratch for a single revision. Immutable audio is shared with
+// its immediate replacement. No history chain: dropping the old revision
+// releases its two superseded buffers. Never put this in document history.
+type Print = Arc<[Vec<f32>]>;
+
+#[derive(Clone)]
+struct Revision<'a> {
+    phrase: Phrase<'a>,
+    prints: Vec<Option<Print>>,
+}
+
+impl<'a> Revision<'a> {
+    fn new(phrase: Phrase<'a>) -> Self {
+        Self {
+            prints: vec![None; phrase.slices.len()],
+            phrase,
+        }
+    }
+
+    // The caller supplies the original boundary as well as its ordinal. A
+    // delayed drag must not move the wrong edge after a previous retime.
+    fn retime(&self, index: usize, expected: usize, to: usize) -> Result<Self, &'static str> {
+        let Some([left, right, ..]) = self.phrase.slices.get(index..) else {
+            return Err("Missing interior anchor");
+        };
+        if left.out.end != expected {
+            return Err("Anchor moved");
+        }
+        if to.saturating_sub(left.out.start) < 4 || right.out.end.saturating_sub(to) < 4 {
+            return Err("Anchor would collapse a neighbor");
+        }
+        let mut edited = self.clone();
+        if to != expected {
+            edited.phrase.slices[index].out.end = to;
+            edited.phrase.slices[index + 1].out.start = to;
+            edited.prints[index..=index + 1].fill(None);
+        }
+        Ok(edited)
+    }
+
+    fn render(&mut self, index: usize) -> Result<&Print, &'static str> {
+        let slot = self.prints.get_mut(index).ok_or("Missing slice")?;
+        if slot.is_none() {
+            *slot = Some(self.phrase.render(index)?.into());
+        }
+        slot.as_ref().ok_or("Missing print")
+    }
+}
+
+#[test]
+fn beatcut_retime_reuses_unchanged_prints_and_original_pitch_clock() {
+    let left: Vec<_> = (0..4591)
+        .map(|i| (i * 113 % 521) as f32 / 512. - 0.5)
+        .collect();
+    let right = left.iter().rev().copied().collect();
+    let source = DecodedBuffer::new(vec![left, right], 44_100).unwrap();
+    for reverse in [true, false] {
+        for semitones in [-12, 0, 7] {
+            let mut settings = Transform {
+                reverse,
+                semitones,
+                markers: [200, 500, 800]
+                    .map(|source| Marker {
+                        source,
+                        destination: source,
+                    })
+                    .into(),
+                ..Default::default()
+            };
+            // Deliberately extends into virtual silence and has an odd trim
+            // length. The legacy 50% pitch edge must never be re-quantized.
+            let mut base =
+                Revision::new(Phrase::from_transform(&source, 37..5038, 6000, &settings).unwrap());
+            let original = process(&source, 37, 5001, 6000, &settings).unwrap();
+            for i in [3, 0, 2, 1] {
+                base.render(i).unwrap();
+            }
+            for (index, expected, to) in [
+                (3, 6000, 5996),
+                (usize::MAX, 0, 0),
+                (1, 3001, 3600),
+                (1, 3000, 1203),
+                (1, 3000, 4797),
+                (1, 3000, usize::MAX),
+            ] {
+                assert!(base.retime(index, expected, to).is_err());
+            }
+            for to in [1204, 4796] {
+                let moved = base.retime(1, 3000, to).unwrap();
+                assert_eq!(moved.phrase.slices[1].out, 1200..to);
+                assert_eq!(moved.phrase.slices[2].out, to..4800);
+            }
+            let mut moved = base.retime(1, 3000, 3600).unwrap();
+            assert!(moved.retime(1, 3000, 3900).is_err());
+            if let Some(clock) = &base.phrase.pitched {
+                assert!(Arc::ptr_eq(clock, moved.phrase.pitched.as_ref().unwrap()));
+            }
+            assert_eq!(
+                moved.prints.iter().map(Option::is_some).collect::<Vec<_>>(),
+                [true, false, false, true]
+            );
+            settings.markers[1].destination = 600;
+            let reference = process(&source, 37, 5001, 6000, &settings).unwrap();
+            for i in [2, 3, 1, 0, 2] {
+                let old = base.phrase.slices[i].out.clone();
+                let new = moved.phrase.slices[i].out.clone();
+                let before = base.render(i).unwrap();
+                let after = moved.render(i).unwrap();
+                assert_eq!(Arc::ptr_eq(before, after), matches!(i, 0 | 3));
+                for ch in 0..2 {
+                    assert_eq!(before[ch], original[ch][old.clone()]);
+                    assert_eq!(after[ch], reference[ch][new.clone()]);
+                }
+            }
+            let unchanged = moved.retime(1, 3600, 3600).unwrap();
+            assert!(
+                unchanged
+                    .prints
+                    .iter()
+                    .zip(&moved.prints)
+                    .all(|(a, b)| Arc::ptr_eq(a.as_ref().unwrap(), b.as_ref().unwrap()))
+            );
+            let mut restored = moved.retime(1, 3600, 3000).unwrap();
+            drop(moved);
+            for i in [1, 2] {
+                assert_eq!(restored.render(i).unwrap(), base.render(i).unwrap());
+            }
+        }
     }
 }
 
