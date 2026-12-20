@@ -114,6 +114,52 @@ fn clip_navigation_moves_between_editable_clips_retaining_the_musical_cursor() -
 }
 
 #[test]
+fn exact_length_control_clears_velocity_and_remove_at_tier_edges() -> anyhow::Result<()> {
+    for (w, visible) in [
+        (849., false),
+        (860., true),
+        (1000., true),
+        (1050., false),
+        (1099., false),
+        (1100., true),
+        (1164., true),
+        (1920., true),
+    ] {
+        let mut rt = studio_runtime_sized(w, 620.)?;
+        rt.frame(0.);
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        let elements = rt.elements();
+        let field = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("notes-length"));
+        assert_eq!(field.is_some(), visible, "{w}");
+        assert_eq!(
+            toolbar_model(&rt.state)
+                .iter()
+                .any(|(k, on)| k == "notes-length" && *on),
+            visible
+        );
+        if let Some(field) = field {
+            let [x, y, width, height] = field.rect;
+            assert!(x >= 0. && x + width <= w && width > 0.);
+            for other in elements
+                .iter()
+                .filter(|e| !e.exiting && e.role == "button" && e.key != field.key)
+            {
+                let [a, b, bw, bh] = other.rect;
+                assert!(
+                    x + width <= a || a + bw <= x || y + height <= b || b + bh <= y,
+                    "{w}: {:?}",
+                    other.key
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn step_carry_requires_a_clear_seam_and_keeps_insert_explicit() -> anyhow::Result<()> {
     use rizz_core::edit::TrimEdge;
     let mut rt = step_runtime()?;

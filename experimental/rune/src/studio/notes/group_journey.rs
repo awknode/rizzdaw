@@ -40,6 +40,62 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn exact_length_group_uses_tightest_release_and_one_undo() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    rt.click("notes-length");
+    rt.frame(0.016);
+    assert!(rt.find("notes-length-entry").is_some());
+    // 15360 - 720 = 14640: the first note could fit a longer value.
+    for bad in ["14641", "0", "-2", "12.5", "99999999999999999999"] {
+        key(&mut rt, rune::Key::Command('a'));
+        rt.paste(bad);
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        assert!(rt.state.notice.contains("1..=14640"), "{}", rt.state.notice);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    }
+    key(&mut rt, rune::Key::Command('a'));
+    rt.paste("377");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    expected[0].2 = 377;
+    expected[1].2 = 377;
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn exact_length_draft_rejects_intervening_undo_and_escape() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let before = rt.state.song.doc().clone();
+    rt.click("notes-length");
+    rt.frame(0.016);
+    rt.paste("48");
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Escape);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    rt.click("notes-length");
+    rt.frame(0.016);
+    rt.paste("140");
+    rt.frame(0.016);
+    let clip = current(&rt.state).unwrap().clone();
+    rt.state.song.ctl.insert_note(&clip, 0, 41, 12, 100)?;
+    assert!(rt.state.song.ctl.undo()?);
+    key(&mut rt, rune::Key::Enter);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().redo_len(), 1);
+    Ok(())
+}
+
+#[test]
 fn explicit_paste_across_keeps_clip_local_selection_and_one_undo() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     key(&mut rt, rune::Key::Command('c'));

@@ -15,6 +15,8 @@ mod batch;
 #[cfg(test)]
 #[path = "notes/group_journey.rs"]
 mod group_journey;
+#[path = "notes/length.rs"]
+mod length;
 #[path = "notes/navigation.rs"]
 mod navigation;
 #[cfg(test)]
@@ -33,6 +35,7 @@ struct NotesTiers {
     cramped: bool,
     /// w < 1050: the quantize/shift-all pattern cluster hides.
     narrow: bool,
+    length: bool,
     /// w < 850: file, grid-step and edit-row controls yield to Snap and append.
     slim: bool,
     /// Default rows: three octaves at full height, two when compact, one
@@ -168,6 +171,7 @@ pub struct State {
     /// Roving cursor of the toolbar composite: the key of the control arrows
     /// last moved to. `None` resolves to the first enabled control.
     toolbar_cursor: Option<String>,
+    length: length::Entry,
     tiers: Cell<NotesTiers>,
     /// Sub-notch wheel remainders (keys, bars, zoom lines) so high-resolution
     /// trackpads scroll smoothly while notches keep their chunk.
@@ -340,6 +344,7 @@ pub fn export(s: &mut Studio, tx: &mut Tx) {
 }
 
 fn select(s: &mut Studio, index: usize) {
+    s.notes.length.cancel();
     s.notes.batch.clear();
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
@@ -853,6 +858,12 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
                 items.push((format!("notes-edit-{j}"), enabled));
             }
         }
+        if tiers.length {
+            items.push((
+                "notes-length".to_owned(),
+                grid.length_limit(&group, window.clone()).is_ok(),
+            ));
+        }
         if !tiers.narrow && !tiers.cramped {
             for delta in VELOCITY_DELTAS {
                 let change = MidiTransform {
@@ -881,7 +892,7 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
             (*enabled
                 || matches!(
                     key.as_str(),
-                    "notes-step-insert" | "notes-clip-prev" | "notes-clip-next"
+                    "notes-step-insert" | "notes-clip-prev" | "notes-clip-next" | "notes-length"
                 ))
                 && Some(key) == s.notes.toolbar_cursor.as_ref()
         })
@@ -900,8 +911,8 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let items = toolbar_model(s);
-    if s.notes.toolbar_cursor.as_deref() == Some("notes-edge")
-        && !items.iter().any(|(key, _)| key == "notes-edge")
+    if let Some(old @ ("notes-edge" | "notes-length")) = s.notes.toolbar_cursor.as_deref()
+        && !items.iter().any(|(key, _)| key == old)
         && matches!(&event.key, rune::Key::Enter | rune::Key::Text(_))
     {
         return true;
@@ -1084,6 +1095,10 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
 }
 
 fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
+    if key == "notes-length" {
+        length::open(s, tx);
+        return true;
+    }
     let Some(clip) = current(s).cloned() else {
         return true;
     };
@@ -1372,6 +1387,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     } * u;
     let tiers = NotesTiers {
         summary: show_summary,
+        // Length spans 690..752; velocity starts at w-344, Remove at w-106.
+        length: !cramped && (w >= 1100. * u || (narrow && w >= 860. * u)),
         cramped,
         narrow,
         slim,
@@ -2714,8 +2731,32 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 );
             }
         }
+        if tiers.length {
+            let active = cursor_key.as_deref() == Some("notes-length");
+            let count = s.notes.batch.count();
+            let caption = if count > 1 {
+                "Set ticks".into()
+            } else {
+                format!("={}", n.duration)
+            };
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control("notes-length", &caption, 62., false, |_| {})
+                        .label(format!("Exact length in ticks for {count} selected"))
+                        .disabled(!enabled("notes-length"))
+                        .on_press(length::open),
+                    "notes-length",
+                    active,
+                    p.accent,
+                )
+                .absolute(690. * u, y),
+            );
+            if let Some(field) = length::field(s, p) {
+                panel = panel.child(field.absolute(690. * u, y));
+            }
+        }
         if !tiers.narrow {
-            if w >= 1100. * u {
+            if w >= 1164. * u {
                 panel = panel.child(
                     p.label("Velocity", 12., 600., p.dim)
                         .absolute(w - 406. * u, y + 6. * u),

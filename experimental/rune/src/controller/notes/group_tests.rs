@@ -42,6 +42,40 @@ fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn exact_length_respects_slipped_release_and_rejects_archived_members() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 600 - BAR)?;
+    ctl.slip_clip(id, 100)?;
+    let source = clip(&ctl, id);
+    let original = ctl.project().clone();
+    // 100..700, with 287 the latest of three selected attacks.
+    for (group, ticks) in [
+        (CHORD, 414),
+        (&[0, 1][..], 10),
+        (&[3, 3][..], 120),
+        (CHORD, i64::MAX),
+    ] {
+        assert!(ctl.set_note_lengths(&source, group, ticks).is_err());
+        assert!(Arc::ptr_eq(&original, ctl.project()));
+    }
+    ctl.set_note_lengths(&source, CHORD, 413)?;
+    let result = clip(&ctl, id);
+    assert_eq!(
+        DocumentController::midi_grid(&result)?.notes,
+        [
+            note(287, 413, 67, 122),
+            note(720, 480, 60, 85),
+            note(240, 413, 60, 4),
+            note(263, 413, 64, 90)
+        ]
+    );
+    ctl.set_note_lengths(&result, CHORD, 413)?;
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn rolled_chord_keeps_its_timing_and_order_in_one_undo_step() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     let before = clip(&ctl, id);

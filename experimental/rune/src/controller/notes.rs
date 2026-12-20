@@ -120,6 +120,23 @@ impl Grid {
         }
         Ok(mask)
     }
+
+    /// Largest common duration that preserves every selected onset. A
+    /// selected attack hidden before the source slip cannot be resized.
+    pub fn length_limit(&self, indices: &[usize], window: std::ops::Range<i64>) -> Result<i64> {
+        self.selection_mask(indices)?;
+        let end = window.end.min(self.bars * BAR);
+        let mut limit = end;
+        for &index in indices {
+            let start = self.notes[index].start;
+            ensure!(
+                (window.start..end).contains(&start),
+                "Reveal the hidden attack before changing its length"
+            );
+            limit = limit.min(end - start);
+        }
+        Ok(limit)
+    }
 }
 
 fn unlocked(fields: &Value) -> Result<()> {
@@ -559,6 +576,31 @@ impl DocumentController {
             note.duration = duration;
             before.check_timing(&window, *note)?;
             Ok(before != *note)
+        })
+    }
+
+    /// Set, rather than offset, the duration of every selected note. Validate
+    /// the tightest release bound before mutating even the private draft.
+    pub fn set_note_lengths(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        duration: i64,
+    ) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
+        self.change_midi(source, "Set note length", |grid| {
+            let max = grid.length_limit(indices, window)?;
+            ensure!(
+                (1..=max).contains(&duration),
+                "Length must be 1–{max} ticks"
+            );
+            let mut changed = false;
+            for &index in indices {
+                changed |= grid.notes[index].duration != duration;
+                grid.notes[index].duration = duration;
+            }
+            Ok(changed)
         })
     }
 
