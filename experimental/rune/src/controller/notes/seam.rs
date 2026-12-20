@@ -6,7 +6,7 @@ use std::ops::Range;
 struct Plan {
     next: Arc<Document>,
     first: Range<usize>,
-    changed: usize,
+    destinations: Vec<(i64, usize)>,
 }
 
 impl DocumentController {
@@ -72,45 +72,37 @@ impl DocumentController {
             path.first().is_some_and(|(_, c)| Arc::ptr_eq(c, source)),
             "Paste point is covered by another clip"
         );
-        for pair in path.windows(2) {
-            let end = pair[0].1.end().get();
-            let next = pair[1].1.start().get();
-            ensure!(end >= next, "Gap between clips at tick {end}");
-            ensure!(end == next, "Clips overlap at tick {next}");
-        }
-        ensure!(
-            path.last().is_some_and(|(_, c)| c.end().get() >= stop),
-            "Phrase extends beyond the last clip"
-        );
-        let mut assigned = vec![Vec::new(); path.len()];
-        for note in phrase {
-            let tick = start + (note.start - earliest);
-            let dest = path.partition_point(|(_, c)| c.end().get() <= tick);
-            let (_, clip) = path[dest];
-            ensure!(
-                tick + note.duration <= clip.end().get(),
-                "Note at tick {tick} crosses a clip boundary · shorten it first"
-            );
-            assigned[dest].push(Note {
-                start: tick - clip.start().get(),
-                ..*note
-            });
-        }
+        // Validate in playback order, even for an unsorted clipboard. A
+        // conflict in the pickup takes precedence over a later gap or trim.
+        let mut attacks: Vec<_> = phrase.iter().copied().enumerate().collect();
+        attacks.sort_by_key(|(_, n)| n.start);
+        let mut remaining = attacks.as_mut_slice();
         let mut clips = track.clips().to_vec();
         let mut first = 0..0;
-        let mut changed = 0;
-        for ((slot, clip), notes) in path.into_iter().zip(assigned) {
-            let mut grid = Self::editable_midi_grid(track, clip)?;
+        let mut destinations = Vec::with_capacity(path.len());
+        let mut cursor = start;
+        for (slot, clip) in path {
+            let origin = clip.start().get();
+            ensure!(origin <= cursor, "Gap between clips at tick {cursor}");
+            ensure!(
+                destinations.is_empty() || origin == cursor,
+                "Clips overlap at tick {origin}"
+            );
+            let mut grid = Self::editable_midi_grid(track, clip)
+                .map_err(|err| anyhow::anyhow!("At tick {cursor}: {err}"))?;
+            cursor = clip.end().get();
+            let count = remaining.partition_point(|(_, n)| start + (n.start - earliest) < cursor);
+            let (notes, rest) = remaining.split_at_mut(count);
+            remaining = rest;
+            destinations.push((origin, count));
             if notes.is_empty() {
                 continue;
             }
-            let offset = self.aligned_offset(clip)?;
+            let offset = self
+                .aligned_offset(clip)
+                .map_err(|err| anyhow::anyhow!("At tick {origin}: {err}"))?;
             let window = self.midi_window(clip);
             let begin = grid.notes.len();
-            ensure!(
-                notes.len() <= MAX_NOTES - begin,
-                "Too many notes in destination clip"
-            );
             // Score::place restarts a partially trimmed sustain at the
             // placement edge. A release exactly on that edge is silent.
             let existing: HashSet<_> = grid
@@ -119,34 +111,56 @@ impl DocumentController {
                 .filter(|n| n.start + n.duration > offset)
                 .map(|n| (n.start.max(offset), n.key))
                 .collect();
-            for mut note in notes {
-                note.start = note
-                    .start
+            for (i, (_, note)) in notes.iter_mut().enumerate() {
+                let tick = start + (note.start - earliest);
+                ensure!(
+                    tick + note.duration <= cursor,
+                    "Note at tick {tick} crosses a clip boundary · shorten it first"
+                );
+                ensure!(begin + i < MAX_NOTES, "Pattern full at tick {tick}");
+                note.start = (tick - origin)
                     .checked_add(offset)
                     .context("Source offset overflow")?;
                 ensure!(
                     window.contains(&note.start) && note.fits(window.end.min(grid.bars * BAR)),
-                    "Note falls outside the played pattern"
+                    "Note at tick {tick} falls outside the played pattern"
                 );
                 ensure!(
                     !existing.contains(&(note.start, note.key)),
-                    "A note already starts here at this pitch"
+                    "A note already starts at tick {tick} on pitch {}",
+                    note.key
                 );
-                grid.notes.push(note);
             }
-            if changed == 0 {
+            notes.sort_unstable_by_key(|(order, _)| *order);
+            grid.notes.extend(notes.iter().map(|(_, note)| *note));
+            if destinations.len() == 1 {
                 first = begin..grid.notes.len();
             }
             clips[slot] = grid.write(clip)?;
-            changed += 1;
         }
+        ensure!(
+            cursor >= stop,
+            "Phrase extends beyond the last clip at tick {cursor}"
+        );
         let mut tracks = doc.tracks().to_vec();
         tracks[index] = Arc::new((**track).clone().with_clips(clips));
         Ok(Plan {
             next: Arc::new((**doc).clone().with_tracks(tracks)),
             first,
-            changed,
+            destinations,
         })
+    }
+
+    /// Chronological (project clip start, inserted attacks), including clips
+    /// crossed during a rest. Does not rebuild audio or touch history. Commit
+    /// rechecks the placement and additionally compiles the new audio graph.
+    pub fn preview_notes_across(
+        &self,
+        source: &Arc<Clip>,
+        phrase: &[Note],
+        at: i64,
+    ) -> Result<Vec<(i64, usize)>> {
+        Ok(self.plan_across(source, phrase, at)?.destinations)
     }
 
     /// `at` is a source tick on the selected clip. Return the newly added
@@ -160,6 +174,9 @@ impl DocumentController {
     ) -> Result<(Range<usize>, usize)> {
         let plan = self.plan_across(source, phrase, at)?;
         self.publish_midi(plan.next, "Paste notes across clips")?;
-        Ok((plan.first, plan.changed))
+        Ok((
+            plan.first,
+            plan.destinations.iter().filter(|(_, n)| *n != 0).count(),
+        ))
     }
 }

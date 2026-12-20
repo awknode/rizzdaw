@@ -584,6 +584,12 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         tx.instant();
         return true;
     }
+    if matches!(event.key, rune::Key::Left | rune::Key::Right)
+        && batch::review(s, event.key == rune::Key::Right)
+    {
+        tx.instant();
+        return true;
+    }
     let semitones = match event.key {
         rune::Key::Up => 1,
         rune::Key::Down => -1,
@@ -1321,8 +1327,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let clip_nav = !rizz_engine::freeze::is_frozen(track)
         && current(s).is_some_and(|clip| Controller::midi_grid(clip).is_ok());
     let title_start = if clip_nav { 88. } else { 16. } * u;
-    panel = panel.child(
+    let preview = batch::preview_caption(s);
+    let headline = if let Some(text) = preview {
+        p.label(text.clone(), 12., 650., p.accent)
+            .key("notes-paste-preview")
+            .label(format!(
+                "{text}. Shift Left or Right to review destinations. {title}"
+            ))
+    } else {
         p.label(title, 14., 650., p.accent)
+    };
+    panel = panel.child(
+        headline
             .size((title_end - title_start - 8. * u).max(0.), 20. * u)
             .truncate()
             .absolute(title_start, 16. * u),

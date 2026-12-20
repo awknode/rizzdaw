@@ -13,12 +13,20 @@ pub(super) struct Batch {
     others: BTreeSet<usize>,
     at: Option<(Weak<Clip>, i64)>,
     clipboard: Vec<MidiNote>,
+    preview: Option<Preview>,
+}
+
+struct Preview {
+    revision: u64,
+    path: Result<Vec<(i64, usize)>, String>,
+    page: usize,
 }
 
 impl Batch {
     pub(super) fn clear(&mut self) {
         self.others.clear();
         self.at = None;
+        self.preview = None;
     }
 
     pub(super) fn multiple(&self) -> bool {
@@ -163,7 +171,56 @@ pub(super) fn anchor(s: &mut Studio, source: &Arc<Clip>, tick: i64) {
     s.notes.selected = None;
     s.notes.batch.clear();
     s.notes.batch.at = Some((Arc::downgrade(source), tick));
-    s.notice = format!("Paste at tick {tick} · Ctrl+V here · Ctrl+Shift+V across adjacent clips");
+    if s.notes.batch.clipboard.is_empty() {
+        s.notice = "Copy notes first · Ctrl+C".into();
+        return;
+    }
+    let ctl = &s.song.ctl;
+    let path = ctl
+        .preview_notes_across(source, &s.notes.batch.clipboard, tick)
+        .map_err(|err| err.to_string());
+    s.notes.batch.preview = Some(Preview {
+        revision: ctl.document_revision(),
+        path,
+        page: 0,
+    });
+    s.notice = "Shift+Left/Right reviews clips · Ctrl+V here · Ctrl+Shift+V across".into();
+}
+
+fn preview(s: &Studio) -> Option<&Preview> {
+    s.notes.batch.insertion(current(s)?)?;
+    let p = s.notes.batch.preview.as_ref()?;
+    (p.revision == s.song.ctl.document_revision()).then_some(p)
+}
+
+pub(super) fn preview_caption(s: &Studio) -> Option<String> {
+    let p = preview(s)?;
+    Some(match &p.path {
+        Err(reason) => format!("Paste blocked · {reason}"),
+        Ok(path) => {
+            let &(tick, count) = path.get(p.page)?;
+            format!(
+                "Paste {}/{} · +{count} at clip tick {tick} · {} total",
+                p.page + 1,
+                path.len(),
+                s.notes.batch.clipboard.len()
+            )
+        }
+    })
+}
+
+pub(super) fn review(s: &mut Studio, forward: bool) -> bool {
+    let Some(p) = preview(s) else { return false };
+    let Ok(path) = &p.path else { return false };
+    let page = if forward {
+        (p.page + 1).min(path.len().saturating_sub(1))
+    } else {
+        p.page.saturating_sub(1)
+    };
+    if let Some(p) = &mut s.notes.batch.preview {
+        p.page = page;
+    }
+    true
 }
 
 pub(super) fn marquee(
@@ -237,6 +294,10 @@ pub(super) fn paste_across(s: &mut Studio) {
         s.notice = "Shift-click an empty cell to place the phrase first".into();
         return;
     };
+    if preview(s).is_none() {
+        s.notice = "Paste preview expired · Shift-click the destination again".into();
+        return;
+    }
     let copied = s.notes.batch.clipboard.clone();
     let Some(first) = copied.iter().min_by_key(|n| n.start) else {
         s.notice = "Copy notes first · Ctrl+C".into();
@@ -295,11 +356,13 @@ pub(super) fn shortcut(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
                 notes.len()
             );
             s.notes.batch.clipboard = notes;
+            s.notes.batch.preview = None;
         }
         'x' => {
             remove(s, &source);
             if s.notice.is_empty() {
                 s.notes.batch.clipboard = notes;
+                s.notes.batch.preview = None;
             }
         }
         'd' => {

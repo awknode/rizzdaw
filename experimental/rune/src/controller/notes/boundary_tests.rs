@@ -87,6 +87,16 @@ fn across_clips_paste_owns_each_seam_and_rolls_back_late_failures() -> Result<()
     ctl.slip_clip(c, 60)?;
     let before = ctl.project().clone();
     let depth = ctl.undo_stack().undo_len();
+    assert_eq!(
+        ctl.preview_notes_across(&a, &notes, at)?,
+        [(0, 1), (END, 2), (END + BAR, 1)]
+    );
+    assert_eq!(
+        ctl.preview_notes_across(&a, &[notes[0], notes[2]], at)?,
+        [(0, 1), (END, 0), (END + BAR, 1)]
+    );
+    assert_eq!(ctl.undo_stack().undo_len(), depth);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
     assert!(ctl.paste_notes(&a, &notes, at).is_err());
     assert!(
         ctl.paste_notes_across(&a, &[point(0, 70, 121), notes[1]], at)
@@ -97,6 +107,12 @@ fn across_clips_paste_owns_each_seam_and_rolls_back_late_failures() -> Result<()
     // A gap in an otherwise silent part of the phrase still blocks the edit.
     ctl.trim_clip(b, TrimEdge::End, -1)?;
     let gap = ctl.project().clone();
+    // The earliest bad attack must win even though the clipboard is
+    // unsorted and the gap is also invalid.
+    let blocked = ctl
+        .preview_notes_across(&a, &[notes[0], point(0, 70, 121)], at)
+        .unwrap_err();
+    assert!(blocked.to_string().contains("tick 15240"), "{blocked}");
     assert!(
         ctl.paste_notes_across(&a, &notes, at)
             .unwrap_err()

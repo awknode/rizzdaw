@@ -57,6 +57,29 @@ fn explicit_paste_across_keeps_clip_local_selection_and_one_undo() -> anyhow::Re
     batch::anchor(&mut rt.state, &source, 14_880);
     rt.update(|_, tx| tx.focus("notes-grid", true));
     rt.frame(0.016);
+    assert!(rt.find("notes-paste-preview").is_some());
+    assert!(
+        batch::preview_caption(&rt.state)
+            .unwrap()
+            .contains("1/2 · +1")
+    );
+    let review = rune::KeyEvent {
+        key: rune::Key::Right,
+        mods: Mods {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.key(review.clone());
+    rt.key_up(review);
+    rt.frame(0.016);
+    assert!(
+        batch::preview_caption(&rt.state)
+            .unwrap()
+            .contains("2/2 · +1")
+    );
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
     key(&mut rt, rune::Key::Command('v'));
     assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
     let event = rune::KeyEvent {
@@ -88,8 +111,33 @@ fn explicit_paste_across_keeps_clip_local_selection_and_one_undo() -> anyhow::Re
         batch::indices(&rt.state, current(&rt.state).unwrap()),
         [first]
     );
+    assert!(batch::preview_caption(&rt.state).is_none());
     assert!(rt.state.song.ctl.undo()?);
     assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn paste_preview_expires_after_undo_to_the_same_snapshot() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    key(&mut rt, rune::Key::Command('c'));
+    let source = current(&rt.state).unwrap().clone();
+    let original = rt.state.song.doc().clone();
+    batch::anchor(&mut rt.state, &source, 15_120);
+    assert!(
+        batch::preview_caption(&rt.state)
+            .unwrap()
+            .contains("crosses a clip boundary")
+    );
+    batch::anchor(&mut rt.state, &source, 14_880);
+    rt.state.song.ctl.insert_note(&source, 0, 40, 30, 80)?;
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    assert!(batch::preview_caption(&rt.state).is_none());
+    batch::paste_across(&mut rt.state);
+    assert!(rt.state.notice.contains("expired"));
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    assert_eq!(rt.state.song.ctl.undo_stack().redo_len(), 1);
     Ok(())
 }
 
