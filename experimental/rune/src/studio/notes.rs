@@ -15,6 +15,8 @@ mod batch;
 #[cfg(test)]
 #[path = "notes/group_journey.rs"]
 mod group_journey;
+#[path = "notes/navigation.rs"]
+mod navigation;
 #[cfg(test)]
 #[path = "notes/viewport_tests.rs"]
 mod viewport_tests;
@@ -143,6 +145,7 @@ fn reveal_note(s: &mut Studio, clip: &Arc<Clip>, start: i64, key: u8) {
 
 #[derive(Default)]
 pub struct State {
+    navigation: navigation::Cache,
     window: Option<Viewport>,
     pitch_rows: Option<u8>,
     new_bars: Option<i64>,
@@ -652,6 +655,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     let Some((clip, grid)) = pattern else {
         return items;
     };
+    for (key, forward) in [("notes-clip-prev", false), ("notes-clip-next", true)] {
+        items.push((key.to_owned(), navigation::available(s, forward)));
+    }
     let vp = viewport(s, clip, &grid);
     for (key, enabled) in [
         ("notes-prev-bar", vp.bar > 0),
@@ -767,7 +773,12 @@ fn toolbar_cursor_index(s: &Studio, items: &[(String, bool)]) -> Option<usize> {
     items
         .iter()
         .position(|(key, enabled)| {
-            (*enabled || key == "notes-step-insert") && Some(key) == s.notes.toolbar_cursor.as_ref()
+            (*enabled
+                || matches!(
+                    key.as_str(),
+                    "notes-step-insert" | "notes-clip-prev" | "notes-clip-next"
+                ))
+                && Some(key) == s.notes.toolbar_cursor.as_ref()
         })
         .or_else(|| items.iter().position(|(_, enabled)| *enabled))
 }
@@ -940,6 +951,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
                 s.notes.step_duration = Some(GRID_STEPS[next]);
                 tx.instant();
             }
+            true
+        }
+        "notes-clip-prev" | "notes-clip-next" => {
+            navigation::jump(s, key == "notes-clip-next");
+            tx.instant();
             true
         }
         "notes-step-insert" => {
@@ -1188,12 +1204,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let slim = w < 850. * u;
     let snap_x = w - if slim { 456. } else { 678. } * u;
     let summary_x = w - 772. * u;
-    let title_end = if slim { snap_x } else { summary_x };
+    // At intermediate widths the clip arrows and Snap fit, but showing
+    // the selection summary as well would leave no room for the title.
+    let show_summary = !slim && summary_x >= 160. * u;
+    let title_end = if show_summary { summary_x } else { snap_x };
+    let clip_nav = !rizz_engine::freeze::is_frozen(track)
+        && current(s).is_some_and(|clip| Controller::midi_grid(clip).is_ok());
+    let title_start = if clip_nav { 88. } else { 16. } * u;
     panel = panel.child(
         p.label(title, 14., 650., p.accent)
-            .size((title_end - 24. * u).max(0.), 20. * u)
+            .size((title_end - title_start - 8. * u).max(0.), 20. * u)
             .truncate()
-            .absolute(16. * u, 16. * u),
+            .absolute(title_start, 16. * u),
     );
     if rizz_engine::freeze::is_frozen(track) {
         return panel.child(
@@ -1253,6 +1275,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // Every toolbar control is a tree child of the composite so assistive
     // technology sees the grouping. The container takes no pointer hits
     // itself, so its empty regions fall through to the grid below.
+    if clip_nav {
+        for (key, icon, label, x, forward) in [
+            ("notes-clip-prev", "‹", "Previous editable clip", 8., false),
+            ("notes-clip-next", "›", "Next editable clip", 44., true),
+        ] {
+            let enabled = items.iter().any(|(name, on)| name == key && *on);
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(key, icon, 32., false, move |s| navigation::jump(s, forward))
+                        .label(label)
+                        .disabled(!enabled),
+                    key,
+                    cursor_key.as_deref() == Some(key),
+                    p.accent,
+                )
+                .absolute(x * u, 10. * u),
+            );
+        }
+    }
     if !tiers.slim {
         toolbar = toolbar.child(
             toolbar_wire(
@@ -1351,7 +1392,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     }
     if let Some(primary) = selected {
         // Keep both selection snap actions beside the file controls at all widths.
-        if !tiers.slim {
+        if show_summary {
             panel = panel.child(
                 p.label(
                     format!("{} selected", s.notes.batch.count()),
@@ -1382,7 +1423,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(snap_x + j as f32 * (width + 4.) * u, 10. * u),
             );
         }
-    } else if !tiers.slim {
+    } else if show_summary {
         panel = panel.child(
             p.label(
                 format!(
@@ -2595,6 +2636,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod navigation_tests {
+        include!("notes/navigation_tests.rs");
+    }
 
     #[test]
     fn fast_reverse_strokes_interpolate_and_allow_vertical_correction() {

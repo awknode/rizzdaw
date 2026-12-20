@@ -168,6 +168,18 @@ impl DocumentController {
         decode(fields).context("Unsupported MIDI recipe · read only")
     }
 
+    /// Navigation and edits must agree on which recipes are writable.
+    pub fn editable_midi_grid(track: &Track, clip: &Clip) -> Result<Grid> {
+        editable(track)?;
+        let grid = Self::midi_grid(clip)?;
+        unlocked(&grid.fields)?;
+        ensure!(
+            grid.fields.get("org.rizzdaw.link").is_none(),
+            "Unlink clip before editing notes"
+        );
+        Ok(grid)
+    }
+
     // An over-budget synth silently falls back to its original WAV. Preflight
     // before submitting so an accepted edit always plays the new notes.
     fn publish_midi(&mut self, next: Arc<Document>, label: &str) -> Result<()> {
@@ -209,18 +221,12 @@ impl DocumentController {
             .iter_mut()
             .find(|t| t.clip(source.id()).is_some())
             .context("Clip removed")?;
-        editable(track)?;
         let mut clips = track.clips().to_vec();
         let clip = clips
             .iter_mut()
             .find(|c| Arc::ptr_eq(c, source))
             .context("MIDI clip changed · select the note again")?;
-        let mut grid = Self::midi_grid(clip)?;
-        unlocked(&grid.fields)?;
-        ensure!(
-            grid.fields.get("org.rizzdaw.link").is_none(),
-            "Unlink clip before editing notes"
-        );
+        let mut grid = Self::editable_midi_grid(track, clip)?;
         if !edit(&mut grid)? {
             return self.audio.ensure_ready();
         }
