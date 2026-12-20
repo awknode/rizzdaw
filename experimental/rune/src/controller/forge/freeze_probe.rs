@@ -1,5 +1,5 @@
-//! Verification path for a future dedicated *source* freeze. No new project
-//! schema: the temporary print and its rollback receipt never enter history.
+//! Verification path for a future dedicated *source* freeze. Trial metadata
+//! and staged WAVs exist only in disposable test projects.
 
 use super::*;
 use rizz_core::{BuiltinKind, ConstantTempoMap, ProjectId, edit::DeviceTarget};
@@ -8,6 +8,7 @@ use rizz_engine::{
 };
 use rizzdaw_cli::forge::ProjectForge;
 use std::fs;
+mod archive;
 
 struct Scratch(PathBuf);
 
@@ -58,18 +59,12 @@ fn ordinary_freeze_never_substitutes_a_clip_synth_for_forge() -> Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "serialized release: renders one temporary verified Forge backing with release tail"]
-fn direct_freeze_shadow_preserves_score_and_post_source_mix() -> Result<()> {
-    let (_dir, mut ctl, owner) = phrase()?;
-    ctl.set_volume(owner, -9.)?;
-    ctl.set_pan(owner, 0.35)?;
-    ctl.insert_builtin(DeviceTarget::Track(owner), 0, BuiltinKind::Filter)?;
+fn prepare_source(ctl: &DocumentController, owner: TrackId) -> Result<PreparedForge> {
+    archive::editable(ctl, owner)?;
     let doc = ctl.project().clone();
     let rate = ctl.render_rate();
-    let map = ConstantTempoMap::new(doc.tempo(), rate)?;
-    let source = doc.track(owner).unwrap();
-    let slot = source.native_instrument().unwrap();
+    let source = doc.track(owner).context("Missing source")?;
+    let slot = source.native_instrument().context("Missing instrument")?;
     let dsp = DspProcessorFactory::new();
     let host = ProjectForge::new(ctl.source(), &Codec, &dsp);
     ensure!(
@@ -78,6 +73,10 @@ fn direct_freeze_shadow_preserves_score_and_post_source_mix() -> Result<()> {
     );
     // Strip only the marker and typed slot, and only in a private snapshot.
     let mut data = fields(source).map_err(anyhow::Error::msg)?;
+    ensure!(
+        !data.contains_key(archive::KEY),
+        "Freeze metadata already present"
+    );
     ensure!(data.remove(forge_score::LIVE_MIDI_KEY) == Some(json!(1)));
     let shadow = replace_track(&doc, owner, pack(source, data).with_native_instrument(None))?;
     let prepared = render_forge(Work {
@@ -91,6 +90,23 @@ fn direct_freeze_shadow_preserves_score_and_post_source_mix() -> Result<()> {
     })
     .map_err(anyhow::Error::msg)?;
     ensure!(prepared.receipt.current());
+    Ok(prepared)
+}
+
+#[test]
+#[ignore = "serialized release: renders one temporary verified Forge backing with release tail"]
+fn direct_freeze_shadow_preserves_score_and_post_source_mix() -> Result<()> {
+    let (_dir, mut ctl, owner) = phrase()?;
+    ctl.set_volume(owner, -9.)?;
+    ctl.set_pan(owner, 0.35)?;
+    ctl.insert_builtin(DeviceTarget::Track(owner), 0, BuiltinKind::Filter)?;
+    let doc = ctl.project().clone();
+    let rate = ctl.render_rate();
+    let map = ConstantTempoMap::new(doc.tempo(), rate)?;
+    let source = doc.track(owner).unwrap();
+    let slot = source.native_instrument().unwrap();
+    let dsp = DspProcessorFactory::new();
+    let prepared = prepare_source(&ctl, owner)?;
     let path = prepared.output.path.clone();
     let printed = prepared.doc.track(owner).unwrap();
     let archived = forge_score::read(
@@ -117,6 +133,10 @@ fn direct_freeze_shadow_preserves_score_and_post_source_mix() -> Result<()> {
     )?;
     let cache = Arc::new(rizz_media::MediaCache::new());
     cache.insert_native(prepared.media.id(), prepared.output.native.clone());
+    if let Some(buffer) = &prepared.output.resampled {
+        cache.insert(prepared.media.id(), buffer.clone());
+    }
+    assert!(cache.contains(prepared.media.id(), rate));
     let render = |song: &Document, media: MediaCacheProvider| -> Result<_> {
         let plan = compile(song, &media, &dsp, &NoPlugins, EngineConfig::new(rate, 256))
             .map_err(|e| anyhow::anyhow!("{:?}", e.errors))?;
