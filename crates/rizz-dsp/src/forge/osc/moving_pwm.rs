@@ -12,6 +12,7 @@ use std::{
 
 const N: usize = 8192;
 const RADIUS: f64 = 4.;
+mod stack;
 
 // Ideal low-pass of a unit ramp minus that ramp, tapered over four samples.
 // Integrate sinc numerically once during setup; no special functions in the
@@ -103,11 +104,12 @@ struct Case {
     bin: i32,
     modulation: i32,
     third: f64,
+    origin: f64,
 }
 
 impl Case {
     fn coordinate(self, t: f64) -> (f64, f64) {
-        let phase = (0.137 + f64::from(self.bin) * t / N as f64).rem_euclid(1.);
+        let phase = (self.origin + f64::from(self.bin) * t / N as f64).rem_euclid(1.);
         let lfo = (TAU * f64::from(self.modulation) * t / N as f64).sin();
         let width = if self.third == 0. {
             0.26 + 0.18 * lfo
@@ -241,6 +243,7 @@ fn moving_pwm_junctions() {
                         bin,
                         modulation,
                         third,
+                        origin: 0.137,
                     },
                     &kernel,
                 );
