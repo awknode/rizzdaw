@@ -5,6 +5,7 @@ use super::{Controller, Page, Palette, Studio};
 #[cfg(test)]
 use rizz_core::PPQ;
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
+use rizz_engine::music::{pattern::Scale, scale};
 use rizzdaw_rune::controller::{MidiNote, MidiTransform};
 use rune::{El, FileDialogOptions, Tx, el};
 use std::cell::Cell;
@@ -44,6 +45,7 @@ struct NotesTiers {
     rows: u8,
     /// Left edge of the optional pair of pitch zoom buttons.
     pitch_controls: Option<f32>,
+    key_controls: bool,
 }
 
 /// Visible slice of the roll: `zoom` bars starting at `bar`, pitches
@@ -747,11 +749,33 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     target.is_some_and(|index| choose_note(s, tx, index))
 }
 
-fn pitch(key: u8) -> String {
+fn pitch_class(key: u8) -> &'static str {
     let names = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
-    format!("{}{}", names[(key % 12) as usize], (key / 12) as i8 - 1)
+    names[(key % 12) as usize]
+}
+
+fn pitch(key: u8) -> String {
+    format!("{}{}", pitch_class(key), (key / 12) as i8 - 1)
+}
+
+fn cycle_key(s: &mut Studio, source: &Arc<Clip>, root: u8, scale: Scale, tonic: bool) {
+    let next = if tonic {
+        ((root + 1) % 12, scale)
+    } else {
+        (
+            root,
+            match scale {
+                Scale::Chromatic => Scale::Major,
+                Scale::Major => Scale::Minor,
+                Scale::Minor => Scale::Dorian,
+                Scale::Dorian => Scale::Pentatonic,
+                Scale::Pentatonic => Scale::Chromatic,
+            },
+        )
+    };
+    batch::edit_selection(s, source, |ctl, _| ctl.set_midi_key(source, next.0, next.1));
 }
 
 // ---------- Toolbar composite ----------
@@ -886,6 +910,10 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         let rows = visible_rows(s);
         items.push(("notes-pitch-out".to_owned(), rows < row_limit(tiers)));
         items.push(("notes-pitch-in".to_owned(), rows > 12));
+    }
+    if tiers.key_controls {
+        items.push(("notes-scale".to_owned(), true));
+        items.push(("notes-scale-root".to_owned(), true));
     }
     let selected = selected_note_index(s, clip);
     if selected.is_some() {
@@ -1256,6 +1284,10 @@ fn activate_toolbar_parameterized(s: &mut Studio, tx: &mut Tx, key: &str) -> boo
         batch::snap(s, &clip, *strength);
         return true;
     }
+    if matches!(key, "notes-scale" | "notes-scale-root") {
+        cycle_key(s, &clip, grid.root, grid.scale, key == "notes-scale-root");
+        return true;
+    }
     if let Some(rest) = key.strip_prefix("notes-grid-") {
         let Ok(step) = rest.parse::<i64>() else {
             return true;
@@ -1551,6 +1583,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         narrow,
         slim,
         pitch_controls: (!cramped && w >= pitch_x + 124. * u).then_some(pitch_x),
+        // The combined pitch controls finish at 1168 logical points.
+        key_controls: w >= 1280. * u,
         rows: if cramped {
             12
         } else if compact {
@@ -1983,6 +2017,36 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         }
     }
 
+    if tiers.key_controls {
+        let (root, scale) = (grid.root, grid.scale);
+        let face = match scale {
+            Scale::Chromatic => "Key off",
+            Scale::Major => "Maj",
+            Scale::Minor => "Min",
+            Scale::Dorian => "Dor",
+            Scale::Pentatonic => "Pent",
+        };
+        for (key, name, x, width, tonic) in [
+            ("notes-scale", face, 1176., 54., false),
+            ("notes-scale-root", pitch_class(root), 1234., 36., true),
+        ] {
+            let source = clip.clone();
+            let control = p
+                .control(key, name, width, scale != Scale::Chromatic, move |s| {
+                    cycle_key(s, &source, root, scale, tonic);
+                })
+                .label(if tonic {
+                    format!("Key center {} · advance one semitone", pitch_class(root))
+                } else {
+                    format!("Scale {scale:?} · cycle highlights, keep all pitches editable")
+                });
+            toolbar = toolbar.child(
+                toolbar_wire(control, key, cursor_key.as_deref() == Some(key), p.accent)
+                    .absolute(x * u, 48. * u),
+            );
+        }
+    }
+
     // The viewport shows `zoom` bars of `cols` columns each and the visible
     // pitch rows; every position below derives from that visible slice
     // while note identity stays in absolute ticks and keys, so scrolling and
@@ -2218,6 +2282,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // first/last C is nudged inside the grid. Rows run bottom to top.
     let label_h = 18. * u;
     let mut label_bottom = top + row_h * f32::from(rows);
+    let highlighted: [bool; 12] = std::array::from_fn(|class| {
+        grid.scale != Scale::Chromatic && scale::contains(class as u8, grid.root, grid.scale.into())
+    });
     for col in 0..vis_cols {
         let x = left + cell_w * col as f32;
         let in_bar = col % cols;
@@ -2295,7 +2362,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             } else if coverage < 1. {
                 p.bg.mix(p.dim, coverage * 0.18)
             } else {
-                p.panel.mix(
+                let row_bg = if highlighted[usize::from(key % 12)] {
+                    p.panel
+                        .mix(p.accent, if key % 12 == grid.root { 0.16 } else { 0.08 })
+                } else {
+                    p.panel
+                };
+                row_bg.mix(
                     p.dim,
                     if bar_start {
                         0.22
@@ -2635,6 +2708,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let swept = outside.clone();
     panel = panel.child(
         el().key("roll-right-margin")
+            .role("group")
+            .label("Outside the piano roll")
             .size(w - left - edge, row_h * f32::from(rows))
             .absolute(left + edge, top)
             .hover_fill(p.dim.alpha(0.15))

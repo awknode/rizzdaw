@@ -210,6 +210,9 @@ fn pitch_labels_use_octaves_until_rows_fit_a_full_line() -> anyhow::Result<()> {
 #[test]
 fn toolbar_model_matches_rendered_tree_at_every_tier() -> anyhow::Result<()> {
     for (w, h) in [
+        (1280., 620.),
+        (1279., 620.),
+        (1920., 1080.),
         (1100., 620.),
         (1000., 620.),
         (740., 520.),
@@ -238,6 +241,8 @@ fn toolbar_model_matches_rendered_tree_at_every_tier() -> anyhow::Result<()> {
         assert!(tree.contains("notes-snap-100"));
         assert_eq!(tree.contains("notes-import"), w >= 850.);
         assert_eq!(tree.contains("notes-export"), w >= 850.);
+        assert_eq!(tree.contains("notes-scale"), w >= 1280.);
+        assert_eq!(tree.contains("notes-scale-root"), w >= 1280.);
 
         // A formerly active Import must not strand the cursor after shrinking.
         rt.update(|s, tx| {

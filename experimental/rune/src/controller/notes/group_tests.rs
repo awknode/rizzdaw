@@ -42,6 +42,32 @@ fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn scale_key_preserves_trimmed_archives_and_reopens_without_retiming() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 550 - BAR)?;
+    ctl.slip_clip(id, 250)?;
+    let source = clip(&ctl, id);
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    let original = DocumentController::midi_grid(&source)?;
+    assert!(ctl.set_midi_key(&source, 12, Scale::Major).is_err());
+    ctl.set_midi_key(&source, original.root, original.scale)?;
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    ctl.set_midi_key(&source, 11, Scale::Dorian)?;
+    assert!(ctl.set_midi_key(&source, 4, Scale::Minor).is_err());
+    let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+    let published = clip(&reopened, id);
+    let grid = DocumentController::midi_grid(&published)?;
+    assert_eq!((grid.root, grid.scale), (11, Scale::Dorian));
+    assert_eq!(grid.notes, original.notes);
+    assert_eq!(reopened.midi_window(&published), 250..800);
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    Ok(())
+}
+
+#[test]
 fn repeat_notes_preflights_last_release_doubles_and_stationary_attacks() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 1600 - BAR)?;

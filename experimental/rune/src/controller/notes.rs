@@ -17,7 +17,7 @@ use rizz_core::time::TICKS_PER_BAR as BAR;
 use rizz_core::{Clip, ClipId, Document, MediaId, Passthrough, Ticks, TimeMap, Track, TrackId};
 use rizz_engine::{
     CompileIssueKind, DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, compile,
-    freeze, inspire::Tone,
+    freeze, inspire::Tone, music::pattern::Scale,
 };
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use serde_json::{Value, json};
@@ -93,6 +93,8 @@ pub struct Grid {
     pub bars: i64,
     pub step: i64,
     pub tone: &'static str,
+    pub root: u8,
+    pub scale: Scale,
     pub notes: Vec<Note>,
     fields: Value,
 }
@@ -101,6 +103,8 @@ impl Grid {
     fn write(mut self, clip: &Clip) -> Result<Arc<Clip>> {
         let midi = &mut self.fields[PATTERN]["midi"];
         midi["step"] = json!(self.step);
+        midi["root"] = json!(self.root);
+        midi["scale"] = json!(self.scale);
         midi["notes"] = json!(self.notes);
         self.fields.sort_all_objects();
         let raw = self.fields.to_string();
@@ -237,6 +241,8 @@ fn decode(fields: Value) -> Option<Grid> {
     let bars = midi["bars"].as_i64()?;
     let step = midi["step"].as_i64()?;
     let tone: Tone = serde_json::from_value(midi["tone"].clone()).ok()?;
+    let root = midi["root"].as_u64()?;
+    let scale = serde_json::from_value(midi["scale"].clone()).ok()?;
     let rows = midi["notes"].as_array()?;
     if recipe.as_object()?.len() != 3
         || recipe["version"].as_u64()? != 1
@@ -244,12 +250,9 @@ fn decode(fields: Value) -> Option<Grid> {
         || midi.as_object()?.len() != 7
         || midi["version"].as_u64()? != 1
         || !(1..=MAX_BARS).contains(&bars)
-        || midi["root"].as_u64()? >= 12
+        || root >= 12
         || !STEPS.contains(&step)
-        || !matches!(
-            midi["scale"].as_str()?,
-            "Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic"
-        )
+        || !midi["scale"].is_string()
         || rows.len() > MAX_NOTES
     {
         return None;
@@ -271,6 +274,8 @@ fn decode(fields: Value) -> Option<Grid> {
         bars,
         step,
         tone: tone.name(),
+        root: root as u8,
+        scale,
         notes,
         fields,
     })
@@ -764,6 +769,18 @@ impl DocumentController {
                     .context("Transpose would exceed MIDI pitch range")?;
             }
             Ok(semitones != 0 && !grid.notes.is_empty())
+        })
+    }
+
+    /// Visual guide only. Keep the complete pattern, including hidden notes.
+    pub fn set_midi_key(&mut self, source: &Arc<Clip>, root: u8, scale: Scale) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        ensure!(root < 12, "Key center must be a pitch class");
+        self.change_midi(source, "Set MIDI key", |grid| {
+            let changed = (grid.root, grid.scale) != (root, scale);
+            grid.root = root;
+            grid.scale = scale;
+            Ok(changed)
         })
     }
 

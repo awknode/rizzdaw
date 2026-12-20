@@ -4,7 +4,10 @@ use rune::{Mods, PhysicalInput, Runtime};
 use std::sync::Arc;
 
 fn selected_pair() -> anyhow::Result<Runtime<Studio>> {
-    let mut rt = studio_runtime()?;
+    select_pair_in(studio_runtime()?)
+}
+
+fn select_pair_in(mut rt: Runtime<Studio>) -> anyhow::Result<Runtime<Studio>> {
     rt.frame(0.);
     let before = rt.state.song.doc().clone();
     rt.click(&cell_key(&rt.state, 64, 240));
@@ -37,6 +40,43 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
         .iter()
         .map(|n| (n.key, n.start, n.duration, n.velocity))
         .collect()
+}
+
+#[test]
+fn scale_key_keeps_group_and_chromatic_input_after_draft_blur() -> anyhow::Result<()> {
+    use super::Scale;
+    let mut rt = select_pair_in(super::tests::studio_runtime_sized(1280., 620.)?)?;
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let original = published(&rt.state);
+    let key_of = |s: &Studio| {
+        let grid = Controller::midi_grid(current(s).unwrap()).unwrap();
+        (grid.root, grid.scale)
+    };
+    assert_eq!(key_of(&rt.state), (6, Scale::Minor));
+    rt.click("notes-length");
+    rt.frame(0.016);
+    rt.paste("78");
+    rt.frame(0.016);
+    rt.click("notes-scale");
+    rt.frame(0.016);
+    assert!(rt.find("notes-length-entry").is_none());
+    assert_eq!(key_of(&rt.state), (6, Scale::Dorian));
+    assert_pair_selected(&rt.state);
+    rt.update(|s, tx| {
+        s.notes.toolbar_cursor = Some("notes-scale-root".into());
+        tx.focus("notes-toolbar", true);
+    });
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(key_of(&rt.state), (7, Scale::Dorian));
+    assert_pair_selected(&rt.state);
+    assert_eq!(published(&rt.state), original);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 2);
+    // C sharp is outside G Dorian. Highlighting never snaps the click.
+    rt.click(&cell_key(&rt.state, 61, 0));
+    rt.frame(0.016);
+    assert_eq!(published(&rt.state).last(), Some(&(61, 0, 240, 96)));
+    Ok(())
 }
 
 #[test]
