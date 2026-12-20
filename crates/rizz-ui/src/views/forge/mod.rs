@@ -754,11 +754,10 @@ impl Editor {
         let Some(assessment) = self.replacement_confirmation.pending_view().cloned() else {
             return;
         };
-        ui.end_row();
         ui.separator();
         let title = ui.colored_label(theme::WARNING, RichText::new(&assessment.title).strong());
         describe(title, &assessment.title, &assessment.accessibility_text);
-        let body = ui.label(&assessment.body);
+        let body = ui.add(egui::Label::new(&assessment.body).wrap());
         describe(
             body,
             "Preset replacement consequences",
@@ -808,6 +807,7 @@ impl Editor {
 
     fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
         card(ui, "PRESETS", |ui| {
+            let mut replacement_confirmation_context = None;
             ui.horizontal_wrapped(|ui| {
                 let narrow = ui.available_width() < 540.;
                 let wide = ui.available_width() >= 900.;
@@ -1041,7 +1041,18 @@ impl Editor {
                                                         ui.ctx(),
                                                         picker_id.with("popup"),
                                                     ),
-                                                    Ok(false) => {}
+                                                    Ok(false) => {
+                                                        if self
+                                                            .replacement_confirmation
+                                                            .pending_view()
+                                                            .is_some()
+                                                        {
+                                                            egui::Popup::close_id(
+                                                                ui.ctx(),
+                                                                picker_id.with("popup"),
+                                                            );
+                                                        }
+                                                    }
                                                     Err(error) => self.error = Some(error),
                                                 }
                                             }
@@ -1112,7 +1123,7 @@ impl Editor {
                         &view.status_accessibility,
                     );
                 }
-                self.show_replacement_confirmation(ui, draft, Some(picker_id), escape_pressed);
+                replacement_confirmation_context = Some((picker_id, escape_pressed));
                 if self.custom_preset_capture {
                     ui.separator();
                     ui.end_row();
@@ -1164,6 +1175,9 @@ impl Editor {
                     }
                 }
             });
+            if let Some((picker_id, escape_pressed)) = replacement_confirmation_context {
+                self.show_replacement_confirmation(ui, draft, Some(picker_id), escape_pressed);
+            }
         });
         self.instrument_overview(ui, draft, inputs.waveform);
         let macros = draft.mappings(inputs.mappings).to_vec();

@@ -4915,6 +4915,11 @@ fn dirty_draft_replacement_confirmation_cancel_restores_row_focus_without_mutati
     );
     assert!(h.query_all_by_label("Keep current sound").count() > 0);
     assert!(h.query_all_by_label("Replace current sound").count() > 0);
+    assert_eq!(
+        h.query_all_by_label("Study 002").count(),
+        0,
+        "pending confirmation must not remain underneath the preset picker rows"
+    );
 
     h.get_by_label("Keep current sound").click();
     h.run_steps(4);
