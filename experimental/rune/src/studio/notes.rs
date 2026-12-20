@@ -530,6 +530,62 @@ fn cycle_inversion(s: &mut Studio) {
     }
 }
 
+// The archived release, played duration and first whole transport tick
+// after playback need not agree when the clip is slipped or cut.
+fn release_readout(s: &Studio, clip: &Clip, note: MidiNote) -> (String, String) {
+    let written = note.start + note.duration;
+    let Some(placement) = s.song.ctl.midi_placement(clip) else {
+        return (
+            "No clock".into(),
+            format!("Written release {written} · playback clock unavailable"),
+        );
+    };
+    let Some(frames) = placement.scheduled_frames(note.start, note.duration) else {
+        return (
+            format!("Off {written} · hidden"),
+            format!("Written release {written} · outside the played clip · 0 frames"),
+        );
+    };
+    let short = placement
+        .played(note.start, note.duration)
+        .is_some_and(|(_, partial)| partial);
+    let count = (frames.end - frames.start) as u64;
+    let rate = u64::from(s.song.ctl.render_rate());
+    let tenths = (count * 10_000 + rate / 2) / rate;
+    let ms = format!("{}.{} ms", tenths / 10, tenths % 10);
+    let cut = if short { " · cut" } else { "" };
+    let tick = placement
+        .release_tick(note.start, note.duration)
+        .map_or_else(|| "—".into(), |t| t.to_string());
+    let face = format!("Off {written}{cut} · {ms} · song {tick}");
+    let detail = format!(
+        "Written release {written}{cut} · played {count} frames ({ms}) · exclusive end frame {} · next song tick {tick}",
+        frames.end
+    );
+    (face, detail)
+}
+
+// Spell nonmembers from their nearest scale degree. A tie is a flat of
+// the next degree, including the wrapped tonic above the last interval.
+fn degree_label(root: u8, mode: Scale, key: u8) -> Option<String> {
+    if mode == Scale::Chromatic {
+        return None;
+    }
+    let steps = scale::Scale::from(mode).intervals();
+    let offset = (key % 12 + 12 - root % 12) % 12;
+    Some(match steps.binary_search(&offset) {
+        Ok(i) => (i + 1).to_string(),
+        Err(i) => {
+            let upper = steps.get(i).copied().unwrap_or(12);
+            if upper - offset <= offset - steps[i - 1] {
+                format!("♭{}", i % steps.len() + 1)
+            } else {
+                format!("♯{i}")
+            }
+        }
+    })
+}
+
 /// Default to the first fully playable tick, including sub-tick source slips.
 fn step_tick(s: &Studio, clip: &Arc<Clip>) -> i64 {
     let window = s.song.ctl.midi_window(clip);
@@ -2535,6 +2591,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .clamp(top, top + row_h * f32::from(rows) - label_h);
                 if label_y + label_h <= label_bottom + 0.01 {
                     label_bottom = label_y;
+                    if let Some(degree) = degree_label(grid.root, grid.scale, key) {
+                        let color = if degree == "1" { p.accent } else { p.dim };
+                        panel = panel.child(
+                            p.label(degree, 10., 650., color)
+                                .key(format!("roll-degree-{key}"))
+                                .size(20. * u, label_h)
+                                .truncate()
+                                .absolute(2. * u, label_y),
+                        );
+                    }
                     panel = panel.child(
                         p.label(
                             pitch(key),
@@ -2547,9 +2613,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                             },
                         )
                         .key(format!("roll-row-label-{key}"))
-                        .size(44. * u, label_h)
+                        .size(42. * u, label_h)
                         .truncate()
-                        .absolute(19. * u, label_y),
+                        .absolute(23. * u, label_y),
                     );
                 }
             }
@@ -3312,6 +3378,19 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             768.
         } * u;
         let summary_w = (w - 314. * u - summary_x).max(0.);
+        let (release, detail) = release_readout(s, clip, n);
+        let release_w = w - 1174. * u;
+        if release_w >= 102. * u {
+            panel = panel.child(
+                p.label(release, 11., 600., p.dim)
+                    .key("roll-release")
+                    .label(detail.clone())
+                    .help(detail.clone())
+                    .size(release_w, 18. * u)
+                    .truncate()
+                    .absolute(760. * u, y + 6. * u),
+            );
+        }
         panel = panel.child(
             p.label(
                 if summary_w < 240. * u && s.notes.batch.multiple() {
@@ -3338,6 +3417,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 650.,
                 p.accent,
             )
+            .help(detail)
             .size(summary_w, 18. * u)
             .truncate()
             .absolute(summary_x, y - 30. * u),
@@ -4705,6 +4785,68 @@ mod tests {
         assert!(Arc::ptr_eq(&trimmed, rt.state.song.doc()));
         assert_eq!(step_grid(&rt.state).notes, notes);
         Ok(())
+    }
+
+    #[test]
+    fn roll_release_follows_the_played_sample_window_and_preserves_the_recipe() -> anyhow::Result<()>
+    {
+        let mut rt = step_runtime()?;
+        let clip = current(&rt.state).unwrap().clone();
+        let grid = step_grid(&rt.state);
+        let note = grid.notes[0];
+        assert_eq!(
+            release_readout(&rt.state, &clip, note).0,
+            "Off 600 · 187.5 ms · song 15960"
+        );
+        rt.state
+            .song
+            .ctl
+            .trim_clip(clip.id(), rizz_core::edit::TrimEdge::End, -480)?;
+        rt.state.song.ctl.slip_clip(clip.id(), 360)?;
+        let slipped = current(&rt.state).unwrap().clone();
+        let before = rt.state.song.doc().clone();
+        let (face, detail) = release_readout(&rt.state, &slipped, note);
+        assert_eq!(face, "Off 600 · cut · 125.0 ms · song 15600");
+        assert!(detail.contains("6000 frames") && detail.contains("end frame 390000"));
+        let hidden = MidiNote {
+            duration: 120,
+            ..note
+        };
+        assert_eq!(
+            release_readout(&rt.state, &slipped, hidden).0,
+            "Off 360 · hidden"
+        );
+        rt.frame(0.);
+        rt.click("notes-edge");
+        rt.settle_all();
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("roll-release")
+                    && e.text.as_deref() == Some(face.as_str()))
+        );
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(step_grid(&rt.state).notes, grid.notes);
+        Ok(())
+    }
+
+    #[test]
+    fn roll_degrees_wrap_the_tonic_and_keep_pitches_distinct() {
+        assert_eq!(degree_label(0, Scale::Chromatic, 60), None);
+        assert_eq!(degree_label(6, Scale::Minor, 65).as_deref(), Some("♭1"));
+        assert_eq!(degree_label(6, Scale::Minor, 66).as_deref(), Some("1"));
+        assert_eq!(
+            degree_label(0, Scale::Pentatonic, 65).as_deref(),
+            Some("♯3")
+        );
+        for root in 0..12 {
+            for mode in [Scale::Major, Scale::Minor, Scale::Dorian, Scale::Pentatonic] {
+                let labels: std::collections::BTreeSet<_> = (0..12)
+                    .filter_map(|key| degree_label(root, mode, key))
+                    .collect();
+                assert_eq!(labels.len(), 12);
+            }
+        }
     }
 
     #[test]
