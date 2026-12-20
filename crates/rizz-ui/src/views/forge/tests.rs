@@ -770,6 +770,177 @@ fn matrix_exact_choices_depth_and_removal_use_canonical_route_state() {
     assert_eq!(h.state().1.routes()[0]["depth"], json!(0.));
 }
 
+fn matrix_inspection_fixture() -> Draft {
+    Draft::new(
+        Target {
+            track: TrackId::new(),
+            slot: DeviceId::new(),
+            revision: 14,
+        },
+        json!({
+            "version":1,
+            "set":{
+                "matrix.1.depth":0.75,
+                "matrix.5.depth":0.375,
+            },
+            "route":[
+                {"slot":8,"source":"key","dest":"osc1.pos","depth":-0.2},
+                {"slot":5,"source":"macro2","via":"macro1","dest":"filter1.cutoff","depth":-0.1},
+                {"slot":1,"source":"lfo1","via":"env1","dest":"filter1.cutoff","depth":0.32},
+            ]
+        }),
+    )
+    .unwrap()
+}
+
+fn matrix_inspection_harness() -> Harness<'static, (Editor, Draft)> {
+    Harness::builder()
+        .with_size(vec2(1280., 1100.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(ui, draft, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                matrix_inspection_fixture(),
+            ),
+        )
+}
+
+#[test]
+fn matrix_destination_inspection_jumps_without_reordering_or_mutating_routes() {
+    let mut h = matrix_inspection_harness();
+    h.run_steps(4);
+    h.get_by_label(
+        "Inspect by destination · 3 routes across 2 destinations · matrix order unchanged",
+    );
+    h.get_by_label("filter1.cutoff · 2 routes");
+    h.get_by_label("osc1.pos · 1 route");
+    h.get_by_label("row 2 · macro2 via macro1 · effective -0.250 · preset -0.100");
+    let before_patch = h.state().1.patch().clone();
+    let before_revision = h.state().1.edit_revision();
+
+    h.get_by_label(
+        "Matrix inspection · slot 5 · jump to canonical matrix row 2 for filter1.cutoff",
+    )
+    .click();
+    h.run_steps(5);
+
+    assert!(h.get_by_label("Matrix slot 5 · Source").is_focused());
+    assert_eq!(h.state().1.patch(), &before_patch);
+    assert_eq!(h.state().1.edit_revision(), before_revision);
+    assert_eq!(
+        h.state()
+            .1
+            .routes()
+            .iter()
+            .map(|route| route["slot"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![8, 5, 1]
+    );
+    assert_eq!(h.state().1.patch()["set"]["matrix.5.depth"], json!(0.375));
+}
+
+#[test]
+fn forge_matrix_inspection_capture() {
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+
+    let Some(path) = std::env::var_os("RIZZ_FORGE_MATRIX_INSPECTION_CAPTURE") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(path);
+    assert!(folder.is_absolute());
+    std::fs::create_dir(&folder).expect("choose a fresh capture directory");
+    for (width, height, name) in [(1280., 1100., "wide"), (420., 3000., "compact")] {
+        let renderer = WgpuTestRenderer::from_render_state(create_render_state(
+            default_wgpu_setup(),
+            egui_wgpu::RendererOptions::PREDICTABLE,
+        ));
+        let mut h = Harness::builder()
+            .with_size(vec2(width, height))
+            .with_step_dt(1. / 60.)
+            .with_context_setup(theme::install)
+            .renderer(renderer)
+            .build_ui_state(
+                move |ui, (editor, draft): &mut (Editor, Draft)| {
+                    editor.show(ui, draft, Inputs::default());
+                },
+                (
+                    Editor {
+                        page: Page::Mod,
+                        ..Editor::default()
+                    },
+                    matrix_inspection_fixture(),
+                ),
+            );
+        h.event(egui::Event::PointerGone);
+        h.run_steps(10);
+        let frame = h.render().expect("Forge matrix inspection snapshot");
+        frame
+            .save(folder.join(format!("matrix-inspection-{name}.png")))
+            .unwrap();
+        if name == "wide" {
+            h.get_by_label(
+                "Matrix inspection · slot 5 · jump to canonical matrix row 2 for filter1.cutoff",
+            )
+            .click();
+            h.run_steps(5);
+            let frame = h.render().expect("Forge matrix inspection jump snapshot");
+            frame
+                .save(folder.join("matrix-inspection-jump-focus-wide.png"))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn matrix_remove_recovers_keyboard_focus_without_losing_remaining_overrides() {
+    let mut h = matrix_inspection_harness();
+    h.run_steps(4);
+
+    h.get_by_label("Matrix slot 5 · Remove route").focus();
+    h.run_steps(2);
+    assert!(h.get_by_label("Matrix slot 5 · Remove route").is_focused());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(5);
+    assert!(h.get_by_label("Matrix slot 8 · Remove route").is_focused());
+    assert_eq!(
+        h.state()
+            .1
+            .routes()
+            .iter()
+            .map(|route| route["slot"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![1, 8]
+    );
+    assert!(h.state().1.patch()["set"].get("matrix.5.depth").is_none());
+    assert_eq!(h.state().1.patch()["set"]["matrix.1.depth"], json!(0.75));
+    assert_eq!(
+        h.state()
+            .1
+            .routes()
+            .iter()
+            .find(|route| route["slot"] == json!(1))
+            .map(|route| route["via"].clone()),
+        Some(json!("env1"))
+    );
+
+    h.key_press(egui::Key::Enter);
+    h.run_steps(5);
+    assert!(h.get_by_label("Matrix slot 1 · Remove route").is_focused());
+    assert_eq!(h.state().1.routes().len(), 1);
+
+    h.key_press(egui::Key::Enter);
+    h.run_steps(5);
+    assert!(h.get_by_label("Matrix slot 1 · Add route").is_focused());
+    assert!(h.state().1.routes().is_empty());
+    assert!(h.state().1.patch()["set"].get("matrix.1.depth").is_none());
+}
+
 #[test]
 fn matrix_modulation_range_reference_exposes_clipped_and_inverted_states() {
     let target = Target {

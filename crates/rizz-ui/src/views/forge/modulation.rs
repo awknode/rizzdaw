@@ -9,8 +9,13 @@ use crate::vm::forge::{
         LfoRatePatternView, LfoScalarView, lfo_section_required_height, lfo_section_view,
     },
     matrix::{
-        MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonView,
-        MatrixChoiceView, MatrixDepthView, matrix_section_required_height, matrix_section_view,
+        MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonAction,
+        MatrixButtonView, MatrixChoiceView, MatrixDepthView, matrix_section_required_height,
+        matrix_section_view,
+    },
+    matrix_inspection::{
+        matrix_add_focus_id, matrix_destination_inspection_view, matrix_removal_focus_recovery,
+        matrix_row_field_focus_id, matrix_row_remove_focus_id,
     },
     modulation::{RatePatternEdit, divisions},
 };
@@ -698,6 +703,27 @@ impl Editor {
         });
     }
 
+    fn consume_matrix_pending_focus(&mut self, ui: &Ui, response: &egui::Response, focus_id: &str) {
+        let frame = ui.ctx().cumulative_frame_nr();
+        let expired = self
+            .matrix_pending_focus
+            .as_ref()
+            .is_some_and(|(set_frame, _)| frame > set_frame + 2);
+        if expired {
+            self.matrix_pending_focus = None;
+            return;
+        }
+        let matches = self
+            .matrix_pending_focus
+            .as_ref()
+            .is_some_and(|(set_frame, id)| frame > *set_frame && id == focus_id);
+        if matches {
+            response.request_focus();
+            response.scroll_to_me(None);
+            self.matrix_pending_focus = None;
+        }
+    }
+
     fn matrix_choice_control(
         &mut self,
         ui: &mut Ui,
@@ -726,10 +752,15 @@ impl Editor {
                 }
             })
             .response;
-        describe(
+        let response = describe(
             response,
             &lane.accessibility_label,
             &lane.accessibility_help,
+        );
+        self.consume_matrix_pending_focus(
+            ui,
+            &response,
+            &matrix_row_field_focus_id(slot, lane.field),
         );
         if let Some(wire) = picked {
             self.error = d.set_route_field(slot, lane.field, wire.as_str()).err();
@@ -745,12 +776,111 @@ impl Editor {
                 )
             })
             .inner;
-        describe(
+        let response = describe(
             response,
             &button.accessibility_label,
             &button.accessibility_help,
-        )
-        .clicked()
+        );
+        let focus_id = match button.action {
+            MatrixButtonAction::RemoveRoute => matrix_row_remove_focus_id(button.slot),
+            MatrixButtonAction::AddRoute => matrix_add_focus_id(button.slot),
+        };
+        self.consume_matrix_pending_focus(ui, &response, &focus_id);
+        response.clicked()
+    }
+
+    fn remove_matrix_route(&mut self, ui: &Ui, d: &mut Draft, before_slots: &[u64], slot: u64) {
+        self.error = d.set_route_present(slot, false).err();
+        if self.error.is_some() {
+            return;
+        }
+        let after_slots = d
+            .routes()
+            .iter()
+            .filter_map(|route| route["slot"].as_u64())
+            .collect::<Vec<_>>();
+        match matrix_removal_focus_recovery(
+            before_slots,
+            slot,
+            &after_slots,
+            d.first_free_route_slot(),
+        ) {
+            Ok(recovery) => {
+                self.matrix_pending_focus =
+                    recovery.map(|recovery| (ui.ctx().cumulative_frame_nr(), recovery.focus_id));
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn matrix_destination_inspection(&mut self, ui: &mut Ui, d: &Draft) {
+        let view = match matrix_destination_inspection_view(d) {
+            Ok(view) => view,
+            Err(error) => {
+                ui.colored_label(theme::WARNING, error);
+                return;
+            }
+        };
+        if view.total_route_count == 0 {
+            return;
+        }
+        ui.add_space(4.);
+        describe(
+            ui.colored_label(
+                theme::TEXT_DIM,
+                format!("Inspect by destination · {}", view.status_text),
+            ),
+            "Matrix destination inspection status",
+            &view.accessibility_status,
+        );
+        for group in &view.groups {
+            describe(
+                ui.colored_label(
+                    AQUA,
+                    format!(
+                        "{} · {} {}",
+                        group.destination,
+                        group.route_count,
+                        if group.route_count == 1 {
+                            "route"
+                        } else {
+                            "routes"
+                        }
+                    ),
+                ),
+                &format!("Matrix inspection destination {}", group.destination),
+                &format!(
+                    "{} {} modulate {}. Entries are read-only and keep their original matrix row order targets.",
+                    group.route_count,
+                    if group.route_count == 1 {
+                        "route"
+                    } else {
+                        "routes"
+                    },
+                    group.destination
+                ),
+            );
+            for entry in &group.entries {
+                ui.horizontal_wrapped(|ui| {
+                    describe(
+                        ui.colored_label(LILAC, &entry.display_text),
+                        &format!("Matrix inspection slot {}", entry.slot),
+                        &entry.accessibility_text,
+                    );
+                    let response = describe(
+                        ui.button(&entry.jump_label),
+                        &entry.jump_accessibility_label,
+                        &entry.accessibility_text,
+                    );
+                    if response.clicked() {
+                        self.matrix_pending_focus = Some((
+                            ui.ctx().cumulative_frame_nr(),
+                            entry.jump_target.first_focus_id.clone(),
+                        ));
+                    }
+                });
+            }
+        }
     }
 
     fn matrix(&mut self, ui: &mut Ui, d: &mut Draft) {
@@ -803,7 +933,9 @@ impl Editor {
                         apply_matrix_depth_accessibility(ui, &row.depth);
                         matrix_depth_detail(ui, &row.depth, row.depth_detail_bounds.width);
                         if self.matrix_button(ui, &row.remove) {
-                            self.error = d.set_route_present(row.slot, false).err();
+                            let before_slots =
+                                view.rows.iter().map(|row| row.slot).collect::<Vec<_>>();
+                            self.remove_matrix_route(ui, d, &before_slots, row.slot);
                         }
                     });
                 } else {
@@ -822,7 +954,9 @@ impl Editor {
                         apply_matrix_depth_accessibility(ui, &row.depth);
                         matrix_depth_detail(ui, &row.depth, row.depth_detail_bounds.width);
                         if self.matrix_button(ui, &row.remove) {
-                            self.error = d.set_route_present(row.slot, false).err();
+                            let before_slots =
+                                view.rows.iter().map(|row| row.slot).collect::<Vec<_>>();
+                            self.remove_matrix_route(ui, d, &before_slots, row.slot);
                         }
                     });
                 }
@@ -836,5 +970,6 @@ impl Editor {
                 }
             });
         }
+        self.matrix_destination_inspection(ui, d);
     }
 }

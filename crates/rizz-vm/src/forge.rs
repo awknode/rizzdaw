@@ -21,6 +21,7 @@ pub mod lfo;
 pub mod macro_base;
 pub mod macro_strip;
 pub mod matrix;
+pub mod matrix_inspection;
 pub mod modulation;
 pub mod oscillator;
 pub mod peak;

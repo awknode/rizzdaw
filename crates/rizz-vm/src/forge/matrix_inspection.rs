@@ -1,0 +1,367 @@
+//! Host-neutral destination inspection and focus-recovery contracts for the
+//! modulation matrix.
+//!
+//! Inspection is read-only evidence over the live draft. Hosts own pixels,
+//! scrolling, native focus objects and activation input; these contracts own
+//! canonical grouping, original-row jump targets and deterministic focus
+//! recovery after route deletion.
+
+use super::Draft;
+use super::matrix::{MATRIX_SECTION_MAX_ROWS, MatrixButtonAction};
+use super::modulation::{
+    RouteField, destinations, modulation_depth_accessibility_text, modulation_depth_display_text,
+};
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+/// Stable semantic focus identity for the first control in a matrix row.
+pub fn matrix_row_first_focus_id(slot: u64) -> String {
+    matrix_row_field_focus_id(slot, RouteField::Source)
+}
+
+/// Stable semantic focus identity for a matrix row source/via/destination field.
+pub fn matrix_row_field_focus_id(slot: u64, field: RouteField) -> String {
+    let field = match field {
+        RouteField::Source => "source",
+        RouteField::Via => "via",
+        RouteField::Destination => "destination",
+    };
+    format!("matrix.{slot}.{field}")
+}
+
+/// Stable semantic focus identity for a matrix row's remove action.
+pub fn matrix_row_remove_focus_id(slot: u64) -> String {
+    format!("matrix.{slot}.remove")
+}
+
+/// Stable semantic focus identity for the add-route action in a free slot.
+pub fn matrix_add_focus_id(slot: u64) -> String {
+    format!("matrix.{slot}.add")
+}
+
+/// Stable semantic focus identity for the inspection jump action returning to
+/// an occupied matrix slot.
+pub fn matrix_inspection_jump_focus_id(slot: u64) -> String {
+    format!("matrix.inspect.{slot}.jump")
+}
+
+/// Canonical jump target for returning from destination inspection to the
+/// original matrix row. `row_index` is zero-based canonical matrix-row order;
+/// focus orders match the row-major matrix section contract.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MatrixRowJumpTarget {
+    pub slot: u64,
+    pub row_index: usize,
+    pub row_number: usize,
+    pub first_focus_id: String,
+    pub remove_focus_id: String,
+    pub first_focus_order: usize,
+    pub remove_focus_order: usize,
+}
+
+fn sorted_route_positions(draft: &Draft) -> Result<BTreeMap<u64, usize>, String> {
+    let mut slots = Vec::new();
+    for route in draft.routes() {
+        slots.push(
+            route["slot"]
+                .as_u64()
+                .ok_or("Forge matrix route slot is unavailable")?,
+        );
+    }
+    slots.sort_unstable();
+    let mut positions = BTreeMap::new();
+    for (row_index, slot) in slots.iter().copied().enumerate() {
+        if positions.insert(slot, row_index).is_some() {
+            return Err(format!("Duplicate matrix route slot {slot}"));
+        }
+    }
+    Ok(positions)
+}
+
+fn jump_target_from_positions(
+    positions: &BTreeMap<u64, usize>,
+    slot: u64,
+) -> Result<MatrixRowJumpTarget, String> {
+    let row_index = positions
+        .get(&slot)
+        .copied()
+        .ok_or_else(|| format!("Matrix slot {slot} is not occupied"))?;
+    Ok(MatrixRowJumpTarget {
+        slot,
+        row_index,
+        row_number: row_index + 1,
+        first_focus_id: matrix_row_first_focus_id(slot),
+        remove_focus_id: matrix_row_remove_focus_id(slot),
+        first_focus_order: row_index * 5 + 1,
+        remove_focus_order: row_index * 5 + 5,
+    })
+}
+
+/// Resolve the original canonical matrix row for an occupied slot. This is a
+/// pure lookup: it does not reorder routes, alter via assignments, touch depth
+/// overrides or otherwise mutate the draft.
+pub fn matrix_row_jump_target(draft: &Draft, slot: u64) -> Result<MatrixRowJumpTarget, String> {
+    jump_target_from_positions(&sorted_route_positions(draft)?, slot)
+}
+
+/// One read-only route row inside a destination inspection group.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixDestinationInspectionEntry {
+    pub slot: u64,
+    pub source: String,
+    pub via: Option<String>,
+    pub destination: String,
+    pub base_depth: f64,
+    pub effective_depth: f64,
+    pub depth_overridden: bool,
+    pub display_text: String,
+    pub accessibility_text: String,
+    pub jump_label: String,
+    pub jump_accessibility_label: String,
+    pub jump_focus_id: String,
+    pub jump_focus_order: usize,
+    pub jump_target: MatrixRowJumpTarget,
+}
+
+/// Routes grouped under one canonical destination. Groups are presented in
+/// canonical destination-descriptor order; entries remain in matrix-slot order.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixDestinationInspectionGroup {
+    pub destination: String,
+    pub route_count: usize,
+    pub entries: Vec<MatrixDestinationInspectionEntry>,
+}
+
+/// Complete read-only destination inspection model. This presentation may be
+/// grouped differently from the matrix rows, but every entry carries its
+/// original canonical row target so hosts can jump back without reordering the
+/// matrix or reconstructing route state.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MatrixDestinationInspectionView {
+    pub total_route_count: usize,
+    pub occupied_destination_count: usize,
+    pub groups: Vec<MatrixDestinationInspectionGroup>,
+    pub status_text: String,
+    pub accessibility_status: String,
+}
+
+/// Construct read-only destination inspection groups from live draft routes.
+/// The result is evidence/order information only; calling it cannot mutate or
+/// reorder the underlying patch.
+pub fn matrix_destination_inspection_view(
+    draft: &Draft,
+) -> Result<MatrixDestinationInspectionView, String> {
+    let positions = sorted_route_positions(draft)?;
+    let total_route_count = positions.len();
+    for route in draft.routes() {
+        let destination = route["dest"]
+            .as_str()
+            .ok_or("Forge matrix route destination is unavailable")?;
+        if !destinations()
+            .iter()
+            .any(|descriptor| descriptor.key == destination)
+        {
+            return Err(format!(
+                "Forge matrix route destination {destination} is unavailable"
+            ));
+        }
+    }
+
+    let mut groups = Vec::new();
+    let mut inspection_sequence = 0usize;
+    let inspection_base_order =
+        total_route_count * 5 + usize::from(draft.first_free_route_slot().is_some());
+    for descriptor in destinations() {
+        let rows = draft.routes_to(descriptor.key);
+        if rows.is_empty() {
+            continue;
+        }
+        let mut entries = Vec::with_capacity(rows.len());
+        for row in rows {
+            inspection_sequence += 1;
+            let jump_target = jump_target_from_positions(&positions, row.slot)?;
+            let depth_text =
+                modulation_depth_display_text(row.base_depth, row.depth, row.depth_overridden);
+            let source_text = row.via.map_or_else(
+                || row.source.to_owned(),
+                |via| format!("{} via {via}", row.source),
+            );
+            let display_text = format!(
+                "row {} · {source_text} · {depth_text}",
+                jump_target.row_number
+            );
+            let depth_accessibility = modulation_depth_accessibility_text(
+                row.base_depth,
+                row.depth,
+                row.depth_overridden,
+            );
+            let accessibility_text = format!(
+                "Matrix slot {}, canonical matrix row {}: {} modulates {} with {}. Jump returns to canonical matrix row {} without reordering routes.",
+                row.slot,
+                jump_target.row_number,
+                source_text,
+                row.destination,
+                depth_accessibility,
+                jump_target.row_number,
+            );
+            let jump_label = format!("Jump to row {}", jump_target.row_number);
+            let jump_accessibility_label = format!(
+                "Matrix inspection · slot {} · jump to canonical matrix row {} for {}",
+                row.slot, jump_target.row_number, row.destination
+            );
+            entries.push(MatrixDestinationInspectionEntry {
+                slot: row.slot,
+                source: row.source.into(),
+                via: row.via.map(str::to_owned),
+                destination: row.destination.into(),
+                base_depth: row.base_depth,
+                effective_depth: row.depth,
+                depth_overridden: row.depth_overridden,
+                display_text,
+                accessibility_text,
+                jump_label,
+                jump_accessibility_label,
+                jump_focus_id: matrix_inspection_jump_focus_id(row.slot),
+                jump_focus_order: inspection_base_order + inspection_sequence,
+                jump_target,
+            });
+        }
+        groups.push(MatrixDestinationInspectionGroup {
+            destination: descriptor.key.into(),
+            route_count: entries.len(),
+            entries,
+        });
+    }
+    let inspected: usize = groups.iter().map(|group| group.route_count).sum();
+    if inspected != total_route_count {
+        return Err(format!(
+            "matrix destination inspection omitted routes: {inspected} of {total_route_count}"
+        ));
+    }
+    let occupied_destination_count = groups.len();
+    let plural = |count: usize, singular: &str, plural: &str| {
+        format!("{} {}", count, if count == 1 { singular } else { plural })
+    };
+    let status_text = if total_route_count == 0 {
+        "No modulation routes to inspect".into()
+    } else {
+        format!(
+            "{} across {} · matrix order unchanged",
+            plural(total_route_count, "route", "routes"),
+            plural(occupied_destination_count, "destination", "destinations"),
+        )
+    };
+    let accessibility_status = format!(
+        "{status_text}. Destination inspection is read-only; route entries keep original matrix row jump targets."
+    );
+    Ok(MatrixDestinationInspectionView {
+        total_route_count,
+        occupied_destination_count,
+        groups,
+        status_text,
+        accessibility_status,
+    })
+}
+
+/// Deterministic focus target after removing a route whose remove action had
+/// focus. The next surviving row's remove action is preferred; at the end the
+/// previous surviving row is used, and deleting the only row lands on Add
+/// route. This avoids both focus loss and an arbitrary jump to the top.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MatrixRemovalFocusRecovery {
+    pub focus_id: String,
+    pub action: MatrixButtonAction,
+    pub slot: u64,
+    pub row_index: Option<usize>,
+    pub focus_order: usize,
+}
+
+fn canonical_slots(slots: &[u64], label: &str) -> Result<Vec<u64>, String> {
+    let mut sorted = slots.to_vec();
+    sorted.sort_unstable();
+    for (index, slot) in sorted.iter().copied().enumerate() {
+        if slot == 0 || slot as usize > MATRIX_SECTION_MAX_ROWS {
+            return Err(format!("{label} contains invalid matrix slot {slot}"));
+        }
+        if index > 0 && sorted[index - 1] == slot {
+            return Err(format!("{label} contains duplicate matrix slot {slot}"));
+        }
+    }
+    Ok(sorted)
+}
+
+/// Compute removal focus recovery from canonical before/after slot sets. The
+/// helper rejects any result that is not exactly `before - removed = after`,
+/// so hosts cannot silently reorder or substitute rows while recovering focus.
+pub fn matrix_removal_focus_recovery(
+    before_slots: &[u64],
+    removed_slot: u64,
+    after_slots: &[u64],
+    add_slot: Option<u64>,
+) -> Result<Option<MatrixRemovalFocusRecovery>, String> {
+    let before = canonical_slots(before_slots, "before matrix slots")?;
+    let after = canonical_slots(after_slots, "after matrix slots")?;
+    if removed_slot == 0 || removed_slot as usize > MATRIX_SECTION_MAX_ROWS {
+        return Err(format!("invalid removed matrix slot {removed_slot}"));
+    }
+    if !before.contains(&removed_slot) {
+        return Err(format!(
+            "removed matrix slot {removed_slot} was not occupied"
+        ));
+    }
+    if after.contains(&removed_slot) {
+        return Err(format!(
+            "removed matrix slot {removed_slot} remains occupied"
+        ));
+    }
+    let expected_after: Vec<_> = before
+        .iter()
+        .copied()
+        .filter(|slot| *slot != removed_slot)
+        .collect();
+    if after != expected_after {
+        return Err(
+            "matrix removal changed route membership instead of removing exactly one row".into(),
+        );
+    }
+    if let Some(add_slot) = add_slot {
+        if add_slot == 0 || add_slot as usize > MATRIX_SECTION_MAX_ROWS {
+            return Err(format!("invalid matrix add slot {add_slot}"));
+        }
+        if after.contains(&add_slot) {
+            return Err(format!("matrix add slot {add_slot} is occupied"));
+        }
+    }
+
+    let target_slot = after
+        .iter()
+        .copied()
+        .find(|slot| *slot > removed_slot)
+        .or_else(|| {
+            after
+                .iter()
+                .rev()
+                .copied()
+                .find(|slot| *slot < removed_slot)
+        });
+    if let Some(slot) = target_slot {
+        let row_index = after
+            .iter()
+            .position(|candidate| *candidate == slot)
+            .ok_or("matrix removal focus target row is unavailable")?;
+        return Ok(Some(MatrixRemovalFocusRecovery {
+            focus_id: matrix_row_remove_focus_id(slot),
+            action: MatrixButtonAction::RemoveRoute,
+            slot,
+            row_index: Some(row_index),
+            focus_order: row_index * 5 + 5,
+        }));
+    }
+    Ok(add_slot.map(|slot| MatrixRemovalFocusRecovery {
+        focus_id: matrix_add_focus_id(slot),
+        action: MatrixButtonAction::AddRoute,
+        slot,
+        row_index: None,
+        focus_order: after.len() * 5 + 1,
+    }))
+}

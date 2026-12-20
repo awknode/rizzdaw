@@ -120,6 +120,7 @@ pub struct Editor {
     draft_compare: DraftCompare,
     pending_compare_restore_focus: bool,
     pending_compare_entry_focus: bool,
+    matrix_pending_focus: Option<(u64, String)>,
     sound: sound::Cache,
     direct_drag: Option<DirectDrag>,
     rotary_transactions: HashMap<String, forge_control::ScalarTransaction>,
