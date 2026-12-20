@@ -377,7 +377,7 @@ fn peak_indicator_unavailable_state_is_accessible_and_reset_disabled() {
     let indicator = h.get_by_label("Measured output peak indicator, measurement unavailable");
     let help = indicator.accesskit_node().description().unwrap();
     assert!(help.contains("host is not supplying output levels"));
-    assert!(help.contains("clipping measurement unavailable"));
+    assert!(help.contains("sample clipping measurement unavailable"));
     assert!(help.contains("No patch inference is substituted"));
     let reset = h.get_by_label("Reset held measured output peak");
     assert!(reset.accesskit_node().is_disabled());
@@ -388,43 +388,92 @@ fn peak_indicator_measured_hold_over_reset_and_full_scale_are_read_only() {
     let mut h = peak_harness(1280.);
     h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();
     h.run_steps(3);
-    let indicator = h.get_by_label("Measured output peak indicator, within full scale");
+    let indicator = h.get_by_label(
+        "Measured output peak indicator, sample within full scale, true peak measurement unavailable",
+    );
     let initial_help = indicator.accesskit_node().description().unwrap();
-    assert!(initial_help.contains("held peak -6.0 dBFS"));
-    assert!(initial_help.contains("clipping idle since reset"));
+    assert!(initial_help.contains("held sample peak -6.0 dBFS"));
+    assert!(initial_help.contains("sample clipping idle since reset"));
 
     h.state_mut().2 = OutputLevelMeasurement::new(1.412_537_5, 0.25).ok();
     h.run_steps(2);
     h.state_mut().2 = OutputLevelMeasurement::new(0.25, 0.2).ok();
     h.run_steps(3);
-    let indicator = h.get_by_label("Measured output peak indicator, over full scale");
+    let indicator = h.get_by_label(
+        "Measured output peak indicator, sample over full scale, true peak measurement unavailable",
+    );
     let help = indicator.accesskit_node().description().unwrap();
-    assert!(help.contains("Current left -12.0 dBFS"));
-    assert!(help.contains("held peak +3.0 dBFS"));
-    assert!(help.contains("clipping held since reset"));
+    assert!(help.contains("current left -12.0 dBFS"));
+    assert!(help.contains("held sample peak +3.0 dBFS"));
+    assert!(help.contains("sample clipping held since reset"));
     assert!(help.contains("does not alter audio"));
 
     h.get_by_label("Reset held measured output peak").focus();
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    let reset_indicator = h.get_by_label("Measured output peak indicator, within full scale");
+    let reset_indicator = h.get_by_label(
+        "Measured output peak indicator, sample within full scale, true peak measurement unavailable",
+    );
     assert!(
         reset_indicator
             .accesskit_node()
             .description()
             .unwrap()
-            .contains("clipping idle since reset")
+            .contains("sample clipping idle since reset")
     );
 
     h.state_mut().2 = OutputLevelMeasurement::new(1., 1.).ok();
     h.run_steps(3);
-    let full_scale = h.get_by_label("Measured output peak indicator, at full scale");
+    let full_scale = h.get_by_label(
+        "Measured output peak indicator, sample at full scale, true peak measurement unavailable",
+    );
     assert!(
         full_scale
             .accesskit_node()
             .description()
             .unwrap()
-            .contains("clipping idle since reset")
+            .contains("sample clipping idle since reset")
+    );
+    assert!(h.state().1.patch()["set"].get("output").is_none());
+}
+
+#[test]
+fn peak_indicator_true_peak_is_separate_from_sample_peak_and_missing_evidence() {
+    let mut h = peak_harness(1280.);
+    h.state_mut().2 = OutputLevelMeasurement::new_with_true_peak(0.75, 0.5, 1.023_292_9, 0.5).ok();
+    h.run_steps(3);
+    let indicator = h.get_by_label(
+        "Measured output peak indicator, sample within full scale, true peak over full scale",
+    );
+    let help = indicator.accesskit_node().description().unwrap();
+    assert!(help.contains("Sample peak status within full scale"));
+    assert!(help.contains("sample clipping idle since reset"));
+    assert!(help.contains("True peak current left +0.2 dBTP"));
+    assert!(help.contains("True peak status over full scale"));
+
+    h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();
+    h.run_steps(3);
+    let help = h
+        .get_by_label(
+            "Measured output peak indicator, sample within full scale, true peak over full scale",
+        )
+        .accesskit_node()
+        .description()
+        .unwrap();
+    assert!(help.contains("True peak current measurement is unavailable"));
+    assert!(help.contains("held true peak +0.2 dBTP"));
+
+    h.get_by_label("Reset held measured output peak").click();
+    h.run_steps(3);
+    let reset = h.get_by_label(
+        "Measured output peak indicator, sample within full scale, true peak measurement unavailable",
+    );
+    assert!(
+        reset
+            .accesskit_node()
+            .description()
+            .unwrap()
+            .contains("no intersample overload inference is substituted")
     );
     assert!(h.state().1.patch()["set"].get("output").is_none());
 }
@@ -439,7 +488,9 @@ fn peak_indicator_continues_host_measurement_history_while_page_is_hidden() {
     h.run_steps(2);
     h.state_mut().0.page = Page::Instrument;
     h.run_steps(3);
-    h.get_by_label("Measured output peak indicator, over full scale");
+    h.get_by_label(
+        "Measured output peak indicator, sample over full scale, true peak measurement unavailable",
+    );
 }
 
 #[test]
@@ -447,7 +498,9 @@ fn peak_indicator_compact_width_keeps_reset_accessible() {
     let mut h = peak_harness(360.);
     h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();
     h.run_steps(3);
-    h.get_by_label("Measured output peak indicator, within full scale");
+    h.get_by_label(
+        "Measured output peak indicator, sample within full scale, true peak measurement unavailable",
+    );
     let reset = h.get_by_label("Reset held measured output peak");
     assert!(!reset.accesskit_node().is_disabled());
 }

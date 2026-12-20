@@ -2566,7 +2566,34 @@ fn scoped_browser_clear_restores_selection_and_named_activation_rejects_stale_ro
 
 #[test]
 fn peak_indicator_vectors_cover_measurement_hold_reset_overrange_and_unavailable_states() {
-    vectors::validate_peak_indicator_vectors().unwrap();
+    let report = vectors::validate_peak_indicator_vectors().unwrap();
+    assert_eq!(
+        report.quiet_true_peak_status,
+        super::peak::PeakIndicatorStatus::Unavailable
+    );
+    assert_eq!(
+        report.quiet_true_value_text,
+        "true peak measurement unavailable"
+    );
+    assert_eq!(
+        report.true_within_status,
+        super::peak::PeakIndicatorStatus::WithinFullScale
+    );
+    assert_eq!(
+        report.true_over_sample_status,
+        super::peak::PeakIndicatorStatus::WithinFullScale
+    );
+    assert_eq!(
+        report.true_over_status,
+        super::peak::PeakIndicatorStatus::OverFullScale
+    );
+    assert!(report.true_over_positions_valid);
+    assert!(report.sample_clip_ignores_true_over);
+    assert!(report.true_missing_does_not_erase_held);
+    assert!(report.true_reset_clears_history);
+    assert!(report.invalid_true_negative_rejected);
+    assert!(report.invalid_true_nonfinite_rejected);
+    assert!(report.invalid_true_input_preserved_state);
 }
 
 #[test]

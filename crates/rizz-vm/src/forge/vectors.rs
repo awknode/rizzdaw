@@ -5221,6 +5221,9 @@ pub struct PeakIndicatorVectorReport {
     pub quiet_clipping_text: &'static str,
     pub quiet_status_text: String,
     pub quiet_value_text: String,
+    pub quiet_true_peak_status: PeakIndicatorStatus,
+    pub quiet_true_value_text: String,
+    pub quiet_accessibility_label: String,
     pub over_then_low_status: PeakIndicatorStatus,
     pub over_then_low_clipping: super::peak::ClippingHoldState,
     pub over_then_low_clipping_text: &'static str,
@@ -5235,6 +5238,18 @@ pub struct PeakIndicatorVectorReport {
     pub full_scale_status: PeakIndicatorStatus,
     pub full_scale_clipping: super::peak::ClippingHoldState,
     pub full_scale_status_text: String,
+    pub true_within_status: PeakIndicatorStatus,
+    pub true_within_value_text: String,
+    pub true_over_sample_status: PeakIndicatorStatus,
+    pub true_over_status: PeakIndicatorStatus,
+    pub true_over_value_text: String,
+    pub true_over_positions_valid: bool,
+    pub sample_clip_ignores_true_over: bool,
+    pub true_missing_does_not_erase_held: bool,
+    pub true_reset_clears_history: bool,
+    pub invalid_true_negative_rejected: bool,
+    pub invalid_true_nonfinite_rejected: bool,
+    pub invalid_true_input_preserved_state: bool,
     pub invalid_negative_rejected: bool,
     pub invalid_nonfinite_rejected: bool,
     pub invalid_input_preserved_state: bool,
@@ -5259,7 +5274,7 @@ pub struct PeakIndicatorVectorReport {
 pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, String> {
     use super::peak::{
         OutputLevelMeasurement, OutputPeakMeter, PeakIndicatorStatus, peak_indicator_frame,
-        peak_indicator_required_height, peak_indicator_view,
+        peak_indicator_required_height, peak_indicator_view, peak_meter_position,
     };
 
     let compact_height = peak_indicator_required_height(true);
@@ -5270,6 +5285,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     if initial_compact.status != PeakIndicatorStatus::Unavailable
         || initial_compact.reset.enabled
         || initial_compact.value_text != "no host output levels supplied"
+        || initial_compact.true_value_text != "true peak measurement unavailable"
+        || initial_compact.true_peak_status != PeakIndicatorStatus::Unavailable
         || !initial_compact.frame.compact
         || initial_expanded.frame.compact
     {
@@ -5289,9 +5306,13 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let quiet_value_text = quiet_view.value_text.clone();
     if quiet_status != PeakIndicatorStatus::WithinFullScale
         || quiet_view.clipping != super::peak::ClippingHoldState::Idle
-        || quiet_view.clipping_text != "clip idle"
-        || quiet_status_text != "held -6.0 dBFS · within full scale"
-        || quiet_value_text != "now L -6.0 dBFS · R -12.0 dBFS · held -6.0 dBFS"
+        || quiet_view.clipping_text != "sample clip idle"
+        || quiet_status_text != "sample held -6.0 dBFS · within full scale"
+        || quiet_value_text != "sample L -6.0 · R -12.0 · held -6.0 dBFS"
+        || quiet_view.true_peak_status != PeakIndicatorStatus::Unavailable
+        || quiet_view.true_value_text != "true peak measurement unavailable"
+        || quiet_view.accessibility_label
+            != "Measured output peak indicator, sample within full scale, true peak measurement unavailable"
     {
         return Err(format!(
             "quiet peak text mismatch: {quiet_status:?} {quiet_status_text} / {quiet_value_text}"
@@ -5304,8 +5325,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let over_latch_survives_lower_current = over_then_low.status
         == PeakIndicatorStatus::OverFullScale
         && over_then_low.clipping == super::peak::ClippingHoldState::Clipping
-        && over_then_low.clipping_text == "clip held"
-        && over_then_low.value_text.contains("now L -12.0 dBFS")
+        && over_then_low.clipping_text == "sample clip held"
+        && over_then_low.value_text.contains("sample L -12.0")
         && over_then_low.value_text.contains("held +3.0 dBFS");
     if !over_latch_survives_lower_current {
         return Err(format!(
@@ -5318,7 +5339,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let reset_view = peak_indicator_view(&meter, 300., compact_height)?;
     let reset_cleared_over_latch = reset_view.status == PeakIndicatorStatus::WithinFullScale
         && reset_view.clipping == super::peak::ClippingHoldState::Idle
-        && reset_view.status_text == "held -12.0 dBFS · within full scale";
+        && reset_view.status_text == "sample held -12.0 dBFS · within full scale";
     if !reset_cleared_over_latch {
         return Err(format!(
             "peak reset did not clear held over state: {:?} {}",
@@ -5349,7 +5370,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let full_scale_view = peak_indicator_view(&meter, 300., compact_height)?;
     if full_scale_view.status != PeakIndicatorStatus::AtFullScale
         || full_scale_view.clipping != super::peak::ClippingHoldState::Idle
-        || full_scale_view.status_text != "held +0.0 dBFS · at full scale"
+        || full_scale_view.status_text != "sample held +0.0 dBFS · at full scale"
     {
         return Err(format!(
             "full-scale peak state mismatch: {:?} {}",
@@ -5357,14 +5378,110 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         ));
     }
 
+    let mut true_meter = OutputPeakMeter::default();
+    true_meter.observe(OutputLevelMeasurement::new_with_true_peak(
+        0.5, 0.25, 0.56, 0.28,
+    )?)?;
+    let true_within_view = peak_indicator_view(&true_meter, 300., compact_height)?;
+    let true_within_status = true_within_view.true_peak_status;
+    let true_within_value_text = true_within_view.true_value_text.clone();
+    if true_within_status != PeakIndicatorStatus::WithinFullScale
+        || true_within_value_text != "true L -5.0 · R -11.1 · held -5.0 dBTP · within full scale"
+        || !true_within_view.current_true_peak_available
+        || !true_within_view.held_true_peak_available
+    {
+        return Err(format!(
+            "true-peak within text mismatch: {true_within_status:?} {true_within_value_text}"
+        ));
+    }
+
+    true_meter.observe(OutputLevelMeasurement::new_with_true_peak(
+        0.75,
+        0.5,
+        1.023_292_9,
+        0.5,
+    )?)?;
+    let true_over_view = peak_indicator_view(&true_meter, 300., compact_height)?;
+    let true_over_positions_valid = true_over_view.current_true_peak_available
+        && true_over_view.held_true_peak_available
+        && (true_over_view.current_left_true_position - peak_meter_position(1.023_292_9)).abs()
+            < 1e-6
+        && (true_over_view.held_true_position - peak_meter_position(1.023_292_9)).abs() < 1e-6
+        && true_over_view.full_scale_position < true_over_view.held_true_position;
+    let sample_clip_ignores_true_over = true_over_view.status
+        == PeakIndicatorStatus::WithinFullScale
+        && true_over_view.clipping == super::peak::ClippingHoldState::Idle
+        && true_over_view.true_peak_status == PeakIndicatorStatus::OverFullScale
+        && true_over_view.true_peak_over_range;
+    if !sample_clip_ignores_true_over || !true_over_positions_valid {
+        return Err(format!(
+            "true-peak over/sample separation mismatch: {:?} {:?} {}",
+            true_over_view.status, true_over_view.true_peak_status, true_over_view.true_value_text
+        ));
+    }
+
+    true_meter.observe(OutputLevelMeasurement::new(0.5, 0.25)?)?;
+    let true_missing_view = peak_indicator_view(&true_meter, 300., compact_height)?;
+    let true_missing_does_not_erase_held = !true_missing_view.current_true_peak_available
+        && true_missing_view.held_true_peak_available
+        && true_missing_view
+            .true_value_text
+            .starts_with("true current unavailable · held +0.2 dBTP")
+        && true_missing_view.true_peak_status == PeakIndicatorStatus::OverFullScale;
+    if !true_missing_does_not_erase_held {
+        return Err(format!(
+            "missing current true peak erased held evidence: {}",
+            true_missing_view.true_value_text
+        ));
+    }
+
+    true_meter.reset_held();
+    let true_reset_view = peak_indicator_view(&true_meter, 300., compact_height)?;
+    let true_reset_clears_history = true_reset_view.true_peak_status
+        == PeakIndicatorStatus::Unavailable
+        && true_reset_view.true_value_text == "true peak measurement unavailable"
+        && !true_reset_view.true_peak_over_range;
+    if !true_reset_clears_history {
+        return Err("reset did not clear held true-peak evidence".into());
+    }
+
+    let before_invalid_true = true_meter;
+    let invalid_true_negative = OutputLevelMeasurement {
+        left_peak: 0.5,
+        right_peak: 0.25,
+        true_peak: Some(super::peak::OutputTruePeakMeasurement {
+            left_peak: -0.1,
+            right_peak: 0.5,
+        }),
+    };
+    let invalid_true_nonfinite = OutputLevelMeasurement {
+        left_peak: 0.5,
+        right_peak: 0.25,
+        true_peak: Some(super::peak::OutputTruePeakMeasurement {
+            left_peak: f32::NAN,
+            right_peak: 0.5,
+        }),
+    };
+    let invalid_true_negative_rejected = true_meter.observe(invalid_true_negative).is_err();
+    let invalid_true_nonfinite_rejected = true_meter.observe(invalid_true_nonfinite).is_err();
+    let invalid_true_input_preserved_state = true_meter == before_invalid_true;
+    if !invalid_true_negative_rejected
+        || !invalid_true_nonfinite_rejected
+        || !invalid_true_input_preserved_state
+    {
+        return Err("invalid true-peak input handling mismatch".into());
+    }
+
     let before_invalid = meter;
     let invalid_negative = OutputLevelMeasurement {
         left_peak: -0.1,
         right_peak: 0.5,
+        true_peak: None,
     };
     let invalid_nonfinite = OutputLevelMeasurement {
         left_peak: f32::NAN,
         right_peak: 0.5,
+        true_peak: None,
     };
     let invalid_negative_rejected = meter.observe(invalid_negative).is_err();
     let invalid_nonfinite_rejected = meter.observe(invalid_nonfinite).is_err();
@@ -5403,6 +5520,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         initial_compact.frame.status_bounds,
         initial_compact.frame.meter_bounds,
         initial_compact.frame.value_bounds,
+        initial_compact.frame.true_value_bounds,
         initial_compact.frame.reset_bounds,
     ];
     let overlaps = |a: LogicalRect, b: LogicalRect| {
@@ -5424,6 +5542,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         initial_expanded.frame.status_bounds,
         initial_expanded.frame.meter_bounds,
         initial_expanded.frame.value_bounds,
+        initial_expanded.frame.true_value_bounds,
         initial_expanded.frame.reset_bounds,
     ];
     let expanded_hit_geometry_valid = initial_expanded.reset.bounds.width >= 56.
@@ -5455,6 +5574,9 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         quiet_clipping_text: quiet_view.clipping_text,
         quiet_status_text,
         quiet_value_text,
+        quiet_true_peak_status: quiet_view.true_peak_status,
+        quiet_true_value_text: quiet_view.true_value_text.clone(),
+        quiet_accessibility_label: quiet_view.accessibility_label.clone(),
         over_then_low_status: over_then_low.status,
         over_then_low_clipping: over_then_low.clipping,
         over_then_low_clipping_text: over_then_low.clipping_text,
@@ -5469,6 +5591,18 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         full_scale_status: full_scale_view.status,
         full_scale_clipping: full_scale_view.clipping,
         full_scale_status_text: full_scale_view.status_text.clone(),
+        true_within_status,
+        true_within_value_text,
+        true_over_sample_status: true_over_view.status,
+        true_over_status: true_over_view.true_peak_status,
+        true_over_value_text: true_over_view.true_value_text.clone(),
+        true_over_positions_valid,
+        sample_clip_ignores_true_over,
+        true_missing_does_not_erase_held,
+        true_reset_clears_history,
+        invalid_true_negative_rejected,
+        invalid_true_nonfinite_rejected,
+        invalid_true_input_preserved_state,
         invalid_negative_rejected,
         invalid_nonfinite_rejected,
         invalid_input_preserved_state,
@@ -5483,7 +5617,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         reset_enabled_after_observe: quiet_view.reset.enabled,
         compact_hit_geometry_valid,
         expanded_hit_geometry_valid,
-        measurement_contract: "linear host-measured output peak magnitudes; read-only presentation; clipping hold is a measured-presentation latch; no resonance threshold, gain change, audio callback or patch inference",
+        measurement_contract: "linear host-measured output sample/true peak magnitudes; sample peaks use dBFS and optional true peaks use dBTP; missing measurements remain explicitly unavailable; clipping hold is a measured sample-presentation latch; no resonance threshold, gain change, audio callback or patch inference",
     })
 }
 

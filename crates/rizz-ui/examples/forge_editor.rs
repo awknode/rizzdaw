@@ -32,6 +32,7 @@ use serde_json::Value;
 enum OutputFixture {
     Unavailable,
     Within,
+    TruePeakOver,
     OverPulse,
     FullScale,
 }
@@ -173,6 +174,9 @@ impl App {
         match self.output_fixture {
             OutputFixture::Unavailable => None,
             OutputFixture::Within => OutputLevelMeasurement::new(0.5, 0.25).ok(),
+            OutputFixture::TruePeakOver => {
+                OutputLevelMeasurement::new_with_true_peak(0.75, 0.5, 1.023_292_9, 0.5).ok()
+            }
             OutputFixture::OverPulse if pulse_active => {
                 OutputLevelMeasurement::new(1.412_537_5, 0.25).ok()
             }
@@ -219,6 +223,11 @@ impl eframe::App for App {
                 "Unavailable",
             );
             ui.selectable_value(&mut self.output_fixture, OutputFixture::Within, "Within");
+            ui.selectable_value(
+                &mut self.output_fixture,
+                OutputFixture::TruePeakOver,
+                "True over",
+            );
             ui.selectable_value(
                 &mut self.output_fixture,
                 OutputFixture::OverPulse,

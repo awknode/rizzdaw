@@ -145,14 +145,23 @@ impl Editor {
             let lane_height = ((meter_rect.height() - lane_gap - 8.) * 0.5).max(3.);
             let top = meter_rect.top() + 4.;
             let lanes = [
-                (top, view.current_left_position, AQUA),
+                (
+                    top,
+                    view.current_left_position,
+                    AQUA,
+                    view.current_left_true_position,
+                    view.held_left_true_position,
+                ),
                 (
                     top + lane_height + lane_gap,
                     view.current_right_position,
                     LILAC,
+                    view.current_right_true_position,
+                    view.held_right_true_position,
                 ),
             ];
-            for (lane_top, position, color) in lanes {
+            let true_color = status_color(view.true_peak_status);
+            for (lane_top, position, color, current_true, held_true) in lanes {
                 let lane = egui::Rect::from_min_size(
                     pos2(meter_rect.left() + 3., lane_top),
                     vec2((meter_rect.width() - 6.).max(1.), lane_height),
@@ -171,6 +180,36 @@ impl Editor {
                             },
                         ),
                     );
+                }
+                let lane_center_y = lane.center().y;
+                if view.held_true_peak_available {
+                    let x = meter_rect.left() + meter_rect.width() * held_true.clamp(0., 1.);
+                    let radius = 4.;
+                    let points = vec![
+                        pos2(x, lane_center_y - radius),
+                        pos2(x + radius, lane_center_y),
+                        pos2(x, lane_center_y + radius),
+                        pos2(x - radius, lane_center_y),
+                    ];
+                    painter.add(egui::Shape::closed_line(
+                        points,
+                        Stroke::new(1.2, true_color),
+                    ));
+                }
+                if view.current_true_peak_available {
+                    let x = meter_rect.left() + meter_rect.width() * current_true.clamp(0., 1.);
+                    let radius = 2.4;
+                    let points = vec![
+                        pos2(x, lane_center_y - radius),
+                        pos2(x + radius, lane_center_y),
+                        pos2(x, lane_center_y + radius),
+                        pos2(x - radius, lane_center_y),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(
+                        points,
+                        true_color.gamma_multiply(0.9),
+                        Stroke::NONE,
+                    ));
                 }
             }
             let left_held_x = meter_rect.left() + meter_rect.width() * view.held_left_position;
@@ -195,6 +234,14 @@ impl Editor {
             &view.value_text,
             theme::mono(10.),
             theme::TEXT,
+        );
+        let true_value_rect = logical_rect(outer.min, view.frame.true_value_bounds);
+        painter.text(
+            true_value_rect.left_center() + vec2(10., 0.),
+            Align2::LEFT_CENTER,
+            &view.true_value_text,
+            theme::mono(10.),
+            status_color(view.true_peak_status),
         );
         let reset_rect = logical_rect(outer.min, view.reset.bounds);
         let reset_response = ui
