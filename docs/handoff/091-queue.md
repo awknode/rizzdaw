@@ -10,7 +10,7 @@ Use each input independently on a compatible branch successor; report actual sou
 | W | `f8053bafe23d2da66b9de05755a6b92098f614d4` combined release alignment, Room, bypass, stereo PWM and beat slicing trials |
 | P | `b15b109e2926cde41b91c491eb6d80440b441869` VST3 host tempo captions |
 | S | `a64d64eacaea4c056b1edaf845c94537e6e3b270` Windows chord inversion, degrees and release times |
-| O | `1f5f8df98296a1c68bf17b30f957032ea9307206` combined accent, chain rests, pitched slices, prepared PWM seams and corrected drain import |
+| O | `d7270177abcea32830ab3a46a2cdfab30a655886` task/rune-r7-editor only: selected vs rehearsal frame comparison |
 | J | `14bfa80dbc1a22f8ad41bcc95c2cb3d1c8cb8ba8` combined Studio, backward search, corrected fade clamp, floating focus and cue prefix |
 | B | `426c83a433a9cf4f63c2d8bc30e2ac74b354076b` stopped return isolation, slipped note reveal, Snap guard and linked search norms |
 | K | `b9018ffccf2aa89d55b383c15dc20957fa082c8f` combined route rank correction, worker cue tickets, gates and parallel drain |
@@ -169,7 +169,7 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | LX-CONVERGE-247 | ACTIVE | J | [Consolidate](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7895552951) one Baba and QA development input after production and functional gates. Keep X and all research out of the decision. | QA |
-| LX-LOOPGUARD-248 | READY | J | Add revision-bound readout of actual played selection vs rehearsal edges in Notes. Distinguish silently trimmed attacks from shortened tails and recheck after Undo without seeking. | QA |
+| LX-LOOPGAP-254 | READY | O | Locate the first selected attack or release not covered by the stored loop. Reveal it in the grid without seeking; preserve group, primary and step-entry position through scrolling. | QA |
 | LX-SPLITREAD-244 | READY | J+V | Integrate split fade preview into the combined arrangement with revision-bound confirmation, absolute sample lengths and matching committed offsets. | QA |
 | LX-WARPJOIN-253 | READY | X | Remove a phrase boundary with preconditions on both adjoining slices. Restore the downstream fractional edge exactly, reuse distant renders and verify split/join round trips on reverse stereo. | RE |
 | LX-KEYRAMP-250 | READY | X | Trace a detector on a ramped pre/post-fader key through a nested latency handover. Compare duck onset against a compensated independent key render and reject old detector state after a tap change. | RE |
