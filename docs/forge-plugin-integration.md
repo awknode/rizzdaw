@@ -388,6 +388,12 @@ Implemented and covered by the embedded host harness:
 - bit-exact host-to-shared-runtime comparison for identical pitch and explicit
   note ID overlap across channels through sustain, oldest-lane steals and
   untagged releases;
+- mixed-owner same-pitch release parity: editor audition user-range identity
+  `-1000` overlaps positive host identities 7/8 at pitch 60 on channel 15.
+  Simultaneous exact audition and first-host releases retire only their own
+  lanes, the second host owner remains audible, and four sequential render
+  blocks are bit-identical to the combined Studio lane projection without host
+  automation or patch mutation;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

@@ -22741,6 +22741,145 @@ fn matched_live_schedule_ids_pressure_sustain_and_peer_fingerprints() {
     eprintln!("wrote {path}");
 }
 
+fn direct_mixed_same_pitch_owner_reference() -> Stereo {
+    let mut banks = RecipeBanks::default();
+    let patch = banks.bind(&factory_patch()).unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+    let mut node = ForgeNode::prepare(map, patch, &[]).unwrap();
+    let audition_velocity = f32::from(rizz_vm::forge::touch::AUDITION_DEFAULT_VELOCITY) / 127.;
+    let schedules = vec![
+        (
+            0_i64,
+            vec![
+                LiveEvent {
+                    sample: 0,
+                    gate: LiveGate::NoteOn {
+                        lane: 0,
+                        key: 60,
+                        velocity: audition_velocity,
+                    },
+                },
+                LiveEvent {
+                    sample: 1,
+                    gate: LiveGate::NoteOn {
+                        lane: 1,
+                        key: 60,
+                        velocity: 0.9,
+                    },
+                },
+                LiveEvent {
+                    sample: 3,
+                    gate: LiveGate::NoteOn {
+                        lane: 2,
+                        key: 60,
+                        velocity: 0.6,
+                    },
+                },
+            ],
+        ),
+        (
+            256,
+            vec![
+                LiveEvent {
+                    sample: 0,
+                    gate: LiveGate::NoteOff { lane: 0 },
+                },
+                LiveEvent {
+                    sample: 0,
+                    gate: LiveGate::NoteOff { lane: 1 },
+                },
+            ],
+        ),
+        (512, vec![]),
+        (
+            768,
+            vec![LiveEvent {
+                sample: 5,
+                gate: LiveGate::NoteOff { lane: 2 },
+            }],
+        ),
+    ];
+    let mut all_left = Vec::new();
+    let mut all_right = Vec::new();
+    for (base, events) in schedules {
+        let positions: Vec<_> = (base..base + 256).collect();
+        let mut left = vec![0.; 256];
+        let mut right = vec![0.; 256];
+        node.render_live(&positions, &events, &mut left, &mut right, &mut ());
+        all_left.extend(left);
+        all_right.extend(right);
+    }
+    (all_left, all_right)
+}
+
+#[test]
+fn mixed_host_audition_same_pitch_owner_releases_match_combined_studio_projection() {
+    let rig = plugin_rig(256);
+    let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+    let view = recording_editor(&rig.plugin);
+    let audition = view
+        .test_audition_begin_latch()
+        .expect("mixed-owner audition hold must allocate");
+
+    let first_host_events = ComWrapper::new(Events(vec![
+        note_on_id_channel(1, 60, 7, 0.9, 15),
+        note_on_id_channel(3, 60, 8, 0.6, 15),
+    ]))
+    .to_com_ptr::<IEventList>()
+    .unwrap();
+    let first = process(&rig.processor, first_host_events.as_ptr(), 256);
+    assert_eq!(
+        lane_note_ids_for_channel(&rig.plugin, 60, 15),
+        [-1000, 7, 8],
+        "the audition and both host owners must hold distinct same-channel/same-pitch lanes"
+    );
+
+    assert!(view.test_audition_release_token(audition));
+    let second_host_events = ComWrapper::new(Events(vec![note_off_id_channel(0, 60, 7, 15)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let second = process(&rig.processor, second_host_events.as_ptr(), 256);
+    assert_eq!(
+        lane_note_ids_for_channel(&rig.plugin, 60, 15),
+        [8],
+        "simultaneous audition and first-host releases must leave the second host owner held"
+    );
+
+    let third = process(&rig.processor, null_mut(), 256);
+    assert_eq!(lane_note_ids_for_channel(&rig.plugin, 60, 15), [8]);
+    assert!(
+        third
+            .0
+            .iter()
+            .chain(third.1.iter())
+            .any(|sample| sample.abs() > 1e-6),
+        "the unreleased same-pitch host owner must still render after both other owners release"
+    );
+
+    let fourth_host_events = ComWrapper::new(Events(vec![note_off_id_channel(5, 60, 8, 15)]))
+        .to_com_ptr::<IEventList>()
+        .unwrap();
+    let fourth = process(&rig.processor, fourth_host_events.as_ptr(), 256);
+    assert!(lane_note_ids_for_channel(&rig.plugin, 60, 15).is_empty());
+
+    let plugin = (
+        [first.0, second.0, third.0, fourth.0].concat(),
+        [first.1, second.1, third.1, fourth.1].concat(),
+    );
+    assert_eq!(
+        stereo_bits(&plugin),
+        stereo_bits(&direct_mixed_same_pitch_owner_reference()),
+        "mixed host/audition owner releases diverged from the combined Studio lane projection"
+    );
+    assert!(rig.recorder.0.borrow().is_empty());
+    assert_eq!(
+        rig.plugin.control.lock().unwrap().patch_json,
+        patch_before,
+        "mixed-owner audition playback must not mutate the host patch"
+    );
+    rig.shutdown();
+}
+
 #[test]
 fn audition_exact_tokens_overlap_and_release_without_host_events() {
     let rig = plugin_rig(512);
