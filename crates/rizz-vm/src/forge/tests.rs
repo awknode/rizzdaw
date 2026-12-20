@@ -3255,7 +3255,8 @@ fn portable_bank_vectors_cover_identity_duplicates_provenance_and_favourites() {
     assert!(!report.invalid_recipe_import.can_import);
     assert!(report.absent_origin_import.can_import);
     assert_eq!(report.absent_origin_sound_digest.len(), 48);
-    assert!(report.valid_session_diagnostic_absent);
+    assert!(report.valid_exact_session_importable);
+    assert!(report.valid_legacy_session_importable);
 }
 
 #[test]

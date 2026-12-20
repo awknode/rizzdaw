@@ -8,13 +8,13 @@
 //! disambiguates duplicate display names, and classifies embedded patches as
 //! referenced, missing-reference or embedded-custom sounds. Import diagnostics
 //! classify unsupported versions, invalid recipes, absent origin metadata and
-//! malformed editor sessions without mutating the current sound. Everything
-//! here is control-thread presentation data; no DSP or synthesis behavior is
-//! duplicated.
+//! malformed portable session envelopes without mutating the current sound.
+//! Session recipe validation is host-neutral but caller-calibrated: consumers
+//! supply identities from their exact canonical recipe catalog, so this module
+//! does not duplicate or freeze synthesis revision data. Everything here is
+//! control-thread presentation data; no DSP or synthesis behavior is duplicated.
 
-use super::editor::SlotEditor;
 use super::{Draft, Mapping, Target, validate};
-use rizz_core::Track;
 use rizz_dsp::forge::params::DESCRIPTORS;
 use serde::Serialize;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -370,9 +370,9 @@ impl PortablePatch {
     }
 }
 
-/// Machine-stable category for portable Forge patch/session import
-/// diagnostics. These categories classify validation only; they do not define
-/// a container format or authorize mutation.
+/// Machine-stable category for portable Forge session import diagnostics.
+/// These categories classify validation only; they do not define a container
+/// format or authorize mutation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PortableImportIssueKind {
@@ -414,16 +414,16 @@ fn portable_import_issue(
     let (severity, visual_text, spoken) = match kind {
         PortableImportIssueKind::UnsupportedVersion => (
             PortableImportSeverity::Error,
-            "Unsupported Forge patch version · import blocked",
+            "Unsupported Forge session version · import blocked",
             format!(
-                "Unsupported portable Forge patch version. {detail}. Import is blocked; the current sound remains unchanged."
+                "Unsupported portable Forge session version. {detail}. Import is blocked; the current sound remains unchanged."
             ),
         ),
         PortableImportIssueKind::InvalidRecipe => (
             PortableImportSeverity::Error,
-            "Invalid Forge patch recipe · import blocked",
+            "Invalid Forge recipe · import blocked",
             format!(
-                "Invalid portable Forge patch recipe. {detail}. Import is blocked; the current sound remains unchanged."
+                "Invalid portable Forge recipe. {detail}. Import is blocked; the current sound remains unchanged."
             ),
         ),
         PortableImportIssueKind::AbsentOrigin => (
@@ -435,9 +435,9 @@ fn portable_import_issue(
         ),
         PortableImportIssueKind::MalformedSession => (
             PortableImportSeverity::Error,
-            "Malformed Forge editor session · import blocked",
+            "Malformed Forge session · import blocked",
             format!(
-                "Malformed Forge editor session. {detail}. Import is blocked; the current sound remains unchanged."
+                "Malformed portable Forge session. {detail}. Import is blocked; the current sound remains unchanged."
             ),
         ),
     };
@@ -452,45 +452,275 @@ fn portable_import_issue(
     }
 }
 
-/// Nonmutating diagnostic result for one portable patch payload. The decoded
-/// patch is available to consumers but omitted from serialized vector reports
+/// Maximum portable session envelope accepted by the shared diagnostic
+/// decoder. This mirrors the external adapter session budget and keeps hostile
+/// metadata bounded on the control thread.
+pub const PORTABLE_SESSION_JSON_LIMIT: usize = 192 * 1024;
+/// Number of normalized values in the host-neutral portable session parameter
+/// bank. The first seven positions are the live continuous Forge destinations;
+/// positions 7–13 are wheel, pressure, bend, sustain, all-notes-off, panic and
+/// program respectively. Numeric host parameter IDs remain host-owned.
+pub const PORTABLE_SESSION_PARAM_COUNT: usize = 14;
+const SESSION_WHEEL: usize = 7;
+const SESSION_BEND: usize = 9;
+const SESSION_PROGRAM: usize = 13;
+
+/// Caller-supplied canonical recipe identity. Hosts must provide this from the
+/// canonical recipe catalog for the exact code revision performing the import;
+/// the shared diagnostic contract deliberately does not duplicate or freeze
+/// recipe revisions inside `rizz-vm`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct PortableRecipeIdentity {
+    pub revision: u32,
+    pub catalog_version: u32,
+}
+
+/// Whether a portable session carried exact recipe identities or predates that
+/// identity object. Legacy sessions may import for compatibility, but hosts
+/// must not present them as proof of exact recipe-revision parity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortableSessionRecipeState {
+    Exact,
+    Legacy,
+}
+
+/// Validated portable session payload. The embedded patch remains
+/// self-contained; provenance and digests are presentation metadata only.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PortableSessionState {
+    pub patch_json: String,
+    pub params: [f64; PORTABLE_SESSION_PARAM_COUNT],
+    pub recipe_state: PortableSessionRecipeState,
+    pub provenance: Option<String>,
+    pub patch_digest: String,
+    pub sound_digest: String,
+}
+
+/// Nonmutating diagnostic result for one portable session payload. The decoded
+/// session is available to consumers but omitted from serialized vector reports
 /// so diagnostics do not duplicate the complete sound payload.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct PortablePatchImportReport {
+pub struct PortableSessionImportReport {
     #[serde(skip)]
-    patch: Option<PortablePatch>,
+    session: Option<PortableSessionState>,
     pub issues: Vec<PortableImportIssue>,
     pub can_import: bool,
 }
 
-impl PortablePatchImportReport {
-    pub fn patch(&self) -> Option<&PortablePatch> {
-        self.patch.as_ref()
+impl PortableSessionImportReport {
+    pub fn session(&self) -> Option<&PortableSessionState> {
+        self.session.as_ref()
     }
 
-    pub fn into_patch(self) -> Option<PortablePatch> {
-        self.patch
+    pub fn into_session(self) -> Option<PortableSessionState> {
+        self.session
     }
 }
 
-/// Classify portable patch JSON without mutating editor or host state. This
-/// uses the same strict duplicate-key decode and canonical patch validation
-/// as [`PortablePatch::decode_json`], but exposes stable machine categories
-/// for consistent host error presentation. Container envelopes remain
-/// host-owned and are not interpreted here.
-pub fn diagnose_portable_patch_import(bytes: &[u8]) -> PortablePatchImportReport {
-    let finish = |patch: Option<PortablePatch>, issues: Vec<PortableImportIssue>| {
-        let can_import = patch.is_some()
+fn normalized_program_position(index: usize) -> f64 {
+    let count = rizz_dsp::forge::presets::ALL.len();
+    if count <= 1 {
+        0.
+    } else {
+        index as f64 / (count - 1) as f64
+    }
+}
+
+fn portable_session_params(patch: &Value) -> [f64; PORTABLE_SESSION_PARAM_COUNT] {
+    let mut values = [0.; PORTABLE_SESSION_PARAM_COUNT];
+    for (index, value) in values.iter_mut().enumerate().take(SESSION_WHEEL) {
+        let descriptor = &DESCRIPTORS[index];
+        *value = descriptor
+            .normalize(f64::from(descriptor.default))
+            .unwrap_or(0.);
+    }
+    values[SESSION_BEND] = 0.5;
+    if let Some(program) = patch
+        .get("preset")
+        .and_then(Value::as_str)
+        .and_then(|name| {
+            rizz_dsp::forge::presets::ALL
+                .iter()
+                .position(|preset| preset.name == name)
+        })
+    {
+        values[SESSION_PROGRAM] = normalized_program_position(program);
+    } else if let Some(factory) = rizz_dsp::forge::presets::ALL
+        .iter()
+        .position(|preset| preset.name == "Wobble 1/8T")
+    {
+        values[SESSION_PROGRAM] = normalized_program_position(factory);
+    }
+    if let Some(set) = patch.get("set").and_then(Value::as_object) {
+        for (index, value) in values.iter_mut().enumerate().take(SESSION_WHEEL) {
+            if let Some(saved) = set
+                .get(DESCRIPTORS[index].key)
+                .and_then(Value::as_f64)
+                .filter(|value| (0.0..=1.0).contains(value))
+            {
+                *value = saved;
+            }
+        }
+    }
+    values
+}
+
+fn portable_table_reference<'a>(patch: &'a Value, key: &str) -> &'a str {
+    patch
+        .get("set")
+        .and_then(Value::as_object)
+        .and_then(|set| set.get(key))
+        .and_then(Value::as_str)
+        .unwrap_or("Basic")
+}
+
+fn validate_session_recipe_identities(
+    state: &serde_json::Map<String, Value>,
+    patch: &Value,
+    recipe_identity: &impl Fn(&str) -> Option<PortableRecipeIdentity>,
+) -> Result<PortableSessionRecipeState, String> {
+    let Some(recipes) = state.get("recipes") else {
+        return Ok(PortableSessionRecipeState::Legacy);
+    };
+    let entries = recipes.as_object().ok_or_else(|| {
+        "The recipes field must be an object with osc1 and osc2 identities".to_owned()
+    })?;
+    if entries.len() != 2 {
+        return Err("The recipes field must contain exactly osc1 and osc2 identities".into());
+    }
+    for (slot, key) in [("osc1", "osc1.table"), ("osc2", "osc2.table")] {
+        let entry = entries
+            .get(slot)
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("The recipes field is missing a complete {slot} identity"))?;
+        if entry.len() != 3 {
+            return Err(format!(
+                "The {slot} recipe identity must contain exactly name, revision and catalog_version"
+            ));
+        }
+        let name = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("The {slot} recipe identity is missing a string name"))?;
+        let revision = entry
+            .get("revision")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| format!("The {slot} recipe identity has an invalid revision"))?;
+        let catalog_version = entry
+            .get("catalog_version")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| format!("The {slot} recipe identity has an invalid catalog version"))?;
+        let actual = portable_table_reference(patch, key);
+        let identity = recipe_identity(name)
+            .ok_or_else(|| format!("Unknown Forge oscillator recipe {name:?}"))?;
+        if name != actual {
+            return Err(format!(
+                "The {slot} recipe identity {name:?} does not match the embedded patch table {actual:?}"
+            ));
+        }
+        if revision != identity.revision || catalog_version != identity.catalog_version {
+            return Err(format!(
+                "The {slot} recipe identity has unsupported revision {revision} or catalog version {catalog_version}"
+            ));
+        }
+    }
+    Ok(PortableSessionRecipeState::Exact)
+}
+
+/// Classify portable Forge session JSON without mutating editor or host state.
+/// The caller supplies canonical recipe identity lookup for its exact catalog
+/// revision. Whole absence of `recipes` is legacy compatibility input, while a
+/// present but partial, unknown, mismatched or stale identity blocks import.
+/// Patch decoding rejects duplicate object keys before canonical validation.
+pub fn diagnose_portable_session_import(
+    bytes: &[u8],
+    recipe_identity: impl Fn(&str) -> Option<PortableRecipeIdentity>,
+) -> PortableSessionImportReport {
+    let finish = |session: Option<PortableSessionState>, issues: Vec<PortableImportIssue>| {
+        let can_import = session.is_some()
             && issues
                 .iter()
                 .all(|issue| issue.severity != PortableImportSeverity::Error);
-        PortablePatchImportReport {
-            patch,
+        PortableSessionImportReport {
+            session,
             issues,
             can_import,
         }
     };
-    let patch = match decode_strict_patch_json(bytes) {
+    let malformed = |detail: String| {
+        finish(
+            None,
+            vec![portable_import_issue(
+                PortableImportIssueKind::MalformedSession,
+                detail,
+            )],
+        )
+    };
+    if bytes.len() > PORTABLE_SESSION_JSON_LIMIT {
+        return malformed(format!(
+            "Portable Forge session JSON exceeds {PORTABLE_SESSION_JSON_LIMIT} bytes"
+        ));
+    }
+    let state = match serde_json::from_slice::<StrictJson>(bytes) {
+        Ok(state) => state.0,
+        Err(error) => {
+            return malformed(format!("Invalid portable Forge session JSON: {error}"));
+        }
+    };
+    let Some(object) = state.as_object() else {
+        return malformed("Portable Forge session must be a JSON object".into());
+    };
+    match object.get("version") {
+        Some(version) if version.as_u64() == Some(1) => {}
+        Some(version) if version.is_number() => {
+            return finish(
+                None,
+                vec![portable_import_issue(
+                    PortableImportIssueKind::UnsupportedVersion,
+                    format!("Expected portable Forge session version 1; found {version}"),
+                )],
+            );
+        }
+        Some(_) => return malformed("Portable Forge session version must be an integer".into()),
+        None => return malformed("Portable Forge session is missing its version field".into()),
+    }
+    let Some(patch_json) = object.get("patch").and_then(Value::as_str) else {
+        return malformed("Portable Forge session is missing a string patch field".into());
+    };
+    if patch_json.len() > PORTABLE_PATCH_JSON_LIMIT {
+        return malformed(format!(
+            "Embedded Forge patch JSON exceeds {PORTABLE_PATCH_JSON_LIMIT} bytes"
+        ));
+    }
+    let Some(saved_params) = object.get("params").and_then(Value::as_array) else {
+        return malformed("Portable Forge session is missing a params array".into());
+    };
+    if saved_params.len() > PORTABLE_SESSION_PARAM_COUNT {
+        return malformed(format!(
+            "Portable Forge session has {} params; at most {PORTABLE_SESSION_PARAM_COUNT} are supported",
+            saved_params.len()
+        ));
+    }
+    let patch = match decode_strict_patch_json(patch_json.as_bytes()) {
+        Ok(patch) => patch,
+        Err(error) => return malformed(format!("Embedded Forge patch is malformed: {error}")),
+    };
+    if let Some(version) = patch.get("version")
+        && version.is_number()
+        && version.as_u64() != Some(1)
+    {
+        return finish(
+            None,
+            vec![portable_import_issue(
+                PortableImportIssueKind::UnsupportedVersion,
+                format!("Expected embedded Forge patch version 1; found {version}"),
+            )],
+        );
+    }
+    let patch = match PortablePatch::from_patch(patch) {
         Ok(patch) => patch,
         Err(error) => {
             return finish(
@@ -502,65 +732,44 @@ pub fn diagnose_portable_patch_import(bytes: &[u8]) -> PortablePatchImportReport
             );
         }
     };
-    let Some(object) = patch.as_object() else {
-        return finish(
-            None,
-            vec![portable_import_issue(
-                PortableImportIssueKind::InvalidRecipe,
-                "Portable Forge patch must be a JSON object",
-            )],
-        );
-    };
-    match object.get("version") {
-        Some(version) if version.as_u64() == Some(1) => {}
-        Some(version) => {
-            return finish(
-                None,
-                vec![portable_import_issue(
-                    PortableImportIssueKind::UnsupportedVersion,
-                    format!("Expected Forge patch version 1; found {version}"),
-                )],
-            );
-        }
-        None => {
-            return finish(
-                None,
-                vec![portable_import_issue(
-                    PortableImportIssueKind::InvalidRecipe,
-                    "Portable Forge patch is missing its version field",
-                )],
-            );
-        }
+    let mut params = portable_session_params(patch.patch());
+    for (index, value) in saved_params.iter().enumerate() {
+        let Some(value) = value.as_f64().filter(|value| (0.0..=1.0).contains(value)) else {
+            return malformed(format!(
+                "Portable Forge session param {index} must be a finite normalized value in 0.0..=1.0"
+            ));
+        };
+        params[index] = value;
     }
-    match PortablePatch::from_patch(patch) {
-        Err(error) => finish(
-            None,
-            vec![portable_import_issue(
-                PortableImportIssueKind::InvalidRecipe,
-                error,
-            )],
-        ),
-        Ok(patch) => {
-            let mut issues = Vec::new();
-            if patch.provenance().is_none() {
-                issues.push(portable_import_issue(
-                    PortableImportIssueKind::AbsentOrigin,
-                    "The patch has no preset provenance token",
-                ));
+    let recipe_state =
+        match validate_session_recipe_identities(object, patch.patch(), &recipe_identity) {
+            Ok(state) => state,
+            Err(error) => {
+                return finish(
+                    None,
+                    vec![portable_import_issue(
+                        PortableImportIssueKind::InvalidRecipe,
+                        error,
+                    )],
+                );
             }
-            finish(Some(patch), issues)
-        }
+        };
+    let session = PortableSessionState {
+        patch_json: patch_json.to_owned(),
+        params,
+        recipe_state,
+        provenance: patch.provenance().map(str::to_owned),
+        patch_digest: patch.patch_digest().to_owned(),
+        sound_digest: patch.sound_digest().to_owned(),
+    };
+    let mut issues = Vec::new();
+    if patch.provenance().is_none() {
+        issues.push(portable_import_issue(
+            PortableImportIssueKind::AbsentOrigin,
+            "The embedded patch has no preset provenance token",
+        ));
     }
-}
-
-/// Preflight whether the current typed native Forge slot can open an editor
-/// session for an import. This is a read-only diagnostic only; consumers must
-/// still use exact `SlotEditor` validation at publication because host state
-/// can change after preflight.
-pub fn diagnose_forge_import_session(track: &Track, revision: u64) -> Option<PortableImportIssue> {
-    SlotEditor::open(track, revision)
-        .err()
-        .map(|error| portable_import_issue(PortableImportIssueKind::MalformedSession, error))
+    finish(Some(session), issues)
 }
 
 fn valid_identity_component(text: &str, what: &str) -> Result<String, String> {
