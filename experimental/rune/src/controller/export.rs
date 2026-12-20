@@ -2,6 +2,8 @@
 
 mod progress;
 #[cfg(test)]
+mod selection;
+#[cfg(test)]
 mod session_probe;
 mod stems;
 pub use progress::ExportProgress;
@@ -450,10 +452,10 @@ mod tests {
     use rizz_media::decode_file;
     use serde_json::{Value, json};
 
-    struct Folder(PathBuf);
+    pub(super) struct Folder(pub(super) PathBuf);
 
     impl Folder {
-        fn new() -> Result<Self> {
+        pub(super) fn new() -> Result<Self> {
             let path = std::env::temp_dir().join(format!("rune-wav-{}", ProjectId::new()));
             fs::create_dir(&path)?;
             Ok(Self(path))
