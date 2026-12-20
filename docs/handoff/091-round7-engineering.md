@@ -1,6 +1,6 @@
 # Round 7 · combined engineering inventory
 
-`task/rune-live-integration` at `9e97ab5ffca177cda5b43a7ff22e18b63a9ad695` (tree `94bf40cb3f7454360139ab1c34ace0e96a0dfdbf`). Development integration, pending combined verification. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
+`task/rune-live-integration` at `650dcd45e45bc4d6a61d7034a2846a608cec390c` (tree `d6e4acd8d62317d9f8c020605a9385a77b4fec37`). Development integration, pending combined verification. The independent musician exercise remains Round 6 at `3a452530`; carry those results forward. Publication HOLD.
 
 ## What landed
 
@@ -17,8 +17,13 @@
 | `ff939ce8`, `db82c1c0`, `bf0f15f0` | Peak hold receives measurements while the Mixer is hidden and preserves short inter-poll overs. A 96-point dock reserves preview actions. At the last step, repeated Enter stays on Insert. Test both exact and legacy portable recipe mutations. | [RE-DELTA-272](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887709685) uses direct live MIDI instead of a compatibility print for the keybed. |
 | `c791e4b6` | [WI-EDGE-56](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7887685743) adjacent-clip navigation. Cache timeline neighbors by immutable track, skip audio, linked and locked recipes, clamp the carried cursor to the placed end and clear clip-local gestures. | Check physical interactions and combined keyboard, compact geometry, destination notes and history. |
 | `9e97ab5f` | [WI-NOTECOUNT-57](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7887850162) adapted to grouped selection and note paste. Live and ordinary score compilation share the pattern clock with the tick window. Clicks, sweeps, step entry and paste respect trimmed and slipped edges. A sweep submits one final duration. | 648 independent arithmetic comparisons passed across 44.1/48/96 kHz and six tempos. Rust and native checks pending. This supersedes the original step-entry refusal on slipped placements. Existing hidden notes are retained. |
+| `69c31c0d` | Changed note timing must fit the placement. Group previews, moves, resizes and selected Snap use the same edges; whole-pattern quantization skips hidden and truncated originals. | Verify late group rejection, redo and reopen. Slipped note seek and whole-pattern attack collisions need follow-up. |
+| `650dcd45` | Mixer range copy, duplicate, paste, move, set value and delete. Matching lanes only; preserve pickup and static faders. Use physical dB, pan and Hz/kHz with fixed interpolation. | Verify `mixer_range` across library and Studio, including stale undo revision, failed graph swap, conflicting paste and reopened end guard. |
 
 ## Independent branches and experiments
+
+- Shared [macro mapped values](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7888002290) at `0d8319ff` and VST3 [audition velocity evidence](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7888119789) at `1c2f3da1` remain branch-only.
+- `8c8ce088` counts actual Swell branch entries. `157aad38` models the longest reachable Delay insert chain and tests a 576,128-frame late echo with a partial callback stop. Static review identified unmodelled Echo channel and reverb storage and a separate transport reset of PDC history. Keep experimental. [Consolidated source for pending checks](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888141875).
 
 - Windows `b4de03d9` reported 327 Studio and 202 library passes on its own lineage. VST3 [pedal and key-state presentation](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7887903429) remains on `c5f56337`. [Lantern raw windows](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7887354611) confirmed by [admitted rerun](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7887419629); the first #9 table measured post-pan stems, unsuitable for the source comparison.
 - `1a95af92`: first echo at 288,000 frames, or 288,128 with limiter lookahead, is the required reference at 48 kHz/20 BPM. `b75f1890`: separate held/releasing voice-sample counts, filter and modulation work, and test-only shared-cutoff specialization. The independent schedule arithmetic predicts 104,000 / 178,688 / 1,008,512 held voice-samples per part in the three fixtures. No measured savings yet.
