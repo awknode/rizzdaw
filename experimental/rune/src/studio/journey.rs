@@ -12,7 +12,7 @@ impl Drop for CopyFolder {
     }
 }
 
-fn await_audio(rt: &mut Runtime<Studio>, ready: impl Fn(&Studio) -> bool) {
+pub(crate) fn await_audio(rt: &mut Runtime<Studio>, ready: impl Fn(&Studio) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !ready(&rt.state) {
         assert!(

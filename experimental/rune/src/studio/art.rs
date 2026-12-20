@@ -752,7 +752,7 @@ impl Palette {
             .key("arrangement")
             .hit()
             .role("listbox")
-            .label("Arrangement: arrows select clips and tracks; Enter seeks to selection")
+            .label("Arrangement: arrows select clips and tracks; Enter seeks to selection; Ctrl+Left and Ctrl+Right walk clip edges")
             .focusable(true)
             .on_mount(|_: &mut Studio, tx| tx.focus("arrangement", false))
             .focus_ring(2., -2., self.accent)
@@ -820,6 +820,49 @@ impl Palette {
                 let tracks = s.song.doc().tracks();
                 if tracks.is_empty() {
                     return false;
+                }
+                // Ctrl+Left/Right walk the arrangement's clip edges: the
+                // playhead seeks to the strictly previous or next edge,
+                // positions shared by several clips collapsing to one
+                // stop, never moving a clip - on the edit page exactly as
+                // on the arrange page, where plain arrows keep their own
+                // meanings. The chord is captured before every other arrow
+                // behavior so navigation can never become an edit.
+                if matches!(ev.key, rune::Key::Left | rune::Key::Right)
+                    && ev.mods.ctrl
+                    && !ev.mods.alt
+                    && !ev.mods.shift
+                    && !ev.mods.cmd
+                    && !ev.mods.logo
+                {
+                    let forward = ev.key == rune::Key::Right;
+                    let from = s.position;
+                    let mut best: Option<i64> = None;
+                    for track in tracks {
+                        for clip in track.clips() {
+                            for edge in [clip.start().get(), clip.end().get()] {
+                                let better = if forward {
+                                    edge > from && best.is_none_or(|b| edge < b)
+                                } else {
+                                    edge < from && best.is_none_or(|b| edge > b)
+                                };
+                                if better {
+                                    best = Some(edge);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(edge) = best {
+                        s.seek(edge);
+                        // The seek target is exact and the engine confirms
+                        // it through telemetry within a frame: the cursor
+                        // and the reveal move with the keypress, not a
+                        // round-trip later.
+                        s.position = edge;
+                        s.follow_tick(tx);
+                    }
+                    tx.instant();
+                    return true;
                 }
                 let last = tracks[s.track].clips().len().saturating_sub(1);
                 match ev.key {
@@ -4058,6 +4101,161 @@ mod tests {
             rt.state.song.doc().tracks().len(),
             tracks + 1,
             "Insert track executes the existing track command"
+        );
+        Ok(())
+    }
+    fn ctrl_key(rt: &mut Runtime<Studio>, k: Key) {
+        let event = KeyEvent {
+            key: k,
+            mods: rune::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
+    /// Every distinct edge position of the arrangement: clip starts and
+    /// ends across every track, sorted and deduplicated - the deterministic
+    /// tie-collapse the navigation promises.
+    fn arrangement_edges(rt: &Runtime<Studio>) -> Vec<i64> {
+        let mut edges: Vec<i64> = rt
+            .state
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .flat_map(|t| t.clips())
+            .flat_map(|c| [c.start().get(), c.end().get()])
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        edges
+    }
+
+    /// WI-CURSOR-67: Ctrl+Right and Ctrl+Left walk the arrangement's clip
+    /// edges exactly - strictly forward and backward, ties collapsed to one
+    /// stop, clamped at the outermost edges.
+    #[test]
+    fn ctrl_arrows_walk_clip_edges_exactly() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.poll = Some(crate::poll);
+        rt.frame(0.);
+        // Stagger two clip ends through the controller so the walk has a
+        // real edge list: the trims are setup, not part of the walk.
+        let setup = rt.state.song.doc().tracks()[0].clips().len();
+        if setup > 0 {
+            let id0 = rt.state.song.doc().tracks()[0].clips()[0].id();
+            let _ = rt
+                .state
+                .song
+                .ctl
+                .trim_clip(id0, rizz_core::edit::TrimEdge::End, -1920);
+        }
+        if rt.state.song.doc().tracks()[0].clips().len() > 1 {
+            let id1 = rt.state.song.doc().tracks()[0].clips()[1].id();
+            let _ = rt
+                .state
+                .song
+                .ctl
+                .trim_clip(id1, rizz_core::edit::TrimEdge::End, -960);
+        }
+        rt.frame(0.016);
+        let edges = arrangement_edges(&rt);
+        assert!(edges.len() > 3, "the fixture arrangement has real edges");
+        rt.update(|_, tx| tx.focus("arrangement", true));
+        rt.frame(0.016);
+        // Start the playhead at zero and walk the whole edge list forward:
+        // every stop is exactly the strictly-next edge, positions shared by
+        // several clips collapsing to one stop, confirmed by the engine.
+        rt.update(|s, _| s.seek(0));
+        crate::journey::await_audio(&mut rt, |s| s.position == 0);
+        for target in edges.iter().copied().filter(|e| *e > 0) {
+            ctrl_key(&mut rt, rune::Key::Right);
+            crate::journey::await_audio(&mut rt, |s| s.position == target);
+            let (left, ppt, width) = rt.state.viewport.get();
+            let span = width / ppt;
+            let pos = rt.state.position as f32;
+            assert!(
+                pos >= left && pos < left + span,
+                "the walked-to edge {target} is revealed inside the viewport"
+            );
+        }
+        // The walk clamps at the last edge: extra presses change nothing.
+        let last = *edges.last().expect("nonempty");
+        for _ in 0..2 {
+            ctrl_key(&mut rt, rune::Key::Right);
+            rt.frame(0.05);
+            assert_eq!(
+                rt.state.position, last,
+                "the forward walk clamps exactly at the last edge"
+            );
+        }
+        // And backward: strictly-previous edges, clamped at the first.
+        for target in edges.iter().rev().copied().filter(|e| *e < last) {
+            ctrl_key(&mut rt, rune::Key::Left);
+            crate::journey::await_audio(&mut rt, |s| s.position == target);
+        }
+        for _ in 0..2 {
+            ctrl_key(&mut rt, rune::Key::Left);
+            rt.frame(0.05);
+            assert_eq!(
+                rt.state.position, edges[0],
+                "the backward walk clamps exactly at the first edge"
+            );
+        }
+        // From a position strictly between two edges the walk lands on the
+        // nearest edge in the pressed direction - never skipping past it.
+        let low = edges[1];
+        let high = edges[2];
+        let mid = (low + high) / 2;
+        assert!(low < mid && mid < high, "the fixture has a strict gap");
+        rt.update(|s, _| s.seek(mid));
+        crate::journey::await_audio(&mut rt, |s| s.position == mid);
+        ctrl_key(&mut rt, rune::Key::Right);
+        crate::journey::await_audio(&mut rt, |s| s.position == high);
+        rt.update(|s, _| s.seek(mid));
+        crate::journey::await_audio(&mut rt, |s| s.position == mid);
+        ctrl_key(&mut rt, rune::Key::Left);
+        crate::journey::await_audio(&mut rt, |s| s.position == low);
+        Ok(())
+    }
+
+    #[test]
+    fn ctrl_arrows_never_move_clips() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let placement = |rt: &Runtime<Studio>| {
+            rt.state
+                .song
+                .doc()
+                .tracks()
+                .iter()
+                .flat_map(|t| t.clips())
+                .map(|c| (c.id(), c.start().get()))
+                .collect::<Vec<_>>()
+        };
+        let before = placement(&rt);
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let selection_before = (rt.state.track, rt.state.clip);
+        rt.update(|_, tx| tx.focus("arrangement", true));
+        rt.frame(0.016);
+        for _ in 0..12 {
+            ctrl_key(&mut rt, rune::Key::Right);
+            ctrl_key(&mut rt, rune::Key::Left);
+        }
+        assert_eq!(placement(&rt), before, "no clip moved an inch");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "navigation is not an edit"
+        );
+        assert_eq!(
+            (rt.state.track, rt.state.clip),
+            selection_before,
+            "the clip selection is untouched"
         );
         Ok(())
     }

@@ -6905,7 +6905,7 @@ mod tests {
             insert.disabled,
             "an out-of-range voicing disables the insert"
         );
-        rt.update(|s, tx| tx.focus("notes-grid", true));
+        rt.update(|_, tx| tx.focus("notes-grid", true));
         rt.frame(0.016);
         key(&mut rt, rune::Key::Enter);
         rt.frame(0.016);
