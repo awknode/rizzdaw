@@ -27,6 +27,9 @@ struct NotesTiers {
     length: bool,
     /// w < 850: the grid-step buttons hide; w < 950 hides edit-row velocity.
     slim: bool,
+    /// w >= 1080 with the strip visible: the gate control fits after the
+    /// chord control without touching the right-anchored velocity label.
+    gate: bool,
     /// w >= 1190: the key/scale controls fit their top-band position right
     /// of the pattern cluster completely inside the window. Unlike the
     /// pattern cluster's small overflow, these would lose the whole root
@@ -155,6 +158,9 @@ pub struct State {
     /// Duration of the next step-inserted note in ticks, always one of
     /// [`GRID_STEPS`]; `None` is an eighth note (480).
     step_duration: Option<i64>,
+    /// Gate of the next step-inserted note as a fraction of the step;
+    /// `None` is full. The cursor advance never uses it.
+    step_gate: Option<StepGate>,
     /// Roving cursor of the toolbar composite: the key of the control arrows
     /// last moved to. `None` resolves to the first enabled control.
     toolbar_cursor: Option<String>,
@@ -643,7 +649,12 @@ impl ChordShape {
 fn insert_tones(s: &Studio, bars: i64, tick: i64) -> Option<Vec<u8>> {
     let key = s.notes.step_key.unwrap_or(60);
     let duration = s.notes.step_duration.unwrap_or(480);
-    if !step_insert_fits(bars, tick, duration) {
+    // What writes is the gated note, so the fit check uses the gated
+    // length: a full step that overshoots the clip end no longer rejects
+    // a gated note that lands exactly inside it.
+    let gate = s.notes.step_gate.unwrap_or(StepGate::Full);
+    let write_duration = gate_ticks(duration, gate)?;
+    if !step_insert_fits(bars, tick, write_duration) {
         return None;
     }
     match s.notes.chord {
@@ -879,6 +890,46 @@ fn in_scale(root: u8, scale: KeyScale, key: u8) -> bool {
     scale.intervals().iter().any(|i| (root + i) % 12 == class)
 }
 
+/// Step-entry gate: the fraction of the step duration a written note
+/// sounds for. The advance never uses it - the cursor always moves the
+/// full step, which is what keeps Back symmetric.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StepGate {
+    Half,
+    ThreeQuarter,
+    Full,
+}
+
+impl StepGate {
+    fn next(self) -> StepGate {
+        match self {
+            StepGate::Full => StepGate::ThreeQuarter,
+            StepGate::ThreeQuarter => StepGate::Half,
+            StepGate::Half => StepGate::Full,
+        }
+    }
+    fn face(self) -> &'static str {
+        match self {
+            StepGate::Half => "1/2",
+            StepGate::ThreeQuarter => "3/4",
+            StepGate::Full => "1/1",
+        }
+    }
+}
+
+/// The gated length of a note in exact whole ticks. Fractions that do not
+/// land on a whole tick refuse rather than round: fractional ticks never
+/// write, and every canonical grid step divides exactly.
+fn gate_ticks(duration: i64, gate: StepGate) -> Option<i64> {
+    let (numerator, denominator) = match gate {
+        StepGate::Half => (1, 2),
+        StepGate::ThreeQuarter => (3, 4),
+        StepGate::Full => (1, 1),
+    };
+    let scaled = duration.checked_mul(numerator)?;
+    (scaled % denominator == 0).then_some(scaled / denominator)
+}
+
 fn root_name(root: u8) -> &'static str {
     match root % 12 {
         0 => "C",
@@ -1025,6 +1076,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         ));
         items.push(("notes-step-back".to_owned(), tick > 0));
         items.push(("notes-chord".to_owned(), true));
+        if tiers.gate {
+            items.push(("notes-step-gate".to_owned(), true));
+        }
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
     if !tiers.cramped {
@@ -1152,7 +1206,15 @@ fn step_insert(s: &mut Studio) {
     let tick = step_tick(s, &source);
     let key = s.notes.step_key.unwrap_or(60);
     let duration = s.notes.step_duration.unwrap_or(480);
-    if !step_insert_fits(grid.bars, tick, duration) {
+    // The gate shortens the written note, never the advance: the cursor
+    // moves the full step either way, which keeps Back exactly symmetric.
+    // Fractions that cannot land on whole ticks refuse to write at all.
+    let gate = s.notes.step_gate.unwrap_or(StepGate::Full);
+    let Some(note_duration) = gate_ticks(duration, gate) else {
+        s.notice = "Gate does not land on whole ticks · nothing was written".to_owned();
+        return;
+    };
+    if !step_insert_fits(grid.bars, tick, note_duration) {
         return;
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
@@ -1164,9 +1226,9 @@ fn step_insert(s: &mut Studio) {
         return;
     };
     if tones.len() > 1 {
-        s.run(|ctl| ctl.insert_notes(&source, tick, &tones, duration, velocity));
+        s.run(|ctl| ctl.insert_notes(&source, tick, &tones, note_duration, velocity));
     } else {
-        s.run(|ctl| ctl.insert_note(&source, tick, key, duration, velocity));
+        s.run(|ctl| ctl.insert_note(&source, tick, key, note_duration, velocity));
     }
     if !s.notice.is_empty() {
         return;
@@ -1393,6 +1455,12 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-step-back" => {
             step_back(s);
+            tx.instant();
+            true
+        }
+        "notes-step-gate" => {
+            let gate = s.notes.step_gate.unwrap_or(StepGate::Full);
+            s.notes.step_gate = Some(gate.next());
             tx.instant();
             true
         }
@@ -1680,6 +1748,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         length: !cramped && (w >= 1100. * u || (narrow && w >= 860. * u)),
         // The pair spans 1092..1182 scaled units of the top band.
         key_controls: w >= 1190. * u,
+        // The gate control spans 668..696 of the step strip; the velocity
+        // label anchors at w-380, so they clear each other from w=1080 up.
+        gate: !cramped && w >= 1080. * u,
         rows: if cramped {
             12
         } else if compact {
@@ -2490,6 +2561,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(cx, 0.),
         );
         let duration = s.notes.step_duration.unwrap_or(480);
+        let gate = s.notes.step_gate.unwrap_or(StepGate::Full);
+        let ghost_duration = gate_ticks(duration, gate).unwrap_or(duration);
         // The ghost only ever promises a write that fits as a whole: a
         // chord with any unwritable tone shows nothing at all, and past the
         // clip end the bare cursor line remains as the visible stop.
@@ -2500,7 +2573,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 if tone < low || row >= rows {
                     continue;
                 }
-                let gw = (duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
+                let gw = (ghost_duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
                 let gy = row_h * f32::from(rows - 1 - row);
                 let key = if tone == root {
                     "notes-step-ghost".to_owned()
@@ -2831,6 +2904,28 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 if fits { p.dim } else { p.accent },
             )
             .absolute(584. * u, y - 30. * u),
+        );
+    }
+    if tiers.gate {
+        // The gate separates how long the written note sounds from how far
+        // the cursor advances: the face is the exact fraction of the step
+        // the next note will hold, and cycling never touches the advance.
+        let gate = s.notes.step_gate.unwrap_or(StepGate::Full);
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control("notes-step-gate", gate.face(), 28., gate != StepGate::Full, move |s| {
+                    let gate = s.notes.step_gate.unwrap_or(StepGate::Full);
+                    s.notes.step_gate = Some(gate.next());
+                })
+                .label(
+                    "Step gate - cycles full, three-quarter, half of the step duration; the advance never changes"
+                        .to_owned(),
+                ),
+                "notes-step-gate",
+                cursor_key.as_deref() == Some("notes-step-gate"),
+                p.accent,
+            )
+            .absolute(668. * u, y - 36. * u),
         );
     }
     if !cramped {
@@ -4398,6 +4493,122 @@ mod tests {
             .into_iter()
             .find(|element| element.key.as_deref() == Some("notes-step-back"))
             .map(|element| element.disabled)
+    }
+
+    /// WI-STEPGATE-75: gate fractions land on exact whole ticks for every
+    /// canonical step, and non-divisible durations refuse rather than
+    /// rounding - fractional ticks never write.
+    #[test]
+    fn gate_ticks_are_exact_wholes_or_refused() {
+        // Every canonical grid step is divisible by four, so all three
+        // gates are exact at every step.
+        for step in [960i64, 480, 320, 240, 160, 120] {
+            assert_eq!(
+                gate_ticks(step, StepGate::Half),
+                Some(step / 2),
+                "half of {step}"
+            );
+            assert_eq!(
+                gate_ticks(step, StepGate::ThreeQuarter),
+                Some(step * 3 / 4),
+                "three quarters of {step}"
+            );
+            assert_eq!(gate_ticks(step, StepGate::Full), Some(step), "full {step}");
+        }
+        // A duration that does not divide refuses instead of rounding.
+        assert_eq!(gate_ticks(481, StepGate::Half), None);
+        assert_eq!(gate_ticks(482, StepGate::ThreeQuarter), None);
+        assert_eq!(gate_ticks(3, StepGate::ThreeQuarter), None);
+        // Full is always exact - it is the identity.
+        assert_eq!(gate_ticks(481, StepGate::Full), Some(481));
+    }
+
+    /// WI-STEPGATE-75: the gate shortens the written note but the cursor
+    /// still advances the full step - advance and gate are independent.
+    #[test]
+    fn step_gate_writes_fraction_notes_and_advances_the_full_step() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // The default step duration is 480; cycling the gate control once
+        // arms three-quarter, twice half, three times full again.
+        assert!(rt.find("notes-step-gate").is_some(), "gate control mounted");
+        let before = step_grid(&rt.state).notes.len();
+        // Three-quarter gate: note is 360 ticks, cursor advances 480.
+        rt.click("notes-step-gate");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        // Half gate: note is 240 ticks at the advanced position.
+        rt.click("notes-step-gate");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        // Third click returns to full: note is 480 again.
+        rt.click("notes-step-gate");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        let added = &grid.notes[before..];
+        assert_eq!(added.len(), 3, "three inserts write three notes");
+        assert!(
+            added
+                .iter()
+                .any(|n| n.start == 0 && n.duration == 360 && n.velocity == 96),
+            "three quarters of 480 exactly, chosen velocity retained: {added:?}"
+        );
+        assert!(
+            added.iter().any(|n| n.start == 480 && n.duration == 240),
+            "the second note starts where the cursor advanced - the full step, not the gate - and holds half of 480: {added:?}"
+        );
+        assert!(
+            added.iter().any(|n| n.start == 960 && n.duration == 480),
+            "the cycle returns to full gate at the third position: {added:?}"
+        );
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            1440,
+            "three full-step advances regardless of the gates written"
+        );
+        Ok(())
+    }
+
+    /// WI-STEPGATE-75: Back stays exactly symmetric with the advance under
+    /// any gate - it moves the full step backward, never the gated length.
+    #[test]
+    fn step_back_stays_symmetric_with_the_full_step_under_gate() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        // Arm half gate and insert twice: cursor at 960.
+        rt.click("notes-step-gate");
+        rt.frame(0.016);
+        rt.click("notes-step-gate");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        assert_eq!(rt.state.notes.step_cursor.expect("cursor").1, 960);
+        // One Back moves exactly one full step back, not the 240-tick gate.
+        rt.click("notes-step-back");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            480,
+            "Back mirrors the advance, not the gate"
+        );
+        rt.click("notes-step-back");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.step_cursor.expect("cursor").1,
+            0,
+            "back to the origin"
+        );
+        assert!(
+            back_disabled(&mut rt).expect("back mounted"),
+            "Back disables at the origin as before"
+        );
+        Ok(())
     }
 
     /// WI-SCALE-61: scale membership is exact for every contract scale -
