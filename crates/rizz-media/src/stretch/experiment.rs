@@ -106,10 +106,16 @@ fn candidate(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usiz
         return super::segment(input, output, target, hop);
     }
     let ms = (rate / 1000).max(1);
+    // Protect a marker-straddling impulse on both sides of the join. Leave
+    // at least four frames for the shortest legal intervening WSOLA grain.
+    let edge = ms.min(n.min(target).saturating_sub(4) / 2);
+    for (out, ch) in output.iter_mut().zip(input) {
+        out.extend_from_slice(&ch[..edge]);
+    }
     let mut history = [0.; 8];
-    let (mut src, mut dst) = (0, 0);
+    let (mut src, mut dst) = (edge, edge);
     for (bin, at) in (ms..n).step_by(ms).enumerate() {
-        if at + 9 * ms + 4 > n {
+        if at + 9 * ms + 4 > n - edge {
             break;
         }
         // First differences emphasize attacks over a sustained bass bed.
@@ -120,11 +126,14 @@ fn candidate(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usiz
             .sum::<f64>();
         let floor = history.iter().sum::<f64>() / history.len() as f64;
         history[bin % 8] = power;
-        if at < src + 24 * ms || power <= 16. * floor.max(1e-10 * ms as f64) {
+        // An abrupt decay can trip the detector just before a real hit.
+        // Reserve only the pre-roll and minimum grain, independently on
+        // both clocks. A fixed refractory interval loses close pairs.
+        if at < src + ms + 4 || power <= 16. * floor.max(1e-10 * ms as f64) {
             continue;
         }
         let mapped = ((at as u64 * target as u64 + n as u64 / 2) / n as u64) as usize;
-        if mapped < dst + 5 * ms || mapped + 9 * ms + 4 > target {
+        if mapped < dst + ms + 4 || mapped + 9 * ms + 4 > target - edge {
             continue;
         }
         // One millisecond of pre-roll accounts for the detector resolution.
@@ -135,6 +144,9 @@ fn candidate(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usiz
         }
         (src, dst) = (at + 9 * ms, mapped + 9 * ms);
     }
-    let tail: Vec<_> = input.iter().map(|ch| &ch[src..]).collect();
-    gap(&tail, output, target - dst, hop);
+    let tail: Vec<_> = input.iter().map(|ch| &ch[src..n - edge]).collect();
+    gap(&tail, output, target - edge - dst, hop);
+    for (out, ch) in output.iter_mut().zip(input) {
+        out.extend_from_slice(&ch[n - edge..]);
+    }
 }

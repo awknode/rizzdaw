@@ -76,6 +76,49 @@ fn expansion_does_not_echo_a_side_only_attack() {
 // synthesis grid and millisecond boundaries. Alternate kick, hat and snare.
 const HITS: [usize; 8] = [3011, 9693, 15025, 21701, 27014, 33687, 39023, 45699];
 
+#[test]
+fn paired_attacks_and_marker_crossing_are_each_present_once() {
+    // The first two hits are just 16 ms apart. The third straddles a
+    // marker. Compare the whole signed waveform, including all silent gaps.
+    let burst = [0.75, -0.5, 0.125, -0.25];
+    let split = 100 * MS;
+    let mut src = vec![0.; 2 * split];
+    for at in [32 * MS, 48 * MS, split - 2] {
+        src[at..at + 4].copy_from_slice(&burst);
+    }
+    let side: Vec<_> = src.iter().map(|x| -x).collect();
+    for (marker, hits) in [(80 * MS, [1229, 1843]), (140 * MS, [2150, 3226])] {
+        let mut expected = vec![0.; 2 * split];
+        for at in [hits[0], hits[1], marker - 2] {
+            expected[at..at + 4].copy_from_slice(&burst);
+        }
+        let mut out = [Vec::new(), Vec::new()];
+        candidate(
+            &[&src[..split], &side[..split]],
+            &mut out,
+            marker,
+            8 * MS,
+            RATE,
+        );
+        candidate(
+            &[&src[split..], &side[split..]],
+            &mut out,
+            2 * split - marker,
+            8 * MS,
+            RATE,
+        );
+        assert_eq!(out[0].len(), 2 * split);
+        assert_eq!(out[1].len(), 2 * split);
+        for (i, &value) in expected.iter().enumerate() {
+            assert_eq!(
+                (out[0][i], out[1][i]),
+                (value, -value),
+                "marker {marker}, frame {i}"
+            );
+        }
+    }
+}
+
 fn drums(target: usize) -> Case {
     let mut audio: Stereo = std::array::from_fn(|channel| {
         (0..RATE)
