@@ -11183,6 +11183,11 @@ impl EditorView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_audition_focus_index(&self) -> Option<usize> {
+        audition_control_parts(self.state.lock().unwrap().focused_control)
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_audition_state(&self) -> (u8, u8, usize) {
         let state = self.state.lock().unwrap();
         (

@@ -432,6 +432,15 @@ Implemented and covered by the embedded host harness:
   normally. A 17-key press/release cycle remains two bounded 17-event batches
   with zero audio-callback allocator calls, no patch mutation and no host
   edit/undo events;
+- editor audition velocity accents: the touch surface's Soft/Hard selections
+  are keyboard-focusable editor-local controls. Opening the Audition page
+  focuses the touch key control, Tab/Shift+Tab traverses key, velocity, Soft,
+  Hard and Hold, and Space/Return activates the focused control. Selecting
+  Soft (velocity 48) or Hard (velocity 104) changes only subsequent audition
+  attacks: a held attack keeps the velocity captured at its note-on and later
+  retires through its original exact token. These attacks/releases remain
+  independent from overlapping host-owned notes and produce no patch mutation,
+  host edit or undo event;
 - channel-preserving native-host note input: channel-aware native instrument
   events retain PCKN channels, the native VST3 event conversion emits them, and
   an actual hosted staged bundle validates monitor-style IDs `0x2003c` and

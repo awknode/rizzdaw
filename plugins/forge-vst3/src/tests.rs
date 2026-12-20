@@ -7778,6 +7778,25 @@ fn editor_audition_pointer_is_momentary_and_keyboard_latch_is_non_repeat() {
 }
 
 #[test]
+fn audition_velocity_accents_are_keyboard_accessible_and_editor_local() {
+    let validation = validate_audition_velocity_accents();
+    assert!(
+        validation.focus_path_exact
+            && validation.soft_selected_by_keyboard
+            && validation.soft_attack_exact
+            && validation.hard_selected_while_held
+            && validation.held_attack_preserved
+            && validation.soft_release_exact
+            && validation.hard_attack_exact
+            && validation.hard_release_exact
+            && validation.host_note_preserved
+            && validation.patch_unchanged
+            && validation.host_event_count == 0,
+        "keyboard velocity accent validation failed: {validation:?}"
+    );
+}
+
+#[test]
 fn editor_audition_short_viewport_clips_input_and_scrolls_focus() {
     unsafe {
         let _native_window_serial = native_window_test_guard();
@@ -20124,6 +20143,55 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
                 && keybed.pedal_host_event_count == 0,
             "max_abs_difference": 0.0
         }));
+
+        let velocity_accents = validate_audition_velocity_accents();
+        assert!(
+            velocity_accents.focus_path_exact
+                && velocity_accents.soft_selected_by_keyboard
+                && velocity_accents.soft_attack_exact
+                && velocity_accents.hard_selected_while_held
+                && velocity_accents.held_attack_preserved
+                && velocity_accents.soft_release_exact
+                && velocity_accents.hard_attack_exact
+                && velocity_accents.hard_release_exact
+                && velocity_accents.host_note_preserved
+                && velocity_accents.patch_unchanged
+                && velocity_accents.host_event_count == 0,
+            "report keyboard velocity accent case failed"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "audition_keyboard_velocity_accents_editor_local",
+            "keyboard_path": "opening the Audition page focuses the touch key control; Tab reaches velocity, Soft, Hard and Hold, Shift+Tab reverses, Space/Return activate the focused control",
+            "focus_path_exact": velocity_accents.focus_path_exact,
+            "soft_velocity": 48,
+            "hard_velocity": 104,
+            "soft_selected_by_keyboard": velocity_accents.soft_selected_by_keyboard,
+            "soft_attack_exact": velocity_accents.soft_attack_exact,
+            "hard_selected_while_held": velocity_accents.hard_selected_while_held,
+            "held_attack_preserved": velocity_accents.held_attack_preserved,
+            "soft_release_exact": velocity_accents.soft_release_exact,
+            "hard_attack_exact": velocity_accents.hard_attack_exact,
+            "hard_release_exact": velocity_accents.hard_release_exact,
+            "host_channel": 0,
+            "host_note_id": 7,
+            "editor_audition_channel": 15,
+            "host_note_preserved": velocity_accents.host_note_preserved,
+            "patch_unchanged": velocity_accents.patch_unchanged,
+            "host_event_count": velocity_accents.host_event_count,
+            "comparison": "keyboard-selected Soft/Hard accents affect only new editor audition attacks; a held soft attack keeps its original velocity/token while the selection changes, exact release lifetimes stay independent from the overlapping host note, and no patch mutation or host edit/undo event is emitted",
+            "passed": velocity_accents.focus_path_exact
+                && velocity_accents.soft_selected_by_keyboard
+                && velocity_accents.soft_attack_exact
+                && velocity_accents.hard_selected_while_held
+                && velocity_accents.held_attack_preserved
+                && velocity_accents.soft_release_exact
+                && velocity_accents.hard_attack_exact
+                && velocity_accents.hard_release_exact
+                && velocity_accents.host_note_preserved
+                && velocity_accents.patch_unchanged
+                && velocity_accents.host_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
     }
 
     let host_undo = validate_host_undo_cancellation_traces();
@@ -25411,7 +25479,21 @@ fn keybed_chord_playback_is_bounded_and_audio_callback_allocation_free() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct AuditionVelocityAccentValidation {
+    focus_path_exact: bool,
+    soft_selected_by_keyboard: bool,
+    soft_attack_exact: bool,
+    hard_selected_while_held: bool,
+    held_attack_preserved: bool,
+    soft_release_exact: bool,
+    hard_attack_exact: bool,
+    hard_release_exact: bool,
+    host_note_preserved: bool,
+    patch_unchanged: bool,
+    host_event_count: usize,
+}
+
 struct KeybedEditorValidation {
     host_overlap_independent: bool,
     pointer_owner_independent: bool,
@@ -25438,6 +25520,207 @@ struct KeybedEditorValidation {
     allocation_count: u64,
     patch_unchanged: bool,
     host_event_count: usize,
+}
+
+#[cfg(target_os = "linux")]
+fn validate_audition_velocity_accents() -> AuditionVelocityAccentValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        rig.recorder.0.borrow_mut().clear();
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+        let page = view.test_audition_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page.x.round() as i32,
+            y: page.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let initial_focus_exact = view.test_audition_focus_index() == Some(0);
+
+        macro_rules! tap_key {
+            ($code:expr) => {{
+                let down = view_ptr.onKeyDown(0, $code, 0) == kResultOk;
+                let up = view_ptr.onKeyUp(0, $code, 0) == kResultOk;
+                (down, up)
+            }};
+            ($code:expr, $modifiers:expr) => {{
+                let down = view_ptr.onKeyDown(0, $code, $modifiers) == kResultOk;
+                let _ = view_ptr.onKeyUp(0, $code, $modifiers);
+                (down, true)
+            }};
+        }
+
+        let host_on = ComWrapper::new(Events(vec![note_on_id_channel(0, 60, 7, 0.9, 0)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let _ = process(&rig.processor, host_on.as_ptr(), 64);
+        let host_started = lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+
+        let (tab_one_down, _) = tap_key!(VirtualKeyCodes_::KEY_TAB as int16);
+        let focus_velocity = view.test_audition_focus_index() == Some(1);
+        let (tab_two_down, _) = tap_key!(VirtualKeyCodes_::KEY_TAB as int16);
+        let focus_soft = view.test_audition_focus_index() == Some(2);
+        let (soft_down, soft_up) = tap_key!(VirtualKeyCodes_::KEY_SPACE as int16);
+        let soft_selected_by_keyboard = soft_down
+            && soft_up
+            && view.test_audition_state().1 == 48
+            && rig.plugin.audition_router.test_pending_len() == 0;
+
+        let (tab_three_down, _) = tap_key!(VirtualKeyCodes_::KEY_TAB as int16);
+        let focus_hard = view.test_audition_focus_index() == Some(3);
+        let (tab_four_down, _) = tap_key!(VirtualKeyCodes_::KEY_TAB as int16);
+        let focus_hold = view.test_audition_focus_index() == Some(4);
+        let (hold_down, hold_up) = tap_key!(VirtualKeyCodes_::KEY_RETURN as int16);
+        let mut soft_token = 0;
+        let soft_attack_exact = match rig
+            .plugin
+            .audition_router
+            .test_pending_commands()
+            .as_slice()
+        {
+            [
+                audition::AuditionCommand::NoteOn {
+                    token,
+                    key: 60,
+                    velocity: 48,
+                    note_id: -1000,
+                },
+            ] => {
+                soft_token = *token;
+                true
+            }
+            _ => false,
+        };
+        let soft_hold_keyboard_exact = hold_down && hold_up && view.test_audition_state().2 == 1;
+        let _ = process(&rig.processor, null_mut(), 64);
+        let soft_lane_exact = audition_lane_note_ids(&rig.plugin, 60) == [-1000]
+            && lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+
+        let (shift_tab_down, _) = tap_key!(
+            VirtualKeyCodes_::KEY_TAB as int16,
+            KeyModifier_::kShiftKey as int16
+        );
+        let focus_hard_while_held = view.test_audition_focus_index() == Some(3);
+        let (hard_down, hard_up) = tap_key!(VirtualKeyCodes_::KEY_RETURN as int16);
+        let hard_selected_while_held = shift_tab_down
+            && focus_hard_while_held
+            && hard_down
+            && hard_up
+            && view.test_audition_state().1 == 104
+            && view.test_audition_state().2 == 1;
+        let held_attack_preserved = rig.plugin.audition_router.test_pending_len() == 0
+            && audition_lane_note_ids(&rig.plugin, 60) == [-1000]
+            && lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+
+        let (tab_back_to_hold, _) = tap_key!(VirtualKeyCodes_::KEY_TAB as int16);
+        let focus_hold_again = view.test_audition_focus_index() == Some(4);
+        let (release_down, release_up) = tap_key!(VirtualKeyCodes_::KEY_RETURN as int16);
+        let soft_release_exact = matches!(
+            rig.plugin.audition_router.test_pending_commands().as_slice(),
+            [audition::AuditionCommand::NoteOff {
+                token,
+                key: 60,
+                note_id: -1000,
+            }] if *token == soft_token
+        ) && tab_back_to_hold
+            && focus_hold_again
+            && release_down
+            && release_up;
+        let _ = process(&rig.processor, null_mut(), 64);
+        let soft_release_processed = audition_lane_note_ids(&rig.plugin, 60).is_empty()
+            && lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+
+        let (hard_attack_down, hard_attack_up) = tap_key!(VirtualKeyCodes_::KEY_RETURN as int16);
+        let mut hard_token = 0;
+        let hard_attack_command_exact = match rig
+            .plugin
+            .audition_router
+            .test_pending_commands()
+            .as_slice()
+        {
+            [
+                audition::AuditionCommand::NoteOn {
+                    token,
+                    key: 60,
+                    velocity: 104,
+                    note_id: -1000,
+                },
+            ] => {
+                hard_token = *token;
+                true
+            }
+            _ => false,
+        };
+        let hard_attack_exact = hard_attack_down && hard_attack_up && hard_attack_command_exact;
+        let _ = process(&rig.processor, null_mut(), 64);
+        let hard_lane_exact = audition_lane_note_ids(&rig.plugin, 60) == [-1000]
+            && lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+
+        let (hard_release_down, hard_release_up) = tap_key!(VirtualKeyCodes_::KEY_RETURN as int16);
+        let hard_release_exact = hard_release_down
+            && hard_release_up
+            && matches!(
+                rig.plugin.audition_router.test_pending_commands().as_slice(),
+                [audition::AuditionCommand::NoteOff {
+                    token,
+                    key: 60,
+                    note_id: -1000,
+                }] if *token == hard_token
+            );
+        let _ = process(&rig.processor, null_mut(), 64);
+        let host_note_preserved = host_started
+            && soft_lane_exact
+            && soft_release_processed
+            && hard_lane_exact
+            && audition_lane_note_ids(&rig.plugin, 60).is_empty()
+            && lane_note_ids_for_channel(&rig.plugin, 60, 0) == [7];
+        let patch_unchanged = rig.plugin.control.lock().unwrap().patch_json == patch_before;
+        let host_event_count = rig.recorder.0.borrow().len();
+        let validation = AuditionVelocityAccentValidation {
+            focus_path_exact: initial_focus_exact
+                && tab_one_down
+                && focus_velocity
+                && tab_two_down
+                && focus_soft
+                && tab_three_down
+                && focus_hard
+                && tab_four_down
+                && focus_hold
+                && soft_hold_keyboard_exact,
+            soft_selected_by_keyboard,
+            soft_attack_exact,
+            hard_selected_while_held,
+            held_attack_preserved,
+            soft_release_exact,
+            hard_attack_exact,
+            hard_release_exact,
+            host_note_preserved,
+            patch_unchanged,
+            host_event_count,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_audition_velocity_accents() -> AuditionVelocityAccentValidation {
+    unreachable!("native audition velocity validation is Linux-only")
 }
 
 #[cfg(target_os = "linux")]
