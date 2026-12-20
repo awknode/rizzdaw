@@ -4865,6 +4865,9 @@ pub struct LfoSectionVectorReport {
     pub slow_free_waveform_cycles: f64,
     pub slow_free_waveform_span_ticks: f64,
     pub slow_free_preview_accessibility_value: String,
+    pub fixed_preview_tempo60_accessibility_value: String,
+    pub fixed_preview_tempo60_fine_accessibility_value: String,
+    pub fixed_preview_free_fine_accessibility_value: String,
     pub triplet_waveform_cycles: f64,
     pub triplet_waveform_span_ticks: f64,
     pub steps32_waveform_cycles: f64,
@@ -5576,6 +5579,51 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             .rate_display
             .accessibility_text
             .contains("The transport is playing.");
+    let fixed_preview_tempo60_accessibility_value =
+        playing_view.preview.accessibility_value.clone();
+    if fixed_preview_tempo60_accessibility_value
+        != "sine modulation shape; synced division 1/8 triplet, 6.00 Hz. Preview spans 8 cycles over 2560 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "fixed LFO preview frequency at 60 BPM mismatch: {fixed_preview_tempo60_accessibility_value}"
+        ));
+    }
+    commit_scalar_type(&mut playing_draft, "lfo1.fine", "2")?;
+    let fixed_fine_view = lfo_section_view(
+        &playing_draft,
+        1,
+        300.,
+        compact_height,
+        LfoRateContext::new(60., LfoTransportState::Playing)?,
+    )?;
+    let fixed_preview_tempo60_fine_accessibility_value =
+        fixed_fine_view.preview.accessibility_value.clone();
+    if fixed_preview_tempo60_fine_accessibility_value
+        != "sine modulation shape; synced division 1/8 triplet, 6.00 Hz × fine 2.00 = 12.00 Hz. Preview spans 8 cycles over 1280 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "fine-multiplied fixed LFO preview frequency mismatch: {fixed_preview_tempo60_fine_accessibility_value}"
+        ));
+    }
+    commit_scalar_type(&mut playing_draft, "lfo1.sync", "free")?;
+    commit_scalar_type(&mut playing_draft, "lfo1.origin", "free")?;
+    commit_scalar_type(&mut playing_draft, "lfo1.rate", "1 Hz")?;
+    let fixed_free_view = lfo_section_view(
+        &playing_draft,
+        1,
+        300.,
+        compact_height,
+        LfoRateContext::new(60., LfoTransportState::Playing)?,
+    )?;
+    let fixed_preview_free_fine_accessibility_value =
+        fixed_free_view.preview.accessibility_value.clone();
+    if fixed_preview_free_fine_accessibility_value
+        != "sine modulation shape; free-running rate 1.00 Hz × fine 2.00 = 2.00 Hz. Preview spans 8 cycles over 7680 ticks at 120 BPM."
+    {
+        return Err(format!(
+            "free fixed LFO preview frequency mismatch: {fixed_preview_free_fine_accessibility_value}"
+        ));
+    }
     if !conversion_cases_exact
         || !invalid_rate_tempo_rejected
         || !invalid_rate_division_rejected
@@ -5626,6 +5674,9 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         slow_free_waveform_cycles,
         slow_free_waveform_span_ticks,
         slow_free_preview_accessibility_value,
+        fixed_preview_tempo60_accessibility_value,
+        fixed_preview_tempo60_fine_accessibility_value,
+        fixed_preview_free_fine_accessibility_value,
         triplet_waveform_cycles,
         triplet_waveform_span_ticks,
         steps32_waveform_cycles,

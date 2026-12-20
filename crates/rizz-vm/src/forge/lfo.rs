@@ -815,22 +815,26 @@ fn preview_number(value: f64) -> String {
     text
 }
 
+fn spoken_division_name(value: &str) -> String {
+    let (base, qualifier) = if let Some(base) = value.strip_suffix('D') {
+        (base, " dotted")
+    } else if let Some(base) = value.strip_suffix('T') {
+        (base, " triplet")
+    } else {
+        (value, "")
+    };
+    format!("synced division {base}{qualifier}")
+}
+
 fn choice_accessibility_label(key: &str, value: &str, visual_label: &str) -> String {
     if key.ends_with(".sync") {
         if value == "free" {
             "free-running rate".into()
         } else {
-            let (base, qualifier) = if let Some(base) = value.strip_suffix('D') {
-                (base, " dotted")
-            } else if let Some(base) = value.strip_suffix('T') {
-                (base, " triplet")
-            } else {
-                (value, "")
-            };
             let rate = visual_label
                 .strip_prefix(value)
                 .and_then(|suffix| suffix.strip_prefix(" · "));
-            let mut spoken = format!("synced division {base}{qualifier}");
+            let mut spoken = spoken_division_name(value);
             if let Some(rate) = rate {
                 spoken.push_str(", ");
                 spoken.push_str(rate);
@@ -849,6 +853,38 @@ fn choice_accessibility_label(key: &str, value: &str, visual_label: &str) -> Str
     } else {
         visual_label.to_owned()
     }
+}
+
+fn fixed_preview_spoken_rate(
+    sync_value: &str,
+    free_rate_hz: f64,
+    fine: f64,
+) -> Result<String, String> {
+    let fine = fine.clamp(0.5, 2.);
+    if sync_value == "free" {
+        let effective = free_rate_hz * fine;
+        if (fine - 1.).abs() <= f64::EPSILON {
+            return Ok(format!("free-running rate {} Hz", format_hz(free_rate_hz)));
+        }
+        return Ok(format!(
+            "free-running rate {} Hz × fine {:.2} = {} Hz",
+            format_hz(free_rate_hz),
+            fine,
+            format_hz(effective)
+        ));
+    }
+    let conversion = lfo_division_rate_conversion(sync_value, 120.)?;
+    let effective = conversion.base_hz * fine;
+    let spoken = spoken_division_name(sync_value);
+    if (fine - 1.).abs() <= f64::EPSILON {
+        return Ok(format!("{spoken}, {} Hz", format_hz(conversion.base_hz)));
+    }
+    Ok(format!(
+        "{spoken}, {} Hz × fine {:.2} = {} Hz",
+        format_hz(conversion.base_hz),
+        fine,
+        format_hz(effective)
+    ))
 }
 
 /// Build the compact next-choice preview for one canonical choice lane.
@@ -1200,15 +1236,11 @@ pub fn lfo_section_view(
         .find(|choice| choice.selected)
         .map(|choice| choice.accessibility_label.clone())
         .unwrap_or_else(|| shape.value.clone());
-    let spoken_rate = if sync_value == "free" {
-        format!("free-running rate {}", scalar_controls[0].value_text)
-    } else {
-        sync.choices
-            .iter()
-            .find(|choice| choice.selected)
-            .map(|choice| choice.accessibility_label.clone())
-            .unwrap_or_else(|| sync.value.clone())
-    };
+    let spoken_rate = fixed_preview_spoken_rate(
+        &sync_value,
+        scalar_controls[0].physical_value,
+        scalar_controls[1].physical_value,
+    )?;
     let spoken_cycle_span = waveform_cycle_span.map(|span| {
         format!(
             "Preview spans {} cycles over {} ticks at 120 BPM",
