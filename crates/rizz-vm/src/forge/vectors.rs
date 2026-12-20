@@ -6911,6 +6911,9 @@ pub struct PortableBankVectorReport {
     pub absent_origin_import: PortableSessionImportReport,
     pub absent_origin_sound_digest: String,
     pub malformed_session_import: PortableSessionImportReport,
+    pub embedded_unsupported_version_rejected: bool,
+    pub malformed_embedded_patch_classified_session: bool,
+    pub invalid_embedded_table_classified_recipe: bool,
     pub valid_exact_session_importable: bool,
     pub valid_exact_session_issue_free: bool,
     pub valid_legacy_session_importable: bool,
@@ -7239,6 +7242,50 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         .unwrap_or_default();
     let malformed_session_import =
         diagnose_portable_session_import(br#"{not valid json"#, portable_vector_recipe_identity);
+    let embedded_unsupported_version_import = diagnose_portable_session_import(
+        &portable_vector_session_bytes(&json!({"version":2,"set":{},"route":[]}), 1, None),
+        portable_vector_recipe_identity,
+    );
+    let malformed_embedded_patch_import = diagnose_portable_session_import(
+        &portable_vector_session_bytes(
+            &json!({"version":1,"set":{"unknown.control":0.5},"route":[]}),
+            1,
+            None,
+        ),
+        portable_vector_recipe_identity,
+    );
+    let invalid_embedded_table_import = diagnose_portable_session_import(
+        &portable_vector_session_bytes(
+            &json!({"version":1,"set":{"osc1.table":"No Such Table"},"route":[]}),
+            1,
+            None,
+        ),
+        portable_vector_recipe_identity,
+    );
+    let embedded_unsupported_version_rejected = embedded_unsupported_version_import
+        .issues
+        .first()
+        .is_some_and(|issue| {
+            issue.kind == PortableImportIssueKind::UnsupportedVersion
+                && embedded_unsupported_version_import.session().is_none()
+                && !embedded_unsupported_version_import.can_import
+        });
+    let malformed_embedded_patch_classified_session = malformed_embedded_patch_import
+        .issues
+        .first()
+        .is_some_and(|issue| {
+            issue.kind == PortableImportIssueKind::MalformedSession
+                && malformed_embedded_patch_import.session().is_none()
+                && !malformed_embedded_patch_import.can_import
+        });
+    let invalid_embedded_table_classified_recipe = invalid_embedded_table_import
+        .issues
+        .first()
+        .is_some_and(|issue| {
+            issue.kind == PortableImportIssueKind::InvalidRecipe
+                && invalid_embedded_table_import.session().is_none()
+                && !invalid_embedded_table_import.can_import
+        });
     let valid_exact_import = diagnose_portable_session_import(
         &portable_vector_session_bytes(
             &provenance_session_patch,
@@ -7327,6 +7374,9 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
             "Malformed Forge session · import blocked",
             true,
         )
+        && embedded_unsupported_version_rejected
+        && malformed_embedded_patch_classified_session
+        && invalid_embedded_table_classified_recipe
         && valid_exact_session_importable
         && valid_exact_session_issue_free
         && valid_legacy_session_importable
@@ -7373,6 +7423,9 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         absent_origin_import,
         absent_origin_sound_digest,
         malformed_session_import,
+        embedded_unsupported_version_rejected,
+        malformed_embedded_patch_classified_session,
+        invalid_embedded_table_classified_recipe,
         valid_exact_session_importable,
         valid_exact_session_issue_free,
         valid_legacy_session_importable,
@@ -7485,6 +7538,9 @@ pub fn validate_portable_bank_vectors() -> Result<PortableBankVectorReport, Stri
         || !report.invalid_provenance_rejected
         || report.import_diagnostic_case_count != 4
         || !report.import_diagnostics_exact
+        || !report.embedded_unsupported_version_rejected
+        || !report.malformed_embedded_patch_classified_session
+        || !report.invalid_embedded_table_classified_recipe
         || !report.valid_exact_session_importable
         || !report.valid_legacy_session_importable
     {

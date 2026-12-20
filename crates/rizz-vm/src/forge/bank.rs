@@ -675,7 +675,7 @@ pub fn diagnose_portable_session_import(
     };
     match object.get("version") {
         Some(version) if version.as_u64() == Some(1) => {}
-        Some(version) if version.is_number() => {
+        Some(version) if version.as_u64().is_some() => {
             return finish(
                 None,
                 vec![portable_import_issue(
@@ -684,7 +684,9 @@ pub fn diagnose_portable_session_import(
                 )],
             );
         }
-        Some(_) => return malformed("Portable Forge session version must be an integer".into()),
+        Some(_) => {
+            return malformed("Portable Forge session version must be an unsigned integer".into());
+        }
         None => return malformed("Portable Forge session is missing its version field".into()),
     }
     let Some(patch_json) = object.get("patch").and_then(Value::as_str) else {
@@ -709,8 +711,7 @@ pub fn diagnose_portable_session_import(
         Err(error) => return malformed(format!("Embedded Forge patch is malformed: {error}")),
     };
     if let Some(version) = patch.get("version")
-        && version.is_number()
-        && version.as_u64() != Some(1)
+        && version.as_u64().is_some_and(|value| value != 1)
     {
         return finish(
             None,
@@ -723,13 +724,15 @@ pub fn diagnose_portable_session_import(
     let patch = match PortablePatch::from_patch(patch) {
         Ok(patch) => patch,
         Err(error) => {
-            return finish(
-                None,
-                vec![portable_import_issue(
-                    PortableImportIssueKind::InvalidRecipe,
-                    error,
-                )],
-            );
+            let kind = if matches!(
+                error.as_str(),
+                "Unsupported Forge value: osc1.table" | "Unsupported Forge value: osc2.table"
+            ) {
+                PortableImportIssueKind::InvalidRecipe
+            } else {
+                PortableImportIssueKind::MalformedSession
+            };
+            return finish(None, vec![portable_import_issue(kind, error)]);
         }
     };
     let mut params = portable_session_params(patch.patch());
