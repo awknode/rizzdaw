@@ -180,6 +180,48 @@ impl DocumentController {
         self.store_lane(target, owner, lane, "Edit effect automation")
     }
 
+    /// Commit a complete edited envelope once, including deletion. A stale
+    /// selection cannot overwrite changes to this lane or its routing.
+    pub fn replace_automation_points(
+        &mut self,
+        snapshot: &std::sync::Arc<Document>,
+        target: DeviceTarget,
+        device: DeviceId,
+        key: &str,
+        points: Vec<Point>,
+    ) -> Result<()> {
+        ensure!(
+            std::sync::Arc::ptr_eq(snapshot, self.project()),
+            "Project changed · select again"
+        );
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let Resolved {
+            owner,
+            desc,
+            mut lane,
+            full,
+        } = self.resolve_automation(target, device, key)?;
+        if points == lane.points {
+            return self.audio.ensure_ready();
+        }
+        ensure!(
+            !lane.points.is_empty() || !full,
+            "Automation lane limit reached"
+        );
+        ensure!(
+            points.len() <= rizz_engine::automation::MAX_POINTS
+                && points.windows(2).all(|pair| pair[0].tick < pair[1].tick)
+                && points.iter().all(|p| p.tick >= 0
+                    && (f64::from(desc.min)..=f64::from(desc.max)).contains(&p.value)),
+            "Invalid effect automation range"
+        );
+        lane.points = points;
+        self.store_lane(target, owner, lane, "Edit effect automation range")
+    }
+
     /// Renew the engine's short monitoring lease without editing the base
     /// parameter or compiling a plan for each sample.
     pub fn monitor_automation(&self, lane: &Lane, value: Option<f64>) {

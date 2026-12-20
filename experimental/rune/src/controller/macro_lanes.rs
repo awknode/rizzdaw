@@ -135,6 +135,36 @@ impl DocumentController {
         self.store_macro_lane(track, lane, "Edit rack macro automation")
     }
 
+    /// Group changes share the same source, lock and print checks as single points.
+    pub fn replace_macro_points(
+        &mut self,
+        snapshot: &Arc<Document>,
+        track: TrackId,
+        index: usize,
+        points: Vec<Point>,
+    ) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(snapshot, self.project()),
+            "Project changed · select again"
+        );
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let Resolved { mut lane, .. } = self.resolve_macro_lane(track, index)?;
+        if points == lane.points {
+            return self.audio.ensure_ready();
+        }
+        ensure!(
+            points.len() <= rizz_engine::automation::MAX_POINTS
+                && points.windows(2).all(|pair| pair[0].tick < pair[1].tick)
+                && points.iter().all(valid_point),
+            "Invalid macro automation range"
+        );
+        lane.points = points;
+        self.store_macro_lane(track, lane, "Edit macro automation range")
+    }
+
     /// Delete the whole lane in one undoable edit. An already absent lane is a
     /// validated no-op, matching the other controller edit entry points.
     pub fn clear_rack_macro_lane(&mut self, track: TrackId, index: usize) -> Result<()> {
