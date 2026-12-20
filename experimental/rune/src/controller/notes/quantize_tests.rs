@@ -25,6 +25,68 @@ fn phrase(notes: &[Note]) -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn placement_rejects_partial_timing_edits_without_losing_redo_or_hidden_notes() -> Result<()> {
+    use rizz_core::edit::TrimEdge;
+
+    let notes = [
+        note(260, 60, 60, 80),
+        note(690, 70, 62, 90), // Snap to 720 would release at 790.
+        note(80, 10, 64, 70),  // Before the slipped origin.
+        note(755, 40, 65, 60), // Tail extends beyond the placement.
+    ];
+    let (_dir, mut ctl, id) = phrase(&notes)?;
+    ctl.trim_clip(id, TrimEdge::End, 660 - BAR)?;
+    ctl.slip_clip(id, 100)?;
+    let source = clip(&ctl, id);
+    assert_eq!(ctl.midi_window(&source), 100..760);
+    let before = ctl.project().clone();
+    ctl.set_note_velocity(&source, 2, 99)?;
+    assert!(ctl.undo()?);
+    let depth = ctl.undo_stack().undo_len();
+    for delta in [
+        MidiTransform {
+            ticks: 1,
+            ..Default::default()
+        },
+        MidiTransform {
+            length: 1,
+            ..Default::default()
+        },
+    ] {
+        assert!(ctl.transform_notes(&source, &[0, 1], delta).is_err());
+    }
+    assert!(ctl.move_note(&source, 0, 99, 60).is_err());
+    assert!(ctl.resize_note(&source, 1, 71).is_err());
+    assert!(ctl.quantize_notes(&source, &[0, 1], 100).is_err());
+    assert!(ctl.quantize_midi(&source).is_err());
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert_eq!(ctl.undo_stack().undo_len(), depth);
+    assert!(ctl.redo()?);
+    let mut expected = notes;
+    expected[2].velocity = 99;
+    assert_eq!(
+        DocumentController::midi_grid(&clip(&ctl, id))?.notes,
+        expected
+    );
+    assert!(ctl.undo()?);
+
+    // Shortening to release exactly on tick 760 after Snap is legal. The
+    // full-pattern operation must not pull either archived edge into view.
+    ctl.resize_note(&source, 1, 40)?;
+    ctl.quantize_midi(&clip(&ctl, id))?;
+    let mut snapped = notes;
+    snapped[0].start = 240;
+    snapped[1] = note(720, 40, 62, 90);
+    let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+    assert_eq!(
+        DocumentController::midi_grid(&clip(&reopened, id))?.notes,
+        snapped
+    );
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 2);
+    Ok(())
+}
+
+#[test]
 fn quantize_selection_rounds_both_ways_on_the_current_grid() -> Result<()> {
     let notes = [
         note(373, 91, 60, 80),

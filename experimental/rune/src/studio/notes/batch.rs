@@ -56,7 +56,12 @@ pub(super) fn indices(s: &Studio, source: &Arc<Clip>) -> Vec<usize> {
 
 // Group moves preserve intervals: never clamp one attack to fit an edge.
 // The controller also checks stationary collisions and document permissions.
-pub(super) fn enabled(notes: &[MidiNote], group: &[usize], end: i64, delta: MidiTransform) -> bool {
+pub(super) fn enabled(
+    notes: &[MidiNote],
+    group: &[usize],
+    window: &std::ops::Range<i64>,
+    delta: MidiTransform,
+) -> bool {
     if delta.velocity != 0 {
         return group.iter().any(|&i| {
             let v = i16::from(notes[i].velocity);
@@ -67,9 +72,7 @@ pub(super) fn enabled(notes: &[MidiNote], group: &[usize], end: i64, delta: Midi
         let n = notes[i];
         let start = n.start + delta.ticks;
         let length = n.duration + delta.length;
-        start >= 0
-            && length >= 1
-            && start + length <= end
+        n.permits_timing(window, start, length)
             && (0..=127).contains(&(i16::from(n.key) + delta.semitones))
     })
 }

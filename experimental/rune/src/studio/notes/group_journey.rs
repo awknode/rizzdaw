@@ -181,6 +181,71 @@ fn note_group_toolbar_edits_keep_the_pair_until_remove_and_undo() -> anyhow::Res
 }
 
 #[test]
+fn trimmed_pair_refuses_a_partial_drag_and_keeps_pitch_and_velocity_controls() -> anyhow::Result<()>
+{
+    let mut rt = studio_runtime()?;
+    let clip = current(&rt.state).unwrap().clone();
+    // The second note ends at 720 + 194. Only the first could move one
+    // grid column later without losing part of the original performance.
+    rt.state.song.ctl.trim_clip(
+        clip.id(),
+        rizz_core::edit::TrimEdge::End,
+        914 - clip.length().get(),
+    )?;
+    rt.frame(0.);
+    rt.click(&cell_key(&rt.state, 64, 240));
+    rt.frame(0.016);
+    rt.physical_input(PhysicalInput::Modifiers(Mods {
+        shift: true,
+        ..Default::default()
+    }));
+    rt.frame(0.016);
+    rt.click(&cell_key(&rt.state, 66, 720));
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+    rt.frame(0.016);
+    assert_pair_selected(&rt.state);
+    let items = super::toolbar_model(&rt.state);
+    for (id, enabled) in [
+        ("notes-edit-1", false),
+        ("notes-edit-3", false),
+        ("notes-edit-5", true),
+        ("notes-velocity-10", true),
+    ] {
+        assert!(
+            items.iter().any(|(key, on)| key == id && *on == enabled),
+            "{id}"
+        );
+    }
+    let before = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let from = rt.find(&cell_key(&rt.state, 64, 240)).unwrap();
+    let to = rt.find(&cell_key(&rt.state, 64, 480)).unwrap();
+    rt.pointer_down(from.0, from.1);
+    rt.frame(0.016);
+    rt.pointer_move(to.0, to.1);
+    rt.frame(0.016);
+    rt.pointer_up(to.0, to.1);
+    rt.frame(0.016);
+    assert!(
+        rt.state.notice.contains("outside the playable clip"),
+        "{}",
+        rt.state.notice
+    );
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_pair_selected(&rt.state);
+    rt.click("notes-velocity-10");
+    rt.frame(0.016);
+    assert_eq!(
+        published(&rt.state)[..2],
+        [(64, 240, 360, 97), (66, 720, 194, 106)]
+    );
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn note_group_drag_first_attack_one_step_commits_once_on_release() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let before = rt.state.song.doc().clone();

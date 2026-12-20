@@ -520,7 +520,7 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         if batch::enabled(
             &grid.notes,
             &batch::indices(s, &clip),
-            grid.bars * BAR,
+            &s.song.ctl.midi_window(&clip),
             delta,
         ) {
             apply_delta(s, &clip, index, note, grid.bars * BAR, delta);
@@ -735,6 +735,8 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         && let Some(&n) = grid.notes.get(i)
     {
         let group = batch::indices(s, clip);
+        let mut window = s.song.ctl.midi_window(clip);
+        window.end = window.end.min(grid.bars * BAR);
         if !tiers.narrow && !tiers.cramped {
             items.push(("notes-fine".to_owned(), true));
         }
@@ -744,9 +746,10 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
                 let delta = edit_delta(action, step);
                 let end = grid.bars * BAR;
                 let enabled = if group.len() == 1 && delta.length != 0 {
-                    (n.duration + delta.length).clamp(1, end - n.start) != n.duration
+                    let duration = (n.duration + delta.length).clamp(1, end - n.start);
+                    duration != n.duration && n.permits_timing(&window, n.start, duration)
                 } else {
-                    batch::enabled(&grid.notes, &group, end, delta)
+                    batch::enabled(&grid.notes, &group, &window, delta)
                 };
                 items.push((format!("notes-edit-{j}"), enabled));
             }
@@ -759,7 +762,7 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
                 };
                 items.push((
                     format!("notes-velocity-{delta}"),
-                    batch::enabled(&grid.notes, &group, grid.bars * BAR, change),
+                    batch::enabled(&grid.notes, &group, &window, change),
                 ));
             }
         }
@@ -1657,7 +1660,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     // zooming never rewrite the music.
     let cols = BAR / grid.step;
     let vis_cols = cols * zoom.min(grid.bars);
-    let playable = s.song.ctl.midi_window(clip);
+    let mut playable = s.song.ctl.midi_window(clip);
+    playable.end = playable.end.min(grid.bars * BAR);
     // The nav ends at 76. Leave a gap and a 22pt ruler band unless cramped.
     // Work up from the strip's upper row, dropping the lane before the
     // grid would fall below 2pt per key.
@@ -1693,6 +1697,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .drag
         .as_ref()
         .filter(|drag| drag.source.upgrade().is_some_and(|c| Arc::ptr_eq(&c, clip)))
+        .filter(|drag| batch::enabled(&grid.notes, &drag.group, &playable, drag.delta))
     {
         // Intersect each moved sustain with this window before converting
         // to cell indices, including attacks outside the original viewport.

@@ -51,6 +51,26 @@ pub struct Note {
 }
 
 impl Note {
+    /// An edit may keep the original timing of a trimmed attack (for example
+    /// to adjust its velocity), but new timing must play in full. Callers
+    /// bound the window to the score length as well as the placement.
+    pub fn permits_timing(self, window: &std::ops::Range<i64>, start: i64, duration: i64) -> bool {
+        (start, duration) == (self.start, self.duration)
+            || (window.contains(&start)
+                && duration > 0
+                && start
+                    .checked_add(duration)
+                    .is_some_and(|off| off <= window.end))
+    }
+
+    fn check_timing(self, window: &std::ops::Range<i64>, after: Self) -> Result<()> {
+        ensure!(
+            self.permits_timing(window, after.start, after.duration),
+            "Nothing changed · note would extend outside the playable clip"
+        );
+        Ok(())
+    }
+
     fn fits(self, length: i64) -> bool {
         (0..length).contains(&self.start)
             && (1..=length - self.start).contains(&self.duration)
@@ -413,6 +433,7 @@ impl DocumentController {
         delta: MidiTransform,
     ) -> Result<()> {
         self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
         self.change_midi(source, "Transform notes", |grid| {
             let selected = grid.selection_mask(indices)?;
             // Only stationary attacks block a move. Doubles within the selection
@@ -447,6 +468,7 @@ impl DocumentController {
                 note.velocity =
                     (i32::from(note.velocity) + i32::from(delta.velocity)).clamp(1, 127) as u8;
                 ensure!(note.fits(length), "Note outside pattern or invalid length");
+                before.check_timing(&window, *note)?;
                 ensure!(
                     !blocked.contains(&(note.start, note.key)),
                     "A note already starts here at this pitch"
@@ -499,29 +521,33 @@ impl DocumentController {
         start: i64,
         key: u8,
     ) -> Result<()> {
+        let window = self.midi_window(source);
         self.change_midi(source, "Move note", |grid| {
             let note = grid.notes.get_mut(index).context("Note not found")?;
             ensure!(
                 key <= 127 && (0..=grid.bars * BAR - note.duration).contains(&start),
                 "Move outside pattern or MIDI range"
             );
-            let changed = (note.start, note.key) != (start, key);
+            let before = *note;
             note.start = start;
             note.key = key;
-            Ok(changed)
+            before.check_timing(&window, *note)?;
+            Ok(before != *note)
         })
     }
 
     pub fn resize_note(&mut self, source: &Arc<Clip>, index: usize, duration: i64) -> Result<()> {
+        let window = self.midi_window(source);
         self.change_midi(source, "Resize note", |grid| {
             let note = grid.notes.get_mut(index).context("Note not found")?;
             ensure!(
                 (1..=grid.bars * BAR - note.start).contains(&duration),
                 "Invalid note length"
             );
-            let changed = note.duration != duration;
+            let before = *note;
             note.duration = duration;
-            Ok(changed)
+            before.check_timing(&window, *note)?;
+            Ok(before != *note)
         })
     }
 
@@ -561,6 +587,7 @@ impl DocumentController {
             (1..=100).contains(&strength),
             "Quantize strength must be 1–100%"
         );
+        let window = self.midi_window(source);
         self.change_midi(source, "Quantize notes", |grid| {
             let selected = grid.selection_mask(indices)?;
             let length = grid.bars * BAR;
@@ -570,10 +597,12 @@ impl DocumentController {
             for (note, moving) in grid.notes.iter_mut().zip(selected) {
                 let start = note.start;
                 if moving {
+                    let before = *note;
                     let delta = (start + step / 2) / step * step - start;
                     let distance = (delta.abs() * i64::from(strength) + 50) / 100;
                     note.start += delta.signum() * distance;
                     ensure!(note.fits(length), "Quantized note outside pattern");
+                    before.check_timing(&window, *note)?;
                     changed |= note.start != start;
                 }
                 // A shared destination is legal only for an existing double.
@@ -585,15 +614,24 @@ impl DocumentController {
     }
 
     pub fn quantize_midi(&mut self, source: &Arc<Clip>) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
         self.change_midi(source, "Quantize pattern", |grid| {
             let length = grid.bars * BAR;
             let step = grid.step;
             let mut changed = false;
             for note in &mut grid.notes {
+                // Quantize the placement. Hidden and edge-crossing source
+                // notes belong to a future untrim and must not drift into it.
+                if note.start < window.start || !note.fits(window.end) {
+                    continue;
+                }
+                let before = *note;
                 let start = ((note.start + step / 2) / step * step).min(length - step);
                 changed |= start != note.start;
                 note.start = start;
                 note.duration = note.duration.min(length - start);
+                before.check_timing(&window, *note)?;
             }
             Ok(changed)
         })
