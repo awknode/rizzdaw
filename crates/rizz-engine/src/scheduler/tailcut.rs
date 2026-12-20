@@ -190,8 +190,9 @@ fn tailcut_keeps_delayed_last_sample_and_automated_repeats_only() {
 
 fn compare_drain(score: &Fixture, plan: &RenderPlan, silent: &(Vec<f32>, Vec<f32>)) {
     let frames = silent.0.len();
+    let tail = frames - CUT - plan.output_latency();
     for shapes in [&[BLOCK][..], &[1, 193, 31, 255, 128, 89][..]] {
-        let mut drain = Drain::new(score, plan, CUT as i64, TAIL).unwrap();
+        let mut drain = Drain::new(score, plan, CUT as i64, tail).unwrap();
         let mut out = [vec![0.; frames], vec![0.; frames]];
         let mut offset = 0;
         for &n in shapes.iter().cycle() {
@@ -213,6 +214,103 @@ fn compare_drain(score: &Fixture, plan: &RenderPlan, silent: &(Vec<f32>, Vec<f32
         assert_eq!(offset, frames);
         exact(&out[0], &out[1], silent);
     }
+}
+
+// Two opposite-polarity channels hit a linked compressor. The dry group
+// and its post-insert room send both pass through the master limiter. The
+// second clip starts on the very sample the stopped graph must exclude.
+fn room_session(following: bool, compressed: bool) -> Fixture {
+    let mut f = session(false, false);
+    let mut left = vec![0.; 48_000];
+    let mut right = left.clone();
+    left[CUT - 300..CUT].fill(0.25);
+    right[CUT - 300..CUT].fill(-0.125);
+    if following {
+        left[12_000..12_300].fill(-0.375);
+        right[12_000..12_300].fill(0.1875);
+    }
+    f.pcm = Arc::new(VecMediaBuffer::new(vec![left, right]));
+    let bus = |name: &str| Track::new(TrackId::new(), name, Rgb::new(3, 2, 1));
+    let room = Patch {
+        role: Role::Room,
+        ..Patch::default()
+    }
+    .apply(&bus("Room"))
+    .unwrap();
+    let mut devices = Vec::new();
+    if compressed {
+        devices.push(Arc::new(
+            DeviceSlot::new(
+                DeviceId::new(),
+                DeviceKind::Builtin(BuiltinKind::Compressor),
+            )
+            .with_params(
+                ParamValues::new()
+                    .with("threshold_db", -24.)
+                    .with("knee_db", 0.)
+                    .with("ratio", 4.)
+                    .with("attack_ms", 2.)
+                    .with("release_ms", 10.),
+            ),
+        ));
+    }
+    devices.push(super::super::device(BuiltinKind::Limiter));
+    let group = Patch {
+        role: Role::Group,
+        sends: vec![Send {
+            target: room.id(),
+            db: 0.,
+            tap: Tap::PostFader,
+        }],
+        ..Patch::default()
+    }
+    .apply(&bus("Linked group"))
+    .unwrap()
+    .with_devices(devices);
+    let dry = Patch {
+        output: Some(group.id()),
+        ..Patch::default()
+    }
+    .apply(&f.doc.tracks()[0])
+    .unwrap();
+    f.doc = f
+        .doc
+        .with_tracks(vec![Arc::new(room), Arc::new(group), Arc::new(dry)]);
+    f
+}
+
+#[test]
+fn tailcut_room_keeps_compressed_reflections_through_irregular_blocks() {
+    assert!(alloc_guard::is_installed());
+    let score = room_session(true, true);
+    let plan = score.plan(BLOCK);
+    assert!(plan.report().is_clean(), "{:?}", plan.report());
+    assert_eq!(plan.output_latency(), 256);
+    let end = CUT + 256;
+    let start = end - 300;
+    let frames = end + 60_013;
+    let silent = room_session(false, true).oracle(BLOCK).render(frames);
+    let flat = room_session(false, false).oracle(BLOCK).render(frames);
+    let uncut = score.oracle(BLOCK).render(frames);
+    assert!(uncut.0[end] < -0.01 && uncut.1[end] > 0.01);
+    assert!(silent.0[end - 1] > 0.01 && silent.0[end - 1] < flat.0[end - 1] * 0.6);
+    for i in start..end {
+        assert!((silent.0[i] + 2. * silent.1[i]).abs() < 1e-6);
+    }
+    // 17.29 and 23.71 ms rounded at 48 kHz. Each first arrival passes
+    // two all-pass direct terms and half the input, before any feedback.
+    for (samples, delay) in [(&silent.0, 830), (&silent.1, 1138)] {
+        let hit = start + delay;
+        assert!(samples[end..hit].iter().all(|&x| x == 0.));
+        assert!((samples[hit] / samples[start] - 0.1922).abs() < 1e-5);
+        let energy = |s: &[f32]| s.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
+        let early = energy(&samples[end..end + 12_000]);
+        let middle = energy(&samples[end + 12_000..end + 24_000]);
+        let late = energy(&samples[end + 48_000..]);
+        assert!(early > 0.001 && middle > early * 1e-5 && middle < early);
+        assert!(late > 0. && late < early * 1e-5);
+    }
+    compare_drain(&score, &plan, &silent);
 }
 
 #[test]
