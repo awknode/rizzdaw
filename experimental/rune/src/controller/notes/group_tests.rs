@@ -42,6 +42,72 @@ fn rolled_chord() -> Result<(Folder, DocumentController, ClipId)> {
 }
 
 #[test]
+fn split_notes_at_preserves_releases_across_reopen_and_undo() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    let source = clip(&ctl, id);
+    let before = ctl.project().clone();
+    let depth = ctl.undo_stack().undo_len();
+    // Input order differs from both chronological and selection order.
+    // The stationary C at 720 must keep its index. G has a one-tick tail.
+    assert_eq!(ctl.split_notes_at(&source, &[3, 1, 0, 2], 466)?, 4..7);
+    let expected = [
+        note(287, 179, 67, 122),
+        note(720, 480, 60, 85),
+        note(240, 226, 60, 4),
+        note(263, 203, 64, 90),
+        note(466, 1, 67, 122),
+        note(466, 134, 60, 4),
+        note(466, 37, 64, 90),
+    ];
+    let result = clip(&ctl, id);
+    assert_eq!(DocumentController::midi_grid(&result)?.notes, expected);
+    assert!(ctl.split_notes_at(&source, CHORD, 400).is_err());
+    assert!(
+        ctl.split_notes_at(&result, &[0, 2, 3, 4, 5, 6], 466)
+            .is_err()
+    );
+    assert_eq!(ctl.undo_stack().undo_len(), depth + 1);
+    let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+    assert_eq!(
+        DocumentController::midi_grid(&clip(&reopened, id))?.notes,
+        expected
+    );
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    Ok(())
+}
+
+#[test]
+fn split_notes_at_refuses_collisions_and_partial_sustains_atomically() -> Result<()> {
+    let (_folder, mut ctl, id) = rolled_chord()?;
+    let refuse = |ctl: &mut DocumentController, group: &[usize], tick| {
+        let source = clip(ctl, id);
+        let doc = ctl.project().clone();
+        let revision = ctl.document_revision();
+        assert!(ctl.split_notes_at(&source, group, tick).is_err());
+        assert!(Arc::ptr_eq(&doc, ctl.project()));
+        assert_eq!(ctl.document_revision(), revision);
+    };
+    refuse(&mut ctl, &[0, 0], 400);
+    refuse(&mut ctl, &[2], 240);
+    refuse(&mut ctl, &[2], 600);
+    ctl.insert_note(&clip(&ctl, id), 400, 64, 20, 96)?;
+    refuse(&mut ctl, CHORD, 400);
+    assert!(ctl.undo()?);
+    ctl.insert_note(&clip(&ctl, id), 310, 64, 150, 96)?;
+    refuse(&mut ctl, &[0, 3, 4], 400);
+    assert!(ctl.undo()?);
+    // G would be a legal cut, but C extends beyond the right edge.
+    ctl.trim_clip(id, rizz_core::edit::TrimEdge::End, 550 - BAR)?;
+    refuse(&mut ctl, CHORD, 400);
+    // With a slip the same C now begins outside the left edge.
+    ctl.slip_clip(id, 250)?;
+    refuse(&mut ctl, CHORD, 400);
+    assert_eq!(ctl.split_notes_at(&clip(&ctl, id), &[0, 3], 400)?, 4..6);
+    Ok(())
+}
+
+#[test]
 fn note_span_intersects_both_edges_without_modifying_rehearsal() -> Result<()> {
     let (_folder, mut ctl, id) = rolled_chord()?;
     let original = clip(&ctl, id);

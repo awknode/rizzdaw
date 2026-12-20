@@ -707,6 +707,69 @@ impl DocumentController {
         })
     }
 
+    /// Split only sustains crossing the cursor. Appending the new attacks
+    /// keeps every previous index stable, including unselected doubles.
+    pub fn split_notes_at(
+        &mut self,
+        source: &Arc<Clip>,
+        indices: &[usize],
+        tick: i64,
+    ) -> Result<std::ops::Range<usize>> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
+        let mut added = 0..0;
+        self.change_midi(source, "Split selected notes", |grid| {
+            let selected = grid.selection_mask(indices)?;
+            ensure!(
+                window.contains(&tick),
+                "Step cursor is outside the played clip"
+            );
+            let mut occupied = [false; 128];
+            for n in grid.notes.iter().filter(|n| n.start == tick) {
+                occupied[usize::from(n.key)] = true;
+            }
+            let mut cuts = Vec::new();
+            for (i, n) in grid.notes.iter().enumerate() {
+                let end = n.start + n.duration;
+                if !selected[i] || n.start >= tick || end <= tick {
+                    continue;
+                }
+                ensure!(
+                    n.start >= window.start && end <= window.end,
+                    "Split would change a trimmed sustain"
+                );
+                let taken = &mut occupied[usize::from(n.key)];
+                ensure!(!*taken, "A note of this pitch already starts at the split");
+                *taken = true;
+                cuts.push((
+                    i,
+                    Note {
+                        start: tick,
+                        duration: end - tick,
+                        ..*n
+                    },
+                ));
+            }
+            ensure!(
+                !cuts.is_empty(),
+                "Move the step cursor inside a selected note"
+            );
+            let first = grid.notes.len();
+            ensure!(
+                cuts.len() <= MAX_NOTES - first,
+                "Too many notes for pattern"
+            );
+            added = first..first + cuts.len();
+            for (index, tail) in cuts {
+                let head = &mut grid.notes[index];
+                head.duration = tick - head.start;
+                grid.notes.push(tail);
+            }
+            Ok(true)
+        })?;
+        Ok(added)
+    }
+
     /// Join each selected release to the next distinct attack of that pitch
     /// in this placement. Stationary notes count as destinations. A final
     /// release has no destination, so keep its original articulation.

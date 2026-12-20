@@ -40,6 +40,44 @@ fn published(s: &Studio) -> Vec<(u8, i64, i64, u8)> {
 }
 
 #[test]
+fn split_notes_at_step_keeps_both_halves_and_stationary_selection() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let mut expected = published(&rt.state);
+    let count = expected.len();
+    expected[0].2 = 240;
+    expected.push((64, 480, 120, 87));
+    let cursor = Some((current(&rt.state).unwrap().id(), 480));
+    rt.state.notes.step_cursor = cursor;
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    for _ in 0..2 {
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('b'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert_eq!(published(&rt.state), expected);
+        let source = current(&rt.state).unwrap();
+        assert_eq!(batch::indices(&rt.state, source), [0, 1, count]);
+        assert_eq!(selected_note_index(&rt.state, source), Some(1));
+        assert_eq!(rt.state.notes.step_cursor, cursor);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    }
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn legato_shortcut_joins_selected_releases_in_one_undo() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let original = rt.state.song.doc().clone();

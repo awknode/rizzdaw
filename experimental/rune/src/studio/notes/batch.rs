@@ -178,6 +178,29 @@ pub(super) fn select_placement(s: &mut Studio, trimmed: bool) {
     s.notice = format!("{count} {scope} selected · {short} shortened · {hidden} hidden");
 }
 
+pub(super) fn split(s: &mut Studio) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let tick = super::step_tick(s, &source);
+    let mut tails = 0..0;
+    edit_selection(s, &source, |ctl, group| {
+        tails = ctl.split_notes_at(&source, group, tick)?;
+        Ok(())
+    });
+    if s.notice.is_empty() && !tails.is_empty() {
+        s.notice = format!(
+            "Split {} at source tick {tick} · both halves selected",
+            tails.len()
+        );
+        s.notes.batch.others.extend(tails);
+    }
+}
+
 pub(super) fn legato(s: &mut Studio) {
     let Some(source) = current(s).cloned() else {
         return;
