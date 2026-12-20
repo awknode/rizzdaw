@@ -1,4 +1,4 @@
-use super::{align, candidate};
+use super::{aligned, candidate};
 use crate::stretch::{self, resample_planar};
 use std::{f64::consts::TAU, hint::black_box, time::Instant};
 
@@ -13,11 +13,18 @@ struct Case {
 }
 
 impl Case {
+    fn scalar(&self) -> Stereo {
+        let input = self.audio.each_ref().map(Vec::as_slice);
+        let mut out = std::array::from_fn(|_| Vec::with_capacity(self.target));
+        candidate::<false>(&input, &mut out, self.target, self.hop, RATE);
+        out
+    }
+
     fn render(&self, trial: bool) -> Stereo {
         let input = self.audio.each_ref().map(Vec::as_slice);
         let mut out = std::array::from_fn(|_| Vec::with_capacity(self.target));
         if trial {
-            candidate(&input, &mut out, self.target, self.hop, RATE);
+            candidate::<true>(&input, &mut out, self.target, self.hop, RATE);
         } else {
             stretch::segment(&input, &mut out, self.target, self.hop);
         }
@@ -44,11 +51,60 @@ fn alignment_prefers_shape_over_level_even_in_the_side_channel() {
     let opposite = src.map(|x| -x);
     let input = [&src[..], &opposite[..]];
     let mut output = [vec![0.; 8], vec![0.; 8]];
-    assert_eq!(align(&input, &output, 0, 4, 8, 8), 4);
+    assert_eq!(aligned::<true>(&input, &output, 0, 4, 8, 8), 4);
     output[0][2] = 1.;
     output[1][2] = -1.;
     assert_eq!(stretch::align(&input, &output, 0, 4, 8, 8), 0);
-    assert_eq!(align(&input, &output, 0, 4, 8, 8), 8);
+    assert_eq!(aligned::<true>(&input, &output, 0, 4, 8, 8), 8);
+}
+
+#[test]
+fn reuse_norm_refines_silent_coarse_pass_and_matches_stereo_offsets() {
+    // At 384 frames the coarse pass reads every second frame. The only
+    // reference impulse is odd and requires a fine pass two samples right.
+    let mut input = vec![0.; 768];
+    input[192 + 7 + 2] = 0.5;
+    let mut output = vec![0.; 384];
+    output[7] = 1.;
+    assert_eq!(aligned::<true>(&[&input], &[output], 0, 192, 384, 384), 194);
+    for hop in [127, 384, 960, 1728] {
+        for scale in [0., 1e-30_f32, 1., 1e25] {
+            let src: Vec<_> = (0..hop * 2)
+                .map(|i| (((i * 73 + i * i * 19) % 101) as f32 - 50.) * scale)
+                .collect();
+            let side: Vec<_> = src.iter().map(|x| -x).collect();
+            let output = [src.clone(), side.clone()];
+            for center in [0, hop / 2, hop - 1, hop] {
+                for channels in 1..=2 {
+                    let planes = [src.as_slice(), side.as_slice()];
+                    let raw = &planes[..channels];
+                    let dst = &output[..channels];
+                    let expected = aligned::<false>(raw, dst, 7, center, hop, hop);
+                    assert_eq!(aligned::<true>(raw, dst, 7, center, hop, hop), expected);
+                    if scale == 0. {
+                        assert_eq!(expected, center);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reuse_norm_keeps_rendered_stereo_bits() {
+    for case in [drums(38_400), drums(67_200), chord(57_600)] {
+        let scalar = case.scalar();
+        let optimized = case.checked(true);
+        for (a, b) in scalar.iter().zip(&optimized) {
+            assert_eq!(a.len(), b.len());
+            assert_eq!(
+                a.iter()
+                    .zip(b)
+                    .position(|(x, y)| x.to_bits() != y.to_bits()),
+                None
+            );
+        }
+    }
 }
 
 #[test]
@@ -93,14 +149,14 @@ fn paired_attacks_and_marker_crossing_are_each_present_once() {
             expected[at..at + 4].copy_from_slice(&burst);
         }
         let mut out = [Vec::new(), Vec::new()];
-        candidate(
+        candidate::<true>(
             &[&src[..split], &side[..split]],
             &mut out,
             marker,
             8 * MS,
             RATE,
         );
-        candidate(
+        candidate::<true>(
             &[&src[split..], &side[split..]],
             &mut out,
             2 * split - marker,
@@ -299,31 +355,38 @@ fn paired_release_cost() {
         for trial in [false, true] {
             black_box(case.checked(trial));
         }
-        let time = |trial| {
-            let start = Instant::now();
-            for _ in 0..4 {
-                black_box(case.render(trial));
-            }
-            start.elapsed().as_secs_f64() * 250.
-        };
-        let mut samples = [[0.; 3]; 11];
-        for (i, sample) in samples.iter_mut().enumerate() {
-            let (reference, trial) = if i % 2 == 0 {
-                (time(false), time(true))
-            } else {
-                let trial = time(true);
-                (time(false), trial)
+        black_box(case.scalar());
+        for baseline in ["production", "scalar"] {
+            let time = |trial: bool| {
+                let start = Instant::now();
+                for _ in 0..4 {
+                    black_box(if !trial && baseline == "scalar" {
+                        case.scalar()
+                    } else {
+                        case.render(trial)
+                    });
+                }
+                start.elapsed().as_secs_f64() * 250.
             };
-            *sample = [reference, trial, trial / reference];
+            let mut samples = [[0.; 3]; 11];
+            for (i, sample) in samples.iter_mut().enumerate() {
+                let (reference, trial) = if i % 2 == 0 {
+                    (time(false), time(true))
+                } else {
+                    let trial = time(true);
+                    (time(false), trial)
+                };
+                *sample = [reference, trial, trial / reference];
+            }
+            let [reference, trial, ratio] = [0, 1, 2].map(|column| {
+                let mut values = samples.map(|row| row[column]);
+                values.sort_by(f64::total_cmp);
+                values[5]
+            });
+            eprintln!(
+                "{name}: {} stereo frames, median ms/render {baseline}={reference:.3} reused={trial:.3}, median paired ratio={ratio:.2}x",
+                case.target
+            );
         }
-        let [reference, trial, ratio] = [0, 1, 2].map(|column| {
-            let mut values = samples.map(|row| row[column]);
-            values.sort_by(f64::total_cmp);
-            values[5]
-        });
-        eprintln!(
-            "{name}: {} stereo frames, median ms/render production={reference:.3} trial={trial:.3}, median paired ratio={ratio:.2}x",
-            case.target
-        );
     }
 }

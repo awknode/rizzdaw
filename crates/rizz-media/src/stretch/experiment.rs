@@ -31,7 +31,11 @@ fn correlation(
     }
 }
 
-fn align(
+// Only the destination norm is independent of the candidate offset. Compute
+// it once per search, in the same channel and sample order as correlation.
+// The coarse stride can miss an impulse, so refine with a fresh full norm
+// even when the coarse pass returned the nominal seed on silence.
+fn aligned<const REUSE: bool>(
     input: &[&[f32]],
     output: &[Vec<f32>],
     at: usize,
@@ -45,10 +49,37 @@ fn align(
     let hi = (center + hop / 2).min(last);
     let step = (hop / 160).max(1);
     let search = |seed, from, to, stride| {
+        let mut yy = 0.;
+        if REUSE {
+            for dst in output.iter().take(input.len()) {
+                for &y in dst[at..at + hop].iter().step_by(stride) {
+                    let y = f64::from(y);
+                    yy += y * y;
+                }
+            }
+            if yy == 0. {
+                return seed;
+            }
+        }
+        let score_at = |pos: usize| {
+            if !REUSE {
+                return correlation(input, output, pos, at, hop, stride);
+            }
+            let (mut dot, mut xx) = (0., 0.);
+            for (src, dst) in input.iter().zip(output) {
+                let pairs = src[pos..pos + hop].iter().zip(&dst[at..at + hop]);
+                for (&x, &y) in pairs.step_by(stride) {
+                    let x = f64::from(x);
+                    dot += x * f64::from(y);
+                    xx += x * x;
+                }
+            }
+            if xx == 0. { 0. } else { dot / (xx * yy).sqrt() }
+        };
         let mut best = seed;
-        let mut score = correlation(input, output, seed, at, hop, stride);
+        let mut score = score_at(seed);
         for pos in (from..=to).step_by(stride) {
-            let next = correlation(input, output, pos, at, hop, stride);
+            let next = score_at(pos);
             if next > score {
                 (best, score) = (pos, next);
             }
@@ -66,7 +97,7 @@ fn align(
 
 /// Match the reference grain envelope and pinned endpoints. Keeping this
 /// private copy here avoids inserting a test selector into the print path.
-fn gap(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize) {
+fn gap<const REUSE: bool>(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize) {
     let n = input[0].len();
     if n == target {
         return super::segment(input, output, target, hop);
@@ -80,7 +111,7 @@ fn gap(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize) {
     for at in (hop..target - hop).step_by(hop) {
         let size = (target - at).min(2 * hop);
         let center = ((at as u64 * n as u64 / target as u64) as usize).min(n - size);
-        let pos = align(input, output, base + at, center, hop, n - size);
+        let pos = aligned::<REUSE>(input, output, base + at, center, hop, n - size);
         for (dst, src) in output.iter_mut().zip(input) {
             let dst = &mut dst[base + at..base + at + size];
             for (i, x) in dst[..hop].iter_mut().enumerate() {
@@ -100,7 +131,13 @@ fn gap(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize) {
 /// Protect short attacks at unit speed. The adjacent searches cannot reach
 /// inside a protected interval, so they can't echo it on expansion. Distribute
 /// the time change over the intervening material, using absolute anchor times.
-fn candidate(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize, rate: usize) {
+fn candidate<const REUSE: bool>(
+    input: &[&[f32]],
+    output: &mut [Vec<f32>],
+    target: usize,
+    hop: usize,
+    rate: usize,
+) {
     let n = input[0].len();
     if n == target {
         return super::segment(input, output, target, hop);
@@ -138,14 +175,14 @@ fn candidate(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usiz
         }
         // One millisecond of pre-roll accounts for the detector resolution.
         let before: Vec<_> = input.iter().map(|ch| &ch[src..at - ms]).collect();
-        gap(&before, output, mapped - ms - dst, hop);
+        gap::<REUSE>(&before, output, mapped - ms - dst, hop);
         for (out, ch) in output.iter_mut().zip(input) {
             out.extend_from_slice(&ch[at - ms..at + 9 * ms]);
         }
         (src, dst) = (at + 9 * ms, mapped + 9 * ms);
     }
     let tail: Vec<_> = input.iter().map(|ch| &ch[src..n - edge]).collect();
-    gap(&tail, output, target - edge - dst, hop);
+    gap::<REUSE>(&tail, output, target - edge - dst, hop);
     for (out, ch) in output.iter_mut().zip(input) {
         out.extend_from_slice(&ch[n - edge..]);
     }
