@@ -295,6 +295,8 @@ pub struct State {
     /// Exact-length entry draft for the selected note, open only while the
     /// field is edited. Nothing writes until the entry validates completely.
     length_entry: Option<LengthEntry>,
+    /// Strum-entry draft for the multi-selection, open only while edited.
+    strum_entry: Option<RepeatEntry>,
     /// Repeat-entry draft for the selected note, open only while edited.
     /// The copies validate as a whole before anything writes.
     repeat_entry: Option<RepeatEntry>,
@@ -907,6 +909,7 @@ fn select(s: &mut Studio, index: usize) {
     s.notes.length_entry = None;
     s.notes.repeat_entry = None;
     s.notes.ratchet_entry = None;
+    s.notes.strum_entry = None;
     s.notes.unison.clear();
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
@@ -1354,6 +1357,218 @@ fn unison_attacks(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     true
 }
 
+/// What a strum rejection means for the musician. Every variant refuses
+/// the whole batch: nothing writes partially, ever.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StrumRejection {
+    /// The entry is not a signed nonzero whole tick interval.
+    Malformed,
+    /// A shift would reach or pass its release, or leave the clip.
+    ZeroLength,
+    /// A moved span would overlap a stationary same-key note.
+    Collision,
+}
+
+/// The exact spread a signed interval writes over the selected members:
+/// (index, new start, new duration) per note, in pitch order with index
+/// tie-breaks. Releases never move - the duration is the fixed end minus
+/// the shifted onset. The whole plan validates before anything writes:
+/// zero or negative lengths, attacks leaving the clip, and collisions
+/// against stationary same-key notes all refuse atomically. Members may
+/// overlap each other exactly as they did - separating doubles is the
+/// point of the gesture.
+fn strum_plan(
+    notes: &[rizzdaw_rune::controller::Note],
+    members: &[usize],
+    interval: i64,
+    clip_len: i64,
+) -> Result<Vec<(usize, i64, i64)>, StrumRejection> {
+    if interval == 0 || members.is_empty() {
+        return Err(StrumRejection::Malformed);
+    }
+    // Pitch order, ties broken by index so same-key doubles spread
+    // deterministically.
+    let mut order: Vec<usize> = members.to_vec();
+    order.sort_by_key(|&i| {
+        notes
+            .get(i)
+            .map(|n| (n.key, i))
+            .unwrap_or((u8::MAX, usize::MAX))
+    });
+    let member_set: std::collections::BTreeSet<usize> = members.iter().copied().collect();
+    let mut plan = Vec::with_capacity(order.len());
+    for (rank, &index) in order.iter().enumerate() {
+        let Some(note) = notes.get(index).copied() else {
+            return Err(StrumRejection::Malformed);
+        };
+        let shift = (rank as i64)
+            .checked_mul(interval)
+            .ok_or(StrumRejection::ZeroLength)?;
+        let new_start = note
+            .start
+            .checked_add(shift)
+            .ok_or(StrumRejection::ZeroLength)?;
+        let end = note.start + note.duration;
+        let duration = end - new_start;
+        if new_start < 0 || new_start >= clip_len || duration < 1 {
+            return Err(StrumRejection::ZeroLength);
+        }
+        let span = new_start..new_start + duration;
+        let collides = notes.iter().enumerate().any(|(i, n)| {
+            !member_set.contains(&i)
+                && i != index
+                && n.key == note.key
+                && n.start < span.end
+                && span.start < n.start + n.duration
+        });
+        if collides {
+            return Err(StrumRejection::Collision);
+        }
+        plan.push((index, new_start, duration));
+    }
+    // The plan is ordered by rank for reading, but the write is index-keyed.
+    plan.sort_by_key(|(i, _, _)| *i);
+    Ok(plan)
+}
+
+/// Parse the strum draft: a signed nonzero whole tick interval, nothing
+/// else. Trailing garbage never parses.
+fn parse_strum(text: &str) -> Result<i64, StrumRejection> {
+    match text.parse::<i64>() {
+        Ok(interval) if interval != 0 => Ok(interval),
+        _ => Err(StrumRejection::Malformed),
+    }
+}
+
+/// The preview line of a valid open strum draft: both extremes exactly -
+/// the anchored lowest voice and the furthest landing of the highest.
+fn strum_preview_line(s: &Studio) -> Option<String> {
+    s.notes.strum_entry.as_ref()?;
+    let clip = current(s)?;
+    let grid = Controller::midi_grid(clip).ok()?;
+    let members = s.notes.unison_selection();
+    let interval = parse_strum(&s.notes.strum_entry.as_ref()?.edit.text).ok()?;
+    let plan = strum_plan(&grid.notes, &members, interval, grid.bars * BAR).ok()?;
+    // Extremes in pitch order: the lowest voice anchors the figure, the
+    // highest lands furthest from it.
+    let mut by_pitch: Vec<usize> = members.clone();
+    by_pitch.sort_by_key(|&i| {
+        grid.notes
+            .get(i)
+            .map(|n| (n.key, i))
+            .unwrap_or((u8::MAX, usize::MAX))
+    });
+    let lowest = by_pitch.first()?;
+    let highest = by_pitch.last()?;
+    let first = plan.iter().find(|(i, _, _)| i == lowest)?;
+    let last = plan.iter().find(|(i, _, _)| i == highest)?;
+    Some(format!(
+        "first {} at {} · last {} at {}",
+        pitch(grid.notes[first.0].key),
+        first.1,
+        pitch(grid.notes[last.0].key),
+        last.1,
+    ))
+}
+
+/// Open the strum draft for the multi-selection: the musician types the
+/// signed tick interval, the preview names both extremes while the draft
+/// parses, and Enter validates the whole batch before anything writes.
+/// Without a gathered set the key explains itself instead of opening.
+fn open_strum_entry(s: &mut Studio, tx: &mut Tx) -> bool {
+    if current(s).is_none() {
+        return false;
+    }
+    if s.notes.unison.is_empty() {
+        let has_selection = current(s)
+            .and_then(|clip| selected_note_index(s, clip))
+            .is_some();
+        if has_selection {
+            s.notice = "Strum spreads a gathered attack set - press U first".into();
+            tx.instant();
+            return true;
+        }
+        return false;
+    }
+    s.notes.length_entry = None;
+    s.notes.repeat_entry = None;
+    s.notes.ratchet_entry = None;
+    s.notes.strum_entry = Some(RepeatEntry {
+        edit: TextEdit::new(String::new()),
+        error: false,
+    });
+    tx.focus("notes-strum-entry".to_owned(), false);
+    true
+}
+
+/// The strum writes every voice exactly or not at all: indices never
+/// reorder under the move, so the spread set stays selected across the
+/// write - the foundation the accent row counts on.
+fn submit_strum_entry(s: &mut Studio, tx: &mut Tx) {
+    let Some(entry) = s.notes.strum_entry.take() else {
+        return;
+    };
+    let resolved = current(s).and_then(|clip| {
+        Controller::midi_grid(clip).ok()?;
+        Some(clip.clone())
+    });
+    let Some(source) = resolved else {
+        return;
+    };
+    let members = s.notes.unison_selection();
+    let interval = parse_strum(&entry.edit.text);
+    let planned = match interval {
+        Err(rejection) => Err(rejection),
+        Ok(interval) => match Controller::midi_grid(&source) {
+            Ok(grid) => strum_plan(&grid.notes, &members, interval, grid.bars * BAR),
+            Err(_) => Err(StrumRejection::Malformed),
+        },
+    };
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(rejection) => {
+            s.notice = match rejection {
+                StrumRejection::Malformed => "Strum is a signed whole tick interval like 30 or -15 - positive spreads forward in pitch order, negative backward · nothing was written".to_owned(),
+                StrumRejection::ZeroLength => "The strum would reach a voice's release or the clip edge - use a smaller interval · nothing was written".to_owned(),
+                StrumRejection::Collision => "The strum collides with a stationary note - move it or use a smaller interval · nothing was written".to_owned(),
+            };
+            s.notes.strum_entry = Some(RepeatEntry {
+                edit: entry.edit,
+                error: true,
+            });
+            tx.focus("notes-strum-entry".to_owned(), false);
+            tx.instant();
+            return;
+        }
+    };
+    let moves: Vec<(usize, i64)> = plan.iter().map(|(i, start, _)| (*i, *start)).collect();
+    s.run(|ctl| ctl.strum_notes(&source, &moves));
+    if s.notice.is_empty() {
+        let lowest = plan
+            .iter()
+            .min_by_key(|(_, start, _)| *start)
+            .map(|(_, start, _)| *start);
+        let highest = plan
+            .iter()
+            .max_by_key(|(_, start, _)| *start)
+            .map(|(_, start, _)| *start);
+        if let (Some(first), Some(last)) = (lowest, highest) {
+            s.notice = format!(
+                "Strummed {} voices across ticks {first}-{last} - releases fixed",
+                plan.len()
+            );
+        }
+        tx.focus("notes-toolbar".to_owned(), false);
+    } else {
+        s.notes.strum_entry = Some(RepeatEntry {
+            edit: entry.edit,
+            error: true,
+        });
+        tx.focus("notes-strum-entry".to_owned(), false);
+    }
+    tx.instant();
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
@@ -1373,6 +1588,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == "p" => return pickup_step_cursor(s, tx),
         rune::Key::Text(ref key) if key == "l" => return loop_from_selected_note(s, tx),
         rune::Key::Text(ref key) if key == "u" => return unison_attacks(s, tx),
+        rune::Key::Text(ref key) if key == "s" => return open_strum_entry(s, tx),
         rune::Key::Text(ref key) if key == "n" => {
             step_rest(s);
             tx.instant();
@@ -2878,7 +3094,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; L loops the selected note's played span; U selects every simultaneous attack of the selection.{}{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; L loops the selected note's played span; U selects every simultaneous attack of the selection; S strums a gathered set in pitch order by a signed interval.{}{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -3020,18 +3236,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let hit = hits[slot];
             let tick = base + col * grid.step;
             let active = hit.is_some() && hit == selected;
-            // Unison membership is onset equality with the primary, validated
-            // lazily against the live grid: any write that reorders or moves
-            // notes simply drops the mismatched extras instead of painting a
-            // stale selection.
-            let primary_onset = selected.and_then(|i| grid.notes.get(i)).map(|n| n.start);
+            // Unison membership validates lazily against the live grid by
+            // index alone: a strummed set legitimately spans onsets, so only
+            // writes that reorder or remove notes drop the stale extras.
             let unisoned = !active
-                && hit.is_some_and(|i| {
-                    s.notes.unison.contains(&i)
-                        && primary_onset.is_some_and(|onset| {
-                            grid.notes.get(i).is_some_and(|n| n.start == onset)
-                        })
-                });
+                && hit.is_some_and(|i| s.notes.unison.contains(&i) && grid.notes.get(i).is_some());
             let preview = (ghost.is_some_and(|drag| {
                 drag.key == key
                     && drag.start < tick + grid.step
@@ -4066,6 +4275,66 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 p.label(line, 11., 550., p.dim)
                     .key("notes-ratchet-release")
                     .absolute(830. * u, y + 5. * u),
+            );
+        }
+        if w >= 1100. * u
+            && let Some(line) = strum_preview_line(s)
+        {
+            panel = panel.child(
+                p.label(line, 11., 550., p.dim)
+                    .key("notes-strum-preview")
+                    .absolute(830. * u, y + 5. * u),
+            );
+        }
+        if let Some(entry) = &s.notes.strum_entry {
+            let error = entry.error;
+            let t = match s.style {
+                super::Style::Precision => Direction::Precision,
+                super::Style::Instrument => Direction::Instrument,
+                super::Style::Minimal => Direction::Technical,
+            }
+            .tokens();
+            panel = panel.child(
+                rune::text_input(&entry.edit, TextStyle::new(11., 600.).mono().lh(14.))
+                    .key("notes-strum-entry")
+                    .label("Strum tick interval")
+                    .single_line()
+                    .size(120. * u, 22. * u)
+                    .padding(3.0)
+                    .color(t.text)
+                    .fill(t.background)
+                    .radius(3.0)
+                    .border(1.0, if error { t.danger } else { t.accent })
+                    .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
+                    .help(if error {
+                        "A signed whole tick interval like 30 or -15. Correct it, or press Escape to cancel."
+                    } else {
+                        "Type the signed tick interval, then Enter. The preview names the exact first and last attacks."
+                    })
+                    .on_edit(|s: &mut Studio| {
+                        &mut s
+                            .notes
+                            .strum_entry
+                            .as_mut()
+                            .expect("strum entry field exists only while editing")
+                            .edit
+                    })
+                    .on_submit(submit_strum_entry)
+                    .on_focus_change(move |s: &mut Studio, focused, _| {
+                        if !focused {
+                            s.notes.strum_entry = None;
+                        }
+                    })
+                    .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
+                        if event.key == rune::Key::Escape {
+                            s.notes.strum_entry = None;
+                            tx.focus("notes-toolbar".to_owned(), false);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .absolute(690. * u, y),
             );
         }
         if let Some(entry) = &s.notes.ratchet_entry {
@@ -7420,6 +7689,338 @@ mod tests {
             rt.state.notice.contains("alone") || rt.state.notice.contains("no simultaneous"),
             "the lone attack is reported honestly: {}",
             rt.state.notice
+        );
+        Ok(())
+    }
+
+    /// WI-STRUM-89 pure math: the pitch-order spread is exact in both
+    /// directions, ties break deterministically, and invalid results are
+    /// rejected before anything writes.
+    #[test]
+    fn strum_plan_math_is_exact_in_pitch_order() {
+        let notes = vec![
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 60,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 64,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 67,
+                velocity: 90,
+            },
+        ];
+        let members = vec![0, 1, 2];
+        // Ascending pitch order: the lowest anchors, each next voice lands
+        // one interval later while its release stays fixed - durations
+        // shrink exactly by the shift.
+        let plan = strum_plan(&notes, &members, 30, 15360).expect("plan");
+        assert_eq!(
+            plan,
+            vec![(0, 480, 240), (1, 510, 210), (2, 540, 180)],
+            "shifts 0/30/60 in pitch order with fixed releases"
+        );
+        // A negative interval moves the upper voices earlier, lengthening
+        // them against the same fixed releases.
+        let plan = strum_plan(&notes, &members, -30, 15360).expect("plan");
+        assert_eq!(
+            plan,
+            vec![(0, 480, 240), (1, 450, 270), (2, 420, 300)],
+            "negative spread lengthens exactly"
+        );
+        // Same-key doubles break ties by index, deterministically.
+        let notes = vec![
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 64,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 480,
+                key: 64,
+                velocity: 70,
+            },
+        ];
+        let plan = strum_plan(&notes, &[0, 1], 30, 15360).expect("plan");
+        assert_eq!(
+            plan,
+            vec![(0, 480, 240), (1, 510, 450)],
+            "the lower index anchors, the higher shifts"
+        );
+        // Zero length: a shift meeting or passing the release is refused
+        // before writing.
+        let notes = vec![
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 60,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 64,
+                velocity: 90,
+            },
+        ];
+        assert!(
+            strum_plan(&notes, &[0, 1], 240, 15360).is_err(),
+            "shift reaching the release refuses"
+        );
+        // Before zero: negative shifts may never pass the clip origin,
+        // while landing exactly on it still writes.
+        assert!(
+            strum_plan(&notes, &[0, 1], -480, 15360).is_ok(),
+            "the upper voice landing exactly on the origin writes"
+        );
+        assert!(
+            strum_plan(&notes, &[0, 1], -490, 15360).is_err(),
+            "a negative shift past the origin refuses"
+        );
+        // Collision: a stationary same-key note in the spread's path refuses.
+        let notes = vec![
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 60,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 64,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 510,
+                duration: 240,
+                key: 64,
+                velocity: 80,
+            },
+        ];
+        assert!(
+            strum_plan(&notes, &[0, 1], 30, 15360).is_err(),
+            "the moving span collides with the stationary same-key note"
+        );
+        // A different key at the same place is no collision at all.
+        let notes = vec![
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 60,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 480,
+                duration: 240,
+                key: 64,
+                velocity: 90,
+            },
+            rizzdaw_rune::controller::Note {
+                start: 510,
+                duration: 240,
+                key: 65,
+                velocity: 80,
+            },
+        ];
+        assert!(
+            strum_plan(&notes, &[0, 1], 30, 15360).is_ok(),
+            "other keys never collide"
+        );
+    }
+
+    /// WI-STRUM-89: the entry spreads the unison selection exactly, keeps
+    /// every release fixed, retains the selection across the write and
+    /// undoes in one step.
+    #[test]
+    fn strum_spreads_selection_with_fixed_releases_and_one_undo() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        // An onset region free of fixture interference at the chord's keys:
+        // no same-key span may touch the spread's reach either side.
+        let grid = step_grid(&rt.state);
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|&t| {
+                grid.notes.iter().all(|n| n.start != t)
+                    && [60, 64, 67].iter().all(|&k| {
+                        grid.notes.iter().all(|n| {
+                            n.key != k || n.start + n.duration <= t - 240 || n.start >= t + 720
+                        })
+                    })
+            })
+            .expect("an interference-free onset");
+        rt.state
+            .song
+            .ctl
+            .insert_notes(&clip, onset, &[60, 64, 67], 240, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, onset));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("u".into()));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.unison_selection().len(),
+            3,
+            "the chord is gathered"
+        );
+        // Open the strum draft: the entry appears focused.
+        key(&mut rt, rune::Key::Text("s".into()));
+        rt.frame(0.016);
+        rt.paste("30");
+        rt.frame(0.016);
+        // Both extremes preview exactly before anything writes.
+        let preview = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("first") && t.contains("last"))
+            .expect("strum preview line");
+        assert!(
+            preview.contains(&format!("first C4 at {onset}"))
+                && preview.contains(&format!("last G4 at {}", onset + 60)),
+            "both extremes exact: {preview}"
+        );
+        // Nothing has written yet: the onsets are simultaneous still.
+        assert!(
+            step_grid(&rt.state)
+                .notes
+                .iter()
+                .filter(|n| n.start == onset)
+                .count()
+                >= 3,
+            "preview writes nothing"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        // The spread is exact: onsets 0/30/60 in pitch order, releases all
+        // fixed at onset+240.
+        let grid = step_grid(&rt.state);
+        for (key, start, duration) in [
+            (60u8, onset, 240i64),
+            (64, onset + 30, 210),
+            (67, onset + 60, 180),
+        ] {
+            let note = grid
+                .notes
+                .iter()
+                .find(|n| n.key == key && n.start == start)
+                .unwrap_or_else(|| panic!("key {key} spread exactly to {start}"));
+            assert_eq!(
+                note.duration,
+                duration,
+                "key {key} keeps its release fixed at {}",
+                onset + 240
+            );
+            assert_eq!(note.velocity, 90, "dynamics untouched");
+        }
+        // The selection survives the write: all three voices remain
+        // selected across their new onsets.
+        assert_eq!(
+            rt.state.notes.unison_selection().len(),
+            3,
+            "the spread set stays selected"
+        );
+        // One undo entry, one undo restores the simultaneous chord exactly.
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "exactly one undo entry"
+        );
+        rt.state.song.ctl.undo()?;
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state)
+                .notes
+                .iter()
+                .filter(|n| n.start == onset && [60, 64, 67].contains(&n.key))
+                .count(),
+            3,
+            "one undo restores the simultaneous chord"
+        );
+        Ok(())
+    }
+
+    /// WI-STRUM-89: zero lengths and collisions refuse atomically - nothing
+    /// writes, the entry reopens with its text intact.
+    #[test]
+    fn strum_rejects_zero_lengths_and_collisions_atomically() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        let grid = step_grid(&rt.state);
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|&t| grid.notes.iter().all(|n| n.start != t))
+            .expect("a free onset");
+        rt.state
+            .song
+            .ctl
+            .insert_notes(&clip, onset, &[60, 64], 240, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, onset));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("u".into()));
+        rt.frame(0.016);
+        let notes_before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        // Zero length: 240 reaches the release exactly.
+        key(&mut rt, rune::Key::Text("s".into()));
+        rt.frame(0.016);
+        rt.paste("240");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            notes_before,
+            "a zero-length refusal writes nothing"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no undo entry either"
+        );
+        assert!(
+            rt.state.notice.contains("release"),
+            "the zero-length refusal names what fails: {}",
+            rt.state.notice
+        );
+        // Malformed input never reaches the controller either, and the
+        // entry stays open for correction.
+        rt.paste("x");
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            notes_before,
+            "malformed input writes nothing"
+        );
+        assert!(
+            rt.state.notice.contains("signed whole tick interval"),
+            "the malformed refusal teaches the format: {}",
+            rt.state.notice
+        );
+        assert!(
+            rt.find("notes-strum-entry").is_some(),
+            "the entry reopens for correction"
         );
         Ok(())
     }

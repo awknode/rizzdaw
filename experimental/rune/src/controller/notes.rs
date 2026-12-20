@@ -535,6 +535,56 @@ impl DocumentController {
         })
     }
 
+    /// Spread several notes to new onsets in one edit, keeping every
+    /// release fixed: each move is (index, new start), the duration shrinks
+    /// or grows by exactly the shift. The batch validates as a whole before
+    /// anything writes - a zero or negative length, an onset outside the
+    /// clip, or a moved span overlapping a stationary same-key note refuses
+    /// the entire strum. Member notes may overlap each other exactly as
+    /// they did before: spreading doubles apart is the point.
+    pub fn strum_notes(&mut self, source: &Arc<Clip>, moves: &[(usize, i64)]) -> Result<()> {
+        self.change_midi(source, "Strum notes", |grid| {
+            let length = grid.bars * BAR;
+            let members: std::collections::BTreeSet<usize> =
+                moves.iter().map(|(i, _)| *i).collect();
+            ensure!(members.len() == moves.len(), "Strum moves each note once");
+            let mut plan = Vec::with_capacity(moves.len());
+            for &(index, new_start) in moves {
+                let Some(note) = grid.notes.get(index).copied() else {
+                    bail!("Note moved · select it again");
+                };
+                let end = note.start + note.duration;
+                let duration = end - new_start;
+                ensure!(
+                    new_start >= 0 && new_start < length && duration >= 1,
+                    "Strum keeps every attack inside the clip with nonzero length"
+                );
+                plan.push((index, new_start, duration, note.key));
+            }
+            // Collision: no moved span may overlap a stationary same-key
+            // note. Members are exempt - simultaneous doubles separate by
+            // design, and their mutual overlap is the musician's own.
+            for &(index, new_start, duration, key) in &plan {
+                let span = new_start..new_start + duration;
+                let collides = grid.notes.iter().enumerate().any(|(i, n)| {
+                    !members.contains(&i)
+                        && i != index
+                        && n.key == key
+                        && n.start < span.end
+                        && span.start < n.start + n.duration
+                });
+                ensure!(!collides, "Strum collides with a stationary note");
+            }
+            for &(index, new_start, duration, _) in &plan {
+                if let Some(note) = grid.notes.get_mut(index) {
+                    note.start = new_start;
+                    note.duration = duration;
+                }
+            }
+            Ok(true)
+        })
+    }
+
     /// One undo step and plan swap for an entire stroke. Reject duplicate
     /// targets so the result does not depend on pointer sampling order.
     pub fn set_note_velocities(
