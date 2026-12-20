@@ -2705,7 +2705,6 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             tx.instant();
         }
     };
-    let swept = outside.clone();
     panel = panel.child(
         el().key("roll-right-margin")
             .role("group")
@@ -2713,13 +2712,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .size(w - left - edge, row_h * f32::from(rows))
             .absolute(left + edge, top)
             .hover_fill(p.dim.alpha(0.15))
-            .on_press(outside)
             .on_drag(move |s: &mut Studio, d, tx| {
-                if d.phase == rune::Phase::Up
-                    && !d.cancelled()
-                    && (d.dx.abs() > 4. || d.dy.abs() > 4.)
-                {
-                    swept(s, tx);
+                // A drag can exceed click slop and finish back at its
+                // origin. One release path covers that as well as clicks.
+                if d.phase == rune::Phase::Up && !d.cancelled() {
+                    outside(s, tx);
                 }
             })
             .focusable(false),
@@ -3530,17 +3527,24 @@ mod tests {
         let depth = rt.state.song.ctl.undo_stack().undo_len();
         let (mx, _) = rt.find("roll-right-margin").unwrap();
         let (x, y) = rt.find(&cell_key(&rt.state, 60, 14880)).unwrap();
-        let drag = |rt: &mut Runtime<Studio>, from, to| {
+        let drag = |rt: &mut Runtime<Studio>, from, via, to| {
             rt.state.notice.clear();
             rt.pointer_down(from, y);
+            rt.frame(0.016);
+            rt.pointer_move(via, y);
             rt.frame(0.016);
             rt.pointer_move(to, y);
             rt.frame(0.016);
             rt.pointer_up(to, y);
             rt.frame(0.016);
         };
-        for (from, to) in [(mx, mx), (mx - 4., mx + 4.), (mx, x)] {
-            drag(&mut rt, from, to);
+        for (from, via, to) in [
+            (mx, mx, mx),
+            (mx - 4., mx, mx + 4.),
+            (mx, x, x),
+            (mx, x, mx),
+        ] {
+            drag(&mut rt, from, via, to);
             assert!(
                 rt.state.notice.contains("Nothing written"),
                 "{}",
@@ -3553,11 +3557,11 @@ mod tests {
             );
             assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
         }
-        drag(&mut rt, x, mx);
+        drag(&mut rt, x, mx, mx);
         assert_eq!(note_shape(&rt.state, 60, 14880), Some((480, 240)));
         assert!(rt.state.notice.contains("trimmed"));
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
-        assert!(rt.state.song.ctl.undo()?);
+        rt.update(|s, _| assert!(s.song.ctl.undo().unwrap()));
         assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
         rt.frame(0.016);
         rt.click(&cell_key(&rt.state, 60, 15120));

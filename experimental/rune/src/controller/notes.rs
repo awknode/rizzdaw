@@ -510,7 +510,9 @@ impl DocumentController {
         })
     }
 
-    fn ensure_midi_batch_ready(&self) -> Result<()> {
+    /// Check current editor admission without mutating the project. Pending
+    /// gestures and plugin changes need not change the snapshot revision.
+    pub fn ensure_midi_batch_ready(&self) -> Result<()> {
         ensure!(
             self.extensions.newer_schema.is_none(),
             "Newer project is read-only"

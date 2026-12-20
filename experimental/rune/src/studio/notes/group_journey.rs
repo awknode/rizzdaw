@@ -107,13 +107,26 @@ fn repeat_notes_previews_only_writable_groups_and_expires_on_undo() -> anyhow::R
         key(&mut rt, rune::Key::Enter);
         assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     }
+    assert!(!rt.state.notice.is_empty());
+    key(&mut rt, rune::Key::Command('a'));
+    rt.paste("2 1");
+    rt.frame(0.016);
+    assert!(rt.state.notice.is_empty());
+    for i in 0..4 {
+        assert!(rt.find(&format!("roll-repeat-ghost-{i}")).is_some());
+    }
+    rt.update(|s, _| s.song.ctl.begin_gesture("Pending gain"));
+    rt.frame(0.016);
+    assert!(rt.find("roll-repeat-ghost-0").is_none());
+    key(&mut rt, rune::Key::Enter);
+    assert!(rt.state.notice.contains("pending"));
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+    rt.update(|s, _| s.song.ctl.end_gesture());
+    rt.frame(0.016);
     key(&mut rt, rune::Key::Escape);
     open(&mut rt);
     rt.paste("2 1");
     rt.frame(0.016);
-    for i in 0..4 {
-        assert!(rt.find(&format!("roll-repeat-ghost-{i}")).is_some());
-    }
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     key(&mut rt, rune::Key::Enter);
     assert_eq!(published(&rt.state), expected);

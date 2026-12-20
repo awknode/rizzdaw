@@ -150,6 +150,10 @@ pub(super) fn repeat(s: &mut Studio, tx: &mut Tx) {
     }
     // A locked or linked recipe may still be inspected, but must never
     // advertise editable ghosts. The revision guard covers later changes.
+    if let Err(err) = s.song.ctl.ensure_midi_batch_ready() {
+        s.notice = err.to_string();
+        return;
+    }
     if let Err(err) = Controller::editable_midi_grid(&s.song.doc().tracks()[s.track], clip) {
         s.notice = err.to_string();
         return;
@@ -179,6 +183,7 @@ pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Opti
         return None;
     }
     let source = target.resolve(s)?;
+    s.song.ctl.ensure_midi_batch_ready().ok()?;
     let (count, interval) = parse_repeat(&entry.edit.text)?;
     grid.repeat_plan(
         &target.group,
@@ -274,6 +279,13 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
             .focus_ring(2., 1., border)
             .help(help)
             .on_edit(|s: &mut Studio| &mut s.notes.length.edit)
+            .on_input_change(|s: &mut Studio, _| {
+                let entry = &mut s.notes.length;
+                if entry.error && s.notice == entry.message {
+                    s.notice.clear();
+                }
+                entry.error = false;
+            })
             .on_submit(submit)
             .on_focus_change(|s: &mut Studio, focused, _| {
                 if !focused {
