@@ -1726,6 +1726,30 @@ fn wide_mod_page_places_matrix_in_initial_viewport() {
 }
 
 #[test]
+fn expanded_matrix_depth_comparison_keeps_remove_on_the_route_row() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1100., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Mod,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(4);
+    let depth = h.get_by_label("Matrix slot 1 · Depth").rect();
+    let remove = h.get_by_label("Matrix slot 1 · Remove route").rect();
+    assert!(remove.top() < depth.bottom(), "{remove:?} {depth:?}");
+    assert!(remove.right() <= 1100., "{remove:?}");
+}
+
+#[test]
 fn modulation_travel_is_exposed_on_routed_scalar_controls() {
     let mut h = Harness::builder()
         .with_size(vec2(1280., 720.))

@@ -613,6 +613,7 @@ impl Editor {
         let mut picked = None;
         let response = egui::ComboBox::from_id_salt(("matrix", slot, &lane.caption))
             .width(lane.bounds.width.max(72.))
+            .truncate()
             .selected_text(selected_text)
             .show_ui(ui, |ui| {
                 for choice in &lane.choices {
@@ -636,8 +637,16 @@ impl Editor {
     }
 
     fn matrix_button(&mut self, ui: &mut Ui, button: &MatrixButtonView) -> bool {
+        let response = ui
+            .add_enabled_ui(button.enabled, |ui| {
+                ui.add_sized(
+                    [button.bounds.width, button.bounds.height],
+                    egui::Button::new(&button.label),
+                )
+            })
+            .inner;
         describe(
-            ui.add_enabled(button.enabled, egui::Button::new(&button.label)),
+            response,
             &button.accessibility_label,
             &button.accessibility_help,
         )
