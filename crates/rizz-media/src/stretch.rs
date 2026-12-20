@@ -4,6 +4,8 @@ use crate::{DecodedBuffer, resample_planar};
 mod estimate;
 pub use estimate::{Estimate, estimate};
 #[cfg(test)]
+mod beatcut;
+#[cfg(test)]
 mod experiment;
 #[cfg(test)]
 mod tests;
