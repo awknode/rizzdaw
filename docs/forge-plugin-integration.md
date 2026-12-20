@@ -494,6 +494,16 @@ Implemented and covered by the embedded host harness:
   block-aligned. The exact step at range start is not anticipated, a step one
   sample before the range is already active, the final included sample is
   preserved, and a step at the excluded end does not enter the range;
+- native deactivate/reconfigure during release: the actual Linux native host
+  checks out Forge at 44.1 kHz, releases a note into an audible tail, retires
+  the processor, and reactivates the same instance at 96 kHz and then 48 kHz.
+  The first block at each new rate is exactly silent, proving the prior-rate
+  release tail is retired rather than transferred across the incompatible
+  rate. A fresh note after each reconfiguration is bit-identical to a fresh
+  instance restored from the same portable state and advanced through the
+  same block sequence. Independent release-extinction measurements scale
+  with sample rate within twelve frames, and the final captured native state
+  is byte-identical to the restored component/controller state;
 - exact-entry glide persistence on a held octave: exact text input of 1.42
   seconds normalizes to `0.71` over the two-second host range, exact zero is a
   distinct persisted session, and both values restore through the actual

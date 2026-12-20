@@ -15041,6 +15041,236 @@ fn direct_studio_step_render(raw: &str, track: &Track, frames: usize) -> Stereo 
 }
 
 #[cfg(target_os = "linux")]
+fn native_rate_reconfigure_patch() -> String {
+    let mut patch: serde_json::Value = serde_json::from_str(&factory_patch()).unwrap();
+    let set = patch["set"].as_object_mut().unwrap();
+    set.insert("env1.attack".into(), serde_json::json!(0.));
+    set.insert("env1.decay".into(), serde_json::json!(0.001));
+    set.insert("env1.sustain".into(), serde_json::json!(1.0));
+    // Forge v1 envelope release is a normalized patch control.
+    set.insert("env1.release".into(), serde_json::json!(0.2));
+    set.insert("osc1.random".into(), serde_json::json!(0.));
+    set.insert("osc2.random".into(), serde_json::json!(0.));
+    patch.to_string()
+}
+
+#[cfg(target_os = "linux")]
+fn native_rate_note_events(note_id: u32) -> rizz_plugin_clap::InstrumentEvents {
+    let mut events = rizz_plugin_clap::InstrumentEvents::with_capacity(2);
+    events.note(0, note_id, 60, 96);
+    events.note(64, note_id, 60, 0);
+    events
+}
+
+#[cfg(target_os = "linux")]
+fn native_play_block(
+    processor: &mut rizz_plugin_clap::host_service::ManagedProcessor,
+    events: &rizz_plugin_clap::InstrumentEvents,
+    frames: usize,
+) -> Stereo {
+    let mut left = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    processor.play(&mut left, &mut right, events);
+    (left, right)
+}
+
+#[cfg(target_os = "linux")]
+fn restore_native_rate_instance(
+    host: &mut rizz_plugin_clap::host_service::PluginHostService,
+    instance: rizz_core::PluginInstanceId,
+    state: &[u8],
+) {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    host.authorize_instrument(instance, FORGE_ID).unwrap();
+    assert_eq!(
+        host.restore_instance(FORGE_ID, "Forge", instance, Some(state)),
+        rizz_plugin_clap::host_service::RestoreOutcome::Restored
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn native_rate_reference_block(
+    host: &mut rizz_plugin_clap::host_service::PluginHostService,
+    state: &[u8],
+    rate: u32,
+    leading_silence: usize,
+    note_frames: usize,
+) -> Stereo {
+    let instance = rizz_core::PluginInstanceId::new();
+    restore_native_rate_instance(host, instance, state);
+    let (mut processor, _) = host.checkout_processor(instance, rate, 256).unwrap();
+    let empty = rizz_plugin_clap::InstrumentEvents::with_capacity(0);
+    let note = native_rate_note_events(90);
+    let mut output = if leading_silence == 0 {
+        (Vec::new(), Vec::new())
+    } else {
+        native_play_block(&mut processor, &empty, leading_silence)
+    };
+    let notes = native_play_block(&mut processor, &note, note_frames);
+    output.0.extend(notes.0);
+    output.1.extend(notes.1);
+    drop(processor);
+    host.poll();
+    host.remove_instance(instance);
+    output
+}
+
+#[cfg(target_os = "linux")]
+fn native_rate_duration_reference(
+    host: &mut rizz_plugin_clap::host_service::PluginHostService,
+    state: &[u8],
+    rate: u32,
+) -> Stereo {
+    let instance = rizz_core::PluginInstanceId::new();
+    restore_native_rate_instance(host, instance, state);
+    let (mut processor, _) = host.checkout_processor(instance, rate, 256).unwrap();
+    let empty = rizz_plugin_clap::InstrumentEvents::with_capacity(0);
+    let note = native_rate_note_events(91);
+    let mut output = native_play_block(&mut processor, &note, 256);
+    for _ in 0..5 {
+        let block = native_play_block(&mut processor, &empty, 256);
+        output.0.extend(block.0);
+        output.1.extend(block.1);
+    }
+    drop(processor);
+    host.poll();
+    host.remove_instance(instance);
+    output
+}
+
+#[cfg(target_os = "linux")]
+fn audible_end(stereo: &Stereo) -> usize {
+    stereo
+        .0
+        .iter()
+        .zip(&stereo.1)
+        .rposition(|(left, right)| left.abs() > 0.00002 || right.abs() > 0.00002)
+        .map_or(0, |index| index + 1)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rizzdaw_native_host_rate_reconfigure_during_release_retires_tail_and_restores_state() {
+    const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
+    let patch = native_rate_reconfigure_patch();
+    let state = native_loader_state_envelope(&interchange_state_bytes(&patch));
+    let binary = stage_linux_bundle();
+    let plugins = rizz_plugin_clap::scan_one(&binary).expect("scan staged Forge VST3");
+    assert!(plugins.iter().any(|plugin| plugin.id == FORGE_ID));
+    let mut cache = rizz_plugin::ScanCache::new();
+    cache.upsert(rizz_plugin::CacheEntry {
+        key: rizz_plugin::FileKey::from_file(&binary).unwrap(),
+        status: rizz_plugin::EntryStatus::Ok { plugins },
+    });
+    let mut host = rizz_plugin_clap::host_service::PluginHostService::new_with_clap(cache);
+
+    let subject = rizz_core::PluginInstanceId::new();
+    restore_native_rate_instance(&mut host, subject, &state);
+    let empty = rizz_plugin_clap::InstrumentEvents::with_capacity(0);
+
+    let (mut processor, _) = host.checkout_processor(subject, 44_100, 256).unwrap();
+    let first_441 = native_play_block(&mut processor, &native_rate_note_events(80), 256);
+    assert!(
+        first_441.0[80..]
+            .iter()
+            .chain(&first_441.1[80..])
+            .any(|sample| sample.abs() > 0.0001),
+        "test setup must enter the release tail before the 44.1 kHz deactivation"
+    );
+    drop(processor);
+
+    let (mut processor, _) = host.checkout_processor(subject, 96_000, 256).unwrap();
+    let silent_96 = native_play_block(&mut processor, &empty, 128);
+    assert!(
+        silent_96
+            .0
+            .iter()
+            .chain(&silent_96.1)
+            .all(|sample| *sample == 0.),
+        "the 44.1 kHz release tail survived reconfiguration to 96 kHz"
+    );
+    let subject_96 = native_play_block(&mut processor, &native_rate_note_events(81), 256);
+    assert!(
+        subject_96.0[200..]
+            .iter()
+            .chain(&subject_96.1[200..])
+            .any(|sample| sample.abs() > 0.0001),
+        "test setup must re-enter release before the 96 kHz deactivation"
+    );
+    drop(processor);
+
+    let (mut processor, _) = host.checkout_processor(subject, 48_000, 256).unwrap();
+    let silent_48 = native_play_block(&mut processor, &empty, 128);
+    assert!(
+        silent_48
+            .0
+            .iter()
+            .chain(&silent_48.1)
+            .all(|sample| *sample == 0.),
+        "the 96 kHz release tail survived reconfiguration to 48 kHz"
+    );
+    let subject_48 = native_play_block(&mut processor, &native_rate_note_events(82), 256);
+    drop(processor);
+    host.poll();
+
+    let reference_441 = native_rate_reference_block(&mut host, &state, 44_100, 0, 256);
+    let reference_96 = native_rate_reference_block(&mut host, &state, 96_000, 128, 256);
+    let reference_48 = native_rate_reference_block(&mut host, &state, 48_000, 128, 256);
+    assert_eq!(
+        stereo_bits(&first_441),
+        stereo_bits(&(
+            reference_441.0[..256].to_vec(),
+            reference_441.1[..256].to_vec(),
+        )),
+        "the initial 44.1 kHz render diverged from a fresh restored instance"
+    );
+    assert_eq!(
+        stereo_bits(&subject_96),
+        stereo_bits(&(
+            reference_96.0[128..].to_vec(),
+            reference_96.1[128..].to_vec(),
+        )),
+        "the reconfigured 96 kHz render diverged from a fresh restored instance"
+    );
+    assert_eq!(
+        stereo_bits(&subject_48),
+        stereo_bits(&(
+            reference_48.0[128..].to_vec(),
+            reference_48.1[128..].to_vec(),
+        )),
+        "the reconfigured 48 kHz render diverged from a fresh restored instance"
+    );
+
+    let mut durations = Vec::new();
+    for rate in [44_100, 96_000, 48_000] {
+        let rendered = native_rate_duration_reference(&mut host, &state, rate);
+        durations.push((rate, audible_end(&rendered).saturating_sub(64)));
+    }
+    let duration44 = durations[0].1 as f64;
+    let duration96 = durations[1].1 as f64;
+    let duration48 = durations[2].1 as f64;
+    assert!(
+        (duration96 - duration44 * 96_000. / 44_100.).abs() <= 12.,
+        "96 kHz envelope duration did not scale from 44.1 kHz: {durations:?}"
+    );
+    assert!(
+        (duration48 - duration44 * 48_000. / 44_100.).abs() <= 12.,
+        "48 kHz envelope duration did not scale from 44.1 kHz: {durations:?}"
+    );
+
+    let captured = host
+        .capture_state(subject)
+        .unwrap()
+        .expect("active reconfigured subject must capture state");
+    assert_eq!(
+        captured, state,
+        "44.1→96→48 reconfiguration must preserve the restored portable state byte-exactly"
+    );
+    host.remove_instance(subject);
+    host.poll();
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn rizzdaw_native_host_oscillator_level_steps_match_studio_lane() {
     const FORGE_ID: &str = "vst3:52495a5a464f52474553594e00000001";
