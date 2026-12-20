@@ -427,7 +427,8 @@ mod tests {
         let doc = song.doc().clone();
         let mut rt = Runtime::new(
             Studio::new(song),
-            move |s: &Studio, _: &mut Cx<Studio>| {
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let h = 30. + 38. * s.song.doc().tracks().len() as f32;
                 let p = Palette::new(s.style, 1000., h, 1.);
                 p.arrangement(s, 1000., h)
             },
