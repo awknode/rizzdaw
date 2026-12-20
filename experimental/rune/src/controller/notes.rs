@@ -904,6 +904,91 @@ mod tests {
     }
 
     #[test]
+    fn tempo_cannot_invalidate_a_verified_retained_forge_print() -> Result<()> {
+        use crate::controller::forge::ForgeEditPoll;
+        use std::time::{Duration, Instant};
+
+        let dir = Folder(std::env::temp_dir().join(format!("retained-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Printed.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        ctl.append_midi(track)?;
+        let clip = ctl.project().track(track).unwrap().clips()[0].clone();
+        ctl.add_note(&clip, 120, 57, 110)?;
+        ctl.start_forge_assignment(track, "Floor Pillow")?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match ctl.poll_forge_edit() {
+                ForgeEditPoll::Finished(result) => {
+                    result.map_err(anyhow::Error::msg)?;
+                    break;
+                }
+                ForgeEditPoll::Running if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                _ => anyhow::bail!("Missing or timed out Forge print"),
+            }
+        }
+        let before = ctl.project().clone();
+        ctl.set_tempo(120.)?;
+        assert!(
+            ctl.set_tempo(118.)
+                .unwrap_err()
+                .to_string()
+                .contains("Forge print")
+        );
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(reopened.forge_midi_sources(track)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_midi_and_forge_keep_the_last_attack_after_two_tempo_changes() -> Result<()> {
+        for forge in [false, true] {
+            let dir = Folder(std::env::temp_dir().join(format!("repeat-{}", ClipId::new())));
+            fs::create_dir(&dir.0)?;
+            let path = DocumentController::create(&dir.0.join("Repeat.rizz"))?;
+            let mut ctl = DocumentController::open(path, true)?;
+            let track = if forge {
+                ctl.add_forge_track("Floor Pillow")?
+            } else {
+                let track = ctl.project().tracks()[0].id();
+                ctl.append_midi_bars(track, 4)?;
+                track
+            };
+            let clip = ctl.project().track(track).unwrap().clips()[0].clone();
+            ctl.add_note(&clip, 15_200, 57, 110)?;
+            ctl.duplicate_clip(clip.id())?;
+            let original = ctl.project().clone();
+            assert_eq!(original.media()[&clip.media()].length_frames(), 384_000);
+            ctl.set_tempo(118.)?;
+            let mut reopened = DocumentController::open(ctl.save_copy()?, true)?;
+            assert!(reopened.warnings().is_empty(), "{:?}", reopened.warnings());
+            reopened.set_tempo(114.)?;
+            let slower = DocumentController::open(reopened.save_copy()?, true)?;
+            assert!(slower.warnings().is_empty(), "{:?}", slower.warnings());
+            assert_eq!(slower.project().media(), original.media());
+            assert!(
+                slower
+                    .project()
+                    .track(track)
+                    .unwrap()
+                    .clips()
+                    .iter()
+                    .all(|c| c.media() == clip.media())
+            );
+            let mix = rizz_media::decode_file(&slower.export_wav()?)?.buffer;
+            assert_eq!(mix.frames(), 808_421);
+            for (on, end) in [(400_000, 404_211), (804_211, 808_421)] {
+                assert!(mix.channel(0)[on..end].iter().any(|x| x.abs() > 0.001));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn take_fills_empty_starter_once_and_rejects_uneditable_timing() -> Result<()> {
         let dir = Folder(std::env::temp_dir().join(format!("take-{}", ClipId::new())));
         fs::create_dir(&dir.0)?;

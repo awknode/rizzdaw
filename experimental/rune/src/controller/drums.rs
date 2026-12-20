@@ -3,6 +3,7 @@
 //! a file boundary need ordinary WAV siblings for older readers.
 
 mod prints;
+mod tempo;
 pub(super) use prints::{check_sources, pending};
 
 use std::sync::Arc;
@@ -34,6 +35,16 @@ fn validate_printable(rack: &Rack) -> Result<()> {
         "This rack needs its original slice sample"
     );
     Ok(())
+}
+
+fn rebind(clip: &Clip, media: MediaId) -> Result<Clip> {
+    Ok(Clip::new(clip.id(), media, clip.start(), clip.length())?
+        .with_source_offset(clip.source_offset())?
+        .with_gain_db(clip.gain_db())?
+        .with_fades(clip.fade_in(), clip.fade_out(), clip.fade_shape())?
+        .with_color(clip.color())
+        .with_name(clip.name())
+        .with_passthrough(clip.passthrough().clone()))
 }
 
 // Apply only typed changes, retaining explicit defaults and the original
@@ -295,12 +306,7 @@ impl DocumentController {
             .get(&old.media())
             .context("Missing drum media")?
             .native_rate();
-        let clip = Clip::new(id, MediaId::new(), old.start(), old.length())?
-            .with_source_offset(old.source_offset())?
-            .with_gain_db(old.gain_db())?
-            .with_fades(old.fade_in(), old.fade_out(), old.fade_shape())?
-            .with_color(old.color())
-            .with_name(old.name())
+        let clip = rebind(old, MediaId::new())?
             .with_passthrough(Passthrough::from_json(fields.to_string()));
         self.print_drums(label, &rack, rate, clip, Destination::Replace(lane, index))
     }
@@ -324,12 +330,6 @@ impl DocumentController {
             "Clip trim exceeds drum pattern"
         );
         let engine_rate = self.audio.map.sample_rate();
-        let extra = if engine_rate == rate {
-            0
-        } else {
-            (frames * u64::from(engine_rate)).div_ceil(u64::from(rate))
-        };
-        let cost = (frames + extra) * 8;
         ensure!(
             self.import_remaining >= frames * 8,
             "Insufficient drum render workspace"
@@ -346,13 +346,7 @@ impl DocumentController {
         let clip = if fresh {
             clip
         } else {
-            Clip::new(clip.id(), media_id, clip.start(), clip.length())?
-                .with_source_offset(clip.source_offset())?
-                .with_gain_db(clip.gain_db())?
-                .with_fades(clip.fade_in(), clip.fade_out(), clip.fade_shape())?
-                .with_color(clip.color())
-                .with_name(clip.name())
-                .with_passthrough(clip.passthrough().clone())
+            rebind(&clip, media_id)?
         };
         let clip = Arc::new(clip);
         let mut tracks = doc.tracks().to_vec();
@@ -386,27 +380,47 @@ impl DocumentController {
             self.history.push(label, next);
             return Ok(());
         }
-        let remaining = self
-            .import_remaining
+        let remaining = self.stage_drum(&media, pcm, self.import_remaining)?;
+        if let Err(err) = self.audio.rebuild(&next) {
+            self.audio.cache.evict(media_id);
+            return Err(err);
+        }
+        self.import_remaining = remaining;
+        self.history.push(label, next);
+        Ok(())
+    }
+
+    // The caller owns rollback of successful inserts until the complete
+    // candidate plan has been accepted. No WAV publication occurs here.
+    fn stage_drum(
+        &self,
+        media: &Arc<rizz_core::MediaRef>,
+        pcm: Vec<[f32; 2]>,
+        budget: u64,
+    ) -> Result<u64> {
+        let rate = media.native_rate();
+        let engine_rate = self.render_rate();
+        let frames = pcm.len() as u64;
+        let extra = if engine_rate == rate {
+            0
+        } else {
+            (frames * u64::from(engine_rate)).div_ceil(u64::from(rate))
+        };
+        let cost = (frames + extra) * 8;
+        let remaining = budget
             .checked_sub(cost)
             .context("Resident drum budget exhausted")?;
         ensure!(remaining >= cost + 44, "Insufficient drum render workspace");
         let (left, right) = pcm.into_iter().map(|[l, r]| (l, r)).unzip();
         let native =
             Arc::new(DecodedBuffer::new(vec![left, right], rate).context("Invalid drum print")?);
-        self.audio.cache.insert_native(media_id, native.clone());
-        let result = (|| -> Result<()> {
-            self.audio.cache.get_or_resample(media_id, engine_rate)?;
-            prints::register(&media, &native, &self.audio.cache);
-            self.audio.rebuild(&next)?;
-            self.import_remaining = remaining;
-            self.history.push(label, next);
-            Ok(())
-        })();
-        if result.is_err() {
-            self.audio.cache.evict(media_id);
+        self.audio.cache.insert_native(media.id(), native.clone());
+        if let Err(err) = self.audio.cache.get_or_resample(media.id(), engine_rate) {
+            self.audio.cache.evict(media.id());
+            return Err(err.into());
         }
-        result
+        prints::register(media, &native, &self.audio.cache);
+        Ok(remaining)
     }
 }
 
@@ -439,6 +453,126 @@ mod tests {
             }
         }
         Ok(count)
+    }
+
+    #[test]
+    fn repeated_four_bar_print_retimes_once_and_keeps_the_previous_save() -> Result<()> {
+        let (song, mut ctl) = blank()?;
+        let mut rack = Rack::preset("empty").unwrap();
+        rack.resize(4, 64).unwrap();
+        rack.pads[0].page_mut(3)[15] = 127;
+        let first = ctl.insert_drums(&rack, None)?;
+        let second = ctl.duplicate_clip(first)?;
+        ctl.set_clip_gain(second, -3.)?;
+        let before = ctl.project().clone();
+        let old = before.tracks()[1].clips()[0].media();
+        let previous = ctl.save_copy()?;
+        let path = before.media()[&old].path_absolute();
+        let bytes = fs::read(path)?;
+        assert_eq!(before.media()[&old].length_frames(), 384_000);
+        let budget = ctl.import_remaining;
+        ctl.set_tempo(118.)?;
+        let slower = ctl.project().clone();
+        let clips = slower.tracks()[1].clips();
+        let new = clips[0].media();
+        assert_ne!(old, new);
+        assert_eq!(clips[1].media(), new);
+        assert_eq!(clips[1].gain_db().get(), -3.);
+        assert_eq!(slower.media()[&new].length_frames(), 390_508);
+        assert_eq!(budget - ctl.import_remaining, 390_508 * 8);
+        assert_eq!(wave_count(&song)?, 1);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &slower));
+        let mut reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(reopened.warnings().is_empty(), "{:?}", reopened.warnings());
+        assert_eq!(reopened.drum_rack(first)?, rack);
+        // Last sixteenth at 118 BPM is beyond the old file. Check both
+        // placements in the reopened mix, including absolute endpoint rounding.
+        let mix = rizz_media::decode_file(&reopened.export_wav()?)?.buffer;
+        assert_eq!(mix.frames(), 781_017);
+        for on in [384_407, 774_915] {
+            assert!(mix.channel(0)[on - 400..on].iter().all(|&x| x == 0.));
+            assert!(mix.channel(0)[on..on + 600].iter().any(|x| x.abs() > 0.01));
+        }
+        reopened.set_tempo(114.)?;
+        let final_doc = DocumentController::open(reopened.save_copy()?, true)?;
+        assert!(
+            final_doc.warnings().is_empty(),
+            "{:?}",
+            final_doc.warnings()
+        );
+        let id = final_doc.project().tracks()[1].clips()[0].media();
+        assert_eq!(final_doc.native_audio(id).unwrap().frames(), 404_211);
+        assert_eq!(fs::read(path)?, bytes);
+        let original = DocumentController::open(previous, true)?;
+        assert_eq!(original.project().tempo().get(), 120.);
+        assert_eq!(original.project().tracks()[1].clips()[0].media(), old);
+        Ok(())
+    }
+
+    #[test]
+    fn mismatched_recipe_wrong_length_and_plain_pcm_still_clamp() -> Result<()> {
+        let (_song, mut ctl) = blank()?;
+        ctl.add_drum_track()?;
+        let saved = ctl.save_copy()?;
+        let mut doc = (*project::load(&saved)?.document).clone();
+        let mut track = (*doc.tracks()[1]).clone();
+        let old = track.clips()[0].media();
+        let mut wrong = Rack::preset("empty").unwrap();
+        for (bar, bars) in [(1, 1), (2, 2), (4, 1)] {
+            let mut clip = Clip::new(ClipId::new(), old, Ticks(bar * BAR), Ticks(bars * BAR))?;
+            if bar != 4 {
+                if bars == 2 {
+                    wrong.resize(4, 32).unwrap();
+                }
+                clip =
+                    clip.with_passthrough(Passthrough::from_json(json!({(KEY):wrong}).to_string()));
+            }
+            track = track.with_clip(Arc::new(clip));
+        }
+        doc = doc.with_tracks(vec![Arc::new(track)]);
+        let target = saved.with_file_name("mixed.rizz");
+        let mixed = project::publish(&saved, &target, &doc, &Default::default())?;
+        let mut opened = DocumentController::open(mixed, true)?;
+        opened.set_tempo(118.)?;
+        let reopened = DocumentController::open(opened.save_copy()?, true)?;
+        let clips = reopened.project().tracks()[0].clips();
+        assert_ne!(clips[0].media(), old);
+        assert!(clips[1..].iter().all(|c| c.media() == old));
+        assert_eq!(
+            reopened
+                .audio
+                .plan
+                .report()
+                .warnings
+                .iter()
+                .filter(|w| w.kind == rizz_engine::CompileIssueKind::SourceClamped)
+                .count(),
+            3
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn insufficient_budget_for_second_reprint_rolls_back_the_whole_tempo_edit() -> Result<()> {
+        let (song, mut ctl) = blank()?;
+        let first = ctl.add_drum_track()?;
+        ctl.append_drum_variation(first)?;
+        let original = ctl.project().clone();
+        let revision = ctl.document_revision();
+        ctl.import_remaining = 2 * 97_627 * 8 + 44;
+        assert!(ctl.set_tempo(118.).is_err());
+        assert_eq!(ctl.document_revision(), revision);
+        assert!(Arc::ptr_eq(ctl.project(), &original));
+        assert_eq!(ctl.audio.map.tempo().get(), 120.);
+        assert_eq!(ctl.import_remaining, 2 * 97_627 * 8 + 44);
+        assert_eq!(wave_count(&song)?, 0);
+        ctl.import_remaining = 16 << 20;
+        ctl.set_tempo(118.)?;
+        assert_eq!(ctl.import_remaining, (16 << 20) - 2 * 97_627 * 8);
+        Ok(())
     }
 
     // The timed null driver accepts a bounded queue of plans. Fast machines
@@ -679,6 +813,33 @@ mod tests {
         )?;
         fs::write(&path, serde_json::to_vec(&file)?)?;
         Ok((song, DocumentController::open(path, true)?))
+    }
+
+    #[test]
+    fn imported_break_with_a_full_rack_recipe_is_still_fixed_audio() -> Result<()> {
+        let (song, mut ctl) = fixture(|track| {
+            let mut rack = Rack::preset("pulse").unwrap();
+            rack.resize(4, 32).unwrap();
+            let clip = &mut track["clips"][0];
+            clip.as_object_mut().unwrap().remove("future");
+            clip["length_ticks"] = json!(7680);
+            clip[KEY] = json!(rack);
+        })?;
+        let before = ctl.project().clone();
+        let original = fs::read(song.0.join("break.wav"))?;
+        ctl.set_tempo(118.)?;
+        assert_eq!(ctl.project().tracks(), before.tracks());
+        assert_eq!(ctl.project().media(), before.media());
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(
+            reopened
+                .warnings()
+                .iter()
+                .any(|w| w.contains("195254 but media has 192000"))
+        );
+        assert_eq!(fs::read(song.0.join("break.wav"))?, original);
+        assert_eq!(wave_count(&song)?, 1);
+        Ok(())
     }
 
     #[test]

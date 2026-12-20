@@ -286,6 +286,73 @@ fn validate_distinguishes_generated_midi_from_audio_sharing_the_same_media() {
 }
 
 #[test]
+fn repeated_live_midi_does_not_spend_synth_lanes_or_hide_shared_pcm_clamps() {
+    use rizz_core::{NativeInstrumentSlot, Passthrough, TempoBpm};
+    use serde_json::json;
+
+    let temp = TempDir::new("tempo-live");
+    let (media, mid, _) = write_media(&temp.path, "Pattern.wav", vec![0.; 384_000], 48_000);
+    let mut doc = Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Repeated MIDI",
+        "2026-01-01T00:00:00Z",
+        "0.1.0",
+    ))
+    .with_media(Arc::new(media))
+    .with_tempo(TempoBpm::new(114.).unwrap());
+    let notes: Vec<_> = (48..80)
+        .map(|key| json!({"key":key,"start":15200,"duration":160,"velocity":110}))
+        .collect();
+    let fields = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+        "version":1,"tone":"Silk","bars":4,"step":240,"root":0,"scale":"Chromatic","notes":notes
+    }}});
+    let clip = |n: i64| Clip::new(ClipId::new(), mid, Ticks(n * 15_360), Ticks(15_360)).unwrap();
+    // 24 repeated four-bar placements: 8 simultaneous Forge tracks would
+    // wrongly exhaust all 256 synth lanes if opened with the fallback codec.
+    for _ in 0..8 {
+        let mut track = Track::new(TrackId::new(), "Live", Rgb::new(1, 2, 3))
+            .with_native_instrument(Some(NativeInstrumentSlot {
+                id: DeviceId::new(),
+                enabled: true,
+                patch_json: json!({"version":1,"set":{}}).to_string(),
+            }))
+            .with_passthrough(Passthrough::from_json(
+                json!({"org.rizzdaw.live-midi":1}).to_string(),
+            ));
+        for n in 0..3 {
+            track = track.with_clip(Arc::new(
+                clip(n).with_passthrough(Passthrough::from_json(fields.to_string())),
+            ));
+        }
+        doc = doc.with_track(Arc::new(track));
+    }
+    let mixed = Track::new(TrackId::new(), "Mixed", Rgb::new(4, 5, 6))
+        .with_clip(Arc::new(
+            clip(0).with_passthrough(Passthrough::from_json(fields.to_string())),
+        ))
+        .with_clip(Arc::new(clip(1)));
+    doc = doc.with_track(Arc::new(mixed));
+    let path = temp.path.join("mixed.rizz");
+    let dsp = rizz_engine::DspProcessorFactory::new();
+    let host = rizzdaw_cli::forge::ProjectForge::new(&path, &TestParamCodec, &dsp);
+    std::fs::write(
+        &path,
+        rizz_persist::encode_rizz(&doc, &Extensions::default(), &host).unwrap(),
+    )
+    .unwrap();
+    for cmd in ["validate", "info"] {
+        let result = cli(&[OsStr::new(cmd), path.as_os_str()]);
+        assert_success(&result);
+        let warnings = stderr(&result);
+        assert_eq!(warnings.matches("will be clamped").count(), 1, "{warnings}");
+        assert!(
+            warnings.contains("404211 but media has 384000"),
+            "{warnings}"
+        );
+    }
+}
+
+#[test]
 fn verified_paged_export_matches_resident_and_refuses_changed_input() {
     let temp = TempDir::new("paged-export");
     let project = dsp_project(&temp.path);

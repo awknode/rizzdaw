@@ -45,7 +45,13 @@ impl ParamCodec for BuiltinParamCodec {
 }
 
 fn load_project(project: &Path) -> Result<LoadedProject, u8> {
-    load_with_codec(project, &BuiltinParamCodec)
+    // Validate/info need the same direct-MIDI classification as playback.
+    // Otherwise these clips consume the ordinary synth lane budget and can
+    // produce spurious fallback-range warnings on unrelated tracks. Do not
+    // resolve or authorize legacy print files for a metadata-only command.
+    let dsp = rizz_engine::DspProcessorFactory::new();
+    let forge = rizzdaw_cli::forge::ProjectForge::new(project, &BuiltinParamCodec, &dsp);
+    load_with_codec(project, &LiveMidiCodec(&forge))
 }
 
 fn load_with_codec(project: &Path, codec: &dyn ParamCodec) -> Result<LoadedProject, u8> {

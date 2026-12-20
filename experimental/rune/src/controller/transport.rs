@@ -26,13 +26,23 @@ impl DocumentController {
         if self.project().tempo().get() == bpm {
             return self.audio.ensure_ready();
         }
+        // A retained Forge print binds the exact tempo into its render key.
+        // Even a disabled typed slot must pass that check on save. Letting
+        // it fall back to stale PCM here would leave an unsavable snapshot.
+        for track in self.project().tracks() {
+            ensure!(
+                track.native_instrument().is_none() || super::forge::live_midi(track),
+                "Forge print on {} requires a new print at the target tempo. Change tempo before assigning the print or use live MIDI.",
+                track.name()
+            );
+        }
         // Comp cuts store native sample offsets against tick positions.
         self.ensure_no_comps()?;
         if let Some((_, end)) = self.project().loop_range() {
             let map = ConstantTempoMap::new(TempoBpm::new(bpm)?, self.audio.map.sample_rate())?;
             check_loop_end(&map, end)?;
         }
-        self.edit(EditCommand::SetTempo { bpm })
+        self.apply_drum_tempo(bpm)
     }
 
     /// Replace the half-open tick range. Pass the existing range to disable
