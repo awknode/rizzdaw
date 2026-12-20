@@ -415,6 +415,14 @@ mod tests {
         let oversized = format!(r#"{{"version":1,"set":{{}}}}{}"#, " ".repeat(128 * 1024));
         for (bad, why) in [
             (r#"{"version":1,"preset":"Wobble 1/8T"}"#, "version and set"),
+            (
+                r#"{"version":1,"preset":"Missing Reed","set":{}}"#,
+                "no embedded settings",
+            ),
+            (
+                r#"{"version":1,"patch":"{\"version\":1,\"preset\":\"Missing Reed\",\"set\":{}}","params":[0.5]}"#,
+                "portable Forge",
+            ),
             (r#"{"name":"Reed","controls":{}}"#, "version and set"),
             (r#"{"version":2,"set":{}}"#, "unsupported"),
             (r#"{"version":1,"set":{"osc1.pos":2}}"#, "osc1.pos"),

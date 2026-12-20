@@ -1,5 +1,5 @@
 //! Worker-only binding of saved v1 controls to the V8 render node.
-//! No preset lookup: a persisted patch carries its actual override values.
+//! Never expand a preset name: a persisted patch carries its own controls.
 //! Unsupported controls must keep the reader on the compatibility print.
 use crate::forge_node::{Bank, Patch, control_id};
 use rizz_core::NativeInstrumentSlot;
@@ -53,10 +53,7 @@ pub fn table_references(raw: &str) -> Result<[String; 2], String> {
     if raw.len() > NativeInstrumentSlot::MAX_PATCH_BYTES {
         return Err("patch: exceeds 128 KiB".into());
     }
-    let saved: Saved = serde_json::from_str(raw).map_err(|e| format!("patch: {e}"))?;
-    if saved.version != 1 {
-        return Err("version: unsupported".into());
-    }
+    let saved = read_patch(raw)?;
     let table = |key: &str| {
         saved
             .set
@@ -81,6 +78,51 @@ struct Saved {
     set: BTreeMap<String, Value>,
     #[serde(default)]
     route: Vec<Assignment>,
+}
+
+pub(crate) const EMPTY_PRESET: &str = "Unknown Forge preset has no embedded settings";
+
+pub(crate) fn unresolved_preset(name: Option<&str>, empty: bool) -> bool {
+    empty && name.is_some_and(|id| rizz_dsp::forge::presets::find(id).is_none())
+}
+
+// Keep label-independent patches and the anonymous v1 default playable.
+// Check this before a portable envelope can apply its host overrides or a
+// worker can resolve a missing named sound to two implicit Basic tables.
+fn read_patch(raw: &str) -> Result<Saved, String> {
+    let saved: Saved = serde_json::from_str(raw).map_err(|e| format!("patch: {e}"))?;
+    if saved.version != 1 {
+        return Err("version: unsupported".into());
+    }
+    let id = saved.preset.as_deref();
+    if id.is_some_and(|id| !token(id)) {
+        return Err("preset: invalid ID".into());
+    }
+    if unresolved_preset(id, saved.set.is_empty()) {
+        return Err(EMPTY_PRESET.into());
+    }
+    Ok(saved)
+}
+
+#[test]
+fn unresolved_name_cannot_request_default_tables_even_in_a_portable_envelope() {
+    let raw = r#"{"version":1,"preset":"Missing Reed","set":{}}"#;
+    assert_eq!(table_references(raw).unwrap_err(), EMPTY_PRESET);
+    let mut resolved = false;
+    let outcome = bind(raw, |_| {
+        resolved = true;
+        None
+    });
+    assert_eq!(outcome.err().as_deref(), Some(EMPTY_PRESET));
+    assert!(!resolved);
+    let envelope = serde_json::json!({"version":1,"patch":raw,"params":[0.5]});
+    assert!(crate::forge_live::decode_session_state(envelope.to_string().as_bytes()).is_err());
+    for patch in [
+        r#"{"version":1,"set":{}}"#,
+        r#"{"version":1,"preset":"Missing Reed","set":{"osc1.pos":0.1}}"#,
+    ] {
+        assert_eq!(table_references(patch).unwrap(), ["Basic", "Basic"]);
+    }
 }
 
 #[derive(Deserialize)]
@@ -220,13 +262,7 @@ pub fn bind(raw: &str, mut bank: impl FnMut(&str) -> Option<Bank>) -> Result<Pat
     if raw.len() > NativeInstrumentSlot::MAX_PATCH_BYTES {
         return Err("patch: exceeds 128 KiB".into());
     }
-    let saved: Saved = serde_json::from_str(raw).map_err(|e| format!("patch: {e}"))?;
-    if saved.version != 1 {
-        return Err("version: unsupported".into());
-    }
-    if saved.preset.as_deref().is_some_and(|id| !token(id)) {
-        return Err("preset: invalid ID".into());
-    }
+    let saved = read_patch(raw)?;
     if saved.route.len() > 16 {
         return Err("route: more than 16 slots".into());
     }

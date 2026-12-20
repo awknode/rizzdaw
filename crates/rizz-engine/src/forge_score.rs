@@ -110,15 +110,6 @@ fn live_patch(track: &Track) -> Option<Value> {
     serde_json::from_str(raw).ok()
 }
 
-const EMPTY_PRESET: &str = "Unknown Forge preset has no embedded settings";
-
-fn empty_unknown_preset(patch: &Value) -> bool {
-    patch["set"].as_object().is_some_and(Map::is_empty)
-        && patch["preset"]
-            .as_str()
-            .is_some_and(|name| rizz_dsp::forge::presets::find(name).is_none())
-}
-
 /// After codec admission, a direct instrument must be typed. Legacy prints
 /// may remain opaque; only marked MIDI would otherwise play the clip synth.
 ///
@@ -139,7 +130,14 @@ pub fn checked_live_slot(track: &Track) -> Result<bool, String> {
         .unwrap_or_default();
     let reason = match marker {
         Err(reason) => reason,
-        Ok(_) if empty_unknown_preset(&patch) => EMPTY_PRESET,
+        Ok(_)
+            if crate::forge_patch::unresolved_preset(
+                patch["preset"].as_str(),
+                patch["set"].as_object().is_some_and(Map::is_empty),
+            ) =>
+        {
+            crate::forge_patch::EMPTY_PRESET
+        }
         Ok(_) => "Missing or unsupported Forge instrument or MIDI data",
     };
     Err(format!(
@@ -157,13 +155,6 @@ pub(crate) fn compile_live_midi(
 ) -> Result<Vec<CompiledNote>, &'static str> {
     if !live_midi(track) || track.clips().len() > MAX_CLIPS {
         return Err(INVALID);
-    }
-    // A nonempty set carries the sound independently of its provenance.
-    // An anonymous empty set is the v1 default. A missing named sound is
-    // not an instruction to play that default, even with leftover routes.
-    let patch = live_patch(track).ok_or(INVALID)?;
-    if empty_unknown_preset(&patch) {
-        return Err(EMPTY_PRESET);
     }
     let mut score = Schedule::default();
     for clip in track.clips() {
