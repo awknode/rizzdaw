@@ -2,6 +2,8 @@
 
 #[path = "nowait.rs"]
 mod nowait;
+#[path = "reserve.rs"]
+mod reserve;
 
 use super::pool::{Fault, Harness};
 use crate::mix::{Patch, Role};
