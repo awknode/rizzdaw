@@ -96,6 +96,7 @@ impl Editor {
         self.draft.target() == target
             && self.current(s)
             && !self.submitted
+            && s.forge.replace.is_none()
             && !s.lost
             && !s.song.ctl.forge_edit_active()
     }
@@ -177,7 +178,8 @@ pub(super) fn edit(
 /// discard the dirty custom draft, remembered with the keyboard focus the
 /// dialog interrupted so cancel can restore it.
 pub(crate) struct Replace {
-    pub(crate) track: TrackId,
+    target: Target,
+    edit_revision: u64,
     pub(crate) preset: String,
     pub(crate) focus: Option<String>,
     /// Distinguishes "captured nothing" from "not yet captured": a rebuild
@@ -198,6 +200,7 @@ fn select_into_session(s: &mut Studio, target: Target, name: &str) -> bool {
         e.page = Page::Sound;
         s.forge.controls = Default::default();
         s.forge.dock_cursor = None;
+        crate::browser::stop_preview(s);
         super::reveal(s);
     }
     true
@@ -216,7 +219,11 @@ pub(crate) fn select_for_editor(s: &mut Studio, track: TrackId, name: &str) -> b
     let target = editor.draft.target();
     if target.track != track || editor.submitted {
         s.notice = "Apply or cancel the open Forge patch before choosing another preset".into();
+    } else if super::control_edit_active(s) {
+        s.notice = "Finish or cancel the Forge control edit before choosing another preset".into();
     } else if editor.draft.dirty() {
+        let edit_revision = editor.draft.edit_revision();
+        crate::typing::cancel(s);
         // Re-arming while a dialog is already open keeps the original focus
         // capture: the interruption the cancel must undo is the first one,
         // whichever preset choice ends up confirmed.
@@ -226,7 +233,8 @@ pub(crate) fn select_for_editor(s: &mut Studio, track: TrackId, name: &str) -> b
             .take()
             .map_or((None, false), |armed| (armed.focus, armed.captured));
         s.forge.replace = Some(Replace {
-            track,
+            target,
+            edit_revision,
             preset: name.to_owned(),
             focus,
             captured,
@@ -245,18 +253,22 @@ pub(crate) fn confirm_replace(s: &mut Studio, tx: &mut rune::Tx) {
     let Some(replace) = s.forge.replace.take() else {
         return;
     };
-    let valid = s
-        .forge
-        .editor
-        .as_ref()
-        .is_some_and(|e| e.draft.target().track == replace.track);
+    let valid = !super::control_edit_active(s)
+        && s.forge.editor.as_ref().is_some_and(|e| {
+            e.writable(s, replace.target) && e.draft.edit_revision() == replace.edit_revision
+        });
     if !valid {
         s.notice = "The Forge editor session changed before the replacement".into();
-        return;
     }
-    let target = s.forge.editor.as_ref().unwrap().draft.target();
-    if select_into_session(s, target, &replace.preset) {
-        dock::focus(s, tx, Page::Sound.key());
+    if valid && select_into_session(s, replace.target, &replace.preset) {
+        let key = if s.forge.playable {
+            "forge-play-filter1.cutoff"
+        } else {
+            Page::Sound.key()
+        };
+        dock::focus(s, tx, key);
+    } else if let Some(focus) = replace.focus {
+        tx.focus(focus, false);
     }
     tx.instant();
 }
@@ -534,6 +546,7 @@ pub(super) fn cancel(s: &mut Studio, target: Target) {
         if s.forge.playable {
             crate::typing::cancel(s);
         }
+        s.forge.replace = None;
         s.forge.editor = None;
         s.notice = "Forge patch cancelled".into();
     }
@@ -617,7 +630,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
         "Audition",
         66.,
         e.audition.enabled(),
-        !e.submitted,
+        !e.submitted && current,
         |_| {},
     )
     .help(if let Some(problem) = e.audition.status() {
@@ -625,7 +638,7 @@ pub(super) fn view(s: &Studio, e: &Editor, t: Tokens, w: f32, h: f32) -> El {
     } else {
         "Hear the draft looped through its own score after each edit.".to_owned()
     });
-    let audition_button = if e.submitted {
+    let audition_button = if e.submitted || !current {
         audition_button
     } else {
         dock.button(audition_button, "forge-audition", move |s, _tx| {
@@ -5460,6 +5473,44 @@ mod tests {
             rt.presented_focus_key().is_some(),
             "confirmation must not strand keyboard focus"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn live_browser_replacement_protects_open_entry_and_newer_draft() -> anyhow::Result<()> {
+        let (_folder, mut rt) = voice_fixture("browser-guard", voice_wide_view, (1100., 900.))?;
+        let before = rt.state.song.doc().clone();
+        let target = rt.state.forge.editor.as_ref().unwrap().draft.target();
+        let mut entry = rune::TextEdit::default();
+        entry.replace_text("1.42 s");
+        rt.state.forge.controls.entry = Some(("glide.time", entry));
+        crate::browser_forge::apply(&mut rt.state, "Ballast", 0);
+        assert!(super::super::pending(&rt.state));
+        assert!(rt.state.forge.replace.is_none());
+        assert_eq!(
+            rt.state.forge.controls.entry.take().unwrap().1.text,
+            "1.42 s"
+        );
+        assert!(!rt.state.forge.editor.as_ref().unwrap().dirty());
+
+        edit(&mut rt.state, target, |draft| {
+            draft.set_plain("glide.time", 1.42)
+        });
+        crate::browser_forge::apply(&mut rt.state, "Ballast", 0);
+        assert!(rt.state.forge.replace.is_some());
+        let e = rt.state.forge.editor.as_mut().unwrap();
+        // A late edit must invalidate the decision, even for the same slot.
+        e.draft
+            .set_plain("glide.time", 1.25)
+            .map_err(anyhow::Error::msg)?;
+        let newer = e.draft.request().unwrap();
+        rt.update(confirm_replace);
+        assert_eq!(
+            rt.state.forge.editor.as_ref().unwrap().draft.request(),
+            Some(newer)
+        );
+        assert!(rt.state.forge.replace.is_none());
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
         Ok(())
     }
 

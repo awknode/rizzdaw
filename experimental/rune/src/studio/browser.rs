@@ -87,21 +87,9 @@ pub struct State {
 pub fn open_forge(s: &mut Studio) {
     s.browser.user_presets.open = false;
     s.browser.mode = Mode::Forge;
-    s.browser.row_scroll.set(0.0);
-    s.browser.polled_row = 0;
-    if let Some((index, preset)) = rizz_dsp::forge::presets::ALL
-        .iter()
-        .enumerate()
-        .min_by(|(_, a), (_, b)| a.name.cmp(b.name))
-    {
-        s.browser.selected_path = Some(PathBuf::from(format!("forge/{index:03}-{}", preset.name)));
-        s.browser.selected_media = None;
-        s.browser.selected_forge = Some(preset.name);
-        let key = super::browser_forge::audition_key(preset, "");
-        let tempo = s.song.doc().tempo().get();
-        s.browser
-            .preview
-            .select_forge_preset(preset.name, tempo, key, !s.null);
+    reset_row_position(s);
+    if let Some(row) = row_at(s, 0) {
+        select_row(s, &row);
     }
     s.switch(super::Page::Browser);
 }
@@ -354,9 +342,10 @@ fn project_row(media: &MediaRef) -> Row {
     }
 }
 
-fn forge_row(index: usize, preset: &'static rizz_dsp::forge::presets::Preset) -> Row {
+fn forge_row(preset: &'static rizz_dsp::forge::presets::Preset) -> Row {
     Row {
-        path: PathBuf::from(format!("forge/{index:03}-{}", preset.name)),
+        // The filtered index changes even if this preset stays visible.
+        path: PathBuf::from(format!("forge/{}", preset.name)),
         name: preset.name.into(),
         directory: preset.bank.into(),
         extension: preset.genre.into(),
@@ -486,11 +475,7 @@ fn collect_rows_window(s: &Studio, first: usize, visible: usize) -> (usize, Vec<
                 &s.browser.forge_character,
                 &s.browser.query.key,
             );
-            let mut rows = presets
-                .iter()
-                .enumerate()
-                .map(|(index, preset)| forge_row(index, preset))
-                .collect::<Vec<_>>();
+            let mut rows = presets.into_iter().map(forge_row).collect::<Vec<_>>();
             rows.sort_by(|a, b| compare_rows(a, b, &s.browser.query));
             let total = rows.len();
             note_selection_membership(s, rows.iter().map(|row| row.path.clone()));
@@ -623,7 +608,9 @@ fn activate_row(s: &mut Studio, tx: &mut Tx, import: bool) {
     let Some(row) = row_at(s, index) else {
         return;
     };
-    if import && row.audio() {
+    if import && let Some(preset) = row.forge {
+        super::browser_forge::apply(s, preset, s.track);
+    } else if import && row.audio() {
         let tick = s.position;
         start_file_import(s, &row.path, None, tick, s.browser.import_destination);
     } else {
@@ -637,7 +624,8 @@ fn rows_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if total == 0 {
         return false;
     }
-    if event.mods.cmd || event.mods.alt || event.mods.logo {
+    // On Windows and Linux Rune sets both cmd and ctrl for Control.
+    if event.mods.alt || event.mods.logo || (event.mods.cmd && !event.mods.ctrl) {
         return false;
     }
     let current = s.browser.active_row.min(total - 1);
@@ -929,6 +917,8 @@ fn location_button(p: &Palette, key: String, path: PathBuf, width: f32) -> El {
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
             if audio {
                 let (size, modified_ms) = s.browser.core.file_stamp(&path).unwrap_or((0, 0));
+                s.browser.selected_forge = None;
+                s.browser.selected_media = None;
                 s.browser
                     .preview
                     .select_with_output(path.clone(), size, modified_ms, !s.null);
@@ -1289,6 +1279,7 @@ fn row_view(
             s.browser.active_row = index;
             s.browser.selected_path = Some(context.path.clone());
             s.browser.selected_media = context.media;
+            s.browser.selected_forge = None;
             let scroll = s.browser.row_scroll.get();
             ctxmenu::open(
                 s,
@@ -1523,7 +1514,7 @@ fn rows_viewport(
         .absolute(x, y)
         .clip_soft(0.)
         .role("listbox")
-        .label("Browser files. Arrow keys move through rows; Enter selects or opens; Control+Enter imports audio.")
+        .label("Browser files. Arrow keys move through rows; Enter selects or opens; Control+Enter imports audio or applies a Forge preset.")
         .focusable(true)
         .focus_ring(1., 1., p.accent)
         .on_key(rows_key)
@@ -2058,6 +2049,7 @@ fn preview_panel(s: &Studio, p: &Palette, x: f32, width: f32, height: f32) -> El
                 .child(
                     p.control("browser-apply-preset", action, 116., false, move |s| {
                         if s.song.doc().tracks().get(s.track).map(|t| t.id()) != target_id
+                            || s.browser.selected_forge != Some(preset)
                             || super::browser_forge::needs_notes(s, s.track) != needs_notes
                         {
                             s.notice =
@@ -2808,7 +2800,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .absolute(2. * u, rows_y)
         .clip_soft(0.)
         .role("listbox")
-        .label("Browser files. Arrow keys move through rows; Enter selects or opens; Control+Enter imports audio.")
+        .label("Browser files. Arrow keys move through rows; Enter selects or opens; Control+Enter imports audio or applies a Forge preset.")
         .focusable(true)
         .focus_ring(1., 1., p.accent)
         .on_key(rows_key)
@@ -2954,6 +2946,7 @@ fn compact_row_view(
             s.browser.active_row = index;
             s.browser.selected_path = Some(context.path.clone());
             s.browser.selected_media = context.media;
+            s.browser.selected_forge = None;
             let scroll = s.browser.row_scroll.get();
             ctxmenu::open(
                 s,
@@ -3364,6 +3357,60 @@ mod tests {
             rt.state.notice
         );
         assert!(matches!(rt.state.page, crate::Page::Arrange));
+        Ok(())
+    }
+
+    #[test]
+    fn forge_filter_keeps_selection_and_control_enter_preserves_live_midi() -> anyhow::Result<()> {
+        let (mut rt, _config) = isolated_runtime()?;
+        let s = &mut rt.state;
+        let track = s.song.ctl.add_forge_track("Gold Finch")?;
+        s.song.reindex();
+        let lane = s
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .position(|t| t.id() == track)
+            .unwrap();
+        s.select_track(lane);
+        s.switch(crate::Page::Browser);
+        s.browser.mode = Mode::Forge;
+        let before = s.song.doc().clone();
+        let (_, rows) = collect_rows_window(s, 0, rizz_dsp::forge::presets::ALL.len());
+        let (_, ballast) = rows
+            .iter()
+            .find(|(_, r)| r.forge == Some("Ballast"))
+            .unwrap();
+        select_row(s, ballast);
+        s.browser.search.text = "Ballast".into();
+        rt.frame(0.016);
+        assert!(rt.state.browser.selection_membership.borrow().1);
+        rt.update(|_, tx| tx.focus("browser-rows-viewport", true));
+        rt.frame(0.016);
+        let mut enter = rune::KeyEvent::from(rune::Key::Enter);
+        enter.mods.ctrl = true;
+        enter.mods.cmd = true;
+        rt.key(enter.clone());
+        rt.key_up(enter);
+        rt.frame(0.016);
+        let owner = rt.state.song.doc().track(track).unwrap();
+        assert!(
+            owner
+                .native_instrument()
+                .unwrap()
+                .patch_json
+                .contains("Ballast"),
+            "{}",
+            rt.state.notice
+        );
+        assert!(std::sync::Arc::ptr_eq(
+            &owner.clips()[0],
+            &before.track(track).unwrap().clips()[0]
+        ));
+        assert!(!rt.state.song.ctl.forge_edit_active());
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(std::sync::Arc::ptr_eq(rt.state.song.doc(), &before));
         Ok(())
     }
 

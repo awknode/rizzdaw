@@ -15,7 +15,8 @@ pub(crate) fn cancel_entry(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     if let Some(key) = key
         && controls::cancel_entry(s)
     {
-        dock::focus(s, tx, format!("forge-deep-{key}"));
+        let surface = if s.forge.playable { "play" } else { "deep" };
+        dock::focus(s, tx, format!("forge-{surface}-{key}"));
         return true;
     }
     false
@@ -114,21 +115,26 @@ pub(super) fn monitor_live(s: &Studio) -> bool {
 }
 
 pub(super) fn pending(s: &Studio) -> bool {
-    s.song.ctl.forge_edit_active() || s.forge.editor.as_ref().is_some_and(editor::Editor::dirty)
+    s.song.ctl.forge_edit_active()
+        || s.forge.editor.as_ref().is_some_and(editor::Editor::dirty)
+        || control_edit_active(s)
+}
+
+fn control_edit_active(s: &Studio) -> bool {
+    let controls = &s.forge.controls;
+    editing(s)
+        && (controls.entry.is_some()
+            || controls.transaction.is_some()
+            || controls.env_drag.is_some()
+            || controls.filter_drag.is_some())
 }
 
 /// Adding a track changes the document revision and selects the new track.
 /// Don't invalidate a draft, including text that hasn't reached the patch yet.
 pub(super) fn can_add_track(s: &mut Studio) -> bool {
-    let controls = &s.forge.controls;
     let reason = if s.song.ctl.forge_edit_active() {
         "Wait for the Forge print to finish before adding a track"
-    } else if editing(s)
-        && (controls.entry.is_some()
-            || controls.transaction.is_some()
-            || controls.env_drag.is_some()
-            || controls.filter_drag.is_some())
-    {
+    } else if control_edit_active(s) {
         "Finish or cancel the Forge control edit before adding a track"
     } else if pending(s) {
         "Apply or cancel the Forge draft before adding a track"

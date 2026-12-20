@@ -99,6 +99,28 @@ use session::{Page, Transition};
 use std::cell::Cell;
 use std::path::PathBuf;
 
+impl Palette {
+    /// Keep the standard control face for actions that also move Rune focus.
+    fn control_tx(
+        &self,
+        key: &str,
+        name: &str,
+        width: f32,
+        active: bool,
+        action: impl Fn(&mut Studio, &mut Tx) + 'static,
+    ) -> El {
+        self.control(key, name, width, active, |_| {}).on_press(
+            move |s: &mut Studio, tx: &mut Tx| {
+                let before = (s.first, s.zoom, s.left);
+                action(s, tx);
+                if before != (s.first, s.zoom, s.left) {
+                    tx.instant();
+                }
+            },
+        )
+    }
+}
+
 pub struct Studio {
     dock: dock::State,
     paths: AppPaths,
@@ -846,6 +868,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .hover_motion_within(hover_enter(), hover_exit())
         .on_drop_files(|s: &mut Studio, paths, tx| {
             if s.prompt.is_none()
+                && s.forge.replace.is_none()
                 && !s.commands.is_open()
                 && !s.link.open
                 && !s.dock.modal()
@@ -1056,7 +1079,8 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     // Rune can offer a key to the window before the editor. Decline here
     // as well as in capture so the field can handle text and clipboard keys.
-    if tx.text_focused() || s.commands.is_open() {
+    if tx.text_focused() || s.commands.is_open() || s.prompt.is_some() || s.forge.replace.is_some()
+    {
         return false;
     }
     if menus::keyboard(s, event, tx) {
@@ -1080,13 +1104,7 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
             return true;
         }
     }
-    if s.prompt.is_some()
-        || s.forge.replace.is_some()
-        || s.commands.is_open()
-        || s.link.open
-        || s.dock.modal()
-        || s.menus.is_open()
-    {
+    if s.link.open || s.dock.modal() || s.menus.is_open() {
         return false;
     }
     match &event.key {
@@ -1124,12 +1142,6 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
 }
 
 pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
-    if tx.focus_within("forge-editor") && forge::keybed::physical_down(s, event, tx) {
-        return true;
-    }
-    if typing::down(s, event, tx) {
-        return true;
-    }
     if tx.text_focused()
         || s.prompt.is_some()
         || s.forge.replace.is_some()
@@ -1140,6 +1152,12 @@ pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mu
         || s.menus.access_keys_active()
     {
         return false;
+    }
+    if tx.focus_within("forge-editor") && forge::keybed::physical_down(s, event, tx) {
+        return true;
+    }
+    if typing::down(s, event, tx) {
+        return true;
     }
     match &event.key {
         rune::Key::Command('q') if !event.mods.alt && !event.mods.shift => {
