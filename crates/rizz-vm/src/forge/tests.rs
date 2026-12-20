@@ -1021,7 +1021,7 @@ fn topology_vectors_replay_patch_structural_preview_and_feedback_witnesses() {
         json!("continuous")
     );
     assert_eq!(
-        edited.patch["set"]["lfo1.pattern"]["steps"][0]["length"],
+        edited.patch.clone()["set"]["lfo1.pattern"]["steps"][0]["length"],
         json!("1/2D")
     );
     assert_eq!(
@@ -1188,6 +1188,32 @@ fn factory_modification_is_whole_patch_semantics_independent_of_local_apply_stat
         representation_draft.factory_modification(),
         crate::forge::FactoryModification::Unmodified,
         "representation-only absence of an unchanged default is not a modification"
+    );
+
+    let (pattern_name, pattern_patch) = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| {
+            let patch: Value = serde_json::from_str(&factory.patch_json()).ok()?;
+            let has_step = patch["set"]["lfo1.pattern"]["steps"]
+                .as_array()
+                .is_some_and(|steps| !steps.is_empty());
+            has_step.then_some((factory.name, patch))
+        })
+        .next()
+        .expect("factory bank should include a rate-pattern preset");
+    let mut rate_edited = pattern_patch.clone();
+    let first_step = &mut rate_edited["set"]["lfo1.pattern"]["steps"][0];
+    let replacement_rate = if first_step["rate"] == json!("hold") {
+        "1/8"
+    } else {
+        "hold"
+    };
+    first_step["rate"] = json!(replacement_rate);
+    let rate_draft = Draft::new(target(), rate_edited).unwrap();
+    assert_eq!(
+        rate_draft.factory_modification(),
+        crate::forge::FactoryModification::Modified,
+        "applied rate-pattern edit in {pattern_name} must not compare as factory-clean"
     );
 
     let custom = Draft::new(

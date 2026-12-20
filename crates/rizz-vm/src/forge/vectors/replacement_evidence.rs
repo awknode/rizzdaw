@@ -27,6 +27,8 @@ pub struct ReplacementConfirmationVectorReport {
     pub missing_cancel_preserves_patch: bool,
     pub missing_cancel_consumed_once: bool,
     pub pending_rejects_second_request: bool,
+    pub applied_factory_rate_action: ReplacementAction,
+    pub applied_factory_rate_origin_kind: ReplacementOriginKind,
     pub dirty_action: ReplacementAction,
     pub dirty_origin_kind: ReplacementOriginKind,
     pub dirty_cancel_preserves_patch: bool,
@@ -92,6 +94,28 @@ pub fn validate_replacement_confirmation_vectors(
     let pending_rejects_second_request = pending_guard_state
         .request(&custom_draft, &deep, &[], focus.clone())
         .is_err();
+
+    let rate_factory_patch = rizz_dsp::forge::presets::ALL
+        .iter()
+        .filter_map(|factory| {
+            let patch: serde_json::Value = serde_json::from_str(&factory.patch_json()).ok()?;
+            let has_step = patch["set"]["lfo1.pattern"]["steps"]
+                .as_array()
+                .is_some_and(|steps| !steps.is_empty());
+            has_step.then_some(patch)
+        })
+        .next()
+        .ok_or("factory bank lacks a rate-pattern fixture")?;
+    let mut applied_rate_patch = rate_factory_patch.clone();
+    let first_step = &mut applied_rate_patch["set"]["lfo1.pattern"]["steps"][0];
+    first_step["rate"] = if first_step["rate"] == json!("hold") {
+        json!("1/8")
+    } else {
+        json!("hold")
+    };
+    let applied_rate_draft = Draft::new(target, applied_rate_patch)?;
+    let applied_factory_rate =
+        assess_preset_replacement(&applied_rate_draft, &deep, std::slice::from_ref(&wobble))?;
 
     let mut dirty_draft = Draft::new(target, wobble.patch.clone())?;
     dirty_draft.set_plain("filter1.cutoff", 8800.)?;
@@ -181,7 +205,7 @@ pub fn validate_replacement_confirmation_vectors(
     )?;
 
     let report = ReplacementConfirmationVectorReport {
-        case_count: 12,
+        case_count: 13,
         clean_factory_action: clean.action,
         clean_factory_origin_kind: clean.origin_kind,
         clean_factory_origin_missing: clean.origin_missing,
@@ -197,6 +221,8 @@ pub fn validate_replacement_confirmation_vectors(
         missing_cancel_preserves_patch,
         missing_cancel_consumed_once,
         pending_rejects_second_request,
+        applied_factory_rate_action: applied_factory_rate.action,
+        applied_factory_rate_origin_kind: applied_factory_rate.origin_kind,
         dirty_action: dirty.action,
         dirty_origin_kind: dirty.origin_kind,
         dirty_cancel_preserves_patch,
@@ -227,6 +253,8 @@ pub fn validate_replacement_confirmation_vectors(
         || !report.missing_cancel_preserves_patch
         || !report.missing_cancel_consumed_once
         || !report.pending_rejects_second_request
+        || report.applied_factory_rate_action != ReplacementAction::Confirm
+        || report.applied_factory_rate_origin_kind != ReplacementOriginKind::DirtyDraft
         || report.dirty_action != ReplacementAction::Confirm
         || report.dirty_origin_kind != ReplacementOriginKind::DirtyDraft
         || !report.dirty_cancel_preserves_patch
