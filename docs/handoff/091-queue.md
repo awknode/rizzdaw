@@ -17,7 +17,7 @@ Use each input independently on a compatible branch successor; report actual sou
 | U | `ee8beed850b4c3be7901bf8cbec23a426d12211d` shared division stepper, VM `eb8865a905db8e6aa48a0e46f451d011c45d8708` |
 | I | `17c773fce5b82a2a2e27f03a931a8f2dbffd8cf9` Windows Lantern comparison harness |
 | Y | `9b2a79dda332e9d83fac32ee109ff902d78b5a5d` combined octave shifts, repeat dynamics, phrase move, PWM and room trial |
-| X | `fd75b859f3db8674445b69f6a2fa6295235a671e` task/rune-r7-research only: marked program clock, zero-run glide, raw seam cells, joint warp edits, slice insertion and one-pass loop cues |
+| X | `ff58548477fff5e1bcee7a95828ed340fc2f3563` task/rune-r7-research only: marked program clock, zero-run glide, raw seam cells, joint warp edits, slice insertion/removal and one-pass loop cues |
 | Z | `302ca335afd2ef5d706b452d556c501e0b0ff8a6` combined inspector corrective on J, Studio gate only |
 | V | `d505935bee69d53016855c0f0f1cc83d22376d09` Windows previous empty step and split fade preview |
 | Q | `b60416eea5b2ede1f41bc0bb01993154c274b698` combined master prediction and render identity, selection by source range, detector mismatch guard |
@@ -134,9 +134,9 @@ Independent source fixtures → sample comparisons → resource and failure meas
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-MUSIC-313 | ACTIVE | Z | [Inspector corrective dispatch](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895988363): Studio inspector_fade inspector_name, release build and strict lint. Carry [11/11 lib and 17 Studio passes](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895952231) at J including cue compilation. | Linux |
+| RE-MUSIC-313 | ACTIVE | Z | [Inspector corrective queued](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895998554): Studio inspector_fade inspector_name, release build and strict lint. Carry [11/11 lib and 17 Studio passes](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895952231) at J including cue compilation. | Linux |
 | RE-ANCHOR-277 | READY | B | Follow [drum RMS failure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888432450). Release rizz-media --lib stretch::experiment -- --include-ignored --nocapture --test-threads=1; both ratios, close pair, marker, stereo pitch, scalar/reused bits and paired costs. | Linux |
-| RE-BEATCUT-307 | READY | X | Media beatcut legacy short-slice parity, reversed virtual silence, true sinc file clock, joint edits and insertion. If already run through `03a23382`, focus on beatcut_split, beatcut_joint_drag, beatcut_source_move and beatcut_retime. | Linux |
+| RE-BEATCUT-307 | READY | X | Media beatcut legacy short-slice parity, reversed virtual silence, true sinc file clock, joint edits, split and join. Carry any rows run through `03a23382`; on X verify beatcut_join, beatcut_split, beatcut_joint_drag, beatcut_source_move and beatcut_retime. | Linux |
 | RE-CUEWINDOW-314 | READY | X | Rune --lib selected_mix_cue_rehearsal: compare disabled rehearsal edges against master plus Shaper delay, mark stale completion after Undo, check last partial device callback and retirement. | Linux |
 | RE-SEAMS-308 | READY | X | DSP moving_pwm_service moving_pwm_morph including ignored paired stereo and allocator checks. Compare post-blend subnormal handling and all mip and frame coordinates; report prepared bytes, medians and paired wins. | Linux |
 | RE-ECHOCHAIN-312 | READY | X | Release engine isolated_return_room_echo channel_echo_and_room_charge including ignored. Check hidden first traversal, natural retirement and cut before each arrival. Include tailcut_bypass with the varying program and 97-frame bypass. | Linux |
@@ -171,7 +171,7 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 | LX-CONVERGE-247 | ACTIVE | J | [Consolidate](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7895552951) one Baba and QA development input after production and functional gates. Keep X and all research out of the decision. | QA |
 | LX-LOOPGAP-254 | READY | O | Locate the first selected attack or release not covered by the stored loop. Reveal it in the grid without seeking; preserve group, primary and step-entry position through scrolling. | QA |
 | LX-FADEWINDOW-255 | READY | O | Preview each half's available PCM and virtual silence at a split. Expose a native-to-device rounding gap or repeated frame, with a 44.1/48 kHz offset control. | QA |
-| LX-WARPJOIN-253 | READY | X | Remove a phrase boundary with preconditions on both adjoining slices. Restore the downstream fractional edge exactly, reuse distant renders and verify split/join round trips on reverse stereo. | RE |
+| LX-WARPBUDGET-256 | READY | X | Enforce a worker memory budget for pitched revisions before allocating converted PCM or replacement prints. Count shared planes once, retain independent old renders and test exact admission and one-byte refusal. | RE |
 | LX-KEYRAMP-250 | READY | X | Trace a detector on a ramped pre/post-fader key through a nested latency handover. Compare duck onset against a compensated independent key render and reject old detector state after a tap change. | RE |
 | LX-CUEEDGE-252 | READY | X | Implement one-shot pre-roll into the rehearsal start on the cue worker. Bound to song origin, retain the exact release edge and prevent stale publication after a tempo revision. | RE |
 | LX-UNIFY-123 | READY | R | Compare shared score/live pedal and chase over non-divisor blocks; capture first edge divergence. | Plugin |

@@ -16,7 +16,7 @@
 
 **Later research only:** `a03869ec` validates both warp coordinates at once and reuses distant prints. The independent 50,000-case geometry model admitted 13,321 pairs. `d0efb0d853710282ddfab2bd9e16dad6afe52375` runs one stored rehearsal interval through the worker using original session authority. The new test compares a sustain to master frames `[6145,11670)` including 120 frames of compensation, then exercises a loop change and Undo before delayed publication. Rust execution pending on both changes.
 
-`fd75b859` adds warp marker insertion on the research branch. The original release fraction stays on the second half. Independent interval checks matched 7,988 forward and 7,991 reversed splits. Cold stereo rendering, pitch collision rejection and marker limits await Rust execution.
+`fd75b859` adds warp marker insertion on the research branch. The original release fraction stays on the second half. Independent interval checks matched 7,988 forward and 7,991 reversed splits. `ff585484` removes a marker only if both adjoining slices still match, then retains the downstream release. The file ranges matched 40,000 independent boundary deletions. Cold stereo rendering, pitch collision rejection, split/join round trips and marker limits await Rust execution.
 
 **Test-only in integration:** `9b5c3b14` moving-frame seam taps; `740cde74` shared pitched slices and original-file anchors independent of resampler padding; `2e072827` types the cue callback witness as stereo f32 after E0599. Neither the cue nor freeze is an editor command.
 
