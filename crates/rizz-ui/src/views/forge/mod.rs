@@ -10,7 +10,7 @@ use crate::vm::forge::{
     compare::{DRAFT_COMPARE_LABEL, DraftCompare, DraftComparePhase},
     control as forge_control,
     envelope::{EnvelopeDrag, EnvelopeHandle, envelope_adsr_required_height, envelope_adsr_view},
-    filter::FilterDrag,
+    filter::{FilterDrag, FilterFrequencyEdit},
     keybed::{
         Keybed, KeybedControlKind, KeybedControlView, KeybedFrame, KeybedIntent, KeybedKeyMarker,
         KeybedKeyView, KeybedOwner, KeybedPhysicalKey, KeybedPointerButton, keybed_frame,
@@ -82,6 +82,12 @@ pub(super) enum DirectDrag {
         origin: egui::Pos2,
         width: f32,
         height: f32,
+    },
+    FilterFrequency {
+        edit: FilterFrequencyEdit,
+        number: usize,
+        origin: egui::Pos2,
+        width: f32,
     },
 }
 

@@ -2,8 +2,9 @@ use super::*;
 use crate::vm::forge::analysis::{EnvelopeShape, Frames, Response, ResponseCurve};
 use crate::vm::forge::envelope::handle_layout as envelope_handle_layout;
 use crate::vm::forge::filter::{
-    FILTER_RESPONSE_COMPACT_WIDTH, FILTER_RESPONSE_MINIMUM_WIDTH, FilterResponseSectionView,
-    filter_response_required_height, filter_response_view, handle_layout as filter_handle_layout,
+    FILTER_RESPONSE_COMPACT_WIDTH, FILTER_RESPONSE_MINIMUM_WIDTH, FilterFrequencyRulerView,
+    FilterResponseSectionView, filter_frequency_axis_travel, filter_response_required_height,
+    filter_response_view, handle_layout as filter_handle_layout,
 };
 use crate::vm::forge::oscillator::{
     OSCILLATOR_SECTION_COMPACT_WIDTH, OSCILLATOR_SECTION_MINIMUM_WIDTH,
@@ -184,6 +185,7 @@ impl Editor {
             DirectDrag::Oscillator { transaction, .. } => transaction.cancel(d),
             DirectDrag::Envelope { drag, .. } => drag.cancel(d),
             DirectDrag::Filter { drag, .. } => drag.cancel(d),
+            DirectDrag::FilterFrequency { edit, .. } => edit.cancel(d),
         };
         if let Err(error) = result {
             self.error = Some(error);
@@ -276,6 +278,23 @@ impl Editor {
         }
     }
 
+    fn frequency_drag_change_at(&mut self, d: &mut Draft, pos: egui::Pos2) {
+        if let Some(DirectDrag::FilterFrequency {
+            edit,
+            origin,
+            width,
+            ..
+        }) = &mut self.direct_drag
+        {
+            match filter_frequency_axis_travel(pos.x - origin.x, *width)
+                .and_then(|travel| edit.drag_axis(d, travel))
+            {
+                Ok(_) => {}
+                Err(error) => self.error = Some(error),
+            }
+        }
+    }
+
     fn envelope_drag_change_at(&mut self, d: &mut Draft, pos: egui::Pos2) {
         if let Some(DirectDrag::Envelope {
             drag,
@@ -290,6 +309,223 @@ impl Editor {
                 f64::from((pos.x - origin.x) / *width * (*preview_total_seconds).max(0.001));
             let level = f64::from((origin.y - pos.y) / *height);
             if let Err(error) = drag.change(d, seconds, level) {
+                self.error = Some(error);
+            }
+        }
+    }
+
+    pub(super) fn frequency_ruler(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Draft,
+        number: usize,
+        view: &FilterFrequencyRulerView,
+        color: Color32,
+    ) {
+        let width = ui.available_width();
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(width, view.bounds.height),
+            if view.editable {
+                egui::Sense::click_and_drag()
+            } else {
+                egui::Sense::hover()
+            },
+        );
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 5., theme::BG);
+        painter.rect_stroke(
+            rect,
+            5.,
+            Stroke::new(1., theme::STROKE.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        let rail_y = rect.top() + 13.;
+        painter.line_segment(
+            [pos2(rect.left(), rail_y), pos2(rect.right(), rail_y)],
+            Stroke::new(1., theme::TEXT_DIM.gamma_multiply(0.45)),
+        );
+        let inner_width = rect.width().max(1.);
+        let x_at = |x: f32| rect.left() + inner_width * x.clamp(0., 1.);
+        let show_dense_labels = rect.width() >= 430.;
+        for landmark in &view.landmarks {
+            let x = x_at(landmark.x);
+            let tick = if landmark.major { 7. } else { 4. };
+            painter.line_segment(
+                [pos2(x, rail_y - 2.), pos2(x, rail_y + tick)],
+                Stroke::new(
+                    if landmark.major { 1.2 } else { 0.8 },
+                    if landmark.major {
+                        theme::TEXT_DIM
+                    } else {
+                        theme::TEXT_DIM.gamma_multiply(0.55)
+                    },
+                ),
+            );
+            if landmark.show_label && (landmark.major || show_dense_labels) {
+                let (align, label_x) = if landmark.x <= 0.001 {
+                    (Align2::LEFT_BOTTOM, rect.left())
+                } else if landmark.x >= 0.999 {
+                    (Align2::RIGHT_BOTTOM, rect.right())
+                } else if landmark.hz == 10_000. {
+                    // Keep the penultimate major label beside its tick without
+                    // colliding with the exact 20 kHz endpoint at compact widths.
+                    (Align2::RIGHT_BOTTOM, x - 4.)
+                } else {
+                    (Align2::CENTER_BOTTOM, x)
+                };
+                painter.text(
+                    pos2(label_x, rect.bottom() - 2.),
+                    align,
+                    &landmark.label,
+                    theme::mono(8.5),
+                    theme::TEXT_DIM,
+                );
+            }
+        }
+        let cutoff_x = x_at(view.cutoff_x);
+        let cutoff_color = if view.editable {
+            color
+        } else {
+            theme::TEXT_DIM.gamma_multiply(0.6)
+        };
+        painter.line_segment(
+            [pos2(cutoff_x, rail_y - 8.), pos2(cutoff_x, rail_y + 10.)],
+            Stroke::new(1.5, cutoff_color),
+        );
+        painter.circle(
+            pos2(cutoff_x, rail_y),
+            4.5,
+            theme::BG,
+            Stroke::new(1.5, cutoff_color),
+        );
+        painter.text(
+            rect.right_top() + vec2(-5., 4.),
+            Align2::RIGHT_TOP,
+            &view.cutoff_text,
+            theme::mono(9.),
+            cutoff_color,
+        );
+        response.widget_info(|| {
+            let mut info = egui::WidgetInfo::slider(
+                view.editable,
+                f64::from(view.cutoff_x),
+                &view.accessibility_label,
+            );
+            info.current_text_value = Some(view.accessibility_value.clone());
+            info
+        });
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_numeric_value_step(view.cent_normalized_step);
+            node.set_min_numeric_value(0.);
+            node.set_max_numeric_value(1.);
+        });
+        let response = describe_value(
+            response,
+            &view.accessibility_label,
+            &view.accessibility_value,
+            &view.accessibility_help,
+        );
+        if !view.editable {
+            if let Some(reason) = &view.disabled_reason {
+                response.clone().on_disabled_hover_text(reason);
+            }
+            return;
+        }
+
+        if response.has_focus() {
+            ui.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    response.id,
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        ..Default::default()
+                    },
+                );
+            });
+        }
+        let host_reserved = Self::host_reserved_direct_modifiers(ui);
+        let accesskit_direction = ui.input(|input| {
+            use egui::accesskit::Action;
+            input.num_accesskit_action_requests(response.id, Action::Increment) as i32
+                - input.num_accesskit_action_requests(response.id, Action::Decrement) as i32
+        });
+        if response.has_focus() || accesskit_direction != 0 {
+            let (left, right, shift) = ui.input(|input| {
+                (
+                    input.key_pressed(egui::Key::ArrowLeft),
+                    input.key_pressed(egui::Key::ArrowRight),
+                    input.modifiers.shift,
+                )
+            });
+            let direction = if response.has_focus() {
+                right as i32 - left as i32
+            } else {
+                0
+            } + accesskit_direction;
+            if direction != 0
+                && !host_reserved
+                && let Some(mut edit) =
+                    crate::vm::forge::filter::FilterFrequencyEdit::begin(d, number)
+            {
+                let result = if shift {
+                    edit.move_octaves(d, f64::from(direction))
+                } else {
+                    edit.move_cents(d, f64::from(direction))
+                }
+                .and_then(|_| edit.commit(d));
+                if let Err(error) = result {
+                    self.error = Some(error);
+                }
+            }
+        }
+        self.frequency_direct(ui, d, number, &response);
+    }
+
+    fn frequency_direct(
+        &mut self,
+        ui: &Ui,
+        d: &mut Draft,
+        number: usize,
+        response: &egui::Response,
+    ) {
+        if Self::host_reserved_direct_modifiers(ui) {
+            self.cancel_direct_drag(d);
+            return;
+        }
+        if response.drag_started_by(egui::PointerButton::Primary) && self.direct_drag.is_none() {
+            let origin = ui.input(|input| input.pointer.press_origin());
+            if let (Some(origin), Some(edit)) = (
+                origin,
+                crate::vm::forge::filter::FilterFrequencyEdit::begin(d, number),
+            ) {
+                self.direct_drag = Some(DirectDrag::FilterFrequency {
+                    edit,
+                    number,
+                    origin,
+                    width: response.rect.width().max(1.),
+                });
+            }
+        }
+        let active = matches!(
+            &self.direct_drag,
+            Some(DirectDrag::FilterFrequency { number: n, .. }) if *n == number
+        );
+        if !active {
+            return;
+        }
+        if response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.frequency_drag_change_at(d, pos);
+            }
+        }
+        if response.drag_stopped() {
+            if let Some(pos) = primary_release_pos(ui).or_else(|| response.interact_pointer_pos()) {
+                self.frequency_drag_change_at(d, pos);
+            }
+            if let Some(DirectDrag::FilterFrequency { edit, .. }) = self.direct_drag.take()
+                && let Err(error) = edit.commit(d)
+            {
                 self.error = Some(error);
             }
         }
@@ -732,7 +968,7 @@ impl Editor {
                                 self.control(ui, d, &view.negative.key, &view.negative.caption);
                             });
                             self.filter_plot(ui, d, number, view.preview.bounds.height, color);
-                            ui.colored_label(theme::TEXT_DIM, &view.axis_text);
+                            self.frequency_ruler(ui, d, number, &view.frequency_ruler, color);
                             let gain_color = if view.preview.positive_peak_clamped {
                                 theme::WARNING
                             } else {

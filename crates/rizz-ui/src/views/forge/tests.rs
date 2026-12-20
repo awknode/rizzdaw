@@ -7926,10 +7926,15 @@ fn filter_section_surfaces_mode_peak_feedback_and_scalar_controls() {
         !gain_description.contains("Drag horizontally"),
         "{gain_description}"
     );
+    let ruler = h.get_by_label("Filter 1 cutoff frequency ruler landmark");
+    let ruler_value = ruler.accesskit_node().value().unwrap_or_default();
+    assert!(ruler_value.contains("Cutoff 1.000 kHz"), "{ruler_value}");
     assert!(
-        h.query_all_by_label_contains("20 Hz – 20 kHz · ±36 dB · canonical small-signal")
-            .count()
-            > 0
+        ruler
+            .accesskit_node()
+            .description()
+            .unwrap_or_default()
+            .contains("octave"),
     );
     assert_eq!(h.query_all_by_label("Cutoff · filter1.cutoff").count(), 1);
     assert_eq!(
@@ -7939,6 +7944,208 @@ fn filter_section_surfaces_mode_peak_feedback_and_scalar_controls() {
     );
     let cutoff = h.get_by_label("Cutoff · filter1.cutoff").rect();
     assert!((cutoff.width() - 76.).abs() < 1., "{cutoff:?}");
+}
+
+#[test]
+fn forge_filter_ruler_capture_compact() {
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+    let Some(path) = std::env::var_os("RIZZ_FORGE_FILTER_CAPTURE") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(path);
+    assert!(folder.is_absolute());
+    std::fs::create_dir_all(&folder).expect("create filter capture directory");
+    let renderer = WgpuTestRenderer::from_render_state(create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    ));
+    let mut h = Harness::builder()
+        .with_size(vec2(420., 900.))
+        .with_step_dt(1. / 60.)
+        .with_context_setup(theme::install)
+        .renderer(renderer)
+        .build_ui_state(
+            move |ui, (editor, draft): &mut (Editor, Draft)| {
+                editor.show(ui, draft, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                fixture(),
+            ),
+        );
+    h.run_steps(6);
+    let frame = h.render().expect("Forge compact filter-ruler snapshot");
+    assert_eq!(frame.dimensions(), (420, 900));
+    frame
+        .save(folder.join("filter-ruler-compact-420x900.png"))
+        .unwrap();
+}
+
+#[test]
+fn filter_frequency_ruler_keyboard_cent_octave_and_accesskit_moves() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(4);
+    let label = "Filter 1 cutoff frequency ruler landmark";
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    let initial = h.state().1.plain("filter1.cutoff").unwrap();
+
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    let cent = h.state().1.plain("filter1.cutoff").unwrap();
+    assert!(
+        (cent / initial - 2_f64.powf(1. / 1200.)).abs() < 1e-5,
+        "one cent result {initial} -> {cent}"
+    );
+
+    assert!(
+        h.get_by_label(label).is_focused(),
+        "frequency ruler lost focus after cent edit"
+    );
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(3);
+    let returned = h.state().1.plain("filter1.cutoff").unwrap();
+    assert!(
+        (returned / initial - 1.).abs() < 1e-5,
+        "cent reversal result {initial} -> {returned}"
+    );
+
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run_steps(3);
+    let octave = h.state().1.plain("filter1.cutoff").unwrap();
+    assert!(
+        (octave / initial - 2.).abs() < 1e-5,
+        "octave result {initial} -> {octave}"
+    );
+
+    h.get_by_label(label).increment_accesskit();
+    h.run_steps(3);
+    let incremented = h.state().1.plain("filter1.cutoff").unwrap();
+    assert!(
+        incremented > octave,
+        "accesskit increment {octave} -> {incremented}"
+    );
+    h.get_by_label(label).decrement_accesskit();
+    h.run_steps(3);
+    let decremented = h.state().1.plain("filter1.cutoff").unwrap();
+    assert!(
+        (decremented / octave - 1.).abs() < 1e-5,
+        "accesskit reversal {octave} -> {decremented}"
+    );
+}
+
+#[test]
+fn filter_frequency_ruler_drag_endpoints_and_escape_restores_exactly() {
+    let d = fixture();
+    let before = d.patch().clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(4);
+    let rect = h
+        .get_by_label("Filter 1 cutoff frequency ruler landmark")
+        .rect();
+    let start = rect.center();
+    let end = pos2(rect.right() + rect.width(), start.y);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    assert!(h.state().1.patch()["set"].get("filter1.cutoff").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
+
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(3);
+    assert_eq!(h.state().1.plain("filter1.cutoff"), Some(20_000.));
+    assert_eq!(h.state().1.value("filter1.cutoff"), Some(json!(1.)));
+
+    let low = pos2(rect.left() - rect.width(), start.y);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(low);
+    h.run_steps(3);
+    h.drop_at(low);
+    h.run_steps(3);
+    assert_eq!(h.state().1.plain("filter1.cutoff"), Some(20.));
+    assert_eq!(h.state().1.value("filter1.cutoff"), Some(json!(0.)));
+}
+
+#[test]
+fn off_filter_frequency_ruler_is_disabled_and_nonmutating() {
+    let mut d = fixture();
+    d.set("filter1.mode", json!("off")).unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(4);
+    let before = h.state().1.patch().clone();
+    let node = h.get_by_label("Filter 1 cutoff frequency ruler landmark");
+    assert!(node.accesskit_node().is_disabled());
+    let rect = node.rect();
+    let start = rect.center();
+    let end = start + vec2(rect.width() * 0.2, 0.);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(3);
+    h.get_by_label("Filter 1 cutoff frequency ruler landmark")
+        .focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.patch(), &before);
 }
 
 #[test]

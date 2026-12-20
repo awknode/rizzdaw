@@ -3163,8 +3163,8 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     let report = vectors::validate_filter_response_vectors(target()).unwrap();
     assert!(report.compact.frame.compact);
     assert!(!report.expanded.frame.compact);
-    assert_eq!(report.compact.frame.required_height, 408.);
-    assert_eq!(report.expanded.frame.required_height, 422.);
+    assert_eq!(report.compact.frame.required_height, 426.);
+    assert_eq!(report.expanded.frame.required_height, 440.);
     assert!(report.narrow_width_rejected);
     assert!(report.short_height_rejected);
     assert_eq!(report.focus_order, [1, 2, 3, 4, 5]);
@@ -3182,6 +3182,28 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     assert_eq!(report.typed_max_cutoff_normalized, 1.);
     assert_eq!(report.min_cutoff_x, 0.);
     assert_eq!(report.max_cutoff_x, 1.);
+    assert_eq!(report.frequency_ruler_landmark_count, 10);
+    assert!(report.frequency_ruler_positions_exact);
+    assert!(report.frequency_ruler_labels_exact);
+    assert_eq!(report.frequency_ruler_focus_order, 6);
+    assert!(
+        (report.compact.frequency_ruler.octave_normalized_step - 0.10034333188794373).abs() < 1e-12
+    );
+    assert!(
+        (report.compact.frequency_ruler.cent_normalized_step - 0.10034333188794373 / 1200.).abs()
+            < 1e-15
+    );
+    assert_eq!(report.frequency_ruler_scale_cases.len(), 5);
+    assert!(report.frequency_ruler_scale_invariant);
+    assert!((report.frequency_ruler_octave_up_hz - 2000.).abs() < 1e-6);
+    assert!((report.frequency_ruler_cent_up_hz - 2001.1555790131096).abs() < 1e-6);
+    assert!(report.frequency_ruler_interval_roundtrip_error_hz < 1e-6);
+    assert!(report.frequency_ruler_endpoint_moves_exact);
+    assert!(report.frequency_ruler_scale_endpoint_exact);
+    assert!(report.frequency_ruler_scale_cancel_exact);
+    assert!(report.frequency_ruler_cancel_restored_opening_patch);
+    assert!(report.frequency_ruler_off_edit_unavailable);
+    assert!(report.frequency_ruler_contract.contains("scale-invariant"));
     assert!((report.fine_cutoff_delta - 0.001).abs() < 1e-12);
     assert_eq!(report.typed_max_resonance_normalized, 1.);
     assert_eq!(report.max_resonance_handle, 1.);
