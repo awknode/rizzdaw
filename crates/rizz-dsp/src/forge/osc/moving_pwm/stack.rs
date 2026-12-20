@@ -5,6 +5,8 @@ use super::super::{OscParams, Stack, advance_phase};
 use super::*;
 use crate::alloc_guard::assert_no_alloc;
 
+mod service;
+
 type Stereo = [Vec<f64>; 2];
 
 fn empty() -> Stereo {
@@ -66,13 +68,25 @@ fn voices<'a>(
 }
 
 fn render<const CORRECT: bool>(voices: &mut [Voice<'_>], amounts: &[f32], out: &mut Stereo) {
+    render_using(voices, amounts, out, |lane, p| lane.sample::<CORRECT>(p));
+}
+
+fn render_using<'a>(
+    voices: &mut [Voice<'a>],
+    amounts: &[f32],
+    out: &mut Stereo,
+    mut sample: impl FnMut(&mut Lane<'a>, Point) -> f32,
+) {
     for (i, &amount) in amounts.iter().enumerate() {
         let mut mix = [0_f32; 2];
         for v in voices.iter_mut() {
-            let y = v.lane.sample::<CORRECT>(Point {
-                phase: v.phase,
-                amount: f64::from(amount),
-            });
+            let y = sample(
+                &mut v.lane,
+                Point {
+                    phase: v.phase,
+                    amount: f64::from(amount),
+                },
+            );
             v.phase = advance_phase(v.phase, v.lane.rate);
             for (x, k) in mix.iter_mut().zip(v.pan) {
                 *x += k * y;
