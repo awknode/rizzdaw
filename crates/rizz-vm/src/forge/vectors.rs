@@ -45,7 +45,7 @@ use super::envelope::{
     envelope_adsr_view,
 };
 use super::filter::{
-    FilterResponseSectionView, FilterResponseTaper, filter_cutoff_axis_x_at_hz,
+    FilterDrag, FilterResponseSectionView, FilterResponseTaper, filter_cutoff_axis_x_at_hz,
     filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x, filter_response_frame,
     filter_response_required_height, filter1_response_view,
 };
@@ -2090,6 +2090,13 @@ pub struct FilterResponseVectorReport {
     pub cutoff_axis_response_frequency_x_exact: bool,
     pub cutoff_axis_visible_units_exact: bool,
     pub cutoff_axis_mapping_contract: &'static str,
+    pub pointer_min_cutoff_normalized: f64,
+    pub pointer_min_cutoff_hz: f64,
+    pub pointer_min_cutoff_text: String,
+    pub pointer_max_cutoff_normalized: f64,
+    pub pointer_max_cutoff_hz: f64,
+    pub pointer_max_cutoff_text: String,
+    pub pointer_cutoff_endpoint_saturation_exact: bool,
     pub fine_cutoff_delta: f64,
     pub typed_max_resonance_wire: Value,
     pub typed_max_resonance_normalized: f64,
@@ -2211,6 +2218,25 @@ fn validate_cutoff_axis_mapping()
     ))
 }
 
+fn drag_cutoff_endpoint(
+    draft: &mut Draft,
+    height: f32,
+    cutoff_delta: f64,
+) -> Result<(f64, f64, String), String> {
+    let mut drag = FilterDrag::begin(draft, 1).ok_or("filter endpoint drag is unavailable")?;
+    let changed = drag.change(draft, cutoff_delta, 0.)?;
+    let end = drag.commit(draft)?;
+    if !changed || end != (ScalarGestureEnd::Commit { changed: true }) {
+        return Err("filter endpoint drag did not commit one saturated change".into());
+    }
+    let view = filter1_response_view(draft, 300., height)?;
+    Ok((
+        view.cutoff.normalized,
+        view.cutoff.physical_value,
+        view.cutoff.value_text,
+    ))
+}
+
 /// Validate compact/expanded geometry, focus order, canonical tapers, physical
 /// endpoints, fine keyboard precision, safe reset/cancellation, off-state
 /// preview truthfulness and unclamped cascade peak feedback for Filter 1.
@@ -2305,6 +2331,22 @@ pub fn validate_filter_response_vectors(
             < 1e-12;
     if !cutoff_axis_response_frequency_x_exact || !cutoff_axis_visible_units_exact {
         return Err("filter cutoff visible unit/default mapping mismatch".into());
+    }
+
+    let (pointer_min_cutoff_normalized, pointer_min_cutoff_hz, pointer_min_cutoff_text) =
+        drag_cutoff_endpoint(&mut draft, compact_height, -2.)?;
+    commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+    let (pointer_max_cutoff_normalized, pointer_max_cutoff_hz, pointer_max_cutoff_text) =
+        drag_cutoff_endpoint(&mut draft, compact_height, 2.)?;
+    commit_rotary_reset(&mut draft, "filter1.cutoff")?;
+    let pointer_cutoff_endpoint_saturation_exact = pointer_min_cutoff_normalized == 0.
+        && pointer_min_cutoff_hz == 20.
+        && pointer_min_cutoff_text == "20.00 Hz"
+        && pointer_max_cutoff_normalized == 1.
+        && pointer_max_cutoff_hz == 20_000.
+        && pointer_max_cutoff_text == "20.000 kHz";
+    if !pointer_cutoff_endpoint_saturation_exact {
+        return Err("filter cutoff pointer endpoint saturation mismatch".into());
     }
 
     let default_cutoff = compact.cutoff.normalized;
@@ -2465,6 +2507,13 @@ pub fn validate_filter_response_vectors(
         cutoff_axis_response_frequency_x_exact,
         cutoff_axis_visible_units_exact,
         cutoff_axis_mapping_contract: "normalized response-axis x is the cutoff wire position; physical Hz conversion is logarithmic descriptor readout only, pointer x saturates outside endpoints, physical-frequency inverse input rejects out-of-range values, and direct drags must mutate normalized x without a Hz round-trip",
+        pointer_min_cutoff_normalized,
+        pointer_min_cutoff_hz,
+        pointer_min_cutoff_text,
+        pointer_max_cutoff_normalized,
+        pointer_max_cutoff_hz,
+        pointer_max_cutoff_text,
+        pointer_cutoff_endpoint_saturation_exact,
         fine_cutoff_delta,
         typed_max_resonance_wire,
         typed_max_resonance_normalized,
