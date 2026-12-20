@@ -172,29 +172,46 @@ fn clear_step(
     Ok(())
 }
 
-// WI-CHAINREST-91, extended to complete gated voicings. Walk occupied spans
-// once. A collision rules out every step up to (but not including) its end;
-// keep the original cursor's phase even when the release is off the grid.
-pub(super) fn next_free(
+// WI-CHAINREST-91 / WI-ROLLBACK-98. Walk occupied spans once in playback
+// or reverse order. Reflect both ends for reverse search, so a candidate
+// ending exactly at an attack is as free as one starting at a release.
+pub(super) fn free_step(
     grid: &rizzdaw_rune::controller::Grid,
     window: std::ops::Range<i64>,
     at: i64,
     advance: i64,
     length: i64,
     tones: &[u8],
+    forward: bool,
 ) -> Option<i64> {
-    if !(1..=advance).contains(&length) || !window.contains(&at) {
+    if !(1..=advance).contains(&length) || !(window.start..=window.end).contains(&at) {
         return None;
     }
-    let mut tick = at.checked_add(advance)?;
-    if !grid.stamp_fits(&window, tick, length, tones) {
+    let first = if forward {
+        at.checked_add(advance)?
+    } else {
+        at.checked_sub(advance)?
+    };
+    if !grid.stamp_fits(&window, first, length, tones) {
         return None;
     }
+    // Reflection around zero is its own inverse on the bounded pattern
+    // clock: [start,end) becomes [-end,-start). Keep the original phase.
+    let reflect = |start: i64| if forward { start } else { -start - length };
+    let mut tick = reflect(first);
     let mut occupied: Vec<_> = grid
         .notes
         .iter()
-        .filter(|n| tones.contains(&n.key) && n.start + n.duration > tick)
-        .map(|n| (n.start, n.start + n.duration))
+        .filter(|n| tones.contains(&n.key))
+        .map(|n| {
+            let end = n.start + n.duration;
+            if forward {
+                (n.start, end)
+            } else {
+                (-end, -n.start)
+            }
+        })
+        .filter(|&(_, end)| end > tick)
         .collect();
     occupied.sort_unstable();
     for (start, end) in occupied {
@@ -204,15 +221,15 @@ pub(super) fn next_free(
         if end > tick {
             let steps = (end - tick - 1) / advance + 1;
             tick = tick.checked_add(steps.checked_mul(advance)?)?;
-            if !grid.step_fits(&window, tick, length) {
+            if !grid.step_fits(&window, reflect(tick), length) {
                 return None;
             }
         }
     }
-    Some(tick)
+    Some(reflect(tick))
 }
 
-pub(super) fn chain_rest(s: &mut Studio) {
+pub(super) fn chain_rest(s: &mut Studio, forward: bool) {
     if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
         s.notice = "Finish the note gesture first".into();
         return;
@@ -236,15 +253,17 @@ pub(super) fn chain_rest(s: &mut Studio) {
         return;
     };
     let tones = step_tones(s);
-    let Some(next) = next_free(
+    let Some(next) = free_step(
         &grid,
         s.song.ctl.midi_window(&source),
         at,
         advance,
         length,
         &tones,
+        forward,
     ) else {
-        s.notice = "No later step fits the voicing · cursor unchanged".into();
+        let side = if forward { "later" } else { "earlier" };
+        s.notice = format!("No {side} step fits the voicing · cursor unchanged");
         return;
     };
     if carried.is_some()
@@ -258,7 +277,11 @@ pub(super) fn chain_rest(s: &mut Studio) {
     let mut vp = viewport(s, &source, &grid);
     vp.reveal_voicing(grid.bars, visible_rows(s), next, &tones);
     s.notes.window = Some(vp);
-    s.notice = format!("Rest {} ticks · next free step at {next}", next - at);
+    s.notice = if forward {
+        format!("Rest {} ticks · next free step at {next}", next - at)
+    } else {
+        format!("Back {} ticks · previous free step at {next}", at - next)
+    };
 }
 
 pub(super) fn carry(s: &mut Studio) {

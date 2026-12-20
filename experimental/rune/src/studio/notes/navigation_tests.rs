@@ -242,7 +242,7 @@ fn chain_rest_jumps_sustains_in_all_voices_without_resnapping() -> anyhow::Resul
         note(48, 0, 3840),
     ];
     let next =
-        |end, length| navigation::next_free(&grid, 360..end, 360, 360, length, &[55, 60, 64]);
+        |end, length| navigation::free_step(&grid, 360..end, 360, 360, length, &[55, 60, 64], true);
     // The archived head sustains into 720. A full step at 1080 hits
     // the top voice; 1440 abuts its release. Half gate still overlaps.
     assert_eq!(next(1800, 360), Some(1440));
@@ -250,13 +250,19 @@ fn chain_rest_jumps_sustains_in_all_voices_without_resnapping() -> anyhow::Resul
     assert_eq!(next(1619, 180), None);
     assert_eq!(next(1201, 121), Some(1080));
     assert_eq!(
-        navigation::next_free(&grid, 360..1800, 361, 360, 120, &[55, 60, 64]),
+        navigation::free_step(&grid, 360..1800, 361, 360, 120, &[55, 60, 64], true),
         Some(1081)
     );
     assert_eq!(
-        navigation::next_free(&grid, 360..1800, 360, 360, 120, &[119, 124, 128]),
+        navigation::free_step(&grid, 360..1800, 360, 360, 120, &[119, 124, 128], true),
         None
     );
+    let back =
+        |at, length| navigation::free_step(&grid, 360..1800, at, 360, length, &[55, 60, 64], false);
+    assert_eq!(back(1800, 360), Some(1440)); // Exclusive end is a legal origin.
+    assert_eq!(back(1441, 120), Some(1081)); // Touches 1201 exactly.
+    assert_eq!(back(1441, 121), None); // Earlier candidates all hit the middle voice.
+    assert_eq!(back(1801, 120), None);
     Ok(())
 }
 
@@ -294,12 +300,23 @@ fn chain_rest_respects_slip_gate_and_carried_revision() -> anyhow::Result<()> {
         rt.state.notice
     );
     assert_eq!(rt.state.notes.carried, Some((to, 1320, revision)));
+    let back = |rt: &mut Runtime<Studio>| key(rt, rune::Key::Text("b".into()));
+    back(&mut rt);
+    assert_eq!(rt.state.notes.carried, Some((to, 360, revision)));
+    back(&mut rt);
+    assert!(rt.state.notice.contains("No earlier"));
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
+    press(&mut rt);
+    assert_eq!(rt.state.notes.carried, Some((to, 1320, revision)));
     assert_eq!(rt.state.position, position);
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     assert_eq!(history(&rt.state), depth);
     rt.state.song.ctl.set_loop(Some((0, 960)), true)?;
     assert!(rt.state.song.ctl.undo()?);
     rt.frame(0.016);
+    back(&mut rt);
+    assert!(rt.state.notice.contains("Project changed"));
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 1320)));
     press(&mut rt);
     assert!(
         rt.state.notice.contains("Project changed"),
