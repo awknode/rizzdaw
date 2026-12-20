@@ -16,6 +16,7 @@ enum Command {
     Repeat,
     Ratchet,
     Onsets,
+    Move(i64),
 }
 
 fn parse_onsets(text: &str, end: i64) -> Option<std::ops::Range<i64>> {
@@ -121,6 +122,11 @@ fn repeat_notes_requires_exact_whole_tick_intervals() {
 impl Target {
     fn resolve(&self, s: &Studio) -> Option<Arc<Clip>> {
         let clip = current(s)?;
+        if let Command::Move(at) = self.command
+            && (s.notes.step_cursor != Some((clip.id(), at)) || step_tick(s, clip) != at)
+        {
+            return None;
+        }
         (s.song.ctl.document_revision() == self.revision
             && Arc::ptr_eq(clip, &self.clip.upgrade()?)
             && batch::indices(s, clip) == self.group)
@@ -132,12 +138,14 @@ impl Target {
 pub(super) struct Entry {
     edit: TextEdit,
     target: Option<Target>,
+    moved: Vec<MidiNote>,
     error: bool,
     message: String,
 }
 
 pub(super) fn cancel(s: &mut Studio) {
     let entry = &mut s.notes.length;
+    entry.moved.clear();
     if entry.target.take().is_some() && s.notice == entry.message {
         s.notice.clear();
     }
@@ -178,11 +186,58 @@ pub(super) fn open(s: &mut Studio, tx: &mut Tx) {
     s.notes.length = Entry {
         edit,
         target: Some(target),
+        moved: Vec::new(),
         error: false,
         message: s.notice.clone(),
     };
     tx.focus("notes-length-entry", false);
     tx.select_all_text("notes-length-entry");
+}
+
+pub(super) fn move_entry(s: &mut Studio, tx: &mut Tx) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Some((_, at)) = s.notes.step_cursor.filter(|&(id, _)| id == source.id()) else {
+        s.notice = "Position the step cursor first · O picks up an onset".into();
+        return;
+    };
+    let group = batch::indices(s, &source);
+    let plan = || -> anyhow::Result<_> {
+        s.song.ctl.ensure_midi_batch_ready()?;
+        let grid = Controller::editable_midi_grid(&s.song.doc().tracks()[s.track], &source)?;
+        let moved = grid.phrase_move_plan(&group, s.song.ctl.midi_window(&source), at)?;
+        let shift = moved[0].start - grid.notes[group[0]].start;
+        Ok((moved, shift))
+    };
+    let (moved, shift) = match plan() {
+        Ok(value) => value,
+        Err(e) => {
+            s.notice = e.to_string();
+            return;
+        }
+    };
+    let target = Target {
+        clip: Arc::downgrade(&source),
+        revision: s.song.ctl.document_revision(),
+        group,
+        command: Command::Move(at),
+    };
+    s.notice = format!(
+        "Move {} notes {shift:+} ticks · first attack {at} · Enter applies · Escape cancels",
+        moved.len()
+    );
+    s.notes.length = Entry {
+        target: Some(target),
+        moved,
+        message: s.notice.clone(),
+        ..Default::default()
+    };
+    tx.focus("notes-apply-move", true);
 }
 
 pub(super) fn onset_entry(s: &mut Studio, tx: &mut Tx) {
@@ -279,7 +334,10 @@ pub(super) fn ratchet_active(s: &Studio) -> bool {
         .is_some_and(|t| matches!(t.command, Command::Ratchet))
 }
 
-pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Option<Vec<MidiNote>> {
+pub(super) fn preview<'a>(
+    s: &'a Studio,
+    grid: &rizzdaw_rune::controller::Grid,
+) -> Option<std::borrow::Cow<'a, [MidiNote]>> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
     if matches!(target.command, Command::Length(_) | Command::Onsets) {
@@ -287,6 +345,9 @@ pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Opti
     }
     let source = target.resolve(s)?;
     s.song.ctl.ensure_midi_batch_ready().ok()?;
+    if matches!(target.command, Command::Move(_)) {
+        return Some(std::borrow::Cow::Borrowed(&entry.moved));
+    }
     if matches!(target.command, Command::Ratchet) {
         let (count, gate) = parse_ratchet(&entry.edit.text)?;
         return grid
@@ -296,7 +357,8 @@ pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Opti
                 count,
                 gate,
             )
-            .ok();
+            .ok()
+            .map(std::borrow::Cow::Owned);
     }
     let (count, interval) = parse_repeat(&entry.edit.text)?;
     grid.repeat_plan(
@@ -306,12 +368,42 @@ pub(super) fn preview(s: &Studio, grid: &rizzdaw_rune::controller::Grid) -> Opti
         interval,
     )
     .ok()
+    .map(std::borrow::Cow::Owned)
+}
+
+fn apply_move(s: &mut Studio, tx: &mut Tx) {
+    let Some(target) = s.notes.length.target.as_ref() else {
+        return;
+    };
+    let Command::Move(at) = target.command else {
+        return;
+    };
+    let source = target.resolve(s);
+    cancel(s);
+    tx.focus("notes-grid", false);
+    let Some(source) = source else {
+        s.notice = "Selection or cursor changed · preview again".into();
+        return;
+    };
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    batch::edit_selection(s, &source, |ctl, indices| {
+        ctl.move_phrase_to(&source, indices, at)
+    });
+    if s.notice.is_empty() {
+        s.notice = format!("Moved phrase to tick {at}");
+    }
 }
 
 fn submit(s: &mut Studio, tx: &mut Tx) {
     let Some(target) = s.notes.length.target.as_ref() else {
         return;
     };
+    if matches!(target.command, Command::Move(_)) {
+        return;
+    }
     let Some(source) = target.resolve(s) else {
         cancel(s);
         s.notice = "Selection changed · reopen the entry".into();
@@ -398,6 +490,39 @@ pub(super) fn field(s: &Studio, p: &Palette, repeat: bool) -> Option<El> {
     let entry = &s.notes.length;
     let target = entry.target.as_ref()?;
     let count = target.group.len();
+    if let Command::Move(_) = target.command {
+        if !repeat {
+            return None;
+        }
+        target.resolve(s)?;
+        return Some(
+            p.control("notes-apply-move", "Move", 62., true, |_| {})
+                .label(entry.message.clone())
+                .help(entry.message.clone())
+                .on_press(apply_move)
+                .on_focus_change(|s: &mut Studio, focused, _| {
+                    if !focused
+                        && matches!(
+                            s.notes.length.target.as_ref().map(|t| t.command),
+                            Some(Command::Move(_))
+                        )
+                    {
+                        cancel(s);
+                    }
+                })
+                .on_key_preview(|s: &mut Studio, event, tx: &mut Tx| {
+                    match event.key {
+                        rune::Key::Escape => {
+                            cancel(s);
+                            tx.focus("notes-grid", false);
+                        }
+                        rune::Key::Enter => apply_move(s, tx),
+                        _ => return false,
+                    }
+                    true
+                }),
+        );
+    }
     let (key, label, help, back) = match target.command {
         Command::Length(max) if !repeat => (
             "notes-length-entry",

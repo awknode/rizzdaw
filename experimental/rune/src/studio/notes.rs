@@ -761,6 +761,7 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             rune::Key::Command('a' | 'A') => batch::select_placement(s, false),
             rune::Key::Command('t' | 'T') => batch::select_placement(s, true),
             rune::Key::Command('g' | 'G') => length::onset_entry(s, tx),
+            rune::Key::Command('m' | 'M') => length::move_entry(s, tx),
             _ => return false,
         }
         tx.instant();

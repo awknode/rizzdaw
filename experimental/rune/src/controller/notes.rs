@@ -226,6 +226,62 @@ impl Grid {
         Ok(strikes)
     }
 
+    /// Move the earliest attack to `at` without changing the recipe order.
+    /// A stationary sustain can start before the window or inside a moved
+    /// note. Sweep both sets by onset, retaining the longest active tail
+    /// per pitch on each side. Overlaps within either set are intentional.
+    pub fn phrase_move_plan(
+        &self,
+        indices: &[usize],
+        window: std::ops::Range<i64>,
+        at: i64,
+    ) -> Result<Vec<Note>> {
+        let selected = self.selection_mask(indices)?;
+        let end = window.end.min(self.bars * BAR);
+        ensure!(
+            (window.start..end).contains(&at),
+            "Target outside the playable clip"
+        );
+        let first = indices
+            .iter()
+            .map(|&i| self.notes[i].start)
+            .min()
+            .context("Select notes first")?;
+        ensure!(at != first, "Phrase already starts here");
+        let mut spans: Vec<(i64, u8, i64, usize)> = Vec::with_capacity(self.notes.len());
+        let mut moved = Vec::with_capacity(indices.len());
+        for (n, moving) in self.notes.iter().zip(selected) {
+            if !moving {
+                ensure!(n.fits(self.bars * BAR), "Invalid stationary note");
+                spans.push((n.start, n.key, n.start + n.duration, 0));
+            }
+        }
+        for &index in indices {
+            let mut n = self.notes[index];
+            ensure!(
+                n.start >= window.start && n.fits(end),
+                "Reveal all selected notes before moving"
+            );
+            n.start = at
+                .checked_add(n.start - first)
+                .context("Move outside pattern")?;
+            ensure!(n.fits(end), "Phrase would cross the clip end");
+            spans.push((n.start, n.key, n.start + n.duration, 1));
+            moved.push(n);
+        }
+        spans.sort_unstable();
+        let mut tails = [[0_i64; 128]; 2];
+        for (on, key, off, side) in spans {
+            let k = usize::from(key);
+            ensure!(
+                tails[1 - side][k] <= on,
+                "Pitch {key} occupied at tick {on}"
+            );
+            tails[side][k] = tails[side][k].max(off);
+        }
+        Ok(moved)
+    }
+
     /// Plan every repeat before preview or publication. Preserve doubles
     /// belonging to one phrase, but never combine attacks from two copies.
     pub fn repeat_plan(
@@ -704,6 +760,19 @@ impl DocumentController {
                 index += 1;
                 keep
             });
+            Ok(true)
+        })
+    }
+
+    /// Recheck the complete preview against the still-current placement.
+    pub fn move_phrase_to(&mut self, source: &Arc<Clip>, indices: &[usize], at: i64) -> Result<()> {
+        self.ensure_midi_batch_ready()?;
+        let window = self.midi_window(source);
+        self.change_midi(source, "Move phrase", |grid| {
+            let moved = grid.phrase_move_plan(indices, window, at)?;
+            for (&index, note) in indices.iter().zip(moved) {
+                grid.notes[index] = note;
+            }
             Ok(true)
         })
     }

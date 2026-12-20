@@ -407,6 +407,87 @@ fn legato_shortcut_joins_selected_releases_in_one_undo() -> anyhow::Result<()> {
 }
 
 #[test]
+fn phrase_move_preview_cancel_and_commit_preserve_offsets_and_selection() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = rt.state.song.doc().clone();
+    let depth = rt.state.song.ctl.undo_stack().undo_len();
+    let id = current(&rt.state).unwrap().id();
+    let mut expected = published(&rt.state);
+    expected[0].1 = 960;
+    expected[1].1 = 1440;
+    let arm = |rt: &mut Runtime<Studio>| {
+        rt.update(|s, tx| {
+            s.notes.step_cursor = Some((id, 960));
+            tx.focus("notes-grid", true);
+        });
+        rt.frame(0.016);
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('m'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(rt.find("notes-apply-move").is_some(), "{}", rt.state.notice);
+        assert!(rt.state.notice.contains("+720 ticks"));
+        assert!(rt.find("roll-repeat-ghost-1").is_some());
+        assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    };
+    arm(&mut rt);
+    key(&mut rt, rune::Key::Escape);
+    assert_pair_selected(&rt.state);
+    arm(&mut rt);
+    rt.update(|s, _| s.notes.step_cursor = Some((id, 1200)));
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.find("notes-apply-move").is_none());
+    arm(&mut rt);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(published(&rt.state), expected);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn phrase_move_rejects_crossing_holds_and_preserves_internal_doubles() -> anyhow::Result<()> {
+    let rt = studio_runtime()?;
+    let mut grid = Controller::midi_grid(current(&rt.state).unwrap())?;
+    let template = grid.notes[0];
+    let note = |start, duration| super::MidiNote {
+        start,
+        duration,
+        ..template
+    };
+    grid.notes = vec![
+        note(1000, 50),
+        note(1000, 70),
+        note(920, 80),
+        note(0, 500),
+        note(650, 100),
+    ];
+    let moved = grid.phrase_move_plan(&[0, 2, 1], 300..1600, 500)?;
+    assert_eq!(moved, [note(580, 50), note(500, 80), note(580, 70)]);
+    for target in [299, 499, 501, 650, 920, 1451, i64::MAX] {
+        assert!(
+            grid.phrase_move_plan(&[0, 2, 1], 300..1600, target)
+                .is_err(),
+            "{target}"
+        );
+    }
+    assert!(grid.phrase_move_plan(&[0, 2, 1], 921..1600, 1200).is_err());
+    assert!(grid.phrase_move_plan(&[0, 0], 300..1600, 1200).is_err());
+    Ok(())
+}
+
+#[test]
 fn step_pick_uses_primary_and_preserves_phrase_and_cursor() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let original = rt.state.song.doc().clone();
