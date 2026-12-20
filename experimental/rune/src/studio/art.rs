@@ -3933,6 +3933,7 @@ mod tests {
     #[test]
     fn split_read_keeps_native_offset_and_refuses_an_undone_edit() -> anyhow::Result<()> {
         let mut rt = inspector_runtime()?;
+        rt.state.select_clip(0, 0);
         rt.frame(0.);
         let source = rt.state.song.doc().tracks()[0].clips()[0].clone();
         let clip = source.id();
@@ -3944,6 +3945,9 @@ mod tests {
         let before = rt.state.song.doc().clone();
         let depth = rt.state.song.ctl.undo_stack().undo_len();
         let p = SplitRead::capture(&rt.state).expect("eligible cut");
+        assert_eq!(p.clip, clip);
+        assert_eq!(p.windows.unwrap()[0].played, 12000);
+        assert!(p.label().contains("aligned"));
         assert_eq!((p.left_in, p.right_out), (12000, 6000));
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
         rt.state.position += 1;
