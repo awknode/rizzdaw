@@ -2298,7 +2298,8 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .size(w, h)
         .fill(p.panel)
         .child(
-            el().size(1., h)
+            el().key("browser-dock-divider")
+                .size(1., h)
                 .fill(p.dim)
                 .absolute(w - 1., 0.)
                 .a11y_hidden(),
@@ -2379,6 +2380,7 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 560.,
                 p.dim,
             )
+            .key("browser-dock-location")
             .absolute(124. * u, 14. * u)
             .help(folder),
         );
@@ -2651,11 +2653,13 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     };
     tree = tree.child(
         p.label(short(&status, 40), 10., 560., p.dim)
+            .key("browser-dock-status")
             .absolute(8. * u, h - preview_h - 15. * u),
     );
     if preview_h > 0.0 {
         tree = tree.child(
-            el().size(w, preview_h)
+            el().key("browser-dock-preview")
+                .size(w, preview_h)
                 .absolute(0., h - preview_h)
                 .child(dock_preview(s, p, w, preview_h)),
         );

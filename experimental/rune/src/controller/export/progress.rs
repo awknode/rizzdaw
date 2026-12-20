@@ -62,7 +62,7 @@ impl ExportProgress {
     pub fn cancel(&self) -> bool {
         self.0
             .stage
-            .fetch_update(Relaxed, Relaxed, |s| (s < PUBLISHING).then_some(CANCELLED))
+            .try_update(Relaxed, Relaxed, |s| (s < PUBLISHING).then_some(CANCELLED))
             .is_ok()
             || self.cancelled()
     }

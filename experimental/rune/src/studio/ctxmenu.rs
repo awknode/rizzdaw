@@ -299,7 +299,10 @@ pub fn overlay(
         .as_ref()
         .filter(|open| open.surface == surface)
     else {
-        return el();
+        return el().key(match surface {
+            Surface::Arrange => "ctx-arrange-layer",
+            Surface::Browser => "ctx-browser-layer",
+        });
     };
     let u = p.scale;
     let anchor_key = match surface {
