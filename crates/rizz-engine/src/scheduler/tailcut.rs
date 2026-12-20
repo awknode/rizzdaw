@@ -6,7 +6,7 @@ use crate::{
     VecMediaBuffer,
     mix::{
         Point,
-        v2::{Patch, Role, Send, Tap},
+        v2::{Duck, Patch, Role, Send, Tap},
     },
 };
 use rizz_core::{
@@ -86,6 +86,18 @@ const CUT: usize = 6425;
 const LATENCY: usize = 128;
 const TAIL: usize = 12_037;
 
+fn echo(division: f32, feedback: f32) -> Arc<DeviceSlot> {
+    Arc::new(
+        DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay)).with_params(
+            ParamValues::new()
+                .with("sync", 1.)
+                .with("division", division)
+                .with("feedback", feedback)
+                .with("mix", 100.),
+        ),
+    )
+}
+
 fn session(following: bool, automated: bool) -> Fixture {
     let mut f = fixture(1, 0);
     let mut left = vec![0.; 48_000];
@@ -98,14 +110,6 @@ fn session(following: bool, automated: bool) -> Fixture {
         right[12_013] = 0.3;
     }
     f.pcm = Arc::new(VecMediaBuffer::new(vec![left, right]));
-    let delay = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay))
-        .with_params(
-            ParamValues::new()
-                .with("sync", 1.)
-                .with("division", 0.)
-                .with("feedback", 50.)
-                .with("mix", 100.),
-        );
     let ret = Patch {
         role: Role::Return,
         volume: if automated {
@@ -126,7 +130,7 @@ fn session(following: bool, automated: bool) -> Fixture {
     }
     .apply(&Track::new(TrackId::new(), "Echo", Rgb::new(1, 2, 3)))
     .unwrap()
-    .with_devices(vec![Arc::new(delay)]);
+    .with_devices(vec![echo(0., 50.)]);
     let track = &f.doc.tracks()[0];
     let media = track.clips()[0].media();
     let last = Clip::new(ClipId::new(), media, Ticks(0), Ticks(257)).unwrap();
@@ -241,15 +245,7 @@ fn parallel(following: bool, shaped: bool) -> Fixture {
         (0., -1., -6., 496, -18., -3.),
         (2., 1., -9., 736, -2., -22.),
     ] {
-        let delay = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Delay))
-            .with_params(
-                ParamValues::new()
-                    .with("sync", 1.)
-                    .with("division", division)
-                    .with("mix", 100.)
-                    .with("feedback", 0.),
-            );
-        let mut devices = vec![Arc::new(delay)];
+        let mut devices = vec![echo(division, 0.)];
         if pan > 0. {
             devices.push(super::super::device(BuiltinKind::Limiter));
         }
@@ -358,5 +354,122 @@ fn tailcut_pre_survives_silent_fader_while_post_follows_gain() {
             }
             compare_drain(&score, &plan, &silent);
         }
+    }
+}
+
+// Left: a 300-frame key plus its post-fader send. Right: the first echo
+// of a separate sustained source. It starts at 6000, before the key, and
+// continues long enough to measure detector release after the source cut.
+fn keyed(following: bool, tap: Tap, db: f32, late_key: bool) -> Fixture {
+    let mut f = session(false, false);
+    let mut left = vec![0.; 48_000];
+    let mut right = left.clone();
+    left[CUT - 300..CUT].fill(0.25);
+    right[24_000..24_000 + CUT].fill(0.125);
+    if following {
+        // Continuing the key would hold down the echo. Neither this nor
+        // the polarity reversal may be read once the cut is reached.
+        left[CUT..CUT + 1200].fill(-0.25);
+        right[24_000 + CUT..24_000 + CUT + 1200].fill(-0.125);
+    }
+    f.pcm = Arc::new(VecMediaBuffer::new(vec![left, right]));
+    let source = &f.doc.tracks()[0];
+    let media = source.clips()[0].media();
+    let clip = |offset| {
+        Arc::new(
+            Clip::new(ClipId::new(), media, Ticks(0), Ticks(800))
+                .unwrap()
+                .with_source_offset(Samples(offset))
+                .unwrap(),
+        )
+    };
+    let limiter = || super::super::device(BuiltinKind::Limiter);
+    let key = source
+        .as_ref()
+        .clone()
+        .with_clips(vec![clip(0)])
+        .with_volume_db(rizz_core::Db::new(db).unwrap())
+        .unwrap()
+        .with_devices(if late_key {
+            vec![limiter(), limiter()]
+        } else {
+            vec![]
+        });
+    let track = |name: &str| Track::new(TrackId::new(), name, Rgb::new(1, 2, 3));
+    let group = Patch {
+        role: Role::Group,
+        duck_from: Some(key.id()),
+        duck: Duck {
+            amount_db: 12.,
+            attack_ms: 2.,
+            release_ms: 20.,
+            full_depth_dbfs: -18.,
+            key_tap: tap,
+        },
+        ..Patch::default()
+    }
+    .apply(&track("Keyed group"))
+    .unwrap()
+    .with_devices(vec![limiter()]);
+    let program = Patch {
+        output: Some(group.id()),
+        ..Patch::default()
+    }
+    .apply(&track("Held chord"))
+    .unwrap()
+    .with_clips(vec![clip(24_000)])
+    .with_devices(vec![echo(0., 0.)]);
+    let ret = f.doc.tracks()[1].clone();
+    f.doc = f
+        .doc
+        .with_tracks(vec![Arc::new(group), ret, Arc::new(program), Arc::new(key)]);
+    f
+}
+
+#[test]
+fn tailcut_pre_key_times_attack_and_release_without_leaking_into_the_return() {
+    assert!(alloc_guard::is_installed());
+    let floor = crate::plan::VOLUME_FLOOR_DB;
+    for (late_key, latency) in [(false, 256), (true, 384)] {
+        // Invert which leg needs 128 frames of compensation, preserving
+        // the 6000-frame musical delay on the program in both cases.
+        let score = keyed(true, Tap::PreFader, floor, late_key);
+        let plan = score.plan(BLOCK);
+        assert!(plan.report().is_clean(), "{:?}", plan.report());
+        assert_eq!(plan.output_latency(), latency);
+        let frames = CUT + latency + TAIL;
+        let reference = |tap, db| keyed(false, tap, db, late_key).oracle(BLOCK).render(frames);
+        let silent = reference(Tap::PreFader, floor);
+        let flat = reference(Tap::PostFader, floor);
+        let open = reference(Tap::PreFader, 0.);
+        let uncut = score.oracle(BLOCK).render(frames);
+        assert!(silent.0.iter().all(|&v| v == 0.));
+        assert_eq!(silent.1, open.1);
+        let start = CUT - 300 + latency;
+        let end = CUT + latency;
+        assert!(open.0[start] > 0.01 && open.0[start + 6000] > 0.01);
+        assert!(uncut.1[end + 960] < silent.1[end + 960] * 0.75);
+        // Closed-form linked detector, independently of the runtime's
+        // recurrence. At 48 kHz the two time constants are 96 and 960.
+        let peak = 1. - (-300_f64 / 96.).exp();
+        for frame in [
+            start - 1,
+            start,
+            start + 95,
+            end - 1,
+            end,
+            end + 959,
+            end + 4799,
+        ] {
+            let envelope = if frame < end {
+                1. - (-((frame + 1 - start) as f64) / 96.).exp()
+            } else {
+                peak * (-((frame + 1 - end) as f64) / 960.).exp()
+            };
+            assert!(flat.1[frame] > 0.01);
+            let db = 20. * f64::from(silent.1[frame] / flat.1[frame]).log10();
+            assert!((db + 12. * envelope).abs() < 0.001, "{frame}: {db} dB");
+        }
+        compare_drain(&score, &plan, &silent);
     }
 }

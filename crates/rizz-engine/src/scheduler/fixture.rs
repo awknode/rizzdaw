@@ -123,7 +123,8 @@ fn build(doc: &Document, plan: &RenderPlan, drain: bool) -> Result<RtState, &'st
                 gain: 1.,
                 delay: StereoDelay::new(t.departure - plan.tracks[source].departure),
             }),
-            channel: channel.then(|| Box::new(Channel::new(patch, plan.time_map()))),
+            channel: channel
+                .then(|| Box::new(Channel::with_duck(patch, plan.time_map(), route.duck))),
             meter: MeterAcc::new(sr),
         });
     }
