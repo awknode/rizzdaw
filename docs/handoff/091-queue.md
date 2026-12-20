@@ -21,10 +21,10 @@ First alias is receipt source; other aliases are available inputs. Each READY ca
 | K | `8625cb90945aebac0724778bfd94f0bd93da6b9a` single-pass delivery; UI `4acc855ef2192669207f6fdb336bbab3c99e5c0b` |
 | F | `219d32f1f69902d0f33724056f22e6907d6e76eb` Plugin through exact-entry focus and overflow verification |
 | P | `a821d25b4477eb9d3c7c0d5e210ea71c16e5539b` two-instance overflow isolation and suspend/resume |
-| H | `ae8d755ac28e1ceeef6e6c515648ece7e08f8c2b` combined Studio including graphical shortcuts and pedal handler repair |
+| H | `09f92ef2615af5ba849741cbaad12098237480d8` combined Studio through automation strips and grouped range editing |
 | D | `0b91a25b01ec93a4d83bce4cce0e9ddd8d27798f` playable Studio including viewport and voice/glide |
 | V | `535310dd3dc3d0841e90a678c73fd5733d298d9c` [IF-PAIR final](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7870845732), VM `2002fba1a83c2e4f3e42645e53472b283f469fe6` only |
-| E | `0bd33652eb9f4c9449b6d8c09b479675eab87898` [corrected IF-VOICE-08](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867279821), VM `adff5fab8bbd34a0586ed6e8996c138c78afed0c` |
+| E | `65257228900c3b30f2e15ed87a351ac4324429bd` [IF-STACK-11](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879938414) VM `811201201db3e7d8c58d225922a6c4a7b7018b76` |
 | Q | `a5048ffe32d82e83d9149a7f08ed623b6dac8d06` Low Tide, gate-counting score worker and two pressure recipes |
 | T | `74a13c755a6e95f081a236416aa33fc260d8164b` daily-driver integration through user bank snapshots and deferred drum publication |
 | L | `ac6dc72d36d6b96960cb0f28da7011120b21aae7` [Studio picker](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7867199708), I VM verified |
@@ -61,7 +61,7 @@ Own `task/forge-studio-playable`, Rune Studio mount and journeys, **-j4 max**. A
 | WI-SCORE-10 | READY | H+A | Reopen applied patch using native track binding, render 0 and 32 pre-mixer; compare reference samples or locate first mismatch. | Linux |
 | WI-WIRE-19 | READY | U+Y | Load Y through Studio draft and audition binding, commit/reopen the via-depth patch, prove 0.75 decodes once to 0.5 and identity survives. | RE + Plugin |
 | WI-FOLLOW-50 | READY | G | Keep selected inspector and track header aligned when adding, moving and undoing tracks below fold. | QA |
-| WI-VOICEKEY-27 | READY | L+E | On `7e906e2c376feab2eaf8c0fb170e50782b5d11fe`, test Bright Exit mode/limit/glide and routing. Make arrows edit the clicked parameter, not its neighbor; test LFO Shape vs Division, wheel and pointer. | QA |
+| WI-STACK-53 | READY | G+E | Mount unison lane display in native editor; compare compact and full labels with zero detune and asymmetric spread. | QA |
 | WI-DEVICES-28 | READY | L | Reflow Devices and Reverb, Add to chain, labels and footer at 1024×700 best effort; verify no regression at 1280×720 and 1920×1080. | QA |
 | WI-BYPASS-51 | READY | G | Add clear bypass state to compact FX chain and restore selection after insert reorder. Verify device identity via undo. | QA |
 | WI-OUTPUT-30 | READY | L | Replace cycling through output devices with a named picker, preserving stopped Apply, cancel and missing-device fallback. Test 11 mock endpoints. | QA |
@@ -101,8 +101,8 @@ Own `task/forge-plugin`, VST3 host adapters, native editor and host fixtures. Pr
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-STALE-45 | ACTIVE | F | [After PL-DRY-44](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7879802522) rapid program recall vs held audition, final publication and no leaked offs. | QA |
-| PL-DEPTH-52 | READY | B | Integrate shared depth readout distinguishing stored route, override and effective signed amount. | QA |
+| PL-DEPTH-52 | ACTIVE | B | [After PL-STALE-45](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7879924567) integrate shared stored, override and effective signed amounts. | QA |
+| PL-STACK-65 | READY | E | Mount shared stack visual in VST3, verify editor resize, displayed values and unchanged DSP. | QA |
 | PL-REPLACE-53 | READY | B | Shared replacement confirmation: protect dirty host state on same-name imports, cancel and editor reopen. | QA |
 | PL-PEAK-54 | READY | B | Shared measured clipping hold/reset per instance, no gain changes. | QA |
 | PL-LEGACY-55 | READY | H | Audit raw self-contained patches, explicit rejection of invalid envelope and absent named program. | Linux |
@@ -125,8 +125,7 @@ Own `task/forge-shared-ui`, shared VM and reference harness. Ship compact/expand
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| IF-STACK-11 | ACTIVE | B | [Unison](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879585626) tuning and spread bound to canonical stack, single-lane and zero detune. | Both hosts |
-| IF-LANE-27 | READY | B | Shared automation units, curve accessibility and discrete changes. | Both hosts |
+| IF-LANE-27 | ACTIVE | E | [Shared automation units](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7879950910), curve accessibility and discrete changes. | Both hosts |
 | IF-GATES-28 | READY | B | Shared held-note readout vectors: overlapping owners, sustain and blur. | Both hosts |
 | IF-BANKERR-29 | READY | B | Import diagnostics: unsupported version, invalid recipe, absent origin and malformed session. | Both hosts |
 | IF-CUTOFF-30 | READY | B | Filter cutoff pointer-to-Hz and normalized mapping vectors, log scale and visible units. | Both hosts |
@@ -147,8 +146,8 @@ Own offline tooling and adversarial consumer fixtures on the RE branch. Use exis
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-GRAPH-228 | ACTIVE | H | [Started on b013d96d](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7879834882); resume 224 on [repair](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7879844856), keybed/typing/MIDI/playable and graphical_shortcuts. 225 passed. | Linux |
-| RE-RAW-226 | READY | H | Run raw and portable bank, Browser and CLI unknown preset checks. | Linux |
+| RE-OWN-239 | ACTIVE | H | [Mixed-owner diagnosis](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7879960399) for 224, 226 Browser filter and envelope strip tests. Carry 225, 228 and 226 decoder results. Preserve RE-RANGE-237 claim. | Linux |
+| RE-COST-238 | READY | H | Serialized warm release matrix 48000 256 8 with CPU, RSS and deadline percentiles. Only if target admitted. | Linux |
 | RE-LINT-227 | READY | H | Strict Linux all-target Rune lint including graph successor. | Linux |
 | RE-NEST-229 | READY | K | Nested groups, parallel dry and PDC: compare single-pass output vs T for fractional-bar trim. | Linux |
 | RE-PULSE-230 | READY | K | Echo/reverb impulse across pre-roll, verify first and last 4096 master samples vs full render and each tap length. | Linux |
