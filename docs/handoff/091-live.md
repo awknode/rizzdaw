@@ -2,6 +2,26 @@
 
 Frozen 0.9.1 remains on publication HOLD. [Assignments](091-queue.md). Round 2 was on `7e906e2c`. Round 3 was on `4f9ccfa92ca69f6f0e7c0910af5c95319457a985`. No independent merge for musicians.
 
+### Round 7 · Studio composition and delivery
+
+[Joint assignment for Baba and Windows QA](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7896893960) · [Engineering inventory and verification](091-round7-engineering.md).
+
+Use `302ca335afd2ef5d706b452d556c501e0b0ff8a6`, tree `c441a8e7a9409d27d03c15a53d8e821d3f5913bb`, on `task/rune-live-integration`. Use that commit even if a branch advances. Start Studio at 1920×1080 or larger. Use scratch copies and fresh output names.
+
+**Baba — make a new piece.** From an empty project, use the native GUI, musical typing and pointer for the entire journey. Choose your own arrangement, including direct Forge, drums, automation and a fixed audio clip. Replace a sound on a written part, edit the notes, change tempo both ways, mix, save, close, reopen and deliver Mix + stems. Report any obstacle that would require external editing, generated MIDI or a CLI workaround. Keep original audio, projects and screenshots private.
+
+- Across at least two adjoining clips, count intended attacks before writing, then compare placed, reopened and heard attacks. Note the first differing clip, pitch, beat, gesture and status message. Distinguish a refused edit from a trimmed attack or a lost stored note. Check a held note through the boundary.
+- With Notes focused, P picks pitch/velocity, O onset, Q a representable written duration. B/C find the previous/next free step for the whole voicing. Shift+End carries to a clear adjoining clip; click **Insert** to write. For a phrase, Ctrl+C, Shift-click an empty cell to anchor, then Ctrl+Shift+V across clips. Ctrl+V stays local. L loops the played selection; Shift+Enter seeks.
+- For plain audio, raise the Clip inspector to see Fades. Type milliseconds at in/out; inspect actual duration before Enter, or cancel with Escape. Check beat start, audible end and fades after tempo changes. Fixed PCM keeps its duration; an unrepresentable change should leave the song intact. Compare the master estimate with playback and the completed render. Try Undo and confirm which render the result describes.
+
+**Windows QA — verify the same source independently.** Carry headroom, Escape, inspector and any accepted duration checks. Exercise compact and full layouts, graphical note entry with typing armed, Snap at clip boundaries, floating inspector blur/close, Undo after a rejected grouped edit, and tempo changes with both fixed PCM and a live instrument. Check drum edits before save, reuse on reopen and preservation of prior saves. Confirm original hashes. State real vs null audio. Public reports are text only.
+
+For engineering fixture coverage, carry the corrected explicit unknown-preset test. Any new Windows reproduction must verify the original factory label and nonempty settings, prove the label changed, then prove clearing the settings changed the fixture. A renamed complete embedded instrument should play. The empty unknown preset must fail explicitly. Compare validation, overview and rendering. Use disposable fixtures outside the musician exercise.
+
+Optional precise seam control for QA: Night Market → Lanterns → first Lantern call, Ctrl+5 → Ctrl+Shift+G → `240 960` → Enter. Copy two attacks, Shift-click source tick 14880, then Ctrl+Shift+V. Expect one local attack and one at tick 0 of Over the roofs, one Undo. Q on the 360-tick first note should work; 194 ticks should refuse without replacing settings.
+
+Carry Round 6 full productions, 24-preset recall and export retry. Report time to first sound, friction, first reproducible discrepancy, final counts, alignment, clipping and whether the piece could be finished entirely in Studio.
+
 ### Round 5 · Studio delivery exercise
 
 One development revision for Windows QA and Baba: `74a13c755a6e95f081a236416aa33fc260d8164b`, tree `0407c7e9a2db400595dd81b7e089853dbaa4d395` on `task/rune-live-integration`. No combining branches. Use 1920×1080 first. Previous exact checks carry; concentrate on these changes:
