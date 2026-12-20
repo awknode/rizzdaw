@@ -5,7 +5,7 @@ use super::{Controller, Page, Palette, Studio};
 #[cfg(test)]
 use rizz_core::PPQ;
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
-use rizzdaw_rune::controller::ratchet_strikes_gated;
+use rizzdaw_rune::controller::{ratchet_strikes_gated, repeat_velocities};
 use rizzdaw_rune::design::Direction;
 use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, el};
 use std::cell::Cell;
@@ -535,14 +535,38 @@ fn parse_beats(text: &str, beat: i64) -> Option<i64> {
 /// The parsed repeat draft: how many copies at which tick interval.
 /// `count` is a whole number of repeats, the interval a positive decimal
 /// beat count converting exactly to whole ticks.
-fn parse_repeat(text: &str, beat: i64) -> Option<(usize, i64)> {
+/// Why a repeat draft cannot write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RepeatRejection {
+    Malformed,
+}
+
+/// The parsed repeat draft: a copy count, the beat interval between
+/// copies, and the signed velocity increment applied cumulatively per
+/// strike - copy `k` sounds at `base + k * increment`. The increment is
+/// optional; leaving it out is the zero step. Anything beyond the third
+/// token, or a token that is not a whole signed number, is malformed.
+fn parse_repeat(text: &str, beat: i64) -> Result<(usize, i64, i64), RepeatRejection> {
+    let malformed = RepeatRejection::Malformed;
     let mut parts = text.split_whitespace();
-    let count: usize = parts.next()?.parse().ok()?;
-    let interval = parse_beats(parts.next()?, beat)?;
+    let count: usize = parts
+        .next()
+        .and_then(|token| token.parse().ok())
+        .ok_or(malformed)?;
+    let interval = parse_beats(parts.next().ok_or(malformed)?, beat).ok_or(malformed)?;
+    let increment = match parts.next() {
+        None => 0,
+        Some(token) => {
+            if token.len() < 2 && (token.starts_with('+') || token.starts_with('-')) {
+                return Err(malformed);
+            }
+            token.parse::<i64>().map_err(|_| malformed)?
+        }
+    };
     if parts.next().is_some() || count < 1 || interval < 1 {
-        return None;
+        return Err(malformed);
     }
-    Some((count, interval))
+    Ok((count, interval, increment))
 }
 
 /// Why a ratchet draft cannot write. The zero gate is its own rejection
@@ -656,6 +680,27 @@ fn ratchet_release_line(s: &Studio) -> Option<String> {
     ))
 }
 
+/// The exact first and last velocity a valid open repeat draft would
+/// write - the two numbers a flat repeat makes obvious and a stepped one
+/// does not.
+fn repeat_velocity_line(s: &Studio) -> Option<String> {
+    s.notes.repeat_entry.as_ref()?;
+    let clip = current(s)?;
+    let grid = Controller::midi_grid(clip).ok()?;
+    let i = selected_note_index(s, clip)?;
+    let note = grid.notes.get(i)?;
+    let (count, _, increment) = parse_repeat(entry_text(s), BAR / 4).ok()?;
+    let ladder = repeat_velocities(note.velocity, count, increment)?;
+    if increment == 0 {
+        return None;
+    }
+    Some(format!(
+        "first vel {} · last vel {}",
+        ladder.first()?,
+        ladder.last()?
+    ))
+}
+
 /// Open the ratchet draft for the selected note: the musician types the
 /// strike count, the ghost previews the exact subdivision while the draft
 /// parses, and Enter validates the whole batch before anything writes.
@@ -735,7 +780,8 @@ fn repeat_preview(
     s.notes.repeat_entry.as_ref()?;
     let i = selected_note_index(s, clip)?;
     let note = grid.notes.get(i)?;
-    let (count, interval) = parse_repeat(entry_text(s), BAR / 4)?;
+    let (count, interval, increment) = parse_repeat(entry_text(s), BAR / 4).ok()?;
+    repeat_velocities(note.velocity, count, increment)?;
     let len = grid.bars * BAR;
     if count > 4096usize.saturating_sub(grid.notes.len()) {
         return None;
@@ -798,9 +844,9 @@ fn submit_repeat_entry(s: &mut Studio, tx: &mut Tx) {
     };
     let beat = BAR / 4;
     match parse_repeat(entry.edit.text.trim(), beat) {
-        Some((count, interval)) => {
+        Ok((count, interval, increment)) => {
             edit(s, &source, Some(i), |ctl| {
-                ctl.repeat_note(&source, i, count, interval)
+                ctl.repeat_note(&source, i, count, interval, increment)
             });
             if s.notice.is_empty() {
                 tx.focus("notes-toolbar".to_owned(), false);
@@ -812,8 +858,8 @@ fn submit_repeat_entry(s: &mut Studio, tx: &mut Tx) {
                 tx.focus("notes-repeat-entry".to_owned(), false);
             }
         }
-        None => {
-            s.notice = "Repeat is a count and a beat interval - like 3 1 or 2 0.5 - and every copy must fit the clip · nothing was written".to_owned();
+        Err(_) => {
+            s.notice = "Repeat is a count, a beat interval and an optional velocity step - like 3 1 or 2 0.5 -5 - every copy must fit the clip · nothing was written".to_owned();
             s.notes.repeat_entry = Some(RepeatEntry {
                 edit: entry.edit,
                 error: true,
@@ -2617,7 +2663,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing.{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing.{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -3657,6 +3703,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(690. * u, y),
             );
         }
+        // Same band and same yield rule as the ratchet release readout.
+        if w >= 1100. * u
+            && let Some(line) = repeat_velocity_line(s)
+        {
+            panel = panel.child(
+                p.label(line, 11., 550., p.dim)
+                    .key("notes-repeat-velocity")
+                    .absolute(830. * u, y + 5. * u),
+            );
+        }
         if let Some(entry) = &s.notes.repeat_entry {
             let error = entry.error;
             let t = match s.style {
@@ -3678,9 +3734,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .border(1.0, if error { t.danger } else { t.accent })
                     .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
                     .help(if error {
-                        "A count and a beat interval, like 3 1 or 2 0.5. Correct it, or press Escape to cancel."
+                        "A count, a beat interval and an optional velocity step, like 3 1 or 2 0.5 -5. Correct it, or press Escape to cancel."
                     } else {
-                        "Type the repeat count and the beat interval, like 3 1, then Enter. The ghosts show where copies land."
+                        "Type the repeat count, the beat interval and an optional velocity step, like 3 1 -5, then Enter. The ghosts show where copies land."
                     })
                     .on_edit(|s: &mut Studio| {
                         &mut s
@@ -8165,6 +8221,185 @@ mod tests {
         assert!(
             !rt.state.notice.is_empty(),
             "the fractional refusal explains itself"
+        );
+        Ok(())
+    }
+    /// WI-REPEATVEL-86 parse: the optional third token is the signed
+    /// velocity increment per strike; everything else about the syntax is
+    /// unchanged.
+    #[test]
+    fn repeat_parse_accepts_signed_increments_exactly() {
+        let beat = BAR / 4;
+        assert_eq!(
+            parse_repeat("3 0.5", beat),
+            Ok((3, beat / 2, 0)),
+            "no increment is zero"
+        );
+        assert_eq!(parse_repeat("3 0.5 -5", beat), Ok((3, beat / 2, -5)));
+        assert_eq!(parse_repeat("3 0.5 +8", beat), Ok((3, beat / 2, 8)));
+        assert_eq!(
+            parse_repeat("3 0.5 8", beat),
+            Ok((3, beat / 2, 8)),
+            "bare is positive"
+        );
+        assert_eq!(parse_repeat("3 0.5 0", beat), Ok((3, beat / 2, 0)));
+        for bad in [
+            "3 0.5 x",
+            "3 0.5 1.5",
+            "3 0.5 -",
+            "3 0.5 2 3",
+            "3 0.5 +",
+            "x 0.5 2",
+        ] {
+            assert_eq!(
+                parse_repeat(bad, beat),
+                Err(RepeatRejection::Malformed),
+                "{bad:?}"
+            );
+        }
+    }
+
+    /// WI-REPEATVEL-86 pure math: copy k sounds at base + k*increment
+    /// exactly, and the first out-of-range result refuses the whole list.
+    #[test]
+    fn repeat_velocities_are_cumulative_and_range_checked() {
+        assert_eq!(
+            repeat_velocities(100, 3, -5),
+            Some(vec![95, 90, 85]),
+            "cumulative per strike, first copy one step down"
+        );
+        assert_eq!(repeat_velocities(90, 2, 8), Some(vec![98, 106]));
+        assert_eq!(repeat_velocities(100, 2, 0), Some(vec![100, 100]));
+        assert_eq!(
+            repeat_velocities(100, 4, -30),
+            None,
+            "copy three would fall below 1 - the whole batch refuses"
+        );
+        assert_eq!(repeat_velocities(120, 2, 8), None, "copy one passes 127");
+        assert_eq!(repeat_velocities(1, 1, -1), None, "zero is not a velocity");
+        assert_eq!(
+            repeat_velocities(127, 1, 0),
+            Some(vec![127]),
+            "the boundary holds"
+        );
+    }
+
+    /// WI-REPEATVEL-86 integration: the typed increment writes cumulative
+    /// velocities as one atomic commit, and the draft readout names the
+    /// exact first and last velocity.
+    #[test]
+    fn repeat_velocity_increment_writes_cumulative_as_one_commit() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        let (start, key0, duration, velocity) = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            let n = grid.notes[i];
+            (n.start, n.key, n.duration, n.velocity)
+        };
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("r".into()));
+        rt.frame(0.016);
+        rt.paste("3 0.5 -5");
+        rt.frame(0.016);
+        // The readout names the exact first and last velocity while drafting.
+        let line = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .find(|t| t.contains("first vel") && t.contains("last vel"))
+            .expect("the draft shows the exact velocities");
+        assert!(
+            line.contains(&format!("first vel {}", velocity - 5)),
+            "first copy velocity exact: {line}"
+        );
+        assert!(
+            line.contains(&format!("last vel {}", velocity - 15)),
+            "last copy velocity exact: {line}"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let notes_before = step_grid(&rt.state).notes.len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert_eq!(grid.notes.len(), notes_before + 3, "three copies");
+        let beat = BAR / 4;
+        for k in 1..=3i64 {
+            let expect_start = start + k * (beat / 2);
+            let expect_vel = (velocity as i64 - 5 * k) as u8;
+            assert!(
+                grid.notes.iter().any(|n| {
+                    n.start == expect_start
+                        && n.duration == duration
+                        && n.key == key0
+                        && n.velocity == expect_vel
+                }),
+                "copy {k} at {expect_start} velocity {expect_vel}"
+            );
+        }
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole batch is exactly one undo entry"
+        );
+        Ok(())
+    }
+
+    /// WI-REPEATVEL-86 refusal: an increment driving any copy out of range
+    /// writes nothing, keeps the undo depth, hides the preview promise,
+    /// and explains itself.
+    #[test]
+    fn repeat_velocity_out_of_range_refuses_atomically() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let cells: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("notes-cell-"))
+            .collect();
+        rt.click(cells.first().expect("imported notes"));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("r".into()));
+        rt.frame(0.016);
+        // -99 twice drives every fixture velocity below 1 by copy two.
+        rt.paste("2 0.5 -99");
+        rt.frame(0.016);
+        assert!(
+            rt.find("notes-repeat-ghost-1").is_none(),
+            "the preview hides when the batch cannot write as a whole"
+        );
+        let before = step_grid(&rt.state).notes.clone();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(step_grid(&rt.state).notes, before, "nothing writes");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "no undo entry"
+        );
+        assert!(
+            rt.state.notice.to_lowercase().contains("velocity"),
+            "the refusal names the velocity: {}",
+            rt.state.notice
         );
         Ok(())
     }

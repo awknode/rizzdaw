@@ -96,6 +96,24 @@ pub fn ratchet_strikes_gated(
     Some(attacks)
 }
 
+/// The velocity ladder of a repeat batch: copy `k` sounds at exactly
+/// `base + k * increment`, cumulative per strike. Every copy must stay
+/// inside the velocity range - the first out-of-range result is no write
+/// at all, so `None` rather than a clamped or partial ladder.
+pub fn repeat_velocities(base: u8, count: usize, increment: i64) -> Option<Vec<u8>> {
+    let mut ladder = Vec::with_capacity(count);
+    for k in 1..=count {
+        let velocity = (k as i64)
+            .checked_mul(increment)?
+            .checked_add(i64::from(base))?;
+        if !(1..=127).contains(&velocity) {
+            return None;
+        }
+        ladder.push(velocity as u8);
+    }
+    Some(ladder)
+}
+
 fn unlocked(fields: &Value) -> Result<()> {
     ensure!(
         fields.is_object() && fields["locked"] != true && fields["org.rizzdaw.locked"] != true,
@@ -402,6 +420,7 @@ impl DocumentController {
         index: usize,
         count: usize,
         interval: i64,
+        increment: i64,
     ) -> Result<()> {
         self.change_midi(source, "Repeat note", |grid| {
             let length = grid.bars * BAR;
@@ -416,6 +435,11 @@ impl DocumentController {
                 count <= 4096usize.saturating_sub(grid.notes.len()),
                 "Pattern holds the 4096-note ceiling"
             );
+            let Some(velocities) = repeat_velocities(note.velocity, count, increment) else {
+                bail!(
+                    "The velocity increment leaves the 1-127 range before the last copy - use a smaller step · nothing was written"
+                );
+            };
             let mut starts = Vec::with_capacity(count);
             for k in 1..=count {
                 let Some(start) = (k as i64)
@@ -430,8 +454,12 @@ impl DocumentController {
                 );
                 starts.push(start);
             }
-            for start in starts {
-                grid.notes.push(Note { start, ..note });
+            for (start, velocity) in starts.into_iter().zip(velocities) {
+                grid.notes.push(Note {
+                    start,
+                    velocity,
+                    ..note
+                });
             }
             Ok(true)
         })
