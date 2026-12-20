@@ -432,6 +432,17 @@ Implemented and covered by the embedded host harness:
   normally. A 17-key press/release cycle remains two bounded 17-event batches
   with zero audio-callback allocator calls, no patch mutation and no host
   edit/undo events;
+- editor audition octave range: Z/X shift the keybed base octave and affect
+  only subsequent attacks. A note held across transposition keeps the pitch,
+  token and bounded user-range note identity captured at its attack, so its
+  later note-off retires the original key rather than the transposed key.
+  Octave selection is clamped at -1/9; physical key 127 remains playable at
+  octave 9, key 128 and above are consumed as keybed input but rejected
+  without an attack while the exact shared range error is painted in the
+  keybed status, key 0 remains playable at octave -1, and shared keybed
+  geometry omits out-of-range keys rather than presenting inert targets.
+  Octave changes and rejected keys emit no host automation, patch mutation or
+  undo/edit publication;
 - editor audition velocity accents: the touch surface's Soft/Hard selections
   are keyboard-focusable editor-local controls. Opening the Audition page
   focuses the touch key control, Tab/Shift+Tab traverses key, velocity, Soft,

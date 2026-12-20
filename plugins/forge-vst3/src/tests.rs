@@ -20351,6 +20351,67 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let octave_range = exercise_keybed_octave_range_contract();
+        assert!(
+            octave_range.octave_step_no_event_exact
+                && octave_range.transposed_attack_order_exact
+                && octave_range.pinned_release_order_exact
+                && octave_range.transposed_release_lanes_exact
+                && octave_range.high_octave_clamped_exact
+                && octave_range.high_endpoint_valid_note_exact
+                && octave_range.high_out_of_range_rejected_exact
+                && octave_range.explicit_clipping_visible_exact
+                && octave_range.high_endpoint_release_exact
+                && octave_range.low_octave_clamped_exact
+                && octave_range.low_endpoint_zero_exact
+                && octave_range.geometry_clipped_exact
+                && octave_range.patch_unchanged
+                && octave_range.host_event_count == 0,
+            "report keybed octave-range case failed: {octave_range:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "keybed_octave_shift_noteoff_identity_midi_endpoints",
+            "octave_controls": "Z/X step the editor-local keybed base octave; octave changes affect subsequent attacks only",
+            "octave_step_no_event_exact": octave_range.octave_step_no_event_exact,
+            "transposition_witness": "physical A attacks key 60 at octave 4, X moves the base octave to 5, physical S attacks subsequent key 74, and both releases use their captured token/key/note identity",
+            "transposed_attack_order_exact": octave_range.transposed_attack_order_exact,
+            "pinned_release_order_exact": octave_range.pinned_release_order_exact,
+            "transposed_release_lanes_exact": octave_range.transposed_release_lanes_exact,
+            "high_octave": 9,
+            "high_octave_clamped_exact": octave_range.high_octave_clamped_exact,
+            "high_endpoint_valid_note_exact": octave_range.high_endpoint_valid_note_exact,
+            "high_endpoint_valid_key": 127,
+            "high_out_of_range_key": "physical H at base octave 9 would be key 128 and is rejected without an attack",
+            "high_out_of_range_rejected_exact": octave_range.high_out_of_range_rejected_exact,
+            "explicit_clipping_visible_exact": octave_range.explicit_clipping_visible_exact,
+            "explicit_clipping_text": "Forge physical key H is outside the MIDI key range at octave 9",
+            "high_endpoint_release_exact": octave_range.high_endpoint_release_exact,
+            "low_octave": -1,
+            "low_octave_clamped_exact": octave_range.low_octave_clamped_exact,
+            "low_endpoint_key": 0,
+            "low_endpoint_zero_exact": octave_range.low_endpoint_zero_exact,
+            "geometry_clipped_exact": octave_range.geometry_clipped_exact,
+            "geometry_witness": "expanded octave-9 shared keybed geometry contains exactly five white keys through key 127 and three black keys through key 126; out-of-range keys are absent rather than inert-looking targets",
+            "patch_unchanged": octave_range.patch_unchanged,
+            "host_event_count": octave_range.host_event_count,
+            "comparison": "exact VST3 user-range note identities on channel 15 preserve note-on pitch/token through octave transposition, while physical attacks beyond the MIDI endpoint remain consumed as keybed input, paint the exact shared clipping error and publish no event; octave controls emit no host automation, patch mutation or undo/edit publication",
+            "passed": octave_range.octave_step_no_event_exact
+                && octave_range.transposed_attack_order_exact
+                && octave_range.pinned_release_order_exact
+                && octave_range.transposed_release_lanes_exact
+                && octave_range.high_octave_clamped_exact
+                && octave_range.high_endpoint_valid_note_exact
+                && octave_range.high_out_of_range_rejected_exact
+                && octave_range.explicit_clipping_visible_exact
+                && octave_range.high_endpoint_release_exact
+                && octave_range.low_octave_clamped_exact
+                && octave_range.low_endpoint_zero_exact
+                && octave_range.geometry_clipped_exact
+                && octave_range.patch_unchanged
+                && octave_range.host_event_count == 0,
+            "max_abs_difference": 0.0
+        }));
+
         let velocity_accents = validate_audition_velocity_accents();
         assert!(
             velocity_accents.focus_path_exact
@@ -25778,6 +25839,24 @@ struct LfoCompactCycleValidation {
     shared_cycle_help_explicit: bool,
 }
 
+#[derive(Debug)]
+struct KeybedOctaveRangeValidation {
+    octave_step_no_event_exact: bool,
+    transposed_attack_order_exact: bool,
+    pinned_release_order_exact: bool,
+    transposed_release_lanes_exact: bool,
+    high_octave_clamped_exact: bool,
+    high_endpoint_valid_note_exact: bool,
+    high_out_of_range_rejected_exact: bool,
+    explicit_clipping_visible_exact: bool,
+    high_endpoint_release_exact: bool,
+    low_octave_clamped_exact: bool,
+    low_endpoint_zero_exact: bool,
+    geometry_clipped_exact: bool,
+    patch_unchanged: bool,
+    host_event_count: usize,
+}
+
 struct KeybedEditorValidation {
     host_overlap_independent: bool,
     pointer_owner_independent: bool,
@@ -26167,6 +26246,282 @@ fn validate_lfo_compact_cycle_spoken_preview() -> LfoCompactCycleValidation {
 #[cfg(not(target_os = "linux"))]
 fn validate_lfo_compact_cycle_spoken_preview() -> LfoCompactCycleValidation {
     unreachable!("native LFO compact-cycle validation is Linux-only")
+}
+
+fn exercise_keybed_octave_range_contract() -> KeybedOctaveRangeValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        rig.recorder.0.borrow_mut().clear();
+        let patch_before = rig.plugin.control.lock().unwrap().patch_json.clone();
+        let view = recording_editor(&rig.plugin);
+        view.test_open_audition_page();
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut size = ViewRect {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 532,
+        };
+        assert_eq!(view_ptr.onSize(&mut size), kResultOk);
+
+        let x_step_exact = view_ptr.onKeyDown(u16::from(b'x'), 0, 0) == kResultOk
+            && view.test_keybed_state().0 == 5
+            && rig.plugin.audition_router.test_pending_len() == 0;
+        let z_step_exact = view_ptr.onKeyDown(u16::from(b'z'), 0, 0) == kResultOk
+            && view.test_keybed_state().0 == 4
+            && rig.plugin.audition_router.test_pending_len() == 0;
+        let octave_step_no_event_exact = x_step_exact
+            && z_step_exact
+            && rig.recorder.0.borrow().is_empty();
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'x'), 0, 0), kResultOk);
+        assert_eq!(view.test_keybed_state().0, 5);
+        assert_eq!(
+            rig.plugin.audition_router.test_pending_len(),
+            1,
+            "octave transposition itself must publish no note event"
+        );
+        assert_eq!(view_ptr.onKeyDown(u16::from(b's'), 0, 0), kResultOk);
+        let attack_commands = rig.plugin.audition_router.test_pending_commands();
+        let mut attack_tokens = (0, 0);
+        let transposed_attack_order_exact = match attack_commands.as_slice() {
+            [
+                audition::AuditionCommand::NoteOn {
+                    token: first_token,
+                    key: 60,
+                    note_id: -1000,
+                    ..
+                },
+                audition::AuditionCommand::NoteOn {
+                    token: second_token,
+                    key: 74,
+                    note_id: -1001,
+                    ..
+                },
+            ] => {
+                attack_tokens = (*first_token, *second_token);
+                first_token != second_token
+            }
+            _ => false,
+        };
+        assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+        assert_eq!(view_ptr.onKeyUp(u16::from(b's'), 0, 0), kResultOk);
+        let transposed_commands = rig.plugin.audition_router.test_pending_commands();
+        let pinned_release_order_exact = matches!(
+            transposed_commands.as_slice(),
+            [
+                audition::AuditionCommand::NoteOn {
+                    token: on_a,
+                    key: 60,
+                    note_id: -1000,
+                    ..
+                },
+                audition::AuditionCommand::NoteOn {
+                    token: on_s,
+                    key: 74,
+                    note_id: -1001,
+                    ..
+                },
+                audition::AuditionCommand::NoteOff {
+                    token: off_a,
+                    key: 60,
+                    note_id: -1000,
+                },
+                audition::AuditionCommand::NoteOff {
+                    token: off_s,
+                    key: 74,
+                    note_id: -1001,
+                },
+            ] if *on_a == attack_tokens.0
+                && *on_s == attack_tokens.1
+                && *off_a == attack_tokens.0
+                && *off_s == attack_tokens.1
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        let transposed_release_lanes_exact = audition_lane_note_ids(&rig.plugin, 60).is_empty()
+            && audition_lane_note_ids(&rig.plugin, 74).is_empty();
+
+        let mut high_steps_exact = true;
+        for expected in 6..=9_i8 {
+            high_steps_exact &= view_ptr.onKeyDown(u16::from(b'x'), 0, 0) == kResultOk
+                && view.test_keybed_state().0 == expected;
+        }
+        let high_clamp_result = view_ptr.onKeyDown(u16::from(b'x'), 0, 0);
+        let high_octave_clamped_exact = high_steps_exact
+            && high_clamp_result == kResultOk
+            && view.test_keybed_state().0 == 9
+            && rig.plugin.audition_router.test_pending_len() == 0;
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'g'), 0, 0), kResultOk);
+        let high_on_commands = rig.plugin.audition_router.test_pending_commands();
+        let mut high_token = 0;
+        let high_endpoint_valid_note_exact = match high_on_commands.as_slice() {
+            [audition::AuditionCommand::NoteOn {
+                token,
+                key: 127,
+                velocity: 100,
+                note_id: -1000,
+            }] => {
+                high_token = *token;
+                true
+            }
+            _ => false,
+        };
+        let high_reject_result = view_ptr.onKeyDown(u16::from(b'h'), 0, 0);
+        let high_reject_keyup_result = view_ptr.onKeyUp(u16::from(b'h'), 0, 0);
+        let high_out_of_range_rejected_exact = high_reject_result == kResultOk
+            && high_reject_keyup_result == kResultOk
+            && rig.plugin.audition_router.test_pending_len() == 1
+            && view.test_keybed_state().2 == 1;
+        let explicit_clipping_visible_exact = view.test_paint_has_text(
+            "Forge physical key H is outside the MIDI key range at octave 9",
+        );
+        assert_eq!(view_ptr.onKeyUp(u16::from(b'g'), 0, 0), kResultOk);
+        let high_commands = rig.plugin.audition_router.test_pending_commands();
+        let high_endpoint_release_exact = matches!(
+            high_commands.as_slice(),
+            [
+                audition::AuditionCommand::NoteOn {
+                    token: on,
+                    key: 127,
+                    note_id: -1000,
+                    ..
+                },
+                audition::AuditionCommand::NoteOff {
+                    token: off,
+                    key: 127,
+                    note_id: -1000,
+                },
+            ] if *on == high_token && *off == high_token
+        );
+        let _ = process(&rig.processor, null_mut(), 64);
+        let high_endpoint_release_exact = high_endpoint_release_exact
+            && audition_lane_note_ids(&rig.plugin, 127).is_empty();
+
+        let mut low_steps_exact = true;
+        for expected in (-1..=8_i8).rev() {
+            low_steps_exact &= view_ptr.onKeyDown(u16::from(b'z'), 0, 0) == kResultOk
+                && view.test_keybed_state().0 == expected;
+        }
+        let low_clamp_result = view_ptr.onKeyDown(u16::from(b'z'), 0, 0);
+        let low_octave_clamped_exact = low_steps_exact
+            && low_clamp_result == kResultOk
+            && view.test_keybed_state().0 == -1
+            && rig.plugin.audition_router.test_pending_len() == 0;
+
+        assert_eq!(view_ptr.onKeyDown(u16::from(b'a'), 0, 0), kResultOk);
+        let low_on_commands = rig.plugin.audition_router.test_pending_commands();
+        let mut low_token = 0;
+        let low_attack_exact = match low_on_commands.as_slice() {
+            [audition::AuditionCommand::NoteOn {
+                token,
+                key: 0,
+                velocity: 100,
+                note_id: -1000,
+            }] => {
+                low_token = *token;
+                true
+            }
+            _ => false,
+        };
+        assert_eq!(view_ptr.onKeyUp(u16::from(b'a'), 0, 0), kResultOk);
+        let low_commands = rig.plugin.audition_router.test_pending_commands();
+        let low_endpoint_zero_exact = low_attack_exact
+            && matches!(
+                low_commands.as_slice(),
+                [
+                    audition::AuditionCommand::NoteOn {
+                        token: on,
+                        key: 0,
+                        note_id: -1000,
+                        ..
+                    },
+                    audition::AuditionCommand::NoteOff {
+                        token: off,
+                        key: 0,
+                        note_id: -1000,
+                    },
+                ] if *on == low_token && *off == low_token
+            );
+        let _ = process(&rig.processor, null_mut(), 64);
+        let low_endpoint_zero_exact = low_endpoint_zero_exact
+            && audition_lane_note_ids(&rig.plugin, 0).is_empty();
+
+        let high_required = rizz_vm::forge::keybed::keybed_required_height(640., 9)
+            .expect("high keybed geometry must be valid");
+        let high_frame = rizz_vm::forge::keybed::keybed_frame(640., high_required, 9)
+            .expect("high keybed frame must be valid");
+        let geometry_clipped_exact = high_frame.white_keys.len() == 5
+            && high_frame.black_keys.len() == 3
+            && high_frame
+                .white_keys
+                .iter()
+                .chain(&high_frame.black_keys)
+                .all(|key| key.key <= 127)
+            && high_frame
+                .white_keys
+                .iter()
+                .map(|key| key.key)
+                .max()
+                == Some(127)
+            && high_frame
+                .black_keys
+                .iter()
+                .map(|key| key.key)
+                .max()
+                == Some(126);
+
+        let patch_unchanged = rig.plugin.control.lock().unwrap().patch_json == patch_before;
+        let host_event_count = rig.recorder.0.borrow().len();
+        let validation = KeybedOctaveRangeValidation {
+            octave_step_no_event_exact,
+            transposed_attack_order_exact,
+            pinned_release_order_exact,
+            transposed_release_lanes_exact,
+            high_octave_clamped_exact,
+            high_endpoint_valid_note_exact,
+            high_out_of_range_rejected_exact,
+            explicit_clipping_visible_exact,
+            high_endpoint_release_exact,
+            low_octave_clamped_exact,
+            low_endpoint_zero_exact,
+            geometry_clipped_exact,
+            patch_unchanged,
+            host_event_count,
+        };
+        let _ = view_ptr.removed();
+        rig.shutdown();
+        validation
+    }
+}
+
+#[test]
+fn keybed_octave_shift_preserves_noteoff_identity_and_clips_midi_endpoints() {
+    let validation = exercise_keybed_octave_range_contract();
+    assert!(
+        validation.octave_step_no_event_exact
+            && validation.transposed_attack_order_exact
+            && validation.pinned_release_order_exact
+            && validation.transposed_release_lanes_exact
+            && validation.high_octave_clamped_exact
+            && validation.high_endpoint_valid_note_exact
+            && validation.high_out_of_range_rejected_exact
+            && validation.explicit_clipping_visible_exact
+            && validation.high_endpoint_release_exact
+            && validation.low_octave_clamped_exact
+            && validation.low_endpoint_zero_exact
+            && validation.geometry_clipped_exact
+            && validation.patch_unchanged
+            && validation.host_event_count == 0,
+        "keybed octave range contract failed: {validation:?}"
+    );
 }
 
 #[cfg(target_os = "linux")]

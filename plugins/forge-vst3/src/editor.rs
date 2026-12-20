@@ -610,6 +610,7 @@ struct EditorViewState {
     keybed_slots: [Option<(KeybedHoldToken, u8, i32, usize)>; AUDITION_MANUAL_SLOTS],
     keybed_pointer_captured: bool,
     keybed_physical_pressed: u32,
+    keybed_error: Option<String>,
     audition_slots: [Option<(AuditionHoldToken, u8, i32, usize)>; AUDITION_MANUAL_SLOTS],
     audition_pointer_hold: Option<AuditionHoldToken>,
     audition_latched_hold: Option<AuditionHoldToken>,
@@ -1646,6 +1647,7 @@ impl EditorView {
                 keybed_slots: std::array::from_fn(|_| None),
                 keybed_pointer_captured: false,
                 keybed_physical_pressed: 0,
+                keybed_error: None,
                 audition_slots: std::array::from_fn(|_| None),
                 audition_pointer_hold: None,
                 audition_latched_hold: None,
@@ -2612,13 +2614,17 @@ impl EditorView {
 
     fn keybed_step_octave(&self, delta: i8) -> bool {
         let mut state = self.state.lock().unwrap();
-        if delta < 0 {
+        let changed = if delta < 0 {
             state.keybed.octave_down()
         } else if delta > 0 {
             state.keybed.octave_up()
         } else {
             false
+        };
+        if changed {
+            state.keybed_error = None;
         }
+        changed
     }
 
     fn keybed_step_velocity(&self, delta: i16) -> bool {
@@ -2647,13 +2653,26 @@ impl EditorView {
         if self.state.lock().unwrap().keybed_physical_pressed & bit != 0 {
             return true;
         }
+        let physical_note_error = {
+            let state = self.state.lock().unwrap();
+            state.keybed.physical_note(physical).err()
+        };
+        if let Some(error) = physical_note_error {
+            self.state.lock().unwrap().keybed_error = Some(error);
+            self.refresh_visual();
+            return true;
+        }
         if self
             .keybed_transact(|keybed| keybed.press_physical(physical))
             .is_none()
         {
             return false;
         }
-        self.state.lock().unwrap().keybed_physical_pressed |= bit;
+        {
+            let mut state = self.state.lock().unwrap();
+            state.keybed_physical_pressed |= bit;
+            state.keybed_error = None;
+        }
         self.refresh_visual();
         true
     }
@@ -2661,7 +2680,7 @@ impl EditorView {
     fn keybed_physical_key_up(&self, physical: KeybedPhysicalKey) -> bool {
         let bit = keybed_physical_bit(physical);
         if self.state.lock().unwrap().keybed_physical_pressed & bit == 0 {
-            return false;
+            return true;
         }
         if self
             .keybed_transact(|keybed| Ok(keybed.release_physical(physical)))
@@ -2722,14 +2741,14 @@ impl EditorView {
                 if changed {
                     self.refresh_visual();
                 }
-                changed
+                true
             }
             'x' => {
                 let changed = self.keybed_step_octave(1);
                 if changed {
                     self.refresh_visual();
                 }
-                changed
+                true
             }
             'c' => {
                 let changed = self.keybed_step_velocity(-1);
@@ -3856,6 +3875,7 @@ impl EditorView {
         commands: &mut Vec<PaintCommand>,
         touch: &AuditionTouch,
         keybed: &Keybed,
+        keybed_error: Option<&str>,
         geometry: AuditionSectionGeometry,
         focused: bool,
         focused_control: usize,
@@ -4076,12 +4096,15 @@ impl EditorView {
             }
         }
         let keybed_status = logical_offset_rect(keybed_visual.frame.status_bounds, keybed_origin);
+        let keybed_status_text = keybed_error.unwrap_or(keybed_visual.status_text.as_str());
         push_left_text(
             commands,
-            &clipped_text(&keybed_visual.status_text, keybed_status.width - 8., 7.5),
+            &clipped_text(keybed_status_text, keybed_status.width - 8., 7.5),
             LogicalPoint::new(keybed_status.x + 4., keybed_status.y + 2.),
             7.5,
-            if keybed_visual.held_count > 0 {
+            if keybed_error.is_some() {
+                0x00e0_6155
+            } else if keybed_visual.held_count > 0 {
                 0x00b7_95ff
             } else {
                 0x0072_7f89
@@ -6699,9 +6722,13 @@ impl EditorView {
         } else {
             None
         };
-        let (audition_touch, keybed) = {
+        let (audition_touch, keybed, keybed_error) = {
             let state = self.state.lock().unwrap();
-            (state.audition_touch.clone(), state.keybed.clone())
+            (
+                state.audition_touch.clone(),
+                state.keybed.clone(),
+                state.keybed_error.clone(),
+            )
         };
         // Read the revision before copying the meter. A concurrent update then
         // leaves the scene intentionally stale and the next timer repaints it;
@@ -7924,6 +7951,7 @@ impl EditorView {
                 &mut commands,
                 &audition_touch,
                 &keybed,
+                keybed_error.as_deref(),
                 geometry,
                 focused,
                 focused_control,
