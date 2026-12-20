@@ -284,6 +284,83 @@ mod tests {
     }
 
     #[test]
+    fn graphical_mixer_range_move_to_loop_preserves_log_edges_and_history() -> anyhow::Result<()> {
+        let (_dir, mut rt) = mixer()?;
+        rt.click("auto-param-2");
+        rt.settle_all();
+        let id = rt.state.song.doc().tracks()[0].id();
+        let point = |tick, value| MixPoint { tick, value };
+        // Four octaves over 30720 ticks: the shared boundary and end
+        // are one and three octaves up from the 400 Hz point.
+        let source = vec![point(120, 100.), point(7680, 400.), point(38400, 6400.)];
+        rt.update(|s, _| {
+            let ctl = &mut s.song.ctl;
+            ctl.set_loop(Some((15360, 30720)), false).unwrap();
+            ctl.replace_mix_points(
+                &ctl.project().clone(),
+                ctl.document_revision(),
+                id,
+                MixAutomationLane::Filter,
+                source.clone(),
+            )
+            .unwrap();
+        });
+        rt.settle_all();
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("auto-range");
+        rt.settle_all();
+        assert!(rt.elements().iter().any(|e| !e.exiting
+            && e.key.as_deref() == Some("range-move-preview")
+            && e.text.as_deref()
+                == Some("Move +15360 ticks · 15480 → 23040 · 3 boundary points added")));
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        // A fast edit followed by Undo restores the same Arc, but the
+        // old move intent is still stale. Reopen before applying it.
+        rt.update(|s, _| {
+            s.song.ctl.set_pan(id, 0.25).unwrap();
+            assert!(s.song.ctl.undo().unwrap());
+        });
+        rt.settle_all();
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some("range-move-loop") && e.disabled)
+        );
+        rt.click("range-back");
+        rt.settle_all();
+        rt.click("auto-range");
+        rt.settle_all();
+        rt.click("range-move-loop");
+        rt.settle_all();
+        let expected = vec![
+            point(0, 100.),
+            point(15360, 800.),
+            point(15480, 100.),
+            point(23040, 400.),
+            point(30720, 3200.),
+            point(38400, 6400.),
+        ];
+        assert_eq!(mix_points(&rt, 2), expected);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        let reopened = Controller::open(rt.state.song.ctl.save_copy()?, true)?;
+        assert_eq!(
+            Patch::read(reopened.project().track(id).unwrap())
+                .map_err(anyhow::Error::msg)?
+                .cutoff,
+            expected
+        );
+        assert_eq!(reopened.project().loop_range(), before.loop_range());
+        assert!(!reopened.project().loop_enabled());
+        rt.click("Undo");
+        rt.settle_all();
+        assert_eq!(mix_points(&rt, 2), source);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        Ok(())
+    }
+
+    #[test]
     fn graphical_mixer_range_to_loop_keeps_pickup_end_and_undo() -> anyhow::Result<()> {
         let (_dir, mut rt) = mixer()?;
         let id = rt.state.song.doc().tracks()[0].id();

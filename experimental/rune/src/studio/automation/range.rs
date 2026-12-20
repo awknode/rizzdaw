@@ -126,6 +126,7 @@ enum Action {
     Paste,
     Duplicate,
     ToLoop,
+    MoveToLoop,
     Move,
     Delete,
     Value,
@@ -137,6 +138,14 @@ struct LoopCopy {
     first: i64,
     last: i64,
     count: usize,
+}
+
+struct LoopMove {
+    bounds: Range<i64>,
+    shift: i64,
+    points: LoopCopy,
+    // One pair per edited span. Adjacent spans share a boundary.
+    guards: [Option<Point>; 4],
 }
 
 fn tick(field: &TextEdit) -> Result<i64> {
@@ -238,12 +247,12 @@ impl Editor {
     // The range can include silence before and after the selected points.
     // Reserve that whole duration, even when the last point would fit on its
     // own. An existing point exactly at the loop end belongs to the next bar.
-    fn loop_copy(&self) -> Result<LoopCopy> {
+    fn loop_target(&self) -> Result<LoopCopy> {
         ensure!(matches!(self.owner, Owner::Mix(_)), "Select a mixer lane");
         let (a, b) = self
             .snapshot
             .loop_range()
-            .context("Set a rehearsal loop to copy into")?;
+            .context("Set a destination rehearsal loop")?;
         let (start, end) = (a.get(), b.get());
         let bounds = self.bounds()?;
         ensure!(start >= 0 && end > start, "Invalid rehearsal loop");
@@ -266,10 +275,6 @@ impl Editor {
             "Loop already contains automation points"
         );
         let count = to - from;
-        ensure!(
-            self.source.len() + count <= 1024,
-            "Mixer lane point limit reached"
-        );
         // Each offset is strictly below the proven loop length.
         let mapped = |i: usize| start + (self.source[i].tick - bounds.start);
         Ok(LoopCopy {
@@ -280,8 +285,82 @@ impl Editor {
         })
     }
 
+    fn loop_copy(&self) -> Result<LoopCopy> {
+        let points = self.loop_target()?;
+        ensure!(
+            self.source.len() + points.count <= 1024,
+            "Mixer lane point limit reached"
+        );
+        Ok(points)
+    }
+
+    fn loop_move(&self) -> Result<LoopMove> {
+        let Owner::Mix(control) = self.owner else {
+            anyhow::bail!("Select a mixer lane")
+        };
+        let points = self.loop_target()?;
+        let bounds = self.bounds()?;
+        // Never silently split a selected attack into a stationary boundary
+        // plus a copy. The first edge needs room to anchor both envelopes.
+        ensure!(
+            points.first > points.start,
+            "Move needs a pickup · start the range before the first point"
+        );
+        let shift = points.start - bounds.start;
+        let mapped_end = bounds
+            .end
+            .checked_add(shift)
+            .context("Move exceeds timeline")?;
+        let mut edges = [bounds.start, bounds.end, points.start, mapped_end];
+        edges.sort_unstable();
+        let mut guards = [None; 4];
+        for (i, tick) in edges.into_iter().enumerate() {
+            if (i > 0 && edges[i - 1] == tick)
+                || self.source.binary_search_by_key(&tick, |p| p.tick).is_ok()
+            {
+                continue;
+            }
+            // Evaluate every boundary against the original lane, including
+            // logarithmic cutoff. A longer loop retains its unused suffix.
+            let value = mix::value_at(control.lane, &self.source, tick).context("Empty lane")?;
+            guards[i] = Some(Point {
+                tick,
+                value,
+                shape: Shape::Linear,
+            });
+        }
+        ensure!(
+            self.source.len() + guards.iter().flatten().count() <= 1024,
+            "No room for boundary points"
+        );
+        Ok(LoopMove {
+            bounds,
+            shift,
+            points,
+            guards,
+        })
+    }
+
     fn changed(&self, action: Action, copy: Option<&Phrase>) -> Result<Vec<Point>> {
         let mut output = self.source.clone();
+        if matches!(action, Action::MoveToLoop) {
+            let plan = self.loop_move()?;
+            for point in &mut output {
+                if plan.bounds.contains(&point.tick) {
+                    point.tick = point
+                        .tick
+                        .checked_add(plan.shift)
+                        .context("Move exceeds timeline")?;
+                }
+            }
+            output.extend(plan.guards.into_iter().flatten());
+            output.sort_unstable_by_key(|p| p.tick);
+            ensure!(
+                output.windows(2).all(|w| w[0].tick < w[1].tick),
+                "Move would merge points"
+            );
+            return Ok(output);
+        }
         let mut incoming;
         let destination;
         if matches!(action, Action::Paste) {
@@ -320,7 +399,7 @@ impl Editor {
                     }
                     bounds.start
                 }
-                Action::Copy | Action::Paste => anyhow::bail!("Invalid edit"),
+                Action::Copy | Action::Paste | Action::MoveToLoop => anyhow::bail!("Invalid edit"),
             };
         }
         let limit = if matches!(self.owner, Owner::Mix(_)) {
@@ -349,7 +428,10 @@ impl Editor {
 
     fn apply(&mut self, s: &mut Studio, action: Action) -> Result<()> {
         ensure!(
-            !s.lost && !s.automation.active() && Arc::ptr_eq(&self.snapshot, s.song.doc()),
+            !s.lost
+                && !s.automation.active()
+                && s.automation.drag.is_none()
+                && Arc::ptr_eq(&self.snapshot, s.song.doc()),
             "Project changed · return to graph and select again"
         );
         let selected = s.song.doc().tracks().get(s.track).map(|t| t.id());
@@ -452,27 +534,51 @@ impl Editor {
                 );
         }
         let mut can_copy_loop = false;
+        let mut can_move_loop = false;
         if let Owner::Mix(control) = self.owner {
-            let description =
-                if !control.matches_lane(s) || !Arc::ptr_eq(&self.snapshot, s.song.doc()) {
-                    "Project changed · return to graph and select again".to_owned()
-                } else {
-                    match self.loop_copy() {
-                        Ok(plan) => {
-                            can_copy_loop = true;
-                            format!(
-                                "Loop at {} · {} points · first tick {} · last tick {}",
-                                plan.start, plan.count, plan.first, plan.last
-                            )
-                        }
-                        Err(e) => e.to_string(),
+            let current = control.matches_lane(s)
+                && s.automation.drag.is_none()
+                && Arc::ptr_eq(&self.snapshot, s.song.doc());
+            let description = if !current {
+                "Project changed · return to graph and select again".to_owned()
+            } else {
+                match self.loop_copy() {
+                    Ok(plan) => {
+                        can_copy_loop = true;
+                        format!(
+                            "Loop at {} · {} points · first tick {} · last tick {}",
+                            plan.start, plan.count, plan.first, plan.last
+                        )
                     }
-                };
+                    Err(e) => e.to_string(),
+                }
+            };
             panel = panel.child(
                 p.label(description, 13., 550., p.dim)
                     .key("range-loop-preview")
                     .absolute(24. * u, 315. * u),
             );
+            if current {
+                let detail = match self.loop_move() {
+                    Ok(plan) => {
+                        can_move_loop = true;
+                        format!(
+                            "Move {:+} ticks · {} → {} · {} boundary points added",
+                            plan.shift,
+                            plan.points.first,
+                            plan.points.last,
+                            plan.guards.iter().flatten().count()
+                        )
+                    }
+                    Err(error) if can_copy_loop || self.loop_target().is_ok() => error.to_string(),
+                    Err(_) => String::new(),
+                };
+                panel = panel.child(
+                    p.label(detail, 13., 550., p.dim)
+                        .key("range-move-preview")
+                        .absolute(24. * u, 337. * u),
+                );
+            }
         }
         for (i, (key, label, action)) in [
             ("range-copy", "Copy", Action::Copy),
@@ -485,11 +591,12 @@ impl Editor {
             ("range-curve", "Curved", Action::Curve(Shape::Curved)),
             ("range-delete", "Delete points", Action::Delete),
             ("range-to-loop", "Copy to loop", Action::ToLoop),
+            ("range-move-loop", "Move to loop", Action::MoveToLoop),
         ]
         .into_iter()
         .filter(|(_, _, action)| match action {
             Action::Curve(_) => !matches!(self.owner, Owner::Mix(_)),
-            Action::ToLoop => matches!(self.owner, Owner::Mix(_)),
+            Action::ToLoop | Action::MoveToLoop => matches!(self.owner, Owner::Mix(_)),
             _ => true,
         })
         .enumerate()
@@ -509,7 +616,8 @@ impl Editor {
                 .disabled(
                     s.lost
                         || (matches!(action, Action::Paste) && s.automation_copy.is_none())
-                        || (matches!(action, Action::ToLoop) && !can_copy_loop),
+                        || (matches!(action, Action::ToLoop) && !can_copy_loop)
+                        || (matches!(action, Action::MoveToLoop) && !can_move_loop),
                 )
                 .absolute(
                     (24. + (i % 5) as f32 * 148.) * u,
@@ -633,6 +741,19 @@ mod tests {
             ctl.set_loop(Some(range), false)?;
             editor.snapshot = ctl.project().clone();
             assert_eq!(editor.changed(Action::ToLoop, None).is_ok(), valid);
+            assert_eq!(editor.changed(Action::MoveToLoop, None).is_ok(), valid);
+            if range == (0, 100) {
+                let plan = editor.loop_move()?;
+                assert_eq!((plan.shift, plan.points.first), (-100, 25));
+                assert_eq!(
+                    editor
+                        .changed(Action::MoveToLoop, None)?
+                        .iter()
+                        .map(|p| p.tick)
+                        .collect::<Vec<_>>(),
+                    [0, 25, 100, 200]
+                );
+            }
         }
         // A stationary point between the two boundaries blocks the copy
         // even when it does not coincide with the incoming point at 225.
@@ -641,7 +762,29 @@ mod tests {
             ..editor.source[0]
         });
         assert!(editor.loop_copy().is_err());
+        assert!(editor.loop_move().is_err());
         editor.source[1].tick = 300;
+        let moved = editor.changed(Action::MoveToLoop, None)?;
+        assert_eq!(
+            moved.iter().map(|p| p.tick).collect::<Vec<_>>(),
+            [100, 200, 225, 300]
+        );
+        editor.source[0].tick = 100;
+        assert!(editor.loop_move().is_err());
+        assert!(editor.loop_copy().is_ok());
+        editor.source[0].tick = 125;
+        // The move reserves two missing guards. It is independent of the
+        // copy's single incoming point and must fail before publication.
+        let saved = editor.source.clone();
+        let base = editor.source[1];
+        editor
+            .source
+            .extend((301..1322).map(|tick| Point { tick, ..base }));
+        assert!(editor.loop_move().is_err());
+        assert!(editor.loop_copy().is_ok());
+        editor.source.pop();
+        assert_eq!(editor.changed(Action::MoveToLoop, None)?.len(), 1024);
+        editor.source = saved;
         let mapped = editor.changed(Action::ToLoop, None)?;
         assert_eq!(
             mapped.iter().map(|p| p.tick).collect::<Vec<_>>(),
