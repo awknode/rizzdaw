@@ -26,6 +26,11 @@ pub struct Telemetry {
     pub position_ticks: i64,
     pub master: Option<MeterFrame>,
     pub tracks: HashMap<TrackId, MeterFrame>,
+    /// Advances once per drain that carried at least one engine meter frame.
+    /// Frames carry no sequence of their own, and the transport position
+    /// freezes when stopped, so this reception counter is the only honest
+    /// freshness key a consumer can dedupe measurements by.
+    pub meter_serial: u64,
     pub scope: Vec<f32>,
     pub null_audio: bool,
     pub device_lost: bool,
@@ -167,6 +172,7 @@ pub(super) struct Audio {
     project: PathBuf,
     master: Option<MeterFrame>,
     tracks: HashMap<TrackId, MeterFrame>,
+    meter_serial: u64,
     // Drop only after the engine, pinned plan and retire collector.
     pub(super) plugins: super::plugins::Rack,
 }
@@ -274,6 +280,7 @@ impl Audio {
             project: path.to_path_buf(),
             master: None,
             tracks: HashMap::new(),
+            meter_serial: 0,
             plugins: Default::default(),
         })
     }
@@ -413,13 +420,18 @@ impl Audio {
         status.block_size = backend.block_size;
         status.xrun_count = status.xrun_count.saturating_add(backend.xrun_count);
         status.fault_reset |= backend.fault_reset;
+        let mut fresh = false;
         while let Some(frame) = self.handle.pop_meter() {
+            fresh = true;
             match frame.target {
                 MeterTarget::Track(id) => {
                     self.tracks.insert(id, frame);
                 }
                 MeterTarget::Master => self.master = Some(frame),
             }
+        }
+        if fresh {
+            self.meter_serial = self.meter_serial.wrapping_add(1);
         }
         let mut scope = Vec::new();
         while let Some(sample) = self.handle.pop_scope() {
@@ -430,6 +442,7 @@ impl Audio {
             position_ticks,
             tracks: self.tracks.clone(),
             master: self.master,
+            meter_serial: self.meter_serial,
             scope,
             null_audio: !matches!(
                 self.io.as_ref().map(AudioIo::state),

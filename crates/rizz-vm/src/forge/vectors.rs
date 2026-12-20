@@ -4539,25 +4539,34 @@ pub struct PeakIndicatorVectorReport {
     pub narrow_width_rejected: bool,
     pub short_height_rejected: bool,
     pub initial_status: PeakIndicatorStatus,
+    pub initial_clipping: super::peak::ClippingHoldState,
+    pub initial_clipping_text: &'static str,
     pub initial_value_text: String,
     pub initial_reset_enabled: bool,
     pub quiet_status: PeakIndicatorStatus,
+    pub quiet_clipping: super::peak::ClippingHoldState,
+    pub quiet_clipping_text: &'static str,
     pub quiet_status_text: String,
     pub quiet_value_text: String,
     pub over_then_low_status: PeakIndicatorStatus,
+    pub over_then_low_clipping: super::peak::ClippingHoldState,
+    pub over_then_low_clipping_text: &'static str,
     pub over_then_low_value_text: String,
     pub over_latch_survives_lower_current: bool,
     pub reset_status: PeakIndicatorStatus,
+    pub reset_clipping: super::peak::ClippingHoldState,
     pub reset_status_text: String,
     pub reset_cleared_over_latch: bool,
     pub reset_does_not_hide_current_over: bool,
     pub reset_over_baseline_survives_quieter_input: bool,
     pub full_scale_status: PeakIndicatorStatus,
+    pub full_scale_clipping: super::peak::ClippingHoldState,
     pub full_scale_status_text: String,
     pub invalid_negative_rejected: bool,
     pub invalid_nonfinite_rejected: bool,
     pub invalid_input_preserved_state: bool,
     pub unavailable_after_mark: bool,
+    pub unavailable_clipping: super::peak::ClippingHoldState,
     pub unavailable_positions_zero: bool,
     pub current_left_position: f32,
     pub current_right_position: f32,
@@ -4606,6 +4615,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let quiet_status_text = quiet_view.status_text.clone();
     let quiet_value_text = quiet_view.value_text.clone();
     if quiet_status != PeakIndicatorStatus::WithinFullScale
+        || quiet_view.clipping != super::peak::ClippingHoldState::Idle
+        || quiet_view.clipping_text != "clip idle"
         || quiet_status_text != "held -6.0 dBFS · within full scale"
         || quiet_value_text != "now L -6.0 dBFS · R -12.0 dBFS · held -6.0 dBFS"
     {
@@ -4619,6 +4630,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let over_then_low = peak_indicator_view(&meter, 300., compact_height)?;
     let over_latch_survives_lower_current = over_then_low.status
         == PeakIndicatorStatus::OverFullScale
+        && over_then_low.clipping == super::peak::ClippingHoldState::Clipping
+        && over_then_low.clipping_text == "clip held"
         && over_then_low.value_text.contains("now L -12.0 dBFS")
         && over_then_low.value_text.contains("held +3.0 dBFS");
     if !over_latch_survives_lower_current {
@@ -4631,6 +4644,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     meter.reset_held();
     let reset_view = peak_indicator_view(&meter, 300., compact_height)?;
     let reset_cleared_over_latch = reset_view.status == PeakIndicatorStatus::WithinFullScale
+        && reset_view.clipping == super::peak::ClippingHoldState::Idle
         && reset_view.status_text == "held -12.0 dBFS · within full scale";
     if !reset_cleared_over_latch {
         return Err(format!(
@@ -4642,8 +4656,9 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     let mut current_over = OutputPeakMeter::default();
     current_over.observe(OutputLevelMeasurement::new(1.412_537_5, 1.)?)?;
     current_over.reset_held();
-    let reset_does_not_hide_current_over =
-        current_over.status() == PeakIndicatorStatus::OverFullScale;
+    let reset_does_not_hide_current_over = current_over.status()
+        == PeakIndicatorStatus::OverFullScale
+        && current_over.clipping_hold_state() == super::peak::ClippingHoldState::Clipping;
     if !reset_does_not_hide_current_over {
         return Err("reset incorrectly hid a currently over-range measurement".into());
     }
@@ -4660,6 +4675,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
     meter.observe(OutputLevelMeasurement::new(1., 1.)?)?;
     let full_scale_view = peak_indicator_view(&meter, 300., compact_height)?;
     if full_scale_view.status != PeakIndicatorStatus::AtFullScale
+        || full_scale_view.clipping != super::peak::ClippingHoldState::Idle
         || full_scale_view.status_text != "held +0.0 dBFS · at full scale"
     {
         return Err(format!(
@@ -4697,7 +4713,8 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
 
     meter.mark_unavailable();
     let unavailable_view = peak_indicator_view(&meter, 300., compact_height)?;
-    let unavailable_after_mark = unavailable_view.status == PeakIndicatorStatus::Unavailable;
+    let unavailable_after_mark = unavailable_view.status == PeakIndicatorStatus::Unavailable
+        && unavailable_view.clipping == super::peak::ClippingHoldState::Unavailable;
     let unavailable_positions_zero = unavailable_view.current_left_position == 0.
         && unavailable_view.current_right_position == 0.
         && unavailable_view.held_left_position == 0.
@@ -4709,6 +4726,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
 
     let display_bounds = [
         initial_compact.frame.title_bounds,
+        initial_compact.frame.clip_bounds,
         initial_compact.frame.status_bounds,
         initial_compact.frame.meter_bounds,
         initial_compact.frame.value_bounds,
@@ -4729,6 +4747,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         });
     let expanded_bounds = [
         initial_expanded.frame.title_bounds,
+        initial_expanded.frame.clip_bounds,
         initial_expanded.frame.status_bounds,
         initial_expanded.frame.meter_bounds,
         initial_expanded.frame.value_bounds,
@@ -4754,25 +4773,34 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         narrow_width_rejected,
         short_height_rejected,
         initial_status: initial_compact.status,
+        initial_clipping: initial_compact.clipping,
+        initial_clipping_text: initial_compact.clipping_text,
         initial_value_text: initial_compact.value_text.clone(),
         initial_reset_enabled: initial_compact.reset.enabled,
         quiet_status,
+        quiet_clipping: quiet_view.clipping,
+        quiet_clipping_text: quiet_view.clipping_text,
         quiet_status_text,
         quiet_value_text,
         over_then_low_status: over_then_low.status,
+        over_then_low_clipping: over_then_low.clipping,
+        over_then_low_clipping_text: over_then_low.clipping_text,
         over_then_low_value_text: over_then_low.value_text.clone(),
         over_latch_survives_lower_current,
         reset_status: reset_view.status,
+        reset_clipping: reset_view.clipping,
         reset_status_text: reset_view.status_text.clone(),
         reset_cleared_over_latch,
         reset_does_not_hide_current_over,
         reset_over_baseline_survives_quieter_input,
         full_scale_status: full_scale_view.status,
+        full_scale_clipping: full_scale_view.clipping,
         full_scale_status_text: full_scale_view.status_text.clone(),
         invalid_negative_rejected,
         invalid_nonfinite_rejected,
         invalid_input_preserved_state,
         unavailable_after_mark,
+        unavailable_clipping: unavailable_view.clipping,
         unavailable_positions_zero,
         current_left_position,
         current_right_position,
@@ -4782,7 +4810,7 @@ pub fn validate_peak_indicator_vectors() -> Result<PeakIndicatorVectorReport, St
         reset_enabled_after_observe: quiet_view.reset.enabled,
         compact_hit_geometry_valid,
         expanded_hit_geometry_valid,
-        measurement_contract: "linear host-measured output peak magnitudes; read-only presentation; no resonance threshold, gain change, audio callback or patch inference",
+        measurement_contract: "linear host-measured output peak magnitudes; read-only presentation; clipping hold is a measured-presentation latch; no resonance threshold, gain change, audio callback or patch inference",
     })
 }
 

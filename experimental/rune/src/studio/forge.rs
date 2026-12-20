@@ -88,6 +88,16 @@ pub(super) fn editing(s: &Studio) -> bool {
     s.forge.editor.is_some()
 }
 
+/// A prepared monitor instrument is installed for the open session: live
+/// input can sound at any moment independent of the transport, so meter
+/// telemetry and repaint cadence must treat the engine as audible.
+pub(super) fn monitor_live(s: &Studio) -> bool {
+    s.forge
+        .editor
+        .as_ref()
+        .is_some_and(|editor| editor.keybed.live())
+}
+
 pub(super) fn pending(s: &Studio) -> bool {
     s.song.ctl.forge_edit_active() || s.forge.editor.as_ref().is_some_and(editor::Editor::dirty)
 }

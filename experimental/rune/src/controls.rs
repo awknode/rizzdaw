@@ -565,25 +565,25 @@ macro_rules! bind_rune_composite_control {
     }};
 }
 
-/// UI ballistics per stereo channel. Feed fresh linear peak and engine-windowed RMS;
-/// advance with zeroes when stopped. The latch clears only on acknowledgement.
+/// UI ballistics per stereo channel. Feed fresh linear peak and engine-windowed RMS.
+/// The moving bars are host display ballistics; held peaks, the over-range
+/// latch and measurement availability belong to the shared measured-peak
+/// contract: held means held until an explicit reset, never a time-dependent
+/// release, and unavailable measurement is identified rather than displayed
+/// as stale evidence.
 #[derive(Debug, Clone, Copy)]
 pub struct Meter {
     pub peak_db: [f32; 2],
-    pub hold_db: [f32; 2],
     pub rms_db: [f32; 2],
-    pub clipped: bool,
-    remaining: [f32; 2],
+    contract: rizz_vm::forge::peak::OutputPeakMeter,
 }
 
 impl Default for Meter {
     fn default() -> Self {
         Self {
             peak_db: [-60.0; 2],
-            hold_db: [-60.0; 2],
             rms_db: [-60.0; 2],
-            clipped: false,
-            remaining: [0.0; 2],
+            contract: rizz_vm::forge::peak::OutputPeakMeter::default(),
         }
     }
 }
@@ -602,23 +602,59 @@ impl Meter {
                 -60.0
             }
         };
+        if let Ok(measurement) = rizz_vm::forge::peak::OutputLevelMeasurement::new(peak[0], peak[1])
+        {
+            // Invalid input is rejected inside the contract without changing
+            // held evidence; neither path is a substitute for measurement.
+            let _ = self.contract.observe(measurement);
+        }
         for i in 0..2 {
             let p = db(peak[i]);
-            self.clipped |= p >= 0.0;
             self.peak_db[i] = p.max(self.peak_db[i] - dt * 20.0);
             self.rms_db[i] = db(rms[i]).max(self.rms_db[i] - dt * 20.0);
-            let fall = (dt - self.remaining[i]).max(0.0);
-            self.remaining[i] = (self.remaining[i] - dt).max(0.0);
-            self.hold_db[i] -= 20.0 * fall;
-            if p >= self.hold_db[i] {
-                self.hold_db[i] = p;
-                self.remaining[i] = 1.5;
-            }
         }
     }
 
-    pub fn acknowledge(&mut self) {
-        self.clipped = false;
+    /// Held peak per channel in dBFS, latching only upward until the explicit
+    /// reset. -60 is the display floor: no hold line is drawn at or below it.
+    pub fn hold_db(&self) -> [f32; 2] {
+        let db = |a: f32| {
+            if a.is_finite() && a > 0.0 {
+                (20.0 * a.log10()).max(-60.0)
+            } else {
+                -60.0
+            }
+        };
+        match self.contract.held() {
+            Some(held) => [db(held.left_peak), db(held.right_peak)],
+            None => [-60.0; 2],
+        }
+    }
+
+    /// Measured over-range since the last reset. Resetting while the current
+    /// measurement is itself over full scale truthfully remains latched.
+    pub fn clipped(&self) -> bool {
+        self.contract.over_range()
+    }
+
+    /// Whether the host is supplying measured output at all. Unavailable is
+    /// not silence: it must be identified, never displayed as a stale zero.
+    pub fn available(&self) -> bool {
+        self.contract.available()
+    }
+
+    /// The explicit user reset: clear held peaks and the over-range latch.
+    /// The current measurement becomes the new held baseline.
+    pub fn reset(&mut self) {
+        self.contract.reset_held();
+    }
+
+    /// Measurement is gone (device loss, fault reset): drop every trace so
+    /// nothing stale presents as current host evidence.
+    pub fn mark_unavailable(&mut self) {
+        self.contract.mark_unavailable();
+        self.peak_db = [-60.0; 2];
+        self.rms_db = [-60.0; 2];
     }
 }
 
@@ -868,20 +904,85 @@ mod tests {
     }
 
     #[test]
-    fn peak_release_and_hold_account_for_partial_frames_and_latch_until_ack() {
+    fn peak_bars_decay_but_held_peaks_latch_until_explicit_reset() {
         let mut m = Meter::default();
+        assert!(
+            !m.available(),
+            "no measurement yet is unavailable, not silence"
+        );
         m.update([1.0, 0.5], [std::f32::consts::FRAC_1_SQRT_2, 0.0], 0.0);
-        assert!(m.clipped);
+        assert!(m.available());
+        assert!(
+            !m.clipped(),
+            "exactly full scale is not over-range in the measured contract"
+        );
         assert!((m.rms_db[0] + 3.0103).abs() < 0.001);
         assert!((m.peak_db[1] + 6.0206).abs() < 0.001);
+        m.update([1.2, 0.5], [0.0; 2], 0.0);
+        let held_db = 20.0 * 1.2_f32.log10();
+        assert!(m.clipped(), "measured over-range latches");
         m.update([0.0; 2], [0.0; 2], 1.0);
-        assert_eq!((m.peak_db[0], m.hold_db[0]), (-20.0, 0.0));
+        assert!(
+            (m.peak_db[0] - (held_db - 20.0)).abs() < 0.001,
+            "moving bar decays 20 dB per second"
+        );
+        assert!(
+            (m.hold_db()[0] - held_db).abs() < 0.001,
+            "held peak never decays with time"
+        );
         m.update([0.0; 2], [0.0; 2], 0.75);
-        assert_eq!((m.peak_db[0], m.hold_db[0]), (-35.0, -5.0));
+        assert!((m.hold_db()[0] - held_db).abs() < 0.001);
         m.update([0.0; 2], [0.0; 2], 10.0);
-        assert_eq!(m.hold_db, [-60.0; 2]);
-        assert!(m.clipped);
-        m.acknowledge();
-        assert!(!m.clipped);
+        assert!(
+            (m.hold_db()[0] - held_db).abs() < 0.001,
+            "even long silence never releases the held measurement"
+        );
+        assert!(m.clipped(), "over-range latch survives silence");
+        m.reset();
+        assert!(!m.clipped(), "explicit reset clears the latch in silence");
+        assert_eq!(
+            m.hold_db()[0],
+            -60.0,
+            "reset in silence drops the held line to the floor"
+        );
+    }
+
+    #[test]
+    fn reset_during_an_ongoing_over_range_measurement_stays_truthful() {
+        let mut m = Meter::default();
+        m.update([1.4, 1.0], [0.0; 2], 0.0);
+        assert!(m.clipped());
+        m.reset();
+        // The contract resets the baseline to the current measurement: an
+        // ongoing over-range input must never read as cleared.
+        m.update([1.4, 1.0], [0.0; 2], 0.016);
+        assert!(
+            m.clipped(),
+            "reset while still clipping cannot hide the ongoing measurement"
+        );
+    }
+
+    #[test]
+    fn invalid_measurement_is_rejected_without_touching_held_evidence() {
+        let mut m = Meter::default();
+        m.update([0.5, 0.5], [0.0; 2], 0.0);
+        let held = m.hold_db();
+        m.update([f32::NAN, 0.9], [0.0; 2], 0.016);
+        assert_eq!(m.hold_db(), held, "NaN input never rewrites the latch");
+        m.update([-0.5, 0.9], [0.0; 2], 0.016);
+        assert_eq!(m.hold_db(), held, "negative input never rewrites the latch");
+    }
+
+    #[test]
+    fn mark_unavailable_drops_stale_evidence_until_measurement_resumes() {
+        let mut m = Meter::default();
+        m.update([1.0, 1.0], [0.5; 2], 0.0);
+        m.mark_unavailable();
+        assert!(!m.available());
+        assert!(!m.clipped(), "stale latch is not presented as current");
+        assert_eq!(m.hold_db(), [-60.0; 2]);
+        assert_eq!(m.peak_db, [-60.0; 2]);
+        m.update([0.25, 0.25], [0.0; 2], 0.016);
+        assert!(m.available(), "fresh measurement restores availability");
     }
 }

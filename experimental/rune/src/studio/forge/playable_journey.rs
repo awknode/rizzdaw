@@ -107,6 +107,102 @@ fn await_deadline(rt: &mut Runtime<Studio>, what: &str, ready: impl Fn(&Studio) 
     }
 }
 
+fn a11y_name(rt: &Runtime<Studio>, key: &str) -> Option<String> {
+    fn find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if node["key"].as_str() == Some(key) {
+            return Some(node);
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find(child, key))
+    }
+    let tree = rt.accessibility_json();
+    find(&tree, key).and_then(|node| node["name"].as_str().map(str::to_owned))
+}
+
+fn pump_for(rt: &mut Runtime<Studio>, millis: u64) {
+    let until = Instant::now() + Duration::from_millis(millis);
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(4));
+        rt.frame(0.01);
+    }
+}
+
+/// The mixer witness for measured peak hold: monitor input latches held peaks
+/// on the monitored track and the master, the holds never decay with time,
+/// and the strip's explicit reset is the only way they clear. Track mute
+/// silences the measured buses on the spot, so the reset witness never waits
+/// out an envelope tail.
+#[test]
+fn monitored_peak_hold_persists_until_explicit_reset_on_track_and_master() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("peak-hold", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    let track = rt.state.song.doc().tracks()[0].id();
+    let track_peak_key = format!("mix-peak-{track}");
+
+    let (x, y) = element_center(&rt, "forge-keybed-key-60");
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    // Let the monitored note latch real measured peaks, then show the mixer.
+    pump_for(&mut rt, 700);
+    rt.click("bottom-tab-mixer");
+    rt.frame(0.016);
+    pump_for(&mut rt, 500);
+
+    let mut holds = Vec::new();
+    for key in [&track_peak_key, &"mix-peak-master".to_string()] {
+        let label = a11y_name(&rt, key)
+            .unwrap_or_else(|| panic!("{key} must be mounted in the bottom mixer"));
+        assert!(
+            label.contains("peak hold and clip indicator: ") && label.contains("dBFS"),
+            "{key} must identify a measured held peak, got: {label}"
+        );
+        assert!(
+            !label.contains("no peak held"),
+            "{key} shows measured evidence while monitoring: {label}"
+        );
+        holds.push(label);
+    }
+
+    // Muting silences the measured post-fader buses immediately; the held
+    // peaks are latched evidence and must not follow the bars down.
+    rt.click(&format!("mix-mute-{track}"));
+    rt.frame(0.016);
+    pump_for(&mut rt, 2400);
+    for (key, before) in [&track_peak_key, &"mix-peak-master".to_string()]
+        .into_iter()
+        .zip(&holds)
+    {
+        let label = a11y_name(&rt, key).expect("peak row still mounted");
+        assert_eq!(
+            &label, before,
+            "{key} held peak must never decay with time or silence"
+        );
+    }
+
+    // The explicit reset is the one way out — and with the buses measuring
+    // silence it clears to the floor honestly.
+    for key in [&track_peak_key, &"mix-peak-master".to_string()] {
+        rt.click(key);
+        rt.frame(0.016);
+    }
+    pump_for(&mut rt, 300);
+    for key in [&track_peak_key, &"mix-peak-master".to_string()] {
+        let label = a11y_name(&rt, key).expect("peak row still mounted");
+        assert!(
+            label.contains("no peak held"),
+            "{key} must clear on the explicit reset, got: {label}"
+        );
+    }
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    drop(rt);
+    Ok(())
+}
+
 /// Show the instrument the way a musician does: click the Devices bottom tab
 /// in the arrangement. The docked surface presents one composite keyboard
 /// ring — Left/Right move between controls, Up/Down adjust the selected one —
@@ -121,6 +217,63 @@ fn show_devices(rt: &mut Runtime<Studio>) {
 fn patch_scalar(patch_json: &str, key: &str) -> Option<serde_json::Value> {
     let patch: serde_json::Value = serde_json::from_str(patch_json).ok()?;
     patch["set"].get(key).cloned()
+}
+
+fn element_center(rt: &Runtime<Studio>, key: &str) -> (f32, f32) {
+    let rect = rt
+        .elements()
+        .iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is mounted"))
+        .rect;
+    (rect[0] + rect[2] / 2., rect[1] + rect[3] / 2.)
+}
+
+/// A held monitored note is measured at the track's post-fader meter and at
+/// the master even while the transport is stopped. Direct audition output
+/// that bypasses those measured buses cannot satisfy this witness.
+#[test]
+fn keybed_monitor_peak_reaches_track_and_master_while_stopped() -> anyhow::Result<()> {
+    let preset = rizz_dsp::forge::presets::ALL[0].name;
+    let (_cleanup, source) = forge_project("monitor-meter", &[preset])?;
+    let mut rt = runtime(&source)?;
+    open_playable(&mut rt);
+    let track = rt.state.song.doc().tracks()[0].id();
+    assert!(!rt.state.playing, "fixture transport starts stopped");
+
+    let (x, y) = element_center(&rt, "forge-keybed-key-60");
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let measured = rt.state.frame.as_ref().is_some_and(|frame| {
+            let track_peak = frame
+                .tracks
+                .get(&track)
+                .is_some_and(|meter| meter.peak_l.max(meter.peak_r) > 0.001);
+            let master_peak = frame
+                .master
+                .is_some_and(|meter| meter.peak_l.max(meter.peak_r) > 0.001);
+            track_peak && master_peak
+        });
+        if measured {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for measured stopped monitor peaks: {:?}",
+            rt.state
+                .frame
+                .as_ref()
+                .map(|frame| (frame.tracks.get(&track), frame.master))
+        );
+        std::thread::sleep(Duration::from_millis(4));
+        rt.frame(0.01);
+    }
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    drop(rt);
+    Ok(())
 }
 
 fn open_playable(rt: &mut Runtime<Studio>) {

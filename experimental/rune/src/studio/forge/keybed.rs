@@ -64,6 +64,13 @@ impl State {
         &self.model
     }
 
+    /// A prepared monitor instrument is installed on the session's track:
+    /// live input can sound at any moment, so meter telemetry must keep
+    /// flowing even while the transport is stopped.
+    pub fn live(&self) -> bool {
+        self.ready
+    }
+
     /// Translate contract intents into monitor input events. Opens record
     /// their pitch/id pair first so a NoteOff in the very same batch still
     /// resolves exactly.
@@ -255,7 +262,15 @@ pub fn poll(s: &mut Studio, tx: &mut rune::Tx) -> bool {
         match result {
             Ok(mut voice) => {
                 voice.set_transport(bpm, 0, 0.);
-                match ctl.install_monitor(voice, rate) {
+                // Route through the session's own track: the measured bus
+                // carries the audition through inserts, fader, pan and mute
+                // exactly like scored material, so the track and master
+                // meters measure it even while the transport is stopped.
+                let installed = match &track {
+                    Some(track) => ctl.install_track_monitor(voice, rate, track),
+                    None => Err(anyhow::anyhow!("Instrument changed · play again")),
+                };
+                match installed {
                     Ok(()) => {
                         kb.ready = true;
                         // Pressed during loading? Never lose the attack:

@@ -469,34 +469,36 @@ fn roving_item(
 
 #[derive(Default)]
 struct Meters {
-    last: Option<(i64, Instant)>,
+    last: Option<(u64, Instant)>,
     buses: HashMap<Option<TrackId>, Meter>,
 }
 
 impl Meters {
     fn update(&mut self, frame: Option<&Telemetry>) {
         let Some(f) = frame.filter(|f| !f.device_lost && !f.status.fault_reset) else {
-            *self = Self::default();
+            // Measurement is gone, not silent: drop every stale trace and let
+            // the strips identify the signal as unavailable.
+            for meter in self.buses.values_mut() {
+                meter.mark_unavailable();
+            }
+            self.last = None;
             return;
         };
-        if !f.status.playing {
-            // The controller retains last measurements after stop. Clear the
-            // moving bars but keep clip latches until explicitly acknowledged.
-            if self.last.take().is_some() {
-                for meter in self.buses.values_mut() {
-                    meter.update([0.; 2], [0.; 2], 10.);
-                }
-            }
-            return;
+        if self
+            .last
+            .is_some_and(|(serial, _)| serial == f.meter_serial)
+        {
+            return; // e.g. a latch clear redrew before the next measurement
         }
-        let sample = f.status.position_samples;
-        if self.last.is_some_and(|(pos, _)| pos == sample) {
-            return; // e.g. a latch clear redrew the same playback frame
-        }
+        // Measurements flow whenever the engine runs, independent of the
+        // transport: live monitor input is measured on its track and the
+        // master while stopped, and silence is itself a measured zero that
+        // advances the bar decay. The serial is the only honest freshness
+        // key — the transport position freezes when the transport does.
         let now = Instant::now();
         let dt = self
             .last
-            .replace((sample, now))
+            .replace((f.meter_serial, now))
             .map_or(0., |(_, at)| (now - at).as_secs_f32());
         for (id, m) in f
             .tracks
@@ -1579,22 +1581,23 @@ fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tok
             },
         );
     }
+    let hold_db = meter.hold_db();
     for side in 0..2 {
         let x = x0 + side as f32 * (g.meter_w + g.meter_gap);
         shape = paint_meter_level(shape, g, side, meter.peak_db[side], 0.27, 0.0, t);
         shape = paint_meter_level(shape, g, side, meter.rms_db[side], 0.88, 1.0, t);
-        if meter.hold_db[side] > -60.0 {
-            let y = meter_y(meter.hold_db[side], top, height);
+        if hold_db[side] > -60.0 {
+            let y = meter_y(hold_db[side], top, height);
             shape = shape.rect([x - 0.5, y - 0.7, g.meter_w + 1.0, 1.4], t.text);
         }
     }
-    let clip_color = if meter.clipped {
+    let clip_color = if meter.clipped() {
         t.danger
     } else {
         t.stroke.alpha(0.55)
     };
     shape = shape.rounded_rect([x0 - 1.0, top - 6.0, pair_w + 2.0, 4.0], 1.5, clip_color);
-    if meter.clipped {
+    if meter.clipped() {
         shape = shape.line(
             [x0 + 2.0, top - 5.2],
             [x0 + pair_w - 2.0, top - 2.9],
@@ -3468,15 +3471,23 @@ fn strip(
         ));
     }
 
-    let peak = meter.hold_db[0].max(meter.hold_db[1]);
-    let value = if meter.clipped {
+    let hold_db = meter.hold_db();
+    let peak = hold_db[0].max(hold_db[1]);
+    let value = if !meter.available() {
+        "N/A".to_owned()
+    } else if meter.clipped() {
         "CLIP".to_owned()
     } else if peak > -60.0 {
         format!("{peak:+.1}")
     } else {
         "—".to_owned()
     };
-    let clear_label = if meter.clipped || peak > -60.0 {
+    let clear_label = if !meter.available() {
+        format!(
+            "{name} peak measurement unavailable · {}",
+            rizz_vm::forge::peak::ClippingHoldState::Unavailable.accessibility_caption()
+        )
+    } else if meter.clipped() || peak > -60.0 {
         format!("Clear {name} peak hold and clip indicator: {value} dBFS")
     } else {
         format!("Clear {name} peak hold and clip indicator: no peak held")
@@ -3490,7 +3501,7 @@ fn strip(
         .radius(3.0)
         .border(
             HAIRLINE,
-            if meter.clipped {
+            if meter.clipped() {
                 t.danger
             } else {
                 t.stroke.alpha(0.58)
@@ -3499,16 +3510,22 @@ fn strip(
         .fill(t.background.alpha(0.24))
         .hover_fill(t.text.alpha(0.04))
         .focus_ring(2.0, 1.0, t.text)
-        .help("Clear the peak-hold markers and acknowledge the clip indicator.")
+        .help(if meter.available() {
+            "Clear the peak-hold markers and acknowledge the clip indicator."
+        } else {
+            "Peak measurement is unavailable on this bus; there is nothing stale to clear."
+        })
         .child(
             row()
                 .center()
                 .gap(4.0)
                 .child(text("PK").font(MICRO).color(t.secondary))
-                .child(text(value).font(SMALL_NUMBER).color(if meter.clipped {
+                .child(text(value).font(SMALL_NUMBER).color(if meter.clipped() {
                     t.danger
-                } else {
+                } else if meter.available() {
                     t.text
+                } else {
+                    t.secondary
                 })),
         );
     if g.sections.peak_visible {
@@ -3516,7 +3533,9 @@ fn strip(
             roving_item(
                 s,
                 t.interactive_roving(clear).on_press(move |s: &mut Studio| {
-                    s.mix.meters.get_mut().buses.remove(&id);
+                    if let Some(meter) = s.mix.meters.get_mut().buses.get_mut(&id) {
+                        meter.reset();
+                    }
                 }),
                 MixerControlRow::Peak,
                 MixerControlItem::Peak { bus: id },
@@ -4340,30 +4359,132 @@ mod tests {
     }
 
     #[test]
-    fn acknowledgements_ignore_repeat_frames_and_stop_silences_bars() {
+    fn measurements_flow_while_stopped_and_repeat_serials_are_ignored() {
         let mut meters = Meters::default();
         let mut f = Telemetry::default();
-        f.status.playing = true;
+        // The transport never plays in this test: live monitor measurement
+        // must still reach the bus, because the engine measures regardless.
         f.master = Some(MeterFrame {
             target: MeterTarget::Master,
-            peak_l: 1.,
+            peak_l: 1.2,
             peak_r: 0.5,
             rms_l: 0.2,
             rms_r: 0.1,
         });
         meters.update(Some(&f));
-        assert!(meters.buses[&None].clipped);
+        assert!(
+            meters.buses[&None].clipped(),
+            "stopped transport never blocks measured over-range"
+        );
+        assert!(meters.buses[&None].peak_db[0] > -60.);
+        // A redraw of the same measurement batch is not a new measurement.
         meters.buses.remove(&None);
         meters.update(Some(&f));
-        assert!(meters.buses.is_empty());
-        f.status.position_samples += 2400;
+        assert!(
+            meters.buses.is_empty(),
+            "repeat serial must not resurrect the cleared bus"
+        );
+        // The next batch is fresh even though the position never advanced.
+        f.meter_serial += 1;
         meters.update(Some(&f));
-        f.status.playing = false;
+        assert!(meters.buses.contains_key(&None));
+        let before = meters.buses[&None].hold_db()[0];
+        assert!(before > -60., "peak hold latched without playback");
+        // Reset while the over-range measurement is current truthfully keeps
+        // the latch; once the measured input itself is clean, the same reset
+        // clears it. Silence never releases the hold on its own.
+        meters.buses.get_mut(&None).unwrap().reset();
+        assert!(
+            meters.buses[&None].clipped(),
+            "reset during an ongoing over-range measurement stays truthful"
+        );
+        f.meter_serial += 1;
+        f.master = Some(MeterFrame {
+            target: MeterTarget::Master,
+            peak_l: 0.,
+            peak_r: 0.,
+            rms_l: 0.,
+            rms_r: 0.,
+        });
         meters.update(Some(&f));
-        let m = meters.buses[&None];
-        assert!(m.clipped);
-        assert_eq!(m.peak_db, [-60.; 2]);
-        assert_eq!(m.rms_db, [-60.; 2]);
+        assert!(
+            meters.buses[&None].clipped(),
+            "the latch is sticky through measured silence"
+        );
+        assert_eq!(
+            meters.buses[&None].hold_db()[0],
+            before,
+            "held peak never decays"
+        );
+        meters.buses.get_mut(&None).unwrap().reset();
+        assert!(
+            !meters.buses[&None].clipped(),
+            "reset in measured silence clears the latch"
+        );
+    }
+
+    #[test]
+    fn unavailable_measurement_is_identified_on_the_peak_row() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        // Seed measured evidence first: the wipe must be a wipe, not a default.
+        {
+            let mut meters = rt.state.mix.meters.borrow_mut();
+            let mut meter = Meter::default();
+            meter.update([1.2, 1.2], [0.5, 0.5], 0.0);
+            meters.buses.insert(None, meter);
+        }
+        // Device loss: no telemetry reaches the strips at all.
+        rt.state.lost = true;
+        rt.state.frame = None;
+        rt.frame(0.016);
+        let tree = rt.accessibility_json();
+        let node = accessibility_node(&tree, "mix-peak-master").expect("master peak row mounted");
+        let label = node["name"].as_str().unwrap_or_default();
+        assert!(
+            label.contains("measurement unavailable"),
+            "unavailable measurement must be identified, not shown as silence: {label}"
+        );
+        assert!(
+            !label.contains("dBFS"),
+            "no stale held peak survives as current evidence: {label}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn device_loss_marks_buses_unavailable_instead_of_showing_stale_levels() {
+        let mut meters = Meters::default();
+        let mut f = Telemetry::default();
+        f.master = Some(MeterFrame {
+            target: MeterTarget::Master,
+            peak_l: 1.2,
+            peak_r: 0.5,
+            rms_l: 0.2,
+            rms_r: 0.1,
+        });
+        meters.update(Some(&f));
+        assert!(meters.buses[&None].available());
+        assert!(meters.buses[&None].clipped());
+        f.meter_serial += 1;
+        f.device_lost = true;
+        meters.update(Some(&f));
+        let meter = &meters.buses[&None];
+        assert!(
+            !meter.available(),
+            "loss is identified, not displayed as zero"
+        );
+        assert!(
+            !meter.clipped(),
+            "no stale latch survives as current evidence"
+        );
+        assert_eq!(meter.hold_db(), [-60.; 2]);
+        assert_eq!(meter.peak_db, [-60.; 2]);
+        // Recovery: fresh measurements repopulate availability on their own.
+        f.device_lost = false;
+        f.meter_serial += 1;
+        meters.update(Some(&f));
+        assert!(meters.buses[&None].available());
     }
 
     #[test]

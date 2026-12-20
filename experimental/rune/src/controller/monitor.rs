@@ -315,6 +315,9 @@ impl TrackMonitor for Routed<'_> {
 impl super::DocumentController {
     /// Match the immutable snapshot used by the preparation worker. The
     /// callback independently checks the actual installed track and slot.
+    /// Routing eligibility is the compiled Forge node the engine tap matches
+    /// by track and slot id; the live-midi print marker is the record
+    /// lineage's input format, not a monitor routing requirement.
     pub fn install_track_monitor(
         &mut self,
         instrument: Voice,
@@ -329,8 +332,7 @@ impl super::DocumentController {
         ensure!(
             self.project()
                 .track(track.id())
-                .is_some_and(|current| Arc::ptr_eq(current, track))
-                && rizz_engine::forge_score::live_midi(track),
+                .is_some_and(|current| Arc::ptr_eq(current, track)),
             "Instrument changed · play again"
         );
         let Some(slot) = track.native_instrument().filter(|slot| slot.enabled) else {
