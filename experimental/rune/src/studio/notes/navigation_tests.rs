@@ -332,6 +332,78 @@ fn step_gate_final_release_and_onset_pickup_preserve_performance() -> anyhow::Re
 }
 
 #[test]
+fn chord_stamp_inversion_carries_the_sounding_octave_and_rejects_overflow() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let clips = rt.state.song.doc().tracks()[0].clips();
+    let (from, to) = (clips[1].id(), clips[2].id());
+    rt.state
+        .song
+        .ctl
+        .trim_clip(to, rizz_core::edit::TrimEdge::End, -480)?;
+    rt.state.song.ctl.slip_clip(to, 360)?;
+    rt.state.notes.step_cursor = Some((from, 15360));
+    rt.state.notes.pitch_rows = Some(12);
+    rt.state.notes.step_key = Some(48);
+    rt.state.notes.stamp = Stamp::Major;
+    rt.state.notes.gate = Gate::Half;
+    rt.state.notes.new_velocity = Some(92);
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    rt.click("notes-inversion");
+    rt.frame(0.016);
+    assert_eq!(step_tones(&rt.state), [52, 55, 60]);
+    rt.update(|s, tx| {
+        s.notes.toolbar_cursor = Some("notes-inversion".into());
+        tx.focus("notes-toolbar", true);
+    });
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    // The raised third (64), not the chosen root, is held over the slip.
+    assert_eq!(step_tones(&rt.state), [55, 60, 64]);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    carry(&mut rt);
+    assert!(rt.state.notice.contains("occupied"));
+    assert_eq!(rt.state.clip, 1);
+    rt.update(|s, _| s.notes.step_key = Some(112));
+    rt.frame(0.016);
+    assert_eq!(step_tones(&rt.state), [119, 124, 128]);
+    carry(&mut rt);
+    assert_eq!(rt.state.clip, 1);
+    rt.update(|s, _| s.notes.step_key = Some(111));
+    rt.frame(0.016);
+    carry(&mut rt);
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    assert_eq!(history(&rt.state), depth);
+    for ghost in [
+        "notes-step-ghost",
+        "notes-step-ghost-123",
+        "notes-step-ghost-127",
+    ] {
+        assert!(rt.find(ghost).is_some(), "{ghost}");
+    }
+    let count = step_grid(&rt.state).notes.len();
+    rt.click("notes-step-insert");
+    rt.frame(0.016);
+    assert_eq!(
+        &step_grid(&rt.state).notes[count..],
+        &[118, 123, 127].map(|key| MidiNote {
+            key,
+            start: 360,
+            duration: 240,
+            velocity: 92
+        })
+    );
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 840)));
+    assert_eq!(history(&rt.state), (depth.0 + 1, 0));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn chord_stamp_checks_upper_tones_on_carry_and_inserts_exactly_once() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     let clips = rt.state.song.doc().tracks()[0].clips();

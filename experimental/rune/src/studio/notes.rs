@@ -85,6 +85,18 @@ fn max_low(rows: u8) -> u8 {
 const ZOOMS: [i64; 4] = [1, 2, 4, 8];
 
 impl Viewport {
+    // The played bass can sit above the pitch chosen as the root. Fit
+    // the sounding interval, even on a twelve-row roll at MIDI 127.
+    fn reveal_voicing(&mut self, bars: i64, rows: u8, tick: i64, tones: &[u8]) {
+        if let (Some(&bass), Some(&top)) = (tones.first(), tones.last())
+            && top <= 127
+            && top.saturating_sub(bass) < rows
+        {
+            self.reveal(bars, rows, tick, bass);
+            self.reveal(bars, rows, tick, top);
+        }
+    }
+
     fn start(self) -> i64 {
         self.bar * BAR
     }
@@ -166,6 +178,7 @@ pub struct State {
     /// Keyed by clip so switching clips never carries a foreign position.
     step_cursor: Option<(ClipId, i64)>,
     stamp: Stamp,
+    inversion: u8,
     /// Pitch of the next step-inserted note; `None` is middle C (60).
     step_key: Option<u8>,
     /// Cursor advance in ticks, always one of
@@ -453,6 +466,17 @@ enum Stamp {
 }
 
 impl Stamp {
+    // WI-INVERT-78. Rotate the lowest voices up one octave. Preserve
+    // overflow pitches here so stamp_fits rejects the entire voicing.
+    fn tones(self, root: u8, inversion: u8) -> Vec<u8> {
+        let offsets = self.shape().2;
+        let (raised, bass) = offsets.split_at(usize::from(inversion) % offsets.len());
+        bass.iter()
+            .map(|&i| root + i)
+            .chain(raised.iter().map(|&i| root + i + 12))
+            .collect()
+    }
+
     fn shape(self) -> (&'static str, &'static str, &'static [u8]) {
         match self {
             Self::Single => ("Off", "single note", &[0]),
@@ -464,6 +488,7 @@ impl Stamp {
 }
 
 fn cycle_stamp(s: &mut Studio) {
+    s.notes.inversion = 0;
     s.notes.stamp = match s.notes.stamp {
         Stamp::Single => Stamp::Major,
         Stamp::Major => Stamp::Minor,
@@ -471,17 +496,35 @@ fn cycle_stamp(s: &mut Studio) {
         Stamp::Dominant => Stamp::Single,
     };
     s.notice = format!("Step entry · {}", s.notes.stamp.shape().1);
+    reveal_stamp(s);
 }
 
 fn step_tones(s: &Studio) -> Vec<u8> {
-    let root = s.notes.step_key.unwrap_or(60);
     s.notes
         .stamp
-        .shape()
-        .2
-        .iter()
-        .map(|&offset| root.saturating_add(offset))
-        .collect()
+        .tones(s.notes.step_key.unwrap_or(60), s.notes.inversion)
+}
+
+fn reveal_stamp(s: &mut Studio) {
+    let Some(clip) = current(s) else { return };
+    let Ok(grid) = Controller::midi_grid(clip) else {
+        return;
+    };
+    let mut vp = viewport(s, clip, &grid);
+    vp.reveal_voicing(
+        grid.bars,
+        visible_rows(s),
+        step_tick(s, clip),
+        &step_tones(s),
+    );
+    s.notes.window = Some(vp);
+}
+
+fn cycle_inversion(s: &mut Studio) {
+    if s.notes.stamp != Stamp::Single {
+        s.notes.inversion = (s.notes.inversion + 1) % 3;
+        reveal_stamp(s);
+    }
 }
 
 /// Default to the first fully playable tick, including sub-tick source slips.
@@ -1025,6 +1068,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         ));
         items.push(("notes-chord".to_owned(), true));
         items.push(("notes-step-gate".to_owned(), true));
+        if tiers.key_controls && s.notes.stamp != Stamp::Single {
+            items.push(("notes-inversion".to_owned(), true));
+        }
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
     if !tiers.cramped {
@@ -1115,7 +1161,8 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let items = toolbar_model(s);
     if let Some(
         old @ ("notes-edge" | "notes-length" | "notes-step-back" | "notes-step-insert"
-        | "notes-chord" | "notes-step-gate" | "notes-scale" | "notes-scale-root"),
+        | "notes-chord" | "notes-step-gate" | "notes-inversion" | "notes-scale"
+        | "notes-scale-root"),
     ) = s.notes.toolbar_cursor.as_deref()
         && !items.iter().any(|(key, _)| key == old)
         && matches!(&event.key, rune::Key::Enter | rune::Key::Text(_))
@@ -1292,12 +1339,14 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         "notes-step-key-down" => {
             let key = s.notes.step_key.unwrap_or(60);
             s.notes.step_key = Some(key.saturating_sub(1));
+            reveal_stamp(s);
             tx.instant();
             true
         }
         "notes-step-key-up" => {
             let key = s.notes.step_key.unwrap_or(60);
             s.notes.step_key = Some((key + 1).min(127));
+            reveal_stamp(s);
             tx.instant();
             true
         }
@@ -1331,6 +1380,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-chord" => {
             cycle_stamp(s);
+            tx.instant();
+            true
+        }
+        "notes-inversion" => {
+            cycle_inversion(s);
             tx.instant();
             true
         }
@@ -2963,6 +3017,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         } else {
                             (key + 1).min(127)
                         });
+                        reveal_stamp(s);
                     })
                     .label(format!(
                         "Step pitch {}",
@@ -3053,17 +3108,23 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(516. * u, y - 36. * u),
         );
         let (face, name, _) = s.notes.stamp.shape();
+        let inversion = s.notes.inversion;
+        let chord_face = if inversion == 0 {
+            face.to_owned()
+        } else {
+            format!("{face} {inversion}")
+        };
         toolbar = toolbar.child(
             toolbar_wire(
                 p.control(
                     "notes-chord",
-                    face,
+                    &chord_face,
                     50.,
                     s.notes.stamp != Stamp::Single,
                     cycle_stamp,
                 )
                 .label(format!(
-                    "Chord: {name}. Cycle single note, major, minor and dominant seventh"
+                    "Chord: {name}, inversion {inversion}. Cycle single note, major, minor and dominant seventh in root position"
                 )),
                 "notes-chord",
                 cursor_key.as_deref() == Some("notes-chord"),
@@ -3077,6 +3138,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .label(format!("Gate {num}/{den} of the {step_duration} tick advance. Cycle full, three-quarter and half. O picks up the selected note onset.")),
             "notes-step-gate",cursor_key.as_deref()==Some("notes-step-gate"),p.accent,
         ).absolute(630.*u,y-36.*u));
+        if tiers.key_controls && s.notes.stamp != Stamp::Single {
+            let names = if tones.iter().any(|&key| key > 127) {
+                "Lower root".to_owned()
+            } else {
+                tones
+                    .iter()
+                    .copied()
+                    .map(pitch)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let position = match inversion {
+                0 => "Root",
+                1 => "First",
+                _ => "Second",
+            };
+            toolbar = toolbar.child(
+                toolbar_wire(
+                    p.control(
+                        "notes-inversion",
+                        &names,
+                        140.,
+                        inversion != 0,
+                        cycle_inversion,
+                    )
+                    .label(format!(
+                        "{position} voicing: {names}. Cycle root, first and second inversion"
+                    )),
+                    "notes-inversion",
+                    cursor_key.as_deref() == Some("notes-inversion"),
+                    p.accent,
+                )
+                .absolute(768. * u, y - 36. * u),
+            );
+        }
         let bar = cursor / BAR + 1;
         let beat = (cursor % BAR) / (BAR / 4) + 1;
         panel = panel.child(
@@ -3134,7 +3230,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     {
         let end = grid.bars * BAR;
         let enabled = |key: &str| items.iter().any(|(name, on)| name == key && *on);
-        let summary_x = if tiers.narrow { 16. } else { 768. } * u;
+        let summary_x = if tiers.narrow {
+            16.
+        } else if tiers.key_controls && s.notes.stamp != Stamp::Single {
+            916.
+        } else {
+            768.
+        } * u;
         let summary_w = (w - 314. * u - summary_x).max(0.);
         panel = panel.child(
             p.label(

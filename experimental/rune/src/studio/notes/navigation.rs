@@ -178,15 +178,10 @@ fn navigate(s: &mut Studio, forward: bool, hop: Hop, carry: Option<i64>) {
     let tick = carry.unwrap_or_else(|| step_tick(s, source).clamp(playable.start.min(end), end));
     window.clip = dest.id();
     let rows = visible_rows(s);
-    let root = s.notes.step_key.unwrap_or(60);
-    window.reveal(next.bars, rows, tick, root);
-    // A carried chord is already validated. With the root at the top row
-    // a root-only reveal hid every upper ghost while Insert wrote them all.
-    if carry.is_some()
-        && let Some(&highest) = step_tones(s).last()
-        && highest.saturating_sub(root) < rows
-    {
-        window.reveal(next.bars, rows, tick, highest);
+    if carry.is_some() {
+        window.reveal_voicing(next.bars, rows, tick, &step_tones(s));
+    } else {
+        window.reveal(next.bars, rows, tick, s.notes.step_key.unwrap_or(60));
     }
     let direction = if forward { "later" } else { "earlier" };
     let distance = if gap < 0 {
