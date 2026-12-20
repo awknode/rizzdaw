@@ -3381,6 +3381,27 @@ fn filter_response_section_vectors_cover_endpoints_peak_feedback_reset_and_resiz
     assert!(report.frequency_ruler_cancel_restored_opening_patch);
     assert!(report.frequency_ruler_off_edit_unavailable);
     assert!(report.frequency_ruler_contract.contains("scale-invariant"));
+    assert_eq!(report.frequency_rollback_case_count, 7);
+    assert!(report.frequency_rollback_cases_exact);
+    assert!(report.frequency_rollback_exact_opening_retained);
+    assert!(report.frequency_rollback_focus_escape_exact);
+    assert!(report.frequency_rollback_commit_noop_distinct);
+    assert!(report.frequency_rollback_host_replacement_wins);
+    assert!(report.frequency_rollback_views_nonmutating);
+    assert!(report.frequency_rollback_accessibility_explicit);
+    assert!(
+        report
+            .frequency_rollback_contract
+            .contains("incoming replacement of the cutoff state makes the gesture stale")
+    );
+    assert_eq!(
+        report.frequency_rollback_cases[2].end,
+        Some(control::ScalarGestureEnd::Commit { changed: false })
+    );
+    assert_eq!(
+        report.frequency_rollback_cases[3].end,
+        Some(control::ScalarGestureEnd::Commit { changed: true })
+    );
     assert_eq!(report.frequency_inspection_case_count, 12);
     assert!(report.frequency_inspection_cases_exact);
     assert_eq!(report.pair_interval_case_count, 12);

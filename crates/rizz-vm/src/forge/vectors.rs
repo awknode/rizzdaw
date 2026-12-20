@@ -45,11 +45,12 @@ use super::envelope::{
     envelope_adsr_required_height, envelope_adsr_view,
 };
 use super::filter::{
-    FilterDrag, FilterFrequencyEdit, FilterPairIntervalState, FilterResponseSectionView,
-    FilterResponseTaper, FrequencyInspectionState, filter_cutoff_axis_x_at_hz,
-    filter_cutoff_hz_at_axis_x, filter_cutoff_text_at_axis_x, filter_frequency_axis_travel,
-    filter_pair_interval, filter_pair_interval_view, filter_response_frame,
-    filter_response_required_height, filter1_response_view, frequency_inspection,
+    FilterDrag, FilterFrequencyEdit, FilterFrequencyRollbackState, FilterFrequencyRollbackStatus,
+    FilterPairIntervalState, FilterResponseSectionView, FilterResponseTaper,
+    FrequencyInspectionState, filter_cutoff_axis_x_at_hz, filter_cutoff_hz_at_axis_x,
+    filter_cutoff_text_at_axis_x, filter_frequency_axis_travel, filter_pair_interval,
+    filter_pair_interval_view, filter_response_frame, filter_response_required_height,
+    filter1_response_view, frequency_inspection,
 };
 use super::keybed::{
     Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedKeyMarker, KeybedKeyMarkerFrame,
@@ -2223,6 +2224,26 @@ pub struct FilterFrequencyScaleVector {
     pub travel: f64,
 }
 
+/// One exact cutoff-ruler rollback vector. `pre_end_state` is the serializable
+/// shared state observed after gesture input (and after host replacement for
+/// stale cases) but before the terminal commit/cancel/focus-escape routing.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterFrequencyRollbackVectorCase {
+    pub id: &'static str,
+    pub action: &'static str,
+    pub pre_end_state: FilterFrequencyRollbackState,
+    pub end: Option<ScalarGestureEnd>,
+    pub end_error: Option<String>,
+    pub input_error: Option<String>,
+    pub opening_patch_exact_final: bool,
+    pub final_wire: Value,
+    pub final_override_present: bool,
+    pub final_hz: Option<f64>,
+    pub host_replacement_preserved: Option<bool>,
+    pub rejection_nonmutating: Option<bool>,
+    pub rollback_state_view_nonmutating: bool,
+}
+
 /// One frequency-inspection vector case. Non-finite input is identified by
 /// `input` rather than serialized as a lossy floating-point value. Band and
 /// pitch fields are absent when inspection is unavailable.
@@ -2404,6 +2425,16 @@ pub struct FilterResponseVectorReport {
     pub frequency_ruler_cancel_restored_opening_patch: bool,
     pub frequency_ruler_off_edit_unavailable: bool,
     pub frequency_ruler_contract: &'static str,
+    pub frequency_rollback_case_count: usize,
+    pub frequency_rollback_cases_exact: bool,
+    pub frequency_rollback_exact_opening_retained: bool,
+    pub frequency_rollback_focus_escape_exact: bool,
+    pub frequency_rollback_commit_noop_distinct: bool,
+    pub frequency_rollback_host_replacement_wins: bool,
+    pub frequency_rollback_views_nonmutating: bool,
+    pub frequency_rollback_accessibility_explicit: bool,
+    pub frequency_rollback_contract: &'static str,
+    pub frequency_rollback_cases: Vec<FilterFrequencyRollbackVectorCase>,
     pub frequency_inspection_case_count: usize,
     pub frequency_inspection_cases_exact: bool,
     pub frequency_inspection_spoken_explicit: bool,
@@ -2546,6 +2577,193 @@ fn validate_cutoff_axis_mapping()
         wrong_key_rejected,
         filter2_matches_filter1,
     ))
+}
+
+#[derive(Clone, Copy)]
+enum FrequencyRollbackVectorEnd {
+    Commit,
+    Cancel,
+    FocusEscape,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn frequency_rollback_case(
+    target: Target,
+    id: &'static str,
+    action: &'static str,
+    opening_hz: Option<f64>,
+    movements: &[f64],
+    replacement_hz: Option<f64>,
+    input_after_replacement: bool,
+    end_kind: FrequencyRollbackVectorEnd,
+) -> Result<FilterFrequencyRollbackVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    if let Some(hz) = opening_hz {
+        draft.set_plain("filter1.cutoff", hz)?;
+    }
+    let opening_patch = draft.patch().clone();
+    let mut edit =
+        FilterFrequencyEdit::begin(&draft, 1).ok_or("frequency rollback edit unavailable")?;
+    for travel in movements {
+        edit.drag_axis(&mut draft, *travel)?;
+    }
+
+    let replacement_wire = if let Some(hz) = replacement_hz {
+        draft.set_plain("filter1.cutoff", hz)?;
+        Some(
+            ScalarControl::bind(&draft, "filter1.cutoff")
+                .ok_or("frequency replacement result missing")?
+                .value()
+                .clone(),
+        )
+    } else {
+        None
+    };
+
+    let mut input_error = None;
+    if input_after_replacement {
+        let before_input = draft.patch().clone();
+        match edit.drag_axis(&mut draft, 0.1) {
+            Ok(_) => return Err("stale frequency rollback accepted input".into()),
+            Err(error) => input_error = Some(error),
+        }
+        if draft.patch() != &before_input {
+            return Err("stale frequency rollback input mutated the patch".into());
+        }
+    }
+
+    let before_view_patch = draft.patch().clone();
+    let before_view_revision = draft.edit_revision();
+    let pre_end_state = edit.rollback_state(&draft)?;
+    let rollback_state_view_nonmutating =
+        draft.patch() == &before_view_patch && draft.edit_revision() == before_view_revision;
+    let before_end_patch = draft.patch().clone();
+    let end_result = match end_kind {
+        FrequencyRollbackVectorEnd::Commit => edit.commit(&mut draft),
+        FrequencyRollbackVectorEnd::Cancel => edit.cancel(&mut draft),
+        FrequencyRollbackVectorEnd::FocusEscape => edit.focus_escape(&mut draft),
+    };
+    let (end, end_error) = match end_result {
+        Ok(end) => (Some(end), None),
+        Err(error) => (None, Some(error)),
+    };
+    let rejection_nonmutating = end_error
+        .as_ref()
+        .map(|_| draft.patch() == &before_end_patch);
+    let final_control = ScalarControl::bind(&draft, "filter1.cutoff")
+        .ok_or("frequency rollback final control missing")?;
+    let final_wire = final_control.value().clone();
+    let final_override_present = draft.patch()["set"]
+        .as_object()
+        .is_some_and(|set| set.contains_key("filter1.cutoff"));
+    let final_hz = final_control.plain();
+    let host_replacement_preserved = replacement_wire
+        .as_ref()
+        .map(|wire| final_wire == *wire && end_error.is_some());
+    Ok(FilterFrequencyRollbackVectorCase {
+        id,
+        action,
+        pre_end_state,
+        end,
+        end_error,
+        input_error,
+        opening_patch_exact_final: draft.patch() == &opening_patch,
+        final_wire,
+        final_override_present,
+        final_hz,
+        host_replacement_preserved,
+        rejection_nonmutating,
+        rollback_state_view_nonmutating,
+    })
+}
+
+fn frequency_rollback_vector_case<'a>(
+    cases: &'a [FilterFrequencyRollbackVectorCase],
+    id: &str,
+) -> Result<&'a FilterFrequencyRollbackVectorCase, String> {
+    cases
+        .iter()
+        .find(|case| case.id == id)
+        .ok_or_else(|| format!("missing frequency rollback vector case {id}"))
+}
+
+fn validate_frequency_rollback_vectors(
+    target: Target,
+) -> Result<Vec<FilterFrequencyRollbackVectorCase>, String> {
+    [
+        frequency_rollback_case(
+            target,
+            "frequency-rollback-focus-escape-implicit",
+            "drag then host-routed focus escape",
+            None,
+            &[0.35],
+            None,
+            false,
+            FrequencyRollbackVectorEnd::FocusEscape,
+        ),
+        frequency_rollback_case(
+            target,
+            "frequency-rollback-cancel-explicit",
+            "drag then explicit cancellation",
+            Some(1500.),
+            &[-0.2],
+            None,
+            false,
+            FrequencyRollbackVectorEnd::Cancel,
+        ),
+        frequency_rollback_case(
+            target,
+            "frequency-rollback-noop-commit-exact-reversal",
+            "drag away, return exactly to the opening axis, then commit",
+            None,
+            &[0.35, 0.],
+            None,
+            false,
+            FrequencyRollbackVectorEnd::Commit,
+        ),
+        frequency_rollback_case(
+            target,
+            "frequency-rollback-changed-commit",
+            "drag then commit",
+            None,
+            &[0.35],
+            None,
+            false,
+            FrequencyRollbackVectorEnd::Commit,
+        ),
+        frequency_rollback_case(
+            target,
+            "frequency-rollback-host-replacement-cancel",
+            "drag, host replaces cutoff, then cancellation rejects",
+            None,
+            &[0.2],
+            Some(8800.),
+            false,
+            FrequencyRollbackVectorEnd::Cancel,
+        ),
+        frequency_rollback_case(
+            target,
+            "frequency-rollback-host-replacement-commit",
+            "drag, host replaces cutoff, then commit rejects",
+            None,
+            &[0.2],
+            Some(8800.),
+            false,
+            FrequencyRollbackVectorEnd::Commit,
+        ),
+        frequency_rollback_case(
+            target,
+            "frequency-rollback-host-replacement-input",
+            "drag, host replaces cutoff, then further input and commit reject",
+            None,
+            &[0.2],
+            Some(8800.),
+            true,
+            FrequencyRollbackVectorEnd::Commit,
+        ),
+    ]
+    .into_iter()
+    .collect()
 }
 
 fn drag_cutoff_endpoint(
@@ -3095,6 +3313,124 @@ pub fn validate_filter_response_vectors(
         return Err("filter frequency ruler scale endpoint/cancel mismatch".into());
     }
 
+    let frequency_rollback_cases = validate_frequency_rollback_vectors(target)?;
+    let rollback_focus = frequency_rollback_vector_case(
+        &frequency_rollback_cases,
+        "frequency-rollback-focus-escape-implicit",
+    )?;
+    let rollback_cancel = frequency_rollback_vector_case(
+        &frequency_rollback_cases,
+        "frequency-rollback-cancel-explicit",
+    )?;
+    let rollback_noop = frequency_rollback_vector_case(
+        &frequency_rollback_cases,
+        "frequency-rollback-noop-commit-exact-reversal",
+    )?;
+    let rollback_changed = frequency_rollback_vector_case(
+        &frequency_rollback_cases,
+        "frequency-rollback-changed-commit",
+    )?;
+    let rollback_replacement_cancel = frequency_rollback_vector_case(
+        &frequency_rollback_cases,
+        "frequency-rollback-host-replacement-cancel",
+    )?;
+    let rollback_replacement_commit = frequency_rollback_vector_case(
+        &frequency_rollback_cases,
+        "frequency-rollback-host-replacement-commit",
+    )?;
+    let rollback_replacement_input = frequency_rollback_vector_case(
+        &frequency_rollback_cases,
+        "frequency-rollback-host-replacement-input",
+    )?;
+    let frequency_rollback_case_count = frequency_rollback_cases.len();
+    let frequency_rollback_cases_exact = frequency_rollback_case_count == 7
+        && frequency_rollback_cases.iter().map(|case| case.id).eq([
+            "frequency-rollback-focus-escape-implicit",
+            "frequency-rollback-cancel-explicit",
+            "frequency-rollback-noop-commit-exact-reversal",
+            "frequency-rollback-changed-commit",
+            "frequency-rollback-host-replacement-cancel",
+            "frequency-rollback-host-replacement-commit",
+            "frequency-rollback-host-replacement-input",
+        ]);
+    let frequency_rollback_exact_opening_retained = rollback_focus.opening_patch_exact_final
+        && rollback_focus.final_wire == rollback_focus.pre_end_state.opening_wire
+        && rollback_focus.pre_end_state.opening_override.is_none()
+        && !rollback_focus.final_override_present
+        && rollback_cancel.opening_patch_exact_final
+        && rollback_cancel.final_wire == rollback_cancel.pre_end_state.opening_wire
+        && rollback_cancel.pre_end_state.opening_override.is_some()
+        && rollback_cancel.final_override_present
+        && rollback_noop.opening_patch_exact_final
+        && rollback_noop.final_wire == rollback_noop.pre_end_state.opening_wire
+        && rollback_noop.pre_end_state.opening_override.is_none()
+        && !rollback_noop.final_override_present;
+    let frequency_rollback_focus_escape_exact = rollback_focus.end
+        == Some(ScalarGestureEnd::Cancel { restored: true })
+        && rollback_focus.pre_end_state.status == FilterFrequencyRollbackStatus::Active
+        && rollback_focus.pre_end_state.commit_would_change == Some(true)
+        && rollback_focus.pre_end_state.cancel_would_restore == Some(true)
+        && rollback_focus
+            .pre_end_state
+            .focus_escape_is_host_cancellation
+        && rollback_focus
+            .pre_end_state
+            .accessibility_text
+            .contains("focus escape");
+    let frequency_rollback_commit_noop_distinct = rollback_noop.end
+        == Some(ScalarGestureEnd::Commit { changed: false })
+        && rollback_noop.opening_patch_exact_final
+        && rollback_noop.pre_end_state.commit_would_change == Some(false)
+        && rollback_noop.pre_end_state.representation_changed == Some(true)
+        && rollback_noop
+            .pre_end_state
+            .accessibility_text
+            .contains("no-op")
+        && rollback_changed.end == Some(ScalarGestureEnd::Commit { changed: true })
+        && !rollback_changed.opening_patch_exact_final
+        && rollback_changed.pre_end_state.commit_would_change == Some(true);
+    let replacement_cases = [
+        rollback_replacement_cancel,
+        rollback_replacement_commit,
+        rollback_replacement_input,
+    ];
+    let frequency_rollback_host_replacement_wins =
+        replacement_cases.iter().all(|case| {
+            case.pre_end_state.status == FilterFrequencyRollbackStatus::Stale
+                && case.pre_end_state.incoming_host_replacement_invalidates
+                && case.end_error.is_some()
+                && case.rejection_nonmutating == Some(true)
+                && case.host_replacement_preserved == Some(true)
+        }) && rollback_replacement_input.input_error.is_some();
+    let frequency_rollback_views_nonmutating = frequency_rollback_cases
+        .iter()
+        .all(|case| case.rollback_state_view_nonmutating);
+    let frequency_rollback_accessibility_explicit = frequency_rollback_cases.iter().all(|case| {
+        case.pre_end_state
+            .accessibility_text
+            .contains("Cutoff rollback")
+            && case
+                .pre_end_state
+                .accessibility_text
+                .contains("opening value")
+    }) && replacement_cases.iter().all(|case| {
+        case.pre_end_state
+            .accessibility_text
+            .contains("reject rather than overwriting")
+    });
+    if !frequency_rollback_cases_exact
+        || !frequency_rollback_exact_opening_retained
+        || !frequency_rollback_focus_escape_exact
+        || !frequency_rollback_commit_noop_distinct
+        || !frequency_rollback_host_replacement_wins
+        || !frequency_rollback_views_nonmutating
+        || !frequency_rollback_accessibility_explicit
+    {
+        return Err(format!(
+            "filter frequency rollback mismatch: exact={frequency_rollback_cases_exact} opening={frequency_rollback_exact_opening_retained} focus={frequency_rollback_focus_escape_exact} noop={frequency_rollback_commit_noop_distinct} replacement={frequency_rollback_host_replacement_wins} views={frequency_rollback_views_nonmutating} accessibility={frequency_rollback_accessibility_explicit} cases={frequency_rollback_cases:?}"
+        ));
+    }
+
     let (pointer_min_cutoff_normalized, pointer_min_cutoff_hz, pointer_min_cutoff_text) =
         drag_cutoff_endpoint(&mut draft, compact_height, -2.)?;
     commit_rotary_reset(&mut draft, "filter1.cutoff")?;
@@ -3292,6 +3628,16 @@ pub fn validate_filter_response_vectors(
         frequency_ruler_cancel_restored_opening_patch,
         frequency_ruler_off_edit_unavailable,
         frequency_ruler_contract: "the editable cutoff landmark writes the canonical cutoff wire; fixed ruler landmarks are physical-frequency read-only references at exact logarithmic positions; octave and cent commands are physical-ratio edits clamped exactly at descriptor endpoints; pointer travel is scale-invariant normalized axis movement; endpoint drags and cancellation are exact across host scale factors; cancellation restores exact opening representation; the control is disabled while the filter is off",
+        frequency_rollback_case_count,
+        frequency_rollback_cases_exact,
+        frequency_rollback_exact_opening_retained,
+        frequency_rollback_focus_escape_exact,
+        frequency_rollback_commit_noop_distinct,
+        frequency_rollback_host_replacement_wins,
+        frequency_rollback_views_nonmutating,
+        frequency_rollback_accessibility_explicit,
+        frequency_rollback_contract: "rollback state captures the exact opening cutoff wire and explicit-entry representation before the first gesture input; absent opening overrides are restored by removal rather than materialized defaults; host-routed focus escape and explicit cancellation use the same restoration; exact reversal commits as a no-op while changed movement commits as an edit; incoming replacement of the cutoff state makes the gesture stale and further input, cancellation or commit rejects without overwriting newer host state; rollback inspection itself is nonmutating",
+        frequency_rollback_cases,
         frequency_inspection_case_count: frequency_inspection_cases.len(),
         frequency_inspection_cases_exact,
         frequency_inspection_spoken_explicit,

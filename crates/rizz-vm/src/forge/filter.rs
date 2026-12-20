@@ -18,6 +18,7 @@ use super::direct::{
 use super::{Draft, Target};
 use rizz_dsp::forge::params::{Descriptor, Taper, V1};
 use serde::Serialize;
+use serde_json::Value;
 
 /// Canonical scalar keys controlled by one filter-response handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -971,6 +972,48 @@ fn frequency_ruler_view(
     })
 }
 
+/// Validity of the rollback information captured by one frequency-ruler edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum FilterFrequencyRollbackStatus {
+    /// The draft still contains the scalar state tracked by the gesture.
+    Active,
+    /// A newer host replacement or target change superseded the gesture. Any
+    /// further input, commit or cancellation rejects instead of overwriting it.
+    Stale,
+}
+
+/// Serializable rollback state for one cutoff frequency-ruler gesture.
+///
+/// The opening wire and explicit-entry representation are captured exactly.
+/// In particular, an absent opening override means rollback removes the
+/// gesture's override instead of materializing the descriptor default. Hosts
+/// own focus routing; both focus escape and explicit cancellation route to the
+/// same scalar-transaction restoration. Incoming replacement of the cutoff
+/// state makes the gesture stale and is never rolled back over.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FilterFrequencyRollbackState {
+    pub key: String,
+    pub status: FilterFrequencyRollbackStatus,
+    pub status_reason: Option<String>,
+    pub opening_wire: Value,
+    pub opening_override: Option<Value>,
+    pub opening_normalized: f64,
+    pub opening_hz: f64,
+    pub opening_text: String,
+    pub current_wire: Option<Value>,
+    pub current_override: Option<Value>,
+    pub current_normalized: Option<f64>,
+    pub current_hz: Option<f64>,
+    pub current_text: Option<String>,
+    pub wire_changed: Option<bool>,
+    pub representation_changed: Option<bool>,
+    pub commit_would_change: Option<bool>,
+    pub cancel_would_restore: Option<bool>,
+    pub focus_escape_is_host_cancellation: bool,
+    pub incoming_host_replacement_invalidates: bool,
+    pub accessibility_text: String,
+}
+
 /// One editable frequency-ruler gesture. Direct pointer movement adds
 /// normalized axis travel to the opening wire position without a physical-Hz
 /// round-trip. Octave and cent commands are ratio edits in physical frequency
@@ -1038,6 +1081,100 @@ impl FilterFrequencyEdit {
             return Err("Forge frequency cent move must be finite".into());
         }
         self.move_octaves(draft, cents / 1200.)
+    }
+
+    /// Inspect the exact rollback state without mutating the draft. The state
+    /// is serializable so hosts can compare their native focus/input plumbing
+    /// against the shared vectors without serializing the whole patch.
+    pub fn rollback_state(&self, draft: &Draft) -> Result<FilterFrequencyRollbackState, String> {
+        let key = self.transaction.control().key();
+        let opening_wire = self.transaction.baseline().clone();
+        let opening_override = self.transaction.baseline_override().cloned();
+        let opening_normalized = self.transaction.baseline_normalized();
+        let opening_hz = filter_cutoff_hz_at_axis_x(key, opening_normalized)?;
+        let opening_text = readout(self.transaction.control().descriptor(), &opening_wire);
+        let validation = self.transaction.validate(draft);
+        let active = validation.is_ok();
+        let current_control = ScalarControl::bind(draft, key);
+        let current_override = draft.patch()["set"]
+            .as_object()
+            .and_then(|set| set.get(key).cloned());
+        let current_wire = current_control
+            .as_ref()
+            .map(|control| control.value().clone());
+        let current_normalized = current_control.as_ref().map(ScalarControl::normalized);
+        let current_hz = current_control.as_ref().and_then(|control| control.plain());
+        let current_text = current_control.as_ref().map(ScalarControl::readout);
+        let wire_changed = current_control
+            .as_ref()
+            .map(|control| control.value() != &opening_wire);
+        let representation_changed = current_control
+            .as_ref()
+            .map(|_| current_override != opening_override);
+        let commit_would_change = if active { wire_changed } else { None };
+        let cancel_would_restore = if active { representation_changed } else { None };
+        let status_reason = validation.err();
+        let current_spoken = current_text.as_deref().unwrap_or("unavailable");
+        let accessibility_text = if active {
+            let commit_text = match commit_would_change {
+                Some(true) => "commit would keep a changed cutoff",
+                Some(false) => "commit would be a no-op",
+                None => "commit validity is unavailable",
+            };
+            let cancel_text = match cancel_would_restore {
+                Some(true) => {
+                    "cancellation or host-routed focus escape would restore the opening representation exactly"
+                }
+                Some(false) => {
+                    "cancellation or host-routed focus escape would leave the already exact opening representation unchanged"
+                }
+                None => "cancellation validity is unavailable",
+            };
+            format!(
+                "Cutoff rollback is active. The opening value is {opening_text}; the current value is {current_spoken}. {}. {}.",
+                commit_text, cancel_text
+            )
+        } else {
+            format!(
+                "Cutoff rollback is stale: {}. The opening value is {opening_text}; the newer host value is {current_spoken}. Further input, commit and cancellation reject rather than overwriting it.",
+                status_reason
+                    .as_deref()
+                    .unwrap_or("the host replaced the cutoff state")
+            )
+        };
+        Ok(FilterFrequencyRollbackState {
+            key: key.to_owned(),
+            status: if active {
+                FilterFrequencyRollbackStatus::Active
+            } else {
+                FilterFrequencyRollbackStatus::Stale
+            },
+            status_reason,
+            opening_wire,
+            opening_override,
+            opening_normalized,
+            opening_hz,
+            opening_text,
+            current_wire,
+            current_override,
+            current_normalized,
+            current_hz,
+            current_text,
+            wire_changed,
+            representation_changed,
+            commit_would_change,
+            cancel_would_restore,
+            focus_escape_is_host_cancellation: true,
+            incoming_host_replacement_invalidates: true,
+            accessibility_text,
+        })
+    }
+
+    /// Host-routed focus escape uses the same exact rollback as explicit
+    /// cancellation. The host remains responsible for noticing focus loss or
+    /// the platform cancellation key and for not routing a later stale gesture.
+    pub fn focus_escape(self, draft: &mut Draft) -> Result<ScalarGestureEnd, String> {
+        self.cancel(draft)
     }
 
     pub fn commit(self, draft: &mut Draft) -> Result<ScalarGestureEnd, String> {

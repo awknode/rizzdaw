@@ -8636,6 +8636,100 @@ fn filter_frequency_ruler_drag_endpoints_and_escape_restores_exactly() {
 }
 
 #[test]
+fn filter_frequency_ruler_window_blur_uses_focus_escape_rollback() {
+    let d = fixture();
+    let before = d.patch().clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(4);
+    let rect = h
+        .get_by_label("Filter 1 cutoff frequency ruler landmark")
+        .rect();
+    let start = rect.center();
+    let end = pos2(rect.right() + rect.width(), start.y);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    assert!(h.state().1.patch()["set"].get("filter1.cutoff").is_some());
+
+    h.input_mut().focused = false;
+    h.event(egui::Event::WindowFocused(false));
+    h.run_steps(2);
+    assert_eq!(h.state().1.patch(), &before);
+
+    h.drop_at(end);
+    h.run_steps(3);
+    assert_eq!(
+        h.state().1.patch(),
+        &before,
+        "releasing after focus escape must not commit the cancelled ruler drag"
+    );
+    h.input_mut().focused = true;
+    h.event(egui::Event::WindowFocused(true));
+    h.run_steps(2);
+    assert_eq!(h.state().1.patch(), &before);
+}
+
+#[test]
+fn filter_frequency_ruler_host_replacement_wins_over_open_drag() {
+    let d = fixture();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 900.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (e, d): &mut (Editor, Draft)| {
+                e.show(ui, d, Inputs::default());
+            },
+            (
+                Editor {
+                    page: Page::Filter,
+                    ..Editor::default()
+                },
+                d,
+            ),
+        );
+    h.run_steps(4);
+    let rect = h
+        .get_by_label("Filter 1 cutoff frequency ruler landmark")
+        .rect();
+    let start = rect.center();
+    let end = pos2(rect.right() + rect.width() * 0.4, start.y);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    assert!(h.state().1.patch()["set"].get("filter1.cutoff").is_some());
+
+    h.state_mut().1.set_plain("filter1.cutoff", 8800.).unwrap();
+    let replacement_patch = h.state().1.patch().clone();
+    h.hover_at(pos2(end.x + 40., end.y));
+    h.run_steps(2);
+    h.drop_at(pos2(end.x + 40., end.y));
+    h.run_steps(3);
+
+    assert_eq!(h.state().1.patch(), &replacement_patch);
+    let final_hz = h.state().1.plain("filter1.cutoff").unwrap();
+    assert!(
+        (final_hz - 8800.).abs() < 1e-6,
+        "host replacement must survive stale ruler input: {final_hz}"
+    );
+}
+
+#[test]
 fn off_filter_frequency_ruler_is_disabled_and_nonmutating() {
     let mut d = fixture();
     d.set("filter1.mode", json!("off")).unwrap();

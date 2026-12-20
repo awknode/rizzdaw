@@ -179,6 +179,14 @@ impl Editor {
     }
 
     pub(super) fn cancel_direct_drag(&mut self, d: &mut Draft) {
+        self.end_direct_drag(d, false);
+    }
+
+    pub(super) fn focus_escape_direct_drag(&mut self, d: &mut Draft) {
+        self.end_direct_drag(d, true);
+    }
+
+    fn end_direct_drag(&mut self, d: &mut Draft, focus_escape: bool) {
         let Some(state) = self.direct_drag.take() else {
             return;
         };
@@ -186,7 +194,13 @@ impl Editor {
             DirectDrag::Oscillator { transaction, .. } => transaction.cancel(d),
             DirectDrag::Envelope { drag, .. } => drag.cancel(d),
             DirectDrag::Filter { drag, .. } => drag.cancel(d),
-            DirectDrag::FilterFrequency { edit, .. } => edit.cancel(d),
+            DirectDrag::FilterFrequency { edit, .. } => {
+                if focus_escape {
+                    edit.focus_escape(d)
+                } else {
+                    edit.cancel(d)
+                }
+            }
         };
         if let Err(error) = result {
             self.error = Some(error);

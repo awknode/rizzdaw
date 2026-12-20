@@ -426,7 +426,11 @@ impl Editor {
                     ui.colored_label(theme::WARNING, error);
                 }
             });
-            if self.direct_drag.is_some() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            if self.direct_drag.is_some() && !ui.input(|input| input.focused) {
+                self.focus_escape_direct_drag(draft);
+            } else if self.direct_drag.is_some()
+                && ui.input(|input| input.key_pressed(egui::Key::Escape))
+            {
                 self.cancel_direct_drag(draft);
             }
             ui.separator();
