@@ -485,6 +485,42 @@ impl ScalarTransaction {
     }
 }
 
+fn lfo_rate_key(key: &str) -> bool {
+    matches!(key, "lfo1.rate" | "lfo2.rate" | "lfo3.rate" | "lfo4.rate")
+}
+
+fn explicit_lfo_period_entry(key: &str, text: &str) -> bool {
+    if !lfo_rate_key(key) {
+        return false;
+    }
+    let normalized = text.trim().replace('−', "-").to_ascii_lowercase();
+    normalized.ends_with("ms") || normalized.ends_with('s')
+}
+
+fn validate_lfo_period_entry_mode(draft: &Draft, key: &str) -> Result<(), String> {
+    let Some(family) = key.strip_suffix(".rate") else {
+        return Ok(());
+    };
+    let pattern_key = format!("{family}.pattern");
+    if draft.rate_pattern(&pattern_key).is_some() {
+        return Err(
+            "LFO period entry requires free-running rate mode; the rate pattern owns step timing"
+                .into(),
+        );
+    }
+    let sync_key = format!("{family}.sync");
+    if !draft
+        .value(&sync_key)
+        .is_some_and(|value| value.as_str() == Some("free"))
+    {
+        return Err(
+            "LFO period entry requires free-running rate mode; musical synchronization owns the period"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 impl ScalarControl {
     pub fn bind(draft: &Draft, key: &str) -> Option<Self> {
         let descriptor = V1::get(key)?;
@@ -597,6 +633,11 @@ impl ScalarControl {
     /// Apply a validated edit through the canonical patch draft. Returns
     /// whether the wire value changed.
     pub fn apply(&self, draft: &mut Draft, gesture: Gesture) -> Result<bool, String> {
+        if let Gesture::Type(text) = &gesture
+            && explicit_lfo_period_entry(self.key(), text)
+        {
+            validate_lfo_period_entry_mode(draft, self.key())?;
+        }
         let next = self.change(gesture)?;
         if next == self.value
             || position(self.descriptor, &next) == position(self.descriptor, &self.value)
@@ -706,7 +747,14 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
             let mut factor = 1.;
             let mut scaled_unit = false;
             let lower = normalized.as_str();
-            if d.unit == "Hz" && lower.ends_with("khz") {
+            let period_entry = explicit_lfo_period_entry(d.key, text);
+            if period_entry && lower.ends_with("ms") {
+                factor = 0.001;
+                body = body[..body.len() - 2].trim();
+            } else if period_entry && lower.ends_with('s') {
+                factor = 1.;
+                body = body[..body.len() - 1].trim();
+            } else if d.unit == "Hz" && lower.ends_with("khz") {
                 factor = 1000.;
                 scaled_unit = true;
                 body = body[..body.len() - 3].trim();
@@ -727,8 +775,16 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
             let grouped_plain = comma_grouping_candidate(body)
                 .and_then(|grouped| grouped.parse::<f64>().ok())
                 .map(|v| v * factor);
-            let in_range =
-                |plain: Option<f64>| plain.is_some_and(|plain| d.normalize(plain).is_some());
+            let entry_plain = |plain: f64| {
+                if period_entry {
+                    if plain <= 0. { f64::NAN } else { 1. / plain }
+                } else {
+                    plain
+                }
+            };
+            let in_range = |plain: Option<f64>| {
+                plain.is_some_and(|plain| d.normalize(entry_plain(plain)).is_some())
+            };
             let decimal_in_range = in_range(decimal_plain);
             let grouped_in_range = in_range(grouped_plain);
             if decimal_in_range
@@ -749,6 +805,7 @@ pub fn parse(d: &Descriptor, text: &str) -> Result<Value, String> {
                 decimal_plain.or(grouped_plain)
             }
             .ok_or_else(|| format!("Enter a number for {}", d.key))?;
+            let plain = entry_plain(plain);
             let normalized = d
                 .normalize(plain)
                 .ok_or_else(|| format!("Outside control range: {}", d.key))?;

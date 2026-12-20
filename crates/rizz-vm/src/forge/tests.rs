@@ -2018,6 +2018,78 @@ fn scalar_control_text_entry_accepts_displayed_units() {
 }
 
 #[test]
+fn lfo_period_exact_entry_uses_reciprocal_free_rate_and_refuses_owned_timing() {
+    let rate = V1::get("lfo1.rate").unwrap();
+    for (text, expected_hz) in [
+        ("500 ms", 2.),
+        ("2 s", 0.5),
+        ("25 ms", 40.),
+        ("100 s", 0.01),
+    ] {
+        let wire = control::parse(rate, text).unwrap();
+        let plain = rate.denormalize(wire.as_f64().unwrap()).unwrap();
+        assert!(
+            (plain - expected_hz).abs() < 1e-9,
+            "{text}: {plain} != {expected_hz}"
+        );
+    }
+    assert!(control::parse(rate, "24 ms").is_err());
+    assert!(control::parse(rate, "101 s").is_err());
+    assert!(control::parse(rate, "500 msec").is_err());
+    assert!(control::parse(rate, "0 ms").is_err());
+    assert!(control::parse(rate, "-1 ms").is_err());
+    assert!(control::parse(rate, "NaN ms").is_err());
+    assert!(control::parse(rate, "inf ms").is_err());
+    let ambiguous = control::parse(rate, "30,000 ms").unwrap_err();
+    assert!(
+        ambiguous.contains("Ambiguous comma grouping"),
+        "{ambiguous}"
+    );
+    let ordinary = control::parse(rate, "2 Hz").unwrap();
+    assert!(
+        (rate.denormalize(ordinary.as_f64().unwrap()).unwrap() - 2.).abs() < 1e-9,
+        "ordinary hertz entry must not become a period"
+    );
+
+    let mut free = Draft::new(target(), json!({"version":1,"set":{"lfo1.sync":"free"}})).unwrap();
+    let mut transaction = control::ScalarTransaction::begin(&free, "lfo1.rate").unwrap();
+    assert!(
+        transaction
+            .change(&mut free, control::Gesture::Type("500 ms".into()))
+            .unwrap()
+    );
+    transaction.commit(&mut free).unwrap();
+    assert!((free.plain("lfo1.rate").unwrap() - 2.).abs() < 1e-9);
+
+    let mut fixed = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    let fixed_opening = fixed.patch().clone();
+    let mut transaction = control::ScalarTransaction::begin(&fixed, "lfo1.rate").unwrap();
+    let error = transaction
+        .change(&mut fixed, control::Gesture::Type("500 ms".into()))
+        .unwrap_err();
+    assert!(
+        error.contains("musical synchronization owns the period"),
+        "{error}"
+    );
+    assert_eq!(fixed.patch(), &fixed_opening);
+
+    let mut patterned = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
+    patterned
+        .pattern(
+            "lfo1.pattern",
+            Some(json!({"steps":[{"length":"1/4","rate":"1/8"}]})),
+        )
+        .unwrap();
+    let patterned_opening = patterned.patch().clone();
+    let mut transaction = control::ScalarTransaction::begin(&patterned, "lfo1.rate").unwrap();
+    let error = transaction
+        .change(&mut patterned, control::Gesture::Type("500 ms".into()))
+        .unwrap_err();
+    assert!(error.contains("rate pattern owns step timing"), "{error}");
+    assert_eq!(patterned.patch(), &patterned_opening);
+}
+
+#[test]
 fn envelope_handle_layout_uses_canonical_preview_time_and_keys() {
     let mut d = Draft::new(target(), json!({"version":1,"set":{}})).unwrap();
     d.set_plain("env1.attack", 0.1).unwrap();
@@ -2661,6 +2733,28 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
             .sync_preview_contract
             .contains("longer/slower division")
     );
+    assert_eq!(report.period_entry_case_count, 13);
+    assert!(report.period_entry_cases_exact);
+    assert!(report.period_entry_reciprocal_range_explicit);
+    assert!(report.period_entry_roundtrip_precision_exact);
+    assert!(report.period_entry_invalid_suffix_rejected);
+    assert!(report.period_entry_ambiguous_comma_rejected);
+    assert!(report.period_entry_sync_mode_refused);
+    assert!(report.period_entry_pattern_refused);
+    assert!(report.period_entry_rejections_nonmutating);
+    assert_eq!(report.period_entry_cases[0].id, "milliseconds-mid");
+    assert!(
+        report.period_entry_cases[0]
+            .rate_hz
+            .is_some_and(|rate| (rate - 2.).abs() < 1e-8)
+    );
+    assert_eq!(report.period_entry_cases[1].id, "seconds-mid");
+    assert!(
+        report.period_entry_cases[1]
+            .rate_hz
+            .is_some_and(|rate| (rate - 0.5).abs() < 1e-8)
+    );
+    assert!(report.entry_contract.contains("25 ms through 100 s"));
     assert!(report.division_choice_labels_include_hz);
     assert_eq!(
         report.free_rate_display_text,

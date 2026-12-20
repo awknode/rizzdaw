@@ -5045,6 +5045,100 @@ pub struct LfoSyncPreviewVectorCase {
     pub view_nonmutating: bool,
 }
 
+/// One exact free-running LFO period entry case. `roundtrip_period_error_seconds`
+/// measures the reciprocal of the committed canonical rate against the parsed
+/// input period; rejection cases carry no numeric result and must be
+/// non-mutating.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoPeriodEntryVectorCase {
+    pub id: &'static str,
+    pub input: &'static str,
+    pub sync_mode: &'static str,
+    pub pattern_active: bool,
+    pub accepted: bool,
+    pub changed: bool,
+    pub period_seconds: Option<f64>,
+    pub expected_rate_hz: Option<f64>,
+    pub rate_hz: Option<f64>,
+    pub normalized: Option<f64>,
+    pub readout: Option<String>,
+    pub roundtrip_period_seconds: Option<f64>,
+    pub roundtrip_period_error_seconds: Option<f64>,
+    pub error: Option<String>,
+    pub nonmutating: bool,
+}
+
+fn lfo_period_entry_case(
+    target: Target,
+    id: &'static str,
+    input: &'static str,
+    sync_mode: &'static str,
+    pattern_active: bool,
+    expected_period_seconds: Option<f64>,
+) -> Result<LfoPeriodEntryVectorCase, String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    if pattern_active {
+        draft.pattern(
+            "lfo1.pattern",
+            Some(json!({"mode":"continuous","steps":[{"length":"1/4","rate":"1/8"}]})),
+        )?;
+    }
+    draft.set("lfo1.sync", json!(sync_mode))?;
+    draft.set_plain("lfo1.rate", 1.)?;
+    let before = draft.patch().clone();
+    let mut transaction = ScalarTransaction::begin(&draft, "lfo1.rate")
+        .ok_or("LFO period vector missing lfo1.rate transaction")?;
+    let outcome = transaction.change(&mut draft, Gesture::Type(input.into()));
+    let control = ScalarControl::bind(&draft, "lfo1.rate")
+        .ok_or("LFO period vector missing lfo1.rate control")?;
+    let nonmutating = draft.patch() == &before;
+    match outcome {
+        Ok(changed) => {
+            let rate_hz = control
+                .plain()
+                .ok_or("LFO period vector missing committed rate conversion")?;
+            let expected_rate_hz = expected_period_seconds.map(|period| 1. / period);
+            let roundtrip_period_seconds = (rate_hz > 0.).then_some(1. / rate_hz);
+            Ok(LfoPeriodEntryVectorCase {
+                id,
+                input,
+                sync_mode,
+                pattern_active,
+                accepted: true,
+                changed,
+                period_seconds: expected_period_seconds,
+                expected_rate_hz,
+                rate_hz: Some(rate_hz),
+                normalized: Some(control.normalized()),
+                readout: Some(control.readout()),
+                roundtrip_period_seconds,
+                roundtrip_period_error_seconds: expected_period_seconds
+                    .zip(roundtrip_period_seconds)
+                    .map(|(expected, actual)| (actual - expected).abs()),
+                error: None,
+                nonmutating,
+            })
+        }
+        Err(error) => Ok(LfoPeriodEntryVectorCase {
+            id,
+            input,
+            sync_mode,
+            pattern_active,
+            accepted: false,
+            changed: false,
+            period_seconds: expected_period_seconds,
+            expected_rate_hz: expected_period_seconds.map(|period| 1. / period),
+            rate_hz: None,
+            normalized: None,
+            readout: None,
+            roundtrip_period_seconds: None,
+            roundtrip_period_error_seconds: None,
+            error: Some(error),
+            nonmutating,
+        }),
+    }
+}
+
 /// Canonical machine-readable result of the cohesive LFO section vectors.
 /// Focused vector evidence for the accessible coarse/fine LFO rate increment
 /// strip. Targets are canonical patch wires; reversal means the opposite tap
@@ -5113,6 +5207,16 @@ pub struct LfoSectionVectorReport {
     pub sync_preview_nonmutating: bool,
     pub sync_preview_invalid_inputs_rejected: bool,
     pub sync_preview_cases: Vec<LfoSyncPreviewVectorCase>,
+    pub period_entry_case_count: usize,
+    pub period_entry_cases_exact: bool,
+    pub period_entry_reciprocal_range_explicit: bool,
+    pub period_entry_roundtrip_precision_exact: bool,
+    pub period_entry_invalid_suffix_rejected: bool,
+    pub period_entry_ambiguous_comma_rejected: bool,
+    pub period_entry_sync_mode_refused: bool,
+    pub period_entry_pattern_refused: bool,
+    pub period_entry_rejections_nonmutating: bool,
+    pub period_entry_cases: Vec<LfoPeriodEntryVectorCase>,
     pub division_choice_labels_include_hz: bool,
     pub compact_waveform_cycles: f64,
     pub compact_waveform_span_ticks: f64,
@@ -6590,6 +6694,149 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         ));
     }
 
+    let period_entry_specs = vec![
+        ("milliseconds-mid", "500 ms", "free", false, Some(0.5)),
+        ("seconds-mid", "2 s", "free", false, Some(2.)),
+        (
+            "milliseconds-fast-endpoint",
+            "25 ms",
+            "free",
+            false,
+            Some(0.025),
+        ),
+        ("seconds-slow-endpoint", "100 s", "free", false, Some(100.)),
+        (
+            "milliseconds-roundtrip",
+            "333 ms",
+            "free",
+            false,
+            Some(0.333),
+        ),
+        ("ordinary-hertz-unaffected", "2 Hz", "free", false, None),
+        (
+            "too-short-period-rejected",
+            "24 ms",
+            "free",
+            false,
+            Some(0.024),
+        ),
+        (
+            "too-long-period-rejected",
+            "101 s",
+            "free",
+            false,
+            Some(101.),
+        ),
+        ("invalid-suffix-rejected", "500 msec", "free", false, None),
+        ("zero-period-rejected", "0 ms", "free", false, None),
+        ("fixed-sync-refused", "500 ms", "1/4", false, Some(0.5)),
+        ("rate-pattern-refused", "500 ms", "1/4", true, Some(0.5)),
+        ("ambiguous-comma-rejected", "30,000 ms", "free", false, None),
+    ];
+    let mut period_entry_cases = Vec::with_capacity(period_entry_specs.len());
+    for (id, input, sync_mode, pattern_active, expected_period) in period_entry_specs {
+        period_entry_cases.push(lfo_period_entry_case(
+            target,
+            id,
+            input,
+            sync_mode,
+            pattern_active,
+            expected_period,
+        )?);
+    }
+    let period_entry_cases_exact = period_entry_cases.len() == 13
+        && period_entry_cases[0].id == "milliseconds-mid"
+        && period_entry_cases[0].accepted
+        && period_entry_cases[0].changed
+        && option_close(period_entry_cases[0].rate_hz, Some(2.))
+        && period_entry_cases[0].readout.as_deref() == Some("2.00 Hz")
+        && period_entry_cases[1].id == "seconds-mid"
+        && period_entry_cases[1].accepted
+        && option_close(period_entry_cases[1].rate_hz, Some(0.5))
+        && period_entry_cases[1].readout.as_deref() == Some("0.50 Hz")
+        && period_entry_cases[2].id == "milliseconds-fast-endpoint"
+        && period_entry_cases[2].accepted
+        && option_close(period_entry_cases[2].rate_hz, Some(40.))
+        && period_entry_cases[3].id == "seconds-slow-endpoint"
+        && period_entry_cases[3].accepted
+        && option_close(period_entry_cases[3].rate_hz, Some(0.01))
+        && period_entry_cases[4].id == "milliseconds-roundtrip"
+        && period_entry_cases[4].accepted
+        && period_entry_cases[5].id == "ordinary-hertz-unaffected"
+        && period_entry_cases[5].accepted
+        && option_close(period_entry_cases[5].rate_hz, Some(2.))
+        && period_entry_cases[6..].iter().all(|case| !case.accepted);
+    let period_entry_reciprocal_range_explicit = period_entry_cases[2].accepted
+        && period_entry_cases[3].accepted
+        && !period_entry_cases[6].accepted
+        && !period_entry_cases[7].accepted
+        && period_entry_cases[6]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("Outside control range"))
+        && period_entry_cases[7]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("Outside control range"));
+    let period_entry_roundtrip_precision_exact = period_entry_cases[..5].iter().all(|case| {
+        case.accepted
+            && case.changed
+            && case
+                .expected_rate_hz
+                .zip(case.rate_hz)
+                .is_some_and(|(expected, actual)| (actual - expected).abs() <= 1e-8)
+            && case
+                .roundtrip_period_error_seconds
+                .is_some_and(|error| error <= 1e-5)
+    });
+    let period_entry_invalid_suffix_rejected = {
+        let case = &period_entry_cases[8];
+        !case.accepted && case.error.is_some() && case.nonmutating
+    };
+    let period_entry_ambiguous_comma_rejected = {
+        let case = &period_entry_cases[12];
+        !case.accepted
+            && case
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Ambiguous comma grouping"))
+            && case.nonmutating
+    };
+    let period_entry_sync_mode_refused = {
+        let case = &period_entry_cases[10];
+        !case.accepted
+            && case
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("musical synchronization owns the period"))
+            && case.nonmutating
+    };
+    let period_entry_pattern_refused = {
+        let case = &period_entry_cases[11];
+        !case.accepted
+            && case
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("rate pattern owns step timing"))
+            && case.nonmutating
+    };
+    let period_entry_rejections_nonmutating = period_entry_cases[6..]
+        .iter()
+        .all(|case| !case.accepted && case.nonmutating);
+    if !period_entry_cases_exact
+        || !period_entry_reciprocal_range_explicit
+        || !period_entry_roundtrip_precision_exact
+        || !period_entry_invalid_suffix_rejected
+        || !period_entry_ambiguous_comma_rejected
+        || !period_entry_sync_mode_refused
+        || !period_entry_pattern_refused
+        || !period_entry_rejections_nonmutating
+    {
+        return Err(format!(
+            "LFO period entry vector mismatch: exact {period_entry_cases_exact} range {period_entry_reciprocal_range_explicit} precision {period_entry_roundtrip_precision_exact} suffix {period_entry_invalid_suffix_rejected} comma {period_entry_ambiguous_comma_rejected} sync {period_entry_sync_mode_refused} pattern {period_entry_pattern_refused} nonmutating {period_entry_rejections_nonmutating} cases {period_entry_cases:?}"
+        ));
+    }
+
     if !conversion_cases_exact
         || !invalid_rate_tempo_rejected
         || !invalid_rate_division_rejected
@@ -6649,6 +6896,16 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         sync_preview_nonmutating,
         sync_preview_invalid_inputs_rejected,
         sync_preview_cases,
+        period_entry_case_count: period_entry_cases.len(),
+        period_entry_cases_exact,
+        period_entry_reciprocal_range_explicit,
+        period_entry_roundtrip_precision_exact,
+        period_entry_invalid_suffix_rejected,
+        period_entry_ambiguous_comma_rejected,
+        period_entry_sync_mode_refused,
+        period_entry_pattern_refused,
+        period_entry_rejections_nonmutating,
+        period_entry_cases,
         division_choice_labels_include_hz,
         compact_waveform_cycles,
         compact_waveform_span_ticks,
@@ -6710,7 +6967,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; compact waveform metadata exposes exact cycle count and tick span, accessibility text speaks free-running or synced-rate state, and structural rate patterns hide the waveform rather than approximating a second clock",
         period_contract: "the paired period row exposes the same effective period in canonical 960-PPQ ticks and time units, includes canonical fine, uses host tempo for fixed divisions and for free-rate tick context, marks exact versus approximate current musical ratios without tempo-locking free rates, and leaves rate-pattern periods unavailable rather than approximated",
         sync_preview_contract: "nearest division minimizes absolute 960-PPQ tick-period error from the effective free rate after fine; exact ties select the longer/slower division; positive signed error means slower/longer and negative means faster/shorter; missing host tempo, fixed divisions and rate patterns are explicit and never write the patch",
-        entry_contract: "exact entry is canonical scalar input; coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
+        entry_contract: "exact entry is canonical scalar input; bare lfo rate values remain hertz, explicit ms/s suffixes on free lfo rate entries are parsed as reciprocal periods through the same canonical physical-value path, descriptor endpoints reject periods outside 25 ms through 100 s, invalid suffixes, ambiguous comma grouping and synchronized or pattern-owned timing refuse mutation, and coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
         cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
         increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
     })

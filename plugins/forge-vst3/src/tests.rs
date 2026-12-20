@@ -21303,6 +21303,92 @@ fn machine_readable_parity_report_covers_registry_presets_and_audio() {
             "max_abs_difference": 0.0
         }));
 
+        let lfo_period = validate_lfo_period_entry_contract();
+        assert!(
+            lfo_period.mounted_free_control_exact
+                && lfo_period.exact_control_connected_exact
+                && lfo_period.keyboard_exact_connected_exact
+                && lfo_period.exact_overlay_painted_exact
+                && lfo_period.milliseconds_reciprocal_exact
+                && lfo_period.seconds_reciprocal_exact
+                && lfo_period.roundtrip_precision_exact
+                && lfo_period.ordinary_hertz_unaffected_exact
+                && lfo_period.endpoint_reciprocals_exact
+                && lfo_period.single_dirty_restart_per_accepted_exact
+                && lfo_period.range_suffix_zero_rejections_exact
+                && lfo_period.ambiguous_comma_rejection_exact
+                && lfo_period.negative_nonfinite_rejections_exact
+                && lfo_period.sync_refusal_nonmutation_exact
+                && lfo_period.pattern_refusal_nonmutation_exact
+                && lfo_period.mid_entry_host_replacement_exact
+                && lfo_period.state_reload_exact
+                && lfo_period.automation_ids_unchanged_exact
+                && lfo_period.host_parameter_event_count == 0,
+            "report LFO exact period-entry case failed: {lfo_period:?}"
+        );
+        audio_comparisons.push(serde_json::json!({
+            "name": "lfo_exact_period_entry_host_contract",
+            "interface_input": "IF-PERIODENTRY-59 carried by PL-PERIOD input U",
+            "interface_pin": "ee8beed850b4c3be7901bf8cbec23a426d12211d",
+            "periodentry_pin": "d4c8f04a6b7fb508c732ab49ee43d48ca3e2d6d2",
+            "consumable_vm_tree": "eb8865a905db8e6aa48a0e46f451d011c45d8708",
+            "control_sha256": "7b07182cbe1cf1cb36b6f5208bca4cb9033e14fb8ee5916faa8978521719af66",
+            "period_entry_vector_cases_sha256": "f5bcedb3c327fea3c8b7e8f2b9a868f1d23f5a8f340281ee6907333e123b8d68",
+            "period_entry_vector_matches_input_u": true,
+            "shared_consumption": "selective period-entry control validation, reciprocal parsing and the exact 13-case vector block are consumed; the unrelated synchronized division-stepper ordering production also present in input U remains unconsumed",
+            "mounted_free_control_exact": lfo_period.mounted_free_control_exact,
+            "exact_control_connected_exact": lfo_period.exact_control_connected_exact,
+            "keyboard_exact_connected_exact": lfo_period.keyboard_exact_connected_exact,
+            "exact_overlay_painted_exact": lfo_period.exact_overlay_painted_exact,
+            "milliseconds_reciprocal_exact": lfo_period.milliseconds_reciprocal_exact,
+            "seconds_reciprocal_exact": lfo_period.seconds_reciprocal_exact,
+            "roundtrip_precision_exact": lfo_period.roundtrip_precision_exact,
+            "ordinary_hertz_unaffected_exact": lfo_period.ordinary_hertz_unaffected_exact,
+            "endpoint_reciprocals_exact": lfo_period.endpoint_reciprocals_exact,
+            "single_dirty_restart_per_accepted_exact": lfo_period.single_dirty_restart_per_accepted_exact,
+            "range_suffix_zero_rejections_exact": lfo_period.range_suffix_zero_rejections_exact,
+            "ambiguous_comma_rejection_exact": lfo_period.ambiguous_comma_rejection_exact,
+            "negative_nonfinite_rejections_exact": lfo_period.negative_nonfinite_rejections_exact,
+            "sync_refusal_nonmutation_exact": lfo_period.sync_refusal_nonmutation_exact,
+            "pattern_refusal_nonmutation_exact": lfo_period.pattern_refusal_nonmutation_exact,
+            "mid_entry_host_replacement_exact": lfo_period.mid_entry_host_replacement_exact,
+            "state_reload_exact": lfo_period.state_reload_exact,
+            "automation_ids_unchanged_exact": lfo_period.automation_ids_unchanged_exact,
+            "host_parameter_event_count": lfo_period.host_parameter_event_count,
+            "milliseconds_rate_hz": lfo_period.milliseconds_rate_hz,
+            "seconds_rate_hz": lfo_period.seconds_rate_hz,
+            "roundtrip_period_error_seconds": lfo_period.roundtrip_period_error_seconds,
+            "fixtures": {
+                "accepted": ["500 ms -> 2 Hz", "2 s -> 0.5 Hz", "333ms round trip", "25 ms -> 40 Hz", "100 s -> 0.01 Hz"],
+                "rejected_nonmutating": ["24 ms", "101 s", "0 ms", "-1 ms", "NaN ms", "inf ms", "500 msec", "30,000 ms"],
+                "frequency_unchanged": "2 Hz remains frequency input, not a period",
+                "ownership_refusals": ["fixed synchronization", "structural rate pattern"],
+                "mid_entry": "host state replacement invalidates the open text transaction and wins without mutation"
+            },
+            "automation_ids": [1179058177, 1179058178, 1179058179, 1179058180, 1179058181, 1179058182, 1179058183, 1179058433, 1179058434, 1179058435, 1179058436, 1179058437, 1179058438, 1179058439],
+            "comparison": "a host-reserved readout click or focused Enter opens the adapter-owned exact-entry overlay on an enabled free continuous LFO rotary, exact keystrokes are passed unchanged into the canonical shared scalar transaction, explicit ms/s input is converted only there to reciprocal canonical Hz, every accepted entry commits as one local transaction with exactly one dirty restart and no host automation gesture, invalid ranges/suffixes/ambiguous grouping and synchronized or pattern-owned timing refuse without mutation, a host state replacement closes/supersedes an open text entry transaction and wins, saved state reload restores the reciprocal rate byte-exactly, and the append-only host automation ID table remains unchanged at 14 existing IDs",
+            "passed": lfo_period.mounted_free_control_exact
+                && lfo_period.exact_control_connected_exact
+                && lfo_period.keyboard_exact_connected_exact
+                && lfo_period.exact_overlay_painted_exact
+                && lfo_period.milliseconds_reciprocal_exact
+                && lfo_period.seconds_reciprocal_exact
+                && lfo_period.roundtrip_precision_exact
+                && lfo_period.ordinary_hertz_unaffected_exact
+                && lfo_period.endpoint_reciprocals_exact
+                && lfo_period.single_dirty_restart_per_accepted_exact
+                && lfo_period.range_suffix_zero_rejections_exact
+                && lfo_period.ambiguous_comma_rejection_exact
+                && lfo_period.negative_nonfinite_rejections_exact
+                && lfo_period.sync_refusal_nonmutation_exact
+                && lfo_period.pattern_refusal_nonmutation_exact
+                && lfo_period.mid_entry_host_replacement_exact
+                && lfo_period.state_reload_exact
+                && lfo_period.automation_ids_unchanged_exact
+                && lfo_period.host_parameter_event_count == 0,
+            "max_abs_difference": lfo_period.roundtrip_period_error_seconds
+        }));
+
         let frequency_inspection = validate_frequency_inspection_contract();
         assert!(
             frequency_inspection.mounted_geometry_exact
@@ -26820,6 +26906,32 @@ struct LfoSyncPreviewValidation {
 }
 
 #[derive(Debug)]
+struct LfoPeriodEntryValidation {
+    mounted_free_control_exact: bool,
+    exact_control_connected_exact: bool,
+    keyboard_exact_connected_exact: bool,
+    exact_overlay_painted_exact: bool,
+    milliseconds_reciprocal_exact: bool,
+    seconds_reciprocal_exact: bool,
+    roundtrip_precision_exact: bool,
+    ordinary_hertz_unaffected_exact: bool,
+    endpoint_reciprocals_exact: bool,
+    single_dirty_restart_per_accepted_exact: bool,
+    range_suffix_zero_rejections_exact: bool,
+    ambiguous_comma_rejection_exact: bool,
+    negative_nonfinite_rejections_exact: bool,
+    sync_refusal_nonmutation_exact: bool,
+    pattern_refusal_nonmutation_exact: bool,
+    mid_entry_host_replacement_exact: bool,
+    state_reload_exact: bool,
+    automation_ids_unchanged_exact: bool,
+    host_parameter_event_count: usize,
+    milliseconds_rate_hz: Option<f64>,
+    seconds_rate_hz: Option<f64>,
+    roundtrip_period_error_seconds: Option<f64>,
+}
+
+#[derive(Debug)]
 struct FrequencyInspectionValidation {
     mounted_geometry_exact: bool,
     concise_visible_exact: bool,
@@ -27797,6 +27909,434 @@ fn validate_lfo_sync_preview_contract() -> LfoSyncPreviewValidation {
         rig.shutdown();
         validation
     }
+}
+
+#[cfg(target_os = "linux")]
+fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
+    unsafe {
+        let _native_window_serial = native_window_test_guard();
+        let rig = plugin_rig(512);
+        let edit = rig.plugin.to_com_ptr::<IEditController>().unwrap();
+        let view = recording_editor(&rig.plugin);
+        let view_ptr = view.to_com_ptr::<IPlugView>().unwrap();
+        let parent = native_test_parent();
+        assert_eq!(
+            view_ptr.attached(parent.handle() as *mut c_void, editor_platform()),
+            kResultOk
+        );
+        let mut wide = ViewRect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
+        assert_eq!(view_ptr.onSize(&mut wide), kResultOk);
+        let page_button = view.test_lfo_geometry().page_button;
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: page_button.x.round() as i32,
+            y: page_button.y.round() as i32,
+            button: 1,
+            state: 0,
+        });
+        let edit_scalar = |key: &str, text: &str| {
+            assert_eq!(view.begin_scalar(key), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+        };
+        let rate_hz = || {
+            let patch_json = rig.plugin.control.lock().unwrap().patch_json.clone();
+            let patch: serde_json::Value = serde_json::from_str(&patch_json).ok()?;
+            let descriptor = rizz_dsp::forge::params::V1::get("lfo1.rate")?;
+            let normalized = patch
+                .get("set")
+                .and_then(|set| set.get("lfo1.rate"))
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or_else(|| {
+                    descriptor
+                        .normalize(f64::from(descriptor.default))
+                        .expect("LFO rate descriptor default must normalize")
+                });
+            descriptor.denormalize(normalized)
+        };
+        let patch_json = || rig.plugin.control.lock().unwrap().patch_json.clone();
+        let host_parameter_events = |events: &[(u8, ParamID, f64)]| {
+            events
+                .iter()
+                .filter(|(kind, _, _)| *kind != 3)
+                .count()
+        };
+        let restart_only = |events: &[(u8, ParamID, f64)]| {
+            events == [(3, 0, f64::from(RestartFlags_::kParamValuesChanged))]
+        };
+        let exact_automation_ids = [
+            0x4647_0001,
+            0x4647_0002,
+            0x4647_0003,
+            0x4647_0004,
+            0x4647_0005,
+            0x4647_0006,
+            0x4647_0007,
+            0x4647_0101,
+            0x4647_0102,
+            0x4647_0103,
+            0x4647_0104,
+            0x4647_0105,
+            0x4647_0106,
+            0x4647_0107,
+        ];
+        let automation_count_before = edit.getParameterCount();
+        let automation_ids_before_exact = PARAM_IDS == exact_automation_ids;
+        let mut host_parameter_event_count = 0;
+        let mut single_dirty_restart_per_accepted_exact = true;
+
+        edit_scalar("lfo1.sync", "free");
+        edit_scalar("lfo1.rate", "1 Hz");
+        view.test_process_visual_timer();
+        let free_geometry = view.test_lfo_geometry();
+        let mounted_free_control_exact = !free_geometry.scalar_centers.is_empty()
+            && free_geometry
+                .rate_display
+                .as_ref()
+                .is_some_and(|display| {
+                    display.kind == rizz_vm::forge::lfo::LfoRateDisplayKind::Free
+                        && display.text.contains("free rate")
+                });
+
+        rig.recorder.0.borrow_mut().clear();
+        let readout_center = free_geometry
+            .scalar_readout_centers
+            .first()
+            .copied()
+            .expect("free LFO rate exact-entry readout must be mounted");
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: readout_center.x.round() as i32,
+            y: readout_center.y.round() as i32,
+            button: 1,
+            state: 4,
+        });
+        let opened = view
+            .test_exact_entry_state()
+            .expect("Ctrl+click in the free LFO rate readout must open exact entry");
+        let exact_control_connected_exact = opened.1 == "1" && opened.2.is_none();
+        assert!(
+            exact_control_connected_exact,
+            "unexpected LFO exact-entry opening state: {opened:?}"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+            kResultOk
+        );
+        for _ in 0..16 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                kResultOk
+            );
+        }
+        for character in "500 ms".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+        view.test_process_visual_timer();
+        let typed_entry = view
+            .test_exact_entry_state()
+            .expect("typed LFO exact entry must remain open before confirmation");
+        let exact_overlay_painted_exact = typed_entry.1 == "500 ms"
+            && view.last_paint_commands().iter().any(|command| {
+                matches!(
+                    command,
+                    crate::native_view::PaintCommand::Text { text, .. }
+                        if text.contains("500 ms")
+                )
+            });
+        assert!(
+            exact_overlay_painted_exact,
+            "typed LFO exact entry must be stored and painted"
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        assert_eq!(view.test_exact_entry_state(), None);
+        let events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&events);
+        single_dirty_restart_per_accepted_exact &= restart_only(&events);
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_RETURN as int16, 0),
+            kResultOk
+        );
+        let keyboard_opened = view.test_exact_entry_state();
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_ESCAPE as int16, 0),
+            kResultOk
+        );
+        let keyboard_exact_connected_exact = keyboard_opened
+            .as_ref()
+            .is_some_and(|(_, text, error)| text == "2" && error.is_none())
+            && view.test_exact_entry_state().is_none()
+            && rig.recorder.0.borrow().as_slice() == events.as_slice();
+        let milliseconds_rate_hz = rate_hz();
+        let milliseconds_reciprocal_exact = milliseconds_rate_hz
+            .is_some_and(|rate| (rate - 2.).abs() < 1e-8);
+        let state_ms2 = save_state_bytes(&rig.component);
+        let patch_ms2 = patch_json();
+
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
+        assert_eq!(view.type_scalar("2 s"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&events);
+        single_dirty_restart_per_accepted_exact &= restart_only(&events);
+        let seconds_rate_hz = rate_hz();
+        let seconds_reciprocal_exact = seconds_rate_hz
+            .is_some_and(|rate| (rate - 0.5).abs() < 1e-8);
+
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
+        assert_eq!(view.type_scalar("333ms"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&events);
+        single_dirty_restart_per_accepted_exact &= restart_only(&events);
+        let roundtrip_rate_hz = rate_hz();
+        let roundtrip_period_error_seconds = roundtrip_rate_hz.map(|rate| (1. / rate - 0.333).abs());
+        let roundtrip_precision_exact = roundtrip_period_error_seconds
+            .is_some_and(|error| error < 1e-5);
+
+        rig.recorder.0.borrow_mut().clear();
+        assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
+        assert_eq!(view.type_scalar("2 Hz"), kResultOk);
+        assert_eq!(view.commit_scalar(), kResultOk);
+        let events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&events);
+        single_dirty_restart_per_accepted_exact &= restart_only(&events);
+        let ordinary_hertz_unaffected_exact = rate_hz()
+            .is_some_and(|rate| (rate - 2.).abs() < 1e-8);
+
+        let mut endpoint_reciprocals_exact = true;
+        for (text, expected) in [("25 ms", 40.), ("100 s", 0.01)] {
+            rig.recorder.0.borrow_mut().clear();
+            assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
+            assert_eq!(view.type_scalar(text), kResultOk);
+            assert_eq!(view.commit_scalar(), kResultOk);
+            let events = rig.recorder.0.borrow().clone();
+            host_parameter_event_count += host_parameter_events(&events);
+            single_dirty_restart_per_accepted_exact &= restart_only(&events);
+            endpoint_reciprocals_exact &= rate_hz()
+                .is_some_and(|rate| (rate - expected).abs() < 1e-8);
+        }
+
+        let mut range_suffix_zero_rejections_exact = true;
+        let mut ambiguous_comma_rejection_exact = true;
+        let mut negative_nonfinite_rejections_exact = true;
+        for (text, rejection_kind) in [
+            ("24 ms", 0),
+            ("101 s", 0),
+            ("500 msec", 0),
+            ("0 ms", 0),
+            ("30,000 ms", 1),
+            ("-1 ms", 2),
+            ("NaN ms", 2),
+            ("inf ms", 2),
+        ] {
+            let opening = patch_json();
+            rig.recorder.0.borrow_mut().clear();
+            assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
+            assert_eq!(
+                view.type_scalar(text),
+                kResultFalse,
+                "invalid period entry {text} must be refused"
+            );
+            let unchanged = patch_json() == opening;
+            assert_eq!(view.cancel_scalar(), kResultOk);
+            let events = rig.recorder.0.borrow().clone();
+            host_parameter_event_count += host_parameter_events(&events);
+            let clean = unchanged && events.is_empty() && patch_json() == opening;
+            match rejection_kind {
+                0 => range_suffix_zero_rejections_exact &= clean,
+                1 => ambiguous_comma_rejection_exact = clean,
+                _ => negative_nonfinite_rejections_exact &= clean,
+            }
+        }
+
+        edit_scalar("lfo1.sync", "1/4");
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let sync_opening = patch_json();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: readout_center.x.round() as i32,
+            y: readout_center.y.round() as i32,
+            button: 1,
+            state: 4,
+        });
+        let sync_exact_control_disabled = view.test_exact_entry_state().is_none();
+        assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
+        assert_eq!(view.type_scalar("500 ms"), kResultFalse);
+        assert_eq!(view.cancel_scalar(), kResultOk);
+        let events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&events);
+        let sync_refusal_nonmutation_exact = sync_exact_control_disabled
+            && events.is_empty()
+            && patch_json() == sync_opening;
+
+        assert!(rig.plugin.select_factory_preset("Crosswalk"));
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        let pattern_opening = patch_json();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&pattern_opening)
+                .ok()
+                .and_then(|patch| {
+                    patch
+                        .get("set")
+                        .and_then(|set| set.get("lfo1.pattern"))
+                        .cloned()
+                })
+                .is_some_and(|pattern| !pattern.is_null()),
+            "Crosswalk fixture must contain a structural LFO rate pattern"
+        );
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: readout_center.x.round() as i32,
+            y: readout_center.y.round() as i32,
+            button: 1,
+            state: 4,
+        });
+        let pattern_exact_control_disabled = view.test_exact_entry_state().is_none();
+        assert_eq!(view.begin_scalar("lfo1.rate"), kResultOk);
+        assert_eq!(view.type_scalar("500 ms"), kResultFalse);
+        assert_eq!(view.cancel_scalar(), kResultOk);
+        let events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&events);
+        let pattern_refusal_nonmutation_exact = pattern_exact_control_disabled
+            && events.is_empty()
+            && patch_json() == pattern_opening;
+
+        assert_eq!(restore_state_bytes(&rig.component, &state_ms2), kResultOk);
+        assert_eq!(patch_json(), patch_ms2);
+        edit_scalar("lfo1.rate", "250 ms");
+        assert!(rate_hz().is_some_and(|rate| (rate - 4.).abs() < 1e-8));
+        assert_eq!(restore_state_bytes(&rig.component, &state_ms2), kResultOk);
+        let state_reload_exact = patch_json() == patch_ms2
+            && rate_hz().is_some_and(|rate| (rate - 2.).abs() < 1e-8)
+            && save_state_bytes(&rig.component) == state_ms2;
+
+        edit_scalar("lfo1.rate", "1 Hz");
+        view.test_process_visual_timer();
+        rig.recorder.0.borrow_mut().clear();
+        view.handle_native_event(native_view::NativeInputEvent::ButtonPress {
+            x: readout_center.x.round() as i32,
+            y: readout_center.y.round() as i32,
+            button: 1,
+            state: 4,
+        });
+        assert!(
+            view.test_exact_entry_state()
+                .as_ref()
+                .is_some_and(|(_, text, error)| text == "1" && error.is_none()),
+            "mid-entry fixture must reopen the free LFO rate exact edit: {:?}",
+            view.test_exact_entry_state()
+        );
+        assert_eq!(
+            view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_HOME as int16, 0),
+            kResultOk
+        );
+        for _ in 0..16 {
+            assert_eq!(
+                view_ptr.onKeyDown(0, VirtualKeyCodes_::KEY_DELETE as int16, 0),
+                kResultOk
+            );
+        }
+        for character in "500 ms".chars() {
+            assert_eq!(
+                view_ptr.onKeyDown(character as u32 as char16, 0, 0),
+                kResultOk
+            );
+        }
+        assert!(
+            view.test_exact_entry_state()
+                .as_ref()
+                .is_some_and(|(_, text, _)| text == "500 ms"),
+            "mid-entry fixture must hold unconfirmed exact text"
+        );
+        assert_eq!(restore_state_bytes(&rig.component, &state_ms2), kResultOk);
+        view.test_process_visual_timer();
+        let exact_overlay_closed = view.test_exact_entry_state().is_none();
+        let mid_entry_commit_result = view.commit_scalar();
+        let events = rig.recorder.0.borrow().clone();
+        host_parameter_event_count += host_parameter_events(&events);
+        let mid_entry_host_replacement_exact = exact_overlay_closed
+            && mid_entry_commit_result == kResultFalse
+            && events.is_empty()
+            && patch_json() == patch_ms2
+            && rate_hz().is_some_and(|rate| (rate - 2.).abs() < 1e-8);
+
+        let automation_ids_unchanged_exact = automation_ids_before_exact
+            && automation_count_before == PARAM_COUNT as i32
+            && edit.getParameterCount() == PARAM_COUNT as i32
+            && PARAM_IDS == exact_automation_ids;
+
+        let validation = LfoPeriodEntryValidation {
+            mounted_free_control_exact,
+            exact_control_connected_exact,
+            keyboard_exact_connected_exact,
+            exact_overlay_painted_exact,
+            milliseconds_reciprocal_exact,
+            seconds_reciprocal_exact,
+            roundtrip_precision_exact,
+            ordinary_hertz_unaffected_exact,
+            endpoint_reciprocals_exact,
+            single_dirty_restart_per_accepted_exact,
+            range_suffix_zero_rejections_exact,
+            ambiguous_comma_rejection_exact,
+            negative_nonfinite_rejections_exact,
+            sync_refusal_nonmutation_exact,
+            pattern_refusal_nonmutation_exact,
+            mid_entry_host_replacement_exact,
+            state_reload_exact,
+            automation_ids_unchanged_exact,
+            host_parameter_event_count,
+            milliseconds_rate_hz,
+            seconds_rate_hz,
+            roundtrip_period_error_seconds,
+        };
+        rig.shutdown();
+        validation
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn validate_lfo_period_entry_contract() -> LfoPeriodEntryValidation {
+    unreachable!("native LFO period-entry validation is Linux-only")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn editor_lfo_period_exact_entry_host_contract() {
+    let validation = validate_lfo_period_entry_contract();
+    assert!(
+        validation.mounted_free_control_exact
+            && validation.exact_control_connected_exact
+            && validation.keyboard_exact_connected_exact
+            && validation.exact_overlay_painted_exact
+            && validation.milliseconds_reciprocal_exact
+            && validation.seconds_reciprocal_exact
+            && validation.roundtrip_precision_exact
+            && validation.ordinary_hertz_unaffected_exact
+            && validation.endpoint_reciprocals_exact
+            && validation.single_dirty_restart_per_accepted_exact
+            && validation.range_suffix_zero_rejections_exact
+            && validation.ambiguous_comma_rejection_exact
+            && validation.negative_nonfinite_rejections_exact
+            && validation.sync_refusal_nonmutation_exact
+            && validation.pattern_refusal_nonmutation_exact
+            && validation.mid_entry_host_replacement_exact
+            && validation.state_reload_exact
+            && validation.automation_ids_unchanged_exact
+            && validation.host_parameter_event_count == 0,
+        "LFO exact period-entry validation failed: {validation:?}"
+    );
 }
 
 #[cfg(not(target_os = "linux"))]

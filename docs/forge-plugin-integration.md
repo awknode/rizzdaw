@@ -534,6 +534,30 @@ Implemented and covered by the embedded host harness:
   text; it is not a second modulation clock, does not alter free-running LFO
   DSP phase, and does not claim PPQ position, time-signature state or OS
   screen-reader plumbing;
+- exact free-LFO period entry: the enabled continuous LFO rotaries expose the
+  same adapter-owned exact-entry overlay as other canonical scalars through a
+  host-reserved Control/Command readout click or unmodified Enter while
+  focused. The VST3 Modulation exact-entry path passes the user's text
+  unchanged into the canonical shared `ScalarTransaction`; it does not
+  pre-convert `ms` or `s` at the host boundary. For `lfoN.rate` only,
+  explicit period input is reciprocal frequency input: `500 ms` commits 2 Hz,
+  `2 s` commits 0.5 Hz, and descriptor endpoints accept exactly 25 ms/40 Hz
+  through 100 s/0.01 Hz. Bare numbers and `Hz`/`kHz` text remain frequency
+  input. Out-of-range periods, zero, negative or nonfinite input, invalid
+  suffixes such as `500 msec`, and ambiguous comma grouping such as `30,000 ms` are
+  refused without mutation. Musical synchronization and structural rate
+  patterns own timing, so period entry in those modes is also transactional
+  nonmutation. Every accepted entry is one canonical local transaction that
+  publishes exactly one dirty restart and no host automation gesture; LFO rate
+  still has no host parameter ID. A host/state replacement or structural
+  supersession while text entry is open invalidates that transaction, wins the
+  race and is not overwritten by a stale commit. Component state recall
+  restores the committed canonical Hz state byte-exactly. The shared
+  period-entry control/vector surface is consumed selectively from input U
+  (`ee8beed850b4c3be7901bf8cbec23a426d12211d`, consumable VM tree
+  `eb8865a905db8e6aa48a0e46f451d011c45d8708`, with IF-PERIODENTRY-59 pin
+  `d4c8f04a6b7fb508c732ab49ee43d48ca3e2d6d2`); unrelated synchronized
+  division-stepper ordering production in that input tree remains unconsumed;
 - filter frequency inspection: the VST3 filter inspector consumes the
   byte-exact standalone frequency-inspection block from IF-BANDS-55
   (`f45fa8433c8ce653f54d6d3f7ebcf20c1298b037`, consumable VM tree

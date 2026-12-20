@@ -1641,6 +1641,7 @@ pub(crate) struct LfoTestGeometry {
     pub(crate) increment_views: Vec<LfoRateIncrementView>,
     pub(crate) rate_display: Option<LfoRateDisplayView>,
     pub(crate) scalar_centers: Vec<LogicalPoint>,
+    pub(crate) scalar_readout_centers: Vec<LogicalPoint>,
     pub(crate) integer_center: Option<LogicalPoint>,
     pub(crate) integer_bounds: LogicalRect,
     pub(crate) selector_centers: Vec<LogicalPoint>,
@@ -2148,6 +2149,21 @@ impl EditorView {
             .is_some_and(|bounds| bounds.contains(point))
     }
 
+    fn exact_lfo_control_visible(control_index: usize, state: &EditorViewState) -> bool {
+        if state.page != EditorPage::Modulation || state.lfo_panel_bounds.width <= 0. {
+            return false;
+        }
+        let Some((lfo_index, lane)) = lfo_control_parts(control_index) else {
+            return false;
+        };
+        if lfo_index + 1 != state.lfo_selection
+            || !(LFO_CHOICE_LANES..LFO_CHOICE_LANES + LFO_CONTINUOUS_SCALAR_LANES).contains(&lane)
+        {
+            return false;
+        }
+        state.lfo_scalar_enabled[lane - LFO_CHOICE_LANES]
+    }
+
     fn exact_control_visible(
         control_index: usize,
         page: EditorPage,
@@ -2181,6 +2197,13 @@ impl EditorView {
             && state.page == EditorPage::Play
         {
             return state.env_hit_regions[control_index - ENV_CONTROL_OFFSET]
+                .as_ref()
+                .map(|layout| layout.readout_rect);
+        }
+        if Self::exact_lfo_control_visible(control_index, &state)
+            && let Some((_, lane)) = lfo_control_parts(control_index)
+        {
+            return state.lfo_hit_regions[lane - LFO_CHOICE_LANES]
                 .as_ref()
                 .map(|layout| layout.readout_rect);
         }
@@ -2233,6 +2256,22 @@ impl EditorView {
             })
         {
             return Some(ENV_CONTROL_OFFSET + index);
+        }
+        if state.page == EditorPage::Modulation
+            && state.lfo_panel_bounds.contains(point)
+            && let Some((lane, _)) = state
+                .lfo_hit_regions
+                .iter()
+                .enumerate()
+                .find(|(lane, layout)| {
+                    state.lfo_scalar_enabled[*lane]
+                        && layout.as_ref().is_some_and(|layout| {
+                            rotary_control_hit(layout, point) && layout.readout_rect.contains(point)
+                        })
+                })
+        {
+            let control = lfo_scalar_control_index(state.lfo_selection - 1, lane);
+            return Self::exact_lfo_control_visible(control, &state).then_some(control);
         }
         if state.page == EditorPage::Perform && state.perform_viewport_bounds.contains(point) {
             if let Some(index) = state.macro_hit_regions.iter().position(|layout| {
@@ -2455,17 +2494,25 @@ impl EditorView {
                 || key_code == VirtualKeyCodes_::KEY_RETURN as int16)
                 && modifiers == 0
             {
-                let (page, focused_control, browser_search_focused, performance_enabled) = {
+                let (
+                    page,
+                    focused_control,
+                    browser_search_focused,
+                    performance_enabled,
+                    lfo_exact_visible,
+                ) = {
                     let state = self.state.lock().unwrap();
                     (
                         state.page,
                         state.focused_control,
                         state.browser_search_focused,
                         state.performance_enabled,
+                        Self::exact_lfo_control_visible(state.focused_control, &state),
                     )
                 };
                 return !browser_search_focused
-                    && Self::exact_control_visible(focused_control, page, performance_enabled)
+                    && (Self::exact_control_visible(focused_control, page, performance_enabled)
+                        || lfo_exact_visible)
                     && self.open_exact_entry(focused_control);
             }
             return false;
@@ -5935,6 +5982,7 @@ impl EditorView {
         focused: bool,
         focused_control: usize,
         gesture_control: Option<usize>,
+        exact_entry: Option<&ExactEntryState>,
         scale: f32,
         lfo_scroll: f32,
         hit_regions: &mut [Option<RotaryControlLayout>; LFO_CONTINUOUS_SCALAR_LANES],
@@ -6534,6 +6582,16 @@ impl EditorView {
                 !scalar.enabled,
                 scale,
             );
+            if exact_entry.is_some_and(|entry| entry.control_index == control)
+                && let Some(entry) = exact_entry
+            {
+                Self::push_exact_entry_commands(
+                    commands,
+                    rotary.layout.readout_rect,
+                    entry,
+                    scale,
+                );
+            }
             hit_regions[scalar_lane] = Some(rotary.layout);
         }
         commands.push(PaintCommand::PopClip);
@@ -8728,6 +8786,7 @@ impl EditorView {
                     focused,
                     focused_control,
                     gesture_control,
+                    exact_entry.as_ref(),
                     scale,
                     lfo_scroll,
                     &mut lfo_hit_regions,
@@ -12272,6 +12331,11 @@ impl EditorView {
                 .lfo_hit_regions
                 .iter()
                 .filter_map(|layout| layout.as_ref().map(|layout| layout.hit_region.center()))
+                .collect(),
+            scalar_readout_centers: state
+                .lfo_hit_regions
+                .iter()
+                .filter_map(|layout| layout.as_ref().map(|layout| layout.readout_rect.center()))
                 .collect(),
             integer_center: (state.lfo_integer_bounds.width > 0.)
                 .then(|| state.lfo_integer_bounds.center()),

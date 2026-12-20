@@ -333,7 +333,16 @@ from shape/sync/origin itself.
 
 Continuous LFO scalars use canonical transactions and publish one complete
 local structural replacement with no host parameter IDs or automation
-gestures. Cancellation restores the exact opening patch representation.
+gestures. Cancellation restores the exact opening patch representation. For
+free-running `lfoN.rate` exact entry, enabled continuous LFO rotaries expose
+the adapter-owned exact-entry overlay through the same host-reserved readout
+click or focused Enter path as other canonical scalars, and the adapter passes
+typed text unchanged to shared parsing. Explicit `ms`/`s` input is an exact period reciprocal and
+commits canonical Hz (`500 ms` = 2 Hz; `2 s` = 0.5 Hz), while bare numbers
+and `Hz`/`kHz` remain frequency input. Fixed synchronization and structural
+rate patterns own timing and refuse period entry without mutation. A host or
+session-state replacement while the entry transaction is open invalidates
+that transaction and must not be overwritten by its stale commit.
 Choice lanes apply only exact wire values supplied by the shared view,
 including JSON booleans for Global and Bipolar. Step count is a discrete
 integer stepper: upper/lower zones step exactly one count, a center click only
