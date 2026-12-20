@@ -11,11 +11,11 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
 | LX-KEYRAMP-250 | Ramp pre/post key levels through nested latency changes and compare audible duck timing against a compensated independent render. |
-| LX-CUEWINDOW-246 | Render the rehearsal loop through the bounded cue worker, keeping preceding tails and invalidating edits. |
+| LX-CUEEDGE-252 | Add audible lead-in before one rehearsal pass → exact first frame at origin, aligned end, stale result refusal across tempo revisions. |
 | LX-MIPEDGE-229 | Separate harmonic loss at moving PWM mip thresholds from seam error using a time-varying filtered reference and reversed sweeps. |
 | LX-RETURNCLOCK-230 | Check automation through stopped pre/post sends into a tempo-dependent return. Compare rounded event frames across rates and cuts. |
 | LX-COLLECTREF-231 | Validate shared freeze backing across collected relocation, historical snapshots and stale aliases. Exercise partial missing generations and rollback. |
-| LX-WARPPAIR-249 | Move both coordinates of one anchor in one immutable revision → no intermediate render, preserve distant slices, cold reverse-stereo comparison. |
+| LX-WARPSPLIT-251 | Insert an exact pitched marker while preserving fractional neighbors → reuse prints through shifting ordinals and compare a cold reverse stereo reconstruction. |
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |
 
 Independent evidence: [editor 18/19 at `1b6d6e7f`](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890611958) with chord scene retest at `94cb4c08`; [tail cut and tonal trials 5/5](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7890835602). For two closely spaced partials, linked RMS error was 1.32/0.99 Hz versus 0.00021/0.00022 Hz isolated. Measure the separation boundary before changing synthesis. See the [combined inventory](091-round7-engineering.md).
