@@ -185,13 +185,30 @@ fn pitch_labels_use_octaves_until_rows_fit_a_full_line() -> anyhow::Result<()> {
     ] {
         let mut rt = studio_runtime_sized(w, h)?;
         rt.frame(0.);
-        let pitches: BTreeSet<_> = (60..96).map(pitch).collect();
+        // The step strip also shows C4 at wide sizes. Count only the
+        // actual piano keys, then check their text and vertical spacing.
         let mut labels: Vec<_> = rt
             .elements()
             .into_iter()
-            .filter(|e| e.text.as_ref().is_some_and(|t| pitches.contains(t)))
+            .filter(|e| {
+                !e.exiting
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("roll-row-label-"))
+            })
             .collect();
         assert_eq!(labels.len(), expected, "{w}x{h}");
+        for label in &labels {
+            let midi = label
+                .key
+                .as_deref()
+                .unwrap()
+                .strip_prefix("roll-row-label-")
+                .unwrap()
+                .parse::<u8>()?;
+            assert!((60..96).contains(&midi));
+            assert_eq!(label.text.as_ref(), Some(&pitch(midi)));
+        }
         if expected < 36 {
             assert!(
                 labels

@@ -2412,6 +2412,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                                 p.dim
                             },
                         )
+                        .key(format!("roll-row-label-{key}"))
                         .size(44. * u, label_h)
                         .truncate()
                         .absolute(19. * u, label_y),
@@ -4438,18 +4439,22 @@ mod tests {
             let id = current(&rt.state).unwrap().id();
             rt.frame(0.);
             assert!(rt.find("roll-trim-rail").is_none());
-            rt.state
-                .song
-                .ctl
-                .trim_clip(id, rizz_core::edit::TrimEdge::End, -7680)?;
-            rt.state.song.ctl.slip_clip(id, 3840)?;
+            // A direct controller edit after the first frame doesn't dirty
+            // Rune's retained view. Publish both changes in one UI update.
+            rt.update(|s, _| {
+                s.song
+                    .ctl
+                    .trim_clip(id, rizz_core::edit::TrimEdge::End, -7680)
+                    .unwrap();
+                s.song.ctl.slip_clip(id, 3840).unwrap();
+            });
             let original = rt.state.song.doc().clone();
             rt.frame(0.016);
             let rect = |key: &str| {
                 rt.elements()
                     .into_iter()
                     .find(|e| !e.exiting && e.key.as_deref() == Some(key))
-                    .unwrap()
+                    .unwrap_or_else(|| panic!("missing {key} at {width}x{height}"))
                     .rect
             };
             let [left, y, w, h] = rect("roll-trim-rail");
@@ -4593,8 +4598,9 @@ mod tests {
         key(&mut rt, rune::Key::Delete);
         assert!(readout(&rt).contains(&format!("{} notes", total - 1)));
         assert!(!readout(&rt).contains("selected"));
-        assert!(rt.state.song.ctl.undo()?);
+        rt.update(|s, _| assert!(s.song.ctl.undo().unwrap()));
         rt.frame(0.016);
+        assert_eq!(step_grid(&rt.state).notes.len(), total);
         assert!(readout(&rt).contains(&format!("{total} notes")));
         Ok(())
     }
