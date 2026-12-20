@@ -91,6 +91,15 @@ fn synthesize(input: &Pair, target: usize) -> Pair {
 // Keep the analysis window and both cut blends fixed while varying the
 // spacing between frames. Only the propagation clock and overlap change.
 fn synthesize_at(input: &Pair, target: usize, synthesis_hop: usize) -> Pair {
+    synthesize_observed(input, target, synthesis_hop, |_, _, _| {})
+}
+
+fn synthesize_observed(
+    input: &Pair,
+    target: usize,
+    synthesis_hop: usize,
+    mut observe: impl FnMut(usize, usize, &Link),
+) -> Pair {
     assert!(matches!(synthesis_hop, 256 | 512));
     let frames = input[0].len();
     assert_eq!(frames, input[1].len());
@@ -126,6 +135,7 @@ fn synthesize_at(input: &Pair, target: usize, synthesis_hop: usize) -> Pair {
             forward.process_with_scratch(plane, &mut work);
         }
         link.propagate(&mut bins, center - previous, synthesis_hop);
+        observe(at, center, &link);
         previous = center;
         for plane in &mut bins {
             inverse.process_with_scratch(plane, &mut work);

@@ -6,6 +6,7 @@ const BASE: f64 = 443.7;
 const DELTA: usize = RATE / 200;
 const WIDTH: usize = RATE / 25;
 const SPECTRUM: usize = 16_384;
+mod ownership;
 
 #[derive(Clone, Copy, Debug)]
 enum Motion {
