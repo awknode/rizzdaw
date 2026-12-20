@@ -319,6 +319,203 @@ pub fn evaluate_forge_automation(points: &[ForgeAutomationPoint], at: i64) -> Op
     Some(a.value * (1. - t) + b.value * t)
 }
 
+fn automation_duration_text(ticks: i64) -> String {
+    if ticks == 0 {
+        return "0 ticks".into();
+    }
+    let mut parts = Vec::new();
+    let bars = ticks / TICKS_PER_BAR;
+    if bars > 0 {
+        parts.push(if bars == 1 {
+            "1 bar".to_string()
+        } else {
+            format!("{bars} bars")
+        });
+    }
+    let beats = ticks % TICKS_PER_BAR / PPQ;
+    if beats > 0 {
+        parts.push(if beats == 1 {
+            "1 beat".to_string()
+        } else {
+            format!("{beats} beats")
+        });
+    }
+    let part = ticks % PPQ;
+    if part != 0 {
+        parts.push(format!("{} beat", beat_fraction(part)));
+    }
+    format!("{} · {ticks} ticks", parts.join(" + "))
+}
+
+/// Host-neutral description of a half-open automation time selection
+/// `[start_tick,end_tick)`. Point extrema intentionally cover actual selected
+/// points only; the pickup value is separate so an empty selection is not
+/// misrepresented as editable points. Hosts own selection gestures and any
+/// copy/cut/move operations.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ForgeAutomationSelectionView {
+    pub target_key: &'static str,
+    pub serialized_target: String,
+    pub start_tick: i64,
+    pub end_tick: i64,
+    pub duration_ticks: i64,
+    pub duration_beats: f64,
+    pub start_text: String,
+    pub end_text: String,
+    pub duration_text: String,
+    pub endpoint_rule_text: &'static str,
+    pub start_point_included: bool,
+    pub end_point_excluded: bool,
+    pub selected_point_count: usize,
+    pub first_selected_tick: Option<i64>,
+    pub last_selected_tick: Option<i64>,
+    pub lane_empty: bool,
+    pub empty: bool,
+    pub pickup_value: Option<f64>,
+    pub pickup_value_text: Option<String>,
+    pub empty_pickup: bool,
+    pub pickup_text: String,
+    pub min_value: Option<f64>,
+    pub max_value: Option<f64>,
+    pub min_value_text: Option<String>,
+    pub max_value_text: Option<String>,
+    pub range_text: String,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+}
+
+/// Describe a half-open host automation selection without copying or mutating
+/// the lane. A point exactly at `start_tick` is selected; a point exactly at
+/// `end_tick` is not. Zero-length selections are valid empty selections so a
+/// host cursor/pickup can be described without inventing editable points.
+pub fn forge_automation_selection_view(
+    key: &str,
+    points: &[ForgeAutomationPoint],
+    start_tick: i64,
+    end_tick: i64,
+) -> Result<ForgeAutomationSelectionView, String> {
+    let d = forge_automation_target(key)
+        .ok_or_else(|| format!("{key} is not a continuous Forge automation destination"))?;
+    validate_editable_points(d, points)?;
+    for (name, tick) in [("start", start_tick), ("end", end_tick)] {
+        if !(0..=MAX_TICK).contains(&tick) {
+            return Err(format!(
+                "Automation selection {name} tick {tick} is outside 0..={MAX_TICK}"
+            ));
+        }
+    }
+    if end_tick < start_tick {
+        return Err(format!(
+            "Automation selection end tick {end_tick} is before start tick {start_tick}"
+        ));
+    }
+    let selected = points
+        .iter()
+        .filter(|point| (start_tick..end_tick).contains(&point.tick))
+        .copied()
+        .collect::<Vec<_>>();
+    let selected_point_count = selected.len();
+    let start_point_included =
+        end_tick > start_tick && points.iter().any(|point| point.tick == start_tick);
+    let end_point_excluded = points.iter().any(|point| point.tick == end_tick);
+    let pickup_value = evaluate_forge_automation(points, start_tick);
+    let pickup_value_text = pickup_value.map(|value| {
+        format_automation_value(d, value).unwrap_or_else(|_| format!("{value:.2} {}", d.unit))
+    });
+    let empty = selected_point_count == 0;
+    let empty_pickup = empty && pickup_value.is_some();
+    let pickup_text = if points.is_empty() {
+        "No pickup · lane has no automation points".into()
+    } else if start_point_included {
+        format!(
+            "Starts on selected point at {}",
+            pickup_value_text
+                .as_deref()
+                .unwrap_or("an unavailable value")
+        )
+    } else if empty {
+        format!(
+            "Empty pickup · no selected points; lane value at pickup is {}",
+            pickup_value_text.as_deref().unwrap_or("unavailable")
+        )
+    } else {
+        format!(
+            "Pickup carries {} into the selection",
+            pickup_value_text
+                .as_deref()
+                .unwrap_or("an unavailable value")
+        )
+    };
+    let mut min_value = None;
+    let mut max_value = None;
+    for point in &selected {
+        min_value = Some(min_value.map_or(point.value, |v: f64| v.min(point.value)));
+        max_value = Some(max_value.map_or(point.value, |v: f64| v.max(point.value)));
+    }
+    let min_value_text = min_value.map(|value| {
+        format_automation_value(d, value).unwrap_or_else(|_| format!("{value:.2} {}", d.unit))
+    });
+    let max_value_text = max_value.map(|value| {
+        format_automation_value(d, value).unwrap_or_else(|_| format!("{value:.2} {}", d.unit))
+    });
+    let range_text = match (min_value, &min_value_text, max_value, &max_value_text) {
+        (Some(min), Some(min_text), Some(max), Some(max_text)) if min == max => {
+            format!("Selected point value range is exactly {min_text}")
+        }
+        (Some(_), Some(min_text), Some(_), Some(max_text)) => {
+            format!("Selected point values range from {min_text} to {max_text}")
+        }
+        _ => "No selected-point range".into(),
+    };
+    let duration_ticks = end_tick - start_tick;
+    let duration_text = automation_duration_text(duration_ticks);
+    let start_text = automation_position_text(start_tick);
+    let end_text = automation_position_text(end_tick);
+    let points_text = match selected_point_count {
+        0 => "no selected points".to_string(),
+        1 => "1 selected point".to_string(),
+        count => format!("{count} selected points"),
+    };
+    let endpoint_rule_text = "start tick included · end tick excluded";
+    let accessibility_label = format!(
+        "{} automation selection · {} · {}",
+        d.key, duration_text, points_text
+    );
+    let accessibility_help = format!(
+        "Half-open selection from {start_text} to {end_text}; duration {duration_text}. Start tick is included and end tick is excluded. {pickup_text}. {range_text}.",
+    );
+    Ok(ForgeAutomationSelectionView {
+        target_key: d.key,
+        serialized_target: format!("forge.{}", d.key),
+        start_tick,
+        end_tick,
+        duration_ticks,
+        duration_beats: duration_ticks as f64 / PPQ as f64,
+        start_text,
+        end_text,
+        duration_text,
+        endpoint_rule_text,
+        start_point_included,
+        end_point_excluded,
+        selected_point_count,
+        first_selected_tick: selected.first().map(|point| point.tick),
+        last_selected_tick: selected.last().map(|point| point.tick),
+        lane_empty: points.is_empty(),
+        empty,
+        pickup_value,
+        pickup_value_text,
+        empty_pickup,
+        pickup_text,
+        min_value,
+        max_value,
+        min_value_text,
+        max_value_text,
+        range_text,
+        accessibility_label,
+        accessibility_help,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ForgeAutomationPointView {
     pub index: usize,

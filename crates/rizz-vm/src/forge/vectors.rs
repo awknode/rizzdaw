@@ -9,8 +9,9 @@
 
 use super::automation::{
     ForgeAutomationEdit, ForgeAutomationEditKind, ForgeAutomationLaneView, ForgeAutomationPoint,
-    ForgeAutomationShape, MAX_POINTS, apply_forge_automation_edit, curve_accessibility_help,
-    evaluate_forge_automation, forge_automation_lane_view, forge_automation_shape_choices,
+    ForgeAutomationSelectionView, ForgeAutomationShape, MAX_POINTS, MAX_TICK,
+    apply_forge_automation_edit, curve_accessibility_help, evaluate_forge_automation,
+    forge_automation_lane_view, forge_automation_selection_view, forge_automation_shape_choices,
     forge_automation_target, format_automation_value, parse_automation_value,
     serialized_forge_target,
 };
@@ -7778,6 +7779,18 @@ pub struct AutomationLaneVectorReport {
     pub lane_accessibility_lists_all_points: bool,
     pub empty_lane_text_present: bool,
     pub shape_choice_accessibility_complete: bool,
+    pub selection_endpoint_exclusion_exact: bool,
+    pub selection_empty_pickup_exact: bool,
+    pub selection_zero_length_exact: bool,
+    pub selection_extrema_exact: bool,
+    pub selection_empty_lane_exact: bool,
+    pub selection_invalid_rejected: bool,
+    pub selection_accessibility_complete: bool,
+    pub selection_endpoint_view: ForgeAutomationSelectionView,
+    pub selection_empty_pickup_view: ForgeAutomationSelectionView,
+    pub selection_zero_length_view: ForgeAutomationSelectionView,
+    pub selection_extrema_view: ForgeAutomationSelectionView,
+    pub selection_empty_lane_view: ForgeAutomationSelectionView,
     pub view: ForgeAutomationLaneView,
     pub edit_summaries: Vec<String>,
 }
@@ -8056,8 +8069,113 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         })
         && view.shape_choices.len() == 3;
 
+    let selection_endpoint_view =
+        forge_automation_selection_view("filter1.cutoff", &view_points, 480, 960)
+            .map_err(|e| format!("automation vector endpoint selection: {e}"))?;
+    let selection_empty_pickup_view =
+        forge_automation_selection_view("filter1.cutoff", &view_points, 120, 480)
+            .map_err(|e| format!("automation vector empty pickup selection: {e}"))?;
+    let selection_zero_length_view =
+        forge_automation_selection_view("filter1.cutoff", &view_points, 720, 720)
+            .map_err(|e| format!("automation vector zero-length selection: {e}"))?;
+    let selection_extrema_view =
+        forge_automation_selection_view("filter1.cutoff", &view_points, 0, 960)
+            .map_err(|e| format!("automation vector extrema selection: {e}"))?;
+    let selection_empty_lane_view = forge_automation_selection_view("filter1.cutoff", &[], 0, 960)
+        .map_err(|e| format!("automation vector empty-lane selection: {e}"))?;
+    let selection_endpoint_exclusion_exact = selection_endpoint_view.selected_point_count == 1
+        && selection_endpoint_view.first_selected_tick == Some(480)
+        && selection_endpoint_view.last_selected_tick == Some(480)
+        && selection_endpoint_view.start_point_included
+        && selection_endpoint_view.end_point_excluded
+        && selection_endpoint_view.endpoint_rule_text == "start tick included · end tick excluded"
+        && selection_endpoint_view.duration_ticks == 480
+        && selection_endpoint_view.duration_beats == 0.5
+        && selection_endpoint_view.duration_text == "1/2 beat · 480 ticks"
+        && selection_endpoint_view.start_text == "Bar 1 · Beat 1 + 1/2"
+        && selection_endpoint_view.end_text == "Bar 1 · Beat 2"
+        && selection_endpoint_view.pickup_text == "Starts on selected point at 2.000 kHz"
+        && selection_endpoint_view.range_text == "Selected point value range is exactly 2.000 kHz";
+    let selection_empty_pickup_exact = selection_empty_pickup_view.selected_point_count == 0
+        && selection_empty_pickup_view.empty
+        && selection_empty_pickup_view.empty_pickup
+        && !selection_empty_pickup_view.start_point_included
+        && selection_empty_pickup_view.end_point_excluded
+        && selection_empty_pickup_view.duration_ticks == 360
+        && selection_empty_pickup_view.duration_text == "3/8 beat · 360 ticks"
+        && selection_empty_pickup_view.pickup_value == Some(1000.)
+        && selection_empty_pickup_view.pickup_value_text.as_deref() == Some("1.000 kHz")
+        && selection_empty_pickup_view.pickup_text
+            == "Empty pickup · no selected points; lane value at pickup is 1.000 kHz"
+        && selection_empty_pickup_view.min_value.is_none()
+        && selection_empty_pickup_view.max_value.is_none()
+        && selection_empty_pickup_view.range_text == "No selected-point range";
+    let selection_zero_length_exact = selection_zero_length_view.duration_ticks == 0
+        && selection_zero_length_view.duration_text == "0 ticks"
+        && selection_zero_length_view.selected_point_count == 0
+        && selection_zero_length_view.empty
+        && selection_zero_length_view.empty_pickup
+        && !selection_zero_length_view.start_point_included
+        && !selection_zero_length_view.end_point_excluded
+        && selection_zero_length_view.pickup_value == Some(1250.)
+        && selection_zero_length_view.pickup_value_text.as_deref() == Some("1.250 kHz")
+        && selection_zero_length_view.pickup_text
+            == "Empty pickup · no selected points; lane value at pickup is 1.250 kHz";
+    let selection_extrema_exact = selection_extrema_view.selected_point_count == 2
+        && selection_extrema_view.first_selected_tick == Some(0)
+        && selection_extrema_view.last_selected_tick == Some(480)
+        && selection_extrema_view.start_point_included
+        && selection_extrema_view.end_point_excluded
+        && selection_extrema_view.duration_ticks == 960
+        && selection_extrema_view.duration_text == "1 beat · 960 ticks"
+        && selection_extrema_view.min_value == Some(1000.)
+        && selection_extrema_view.max_value == Some(2000.)
+        && selection_extrema_view.min_value_text.as_deref() == Some("1.000 kHz")
+        && selection_extrema_view.max_value_text.as_deref() == Some("2.000 kHz")
+        && selection_extrema_view.range_text
+            == "Selected point values range from 1.000 kHz to 2.000 kHz";
+    let selection_empty_lane_exact = selection_empty_lane_view.lane_empty
+        && selection_empty_lane_view.empty
+        && selection_empty_lane_view.selected_point_count == 0
+        && selection_empty_lane_view.pickup_value.is_none()
+        && selection_empty_lane_view.pickup_value_text.is_none()
+        && !selection_empty_lane_view.empty_pickup
+        && selection_empty_lane_view.pickup_text == "No pickup · lane has no automation points"
+        && selection_empty_lane_view.range_text == "No selected-point range";
+    let selection_invalid_rejected =
+        forge_automation_selection_view("filter1.cutoff", &view_points, 960, 480).is_err()
+            && forge_automation_selection_view("filter1.cutoff", &view_points, -1, 480).is_err()
+            && forge_automation_selection_view("filter1.cutoff", &view_points, 0, MAX_TICK + 1)
+                .is_err();
+    let selection_accessibility_complete = selection_endpoint_view.accessibility_label
+        == "filter1.cutoff automation selection · 1/2 beat · 480 ticks · 1 selected point"
+        && selection_endpoint_view
+            .accessibility_help
+            .contains("Half-open selection")
+        && selection_endpoint_view
+            .accessibility_help
+            .contains("Start tick is included")
+        && selection_endpoint_view
+            .accessibility_help
+            .contains("end tick is excluded")
+        && selection_endpoint_view
+            .accessibility_help
+            .contains("Starts on selected point")
+        && selection_endpoint_view
+            .accessibility_help
+            .contains("Selected point value range")
+        && selection_empty_pickup_view
+            .accessibility_label
+            .contains("no selected points")
+        && selection_empty_pickup_view
+            .accessibility_help
+            .contains("Empty pickup")
+        && selection_empty_pickup_view
+            .accessibility_help
+            .contains("No selected-point range");
+
     let report = AutomationLaneVectorReport {
-        contract: "Forge automation lanes bind only the seven live continuous destinations and use plain physical descriptor units; exact input uses shared scalar parsing including kHz/ms and localized decimals; point edits are discrete transactional operations with invalid input rejected unchanged, occupied-tick upsert replacement, collision-safe moves and a 4096-point cap; Step is a discrete hold, Linear interpolates and Curved uses the canonical smoothstep segment leaving each point; accessibility text states units, tick/beat position, curve direction and endpoint hold behavior; playback compilation, native input routing, undo and publication stay host-owned",
+        contract: "Forge automation lanes bind only the seven live continuous destinations and use plain physical descriptor units; exact input uses shared scalar parsing including kHz/ms and localized decimals; point edits are discrete transactional operations with invalid input rejected unchanged, occupied-tick upsert replacement, collision-safe moves and a 4096-point cap; Step is a discrete hold, Linear interpolates and Curved uses the canonical smoothstep segment leaving each point; accessibility text states units, tick/beat position, curve direction and endpoint hold behavior; half-open automation selections expose exact ticks and musical duration, actual selected point counts, endpoint inclusion/exclusion, separate empty-pickup values and selected-point physical extrema; playback compilation, native input routing, undo and publication stay host-owned",
         target_keys,
         serialized_targets,
         prefixed_target_accepted,
@@ -8097,6 +8215,18 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         lane_accessibility_lists_all_points,
         empty_lane_text_present,
         shape_choice_accessibility_complete,
+        selection_endpoint_exclusion_exact,
+        selection_empty_pickup_exact,
+        selection_zero_length_exact,
+        selection_extrema_exact,
+        selection_empty_lane_exact,
+        selection_invalid_rejected,
+        selection_accessibility_complete,
+        selection_endpoint_view,
+        selection_empty_pickup_view,
+        selection_zero_length_view,
+        selection_extrema_view,
+        selection_empty_lane_view,
         view,
         edit_summaries,
     };
@@ -8131,6 +8261,13 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         || !report.lane_accessibility_lists_all_points
         || !report.empty_lane_text_present
         || !report.shape_choice_accessibility_complete
+        || !report.selection_endpoint_exclusion_exact
+        || !report.selection_empty_pickup_exact
+        || !report.selection_zero_length_exact
+        || !report.selection_extrema_exact
+        || !report.selection_empty_lane_exact
+        || !report.selection_invalid_rejected
+        || !report.selection_accessibility_complete
         || report.view.point_count != 3
         || report.view.serialized_target != "forge.filter1.cutoff"
         || !report.view.value_axis_text.contains("20.00 Hz")
