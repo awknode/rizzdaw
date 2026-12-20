@@ -136,11 +136,15 @@ impl Parked {
         let Some(p) = &mut self.active else {
             return false;
         };
-        if p.epoch != epoch
-            || epoch <= self.invalid_through
-            || input.epoch != epoch
-            || input.target != p.target
-        {
+        if p.epoch != epoch || epoch <= self.invalid_through {
+            return false;
+        }
+        if input.epoch != epoch || input.target != p.target {
+            // Skipping the graph would suspend a live delay indefinitely.
+            // Once it has sounded, discontinuity requires fresh DSP history.
+            if !p.drain.finished() {
+                self.invalid_through = epoch;
+            }
             return false;
         }
         // This fixture's excitation is a one-sample pulse. An installed
@@ -284,6 +288,47 @@ fn isolated_return_survives_rebind_without_replaying_transport_or_prior_key() {
 const SHAPES: [usize; 7] = [1, 257, 31, 192, 193, 194, 89];
 
 #[test]
+fn isolated_return_mismatched_input_revokes_pending_delay() {
+    assert!(alloc_guard::is_installed());
+    let (doc, target) = delay_project();
+    for change_target in [false, true] {
+        let mut transport = prepare(&doc);
+        let (mut control, mut parked) = pair();
+        let epoch = control.cancel();
+        assert!(control.publish(epoch, &doc, target));
+        let mut input = Pulse {
+            epoch,
+            target,
+            next: Some([0.5, 0.]),
+        };
+        let mut out = [[0.; N]; 2];
+        let mut render = |key: &mut Pulse, block: &mut Block| {
+            alloc_guard::assert_no_alloc(|| parked.process(&mut transport.engine, block, key))
+        };
+        assert!(render(&mut input, &mut out));
+        assert_eq!(out, [[0.; N]; 2]);
+        if change_target {
+            input.target.1 = DeviceId::new();
+        } else {
+            input.epoch = epoch - 1;
+        }
+        input.next = Some([0., 0.25]);
+        for _ in 0..(288_000 + 240) / N + 1 {
+            assert!(!render(&mut input, &mut out));
+            assert_eq!(out, [[0.; N]; 2]);
+        }
+        assert_eq!(control.retired.pop().unwrap().epoch, epoch);
+        input.epoch = epoch;
+        input.target = target;
+        for _ in 0..25 {
+            assert!(!render(&mut input, &mut out));
+            assert_eq!(out, [[0.; N]; 2]);
+            assert_eq!(input.next, Some([0., 0.25]));
+        }
+    }
+}
+
+#[test]
 fn isolated_return_noise_expires_mid_callback_with_stereo_fade() {
     assert!(alloc_guard::is_installed());
     let mut drain = Drain::default();
@@ -347,7 +392,8 @@ fn isolated_return_retires_after_last_audible_echo() {
         let mut first = None;
         let mut last = None;
         let mut at = 0;
-        let mut peaks = [0f32; 3];
+        const LIMIT: usize = 30 * 48_000;
+        let mut peaks = [0f32; 4];
         for n in SHAPES.into_iter().cycle() {
             let [l, r] = &mut expected;
             assert!(alloc_guard::assert_no_alloc(|| rolling
@@ -358,12 +404,11 @@ fn isolated_return_retires_after_last_audible_echo() {
                     &mut input
                 )));
             assert!(render(&mut parked, &mut key, &mut out, n));
-            for ch in 0..2 {
-                assert_eq!(
-                    &out[ch][..n],
-                    &expected[ch][..n],
-                    "frame {at}, channel {ch}"
-                );
+            for (actual, reference) in out.iter().zip(&expected) {
+                for (i, (&sample, &original)) in actual.iter().zip(reference).take(n).enumerate() {
+                    let gain = (LIMIT - 1).saturating_sub(at + i).min(240) as f32 / 240.;
+                    assert_eq!(sample, original * gain, "frame {}", at + i);
+                }
             }
             for (i, &x) in out[1][..n].iter().enumerate() {
                 let frame = at + i;
@@ -371,31 +416,44 @@ fn isolated_return_retires_after_last_audible_echo() {
                     first.get_or_insert(frame);
                     last = Some(frame);
                 }
-                if frame >= 288_000 {
+                if (288_000..LIMIT).contains(&frame) {
                     let peak = &mut peaks[frame / 288_000 - 1];
                     *peak = peak.max(x.abs());
                 }
             }
+            let start = at;
             at += n;
-            if parked.invalid_through == epoch || at >= 900_000 {
+            if parked.invalid_through == epoch || at >= LIMIT {
+                let stop = if feedback == 0. {
+                    last.unwrap() + 1 + 288_000 + 240
+                } else {
+                    LIMIT
+                };
+                assert!(
+                    start < stop && stop <= at,
+                    "retired in {start}..{at}, expected {stop}"
+                );
+                assert_eq!(parked.invalid_through, epoch);
+                if feedback != 0. {
+                    // The fifth echo reaches the rolling oracle exactly at
+                    // the exclusive cap, two frames before this block ends.
+                    assert!(at > LIMIT);
+                    assert!(expected[1][LIMIT - start].abs() > 1e-6);
+                    assert_eq!(out[1][LIMIT - start], 0.);
+                }
                 break;
             }
         }
         assert_eq!(first, Some(288_000));
         assert!(peaks[0] > 0.001);
-        if feedback == 0. {
-            let stop = last.unwrap() + 1 + 288_000 + 240;
-            assert!((stop..stop + N).contains(&at));
-            assert_eq!(parked.invalid_through, epoch);
-            key.next = Some([0.25, 0.]);
-            assert!(!render(&mut parked, &mut key, &mut out, N));
-            assert_eq!(out, [[0.; N]; 2]);
-            assert!(key.next.is_some());
-            assert_eq!(control.retired.pop().unwrap().epoch, epoch);
-        } else {
-            assert!(peaks[0] > peaks[1] && peaks[1] > peaks[2] && peaks[2] > 0.001);
-            assert!(parked.invalid_through < epoch);
+        if feedback != 0. {
+            assert!(peaks.windows(2).all(|p| p[0] > p[1]) && peaks[3] > 0.001);
         }
+        key.next = Some([0.25, 0.]);
+        assert!(!render(&mut parked, &mut key, &mut out, N));
+        assert_eq!(out, [[0.; N]; 2]);
+        assert!(key.next.is_some());
+        assert_eq!(control.retired.pop().unwrap().epoch, epoch);
         println!("feedback={feedback} first={first:?} last={last:?} frames={at} peaks={peaks:?}");
     }
 }
