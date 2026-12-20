@@ -6015,6 +6015,23 @@ fn validate_lfo_sync_ratio_vectors(target: Target) -> Result<LfoSyncRatioVectorE
             Some(120.),
         ),
     ];
+    cases.push(
+        match lfo_sync_ratio_pair_view(
+            1,
+            "1/4",
+            1.,
+            1,
+            "1/4",
+            1.,
+            Some(120.),
+            super::control::LogicalRect::new(0., 0., 300., 18.),
+        ) {
+            Ok(view) => {
+                LfoSyncRatioVectorCase::from_view("same-lfo-rejected", Some(120.), view, true)
+            }
+            Err(error) => LfoSyncRatioVectorCase::rejected("same-lfo-rejected", Some(120.), error),
+        },
+    );
     let expected_ids = [
         "straight-straight",
         "dotted-straight",
@@ -6030,6 +6047,7 @@ fn validate_lfo_sync_ratio_vectors(target: Target) -> Result<LfoSyncRatioVectorE
         "rate-pattern-not-applicable",
         "invalid-tempo-rejected",
         "invalid-division-rejected",
+        "same-lfo-rejected",
     ];
     let cases_exact = cases.len() == expected_ids.len()
         && cases
@@ -6132,7 +6150,11 @@ fn validate_lfo_sync_ratio_vectors(target: Target) -> Result<LfoSyncRatioVectorE
         && case("invalid-division-rejected")?
             .error
             .as_deref()
-            .is_some_and(|error| error.contains("division 1/3 is unavailable"));
+            .is_some_and(|error| error.contains("division 1/3 is unavailable"))
+        && case("same-lfo-rejected")?
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("two distinct LFOs"));
     let views_nonmutating = cases.iter().all(|case| case.view_nonmutating);
     let accessibility_explicit = cases
         .iter()

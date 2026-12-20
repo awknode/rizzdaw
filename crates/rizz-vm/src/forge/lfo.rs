@@ -1179,6 +1179,7 @@ impl LfoSyncRatioView {
         lfo_a: usize,
         lfo_b: usize,
         reason: String,
+        tempo_supplied: bool,
         bounds: LogicalRect,
     ) -> Self {
         let concise = if reason.contains("free-running") {
@@ -1209,8 +1210,8 @@ impl LfoSyncRatioView {
             first_common_cycle_beats_text: None,
             cycles_a: None,
             cycles_b: None,
-            tempo_supplied: false,
-            tempo_independent: true,
+            tempo_supplied,
+            tempo_independent: false,
             state_reason: Some(reason.clone()),
             text,
             accessibility_text: format!(
@@ -1241,6 +1242,24 @@ fn validate_sync_ratio_lfo(lfo: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_sync_ratio_pair_indices(lfo_a: usize, lfo_b: usize) -> Result<(), String> {
+    validate_sync_ratio_lfo(lfo_a)?;
+    validate_sync_ratio_lfo(lfo_b)?;
+    if lfo_a == lfo_b {
+        return Err("Forge synchronized LFO ratio requires two distinct LFOs".into());
+    }
+    Ok(())
+}
+
+fn exact_fine_text(value: f64) -> String {
+    let compact = value.to_string();
+    if compact.contains('.') {
+        compact
+    } else {
+        format!("{value:.2}")
+    }
+}
+
 fn sync_ratio_division_ticks(division: &str) -> Result<i64, String> {
     division
         .parse::<Division>()
@@ -1264,8 +1283,7 @@ pub fn lfo_sync_ratio_pair_view(
     bpm: Option<f64>,
     bounds: LogicalRect,
 ) -> Result<LfoSyncRatioView, String> {
-    validate_sync_ratio_lfo(lfo_a)?;
-    validate_sync_ratio_lfo(lfo_b)?;
+    validate_sync_ratio_pair_indices(lfo_a, lfo_b)?;
     let tempo_supplied = validate_sync_ratio_tempo(bpm)?;
     let ticks_a = sync_ratio_division_ticks(division_a)?;
     let ticks_b = sync_ratio_division_ticks(division_b)?;
@@ -1315,8 +1333,10 @@ pub fn lfo_sync_ratio_pair_view(
         "Host tempo is unavailable, but this ratio does not need it because both rates are synchronized divisions.".to_owned()
     };
     let accessibility_text = format!(
-        "LFO {lfo_a} to LFO {lfo_b} synchronized period ratio is exactly {ratio_text}. LFO {lfo_a} uses {division_a} with fine {fine_a:.2}, an effective period of {} ticks; LFO {lfo_b} uses {division_b} with fine {fine_b:.2}, an effective period of {} ticks. Their first shared cycle is exactly {common_beats_text} ({common_ticks_text} ticks), containing {cycles_a} LFO {lfo_a} cycles and {cycles_b} LFO {lfo_b} cycles. {tempo_sentence} This inspection is read-only and does not modify the patch.",
+        "LFO {lfo_a} to LFO {lfo_b} synchronized period ratio is exactly {ratio_text}. LFO {lfo_a} uses {division_a} with fine {}, an effective period of {} ticks; LFO {lfo_b} uses {division_b} with fine {}, an effective period of {} ticks. Their first shared cycle is exactly {common_beats_text} ({common_ticks_text} ticks), containing {cycles_a} LFO {lfo_a} cycles and {cycles_b} LFO {lfo_b} cycles. {tempo_sentence} This inspection is read-only and does not modify the patch.",
+        exact_fine_text(fine_a),
         period_a.text(),
+        exact_fine_text(fine_b),
         period_b.text(),
     );
     Ok(LfoSyncRatioView {
@@ -1398,9 +1418,8 @@ pub fn lfo_sync_ratio_view(
     bpm: Option<f64>,
     bounds: LogicalRect,
 ) -> Result<LfoSyncRatioView, String> {
-    validate_sync_ratio_lfo(lfo_a)?;
-    validate_sync_ratio_lfo(lfo_b)?;
-    validate_sync_ratio_tempo(bpm)?;
+    validate_sync_ratio_pair_indices(lfo_a, lfo_b)?;
+    let tempo_supplied = validate_sync_ratio_tempo(bpm)?;
     let first = draft_sync_ratio_period(draft, lfo_a)?;
     let second = draft_sync_ratio_period(draft, lfo_b)?;
     let (first, second) = match (first, second) {
@@ -1434,6 +1453,7 @@ pub fn lfo_sync_ratio_view(
                 lfo_a,
                 lfo_b,
                 reason,
+                tempo_supplied,
                 bounds,
             ));
         }
