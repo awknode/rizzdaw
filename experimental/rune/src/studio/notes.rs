@@ -36,6 +36,10 @@ struct NotesTiers {
     /// control offscreen at intermediate widths, so they mount only when
     /// they truly fit.
     key_controls: bool,
+    /// w >= 1400 with the strip visible: the strip's free band holds the
+    /// release readout and the inversion control with verified clearance
+    /// before the right-anchored velocity cluster.
+    wide: bool,
     /// Visible rows: three octaves at full height, two when compact, one
     /// when cramped — the viewport contract yields rows to the panel before
     /// it ever lets them overlap or escape.
@@ -239,6 +243,9 @@ pub struct State {
     step_cursor: Option<(ClipId, i64)>,
     /// Armed chord shape for the step stamp; `None` inserts single notes.
     chord: Option<ChordShape>,
+    /// Chord inversion for stamping: 0 root position, 1 first, 2 second.
+    /// Session-only like the shape itself - never document state.
+    inversion: Option<u8>,
     /// Pitch of the next step-inserted note; `None` is middle C (60).
     step_key: Option<u8>,
     /// Duration of the next step-inserted note in ticks, always one of
@@ -728,6 +735,26 @@ impl ChordShape {
     }
 }
 
+/// The voicing of a chord shape at an inversion: root position is the
+/// shape as written; each inversion rotates the lowest tone up an octave.
+/// The exact intervals, sorted low to high - the voicing the musician
+/// reads is the voicing that writes.
+fn inversion_intervals(shape: ChordShape, inversion: u8) -> Vec<u8> {
+    let base = shape.intervals();
+    let rotate = (inversion as usize) % base.len();
+    let mut voiced: Vec<u8> = base
+        .iter()
+        .enumerate()
+        .map(
+            |(i, interval)| {
+                if i < rotate { interval + 12 } else { *interval }
+            },
+        )
+        .collect();
+    voiced.sort_unstable();
+    voiced
+}
+
 /// What Insert would write right now: the single configured tone, or every
 /// tone of the armed chord. `None` when any part of the shape cannot write -
 /// outside the clip or past the pitch ceiling - so the control, the ghost
@@ -745,8 +772,7 @@ fn insert_tones(s: &Studio, bars: i64, tick: i64) -> Option<Vec<u8>> {
     }
     match s.notes.chord {
         None => Some(vec![key]),
-        Some(shape) => shape
-            .intervals()
+        Some(shape) => inversion_intervals(shape, s.notes.inversion.unwrap_or(0))
             .iter()
             .map(|interval| {
                 u8::try_from(u16::from(key) + u16::from(*interval))
@@ -1234,6 +1260,9 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         ));
         items.push(("notes-step-back".to_owned(), tick > 0));
         items.push(("notes-chord".to_owned(), true));
+        if tiers.wide && s.notes.chord.is_some() {
+            items.push(("notes-inversion".to_owned(), true));
+        }
         if tiers.gate {
             items.push(("notes-step-gate".to_owned(), true));
         }
@@ -1909,6 +1938,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         // The gate control spans 668..696 of the step strip; the velocity
         // label anchors at w-380, so they clear each other from w=1080 up.
         gate: !cramped && w >= 1080. * u,
+        // The release readout spans 710..~920 and the inversion control
+        // 940..968 of the strip's free band; the velocity cluster anchors
+        // at w-380, so the band holds both from w=1400 up with margin.
+        wide: !cramped && w >= 1400. * u,
         rows: if cramped {
             12
         } else if compact {
@@ -3068,7 +3101,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         // note - partial and inaudible releases say so explicitly. The
         // readout mounts in the strip's free band and yields before it
         // could crowd the velocity cluster.
-        if w >= 1360. * u
+        if tiers.wide
             && let Some(readout) = selected_release(s, clip, &grid)
         {
             let ms = readout.audible_ms_x10 as f64 / 10.;
@@ -3110,6 +3143,48 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 if fits { p.dim } else { p.accent },
             )
             .absolute(584. * u, y - 30. * u),
+        );
+    }
+    if tiers.wide
+        && let Some(shape) = s.notes.chord
+    {
+        // The inversion cycle: root position, first, second. The face is
+        // the exact inversion, the accessible label names the exact voicing
+        // that writes - the pitches the ghost already previews in place.
+        // Out-of-range top notes disable nothing here because insert_tones
+        // already refuses the whole shape, so control, ghost and model
+        // never promise an unwritable voicing.
+        let inversion = s.notes.inversion.unwrap_or(0);
+        let voiced = inversion_intervals(shape, inversion);
+        let key = s.notes.step_key.unwrap_or(60);
+        let names: Vec<String> = voiced
+            .iter()
+            .filter_map(|i| {
+                let tone = u16::from(key) + u16::from(*i);
+                (tone <= 127).then(|| pitch(tone as u8))
+            })
+            .collect();
+        let face = ["R", "1", "2"][(inversion % 3) as usize];
+        toolbar = toolbar.child(
+            toolbar_wire(
+                p.control("notes-inversion", face, 28., inversion != 0, move |s| {
+                    let current = s.notes.inversion.unwrap_or(0);
+                    s.notes.inversion = Some((current + 1) % 3);
+                })
+                .label(format!(
+                    "Chord inversion {} - exact voicing {}. Activate for the next inversion.",
+                    match inversion {
+                        0 => "root position",
+                        1 => "first",
+                        _ => "second",
+                    },
+                    names.join(" ")
+                )),
+                "notes-inversion",
+                cursor_key.as_deref() == Some("notes-inversion"),
+                p.accent,
+            )
+            .absolute(940. * u, y - 36. * u),
         );
     }
     if tiers.gate {
@@ -6406,6 +6481,175 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// WI-INVERT-78 pure voicing math: each inversion rotates the lowest
+    /// tone up an octave, exactly, for every shape.
+    #[test]
+    fn inversion_intervals_voice_every_shape_exactly() {
+        assert_eq!(inversion_intervals(ChordShape::Major, 0), vec![0, 4, 7]);
+        assert_eq!(inversion_intervals(ChordShape::Major, 1), vec![4, 7, 12]);
+        assert_eq!(inversion_intervals(ChordShape::Major, 2), vec![7, 12, 16]);
+        assert_eq!(inversion_intervals(ChordShape::Minor, 1), vec![3, 7, 12]);
+        assert_eq!(inversion_intervals(ChordShape::Minor, 2), vec![7, 12, 15]);
+        assert_eq!(
+            inversion_intervals(ChordShape::Seventh, 0),
+            vec![0, 4, 7, 10]
+        );
+        assert_eq!(
+            inversion_intervals(ChordShape::Seventh, 1),
+            vec![4, 7, 10, 12]
+        );
+        assert_eq!(
+            inversion_intervals(ChordShape::Seventh, 2),
+            vec![7, 10, 12, 16]
+        );
+    }
+
+    /// WI-INVERT-78 integration: the inversion control stamps the exact
+    /// voiced tones as one undo entry, keyboard operation intact, and the
+    /// accessible label names the exact voicing.
+    #[test]
+    fn inversion_stamps_exact_voicing_as_one_undo() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        assert!(
+            rt.find("notes-inversion").is_none(),
+            "no inversion control without an armed chord"
+        );
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        let control = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-inversion"))
+            .expect("inversion control mounts with the chord armed");
+        assert!(
+            control
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("root position")),
+            "root position is the default inversion"
+        );
+        assert!(
+            control
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("C4 E4 G4")),
+            "the accessible label names the exact voicing: {:?}",
+            control.label
+        );
+        // First inversion: C major voices E4 G4 C5.
+        rt.click("notes-inversion");
+        rt.frame(0.016);
+        let control = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-inversion"))
+            .expect("inversion control");
+        assert!(
+            control
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("inversion first")),
+            "first inversion activates"
+        );
+        assert!(
+            control
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("E4 G4 C5")),
+            "first inversion voices exactly: {:?}",
+            control.label
+        );
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert_eq!(grid.notes.len(), before + 3, "the triad stamps three tones");
+        let mut keys: Vec<u8> = grid.notes[before..].iter().map(|n| n.key).collect();
+        keys.sort();
+        assert_eq!(keys, vec![64, 67, 72], "E4 G4 C5 exactly");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole inverted chord is one undo entry"
+        );
+        // Second inversion voices G4 C5 E5.
+        rt.click("notes-inversion");
+        rt.frame(0.016);
+        let control = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-inversion"))
+            .expect("inversion control");
+        assert!(
+            control
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("G4 C5 E5")),
+            "second inversion voices exactly: {:?}",
+            control.label
+        );
+        // A third activation returns to root position.
+        rt.click("notes-inversion");
+        rt.frame(0.016);
+        let control = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-inversion"))
+            .expect("inversion control");
+        assert!(
+            control
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("root position")),
+            "the cycle returns to root"
+        );
+        Ok(())
+    }
+
+    /// WI-INVERT-78: an inversion pushing the top note past 127 rejects the
+    /// whole shape - nothing writes, nothing partial.
+    #[test]
+    fn inversion_rejects_out_of_range_top_notes() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.click("notes-chord");
+        rt.frame(0.016);
+        rt.click("notes-inversion");
+        rt.frame(0.016);
+        // Raise the step key near the ceiling: first inversion of a major
+        // triad tops out at key+12 - at key 120 the octave passes 127.
+        rt.update(|s, _| s.notes.step_key = Some(120));
+        rt.frame(0.016);
+        let before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        let insert = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-step-insert"))
+            .expect("insert control");
+        assert!(
+            insert.disabled,
+            "an out-of-range voicing disables the insert"
+        );
+        rt.update(|s, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Enter);
+        rt.frame(0.016);
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            before,
+            "nothing writes when the top note passes the ceiling"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "a rejected voicing is not an edit"
+        );
         Ok(())
     }
 
