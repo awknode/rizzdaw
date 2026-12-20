@@ -57,9 +57,9 @@ use super::keybed::{
 };
 use super::lfo::{
     LfoChoiceCycleDirection, LfoControlActivity, LfoPreviewKind, LfoRateContext,
-    LfoRateDisplayKind, LfoScalarTaper, LfoSectionView, LfoTransportState, lfo_choice_cycle_view,
-    lfo_division_rate_conversion, lfo_section_frame, lfo_section_required_height, lfo_section_view,
-    lfo1_section_view,
+    LfoRateDisplayKind, LfoRateIncrementDirection, LfoRateIncrementLane, LfoScalarTaper,
+    LfoSectionView, LfoTransportState, lfo_choice_cycle_view, lfo_division_rate_conversion,
+    lfo_section_frame, lfo_section_required_height, lfo_section_view, lfo1_section_view,
 };
 use super::macro_base::{
     MacroAutomationCursor, MacroBaseDescription, MacroBaseDriveState, MacroBaseInputSource,
@@ -4835,6 +4835,32 @@ pub struct LfoRateConversionVectorCase {
 }
 
 /// Canonical machine-readable result of the cohesive LFO section vectors.
+/// Focused vector evidence for the accessible coarse/fine LFO rate increment
+/// strip. Targets are canonical patch wires; reversal means the opposite tap
+/// exposes the original wire exactly when no unrelated edit intervenes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LfoRateIncrementVectorEvidence {
+    pub default_coarse_mode: String,
+    pub default_coarse_key: String,
+    pub default_coarse_decrease_target: Option<String>,
+    pub default_coarse_increase_target: Option<String>,
+    pub default_fine_decrease_target: Option<String>,
+    pub default_fine_increase_target: Option<String>,
+    pub division_increment_reverse_exact: bool,
+    pub free_increment_reverse_exact: bool,
+    pub fine_increment_reverse_exact: bool,
+    pub division_slowest_bound_disabled: bool,
+    pub division_fastest_bound_disabled: bool,
+    pub free_lower_bound_disabled: bool,
+    pub free_upper_bound_disabled: bool,
+    pub fine_lower_bound_disabled: bool,
+    pub fine_upper_bound_disabled: bool,
+    pub pattern_coarse_disabled_explicit: bool,
+    pub bound_reasons_explicit: bool,
+    pub accessibility_targets_explicit: bool,
+    pub hit_targets_valid: bool,
+}
+
 /// The views are serializable host-neutral state; native painting, focus
 /// delivery, undo and publication remain consumer-owned.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -4845,6 +4871,7 @@ pub struct LfoSectionVectorReport {
     pub short_height_rejected: bool,
     pub focus_order: Vec<usize>,
     pub focus_keys: Vec<String>,
+    pub rate_increments: LfoRateIncrementVectorEvidence,
     pub default_rate_label: String,
     pub default_division_label: Option<String>,
     pub default_inactive_summary: Vec<String>,
@@ -4919,6 +4946,7 @@ pub struct LfoSectionVectorReport {
     pub preview_contract: &'static str,
     pub entry_contract: &'static str,
     pub cycle_contract: &'static str,
+    pub increment_contract: &'static str,
 }
 
 fn choice_option<'a>(
@@ -4931,10 +4959,115 @@ fn choice_option<'a>(
         .ok_or_else(|| format!("missing LFO choice {value} in {}", view.key))
 }
 
+fn increment_button(
+    view: &LfoSectionView,
+    lane: LfoRateIncrementLane,
+    direction: LfoRateIncrementDirection,
+) -> &super::lfo::LfoRateIncrementView {
+    match (lane, direction) {
+        (LfoRateIncrementLane::Coarse, LfoRateIncrementDirection::Decrease) => {
+            &view.rate_increments.coarse_decrease
+        }
+        (LfoRateIncrementLane::Coarse, LfoRateIncrementDirection::Increase) => {
+            &view.rate_increments.coarse_increase
+        }
+        (LfoRateIncrementLane::Fine, LfoRateIncrementDirection::Decrease) => {
+            &view.rate_increments.fine_decrease
+        }
+        (LfoRateIncrementLane::Fine, LfoRateIncrementDirection::Increase) => {
+            &view.rate_increments.fine_increase
+        }
+    }
+}
+
+fn increment_case_view(
+    target: Target,
+    edits: &[(&str, &str)],
+) -> Result<(Draft, LfoSectionView), String> {
+    let mut draft = Draft::new(target, json!({"version":1,"set":{}}))?;
+    for (key, text) in edits {
+        commit_scalar_type(&mut draft, key, text)?;
+    }
+    let height = lfo_section_required_height(true);
+    let view = lfo_section_view(
+        &draft,
+        1,
+        300.,
+        height,
+        LfoRateContext::new(120., LfoTransportState::Stopped)?,
+    )?;
+    Ok((draft, view))
+}
+
+fn increment_reverse_exact(
+    target: Target,
+    edits: &[(&str, &str)],
+    lane: LfoRateIncrementLane,
+    direction: LfoRateIncrementDirection,
+) -> Result<bool, String> {
+    let (mut draft, first) = increment_case_view(target, edits)?;
+    let first_button = increment_button(&first, lane, direction);
+    let key = first_button.key.clone();
+    let original_wire = first_button.current_wire.clone();
+    let Some(target_wire) = first_button.target_wire.clone() else {
+        return Ok(false);
+    };
+    let opening_revision = draft.edit_revision();
+    draft.set(&key, target_wire)?;
+    if draft.edit_revision() != opening_revision.wrapping_add(1) {
+        return Ok(false);
+    }
+    let height = lfo_section_required_height(true);
+    let second = lfo_section_view(
+        &draft,
+        1,
+        300.,
+        height,
+        LfoRateContext::new(120., LfoTransportState::Stopped)?,
+    )?;
+    let opposite_direction = match direction {
+        LfoRateIncrementDirection::Decrease => LfoRateIncrementDirection::Increase,
+        LfoRateIncrementDirection::Increase => LfoRateIncrementDirection::Decrease,
+    };
+    let reverse = increment_button(&second, lane, opposite_direction);
+    if reverse.target_wire.as_ref() != Some(&original_wire) {
+        return Ok(false);
+    }
+    draft.set(&key, original_wire.clone())?;
+    Ok(draft.value(&key).as_ref() == Some(&original_wire)
+        && draft.edit_revision() == opening_revision.wrapping_add(2))
+}
+
+fn increment_hit_targets_valid(view: &LfoSectionView) -> bool {
+    let buttons = [
+        &view.rate_increments.coarse_decrease,
+        &view.rate_increments.coarse_increase,
+        &view.rate_increments.fine_decrease,
+        &view.rate_increments.fine_increase,
+    ];
+    let overlaps = |a: LogicalRect, b: LogicalRect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    buttons.iter().all(|button| {
+        button.bounds.width >= 28.
+            && button.bounds.height >= 28.
+            && button.bounds.x >= view.rate_increments.bounds.x - 0.01
+            && button.bounds.right() <= view.rate_increments.bounds.right() + 0.01
+            && button.bounds.y >= view.rate_increments.bounds.y - 0.01
+            && button.bounds.bottom() <= view.rate_increments.bounds.bottom() + 0.01
+    }) && !buttons.iter().enumerate().any(|(index, button)| {
+        buttons
+            .iter()
+            .skip(index + 1)
+            .any(|other| overlaps(button.bounds, other.bounds))
+    })
+}
+
 fn hit_geometry_valid(frame: &super::lfo::LfoSectionFrame, scalar_width: f32) -> bool {
     let all_bounds = Vec::from_iter(
         [
             frame.rate_bounds,
+            frame.rate_increment_bounds,
             frame.shape_bounds,
             frame.sync_bounds,
             frame.origin_bounds,
@@ -5048,6 +5181,10 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         compact.origin.focus_order,
         compact.global.focus_order,
         compact.bipolar.focus_order,
+        compact.rate_increments.coarse_decrease.focus_order,
+        compact.rate_increments.coarse_increase.focus_order,
+        compact.rate_increments.fine_decrease.focus_order,
+        compact.rate_increments.fine_increase.focus_order,
         compact.scalar_controls[0].focus_order,
         compact.scalar_controls[1].focus_order,
         compact.scalar_controls[2].focus_order,
@@ -5071,10 +5208,210 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
             "lfo1.width",
             "lfo1.count",
         ]
-        || focus_order != (1..=12).collect::<Vec<_>>()
+        || focus_order != (1..=16).collect::<Vec<_>>()
     {
         return Err("LFO focus vector mismatch".into());
     }
+    if compact.rate_increments.coarse_mode != "division"
+        || compact.rate_increments.coarse_key != "lfo1.sync"
+        || compact.rate_increments.fine_key != "lfo1.fine"
+        || compact
+            .rate_increments
+            .coarse_decrease
+            .target_text
+            .as_deref()
+            != Some("1/2T")
+        || compact
+            .rate_increments
+            .coarse_increase
+            .target_text
+            .as_deref()
+            != Some("1/8D")
+        || !compact.rate_increments.coarse_decrease.enabled
+        || !compact.rate_increments.coarse_increase.enabled
+        || !compact.rate_increments.fine_decrease.enabled
+        || !compact.rate_increments.fine_increase.enabled
+        || compact.rate_increments.coarse_decrease.bounds.width
+            != super::lfo::LFO_SECTION_INCREMENT_BUTTON_WIDTH
+        || compact.rate_increments.fine_increase.bounds.right()
+            > compact.rate_increments.bounds.right() + 0.01
+    {
+        return Err(format!(
+            "default LFO rate increment strip mismatch: {} / {:?} {:?}",
+            compact.rate_increments.summary,
+            compact.rate_increments.coarse_decrease.target_text,
+            compact.rate_increments.coarse_increase.target_text
+        ));
+    }
+    let division_increment_reverse_exact = increment_reverse_exact(
+        target,
+        &[],
+        LfoRateIncrementLane::Coarse,
+        LfoRateIncrementDirection::Increase,
+    )?;
+    let free_increment_reverse_exact = increment_reverse_exact(
+        target,
+        &[("lfo1.sync", "free"), ("lfo1.rate", "1 Hz")],
+        LfoRateIncrementLane::Coarse,
+        LfoRateIncrementDirection::Increase,
+    )?;
+    let fine_increment_reverse_exact = increment_reverse_exact(
+        target,
+        &[],
+        LfoRateIncrementLane::Fine,
+        LfoRateIncrementDirection::Increase,
+    )?;
+    let (_, division_slowest) = increment_case_view(target, &[("lfo1.sync", "1/1D")])?;
+    let (_, division_fastest) = increment_case_view(target, &[("lfo1.sync", "1/64T")])?;
+    let (_, free_lowest) =
+        increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "0.01 Hz")])?;
+    let (_, free_highest) =
+        increment_case_view(target, &[("lfo1.sync", "free"), ("lfo1.rate", "40 Hz")])?;
+    let (_, fine_lowest) = increment_case_view(target, &[("lfo1.fine", "0.5×")])?;
+    let (_, fine_highest) = increment_case_view(target, &[("lfo1.fine", "2×")])?;
+    let (mut pattern_draft, _) = increment_case_view(target, &[])?;
+    pattern_draft.pattern(
+        "lfo1.pattern",
+        Some(json!({"steps":[{"length":"1/4","rate":"1/8"}]})),
+    )?;
+    let pattern_height = lfo_section_required_height(true);
+    let pattern_view = lfo_section_view(
+        &pattern_draft,
+        1,
+        300.,
+        pattern_height,
+        LfoRateContext::new(120., LfoTransportState::Stopped)?,
+    )?;
+    let division_slowest_bound_disabled = !division_slowest.rate_increments.coarse_decrease.enabled
+        && division_slowest.rate_increments.coarse_decrease.at_bound
+        && division_slowest
+            .rate_increments
+            .coarse_decrease
+            .target_wire
+            .is_none();
+    let division_fastest_bound_disabled = !division_fastest.rate_increments.coarse_increase.enabled
+        && division_fastest.rate_increments.coarse_increase.at_bound
+        && division_fastest
+            .rate_increments
+            .coarse_increase
+            .target_wire
+            .is_none();
+    let free_lower_bound_disabled = !free_lowest.rate_increments.coarse_decrease.enabled
+        && free_lowest.rate_increments.coarse_decrease.at_bound
+        && free_lowest
+            .rate_increments
+            .coarse_decrease
+            .target_wire
+            .is_none();
+    let free_upper_bound_disabled = !free_highest.rate_increments.coarse_increase.enabled
+        && free_highest.rate_increments.coarse_increase.at_bound
+        && free_highest
+            .rate_increments
+            .coarse_increase
+            .target_wire
+            .is_none();
+    let fine_lower_bound_disabled = !fine_lowest.rate_increments.fine_decrease.enabled
+        && fine_lowest.rate_increments.fine_decrease.at_bound
+        && fine_lowest
+            .rate_increments
+            .fine_decrease
+            .target_wire
+            .is_none();
+    let fine_upper_bound_disabled = !fine_highest.rate_increments.fine_increase.enabled
+        && fine_highest.rate_increments.fine_increase.at_bound
+        && fine_highest
+            .rate_increments
+            .fine_increase
+            .target_wire
+            .is_none();
+    let pattern_coarse_disabled_explicit = [
+        &pattern_view.rate_increments.coarse_decrease,
+        &pattern_view.rate_increments.coarse_increase,
+    ]
+    .into_iter()
+    .all(|button| {
+        !button.enabled
+            && button.target_wire.is_none()
+            && button
+                .disabled_reason
+                .as_ref()
+                .is_some_and(|reason| reason.contains("rate pattern owns the step timing"))
+            && button.accessibility_value.contains("Disabled:")
+            && button.accessibility_value.contains("rate pattern")
+    }) && pattern_view.rate_increments.fine_increase.enabled;
+    let bound_reasons_explicit =
+        [
+            &division_slowest.rate_increments.coarse_decrease,
+            &division_fastest.rate_increments.coarse_increase,
+            &free_lowest.rate_increments.coarse_decrease,
+            &free_highest.rate_increments.coarse_increase,
+            &fine_lowest.rate_increments.fine_decrease,
+            &fine_highest.rate_increments.fine_increase,
+        ]
+        .into_iter()
+        .all(|button| {
+            button.disabled_reason.as_ref().is_some_and(|reason| {
+                reason.contains("bound") && reason.contains(&button.bound_text)
+            }) && button.accessibility_value.contains("Disabled:")
+        });
+    let accessibility_targets_explicit = [
+        &compact.rate_increments.coarse_decrease,
+        &compact.rate_increments.coarse_increase,
+        &compact.rate_increments.fine_decrease,
+        &compact.rate_increments.fine_increase,
+    ]
+    .into_iter()
+    .all(|button| {
+        button.accessibility_label.contains(&button.caption)
+            && button.accessibility_value.contains("Current:")
+            && button.accessibility_value.contains("Tap target:")
+            && button.accessibility_help.contains("Explicit bounds")
+            && button
+                .accessibility_help
+                .contains("opposite increment reverses")
+    });
+    let rate_increment_hit_targets_valid =
+        increment_hit_targets_valid(&compact) && increment_hit_targets_valid(&expanded);
+    let rate_increments = LfoRateIncrementVectorEvidence {
+        default_coarse_mode: compact.rate_increments.coarse_mode.clone(),
+        default_coarse_key: compact.rate_increments.coarse_key.clone(),
+        default_coarse_decrease_target: compact.rate_increments.coarse_decrease.target_text.clone(),
+        default_coarse_increase_target: compact.rate_increments.coarse_increase.target_text.clone(),
+        default_fine_decrease_target: compact.rate_increments.fine_decrease.target_text.clone(),
+        default_fine_increase_target: compact.rate_increments.fine_increase.target_text.clone(),
+        division_increment_reverse_exact,
+        free_increment_reverse_exact,
+        fine_increment_reverse_exact,
+        division_slowest_bound_disabled,
+        division_fastest_bound_disabled,
+        free_lower_bound_disabled,
+        free_upper_bound_disabled,
+        fine_lower_bound_disabled,
+        fine_upper_bound_disabled,
+        pattern_coarse_disabled_explicit,
+        bound_reasons_explicit,
+        accessibility_targets_explicit,
+        hit_targets_valid: rate_increment_hit_targets_valid,
+    };
+    if !division_increment_reverse_exact
+        || !free_increment_reverse_exact
+        || !fine_increment_reverse_exact
+        || !division_slowest_bound_disabled
+        || !division_fastest_bound_disabled
+        || !free_lower_bound_disabled
+        || !free_upper_bound_disabled
+        || !fine_lower_bound_disabled
+        || !fine_upper_bound_disabled
+        || !pattern_coarse_disabled_explicit
+        || !bound_reasons_explicit
+        || !accessibility_targets_explicit
+        || !rate_increment_hit_targets_valid
+    {
+        return Err(format!(
+            "LFO rate increment vectors mismatch: {rate_increments:?}"
+        ));
+    }
+
     let default_rate_label = compact.rate_label.clone();
     let default_division_label = compact.division_label.clone();
     let default_inactive_summary = compact.inactive_summary.clone();
@@ -5654,6 +5991,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         short_height_rejected: lfo_section_frame(300., compact_height - 1.).is_err(),
         focus_order,
         focus_keys,
+        rate_increments,
         default_rate_label,
         default_division_label,
         default_inactive_summary,
@@ -5728,6 +6066,7 @@ pub fn validate_lfo_section_vectors(target: Target) -> Result<LfoSectionVectorRe
         preview_contract: "waveform and gate samples come from analysis::LfoShape using the canonical DSP modulator at the fixed 120 BPM analysis fixture; compact waveform metadata exposes exact cycle count and tick span, accessibility text speaks free-running or synced-rate state, and structural rate patterns hide the waveform rather than approximating a second clock",
         entry_contract: "exact entry is canonical scalar input; coarse keyboard movement is 0.01 normalized and continuous fine movement is exactly 0.001 normalized",
         cycle_contract: "compact cycling is read-only until activation; the arrow previews the next enabled canonical choice, forward/backward scans skip disabled candidates, and a lane with no enabled target exposes no wire so activation is non-mutating",
+        increment_contract: "tap increments edit the effective coarse rate (free Hz or musical division) or canonical fine multiplier through exact target wires; divisions are ordered by canonical tick duration, disabled candidates are skipped, bounds never wrap, and the opposite tap exposes the original wire when no unrelated edit intervenes",
     })
 }
 

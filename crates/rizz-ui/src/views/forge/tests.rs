@@ -1566,6 +1566,56 @@ fn lfo_rate_conversion_uses_host_supplied_tempo_and_transport() {
 }
 
 #[test]
+fn lfo_rate_increment_buttons_edit_and_reverse_across_sync_modes() {
+    let mut h = mod_harness(fixture());
+    h.run_steps(4);
+
+    let faster = h.get_by_label("Coarse rate increase LFO 1");
+    assert_eq!(
+        faster.accesskit_node().value().as_deref(),
+        Some(
+            "Current: synced division 1/8 triplet, 6.00 Hz. Tap target: synced division 1/16, 8.00 Hz."
+        )
+    );
+    assert!(
+        faster
+            .accesskit_node()
+            .description()
+            .is_some_and(|help| help.contains("Explicit bounds"))
+    );
+    faster.click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("lfo1.sync"), Some(json!("1/16")));
+
+    h.get_by_label("Coarse rate decrease LFO 1").click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("lfo1.sync"), Some(json!("1/8T")));
+
+    let original_fine = h.state().1.value("lfo1.fine");
+    h.get_by_label("Fine multiplier increase LFO 1").click();
+    h.run_steps(4);
+    assert_ne!(h.state().1.value("lfo1.fine"), original_fine);
+    h.get_by_label("Fine multiplier decrease LFO 1").click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("lfo1.fine"), original_fine);
+
+    h.state_mut().1.set("lfo1.sync", json!("free")).unwrap();
+    h.run_steps(4);
+    let free_increase = h.get_by_label("Coarse rate increase LFO 1");
+    assert_eq!(
+        free_increase.accesskit_node().value().as_deref(),
+        Some("Current: 1.00 Hz. Tap target: 1.09 Hz.")
+    );
+    let original_rate = h.state().1.value("lfo1.rate");
+    free_increase.click();
+    h.run_steps(4);
+    assert_ne!(h.state().1.value("lfo1.rate"), original_rate);
+    h.get_by_label("Coarse rate decrease LFO 1").click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("lfo1.rate"), original_rate);
+}
+
+#[test]
 fn lfo_compact_shape_cycle_previews_next_choice_and_speaks_free_sync_state() {
     let mut h = mod_harness(fixture());
     h.run_steps(4);
@@ -1671,6 +1721,23 @@ fn lfo_compact_cycle_skips_canonically_disabled_free_choice() {
     assert_eq!(
         h.state().1.patch()["set"]["lfo1.pattern"],
         before["set"]["lfo1.pattern"]
+    );
+
+    let coarse = h.get_by_label("Coarse rate increase LFO 1");
+    assert!(coarse.accesskit_node().is_disabled());
+    assert!(
+        coarse
+            .accesskit_node()
+            .value()
+            .is_some_and(|value| value.contains("rate pattern owns the step timing"))
+    );
+    coarse.click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("lfo1.sync"), Some(json!("1/1")));
+    assert!(
+        !h.get_by_label("Fine multiplier increase LFO 1")
+            .accesskit_node()
+            .is_disabled()
     );
 }
 

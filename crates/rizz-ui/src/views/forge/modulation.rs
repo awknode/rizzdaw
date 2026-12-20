@@ -6,8 +6,8 @@ use crate::vm::forge::{
     },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleView, LfoChoiceView,
-        LfoPreviewKind, LfoRatePatternView, LfoScalarView, lfo_section_required_height,
-        lfo_section_view,
+        LfoPreviewKind, LfoRateIncrementView, LfoRatePatternView, LfoScalarView,
+        lfo_section_required_height, lfo_section_view,
     },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonAction,
@@ -304,6 +304,29 @@ impl Editor {
         });
     }
 
+    fn lfo_rate_increment_control(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Draft,
+        lane: &LfoRateIncrementView,
+    ) {
+        let button = egui::Button::new(RichText::new(&lane.label).monospace().strong())
+            .min_size(vec2(lane.bounds.width, lane.bounds.height));
+        let response = ui.add_enabled(lane.enabled, button);
+        let spoken_help = format!("{} {}", lane.accessibility_value, lane.accessibility_help);
+        let response = describe_value(
+            response,
+            &lane.accessibility_label,
+            &lane.accessibility_value,
+            &spoken_help,
+        );
+        if response.clicked()
+            && let Some(wire) = &lane.target_wire
+        {
+            self.error = d.set(&lane.key, wire.clone()).err();
+        }
+    }
+
     fn lfo_scalar_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &LfoScalarView) {
         if lane.enabled {
             self.control_sized(ui, d, &lane.key, &lane.caption, lane.bounds.width);
@@ -354,6 +377,20 @@ impl Editor {
                 &format!("{prefix} rate conversion display"),
                 &view.rate_display.accessibility_text,
             );
+            ui.horizontal_wrapped(|ui| {
+                self.lfo_rate_increment_control(ui, d, &view.rate_increments.coarse_decrease);
+                self.lfo_rate_increment_control(ui, d, &view.rate_increments.coarse_increase);
+                ui.add_space(6.);
+                self.lfo_rate_increment_control(ui, d, &view.rate_increments.fine_decrease);
+                self.lfo_rate_increment_control(ui, d, &view.rate_increments.fine_increase);
+                if !view.frame.compact {
+                    describe(
+                        ui.colored_label(theme::TEXT_DIM, &view.rate_increments.summary),
+                        &format!("{prefix} rate increment state"),
+                        &view.rate_increments.accessibility_summary,
+                    );
+                }
+            });
             if !view.inactive_summary.is_empty() {
                 describe(
                     ui.colored_label(theme::TEXT_DIM, view.inactive_summary.join(" · ")),
