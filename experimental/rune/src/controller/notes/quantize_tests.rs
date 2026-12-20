@@ -163,6 +163,41 @@ fn quantize_rejects_invalid_batches_and_no_ops_preserve_redo() -> Result<()> {
 }
 
 #[test]
+fn quantize_pattern_rejects_new_unisons_even_with_stationary_trimmed_tails() -> Result<()> {
+    use rizz_core::edit::TrimEdge;
+    for other in [note(255, 10, 60, 80), note(240, 140, 60, 80)] {
+        let moving = note(201, 40, 60, 90);
+        for pair in [[other, moving], [moving, other]] {
+            let (_dir, mut ctl, id) = phrase(&pair)?;
+            ctl.trim_clip(id, TrimEdge::End, 320 - BAR)?;
+            let before = ctl.project().clone();
+            let depth = ctl.undo_stack().undo_len();
+            let err = ctl.quantize_midi(&clip(&ctl, id)).unwrap_err();
+            assert!(err.to_string().contains("already starts"), "{err}");
+            assert!(Arc::ptr_eq(&before, ctl.project()));
+            assert_eq!(ctl.undo_stack().undo_len(), depth);
+        }
+    }
+    let phrase_notes = [
+        note(201, 40, 60, 90),
+        note(201, 55, 60, 80),
+        note(255, 10, 61, 70),
+    ];
+    let (_dir, mut ctl, id) = phrase(&phrase_notes)?;
+    ctl.quantize_midi(&clip(&ctl, id))?;
+    assert_eq!(
+        DocumentController::midi_grid(&clip(&ctl, id))?.notes,
+        phrase_notes.map(|p| Note { start: 240, ..p })
+    );
+    assert!(ctl.undo()?);
+    assert_eq!(
+        DocumentController::midi_grid(&clip(&ctl, id))?.notes,
+        phrase_notes
+    );
+    Ok(())
+}
+
+#[test]
 fn quantize_keeps_existing_doubles() -> Result<()> {
     let (_dir, mut ctl, id) = phrase(&[note(201, 51, 60, 80), note(201, 83, 60, 97)])?;
     ctl.quantize_notes(&clip(&ctl, id), &[1, 0], 100)?;

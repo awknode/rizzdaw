@@ -621,6 +621,9 @@ impl DocumentController {
         })
     }
 
+    /// Quantize whole playable notes. Unlike selected Snap, the historical
+    /// pattern command may shorten a release at the score end. Neither
+    /// command may merge distinct attacks or shorten to a placement trim.
     pub fn quantize_midi(&mut self, source: &Arc<Clip>) -> Result<()> {
         self.ensure_midi_batch_ready()?;
         let window = self.midi_window(source);
@@ -628,18 +631,24 @@ impl DocumentController {
             let length = grid.bars * BAR;
             let step = grid.step;
             let mut changed = false;
+            let mut origins = HashMap::with_capacity(grid.notes.len());
             for note in &mut grid.notes {
-                // Quantize the placement. Hidden and edge-crossing source
-                // notes belong to a future untrim and must not drift into it.
-                if note.start < window.start || !note.fits(window.end) {
-                    continue;
-                }
                 let before = *note;
-                let start = ((note.start + step / 2) / step * step).min(length - step);
-                changed |= start != note.start;
-                note.start = start;
-                note.duration = note.duration.min(length - start);
-                before.check_timing(&window, *note)?;
+                if note.start >= window.start && note.fits(window.end) {
+                    note.start = ((note.start + step / 2) / step * step).min(length - step);
+                    note.duration = note.duration.min(length - note.start);
+                    before.check_timing(&window, *note)?;
+                    changed |= before != *note;
+                }
+                // A stationary edge-crossing note can occupy a destination,
+                // regardless of whether it appears before or after the mover.
+                let origin = origins
+                    .entry((note.start, note.key))
+                    .or_insert(before.start);
+                ensure!(
+                    *origin == before.start,
+                    "A note already starts here at this pitch"
+                );
             }
             Ok(changed)
         })
