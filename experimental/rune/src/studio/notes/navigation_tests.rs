@@ -555,9 +555,23 @@ fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyho
     }
     // Changing back to a full gate after the carry would extend across
     // the attack at 720. Preview, button and actual write must all refuse.
-    rt.update(|s, _| s.notes.gate = Gate::Full);
+    // settle_all lands transitions on the NEXT frame. Querying before
+    // committing it would still read the preceding gate's ghost nodes.
+    rt.click("notes-step-gate");
+    rt.frame(0.016);
+    assert!(rt.state.notes.gate == Gate::Half);
+    assert!(rt.find("notes-step-ghost-66").is_some());
+    rt.click("notes-step-gate");
     rt.settle_all();
-    assert!(rt.find("notes-step-ghost").is_none());
+    rt.frame(0.016);
+    assert!(rt.state.notes.gate == Gate::Full);
+    for voice in [
+        "notes-step-ghost",
+        "notes-step-ghost-63",
+        "notes-step-ghost-66",
+    ] {
+        assert!(rt.find(voice).is_none(), "stale full-gate preview: {voice}");
+    }
     assert!(
         rt.elements()
             .iter()
@@ -569,6 +583,9 @@ fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyho
     assert_eq!(history(&rt.state), depth);
     rt.click("notes-step-gate");
     rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.state.notes.gate == Gate::ThreeQuarter);
+    assert!(rt.find("notes-step-ghost-66").is_some());
     rt.click("notes-step-insert");
     rt.frame(0.016);
     assert_eq!(
