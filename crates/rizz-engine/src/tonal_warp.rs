@@ -19,6 +19,44 @@ struct Link {
     rotation: Vec<C>,
     power: Vec<f64>,
     peaks: Vec<(usize, C)>,
+    hold: Option<Hold>,
+}
+
+// Experimental, measured in *source* samples so a shorter synthesis hop
+// cannot silently change the persistence time. Only a genuine local maximum
+// can rearm a bin. Never carry the previous frame's complex value forward:
+// the retained bin must still supply motion from the current stereo FFT.
+struct Hold {
+    remaining: Vec<usize>,
+    retained: usize,
+}
+
+impl Hold {
+    fn new() -> Self {
+        Self {
+            remaining: vec![0; HALF + 1],
+            retained: 0,
+        }
+    }
+
+    fn accept(&mut self, k: usize, peak: bool, power: &[f64], advance: usize) -> bool {
+        if peak {
+            self.remaining[k] = 1024;
+            return true;
+        }
+        let left = self.remaining[k];
+        if left == 0 {
+            return false;
+        }
+        let neighbor = power[k - 1].max(power[k + 1]);
+        if advance == 0 || advance > left || power[k] <= 0. || power[k] * 2. < neighbor {
+            self.remaining[k] = 0;
+            return false;
+        }
+        self.remaining[k] -= advance;
+        self.retained += 1;
+        true
+    }
 }
 
 impl Link {
@@ -28,6 +66,7 @@ impl Link {
             rotation: vec![C::new(1., 0.); HALF + 1],
             power: vec![0.; HALF + 1],
             peaks: Vec::with_capacity(HALF),
+            hold: None,
         }
     }
 
@@ -40,7 +79,12 @@ impl Link {
         self.peaks.clear();
         for k in 1..HALF {
             let level = self.power[k];
-            if level <= self.power[k - 1] || level < self.power[k + 1] {
+            let peak = level > self.power[k - 1] && level >= self.power[k + 1];
+            let accepted = match &mut self.hold {
+                None => peak,
+                Some(hold) => hold.accept(k, peak, &self.power, advance),
+            };
+            if !accepted {
                 continue;
             }
             let motion =
@@ -98,6 +142,16 @@ fn synthesize_observed(
     input: &Pair,
     target: usize,
     synthesis_hop: usize,
+    observe: impl FnMut(usize, usize, &Link),
+) -> Pair {
+    synthesize_trial(input, target, synthesis_hop, false, observe)
+}
+
+fn synthesize_trial(
+    input: &Pair,
+    target: usize,
+    synthesis_hop: usize,
+    hold: bool,
     mut observe: impl FnMut(usize, usize, &Link),
 ) -> Pair {
     assert!(matches!(synthesis_hop, 256 | 512));
@@ -114,6 +168,7 @@ fn synthesize_observed(
         .max(inverse.get_inplace_scratch_len());
     let mut work = vec![C::default(); scratch];
     let mut link = Link::new();
+    link.hold = hold.then(Hold::new);
     let mut bins = std::array::from_fn(|_| vec![C::default(); N]);
     let window: Vec<_> = (0..N)
         .map(|i| 0.5 - 0.5 * (TAU * i as f64 / N as f64).cos())

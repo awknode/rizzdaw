@@ -1,6 +1,7 @@
 //! Opposing linear glides. Voice zero starts low and ends high; never
 //! relabel the voices by instantaneous frequency after they cross.
 use super::*;
+mod hold;
 
 #[derive(Clone, Copy)]
 struct Crossing {
