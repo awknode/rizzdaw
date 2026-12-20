@@ -1438,6 +1438,130 @@ mod tests {
         rt.frame(0.016);
     }
 
+    #[test]
+    fn graphical_multi_point_selection_jitter_crossing_and_collision() -> anyhow::Result<()> {
+        // WI-POINT-43 verification density: every other graphical test uses a
+        // one-point lane. Real lanes hold many points, so this pins the
+        // interaction semantics that only exist in a crowd — nearest-hit
+        // selection, mouse-jitter noise suppression, neighbour crossing and
+        // exact-tick collision — each through the pointer, on Windows.
+        use crate::{Controller, Score};
+        use rune::{Env, Runtime};
+        let folder = std::env::temp_dir().join(format!("multi-points-{}", ProjectId::new()));
+        std::fs::create_dir(&folder)?;
+        let file = Controller::create(&folder.join("Song.rizz"))?;
+        let mut studio = Studio::new(Score::load(&file, true)?);
+        studio.switch(Page::Automation);
+        let mut rt = Runtime::new(studio, crate::view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.state.notice.clear();
+        rt.click("auto-mixer");
+        rt.frame(0.016);
+        rt.click("auto-param-0");
+        rt.frame(0.016);
+        let rect = graph_rect(&rt);
+
+        // Three volume points, spatially separated in both axes.
+        let pos_a = graph_pos(rect, 0.20, 0.30);
+        let pos_b = graph_pos(rect, 0.50, 0.55);
+        let pos_c = graph_pos(rect, 0.80, 0.80);
+        for pos in [pos_a, pos_b, pos_c] {
+            click_pos(&mut rt, pos);
+        }
+        let created = mix_points(&rt, 0);
+        assert_eq!(created.len(), 3, "three clicks create three points");
+        assert!(created[0].tick < created[1].tick && created[1].tick < created[2].tick);
+        let (a, b, c) = (created[0], created[1], created[2]);
+
+        // Nearest-hit selection: a click closer to B than to any other point
+        // selects B even though it is not pixel-exact on the point.
+        let near_b = graph_pos(rect, 0.508, 0.565);
+        click_pos(&mut rt, near_b);
+        assert_eq!(
+            rt.state.automation.tick,
+            Some(b.tick),
+            "nearest hit selects B, not a neighbour or a new point"
+        );
+        assert_eq!(
+            mix_points(&rt, 0).len(),
+            3,
+            "a click inside an existing point's slop never creates"
+        );
+
+        // Mouse-jitter routing: a sub-threshold wobble on press-release is a
+        // click-select, never a phantom move commit — noisy high-DPI Windows
+        // mice must not spam the undo stack.
+        let undo_before_jitter = rt.state.song.ctl.undo_stack().undo_len();
+        drag_pos(&mut rt, pos_b, (pos_b.0 + 1.0, pos_b.1 - 1.0));
+        assert_eq!(
+            mix_points(&rt, 0),
+            vec![a, b, c],
+            "sub-threshold jitter leaves the lane untouched"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before_jitter,
+            "jitter is not an undo entry"
+        );
+
+        // Crossing: dragging A past C keeps the lane sorted and coherent as a
+        // single undoable move.
+        let undo_before_cross = rt.state.song.ctl.undo_stack().undo_len();
+        let beyond_c = graph_pos(rect, 0.92, 0.30);
+        drag_pos(&mut rt, pos_a, beyond_c);
+        let crossed = mix_points(&rt, 0);
+        assert_eq!(
+            crossed.len(),
+            3,
+            "crossing never duplicates or drops points"
+        );
+        assert_eq!(crossed[0], b, "B keeps its identity and place");
+        assert_eq!(crossed[1], c, "C keeps its identity and place");
+        assert!(
+            crossed[2].tick > c.tick,
+            "the dragged point now follows C in sorted order"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before_cross + 1,
+            "a crossing move is one undo entry"
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(
+            mix_points(&rt, 0),
+            vec![a, b, c],
+            "undo restores the crossing"
+        );
+
+        // Collision: landing exactly on a neighbour's tick replaces it rather
+        // than stacking two points at one instant — pinned as the lane's
+        // documented merge semantics, and exactly one undo entry.
+        let undo_before_collide = rt.state.song.ctl.undo_stack().undo_len();
+        drag_pos(&mut rt, pos_b, pos_c);
+        let collided = mix_points(&rt, 0);
+        assert_eq!(
+            collided.len(),
+            2,
+            "an exact-tick landing replaces the occupant: {collided:?}"
+        );
+        assert_eq!(collided[0], a, "A is untouched by the collision");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before_collide + 1,
+            "a collision move is one undo entry"
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(
+            mix_points(&rt, 0),
+            vec![a, b, c],
+            "undo restores both the mover and the replaced point"
+        );
+
+        drop(rt);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
     fn focused_key(rt: &rune::Runtime<Studio>) -> Option<String> {
         rt.elements()
             .into_iter()
