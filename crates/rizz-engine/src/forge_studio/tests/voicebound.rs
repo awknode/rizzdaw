@@ -59,6 +59,9 @@ struct Witness<'a, const N: usize> {
 impl<const N: usize> Hooks for Witness<'_, N> {
     fn controls(&mut self, inputs: &mut [TrackInput; 7]) {
         self.controls.controls(inputs);
+        // The node dispatches every gate before controls for that sample.
+        // A late dispatch must not inherit the input's segment timestamp.
+        self.frame += 1;
     }
     fn performance(&mut self) -> [f32; 3] {
         self.controls.performance()
@@ -126,9 +129,16 @@ fn traced<const N: usize>(patch: &str) -> (Audio, Trace<N>) {
     (pcm, trace)
 }
 
+#[derive(Clone, Copy)]
+enum Change {
+    None,
+    Omit(usize),
+    Soften(usize),
+}
+
 // Independent public Studio entry, with the same edges rebased onto blocks
 // which alternately land on or straddle the key and sustain transitions.
-fn ordinary(patch: &str, shapes: &[usize], omit: Option<usize>) -> Audio {
+fn ordinary(patch: &str, shapes: &[usize], change: Change) -> Audio {
     let mut synth = StudioInstrument::prepare(patch, 48_000, FRAMES).unwrap();
     let events = performance();
     let mut pcm = [[f32::NAN; FRAMES]; 2];
@@ -140,7 +150,7 @@ fn ordinary(patch: &str, shapes: &[usize], omit: Option<usize>) -> Audio {
         let mut used = 0;
         for (index, &event) in events.iter().enumerate() {
             let at = event.sample() as usize;
-            if Some(index) == omit || !(start..end).contains(&at) {
+            if matches!(change, Change::Omit(i) if i == index) || !(start..end).contains(&at) {
                 continue;
             }
             let local = (at - start) as u32;
@@ -150,7 +160,14 @@ fn ordinary(patch: &str, shapes: &[usize], omit: Option<usize>) -> Audio {
                     note_id,
                     velocity,
                     ..
-                } => on(local, channel, note_id, velocity),
+                } => {
+                    let gain = if matches!(change, Change::Soften(i) if i == index) {
+                        0.5
+                    } else {
+                        1.
+                    };
+                    on(local, channel, note_id, velocity * gain)
+                }
                 Event::NoteOff {
                     channel, note_id, ..
                 } => off(local, channel, note_id),
@@ -234,25 +251,33 @@ fn voicebound_retrigger_pedal_and_release_first_steals() {
     assert_eq!(short.first_missed, Some(rows[4]));
     assert_eq!(first_difference(&pcm, &limited), None);
     assert_eq!(
-        first_difference(&pcm, &ordinary(PAIR, &[FRAMES], None)),
+        first_difference(&pcm, &ordinary(PAIR, &[FRAMES], Change::None)),
         None
     );
     let shapes = [103, 96, 1, 51, 119, 31, 43, 193, 17];
-    assert_eq!(first_difference(&pcm, &ordinary(PAIR, &shapes, None)), None);
-    let wide = ordinary(TRIO, &shapes, None);
+    assert_eq!(
+        first_difference(&pcm, &ordinary(PAIR, &shapes, Change::None)),
+        None
+    );
+    let wide = ordinary(TRIO, &shapes, Change::None);
     let changed = first_difference(&pcm, &wide).unwrap();
     assert!((401..443).contains(&changed));
-    let mut heard = [0; 5];
-    for (dest, i) in heard.iter_mut().zip([0, 1, 3, 5, 8]) {
+    let mut deltas = [[0; 2]; 5];
+    for (dest, i) in deltas.iter_mut().zip([0, 1, 3, 5, 8]) {
         let event = rows[i];
-        let missing = ordinary(PAIR, &shapes, Some(event.source));
-        *dest = first_difference(&pcm, &missing).unwrap();
-        assert!(
-            (event.frame..event.frame + 42).contains(dest),
-            "{event:?}: {dest}"
-        );
+        // Omitting an attack can change the victim's tail even if the new
+        // voice is silent. Halving velocity keeps both the steal and fade.
+        *dest = [Change::Omit(event.source), Change::Soften(event.source)].map(|change| {
+            let control = ordinary(PAIR, &shapes, change);
+            let first = first_difference(&pcm, &control).unwrap();
+            assert!(
+                (event.frame..event.frame + 42).contains(&first),
+                "{event:?}: {first}"
+            );
+            first
+        });
     }
     eprintln!(
-        "voicebound starts=5 releases=5 stolen=3 first_polyphony_delta={changed} omitted_attack_deltas={heard:?}"
+        "voicebound starts=5 releases=5 stolen=3 first_polyphony_delta={changed} omit_and_soften_deltas={deltas:?}"
     );
 }

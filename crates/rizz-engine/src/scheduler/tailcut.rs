@@ -14,6 +14,8 @@ use rizz_core::{
     Samples, TempoBpm, Ticks, Track, TrackId,
 };
 use std::sync::Arc;
+// reserve.rs loads this module by path, so child paths start in scheduler/.
+#[path = "tailcut/bypass.rs"]
 mod bypass;
 
 struct Drain<'a> {
