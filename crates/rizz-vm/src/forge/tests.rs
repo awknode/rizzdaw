@@ -3251,3 +3251,46 @@ fn portable_bank_vectors_cover_identity_duplicates_provenance_and_favourites() {
     assert!(report.duplicate_json_key_rejected);
     assert!(report.invalid_patch_rejected);
 }
+
+#[test]
+fn automation_lane_vectors_cover_units_curve_accessibility_and_discrete_edits() {
+    let report = vectors::validate_automation_lane_vectors().unwrap();
+    assert_eq!(report.target_keys.len(), 7);
+    assert_eq!(report.edit_case_count, 8);
+    assert_eq!(report.cutoff_khz_text, "1.000 kHz");
+    assert_eq!(report.glide_ms_text, "180.0 ms");
+    assert!(report.move_collision_rejected_unchanged);
+    assert!(report.shape_controls_leaving_segment);
+    assert!(report.point_accessibility_includes_unit_and_shape);
+    assert!(report.last_point_segment_explained);
+    assert_eq!(report.view.serialized_target, "forge.filter1.cutoff");
+}
+
+#[test]
+fn automation_move_collision_is_rejected_without_mutating_input() {
+    use crate::forge::automation::{
+        ForgeAutomationEdit, ForgeAutomationPoint, ForgeAutomationShape,
+        apply_forge_automation_edit, forge_automation_target,
+    };
+
+    let target = forge_automation_target("filter1.cutoff").unwrap();
+    let point = |tick, value| ForgeAutomationPoint {
+        tick,
+        value,
+        shape: ForgeAutomationShape::Linear,
+    };
+    let lane = vec![point(0, 500.), point(960, 1000.)];
+    let before = lane.clone();
+    assert!(
+        apply_forge_automation_edit(
+            target,
+            &lane,
+            ForgeAutomationEdit::MovePoint {
+                from_tick: 0,
+                point: point(960, 750.),
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(lane, before);
+}

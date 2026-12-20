@@ -7,6 +7,12 @@
 //! editor drafts: focus routing, native event delivery, document ownership,
 //! undo and publication remain host responsibilities.
 
+use super::automation::{
+    ForgeAutomationEdit, ForgeAutomationEditKind, ForgeAutomationLaneView, ForgeAutomationPoint,
+    ForgeAutomationShape, MAX_POINTS, apply_forge_automation_edit, curve_accessibility_help,
+    evaluate_forge_automation, forge_automation_lane_view, forge_automation_target,
+    format_automation_value, parse_automation_value, serialized_forge_target,
+};
 use super::bank::{
     PortableBank, PortableBankEntryInput, PortableBankSet, PortableEntryKind, PortablePatch,
     PortablePatchProvenance, PortableReferenceTarget, portable_entry_identity_key,
@@ -7612,6 +7618,380 @@ pub fn validate_performance_mapping_vectors(
     {
         return Err(format!(
             "performance mapping vector semantic mismatch: {}",
+            serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
+        ));
+    }
+    Ok(report)
+}
+
+/// Machine evidence for host-neutral editable Forge automation lanes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AutomationLaneVectorReport {
+    pub contract: &'static str,
+    pub target_keys: Vec<&'static str>,
+    pub serialized_targets: Vec<String>,
+    pub prefixed_target_accepted: bool,
+    pub continuous_nondestination_rejected: bool,
+    pub discrete_target_rejected: bool,
+    pub cutoff_khz_text: String,
+    cutoff_hz_text: String,
+    pub glide_ms_text: String,
+    pub ratio_text: String,
+    pub parsed_cutoff_hz: f64,
+    pub parsed_glide_seconds: f64,
+    pub parsed_ratio: f64,
+    pub edit_case_count: usize,
+    pub sorted_after_insert: bool,
+    pub duplicate_upsert_replaced_without_count_change: bool,
+    pub move_collision_rejected_unchanged: bool,
+    pub delete_missing_rejected_unchanged: bool,
+    pub shape_change_is_discrete_edit: bool,
+    pub invalid_value_rejected_unchanged: bool,
+    pub invalid_tick_rejected_unchanged: bool,
+    pub lane_full_insert_rejected: bool,
+    pub lane_full_replace_allowed: bool,
+    pub clear_lane_empty: bool,
+    pub step_quarter_value: f64,
+    pub linear_quarter_value: f64,
+    pub curved_quarter_value: f64,
+    pub before_first_value: f64,
+    pub after_last_value: f64,
+    pub shape_controls_leaving_segment: bool,
+    pub step_is_discrete_hold: bool,
+    pub point_accessibility_includes_unit_and_shape: bool,
+    pub last_point_segment_explained: bool,
+    pub lane_accessibility_lists_all_points: bool,
+    pub empty_lane_text_present: bool,
+    pub view: ForgeAutomationLaneView,
+    pub edit_summaries: Vec<String>,
+}
+
+fn automation_point(tick: i64, value: f64, shape: ForgeAutomationShape) -> ForgeAutomationPoint {
+    ForgeAutomationPoint { tick, value, shape }
+}
+
+/// Validate canonical editable automation units, curve accessibility and
+/// transactional point edits. This is presentation/authoring evidence only:
+/// hosts still own native event routing, undo, document commit/print and
+/// playback compilation.
+pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, String> {
+    let target_count = rizz_dsp::forge::params::DESTINATIONS;
+    let target_keys = rizz_dsp::forge::params::DESCRIPTORS[..target_count]
+        .iter()
+        .map(|d| d.key)
+        .collect::<Vec<_>>();
+    if target_keys
+        != [
+            "filter1.cutoff",
+            "filter2.cutoff",
+            "osc1.pos",
+            "osc2.pos",
+            "osc1.level",
+            "osc2.level",
+            "glide.time",
+        ]
+    {
+        return Err("Forge automation vector target order changed".into());
+    }
+    let serialized_targets = target_keys
+        .iter()
+        .map(|key| {
+            serialized_forge_target(key)
+                .ok_or_else(|| format!("automation vector target missing {key}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let cutoff = forge_automation_target("filter1.cutoff")
+        .ok_or("automation vector missing cutoff target")?;
+    let glide =
+        forge_automation_target("glide.time").ok_or("automation vector missing glide target")?;
+    let ratio =
+        forge_automation_target("osc1.level").ok_or("automation vector missing ratio target")?;
+    let prefixed_target_accepted =
+        forge_automation_target("forge.filter1.cutoff").is_some_and(|d| d.key == "filter1.cutoff");
+    let continuous_nondestination_rejected = forge_automation_target("osc1.detune").is_none();
+    let discrete_target_rejected =
+        forge_automation_target("mode").is_none() && forge_automation_target("polyphony").is_none();
+
+    let cutoff_khz_text = format_automation_value(cutoff, 1000.)
+        .map_err(|e| format!("automation vector cutoff format: {e}"))?;
+    let cutoff_hz_text = format_automation_value(cutoff, 440.)
+        .map_err(|e| format!("automation vector cutoff Hz format: {e}"))?;
+    let glide_ms_text = format_automation_value(glide, 0.18)
+        .map_err(|e| format!("automation vector glide format: {e}"))?;
+    let ratio_text = format_automation_value(ratio, 0.625)
+        .map_err(|e| format!("automation vector ratio format: {e}"))?;
+    let parsed_cutoff_hz = parse_automation_value(cutoff, "1,25 kHz")
+        .map_err(|e| format!("automation vector cutoff parse: {e}"))?;
+    let parsed_glide_seconds = parse_automation_value(glide, "180 ms")
+        .map_err(|e| format!("automation vector glide parse: {e}"))?;
+    let parsed_ratio = parse_automation_value(ratio, "0,625")
+        .map_err(|e| format!("automation vector ratio parse: {e}"))?;
+
+    let mut edit_summaries = Vec::new();
+    let mut lane = Vec::new();
+    let mut apply =
+        |points: &[ForgeAutomationPoint], edit: ForgeAutomationEdit| -> Result<_, String> {
+            let result = apply_forge_automation_edit(cutoff, points, edit)
+                .map_err(|e| format!("automation vector edit: {e}"))?;
+            edit_summaries.push(result.summary.clone());
+            Ok(result)
+        };
+    let inserted = apply(
+        &lane,
+        ForgeAutomationEdit::UpsertPoint(automation_point(0, 1000., ForgeAutomationShape::Step)),
+    )?;
+    lane = inserted.points;
+    let inserted = apply(
+        &lane,
+        ForgeAutomationEdit::UpsertPoint(automation_point(960, 500., ForgeAutomationShape::Linear)),
+    )?;
+    lane = inserted.points;
+    let inserted = apply(
+        &lane,
+        ForgeAutomationEdit::UpsertPoint(automation_point(
+            480,
+            2000.,
+            ForgeAutomationShape::Curved,
+        )),
+    )?;
+    lane = inserted.points;
+    let sorted_after_insert = lane.iter().map(|p| p.tick).eq([0, 480, 960]);
+
+    let replaced = apply(
+        &lane,
+        ForgeAutomationEdit::UpsertPoint(automation_point(
+            480,
+            1500.,
+            ForgeAutomationShape::Linear,
+        )),
+    )?;
+    let duplicate_upsert_replaced_without_count_change = replaced.kind
+        == ForgeAutomationEditKind::ReplacePoint
+        && replaced.points.len() == lane.len()
+        && replaced.points[1].value == 1500.
+        && replaced.points[1].shape == ForgeAutomationShape::Linear;
+    lane = replaced.points;
+
+    let moved = apply(
+        &lane,
+        ForgeAutomationEdit::MovePoint {
+            from_tick: 480,
+            point: automation_point(1440, 1500., ForgeAutomationShape::Linear),
+        },
+    )?;
+    lane = moved.points;
+    let before_collision = lane.clone();
+    let move_collision_rejected_unchanged = apply_forge_automation_edit(
+        cutoff,
+        &lane,
+        ForgeAutomationEdit::MovePoint {
+            from_tick: 1440,
+            point: automation_point(960, 1500., ForgeAutomationShape::Linear),
+        },
+    )
+    .is_err()
+        && lane == before_collision;
+
+    let shape_changed = apply(
+        &lane,
+        ForgeAutomationEdit::SetPointShape {
+            tick: 960,
+            shape: ForgeAutomationShape::Curved,
+        },
+    )?;
+    let shape_change_is_discrete_edit = shape_changed.kind
+        == ForgeAutomationEditKind::SetPointShape
+        && shape_changed.points[1].shape == ForgeAutomationShape::Curved
+        && shape_changed.changed;
+    lane = shape_changed.points;
+
+    let before_delete_missing = lane.clone();
+    let delete_missing_rejected_unchanged = apply_forge_automation_edit(
+        cutoff,
+        &lane,
+        ForgeAutomationEdit::DeletePoint { tick: 123 },
+    )
+    .is_err()
+        && lane == before_delete_missing;
+    let before_invalid_value = lane.clone();
+    let invalid_value_rejected_unchanged = apply_forge_automation_edit(
+        cutoff,
+        &lane,
+        ForgeAutomationEdit::UpsertPoint(automation_point(
+            1920,
+            30_000.,
+            ForgeAutomationShape::Linear,
+        )),
+    )
+    .is_err()
+        && lane == before_invalid_value;
+    let before_invalid_tick = lane.clone();
+    let invalid_tick_rejected_unchanged = apply_forge_automation_edit(
+        cutoff,
+        &lane,
+        ForgeAutomationEdit::UpsertPoint(automation_point(-1, 1000., ForgeAutomationShape::Linear)),
+    )
+    .is_err()
+        && lane == before_invalid_tick;
+
+    let deleted = apply(&lane, ForgeAutomationEdit::DeletePoint { tick: 0 })?;
+    lane = deleted.points;
+    let cleared = apply(&lane, ForgeAutomationEdit::ClearLane)?;
+    let clear_lane_empty = cleared.points.is_empty() && cleared.changed;
+
+    let full_lane = (0..MAX_POINTS as i64)
+        .map(|tick| automation_point(tick, 1000., ForgeAutomationShape::Linear))
+        .collect::<Vec<_>>();
+    let lane_full_insert_rejected = apply_forge_automation_edit(
+        cutoff,
+        &full_lane,
+        ForgeAutomationEdit::UpsertPoint(automation_point(
+            MAX_POINTS as i64,
+            1000.,
+            ForgeAutomationShape::Linear,
+        )),
+    )
+    .is_err();
+    let lane_full_replace_allowed = apply_forge_automation_edit(
+        cutoff,
+        &full_lane,
+        ForgeAutomationEdit::UpsertPoint(automation_point(0, 1100., ForgeAutomationShape::Linear)),
+    )
+    .is_ok();
+
+    let curve_points = |shape| {
+        vec![
+            automation_point(0, 0., shape),
+            automation_point(960, 1., ForgeAutomationShape::Linear),
+        ]
+    };
+    let quarter = 240;
+    let step_quarter_value =
+        evaluate_forge_automation(&curve_points(ForgeAutomationShape::Step), quarter)
+            .ok_or("automation vector missing step evaluation")?;
+    let linear_quarter_value =
+        evaluate_forge_automation(&curve_points(ForgeAutomationShape::Linear), quarter)
+            .ok_or("automation vector missing linear evaluation")?;
+    let curved_quarter_value =
+        evaluate_forge_automation(&curve_points(ForgeAutomationShape::Curved), quarter)
+            .ok_or("automation vector missing curved evaluation")?;
+    let before_first_value =
+        evaluate_forge_automation(&curve_points(ForgeAutomationShape::Linear), -1)
+            .ok_or("automation vector missing before-first evaluation")?;
+    let after_last_value =
+        evaluate_forge_automation(&curve_points(ForgeAutomationShape::Linear), 2000)
+            .ok_or("automation vector missing after-last evaluation")?;
+    let shape_controls_leaving_segment = step_quarter_value == 0.
+        && (linear_quarter_value - 0.25).abs() < VECTOR_EPSILON
+        && (curved_quarter_value - 0.15625).abs() < VECTOR_EPSILON
+        && before_first_value == 0.
+        && after_last_value == 1.;
+
+    let view_points = vec![
+        automation_point(0, 1000., ForgeAutomationShape::Step),
+        automation_point(480, 2000., ForgeAutomationShape::Curved),
+        automation_point(960, 500., ForgeAutomationShape::Linear),
+    ];
+    let view = forge_automation_lane_view("filter1.cutoff", &view_points)
+        .map_err(|e| format!("automation vector lane view: {e}"))?;
+    let empty_view = forge_automation_lane_view("filter1.cutoff", &[])
+        .map_err(|e| format!("automation vector empty lane view: {e}"))?;
+    let point_accessibility_includes_unit_and_shape = view.points.first().is_some_and(|p| {
+        p.accessibility_label.contains("1.000 kHz") && p.accessibility_label.contains("curve Step")
+    }) && view.points[1]
+        .accessibility_label
+        .contains("2.000 kHz")
+        && view.points[1].accessibility_label.contains("curve Curved");
+    let last_point_segment_explained = view
+        .points
+        .last()
+        .is_some_and(|p| p.segment_text.contains("no following point"));
+    let lane_accessibility_lists_all_points = view.accessibility_help.contains("Points:")
+        && view.accessibility_help.contains("beat 0.000 · tick 0")
+        && view.accessibility_help.contains("beat 0.500 · tick 480")
+        && view.accessibility_help.contains("beat 1.000 · tick 960")
+        && view.accessibility_help.contains(curve_accessibility_help());
+    let empty_lane_text_present = empty_view.empty
+        && empty_view
+            .accessibility_help
+            .contains("no editable automation points yet");
+
+    let report = AutomationLaneVectorReport {
+        contract: "Forge automation lanes bind only the seven live continuous destinations and use plain physical descriptor units; exact input uses shared scalar parsing including kHz/ms and localized decimals; point edits are discrete transactional operations with invalid input rejected unchanged, occupied-tick upsert replacement, collision-safe moves and a 4096-point cap; Step is a discrete hold, Linear interpolates and Curved uses the canonical smoothstep segment leaving each point; accessibility text states units, tick/beat position, curve direction and endpoint hold behavior; playback compilation, native input routing, undo and publication stay host-owned",
+        target_keys,
+        serialized_targets,
+        prefixed_target_accepted,
+        continuous_nondestination_rejected,
+        discrete_target_rejected,
+        cutoff_khz_text,
+        cutoff_hz_text,
+        glide_ms_text,
+        ratio_text,
+        parsed_cutoff_hz,
+        parsed_glide_seconds,
+        parsed_ratio,
+        edit_case_count: edit_summaries.len(),
+        sorted_after_insert,
+        duplicate_upsert_replaced_without_count_change,
+        move_collision_rejected_unchanged,
+        delete_missing_rejected_unchanged,
+        shape_change_is_discrete_edit,
+        invalid_value_rejected_unchanged,
+        invalid_tick_rejected_unchanged,
+        lane_full_insert_rejected,
+        lane_full_replace_allowed,
+        clear_lane_empty,
+        step_quarter_value,
+        linear_quarter_value,
+        curved_quarter_value,
+        before_first_value,
+        after_last_value,
+        shape_controls_leaving_segment,
+        step_is_discrete_hold: ForgeAutomationShape::Step.is_discrete_hold()
+            && !ForgeAutomationShape::Linear.is_discrete_hold()
+            && !ForgeAutomationShape::Curved.is_discrete_hold(),
+        point_accessibility_includes_unit_and_shape,
+        last_point_segment_explained,
+        lane_accessibility_lists_all_points,
+        empty_lane_text_present,
+        view,
+        edit_summaries,
+    };
+    if report.target_keys.len() != 7
+        || !report.prefixed_target_accepted
+        || !report.continuous_nondestination_rejected
+        || !report.discrete_target_rejected
+        || report.cutoff_khz_text != "1.000 kHz"
+        || report.cutoff_hz_text != "440.00 Hz"
+        || report.glide_ms_text != "180.0 ms"
+        || report.ratio_text != "0.625"
+        || (report.parsed_cutoff_hz - 1250.).abs() > 1e-9
+        || (report.parsed_glide_seconds - 0.18).abs() > 1e-9
+        || (report.parsed_ratio - 0.625).abs() > 1e-9
+        || report.edit_case_count != 8
+        || !report.sorted_after_insert
+        || !report.duplicate_upsert_replaced_without_count_change
+        || !report.move_collision_rejected_unchanged
+        || !report.delete_missing_rejected_unchanged
+        || !report.shape_change_is_discrete_edit
+        || !report.invalid_value_rejected_unchanged
+        || !report.invalid_tick_rejected_unchanged
+        || !report.lane_full_insert_rejected
+        || !report.lane_full_replace_allowed
+        || !report.clear_lane_empty
+        || !report.shape_controls_leaving_segment
+        || !report.step_is_discrete_hold
+        || !report.point_accessibility_includes_unit_and_shape
+        || !report.last_point_segment_explained
+        || !report.lane_accessibility_lists_all_points
+        || !report.empty_lane_text_present
+        || report.view.point_count != 3
+        || report.view.serialized_target != "forge.filter1.cutoff"
+        || !report.view.value_axis_text.contains("20.00 Hz")
+        || !report.view.value_axis_text.contains("20.000 kHz")
+    {
+        return Err(format!(
+            "automation lane vector semantic mismatch: {}",
             serde_json::to_string(&report).unwrap_or_else(|_| "<serialize>".into())
         ));
     }

@@ -177,6 +177,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let automation_lane = match vectors::validate_automation_lane_vectors() {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let peak_indicator = match vectors::validate_peak_indicator_vectors() {
         Ok(report) => report,
         Err(error) => {
@@ -216,6 +223,7 @@ fn main() {
             "performance_mapping_lane_count": performance_mappings.lane_count,
             "macro_base_case_count": macro_base.case_count,
             "portable_bank_case_count": portable_bank.provenance_case_count,
+            "automation_lane_edit_case_count": automation_lane.edit_case_count,
             "peak_indicator_reset_focus_order": peak_indicator.reset_focus_order,
             "replacement_confirmation_case_count": replacement_confirmation.case_count,
             "reports": reports,
@@ -240,6 +248,7 @@ fn main() {
             "performance_mappings": performance_mappings,
             "macro_base": macro_base,
             "portable_bank": portable_bank,
+            "automation_lane": automation_lane,
             "peak_indicator": peak_indicator,
             "replacement_confirmation": replacement_confirmation,
         }))
