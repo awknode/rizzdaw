@@ -1,6 +1,7 @@
 //! Diagnose peak locking on unresolved partials. The isolated controls use
 //! known source voices, not separation estimated from a production mix.
 use super::*;
+mod separation;
 
 struct Frame {
     output: usize,
@@ -9,6 +10,17 @@ struct Frame {
 }
 
 fn trace(input: &Pair, target: usize, hop: usize) -> (Pair, Vec<Frame>) {
+    trace_at(input, target, hop, |center| {
+        2. + 3. * center as f64 / RATE as f64
+    })
+}
+
+fn trace_at(
+    input: &Pair,
+    target: usize,
+    hop: usize,
+    half_spacing: impl Fn(usize) -> f64,
+) -> (Pair, Vec<Frame>) {
     let mut trace = Vec::new();
     let raw = synthesize_observed(input, target, hop, |output, center, link| {
         if !(HALF..=RATE - HALF).contains(&center) {
@@ -16,7 +28,7 @@ fn trace(input: &Pair, target: usize, hop: usize) -> (Pair, Vec<Frame>) {
         }
         // Follow the trajectories through their nearest FFT bins. Resolve
         // ties towards the lower peak and verify the applied complex turn.
-        let drift = 2. + 3. * center as f64 / RATE as f64;
+        let drift = half_spacing(center);
         let owners = [BASE - drift, BASE + drift].map(|hz| {
             let bin = (hz * N as f64 / RATE as f64).round() as usize;
             let &(peak, turn) = link
