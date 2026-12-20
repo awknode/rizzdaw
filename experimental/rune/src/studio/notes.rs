@@ -185,7 +185,7 @@ pub struct State {
     /// Pitch of the next step-inserted note; `None` is middle C (60).
     step_key: Option<u8>,
     /// Cursor advance in ticks, always one of
-    /// [`GRID_STEPS`]; `None` is an eighth note (480).
+    /// [`ADVANCES`]; `None` is an eighth note (480).
     step_duration: Option<i64>,
     gate: Gate,
     /// Roving cursor of the toolbar composite: the key of the control arrows
@@ -902,6 +902,40 @@ fn cycle_key(s: &mut Studio, source: &Arc<Clip>, root: u8, scale: Scale, tonic: 
 // handler and tests — spatial order, top row first, rows left to right.
 
 const GRID_STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
+// WI-STEPGRID-82. The advance is independent of the six Snap settings.
+const ADVANCES: [(i64, &str); 10] = [
+    (1440, "1/4D"),
+    (960, "1/4"),
+    (720, "1/8D"),
+    (480, "1/8"),
+    (360, "1/16D"),
+    (320, "1/8T"),
+    (240, "1/16"),
+    (180, "1/32D"),
+    (160, "1/16T"),
+    (120, "1/32"),
+];
+
+fn adjacent_advance(current: i64, longer: bool) -> Option<i64> {
+    let index = ADVANCES.iter().position(|&(ticks, _)| ticks == current)?;
+    let next = if longer {
+        index.checked_sub(1)?
+    } else {
+        index + 1
+    };
+    ADVANCES.get(next).map(|&(ticks, _)| ticks)
+}
+
+fn advance_label(advance: i64, length: Option<i64>) -> String {
+    let name = ADVANCES
+        .iter()
+        .find(|&&(ticks, _)| ticks == advance)
+        .map_or_else(|| advance.to_string(), |&(_, label)| label.to_owned());
+    match length {
+        Some(ticks) => format!("{name} · {ticks}t"),
+        None => "Fractional".into(),
+    }
+}
 const NEW_LENGTHS: [(&str, i64); 4] = [
     ("notes-new-bars-1", 1),
     ("notes-new-bars-4", 4),
@@ -1048,17 +1082,16 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
     if !tiers.narrow && !tiers.cramped {
         let key = s.notes.step_key.unwrap_or(60);
         let duration = s.notes.step_duration.unwrap_or(480);
-        let position = GRID_STEPS.iter().position(|&step| step == duration);
         let tick = step_tick(s, clip);
         items.push(("notes-step-key-down".to_owned(), key > 0));
         items.push(("notes-step-key-up".to_owned(), key < 127));
         items.push((
             "notes-step-dur-down".to_owned(),
-            position.is_some_and(|p| p + 1 < GRID_STEPS.len()),
+            adjacent_advance(duration, false).is_some(),
         ));
         items.push((
             "notes-step-dur-up".to_owned(),
-            position.is_some_and(|p| p > 0),
+            adjacent_advance(duration, true).is_some(),
         ));
         items.push((
             "notes-step-insert".to_owned(),
@@ -1356,13 +1389,8 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-step-dur-up" | "notes-step-dur-down" => {
             let duration = s.notes.step_duration.unwrap_or(480);
-            if let Some(position) = GRID_STEPS.iter().position(|&step| step == duration) {
-                let next = if key == "notes-step-dur-up" {
-                    position.saturating_sub(1)
-                } else {
-                    (position + 1).min(GRID_STEPS.len() - 1)
-                };
-                s.notes.step_duration = Some(GRID_STEPS[next]);
+            if let Some(next) = adjacent_advance(duration, key == "notes-step-dur-up") {
+                s.notes.step_duration = Some(next);
                 tx.instant();
             }
             true
@@ -3047,21 +3075,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
         for (j, suffix) in ["down", "up"].into_iter().enumerate() {
             let key = format!("notes-step-dur-{suffix}");
-            let position = GRID_STEPS.iter().position(|&step| step == step_duration);
-            let enabled = position.is_some_and(|p| {
-                if j == 0 {
-                    p + 1 < GRID_STEPS.len()
-                } else {
-                    p > 0
-                }
-            });
-            let length = position.map_or(step_duration, |p| {
-                GRID_STEPS[if j == 0 {
-                    (p + 1).min(GRID_STEPS.len() - 1)
-                } else {
-                    p.saturating_sub(1)
-                }]
-            });
+            let next = adjacent_advance(step_duration, j == 1);
+            let enabled = next.is_some();
+            let length = next.unwrap_or(step_duration);
             toolbar = toolbar.child(
                 toolbar_wire(
                     p.control(
@@ -3086,7 +3102,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
         panel = panel.child(
-            p.label(format!("{step_duration} ticks"), 12., 600., p.dim)
+            p.label(advance_label(step_duration,gated), 11., 600., p.dim)
+                .key("notes-advance-readout")
+                .help(format!("Advance {step_duration} ticks. D = dotted, T = triplet. The second value is the sounding length after the gate."))
+                .w(76.*u)
+                .truncate_fade()
                 .absolute(334. * u, y - 30. * u),
         );
         toolbar = toolbar.child(
@@ -4745,6 +4765,9 @@ mod tests {
         rt.frame(0.016);
         rt.click("notes-step-dur-up");
         rt.frame(0.016);
+        assert_eq!(rt.state.notes.step_duration, Some(720));
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
         rt.click("notes-step-key-up");
         rt.frame(0.016);
         rt.click("notes-new-velocity-10");
@@ -4801,6 +4824,8 @@ mod tests {
         let len = step_grid(&rt.state).bars * BAR;
         // Quarter notes to the exact end: len / 960 inserts, the last of
         // which ends exactly on the clip end and must still write.
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
         rt.click("notes-step-dur-up");
         rt.frame(0.016);
         let writes = (len / 960) as usize;
@@ -4899,6 +4924,8 @@ mod tests {
         rt.click("notes-step-key-up");
         rt.frame(0.016);
         rt.click("notes-step-insert");
+        rt.frame(0.016);
+        rt.click("notes-step-dur-up");
         rt.frame(0.016);
         rt.click("notes-step-dur-up");
         rt.frame(0.016);

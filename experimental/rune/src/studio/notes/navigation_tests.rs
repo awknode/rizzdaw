@@ -226,6 +226,65 @@ fn carry(rt: &mut rune::Runtime<Studio>) {
 }
 
 #[test]
+fn step_gate_dotted_and_triplet_carry_keep_snap_and_exact_advance() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let clips = rt.state.song.doc().tracks()[0].clips();
+    let (from, to) = (clips[1].id(), clips[2].id());
+    rt.state
+        .song
+        .ctl
+        .trim_clip(to, rizz_core::edit::TrimEdge::End, -480)?;
+    rt.state.song.ctl.slip_clip(to, 360)?;
+    rt.state.notes.step_cursor = Some((from, 15360));
+    rt.state.notes.step_key = Some(83);
+    rt.state.notes.gate = Gate::ThreeQuarter;
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    rt.click("notes-step-dur-down");
+    rt.settle_all();
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("notes-advance-readout")
+                && e.text.as_deref() == Some("1/16D · 270t"))
+    );
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    carry(&mut rt);
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    let count = step_grid(&rt.state).notes.len();
+    rt.click("notes-step-insert");
+    rt.settle_all();
+    rt.update(|s, tx| {
+        s.notes.toolbar_cursor = Some("notes-step-dur-down".into());
+        tx.focus("notes-toolbar", true);
+    });
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Enter);
+    assert_eq!(rt.state.notes.step_duration, Some(320));
+    rt.click("notes-step-insert");
+    rt.settle_all();
+    let grid = step_grid(&rt.state);
+    assert_eq!(grid.step, 240);
+    assert_eq!(
+        grid.notes[count..]
+            .iter()
+            .map(|n| (n.start, n.duration, n.key))
+            .collect::<Vec<_>>(),
+        [(360, 270, 83), (720, 240, 83)]
+    );
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 1040)));
+    rt.click("notes-step-back");
+    rt.settle_all();
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 720)));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     let clips = rt.state.song.doc().tracks()[0].clips();
