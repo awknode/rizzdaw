@@ -273,6 +273,56 @@ impl DocumentController {
         self.commit_placement(next, &[clip].into(), command.label())
     }
 
+    /// Slip the source window inside the media by `delta` ticks without
+    /// moving the clip on the timeline: positive hears later material. The
+    /// window stops at the material bounds — the offset never goes negative
+    /// and the window never extends past the end of the recording. Core has
+    /// no offset-only command, so the replacement document is built directly
+    /// and travels as one undo entry with the clip's identity intact.
+    pub fn slip_clip(&mut self, clip: ClipId, delta: i64) -> Result<()> {
+        let current = self.arrange_clip(clip, Change::Placement)?;
+        if delta == 0 {
+            return self.audio.ensure_ready();
+        }
+        let (media_id, length, offset) =
+            (current.media(), current.length(), current.source_offset());
+        let doc = self.project();
+        let media = doc.media().get(&media_id).context("missing media")?;
+        let map = ConstantTempoMap::new(doc.tempo(), media.native_rate())?;
+        let shift = map.ticks_to_samples(Ticks(delta)).get();
+        let length_frames = map.ticks_to_samples(length).get();
+        let frames = i64::try_from(media.length_frames()).unwrap_or(i64::MAX);
+        let slipped = offset
+            .get()
+            .checked_add(shift)
+            .context("source offset out of range")?;
+        ensure!(
+            slipped >= 0
+                && slipped
+                    .checked_add(length_frames)
+                    .is_some_and(|end| end <= frames),
+            "slip stops at the material bounds"
+        );
+        let mut tracks = doc.tracks().to_vec();
+        let lane = tracks
+            .iter()
+            .position(|t| t.clip(clip).is_some())
+            .context("clip not found")?;
+        let mut clips = Vec::with_capacity(tracks[lane].clips().len());
+        for c in tracks[lane].clips() {
+            if c.id() == clip {
+                clips.push(std::sync::Arc::new(
+                    (**c).clone().with_source_offset(Samples(slipped))?,
+                ));
+            } else {
+                clips.push(c.clone());
+            }
+        }
+        tracks[lane] = std::sync::Arc::new((*tracks[lane]).clone().with_clips(clips));
+        let next = std::sync::Arc::new((**doc).clone().with_tracks(tracks));
+        self.commit_placement(next, &[clip].into(), "Slip Clip")
+    }
+
     /// Set both fade lengths in ticks and their shared shape.
     pub fn set_fade(
         &mut self,
@@ -484,6 +534,60 @@ mod tests {
         assert_eq!((left.fade_in(), left.fade_out()), (Ticks(120), Ticks(0)));
         assert_eq!((right.fade_in(), right.fade_out()), (Ticks(0), Ticks(240)));
         assert_eq!(right.fade_shape(), FadeShape::EqualPower);
+        Ok(())
+    }
+
+    #[test]
+    fn slip_stays_inside_material_and_commits_one_undo() -> Result<()> {
+        let (_folder, mut ctl, id) = open(|_| {})?;
+        // The fixture clip exactly consumes its 192000-frame media: no room.
+        assert!(ctl.slip_clip(id, 960).is_err(), "no later material");
+        assert!(
+            ctl.slip_clip(id, -960).is_err(),
+            "already at the first frame"
+        );
+        assert!(!ctl.undo_stack().can_undo(), "rejected slips write nothing");
+
+        // Trimming to half length opens exactly half the media as slip room.
+        ctl.trim_clip(id, TrimEdge::End, -3840)?;
+        let before_slips = ctl.undo_stack().undo_len();
+        ctl.slip_clip(id, 1920)?;
+        let clip = ctl.project().tracks()[0].clip(id).unwrap().clone();
+        assert_eq!(clip.source_offset(), Samples(48_000));
+        assert_eq!((clip.start(), clip.length()), (Ticks(0), Ticks(3840)));
+
+        // The window end lands exactly on the last frame — inclusive bound —
+        // and one tick further must fail rather than clamp silently.
+        assert!(ctl.slip_clip(id, 1921).is_err());
+        ctl.slip_clip(id, 1920)?;
+        let clip = ctl.project().tracks()[0].clip(id).unwrap().clone();
+        assert_eq!(clip.source_offset(), Samples(96_000));
+        assert!(
+            ctl.slip_clip(id, 1).is_err(),
+            "the end of material stops the window"
+        );
+
+        // Slipping back lands exactly on the first frame and no further.
+        ctl.slip_clip(id, -3840)?;
+        assert_eq!(
+            ctl.project().tracks()[0].clip(id).unwrap().source_offset(),
+            Samples(0)
+        );
+        assert!(
+            ctl.slip_clip(id, -1).is_err(),
+            "the offset never goes negative"
+        );
+        assert_eq!(
+            ctl.undo_stack().undo_len(),
+            before_slips + 3,
+            "each successful slip is exactly one undo entry"
+        );
+        assert!(ctl.undo()?);
+        assert_eq!(
+            ctl.project().tracks()[0].clip(id).unwrap().source_offset(),
+            Samples(96_000),
+            "one undo reverts exactly one slip"
+        );
         Ok(())
     }
 

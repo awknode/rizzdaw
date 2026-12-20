@@ -1,7 +1,7 @@
 //! Selection and edit dock. Keep the live timeline above the commands.
 use super::{Page, Palette, Studio};
 use rizz_core::{
-    Clip, ConstantTempoMap, FadeShape, PPQ, Samples, TimeMap,
+    Clip, ConstantTempoMap, FadeShape, PPQ, Samples, Ticks, TimeMap,
     edit::{ClipboardContents, TrimEdge},
 };
 use rune::{El, Key, KeyEvent, el};
@@ -19,6 +19,7 @@ pub struct State {
     pub(super) drag: Option<ClipDrag>,
     pub(super) trim_drag: Option<ClipTrim>,
     pub(super) fade_drag: Option<ClipFade>,
+    pub(super) slip_drag: Option<ClipSlip>,
     /// Open arrangement/browser context menu, if any.
     pub(super) context: ctxmenu::State,
     /// Arrangement insertion point while a browser file drag is overhead.
@@ -191,6 +192,87 @@ impl ClipTrim {
     pub fn commit(self, s: &mut Studio, delta: i64) {
         if delta != 0 {
             s.run(|ctl| ctl.trim_clip(self.clip, self.edge, delta));
+        }
+    }
+}
+
+/// One source-slip gesture. The clip never moves on the timeline and the
+/// document is not written while the pointer travels: the waveform preview
+/// slides with the pointer inside the fixed clip window, and one undoable
+/// slip commits on release. Bounds come from the material itself — the
+/// window can never slip before the first frame or past the last.
+pub(super) struct ClipSlip {
+    doc: Arc<rizz_core::Document>,
+    clip: rizz_core::ClipId,
+    map: ConstantTempoMap,
+    offset: i64,
+    before: i64,
+    after: i64,
+    preview: i64,
+}
+
+impl ClipSlip {
+    pub fn begin(s: &Studio, clip: rizz_core::ClipId, row: usize) -> Option<Self> {
+        let doc = s.song.doc().clone();
+        let clip_ref = doc.tracks().get(row)?.clip(clip)?;
+        let media = doc.media().get(&clip_ref.media())?;
+        let map = ConstantTempoMap::new(doc.tempo(), media.native_rate()).ok()?;
+        let frames = i64::try_from(media.length_frames()).unwrap_or(i64::MAX);
+        let offset = clip_ref.source_offset().get();
+        let length_frames = map.ticks_to_samples(clip_ref.length()).get();
+        Some(Self {
+            doc,
+            clip,
+            map,
+            offset,
+            // Slip-earlier room is the material before the window; slip-later
+            // room is the material beyond the window end. Both floored to
+            // whole ticks so the commit conversion can never cross a bound.
+            before: available_ticks(&map, offset),
+            after: available_ticks(&map, (frames - offset - length_frames).max(0)),
+            preview: 0,
+        })
+    }
+
+    pub fn valid(&self, s: &Studio, clip: rizz_core::ClipId) -> bool {
+        self.clip == clip && Arc::ptr_eq(&self.doc, s.song.doc())
+    }
+
+    pub fn clip(&self) -> rizz_core::ClipId {
+        self.clip
+    }
+
+    /// Bound a signed tick delta by the material on either side of the
+    /// window: `before` ticks of earlier material, `after` of later.
+    pub fn bounded(&self, raw: i64) -> i64 {
+        raw.clamp(-self.before, self.after)
+    }
+
+    /// Move the preview to a bounded signed tick delta from the committed
+    /// offset. Positive hears later material.
+    pub fn slide(&mut self, raw: i64) {
+        self.preview = self.bounded(raw);
+    }
+
+    /// The bounded tick delta a release would commit.
+    pub fn delta(&self) -> i64 {
+        self.preview
+    }
+
+    /// The source offset in native samples the preview currently shows.
+    pub fn preview_offset(&self) -> i64 {
+        self.offset + self.map.ticks_to_samples(Ticks(self.preview)).get()
+    }
+
+    /// The signed shift in native samples the preview applies to the
+    /// committed offset.
+    pub fn shift_samples(&self) -> i64 {
+        self.map.ticks_to_samples(Ticks(self.preview)).get()
+    }
+
+    pub fn commit(self, s: &mut Studio) {
+        if self.delta() != 0 {
+            s.run(|ctl| ctl.slip_clip(self.clip, self.delta()));
         }
     }
 }
@@ -575,11 +657,12 @@ pub fn dock(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         || "No clip selected".to_string(),
         |c| {
             format!(
-                "{}    /    {} ticks    /    fades  {} : {}",
+                "{}    /    {} ticks    /    fades  {} : {}    /    at sample {}",
                 c.name().chars().take(28).collect::<String>(),
                 c.length().get(),
                 c.fade_in().get(),
-                c.fade_out().get()
+                c.fade_out().get(),
+                c.source_offset().get()
             )
         },
     );

@@ -1185,7 +1185,44 @@ impl Palette {
                         tx.instant();
                         s.edit.ghost = None;
                         if d.phase == rune::Phase::Down {
-                            s.edit.drag = super::edit::ClipDrag::begin(s, clip_id, i);
+                            if d.press_mods().alt {
+                                // Alt-drag slips the source window inside the
+                                // media instead of moving the clip. Like every
+                                // arrangement gesture the document is never
+                                // written while the pointer travels; the
+                                // waveform itself slides with the pointer.
+                                s.edit.drag = None;
+                                s.edit.slip_drag = super::edit::ClipSlip::begin(s, clip_id, i);
+                            } else {
+                                s.edit.slip_drag = None;
+                                s.edit.drag = super::edit::ClipDrag::begin(s, clip_id, i);
+                            }
+                            return;
+                        }
+                        if s.edit.slip_drag.is_some() {
+                            let Some(mut slip) = s.edit.slip_drag.take() else {
+                                return;
+                            };
+                            if d.cancelled() || !slip.valid(s, clip_id) {
+                                return;
+                            }
+                            if d.dx.abs() <= 4. {
+                                if d.phase != rune::Phase::Up {
+                                    s.edit.slip_drag = Some(slip);
+                                }
+                                return;
+                            }
+                            // The content follows the pointer: dragging right
+                            // moves the audio later inside the fixed window,
+                            // which is earlier material — a negative delta.
+                            let raw = -((d.dx / ppt).round() as i64);
+                            slip.slide(raw);
+                            if d.phase == rune::Phase::Up {
+                                slip.commit(s);
+                                tx.focus("arrangement", false);
+                            } else {
+                                s.edit.slip_drag = Some(slip);
+                            }
                             return;
                         }
                         let Some(drag) = s.edit.drag.take() else {
@@ -1284,6 +1321,24 @@ impl Palette {
                     device_scale: self.device_scale,
                     fg,
                 };
+                // While a slip gesture travels, the waveform renders the
+                // preview window — the content visibly slides inside the
+                // fixed clip — without the document ever being written.
+                let slip = s
+                    .edit
+                    .slip_drag
+                    .as_ref()
+                    .filter(|drag| drag.clip() == clip_id);
+                let slipped;
+                let c: &Clip = if let Some(drag) = slip {
+                    slipped = (**c)
+                        .clone()
+                        .with_source_offset(rizz_core::Samples(drag.preview_offset()))
+                        .unwrap_or_else(|_| (**c).clone());
+                    &slipped
+                } else {
+                    c
+                };
                 let build = || {
                     let shape = marks(song, c, Shape::new(), plot, false);
                     canvas(shape.view_box(cw, ch_art))
@@ -1303,6 +1358,22 @@ impl Palette {
                     build()
                 };
                 item = item.child(leaf);
+                if let Some(drag) = slip {
+                    item = item.child(
+                        self.label(
+                            format!(
+                                "slip {:+} · at sample {}",
+                                drag.shift_samples(),
+                                drag.preview_offset()
+                            ),
+                            10.5,
+                            680.,
+                            self.accent,
+                        )
+                        .key(format!("clip-slip-feedback-{}", c.id()))
+                        .absolute(5. * u, ch - 15. * u),
+                    );
+                }
                 let grips_exposed = cw >= 24. * u && editable;
                 // Fade overlay: the committed fade regions are always drawn
                 // when present, and while a fade gesture travels the same
@@ -2568,6 +2639,260 @@ mod tests {
             rt.state.song.ctl.undo_stack().undo_len(),
             undo_before,
             "a cancelled drag never reaches the undo history"
+        );
+        Ok(())
+    }
+
+    /// Alt-drag slips the source window inside the media: the clip never
+    /// moves on the timeline, the waveform preview and sample feedback
+    /// follow the pointer while the document stays untouched, and release
+    /// commits exactly one undoable slip.
+    #[test]
+    fn alt_drag_slips_source_with_feedback_and_commits_one_undo() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        // The fixture clip exactly consumes its media — trim the end halfway
+        // so later material exists for the window to slip into.
+        let id = rt.state.song.doc().tracks()[0].clips()[0].id();
+        let full = rt.state.song.doc().tracks()[0].clips()[0].length().get();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -full / 2)?;
+        // Programmatic edits bypass the runtime's invalidation: without this
+        // the layout lags a frame behind the document.
+        rt.invalidate();
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(format!("clip-{id}").as_str()) && !e.exiting)
+            .expect("fixture clip is mounted");
+        let x = element.rect[0] + element.rect[2] * 0.5;
+        let y = element.rect[1] + element.rect[3] * 0.5;
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::ALT));
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        assert!(
+            rt.state.edit.slip_drag.is_some(),
+            "alt-drag starts a slip gesture"
+        );
+        assert!(
+            rt.state.edit.drag.is_none(),
+            "alt-drag never starts a clip move"
+        );
+        // Dragging left pulls the content left: the fixed window hears later
+        // material, so the source offset increases.
+        rt.pointer_move(x - 64., y);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].source_offset(),
+            clip.source_offset(),
+            "the document is untouched until pointer-up"
+        );
+        assert!(
+            rt.state
+                .edit
+                .slip_drag
+                .as_ref()
+                .is_some_and(|drag| drag.delta() > 0),
+            "the preview window slides with the pointer"
+        );
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting
+                && e.key.as_deref() == Some(format!("clip-slip-feedback-{id}").as_str())),
+            "the drag exposes live sample-offset feedback on the clip"
+        );
+        rt.pointer_up(x - 64., y);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+        rt.frame(0.016);
+        let after = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(rt.state.edit.slip_drag.is_none());
+        assert!(
+            after.source_offset() > clip.source_offset(),
+            "the slip commits a later source window: {}",
+            rt.state.notice
+        );
+        assert_eq!(after.start(), clip.start(), "the clip never moves");
+        assert_eq!(after.length(), clip.length(), "the window never resizes");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before + 1,
+            "the whole slip is exactly one undo entry"
+        );
+        assert!(rt.state.song.ctl.undo()?, "one undo reverts the slip");
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0].source_offset(),
+            clip.source_offset()
+        );
+        Ok(())
+    }
+
+    /// The window stops at the material bounds in both directions and a
+    /// cancelled slip writes nothing at all.
+    #[test]
+    fn slip_stops_at_material_bounds_and_cancel_writes_nothing() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let id = rt.state.song.doc().tracks()[0].clips()[0].id();
+        let full = rt.state.song.doc().tracks()[0].clips()[0].length().get();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -full / 2)?;
+        // Programmatic edits bypass the runtime's invalidation: without this
+        // the layout lags a frame behind the document.
+        rt.invalidate();
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let media = rt.state.song.doc().media()[&clip.media()].clone();
+        let frames = media.length_frames() as i64;
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(format!("clip-{id}").as_str()) && !e.exiting)
+            .expect("fixture clip is mounted");
+        let x = element.rect[0] + element.rect[2] * 0.5;
+        let y = element.rect[1] + element.rect[3] * 0.5;
+
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::ALT));
+        // A huge leftward travel clamps at the end of the material: the
+        // window never extends past the last frame.
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 4000., y);
+        rt.frame(0.016);
+        rt.pointer_up(x - 4000., y);
+        rt.frame(0.016);
+        let doc = rt.state.song.doc().clone();
+        let slipped = doc.tracks()[0].clips()[0].clone();
+        let map = rizz_core::ConstantTempoMap::new(doc.tempo(), media.native_rate())?;
+        let length_frames = rizz_core::TimeMap::ticks_to_samples(&map, slipped.length()).get();
+        assert!(
+            slipped.source_offset().get() >= 0
+                && slipped.source_offset().get() + length_frames <= frames,
+            "the window stays inside the material: offset {} len {} of {}",
+            slipped.source_offset().get(),
+            length_frames,
+            frames
+        );
+        assert!(
+            slipped.source_offset().get() > 0,
+            "the clamped slip still moved into the material"
+        );
+
+        // A huge rightward travel back clamps at the first frame — the
+        // offset never goes negative.
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x + 4000., y);
+        rt.frame(0.016);
+        rt.pointer_up(x + 4000., y);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0]
+                .source_offset()
+                .get(),
+            0,
+            "slipping back stops exactly at the first frame"
+        );
+
+        // Cancel mid-travel: the document and the history gain nothing.
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 64., y);
+        rt.frame(0.016);
+        assert!(rt.state.edit.slip_drag.is_some());
+        rt.cancel_pointer();
+        rt.frame(0.016);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+        assert!(
+            rt.state.edit.slip_drag.is_none(),
+            "cancel drops the gesture"
+        );
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].clips()[0]
+                .source_offset()
+                .get(),
+            0,
+            "cancel never writes the document"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "a cancelled slip never reaches the undo history"
+        );
+        Ok(())
+    }
+
+    /// The zoomed waveform oracle: the rendering follows the slipped window,
+    /// and after one undo the zoomed waveform is exactly the original again.
+    #[test]
+    fn zoomed_waveform_matches_original_after_slip_undo() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.);
+        let id = rt.state.song.doc().tracks()[0].clips()[0].id();
+        let full = rt.state.song.doc().tracks()[0].clips()[0].length().get();
+        rt.state
+            .song
+            .ctl
+            .trim_clip(id, rizz_core::edit::TrimEdge::End, -full / 2)?;
+        // Programmatic edits bypass the runtime's invalidation: without this
+        // the layout lags a frame behind the document.
+        rt.invalidate();
+        rt.frame(0.016);
+        let clip = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let zoomed = Plot {
+            width: 400.,
+            height: 60.,
+            ppt: 0.5,
+            offset: 0.,
+            device_scale: 1.,
+            fg: rune::Color::srgb(0x8099b3),
+        };
+        let before = marks(&rt.state.song, &clip, Shape::new(), zoomed, false);
+        assert!(
+            !before.is_empty(),
+            "the fixture clip renders waveform content when zoomed"
+        );
+
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(format!("clip-{id}").as_str()) && !e.exiting)
+            .expect("fixture clip is mounted");
+        let x = element.rect[0] + element.rect[2] * 0.5;
+        let y = element.rect[1] + element.rect[3] * 0.5;
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::ALT));
+        rt.pointer_down(x, y);
+        rt.frame(0.016);
+        rt.pointer_move(x - 64., y);
+        rt.frame(0.016);
+        rt.pointer_up(x - 64., y);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+        rt.frame(0.016);
+
+        let slipped = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        assert!(
+            slipped.source_offset() > clip.source_offset(),
+            "the slip committed"
+        );
+        let during = marks(&rt.state.song, &slipped, Shape::new(), zoomed, false);
+        assert_ne!(
+            during, before,
+            "the zoomed waveform follows the slipped window"
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        rt.frame(0.016);
+        let reverted = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let restored = marks(&rt.state.song, &reverted, Shape::new(), zoomed, false);
+        assert_eq!(
+            restored, before,
+            "after one undo the zoomed waveform is exactly the original"
         );
         Ok(())
     }
