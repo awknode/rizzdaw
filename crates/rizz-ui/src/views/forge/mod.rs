@@ -755,54 +755,65 @@ impl Editor {
             return;
         };
         ui.separator();
-        let title = ui.colored_label(theme::WARNING, RichText::new(&assessment.title).strong());
-        describe(title, &assessment.title, &assessment.accessibility_text);
-        let body = ui.add(egui::Label::new(&assessment.body).wrap());
-        describe(
-            body,
-            "Preset replacement consequences",
-            &assessment.accessibility_text,
-        );
-        ui.horizontal(|ui| {
-            let cancel = describe(
-                ui.button(&assessment.cancel_label),
-                &assessment.cancel_label,
-                "Cancel replacement without changing the draft and return focus to the activating preset control.",
-            );
-            if cancel.clicked() || escape_pressed {
-                if let Some(cancellation) = self.replacement_confirmation.cancel() {
-                    self.browser_scrolled_cursor = None;
-                    self.replacement_restore_focus = self.replacement_return_focus_id.take();
-                    if matches!(
-                        cancellation.return_focus,
-                        ReplacementFocusTarget::PresetRow { .. }
-                    ) && let Some(id) = picker_id
-                    {
-                        egui::Popup::open_id(ui.ctx(), id.with("popup"));
+        egui::Frame::new()
+            .fill(theme::BG)
+            .stroke(Stroke::new(1., theme::WARNING.gamma_multiply(0.55)))
+            .corner_radius(8)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                let title =
+                    ui.colored_label(theme::WARNING, RichText::new(&assessment.title).strong());
+                describe(title, &assessment.title, &assessment.accessibility_text);
+                let body = ui.add(egui::Label::new(&assessment.body).wrap());
+                describe(
+                    body,
+                    "Preset replacement consequences",
+                    &assessment.accessibility_text,
+                );
+                ui.add_space(4.);
+                ui.horizontal(|ui| {
+                    let cancel = describe(
+                        ui.button(&assessment.cancel_label),
+                        &assessment.cancel_label,
+                        "Cancel replacement without changing the draft and return focus to the activating preset control.",
+                    );
+                    if cancel.clicked() || escape_pressed {
+                        if let Some(cancellation) = self.replacement_confirmation.cancel() {
+                            self.browser_scrolled_cursor = None;
+                            self.replacement_restore_focus =
+                                self.replacement_return_focus_id.take();
+                            if matches!(
+                                cancellation.return_focus,
+                                ReplacementFocusTarget::PresetRow { .. }
+                            ) && let Some(id) = picker_id
+                            {
+                                egui::Popup::open_id(ui.ctx(), id.with("popup"));
+                            }
+                        }
+                        return;
                     }
-                }
-                return;
-            }
-            let confirm = describe(
-                ui.button(&assessment.confirm_label),
-                &assessment.confirm_label,
-                "Confirm replacement and discard the sound described by this warning.",
-            );
-            if confirm.clicked()
-                && let Some(candidate) = self.replacement_confirmation.confirm()
-            {
-                match self.browser.choose(draft, &candidate) {
-                    Ok(_) => {
-                        self.replacement_baseline = Some(ReplacementDraftSnapshot::capture(draft));
-                        self.replacement_return_focus_id = None;
-                        if let Some(id) = picker_id {
-                            egui::Popup::close_id(ui.ctx(), id.with("popup"));
+                    let confirm = describe(
+                        ui.button(&assessment.confirm_label),
+                        &assessment.confirm_label,
+                        "Confirm replacement and discard the sound described by this warning.",
+                    );
+                    if confirm.clicked()
+                        && let Some(candidate) = self.replacement_confirmation.confirm()
+                    {
+                        match self.browser.choose(draft, &candidate) {
+                            Ok(_) => {
+                                self.replacement_baseline =
+                                    Some(ReplacementDraftSnapshot::capture(draft));
+                                self.replacement_return_focus_id = None;
+                                if let Some(id) = picker_id {
+                                    egui::Popup::close_id(ui.ctx(), id.with("popup"));
+                                }
+                            }
+                            Err(error) => self.error = Some(error),
                         }
                     }
-                    Err(error) => self.error = Some(error),
-                }
-            }
-        });
+                });
+            });
     }
 
     fn instrument_page(&mut self, ui: &mut Ui, draft: &mut Draft, inputs: Inputs<'_>) {
