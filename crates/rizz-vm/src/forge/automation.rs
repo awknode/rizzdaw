@@ -6,7 +6,7 @@
 //! validates editable lanes, formats values with their canonical units,
 //! describes curve segments accessibly and applies discrete edit operations
 //! transactionally. It does not compile or render audio.
-use rizz_core::time::PPQ;
+use rizz_core::time::{PPQ, TICKS_PER_BAR};
 use rizz_dsp::forge::params::{Descriptor, V1};
 use serde::Serialize;
 
@@ -355,6 +355,29 @@ pub fn curve_accessibility_help() -> &'static str {
     "Forge automation points use plain physical values. A point's shape controls only the segment leaving that point: Step holds, Linear interpolates directly, and Curved eases smoothly with an ease-in/ease-out curve. Before the first point, the first value holds; after the last point, the last value holds."
 }
 
+fn beat_fraction(part: i64) -> String {
+    let mut a = part;
+    let mut b = PPQ;
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    let gcd = a.max(1);
+    format!("{}/{}", part / gcd, PPQ / gcd)
+}
+
+/// Exact musician-facing automation position at 960 PPQ in the shared 4/4
+/// timeline convention. Ticks are validated as nonnegative before use.
+pub fn automation_position_text(tick: i64) -> String {
+    let bar = tick / TICKS_PER_BAR + 1;
+    let beat = tick % TICKS_PER_BAR / PPQ + 1;
+    match tick % PPQ {
+        0 => format!("Bar {bar} · Beat {beat}"),
+        part => format!("Bar {bar} · Beat {beat} + {}", beat_fraction(part)),
+    }
+}
+
 fn endpoint_text(d: &Descriptor, value: f64) -> String {
     format_automation_value(d, value).unwrap_or_else(|_| format!("{value:.2} {}", d.unit))
 }
@@ -374,7 +397,7 @@ pub fn forge_automation_lane_view(
             let value_text = format_automation_value(d, point.value)
                 .unwrap_or_else(|_| format!("{} {}", point.value, d.unit));
             let beats = point.tick as f64 / PPQ as f64;
-            let time_text = format!("beat {beats:.3} · tick {}", point.tick);
+            let time_text = automation_position_text(point.tick);
             let segment_text = if index + 1 == points.len() {
                 format!(
                     "{}; no following point, so the stored shape currently has no segment",

@@ -7912,9 +7912,9 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         .last()
         .is_some_and(|p| p.segment_text.contains("no following point"));
     let lane_accessibility_lists_all_points = view.accessibility_help.contains("Points:")
-        && view.accessibility_help.contains("beat 0.000 · tick 0")
-        && view.accessibility_help.contains("beat 0.500 · tick 480")
-        && view.accessibility_help.contains("beat 1.000 · tick 960")
+        && view.accessibility_help.contains("Bar 1 · Beat 1")
+        && view.accessibility_help.contains("Bar 1 · Beat 1 + 1/2")
+        && view.accessibility_help.contains("Bar 1 · Beat 2")
         && view.accessibility_help.contains(curve_accessibility_help());
     let empty_lane_text_present = empty_view.empty
         && empty_view
