@@ -985,8 +985,10 @@ mod tests {
     fn fanout_pdc_return_envelopes_follow_wet_time_across_block_edges() -> Result<()> {
         use crate::controller::routing::MixAutomationLane;
         use rizz_engine::mix::Point;
-        // After 240 frames of PDC the left pair straddles 13*512; the right
-        // pair straddles 25*512. The source is silent throughout the cut.
+        // Probe both sides of the left processing boundary as well as the
+        // delivery boundary: the final summing delay separates them by 120
+        // frames. The right return has zero additional summing delay.
+        assert_eq!(BLOCK, 512);
         let Fanout {
             dir,
             mut ctl,
@@ -994,7 +996,7 @@ mod tests {
             left,
             right,
             ..
-        } = fanout(&[137, 415, 416, 559, 560])?;
+        } = fanout(&[137, 415, 416, 535, 536, 559, 560])?;
         add_fanout_latency(&mut ctl, bus, right)?;
         let baseline = fanout_bounce(&dir, &ctl, WavRange::Song)?;
         // Each one-tick ramp is 25 frames. The wet effect's musical delay
@@ -1003,7 +1005,7 @@ mod tests {
         for (id, first, second, low, high) in
             [(left, 245, 256, -18., -3.), (right, 485, 502, -2., -22.)]
         {
-            let points = [
+            let mut points = [
                 (first, low),
                 (first + 1, high),
                 (second, high),
@@ -1011,6 +1013,18 @@ mod tests {
             ]
             .map(|(tick, value)| Point { tick, value })
             .to_vec();
+            if id == left {
+                points.extend([
+                    Point {
+                        tick: 261,
+                        value: low,
+                    },
+                    Point {
+                        tick: 262,
+                        value: high,
+                    },
+                ]);
+            }
             ctl.replace_mix_points(
                 &ctl.project().clone(),
                 ctl.document_revision(),
@@ -1038,6 +1052,8 @@ mod tests {
             (0, 6377, -10.8),
             (0, 6655, -12.),
             (0, 6656, -12.6),
+            (0, 6775, -12.),
+            (0, 6776, -11.4),
             (1, 12377, -11.6),
             (1, 12799, -14.8),
             (1, 12800, -14.),
