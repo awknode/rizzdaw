@@ -15,6 +15,13 @@ pub(super) fn hover_exit() -> Anim {
     Curve::tween(0.18, Easing::EASE_OUT).into()
 }
 
+/// A clip length's exact span in source frames at the media's native rate.
+/// The conversion is rounded once over the whole length — never accumulated
+/// per tick — so bar-aligned lengths stay exact at every sample rate.
+fn length_frames(ticks: i64, bpm: f64, rate: u32) -> u64 {
+    (ticks as f64 * rizzdaw_rune::timeline::frames_per_tick(bpm, rate)).round() as u64
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Style {
     Precision,
@@ -1850,6 +1857,41 @@ impl Palette {
                 )
                 .absolute(14. * u, if compact { 34. } else { 48. } * u),
             );
+        if s.song.events(c).is_empty() {
+            // Sample-accurate metadata for audio clips, bottom-anchored in the
+            // inspector's text column: a footer below the gain rows that reads
+            // in explicitly labeled source units, distinct from the musical
+            // bars above. It yields when the panel is too short for it to sit
+            // clear of the rows.
+            let rows_bottom = (if compact { 56. + 34. } else { 77. + 34. } + 28.) * u;
+            let footer_y = h - 15. * u;
+            if footer_y >= rows_bottom + 4. * u {
+                let rate = s.song.doc().media()[&c.media()].native_rate();
+                let frames = length_frames(c.length().get(), s.song.doc().tempo().get(), rate);
+                let khz = rate as f64 / 1000.;
+                let rate_text = if khz.fract().abs() < 1e-9 {
+                    format!("{} kHz", khz as u32)
+                } else {
+                    format!("{khz:.1} kHz")
+                };
+                panel = panel.child(
+                    self.label(
+                        format!(
+                            "Length {} samples \u{00b7} offset {} \u{00b7} {}",
+                            frames,
+                            c.source_offset().get(),
+                            rate_text
+                        ),
+                        9.5,
+                        500.,
+                        self.dim,
+                    )
+                    .max_w((x - 22. * u).max(60.))
+                    .truncate()
+                    .absolute(14. * u, footer_y),
+                );
+            }
+        }
         let id = c.id();
         let track = t.id();
         for (row, (key, scope, db, floor)) in [
@@ -2246,6 +2288,162 @@ mod tests {
         assert_eq!(before.tick, 960);
         let after = browser_file_drop_target(8, 5, 1200., 80., m);
         assert_eq!(after.tick, 1360);
+    }
+
+    fn inspector_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 900., 200., 1.);
+                el().size(900., 200.).child(p.detail(s, 900., 200.))
+            },
+            (900., 200.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    #[test]
+    fn inspector_sample_line_distinguishes_samples_from_bars() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let elements = rt.elements();
+        let text = |needle: &str| {
+            elements
+                .iter()
+                .find(|e| e.text.as_deref().is_some_and(|t| t.contains(needle)))
+        };
+        // The musical timing line is labeled in bars.
+        let bars = text("bars").expect("musical timing line");
+        assert!(
+            bars.text
+                .as_deref()
+                .is_some_and(|t| t.contains("2.00 bars")),
+            "clip length reads in bars: {:?}",
+            bars.text
+        );
+        // The sample-accurate line names its unit explicitly: at 120 bpm and
+        // 48 kHz the 7680-tick fixture clip consumes exactly 192000 frames.
+        let samples = text("samples").expect("sample-accurate line");
+        assert_eq!(
+            samples.text.as_deref(),
+            Some("Length 192000 samples \u{00b7} offset 0 \u{00b7} 48 kHz"),
+            "sample length, source offset and native rate are explicit"
+        );
+        assert!(
+            !samples.text.as_deref().unwrap().contains("bars"),
+            "the two unit systems never mix on one line"
+        );
+        assert!(
+            samples.rect[1] > bars.rect[1],
+            "sample detail reads below the musical timing"
+        );
+        // The sample line never overlaps any other text and stays inside the
+        // inspector panel even at compact heights.
+        for other in &elements {
+            if other.text.is_some() && !std::ptr::eq(other, samples) && other.rect[1] < 260. {
+                let overlap = samples.rect[0] < other.rect[0] + other.rect[2]
+                    && other.rect[0] < samples.rect[0] + samples.rect[2]
+                    && samples.rect[1] < other.rect[1] + other.rect[3]
+                    && other.rect[1] < samples.rect[1] + samples.rect[3];
+                assert!(
+                    !overlap,
+                    "sample line {:?} overlaps {:?}",
+                    samples.rect,
+                    (other.rect, other.text.as_deref())
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn inspector_sample_line_survives_compact_and_yields_when_short() -> anyhow::Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        // Compact inspector (h = 160): the sample line sits clear of the gain
+        // rows, inside the panel, still fully labeled.
+        let mut compact = Runtime::new(
+            Studio::new(Score::load(&path, true)?),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 900., 160., 1.);
+                el().size(900., 160.).child(p.detail(s, 900., 160.))
+            },
+            (900., 160.),
+            Env::new(true, 1.),
+        );
+        compact.frame(0.);
+        let elements = compact.elements();
+        let samples = elements
+            .iter()
+            .find(|e| e.text.as_deref().is_some_and(|t| t.contains("samples")))
+            .expect("compact inspector keeps the sample line");
+        assert_eq!(
+            samples.text.as_deref(),
+            Some("Length 192000 samples \u{00b7} offset 0 \u{00b7} 48 kHz")
+        );
+        let rows: Vec<_> = elements
+            .iter()
+            .filter(|e| {
+                e.text
+                    .as_deref()
+                    .is_some_and(|t| t.contains("dB") || t == "Clip gain" || t == "Track volume")
+            })
+            .collect();
+        assert!(!rows.is_empty(), "gain rows are mounted");
+        for row in &rows {
+            let overlap = samples.rect[0] < row.rect[0] + row.rect[2]
+                && row.rect[0] < samples.rect[0] + samples.rect[2]
+                && samples.rect[1] < row.rect[1] + row.rect[3]
+                && row.rect[1] < samples.rect[1] + samples.rect[3];
+            assert!(
+                !overlap,
+                "sample line {:?} overlaps row {:?}",
+                samples.rect,
+                (row.rect, row.text.as_deref())
+            );
+        }
+        assert!(
+            samples.rect[1] + samples.rect[3] <= 160.,
+            "sample line stays inside the compact panel: {:?}",
+            samples.rect
+        );
+        // Short inspector (h = 130): the rows crowd the bottom, so the
+        // supplementary sample line yields entirely instead of overlapping.
+        let mut short = Runtime::new(
+            Studio::new(Score::load(&path, true)?),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 900., 130., 1.);
+                el().size(900., 130.).child(p.detail(s, 900., 130.))
+            },
+            (900., 130.),
+            Env::new(true, 1.),
+        );
+        short.frame(0.);
+        assert!(
+            short
+                .elements()
+                .iter()
+                .all(|e| !e.text.as_deref().is_some_and(|t| t.contains("samples"))),
+            "the supplementary sample line yields when space runs out"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inspector_sample_math_is_exact_at_44k1_and_48k() {
+        // The 7680-tick fixture clip at 120 bpm: exactly four seconds.
+        assert_eq!(length_frames(7680, 120., 48_000), 192000);
+        assert_eq!(length_frames(7680, 120., 44_100), 176400);
+        // One tick is an exact integer at 48 kHz but not at 44.1 kHz, where
+        // the display rounds to the nearest frame instead of truncating.
+        assert_eq!(length_frames(1, 120., 48_000), 25);
+        assert_eq!(length_frames(1, 120., 44_100), 23);
+        // Rounding applies to the whole length, never accumulated per tick:
+        // two ticks at 44.1 kHz are 45.9375 frames and round to 46, not 2*23.
+        assert_eq!(length_frames(2, 120., 44_100), 46);
     }
 
     fn arrangement_drag_runtime() -> anyhow::Result<Runtime<Studio>> {
