@@ -10,8 +10,9 @@
 use super::automation::{
     ForgeAutomationEdit, ForgeAutomationEditKind, ForgeAutomationLaneView, ForgeAutomationPoint,
     ForgeAutomationShape, MAX_POINTS, apply_forge_automation_edit, curve_accessibility_help,
-    evaluate_forge_automation, forge_automation_lane_view, forge_automation_target,
-    format_automation_value, parse_automation_value, serialized_forge_target,
+    evaluate_forge_automation, forge_automation_lane_view, forge_automation_shape_choices,
+    forge_automation_target, format_automation_value, parse_automation_value,
+    serialized_forge_target,
 };
 use super::bank::{
     PortableBank, PortableBankEntryInput, PortableBankSet, PortableEntryKind, PortablePatch,
@@ -7662,6 +7663,7 @@ pub struct AutomationLaneVectorReport {
     pub last_point_segment_explained: bool,
     pub lane_accessibility_lists_all_points: bool,
     pub empty_lane_text_present: bool,
+    pub shape_choice_accessibility_complete: bool,
     pub view: ForgeAutomationLaneView,
     pub edit_summaries: Vec<String>,
 }
@@ -7915,6 +7917,25 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         && empty_view
             .accessibility_help
             .contains("no editable automation points yet");
+    let choices = forge_automation_shape_choices();
+    let shape_choice_accessibility_complete = choices.len() == 3
+        && choices.iter().any(|choice| {
+            choice.shape == ForgeAutomationShape::Step
+                && choice.discrete_hold
+                && choice.accessibility_label.contains("discrete hold")
+                && choice.accessibility_help.contains("segment leaving")
+        })
+        && choices.iter().any(|choice| {
+            choice.shape == ForgeAutomationShape::Linear
+                && !choice.discrete_hold
+                && choice.segment_text.contains("straight line")
+        })
+        && choices.iter().any(|choice| {
+            choice.shape == ForgeAutomationShape::Curved
+                && !choice.discrete_hold
+                && choice.segment_text.contains("eases smoothly")
+        })
+        && view.shape_choices.len() == 3;
 
     let report = AutomationLaneVectorReport {
         contract: "Forge automation lanes bind only the seven live continuous destinations and use plain physical descriptor units; exact input uses shared scalar parsing including kHz/ms and localized decimals; point edits are discrete transactional operations with invalid input rejected unchanged, occupied-tick upsert replacement, collision-safe moves and a 4096-point cap; Step is a discrete hold, Linear interpolates and Curved uses the canonical smoothstep segment leaving each point; accessibility text states units, tick/beat position, curve direction and endpoint hold behavior; playback compilation, native input routing, undo and publication stay host-owned",
@@ -7954,6 +7975,7 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         last_point_segment_explained,
         lane_accessibility_lists_all_points,
         empty_lane_text_present,
+        shape_choice_accessibility_complete,
         view,
         edit_summaries,
     };
@@ -7985,6 +8007,7 @@ pub fn validate_automation_lane_vectors() -> Result<AutomationLaneVectorReport, 
         || !report.last_point_segment_explained
         || !report.lane_accessibility_lists_all_points
         || !report.empty_lane_text_present
+        || !report.shape_choice_accessibility_complete
         || report.view.point_count != 3
         || report.view.serialized_target != "forge.filter1.cutoff"
         || !report.view.value_axis_text.contains("20.00 Hz")

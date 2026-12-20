@@ -46,6 +46,43 @@ impl ForgeAutomationShape {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ForgeAutomationShapeChoiceView {
+    pub shape: ForgeAutomationShape,
+    pub label: &'static str,
+    pub segment_text: &'static str,
+    pub discrete_hold: bool,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+}
+
+pub fn forge_automation_shape_choices() -> [ForgeAutomationShapeChoiceView; 3] {
+    [
+        ForgeAutomationShape::Step,
+        ForgeAutomationShape::Linear,
+        ForgeAutomationShape::Curved,
+    ]
+    .map(|shape| {
+        let discrete_hold = shape.is_discrete_hold();
+        let accessibility_label = if discrete_hold {
+            format!("{} curve · discrete hold", shape.label())
+        } else {
+            format!("{} curve", shape.label())
+        };
+        ForgeAutomationShapeChoiceView {
+            shape,
+            label: shape.label(),
+            segment_text: shape.segment_text(),
+            discrete_hold,
+            accessibility_help: format!(
+                "{}. The shape controls only the segment leaving the selected point.",
+                shape.segment_text()
+            ),
+            accessibility_label,
+        }
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct ForgeAutomationPoint {
     pub tick: i64,
@@ -314,6 +351,7 @@ pub struct ForgeAutomationLaneView {
     pub accessibility_label: String,
     pub accessibility_help: String,
     pub points: Vec<ForgeAutomationPointView>,
+    pub shape_choices: Vec<ForgeAutomationShapeChoiceView>,
 }
 
 pub fn curve_accessibility_help() -> &'static str {
@@ -424,5 +462,6 @@ pub fn forge_automation_lane_view(
         value_axis_text,
         curve_text,
         points: point_views,
+        shape_choices: forge_automation_shape_choices().into(),
     })
 }
