@@ -3,6 +3,7 @@
 //! in a previously stretched print. Every search stays inside its own slice.
 use super::*;
 use std::{ops::Range, sync::Arc};
+mod budget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Anchor {
@@ -195,10 +196,18 @@ impl<'a> Phrase<'a> {
         Ok(edges)
     }
 
-    fn with_pitch(mut self, cents: i16) -> Result<Self, &'static str> {
+    fn pitch_size(&self, cents: i16) -> Result<(u32, usize), &'static str> {
         if cents.unsigned_abs() > 1299 {
             return Err("Invalid pitch");
         }
+        let speed = 2_f64.powf(f64::from(cents) / 1200.);
+        let rate = (speed * 1_000_000.).round() as u32;
+        let length = self.trim.len() as u64;
+        let frames = (length * 1_000_000).div_ceil(u64::from(rate)) as usize;
+        Ok((rate, frames))
+    }
+
+    fn with_pitch(mut self, cents: i16) -> Result<Self, &'static str> {
         self.pitched = None;
         if cents == 0 {
             if self.slices.iter().any(|s| s.file.len() < 4) {
@@ -206,10 +215,7 @@ impl<'a> Phrase<'a> {
             }
             return Ok(self);
         }
-        let speed = 2_f64.powf(f64::from(cents) / 1200.);
-        let rate = (speed * 1_000_000.).round() as u32;
-        let length = self.trim.len() as u64;
-        let frames = (length * 1_000_000).div_ceil(u64::from(rate)) as usize;
+        let (rate, frames) = self.pitch_size(cents)?;
         let edges = self.pitch_edges(frames, rate)?;
         let pcm = resample_planar(&self.read_trim(self.trim.clone()), rate, 1_000_000)
             .map_err(|_| "Could not convert the phrase pitch")?;
