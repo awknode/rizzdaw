@@ -966,6 +966,55 @@ fn pick_step(s: &mut Studio, tx: &mut Tx) -> bool {
     true
 }
 
+// WI-POINTERGATE-94. Prefer full length even when another, longer
+// advance can produce the same release. Snap is independent of advance.
+fn duration_pickup(written: i64) -> Option<(i64, Gate)> {
+    for gate in [Gate::Full, Gate::ThreeQuarter, Gate::Half] {
+        for (advance, _) in ADVANCES {
+            if gate.ticks(advance) == Some(written) {
+                return Some((advance, gate));
+            }
+        }
+    }
+    None
+}
+
+fn pick_duration(s: &mut Studio) {
+    if s.notes.drag.is_some() || s.notes.create.is_some() || s.notes.stroke.is_some() {
+        s.notice = "Finish the note gesture first".into();
+        return;
+    }
+    let Some(clip) = current(s) else { return };
+    let Some(index) = selected_note_index(s, clip) else {
+        s.notice = "Select a note to pick up its duration".into();
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(clip) else {
+        return;
+    };
+    let Some(note) = grid.notes.get(index) else {
+        return;
+    };
+    let written = note.duration;
+    let Some((advance, gate)) = duration_pickup(written) else {
+        s.notice = format!("No exact step for {written} ticks · advance and gate unchanged");
+        return;
+    };
+    // A carry promises an immediately playable destination for every voice.
+    // A local pickup can be made even at the end of a finished clip.
+    if s.notes.carried.is_some_and(|(id, _, _)| id == clip.id())
+        && let Err(reason) =
+            navigation::stamp_ready(s, clip, &grid, step_tick(s, clip), written, &step_tones(s))
+    {
+        s.notice = reason.into();
+        return;
+    }
+    s.notes.step_duration = Some(advance);
+    s.notes.gate = gate;
+    let (n, d) = gate.fraction();
+    s.notice = format!("Written {written} ticks · advance {advance} · gate {n}/{d}");
+}
+
 // O picks up only the onset. P already owns pitch and velocity here.
 fn pick_onset(s: &mut Studio, tx: &mut Tx) -> bool {
     let Some(clip) = current(s).cloned() else {
@@ -1011,6 +1060,11 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pick_step(s, tx),
         rune::Key::Text(ref key) if key == "o" => return pick_onset(s, tx),
+        rune::Key::Text(ref key) if key == "q" => {
+            pick_duration(s);
+            tx.instant();
+            return true;
+        }
         rune::Key::Text(ref key) if key == "l" => {
             loop_selection(s);
             tx.instant();
@@ -2571,7 +2625,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .label(format!(
             concat!(
                 "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. ",
-                "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. N rests one step. C finds the next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
+                "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. C finds the next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",
                 "Ctrl+Shift+H accents every nth selected attack, counting chords once. ",

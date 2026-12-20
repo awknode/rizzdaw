@@ -959,6 +959,26 @@ fn phrase_move_rejects_crossing_holds_and_preserves_internal_doubles() -> anyhow
 }
 
 #[test]
+fn duration_pickup_refuses_unsupported_primary_without_using_other_voices() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let original = rt.state.song.doc().clone();
+    let id = current(&rt.state).unwrap().id();
+    rt.state.notes.step_cursor = Some((id, 12_000));
+    rt.state.notes.step_duration = Some(320);
+    rt.state.notes.gate = super::Gate::Half;
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("q".into()));
+    assert!(rt.state.notice.contains("194 ticks"), "{}", rt.state.notice);
+    assert_pair_selected(&rt.state);
+    assert_eq!(rt.state.notes.step_cursor, Some((id, 12_000)));
+    assert_eq!(rt.state.notes.step_duration, Some(320));
+    assert_eq!(rt.state.notes.gate.fraction(), (1, 2));
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn step_pick_uses_primary_and_preserves_phrase_and_cursor() -> anyhow::Result<()> {
     let mut rt = selected_pair()?;
     let original = rt.state.song.doc().clone();

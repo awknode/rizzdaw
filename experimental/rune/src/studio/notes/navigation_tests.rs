@@ -407,6 +407,82 @@ fn step_gate_dotted_and_triplet_carry_keep_snap_and_exact_advance() -> anyhow::R
 }
 
 #[test]
+fn duration_pickup_prefers_full_then_three_quarters_then_half() {
+    let pair = |ticks| duration_pickup(ticks).map(|(advance, gate)| (advance, gate.fraction()));
+    for ticks in [1440, 960, 720, 480, 360, 320, 240, 180, 160, 120] {
+        assert_eq!(pair(ticks), Some((ticks, (1, 1))));
+    }
+    for (ticks, advance) in [(1080, 1440), (540, 720), (270, 360), (135, 180), (90, 120)] {
+        assert_eq!(pair(ticks), Some((advance, (3, 4))));
+    }
+    for (ticks, advance) in [(80, 160), (60, 120)] {
+        assert_eq!(pair(ticks), Some((advance, (1, 2))));
+    }
+    for ticks in [0, 59, 119, 121, 194, 1441, i64::MAX] {
+        assert_eq!(pair(ticks), None);
+    }
+}
+
+#[test]
+fn duration_pickup_keeps_carried_chord_clear_at_a_slipped_head() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let clips = rt.state.song.doc().tracks()[0].clips();
+    let (from, to) = (clips[1].id(), clips[2].id());
+    let dest = clips[2].clone();
+    let index = Controller::midi_grid(&dest)?.notes.len();
+    rt.state.song.ctl.insert_note(&dest, 4800, 80, 540, 90)?;
+    rt.state
+        .song
+        .ctl
+        .trim_clip(to, rizz_core::edit::TrimEdge::End, -480)?;
+    rt.state.song.ctl.slip_clip(to, 360)?;
+    rt.state.notes.step_cursor = Some((from, 15360));
+    rt.state.notes.step_key = Some(59);
+    rt.state.notes.stamp = Stamp::Major;
+    rt.state.notes.step_duration = Some(480);
+    rt.state.notes.gate = Gate::Half;
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    carry(&mut rt);
+    let revision = rt.state.song.ctl.document_revision();
+    let before = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    assert_eq!(rt.state.notes.carried, Some((to, 360, revision)));
+    // A 540 tick hold would overlap the 66 attack at 720.
+    rt.update(|s, _| select(s, index));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("q".into()));
+    assert!(rt.state.notice.contains("occupied"), "{}", rt.state.notice);
+    assert_eq!(rt.state.notes.step_duration, Some(480));
+    assert_eq!(rt.state.notes.gate.fraction(), (1, 2));
+    // Only 240 ticks of the first note play after slip. Its written 360
+    // ticks release exactly at 720, and have a full dotted advance.
+    rt.update(|s, _| select(s, 0));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("q".into()));
+    assert_eq!(rt.state.notes.step_duration, Some(360));
+    assert_eq!(rt.state.notes.gate.fraction(), (1, 1));
+    assert_eq!(rt.state.notes.carried, Some((to, 360, revision)));
+    assert_eq!(history(&rt.state), depth);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    step_insert(&mut rt.state);
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 720)));
+    let grid = step_grid(&rt.state);
+    assert_eq!(grid.step, 240);
+    assert_eq!(
+        grid.notes[index + 1..]
+            .iter()
+            .map(|n| (n.start, n.duration, n.key))
+            .collect::<Vec<_>>(),
+        [(360, 360, 59), (360, 360, 63), (360, 360, 66)]
+    );
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     let clips = rt.state.song.doc().tracks()[0].clips();
