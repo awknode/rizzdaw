@@ -7,7 +7,7 @@
 
 use super::analysis::EnvelopeShape;
 use super::control::{
-    ControlSection, Gesture, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
+    ControlSection, Gesture, LineGeometry, LogicalPoint, LogicalRect, ROTARY_CONTROL_COMPACT_SIZE,
     ROTARY_CONTROL_EXPANDED_SIZE, Role, ScalarControl, ScalarGestureEnd,
 };
 use super::direct::{
@@ -132,6 +132,13 @@ pub const ENVELOPE_ADSR_SPACING: f32 = 6.;
 /// Additional horizontal clearance for the three bend captions. It is wider
 /// than the rotary body spacing so compact captions retain a visible gap.
 pub const ENVELOPE_ADSR_CURVE_SPACING: f32 = 16.;
+/// Logical height of the elapsed-time ruler reserved inside the envelope preview.
+pub const ENVELOPE_TIME_RULER_HEIGHT: f32 = 22.;
+/// Vertical separation between the envelope plot and its time ruler.
+pub const ENVELOPE_TIME_RULER_SPACING: f32 = 4.;
+const ENVELOPE_TIME_LABEL_WIDTH: f32 = 48.;
+const ENVELOPE_TIME_LABEL_HEIGHT: f32 = 9.;
+const ENVELOPE_TIME_LABEL_GAP: f32 = 2.;
 
 fn envelope_section(n: usize) -> Option<ControlSection> {
     match n {
@@ -155,6 +162,192 @@ fn envelope_preview_height(compact: bool) -> f32 {
         ENVELOPE_ADSR_COMPACT_PREVIEW_HEIGHT
     } else {
         ENVELOPE_ADSR_EXPANDED_PREVIEW_HEIGHT
+    }
+}
+
+/// Envelope-preview elapsed-time landmark shown by the shared time ruler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum EnvelopeTimeBoundary {
+    NoteOn,
+    AttackEnd,
+    DecayEnd,
+    GateOff,
+    ReleaseEnd,
+}
+
+impl EnvelopeTimeBoundary {
+    fn caption(self) -> &'static str {
+        match self {
+            Self::NoteOn => "note on",
+            Self::AttackEnd => "attack end",
+            Self::DecayEnd => "decay end",
+            Self::GateOff => "gate off",
+            Self::ReleaseEnd => "release end",
+        }
+    }
+}
+
+fn trim_decimal(mut text: String) -> String {
+    while text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+fn format_envelope_milliseconds(milliseconds: f32) -> String {
+    let integer = milliseconds.round();
+    let body = if milliseconds.abs() >= 1000. || (milliseconds - integer).abs() < 0.005 {
+        format!("{}", integer as i64)
+    } else if milliseconds.abs() >= 100. {
+        trim_decimal(format!("{milliseconds:.1}"))
+    } else {
+        trim_decimal(format!("{milliseconds:.2}"))
+    };
+    format!("{body} ms")
+}
+
+/// One plotted time-ruler landmark. `x` is normalized preview time; the tick
+/// rectangle is the exact plotted position. Labels are collision-resolved
+/// callouts in reading order, so dense millisecond-scale attacks remain visible
+/// even when the release tail makes their plotted x positions overlap.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeTimeRulerTickView {
+    pub boundary: EnvelopeTimeBoundary,
+    pub x: f32,
+    pub time_seconds: f32,
+    pub time_milliseconds: f32,
+    pub label: String,
+    pub accessibility_label: String,
+    pub tick_bounds: LogicalRect,
+    pub label_bounds: LogicalRect,
+    pub leader: Option<LineGeometry>,
+}
+
+/// Host-neutral elapsed-time ruler for the canonical gate-on/hold/gate-off
+/// preview. The ruler is not a second time model: every tick uses the same
+/// normalized preview x coordinate as the envelope handles. Labels preserve
+/// order and stay inside the ruler; leaders connect displaced labels back to
+/// their exact plotted ticks.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EnvelopeTimeRulerView {
+    pub bounds: LogicalRect,
+    pub total_seconds: f32,
+    pub total_milliseconds: f32,
+    pub duration_text: String,
+    pub ticks: Vec<EnvelopeTimeRulerTickView>,
+    pub accessibility_label: String,
+    pub accessibility_help: String,
+}
+
+/// Build deterministic time-ruler geometry for one preview width. The five
+/// landmarks are note-on, attack end, decay end, gate off and release end.
+/// Label positions are logical points in the same section coordinate space as
+/// `bounds`; hosts own fonts, pixels and rasterization.
+pub fn envelope_time_ruler(
+    shape: &EnvelopeShape,
+    bounds: LogicalRect,
+    envelope_number: usize,
+) -> EnvelopeTimeRulerView {
+    let total = shape.preview_total_seconds().max(f32::EPSILON);
+    let hold_end = shape.attack_s + shape.decay_s + EnvelopeShape::PREVIEW_HOLD_S;
+    let landmarks = [
+        (EnvelopeTimeBoundary::NoteOn, 0.),
+        (EnvelopeTimeBoundary::AttackEnd, shape.attack_s.max(0.)),
+        (
+            EnvelopeTimeBoundary::DecayEnd,
+            (shape.attack_s + shape.decay_s).max(0.),
+        ),
+        (EnvelopeTimeBoundary::GateOff, hold_end.max(0.)),
+        (EnvelopeTimeBoundary::ReleaseEnd, total),
+    ];
+    let width = bounds.width.max(1.);
+    let half_label = ENVELOPE_TIME_LABEL_WIDTH * 0.5;
+    let min_center = bounds.x + half_label;
+    let max_center = bounds.right() - half_label;
+    let mut centers: Vec<f32> = landmarks
+        .iter()
+        .map(|(_, seconds)| {
+            let x = (seconds / total).clamp(0., 1.);
+            (bounds.x + x * width).clamp(min_center, max_center)
+        })
+        .collect();
+    for index in 1..centers.len() {
+        let minimum = centers[index - 1] + ENVELOPE_TIME_LABEL_WIDTH + ENVELOPE_TIME_LABEL_GAP;
+        if centers[index] < minimum {
+            centers[index] = minimum;
+        }
+    }
+    if let Some(last) = centers.last_mut()
+        && *last > max_center
+    {
+        *last = max_center;
+        for index in (0..centers.len() - 1).rev() {
+            let maximum = centers[index + 1] - ENVELOPE_TIME_LABEL_WIDTH - ENVELOPE_TIME_LABEL_GAP;
+            if centers[index] > maximum {
+                centers[index] = maximum;
+            }
+        }
+    }
+    if centers[0] < min_center {
+        let shift = min_center - centers[0];
+        for center in &mut centers {
+            *center += shift;
+        }
+    }
+
+    let ticks = landmarks
+        .into_iter()
+        .zip(centers)
+        .map(|((boundary, seconds), label_center)| {
+            let milliseconds = seconds * 1000.;
+            let label = format_envelope_milliseconds(milliseconds);
+            let x = (seconds / total).clamp(0., 1.);
+            let tick_x = bounds.x + x * width;
+            let tick_bounds = LogicalRect::new(tick_x - 0.5, bounds.y + 2., 1., 7.);
+            let label_bounds = LogicalRect::new(
+                label_center - half_label,
+                bounds.y + 11.,
+                ENVELOPE_TIME_LABEL_WIDTH,
+                ENVELOPE_TIME_LABEL_HEIGHT,
+            );
+            let leader = ((label_center - tick_x).abs() > 2.).then(|| LineGeometry {
+                start: LogicalPoint::new(label_center, label_bounds.y),
+                end: LogicalPoint::new(tick_x, tick_bounds.bottom()),
+                width: 0.75,
+            });
+            EnvelopeTimeRulerTickView {
+                boundary,
+                x,
+                time_seconds: seconds,
+                time_milliseconds: milliseconds,
+                label: label.clone(),
+                accessibility_label: format!("{} at {label}", boundary.caption()),
+                tick_bounds,
+                label_bounds,
+                leader,
+            }
+        })
+        .collect::<Vec<_>>();
+    let total_milliseconds = total * 1000.;
+    let duration_text = format!("0 ms–{}", format_envelope_milliseconds(total_milliseconds));
+    let spoken_ticks = ticks
+        .iter()
+        .map(|tick| tick.accessibility_label.clone())
+        .collect::<Vec<_>>()
+        .join(", ");
+    EnvelopeTimeRulerView {
+        bounds,
+        total_seconds: total,
+        total_milliseconds,
+        duration_text,
+        ticks,
+        accessibility_label: format!("Envelope {envelope_number} time ruler"),
+        accessibility_help: format!(
+            "Elapsed milliseconds across the canonical preview: {spoken_ticks}. Vertical ticks are plotted at exact linear preview positions; labels are ordered callouts when dense fast-attack landmarks overlap."
+        ),
     }
 }
 
@@ -323,6 +516,11 @@ pub struct EnvelopeAdsrChoiceView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EnvelopeAdsrPreviewView {
     pub bounds: LogicalRect,
+    /// Plot area inside `bounds` after reserving the shared time-ruler strip.
+    /// Direct-manipulation x coordinates still span the full width; only the
+    /// vertical drawing area is reduced.
+    pub plot_bounds: LogicalRect,
+    pub ruler: EnvelopeTimeRulerView,
     pub samples: Vec<f32>,
     pub handles: [EnvelopeHandleLayout; 3],
     pub total_seconds: f32,
@@ -743,8 +941,25 @@ pub fn envelope_adsr_view(
         adsr_controls[3].value_text,
         retrigger_behavior(mode),
     );
+    let plot_height =
+        (frame.preview_bounds.height - ENVELOPE_TIME_RULER_HEIGHT - ENVELOPE_TIME_RULER_SPACING)
+            .max(1.);
+    let plot_bounds = LogicalRect::new(
+        frame.preview_bounds.x,
+        frame.preview_bounds.y,
+        frame.preview_bounds.width,
+        plot_height,
+    );
+    let ruler_bounds = LogicalRect::new(
+        frame.preview_bounds.x,
+        frame.preview_bounds.y + plot_height + ENVELOPE_TIME_RULER_SPACING,
+        frame.preview_bounds.width,
+        ENVELOPE_TIME_RULER_HEIGHT,
+    );
     let preview = EnvelopeAdsrPreviewView {
         bounds: frame.preview_bounds,
+        plot_bounds,
+        ruler: envelope_time_ruler(&shape, ruler_bounds, n),
         samples: shape.samples(ENVELOPE_ADSR_PREVIEW_POINTS),
         handles,
         total_seconds: total,

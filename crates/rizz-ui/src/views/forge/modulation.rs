@@ -1,7 +1,9 @@
 use super::sound::contextual_destination_feedback;
 use super::*;
 use crate::vm::forge::{
-    envelope::{EnvelopeRouteRole, envelope_target_selection_view, reset_envelope},
+    envelope::{
+        EnvelopeRouteRole, EnvelopeTimeRulerView, envelope_target_selection_view, reset_envelope,
+    },
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceView, LfoPreviewKind,
         LfoRatePatternView, LfoScalarView, lfo_section_required_height, lfo_section_view,
@@ -66,6 +68,70 @@ fn pattern_strip(ui: &mut Ui, pattern: &LfoRatePatternView, height: f32) -> egui
             );
         }
         x = end;
+    }
+    response
+}
+
+fn envelope_time_ruler(ui: &mut Ui, ruler: &EnvelopeTimeRulerView) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), ruler.bounds.height),
+        egui::Sense::hover(),
+    );
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter_at(rect);
+        let x_scale = rect.width() / ruler.bounds.width.max(1.);
+        let map_x = |x: f32| rect.left() + (x - ruler.bounds.x) * x_scale;
+        let map_y = |y: f32| rect.top() + y - ruler.bounds.y;
+        painter.line_segment(
+            [
+                pos2(rect.left(), map_y(ruler.bounds.y + 1.)),
+                pos2(rect.right(), map_y(ruler.bounds.y + 1.)),
+            ],
+            Stroke::new(1., theme::STROKE),
+        );
+        for tick in &ruler.ticks {
+            if let Some(leader) = tick.leader {
+                painter.line_segment(
+                    [
+                        pos2(map_x(leader.start.x), map_y(leader.start.y)),
+                        pos2(map_x(leader.end.x), map_y(leader.end.y)),
+                    ],
+                    Stroke::new(leader.width, theme::TEXT_DIM.gamma_multiply(0.36)),
+                );
+            }
+            painter.line_segment(
+                [
+                    pos2(
+                        map_x(tick.tick_bounds.center().x),
+                        map_y(tick.tick_bounds.y),
+                    ),
+                    pos2(
+                        map_x(tick.tick_bounds.center().x),
+                        map_y(tick.tick_bounds.bottom()),
+                    ),
+                ],
+                Stroke::new(1.25, theme::TEXT_DIM.gamma_multiply(0.72)),
+            );
+            let label_rect = egui::Rect::from_min_size(
+                pos2(map_x(tick.label_bounds.x), map_y(tick.label_bounds.y)),
+                vec2(tick.label_bounds.width * x_scale, tick.label_bounds.height),
+            );
+            painter.text(
+                label_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                &tick.label,
+                theme::mono(8.5),
+                if matches!(
+                    tick.boundary,
+                    crate::vm::forge::envelope::EnvelopeTimeBoundary::NoteOn
+                        | crate::vm::forge::envelope::EnvelopeTimeBoundary::ReleaseEnd
+                ) {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_DIM
+                },
+            );
+        }
     }
     response
 }
@@ -541,7 +607,17 @@ impl Editor {
                     &view.accessibility_status,
                 );
             });
-            self.envelope_plot(ui, d, number, view.preview.bounds.height, color);
+            self.envelope_plot(ui, d, number, view.preview.plot_bounds.height, color);
+            let item_spacing_y = ui.spacing().item_spacing.y;
+            ui.spacing_mut().item_spacing.y =
+                crate::vm::forge::envelope::ENVELOPE_TIME_RULER_SPACING;
+            let ruler_response = envelope_time_ruler(ui, &view.preview.ruler);
+            ui.spacing_mut().item_spacing.y = item_spacing_y;
+            describe(
+                ruler_response,
+                &view.preview.ruler.accessibility_label,
+                &view.preview.ruler.accessibility_help,
+            );
             ui.horizontal_wrapped(|ui| {
                 describe(
                     ui.colored_label(theme::TEXT_DIM, &view.sustain_text),

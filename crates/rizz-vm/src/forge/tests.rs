@@ -2637,6 +2637,26 @@ fn env1_adsr_section_vectors_cover_tapers_entry_precision_feedback_and_resize() 
     assert_eq!(report.preview_sample_count, 192);
     assert!(report.preview_peak >= 0.95);
     assert_eq!(
+        report.fast_long_boundary_labels,
+        ["0 ms", "1 ms", "2 ms", "252 ms", "20252 ms"]
+    );
+    assert!(report.fast_long_endpoints_exact);
+    assert!(report.fast_long_dense_labels_nonoverlap);
+    assert!(report.fast_long_resize_positions_exact);
+    assert!(report.fast_long_leader_callouts_present);
+    assert_eq!(
+        report.compact.preview.ruler.accessibility_label,
+        "Envelope 1 time ruler"
+    );
+    assert!(
+        report
+            .compact
+            .preview
+            .ruler
+            .accessibility_help
+            .contains("Elapsed milliseconds")
+    );
+    assert_eq!(
         report.compact.adsr_controls[0].accessibility_label,
         "Attack Envelope 1"
     );

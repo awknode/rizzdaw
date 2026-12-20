@@ -41,8 +41,8 @@ use super::control::{
 use super::editor::SlotEditor;
 use super::embedding::physical_to_logical_points;
 use super::envelope::{
-    EnvelopeAdsrSectionView, EnvelopeAdsrTaper, env1_adsr_view, envelope_adsr_required_height,
-    envelope_adsr_view,
+    EnvelopeAdsrSectionView, EnvelopeAdsrTaper, EnvelopeTimeRulerView, env1_adsr_view,
+    envelope_adsr_required_height, envelope_adsr_view,
 };
 use super::filter::{
     FilterDrag, FilterResponseSectionView, FilterResponseTaper, filter_cutoff_axis_x_at_hz,
@@ -1715,8 +1715,50 @@ pub struct EnvelopeAdsrVectorReport {
     pub sustain_feedback: String,
     pub preview_sample_count: usize,
     pub preview_peak: f32,
+    pub fast_long_boundary_labels: Vec<String>,
+    pub fast_long_boundary_milliseconds: Vec<f32>,
+    pub fast_long_boundary_x: Vec<f32>,
+    pub fast_long_endpoints_exact: bool,
+    pub fast_long_dense_labels_nonoverlap: bool,
+    pub fast_long_resize_positions_exact: bool,
+    pub fast_long_leader_callouts_present: bool,
     pub preview_contract: &'static str,
     pub entry_contract: &'static str,
+    pub ruler_contract: &'static str,
+}
+
+fn logical_rectangles_overlap(
+    a: super::control::LogicalRect,
+    b: super::control::LogicalRect,
+) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+fn envelope_ruler_layout_valid(ruler: &EnvelopeTimeRulerView) -> bool {
+    ruler.ticks.len() == 5
+        && ruler.ticks.iter().all(|tick| {
+            tick.x.is_finite()
+                && (0. ..=1.).contains(&tick.x)
+                && tick.tick_bounds.width > 0.
+                && tick.tick_bounds.height > 0.
+                && tick.tick_bounds.x >= ruler.bounds.x - 0.51
+                && tick.tick_bounds.right() <= ruler.bounds.right() + 0.51
+                && tick.label_bounds.width > 0.
+                && tick.label_bounds.height > 0.
+                && tick.label_bounds.x >= ruler.bounds.x - 0.01
+                && tick.label_bounds.right() <= ruler.bounds.right() + 0.01
+                && tick.label_bounds.y >= ruler.bounds.y
+                && tick.label_bounds.bottom() <= ruler.bounds.bottom() + 0.01
+        })
+        && ruler
+            .ticks
+            .windows(2)
+            .all(|pair| pair[0].x <= pair[1].x + 1e-6)
+        && !ruler.ticks.iter().enumerate().any(|(index, tick)| {
+            ruler.ticks[index + 1..]
+                .iter()
+                .any(|other| logical_rectangles_overlap(tick.label_bounds, other.label_bounds))
+        })
 }
 
 /// Validate the host-neutral ENV1 ADSR vectors. Exact entry and fine keyboard
@@ -1866,6 +1908,95 @@ pub fn validate_envelope_adsr_vectors(target: Target) -> Result<EnvelopeAdsrVect
         return Err("ENV1 ADSR preview landmarks mismatch".into());
     }
 
+    let mut ruler_draft = Draft::new(target, empty)?;
+    ruler_draft.set_plain("env1.attack", 0.001)?;
+    ruler_draft.set_plain("env1.decay", 0.001)?;
+    ruler_draft.set_plain("env1.release", 20.)?;
+    let ruler_compact = env1_adsr_view(&ruler_draft, 280., compact_height)?;
+    let ruler_expanded = env1_adsr_view(&ruler_draft, 640., expanded_height)?;
+    let ruler = &ruler_compact.preview.ruler;
+    let fast_long_boundary_labels = ruler
+        .ticks
+        .iter()
+        .map(|tick| tick.label.clone())
+        .collect::<Vec<_>>();
+    let fast_long_boundary_milliseconds = ruler
+        .ticks
+        .iter()
+        .map(|tick| tick.time_milliseconds)
+        .collect::<Vec<_>>();
+    let fast_long_boundary_x = ruler.ticks.iter().map(|tick| tick.x).collect::<Vec<_>>();
+    if fast_long_boundary_labels != ["0 ms", "1 ms", "2 ms", "252 ms", "20252 ms"] {
+        return Err(format!(
+            "ENV1 time-ruler fast/long boundary labels mismatch: {fast_long_boundary_labels:?}"
+        ));
+    }
+    let expected_total = 20.252_f32;
+    let expected_x = [
+        0.,
+        0.001 / expected_total,
+        0.002 / expected_total,
+        0.252 / expected_total,
+        1.,
+    ];
+    let expected_ms = [0., 1., 2., 252., 20252.];
+    let positions_match = fast_long_boundary_x
+        .iter()
+        .zip(expected_x)
+        .all(|(actual, expected)| (actual - expected).abs() < 1e-6)
+        && fast_long_boundary_milliseconds
+            .iter()
+            .zip(expected_ms)
+            .all(|(actual, expected)| (actual - expected).abs() < 0.01);
+    if !positions_match {
+        return Err("ENV1 time-ruler fast/long plotted millisecond positions mismatch".into());
+    }
+    let fast_long_endpoints_exact = ruler.ticks.first().is_some_and(|tick| tick.x == 0.)
+        && ruler.ticks.last().is_some_and(|tick| tick.x == 1.)
+        && ruler_expanded
+            .preview
+            .ruler
+            .ticks
+            .first()
+            .is_some_and(|tick| tick.x == 0.)
+        && ruler_expanded
+            .preview
+            .ruler
+            .ticks
+            .last()
+            .is_some_and(|tick| tick.x == 1.);
+    let fast_long_dense_labels_nonoverlap = envelope_ruler_layout_valid(ruler)
+        && envelope_ruler_layout_valid(&ruler_expanded.preview.ruler);
+    let fast_long_resize_positions_exact = ruler
+        .ticks
+        .iter()
+        .zip(ruler_expanded.preview.ruler.ticks.iter())
+        .all(|(compact_tick, expanded_tick)| {
+            compact_tick.boundary == expanded_tick.boundary
+                && compact_tick.x.to_bits() == expanded_tick.x.to_bits()
+                && compact_tick.time_milliseconds.to_bits()
+                    == expanded_tick.time_milliseconds.to_bits()
+                && compact_tick.label == expanded_tick.label
+        })
+        && ruler_compact.preview.plot_bounds.width == 280.
+        && ruler_expanded.preview.plot_bounds.width == 640.
+        && ruler_compact.preview.plot_bounds.height
+            == ruler_compact.preview.bounds.height
+                - super::envelope::ENVELOPE_TIME_RULER_HEIGHT
+                - super::envelope::ENVELOPE_TIME_RULER_SPACING
+        && ruler_expanded.preview.plot_bounds.height
+            == ruler_expanded.preview.bounds.height
+                - super::envelope::ENVELOPE_TIME_RULER_HEIGHT
+                - super::envelope::ENVELOPE_TIME_RULER_SPACING;
+    let fast_long_leader_callouts_present = ruler.ticks.iter().all(|tick| tick.leader.is_some());
+    if !fast_long_endpoints_exact
+        || !fast_long_dense_labels_nonoverlap
+        || !fast_long_resize_positions_exact
+        || !fast_long_leader_callouts_present
+    {
+        return Err("ENV1 time-ruler dense-boundary resize geometry mismatch".into());
+    }
+
     Ok(EnvelopeAdsrVectorReport {
         compact,
         expanded,
@@ -1885,8 +2016,16 @@ pub fn validate_envelope_adsr_vectors(target: Target) -> Result<EnvelopeAdsrVect
         sustain_feedback: updated.sustain_text,
         preview_sample_count: updated.preview.samples.len(),
         preview_peak,
+        fast_long_boundary_labels,
+        fast_long_boundary_milliseconds,
+        fast_long_boundary_x,
+        fast_long_endpoints_exact,
+        fast_long_dense_labels_nonoverlap,
+        fast_long_resize_positions_exact,
+        fast_long_leader_callouts_present,
         preview_contract: "samples come from the canonical Forge envelope processor over gate-on/hold/gate-off; sustain markers and handles share normalized preview time",
         entry_contract: "exact entry is physical-unit canonical scalar input; coarse keyboard movement is 0.01 normalized and fine movement is exactly 0.001 normalized",
+        ruler_contract: "time-ruler ticks plot elapsed milliseconds at note-on/attack-end/decay-end/gate-off/release-end using the same normalized x as the envelope preview; collision-resolved labels are ordered callouts connected by leaders",
     })
 }
 

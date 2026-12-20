@@ -1960,6 +1960,7 @@ fn cohesive_env1_adsr_section_exposes_feedback_precision_and_exact_entry() {
     h.run_steps(5);
     for label in [
         "Envelope 1 preview",
+        "Envelope 1 time ruler",
         "Attack · env1.attack",
         "Decay · env1.decay",
         "Sustain · env1.sustain",
@@ -1972,6 +1973,12 @@ fn cohesive_env1_adsr_section_exposes_feedback_precision_and_exact_entry() {
         assert_eq!(h.query_all_by_label(label).count(), 1, "{label}");
     }
 
+    let ruler = h.get_by_label("Envelope 1 time ruler").accesskit_node();
+    assert!(
+        ruler
+            .description()
+            .is_some_and(|description| description.contains("Elapsed milliseconds"))
+    );
     assert_eq!(h.query_all_by_label_contains("held while gated").count(), 1);
     assert_eq!(
         h.query_all_by_label_contains("new gates attack again")
@@ -2019,6 +2026,39 @@ fn cohesive_env1_adsr_section_exposes_feedback_precision_and_exact_entry() {
         h.state().1.patch()["set"]["env1.retrigger"] == json!("legato"),
         "retrigger did not remain canonical patch state"
     );
+}
+
+#[test]
+fn envelope_time_ruler_survives_compact_and_expanded_resize() {
+    for width in [420., 700.] {
+        let mut h = Harness::builder()
+            .with_size(vec2(width, 1100.))
+            .with_step_dt(1. / 60.)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, (e, d): &mut (Editor, Draft)| {
+                    e.show(ui, d, Inputs::default());
+                },
+                (
+                    Editor {
+                        page: Page::Mod,
+                        ..Editor::default()
+                    },
+                    fixture(),
+                ),
+            );
+        h.run_steps(5);
+        let ruler = h.get_by_label("Envelope 1 time ruler").accesskit_node();
+        assert!(
+            ruler
+                .description()
+                .is_some_and(|description| description.contains("note on at 0 ms")
+                    && description.contains("release end at 655 ms")),
+            "width {width}: {:?}",
+            ruler.description()
+        );
+        assert!(h.get_by_label("Envelope 1 preview").rect().width() > 200.);
+    }
 }
 
 #[test]
