@@ -5,7 +5,7 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | Work | Existing implementation → next decision → adoption evidence |
 |---|---|
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
-| LX-LOOPGAP-254 | Reveal the first attack or release missed by the stored rehearsal window without changing playback, step entry or selected voices. |
+| LX-LOOPEXTEND-259 | Grow the rehearsal window around played notes without shortening existing margins → preserve enablement and selected voices, one undo. |
 | LX-FADEWINDOW-255 | Quantify sample gaps and repeats at resampled split edges → preview actual PCM and virtual silence on both sides before committing. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |

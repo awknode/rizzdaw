@@ -10,14 +10,14 @@ Use each input independently on a compatible branch successor; report actual sou
 | W | `f8053bafe23d2da66b9de05755a6b92098f614d4` combined release alignment, Room, bypass, stereo PWM and beat slicing trials |
 | P | `709efefa77bc6f57fa82091b1fcc94b2cb305804` VST3 cutoff gesture rollback |
 | S | `a64d64eacaea4c056b1edaf845c94537e6e3b270` Windows chord inversion, degrees and release times |
-| O | `0d57db3bbaca5c42f00fd52dd21e1994b9ac1048` task/rune-r7-editor only: selected vs rehearsal frame comparison and split preview |
+| O | `16b08bf2567f5813e42ea696e2e133ebb49c0121` task/rune-r7-editor only: missed rehearsal edge navigation, selection comparison and split preview |
 | J | `14bfa80dbc1a22f8ad41bcc95c2cb3d1c8cb8ba8` combined Studio, backward search, corrected fade clamp, floating focus and cue prefix |
 | B | `426c83a433a9cf4f63c2d8bc30e2ac74b354076b` stopped return isolation, slipped note reveal, Snap guard and linked search norms |
 | K | `b9018ffccf2aa89d55b383c15dc20957fa082c8f` combined route rank correction, worker cue tickets, gates and parallel drain |
 | U | `ee8beed850b4c3be7901bf8cbec23a426d12211d` shared division stepper, VM `eb8865a905db8e6aa48a0e46f451d011c45d8708` |
 | I | `17c773fce5b82a2a2e27f03a931a8f2dbffd8cf9` Windows Lantern comparison harness |
 | Y | `9b2a79dda332e9d83fac32ee109ff902d78b5a5d` combined octave shifts, repeat dynamics, phrase move, PWM and room trial |
-| X | `c6e2bc7d606511f02a33fae5ba5cbed26e62b8ac` task/rune-r7-research only: marked program clock, zero-run glide, raw seam cells, warp edits, cancellation and PCM payload budget, one-pass loop cues |
+| X | `e98a01a6c781fe95b882ec5e446533228ba4d83c` task/rune-r7-research only: marked program clock, zero-run glide, raw seam cells, warp edits, sinc capacity and cancellation, one-pass loop cues |
 | Z | `302ca335afd2ef5d706b452d556c501e0b0ff8a6` combined inspector corrective on J, Studio gate only |
 | V | `d505935bee69d53016855c0f0f1cc83d22376d09` Windows previous empty step and split fade preview |
 | Q | `b60416eea5b2ede1f41bc0bb01993154c274b698` combined master prediction and render identity, selection by source range, detector mismatch guard |
@@ -62,7 +62,7 @@ Independent native input → recovery → adversarial output. Separate physical 
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| QA-FADEMS-107 | ACTIVE | Z | [Inspector dispatch](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7896319718) after HEADROOM disposition. Native fade milliseconds and clip name: retry invalid text, touch opposite edge, reject overlap and change/Undo, Escape and OS blur, reopen after one valid change. | Linux |
+| QA-FADEMS-107 | ACTIVE | Z | [Inspector started](https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7896434044). Native fade milliseconds and clip name: retry invalid text, touch opposite edge, reject overlap and change/Undo, Escape and OS blur, reopen after one valid change. | Linux |
 | QA-DURATION-108 | READY | J | Q in Notes with typing enabled, supported 360 and unsupported 194 tick primary. Preserve group, insert a touching carried voicing and challenge stale carry. | Linux |
 | QA-ARRANGEKEY-103 | READY | V | Test arrangement keyboard edges across overlapping, locked and contiguous clips. Compare cursor placement and history after ties, held keys, focus loss and zero/end stops. | WI |
 | QA-CLIPNAME-102 | READY | W | Native rename in inspector with live typing armed. Verify text input, invalid name correction, OS blur and Undo. Reopen a renamed overlapping pair with automatic crossfades on and compare its PCM. | Linux |
@@ -87,7 +87,7 @@ VST3 playable controls → host-state integrity → native expression. Own task/
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| PL-FITCYCLE-99 | ACTIVE | P+L | [Next assignment](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7896268662) Exact beat-span and cycle-count entry for a synced LFO using the shared fit query. Show adjacent alternatives without writing on a miss; commit one explicit division with a single host gesture. | IF |
+| PL-FITCYCLE-99 | ACTIVE | P+L | [Started](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7896380132) Exact beat-span and cycle-count entry for a synced LFO using the shared fit query. Show adjacent alternatives without writing on a miss; commit one explicit division with a single host gesture. | IF |
 | PL-KEYFREQ-100 | READY | P+L | Integrate keyboard cutoff pitch steps with bounded host automation. Reject endpoint overflow without emitting gestures and restore sparse representation on cancellation. | IF |
 | PL-STATERETURN-97 | READY | P | Invalidate pending synchronized conversion when host state is restored with matching displayed controls but a different patch generation. Exercise stale confirmation and fresh retry. | QA |
 | PL-PITCH-72 | READY | F+E | Install composite pitch entry with signed cents and one host gesture per commit. | QA |
@@ -133,10 +133,10 @@ Independent source fixtures → sample comparisons → resource and failure meas
 
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
-| RE-MUSIC-313 | ACTIVE | Z | [Inspector corrective admitted](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7896061095): Studio inspector_fade inspector_name, release build and strict lint. Carry [11/11 lib and 17 Studio passes](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895952231) and clean strict lint at J. | Linux |
+| RE-MUSIC-313 | ACTIVE | Z | [Inspector corrective passed 4/4](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7896483318); release build and strict lint in progress. Carry [11/11 lib and 17 Studio passes](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7895952231) and clean strict lint at J. | Linux |
 | RE-ANCHOR-277 | READY | B | Follow [drum RMS failure](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7888432450). Release rizz-media --lib stretch::experiment -- --include-ignored --nocapture --test-threads=1; both ratios, close pair, marker, stereo pitch, scalar/reused bits and paired costs. | Linux |
 | RE-BEATCUT-307 | READY | X | Media beatcut legacy short-slice parity, reversed virtual silence, true sinc file clock, joint edits, split and join. Carry any rows run through `03a23382`; on X verify beatcut_join, beatcut_split, beatcut_joint_drag, beatcut_budget, beatcut_cancel and cold retry parity. | Linux |
-| RE-CUEWINDOW-314 | READY | X | Rune --lib selected_mix_cue_rehearsal: compare disabled rehearsal edges against master plus Shaper delay, mark stale completion after Undo, check last partial device callback and retirement. | Linux |
+| RE-CUEWINDOW-314 | READY | X | Rune --lib selected_mix_cue_rehearsal: compare disabled rehearsal edges against master plus Shaper delay; enabled 44.1 kHz loop must cover 5077 frames. Reject stale completion after Undo and check last partial callback and retirement. | Linux |
 | RE-SEAMS-308 | READY | X | DSP moving_pwm_service moving_pwm_morph including ignored paired stereo and allocator checks. Compare post-blend subnormal handling and all mip and frame coordinates; report prepared bytes, medians and paired wins. | Linux |
 | RE-ECHOCHAIN-312 | READY | X | Release engine isolated_return_room_echo channel_echo_and_room_charge including ignored. Check hidden first traversal, natural retirement and cut before each arrival. Include tailcut_bypass with the varying program and 97-frame bypass. | Linux |
 | RE-ENCODE-296 | READY | K | Extend [hot master sweep](https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7892333679) to actual Float32 and integer files. Independently count pre-clamp overloads vs decoded saturation including exact unity, partial last block and pre-roll. | Linux |
@@ -168,7 +168,7 @@ Own task/rune-live-integration. [Principal backlog](091-principal.md). One conso
 | ID | State | Input | Outcome and acceptance | Destination |
 |---|---|---|---|---|
 | LX-CONVERGE-247 | ACTIVE | J | [Consolidate](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7895552951) one Baba and QA development input after production and functional gates. Keep X and all research out of the decision. | QA |
-| LX-LOOPGAP-254 | READY | O | Locate the first selected attack or release not covered by the stored loop. Reveal it in the grid without seeking; preserve group, primary and step-entry position through scrolling. | QA |
+| LX-LOOPEXTEND-259 | READY | O | Expand just the uncovered rehearsal edges to include a played group. Preserve wider start or release and current enablement, refuse hidden-only selections and check one Undo after either expansion. | QA |
 | LX-FADEWINDOW-255 | READY | O | Preview each half's available PCM and virtual silence at a split. Expose a native-to-device rounding gap or repeated frame, with a 44.1/48 kHz offset control. | QA |
 | LX-WARPROLL-258 | READY | X | Add a bounded latest-request mailbox to the phrase worker. Replace queued edits without a print, cancel superseded conversions and reject stale results after marker edits or device-rate changes. | RE |
 | LX-KEYRAMP-250 | READY | X | Trace a detector on a ramped pre/post-fader key through a nested latency handover. Compare duck onset against a compensated independent key render and reject old detector state after a tap change. | RE |
