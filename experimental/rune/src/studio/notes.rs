@@ -1069,6 +1069,11 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == "r" => return open_repeat_entry(s, tx),
         rune::Key::Text(ref key) if key == "t" => return open_ratchet_entry(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pickup_step_cursor(s, tx),
+        rune::Key::Text(ref key) if key == "n" => {
+            step_rest(s);
+            tx.instant();
+            return true;
+        }
         rune::Key::Delete | rune::Key::Backspace => {
             let Some((weak, i)) = s.notes.selected.clone() else {
                 return false;
@@ -1598,6 +1603,28 @@ fn step_back(s: &mut Studio) {
     }
     let duration = s.notes.step_duration.unwrap_or(480);
     let cursor = (tick - duration).max(0);
+    s.notes.step_cursor = Some((source.id(), cursor));
+    reveal_step_cursor(s, &source, cursor);
+}
+
+/// Advance the step cursor by the chosen duration without writing a note:
+/// a rest. Pure view state like Back - no edit, no undo entry, pitch and
+/// velocity untouched - clamped exactly at the clip end instead of
+/// overshooting it, so the cursor never rests past the last writable tick.
+fn step_rest(s: &mut Studio) {
+    let Some(source) = current(s).cloned() else {
+        return;
+    };
+    let Ok(grid) = Controller::midi_grid(&source) else {
+        return;
+    };
+    let tick = step_tick(s, &source);
+    let len = grid.bars * BAR;
+    if tick >= len {
+        return;
+    }
+    let duration = s.notes.step_duration.unwrap_or(480);
+    let cursor = (tick + duration).min(len);
     s.notes.step_cursor = Some((source.id(), cursor));
     reveal_step_cursor(s, &source, cursor);
 }
@@ -2525,7 +2552,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval; T ratchets it into strikes inside its span; P picks the step cursor up at its onset.{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval; T ratchets it into strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing.{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -7602,6 +7629,150 @@ mod tests {
         assert!(
             step_grid(&rt.state).notes.len() > notes_blocking,
             "a different pitch never blocks the ratchet"
+        );
+        Ok(())
+    }
+    /// WI-REST-70: n rests the cursor forward by the exact chosen duration
+    /// without writing - no undo entry, pitch and velocity untouched - and
+    /// clamps exactly at the clip end instead of overshooting it.
+    #[test]
+    fn step_rest_advances_without_writes_and_stops_at_clip_end() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let len = step_grid(&rt.state).bars * BAR;
+        let notes_before = step_grid(&rt.state).notes.len();
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        // Default eighth rests: exact multiples of 480.
+        key(&mut rt, rune::Key::Text("n".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(480),
+            "the first rest lands exactly one duration forward"
+        );
+        key(&mut rt, rune::Key::Text("n".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(960),
+            "rests accumulate exactly"
+        );
+        // The explicit rest length follows the chosen duration: lengthen to
+        // the quarter and the next rest advances exactly 960.
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        rt.click("notes-step-dur-up");
+        rt.frame(0.016);
+        assert_eq!(rt.state.notes.step_duration, Some(960));
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("n".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(1920),
+            "the rest length is the chosen duration exactly"
+        );
+        // Nothing written, nothing undoable, pitch and velocity retained.
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            notes_before,
+            "a rest never writes"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "a rest is not an edit: undo depth unchanged"
+        );
+        assert_eq!(
+            rt.state.notes.step_key, None,
+            "the configured pitch is untouched"
+        );
+        // Lean on the rest: the cursor clamps exactly at the clip end and
+        // never passes it, however often the key repeats.
+        for _ in 0..200 {
+            key(&mut rt, rune::Key::Text("n".into()));
+        }
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(len),
+            "rests clamp exactly at the clip end"
+        );
+        key(&mut rt, rune::Key::Text("n".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(len),
+            "the clip-end stop holds"
+        );
+        assert_eq!(
+            step_grid(&rt.state).notes.len(),
+            notes_before,
+            "still nothing written after the stop"
+        );
+        // A rest positions the next insert: writing there lands exactly at
+        // the rested cursor, which is the whole point of resting.
+        rt.click("notes-step-dur-down");
+        rt.frame(0.016);
+        let id = rt.state.song.doc().tracks()[rt.state.track].clips()[rt.state.clip].id();
+        rt.update(move |s, _| {
+            s.notes.step_cursor = Some((id, 480));
+        });
+        rt.frame(0.016);
+        rt.click("notes-step-insert");
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        assert!(
+            grid.notes.iter().any(|n| n.start == 480),
+            "the insert writes exactly at the rested cursor"
+        );
+        Ok(())
+    }
+
+    /// WI-REST-70: pickup and rest compose - pick up a figure's onset, rest
+    /// over a beat, continue writing - all in material time, all exact.
+    #[test]
+    fn rest_composes_with_pickup_exactly() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        let onset = {
+            let grid = step_grid(&rt.state);
+            let i = rt
+                .state
+                .notes
+                .selected
+                .as_ref()
+                .map(|(_, i)| *i)
+                .expect("a selected note");
+            grid.notes[i].start
+        };
+        key(&mut rt, rune::Key::Text("p".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(onset),
+            "pickup lands at the onset"
+        );
+        let undo_before = rt.state.song.ctl.undo_stack().undo_len();
+        key(&mut rt, rune::Key::Text("n".into()));
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(onset + 480),
+            "the rest advances exactly from the picked-up onset"
+        );
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().undo_len(),
+            undo_before,
+            "the rest after pickup is still no edit"
+        );
+        // Back and rest are symmetric: retreating exactly undoes the rest.
+        rt.click("notes-step-back");
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.step_cursor.map(|(_, tick)| tick),
+            Some(onset),
+            "back exactly undoes the rest motion"
         );
         Ok(())
     }
