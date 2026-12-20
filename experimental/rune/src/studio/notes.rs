@@ -241,10 +241,29 @@ fn selected_release(
     ))
 }
 
+impl State {
+    /// Every selected index, primary first: the anchor plus the unison
+    /// extras exactly as gathered. Membership is index-exact - same-key
+    /// doubles count separately.
+    fn unison_selection(&self) -> Vec<usize> {
+        let mut all = Vec::with_capacity(self.unison.len() + 1);
+        if let Some((_, i)) = &self.selected {
+            all.push(*i);
+        }
+        all.extend(self.unison.iter().copied());
+        all
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     window: Option<Viewport>,
     selected: Option<(Weak<Clip>, usize)>,
+    /// Extra simultaneous attacks beyond the primary, gathered by the U
+    /// action: indices into the same clip's grid sharing the primary's
+    /// onset exactly, doubles distinct. Emptied by any selection change or
+    /// note write - membership is re-established explicitly, never carried.
+    unison: Vec<usize>,
     new_velocity: Option<u8>,
     fine: bool,
     stroke: Option<Stroke>,
@@ -888,6 +907,7 @@ fn select(s: &mut Studio, index: usize) {
     s.notes.length_entry = None;
     s.notes.repeat_entry = None;
     s.notes.ratchet_entry = None;
+    s.notes.unison.clear();
     s.notes.selected = current(s).map(|c| (Arc::downgrade(c), index));
 }
 
@@ -1291,6 +1311,49 @@ fn loop_from_selected_note(s: &mut Studio, tx: &mut rune::Tx) -> bool {
     true
 }
 
+/// WI-UNISON-90: gather every simultaneous attack of the primary on the
+/// roll into the selection. Membership is onset equality in exact grid
+/// ticks, index-distinct so same-key doubles count separately and rows
+/// scrolled offscreen join exactly like visible ones. The primary never
+/// moves - it stays the anchor every single-note operation reads - and
+/// any navigation or write collapses the set back to it alone.
+fn unison_attacks(s: &mut Studio, tx: &mut rune::Tx) -> bool {
+    let Some(clip) = current(s).cloned() else {
+        return false;
+    };
+    let Some(index) = selected_note_index(s, &clip) else {
+        return false;
+    };
+    let Ok(grid) = Controller::midi_grid(&clip) else {
+        return false;
+    };
+    let Some(primary) = grid.notes.get(index).copied() else {
+        return false;
+    };
+    s.notes.unison = grid
+        .notes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| *i != index && n.start == primary.start)
+        .map(|(i, _)| i)
+        .collect();
+    let total = s.notes.unison.len() + 1;
+    s.notice = if total > 1 {
+        format!(
+            "{} simultaneous attacks selected at tick {}",
+            total, primary.start
+        )
+    } else {
+        format!(
+            "{} attacks alone at tick {} - nothing simultaneous",
+            pitch(primary.key),
+            primary.start
+        )
+    };
+    tx.instant();
+    true
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo || event.mods.shift {
         return false;
@@ -1309,6 +1372,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Text(ref key) if key == "t" => return open_ratchet_entry(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pickup_step_cursor(s, tx),
         rune::Key::Text(ref key) if key == "l" => return loop_from_selected_note(s, tx),
+        rune::Key::Text(ref key) if key == "u" => return unison_attacks(s, tx),
         rune::Key::Text(ref key) if key == "n" => {
             step_rest(s);
             tx.instant();
@@ -1327,6 +1391,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
                 return false;
             }
             s.run(|ctl| ctl.remove_note(&source, i));
+            s.notes.unison.clear();
             tx.instant();
             return true;
         }
@@ -1957,6 +2022,7 @@ fn jump_clip(s: &mut Studio, forward: bool) {
     window.clip = dest.id();
     s.notes.window = Some(window.clamped(dgrid.bars, visible_rows(s)));
     s.notes.selected = None;
+    s.notes.unison.clear();
     let beat = BAR / 4;
     let direction = if forward { "later" } else { "earlier" };
     let rel = if gap == 0 {
@@ -2279,6 +2345,7 @@ fn apply_viewport(
             && (next.start()..next.start() + next.span()).contains(&n.start);
         if !visible {
             s.notes.selected = None;
+            s.notes.unison.clear();
         }
     }
     true
@@ -2811,7 +2878,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .key("notes-grid")
         .role("grid")
         .label(format!(
-            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; L loops the selected note's played span.{}",
+            "Piano roll for {}. Arrow keys move between notes; Enter seeks to the selected note; Delete erases it; K adopts its pitch and velocity for step entry; R repeats it at a beat interval with an optional velocity step; T ratchets it into gated strikes inside its span; P picks the step cursor up at its onset; N rests the cursor forward by the chosen duration without writing; L loops the selected note's played span; U selects every simultaneous attack of the selection.{}{}",
             clip.name(),
             match KeyScale::parse(grid.scale) {
                 KeyScale::Chromatic => String::new(),
@@ -2820,6 +2887,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     root_name(grid.root),
                     scale.name()
                 ),
+            },
+            if s.notes.unison.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " {} simultaneous attacks selected.",
+                    s.notes.unison_selection().len()
+                )
             }
         ))
         .row_count(rows as usize)
@@ -2945,6 +3020,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             let hit = hits[slot];
             let tick = base + col * grid.step;
             let active = hit.is_some() && hit == selected;
+            // Unison membership is onset equality with the primary, validated
+            // lazily against the live grid: any write that reorders or moves
+            // notes simply drops the mismatched extras instead of painting a
+            // stale selection.
+            let primary_onset = selected.and_then(|i| grid.notes.get(i)).map(|n| n.start);
+            let unisoned = !active
+                && hit.is_some_and(|i| {
+                    s.notes.unison.contains(&i)
+                        && primary_onset.is_some_and(|onset| {
+                            grid.notes.get(i).is_some_and(|n| n.start == onset)
+                        })
+                });
             let preview = (ghost.is_some_and(|drag| {
                 drag.key == key
                     && drag.start < tick + grid.step
@@ -2953,7 +3040,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .is_some_and(|c| c.key == key && (c.span.0..=c.span.1).contains(&(col as usize))));
             let fill = if preview {
                 p.dim.mix(p.accent, 0.75)
-            } else if active {
+            } else if active || unisoned {
+                // The whole simultaneous set paints as selected: the exact
+                // attack group reads as one gesture.
                 p.accent
             } else if let Some(i) = hit {
                 p.panel
@@ -2992,7 +3081,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .hover_fill(fill.mix(p.accent, 0.5))
                 .role("gridcell")
                 .focusable(false)
-                .focus_selected(active)
+                .focus_selected(active || unisoned)
                 .row_index(usize::from(row) + 1)
                 .column_index(col as usize + 1)
                 .label(format!(
@@ -7098,6 +7187,239 @@ mod tests {
             rt.state.song.ctl.undo_stack().undo_len(),
             undo_before,
             "no undo entry either"
+        );
+        Ok(())
+    }
+
+    /// WI-UNISON-90: U selects every simultaneous attack of the primary on
+    /// the roll, keeps the primary anchored, and paints the whole set as
+    /// selected.
+    #[test]
+    fn unison_selects_all_simultaneous_attacks_exactly() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        // A controlled chord at tick 4800 plus one foreign attack nearby.
+        let occupied: std::collections::BTreeSet<i64> =
+            step_grid(&rt.state).notes.iter().map(|n| n.start).collect();
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|t| !occupied.contains(t))
+            .expect("a step-aligned onset free of fixture attacks");
+        rt.state
+            .song
+            .ctl
+            .insert_notes(&clip, onset, &[60, 64, 67], 240, 90)?;
+        let clip = current(&rt.state).expect("clip").clone();
+        rt.state
+            .song
+            .ctl
+            .insert_notes(&clip, onset + 240, &[62], 240, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, onset));
+        rt.frame(0.016);
+        let primary = rt
+            .state
+            .notes
+            .selected
+            .as_ref()
+            .map(|(_, i)| *i)
+            .expect("primary selected");
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("u".into()));
+        rt.frame(0.016);
+        // The whole simultaneous set is exactly the three chord tones: the
+        // foreign attack at 5040 is never part of it.
+        let grid = step_grid(&rt.state);
+        let chord_indices: Vec<usize> = grid
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.start == onset && [60, 64, 67].contains(&n.key))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(chord_indices.len(), 3, "the written chord is exact");
+        let selected_set = rt.state.notes.unison_selection();
+        assert_eq!(
+            selected_set.len(),
+            3,
+            "exactly the simultaneous attacks are selected: {selected_set:?}"
+        );
+        for i in &chord_indices {
+            assert!(selected_set.contains(i), "index {i} is selected");
+        }
+        let foreign = grid
+            .notes
+            .iter()
+            .position(|n| n.start == onset + 240 && n.key == 62)
+            .expect("foreign note");
+        assert!(
+            !selected_set.contains(&foreign),
+            "the foreign attack is excluded"
+        );
+        // The primary never moves: the anchor index is byte-exact.
+        assert_eq!(
+            rt.state.notes.selected.as_ref().map(|(_, i)| *i),
+            Some(primary),
+            "the original primary is preserved"
+        );
+        assert!(
+            rt.state.notice.contains('3') && rt.state.notice.contains(&onset.to_string()),
+            "the notice counts the set and names the onset: {}",
+            rt.state.notice
+        );
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("notes-grid"))
+            .and_then(|e| e.label)
+            .expect("grid label");
+        assert!(
+            label.contains("3 simultaneous attacks selected"),
+            "the grid announces the set: {label}"
+        );
+        // The whole set paints as selected: extras carry the primary's
+        // accent fill exactly, unlike before the press.
+        let elements = rt.elements();
+        let cell_fill = |key: u8, tick: i64| {
+            let wanted = cell_key(&rt.state, key, tick);
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(wanted.as_str()))
+                .map(|e| e.fill)
+        };
+        let primary_fill = cell_fill(60, onset).expect("primary cell");
+        assert_eq!(
+            cell_fill(64, onset),
+            Some(primary_fill),
+            "the simultaneous partner paints selected"
+        );
+        assert_eq!(
+            cell_fill(67, onset),
+            Some(primary_fill),
+            "the upper partner paints selected"
+        );
+        assert_ne!(
+            cell_fill(62, onset + 240),
+            Some(primary_fill),
+            "the foreign attack never does"
+        );
+        Ok(())
+    }
+
+    /// WI-UNISON-90: distinct same-key doubles both join the selection, and
+    /// simultaneous attacks on rows scrolled offscreen are included.
+    #[test]
+    fn unison_preserves_doubles_and_offscreen_octaves() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        // Two distinct doubles: same key, same onset, different durations.
+        let occupied: std::collections::BTreeSet<i64> =
+            step_grid(&rt.state).notes.iter().map(|n| n.start).collect();
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|t| !occupied.contains(t))
+            .expect("a step-aligned onset free of fixture attacks");
+        rt.state.song.ctl.insert_note(&clip, onset, 64, 240, 90)?;
+        let clip = current(&rt.state).expect("clip").clone();
+        rt.state.song.ctl.insert_note(&clip, onset, 64, 480, 70)?;
+        // Far above the visible rows: the offscreen octave of the same attack.
+        let clip = current(&rt.state).expect("clip").clone();
+        rt.state.song.ctl.insert_note(&clip, onset, 100, 240, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 64, onset));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("u".into()));
+        rt.frame(0.016);
+        let grid = step_grid(&rt.state);
+        let doubles: Vec<usize> = grid
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.start == onset && n.key == 64)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(doubles.len(), 2, "both doubles were written");
+        let selected_set = rt.state.notes.unison_selection();
+        for i in &doubles {
+            assert!(
+                selected_set.contains(i),
+                "distinct double index {i} is preserved in the selection"
+            );
+        }
+        let offscreen = grid
+            .notes
+            .iter()
+            .position(|n| n.start == onset && n.key == 100)
+            .expect("offscreen octave written");
+        assert!(
+            selected_set.contains(&offscreen),
+            "the offscreen octave joins the selection"
+        );
+        assert_eq!(
+            selected_set.len(),
+            3,
+            "exactly the simultaneous attacks, doubles distinct: {selected_set:?}"
+        );
+        Ok(())
+    }
+
+    /// WI-UNISON-90: moving the selection collapses the unison set back to
+    /// the single primary, and a lone attack reports itself honestly.
+    #[test]
+    fn unison_collapses_on_navigation_and_reports_lone_attacks() -> anyhow::Result<()> {
+        let mut rt = step_runtime()?;
+        rt.frame(0.);
+        let clip = current(&rt.state).expect("clip").clone();
+        let occupied: std::collections::BTreeSet<i64> =
+            step_grid(&rt.state).notes.iter().map(|n| n.start).collect();
+        let onset = (480..4800)
+            .step_by(240)
+            .find(|t| !occupied.contains(t))
+            .expect("a step-aligned onset free of fixture attacks");
+        rt.state
+            .song
+            .ctl
+            .insert_notes(&clip, onset, &[60, 64], 240, 90)?;
+        rt.frame(0.016);
+        rt.click(&cell_key(&rt.state, 60, onset));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("u".into()));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.unison_selection().len(),
+            2,
+            "the pair is selected"
+        );
+        key(&mut rt, rune::Key::Right);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.unison_selection().len(),
+            1,
+            "navigation collapses the set back to the primary"
+        );
+        // A lone attack says so instead of pretending a set.
+        rt.click(&cell_key(&rt.state, 64, 240));
+        rt.frame(0.016);
+        rt.update(|_, tx| tx.focus("notes-grid", true));
+        rt.frame(0.016);
+        key(&mut rt, rune::Key::Text("u".into()));
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.notes.unison_selection().len(),
+            1,
+            "a lone attack selects nothing beyond itself"
+        );
+        assert!(
+            rt.state.notice.contains("alone") || rt.state.notice.contains("no simultaneous"),
+            "the lone attack is reported honestly: {}",
+            rt.state.notice
         );
         Ok(())
     }
