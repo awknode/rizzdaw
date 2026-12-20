@@ -7,7 +7,8 @@ use crate::vm::forge::{
     lfo::{
         LFO_SECTION_COMPACT_WIDTH, LFO_SECTION_MINIMUM_WIDTH, LfoChoiceCycleView, LfoChoiceView,
         LfoPreviewKind, LfoRateIncrementView, LfoRatePatternView, LfoScalarView,
-        LfoSyncPreviewState, lfo_section_required_height, lfo_section_view,
+        LfoSyncPreviewState, LfoSyncToFreeConversion, lfo_section_required_height,
+        lfo_section_view,
     },
     matrix::{
         MATRIX_SECTION_COMPACT_WIDTH, MATRIX_SECTION_MINIMUM_WIDTH, MatrixButtonAction,
@@ -327,6 +328,91 @@ impl Editor {
         }
     }
 
+    fn lfo_sync_to_free_control(&mut self, ui: &mut Ui, d: &mut Draft, number: usize) {
+        let index = number - 1;
+        let bpm = self.lfo_rate_context.bpm;
+        if let Some(conversion) = self.lfo_sync_to_free[index].clone() {
+            let view = conversion.view(
+                d,
+                Some(bpm),
+                forge_control::LogicalRect::new(0., 0., 104., 18.),
+            );
+            ui.horizontal(|ui| {
+                let button = egui::Button::new(RichText::new(&view.text).size(9.5))
+                    .min_size(vec2(104., 18.));
+                let response = ui.add_enabled(view.enabled, button);
+                let spoken_help =
+                    format!("{} {}", view.accessibility_value, view.accessibility_help);
+                let response = describe_value(
+                    response,
+                    &view.accessibility_label,
+                    &view.accessibility_value,
+                    &spoken_help,
+                );
+                if response.clicked() {
+                    match conversion.commit(d, Some(bpm)) {
+                        Ok(true) => {
+                            self.lfo_sync_to_free[index] = None;
+                            self.error = None;
+                        }
+                        Ok(false) => {
+                            self.error = Some(
+                                "synchronized-to-free conversion did not change the patch".into(),
+                            );
+                        }
+                        Err(error) => {
+                            self.error = Some(error);
+                        }
+                    }
+                }
+                let cancel = ui.add(
+                    egui::Button::new(RichText::new("×").size(10.)).min_size(vec2(22., 18.)),
+                );
+                let cancel = describe(
+                    cancel,
+                    &format!("lfo{number} cancel synchronized-to-free conversion"),
+                    "Discard the conversion preview without writing. The original synchronized division remains unchanged.",
+                );
+                if cancel.clicked() {
+                    self.lfo_sync_to_free[index] = None;
+                    self.error = None;
+                }
+            });
+            return;
+        }
+
+        match LfoSyncToFreeConversion::capture(d, number, Some(bpm)) {
+            Ok(preview) => {
+                let text = format!("→ free {:.2} Hz", preview.target_base_hz);
+                let button =
+                    egui::Button::new(RichText::new(text).size(9.5)).min_size(vec2(86., 18.));
+                let response = ui.add(button);
+                let label = format!("lfo{number} synchronized-to-free conversion preview");
+                let value = format!(
+                    "Capture a preview converting {} at {} BPM to free-running {:.2} Hz without changing the patch.",
+                    preview.division, preview.captured_bpm, preview.target_base_hz,
+                );
+                let help = "First activation captures the current tempo and target without writing. A second explicit activation commits only if tempo and synchronized state are unchanged; cancel leaves the original division untouched.";
+                let response = describe_value(response, &label, &value, help);
+                if response.clicked() {
+                    self.lfo_sync_to_free[index] = Some(preview);
+                    self.error = None;
+                }
+            }
+            Err(error) => {
+                let button =
+                    egui::Button::new(RichText::new("free n/a").size(9.5)).min_size(vec2(64., 18.));
+                let response = ui.add_enabled(false, button);
+                describe_value(
+                    response,
+                    &format!("lfo{number} synchronized-to-free conversion preview"),
+                    &format!("Conversion unavailable: {error}"),
+                    "The preview is disabled before writing; the synchronized division remains unchanged.",
+                );
+            }
+        }
+    }
+
     fn lfo_scalar_control(&mut self, ui: &mut Ui, d: &mut Draft, lane: &LfoScalarView) {
         if lane.enabled {
             self.control_sized(ui, d, &lane.key, &lane.caption, lane.bounds.width);
@@ -387,11 +473,18 @@ impl Editor {
                 LfoSyncPreviewState::NotApplicable => theme::TEXT_DIM.gamma_multiply(0.62),
                 LfoSyncPreviewState::Unavailable => theme::WARNING,
             };
-            describe(
-                ui.colored_label(sync_preview_color, &view.rate_display.sync_preview.text),
-                &format!("{prefix} nearest sync division preview"),
-                &view.rate_display.sync_preview.accessibility_text,
-            );
+            ui.horizontal_wrapped(|ui| {
+                describe(
+                    ui.colored_label(sync_preview_color, &view.rate_display.sync_preview.text),
+                    &format!("{prefix} nearest sync division preview"),
+                    &view.rate_display.sync_preview.accessibility_text,
+                );
+                if view.rate_display.kind
+                    == crate::vm::forge::lfo::LfoRateDisplayKind::FixedDivision
+                {
+                    self.lfo_sync_to_free_control(ui, d, number);
+                }
+            });
             if !view.inactive_summary.is_empty() {
                 describe(
                     ui.colored_label(theme::TEXT_DIM, view.inactive_summary.join(" · ")),

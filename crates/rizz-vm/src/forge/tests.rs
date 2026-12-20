@@ -2802,6 +2802,48 @@ fn lfo_section_vectors_cover_rate_origin_preview_inactive_states_and_resize() {
         report.rate_increments.sync_order_seconds_at_120[7],
         Some(0.5)
     );
+    assert_eq!(report.sync_to_free.case_count, 14);
+    assert!(report.sync_to_free.cases_exact);
+    assert!(report.sync_to_free.preserved_period_precision_exact);
+    assert!(report.sync_to_free.fine_multiplier_preserved);
+    assert!(report.sync_to_free.fast_endpoint_accepted);
+    assert!(report.sync_to_free.range_overflow_rejected_before_write);
+    assert!(report.sync_to_free.missing_capture_tempo_rejected);
+    assert!(report.sync_to_free.invalid_capture_tempo_rejected);
+    assert!(report.sync_to_free.already_free_rejected);
+    assert!(report.sync_to_free.capture_rate_pattern_rejected);
+    assert!(report.sync_to_free.changed_tempo_rejected_before_write);
+    assert!(
+        report
+            .sync_to_free
+            .missing_commit_tempo_rejected_before_write
+    );
+    assert!(report.sync_to_free.stale_division_rejected_before_write);
+    assert!(report.sync_to_free.stale_fine_rejected_before_write);
+    assert!(report.sync_to_free.stale_rate_rejected_before_write);
+    assert!(
+        report
+            .sync_to_free
+            .commit_rate_pattern_rejected_before_write
+    );
+    assert!(report.sync_to_free.atomic_single_revision_exact);
+    assert!(report.sync_to_free.rejections_nonmutating);
+    assert!(report.sync_to_free.rejections_remain_synchronized);
+    assert!(report.sync_to_free.capture_and_views_nonmutating);
+    assert!(report.sync_to_free.accessibility_explicit);
+    assert_eq!(report.sync_to_free.cases[0].revision_delta, 1);
+    assert_eq!(
+        report.sync_to_free.cases[0].sync_after.as_deref(),
+        Some("free")
+    );
+    assert!((report.sync_to_free.cases[0].rate_hz_after.unwrap() - 2.).abs() < 1e-8);
+    assert!((report.sync_to_free.cases[1].target_base_hz.unwrap() - 6.).abs() < 1e-12);
+    assert!((report.sync_to_free.cases[1].target_effective_hz.unwrap() - 12.).abs() < 1e-12);
+    assert!(
+        report
+            .sync_to_free_contract
+            .contains("every rejection remains synchronized")
+    );
     assert_eq!(report.default_rate_label, "1/4");
     assert_eq!(report.default_division_label.as_deref(), Some("1/4"));
     assert!(!report.default_origin_free_enabled);

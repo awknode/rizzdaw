@@ -16,7 +16,7 @@ use crate::vm::forge::{
         KeybedKeyView, KeybedOwner, KeybedPhysicalKey, KeybedPointerButton, keybed_frame,
         keybed_hit_key, keybed_required_height, keybed_view,
     },
-    lfo::LfoRateContext,
+    lfo::{LfoRateContext, LfoSyncToFreeConversion},
     macro_strip::{macro_strip_required_height, macro_strip_view},
     modulation::destinations,
     peak::OutputLevelMeasurement,
@@ -145,6 +145,7 @@ pub struct Editor {
     audition_cancelled_pointer_ids: std::collections::HashSet<egui::Id>,
     audition_latched_hold: Option<(egui::Id, AuditionHoldToken)>,
     lfo_rate_context: LfoRateContext,
+    lfo_sync_to_free: [Option<LfoSyncToFreeConversion>; 4],
     lfo: usize,
     env: usize,
 }

@@ -3170,6 +3170,105 @@ fn lfo_period_exact_entry_commits_free_rate_and_rejects_invalid_suffix() {
 }
 
 #[test]
+fn lfo_sync_to_free_preview_commits_one_atomic_period_preserving_edit() {
+    let mut h = mod_harness(fixture());
+    h.run_steps(4);
+    let opening = h.state().1.patch().clone();
+    let opening_revision = h.state().1.edit_revision();
+
+    let preview = h.get_by_label("lfo1 synchronized-to-free conversion preview");
+    assert!(
+        preview
+            .accesskit_node()
+            .value()
+            .is_some_and(|value| value.contains("1/8T") && value.contains("6.00 Hz"))
+    );
+    preview.click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(h.state().1.edit_revision(), opening_revision);
+
+    let commit = h.get_by_label("lfo1 synchronized-to-free conversion commit");
+    assert!(
+        commit
+            .accesskit_node()
+            .value()
+            .is_some_and(|value| value.contains("preserving an effective period"))
+    );
+    commit.click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("lfo1.sync"), Some(json!("free")));
+    assert!(
+        (h.state().1.plain("lfo1.rate").unwrap() - 6.).abs() < 1e-8,
+        "1/8T at 120 BPM should convert to 6 Hz; got {:?}",
+        h.state().1.plain("lfo1.rate")
+    );
+    assert_eq!(
+        h.state().1.edit_revision(),
+        opening_revision.wrapping_add(1),
+        "sync and rate must commit in one draft revision"
+    );
+}
+
+#[test]
+fn lfo_sync_to_free_rejects_changed_tempo_cancel_and_overflow_before_write() {
+    let mut h = mod_harness(fixture());
+    h.run_steps(4);
+    let opening = h.state().1.patch().clone();
+    let opening_revision = h.state().1.edit_revision();
+    h.get_by_label("lfo1 synchronized-to-free conversion preview")
+        .click();
+    h.run_steps(4);
+    h.state_mut().0.set_lfo_rate_context(
+        crate::vm::forge::lfo::LfoRateContext::new(
+            121.,
+            crate::vm::forge::lfo::LfoTransportState::Stopped,
+        )
+        .unwrap(),
+    );
+    h.run_steps(4);
+    let commit = h.get_by_label("lfo1 synchronized-to-free conversion commit");
+    assert!(commit.accesskit_node().is_disabled());
+    assert!(
+        commit
+            .accesskit_node()
+            .value()
+            .is_some_and(|value| value.contains("host tempo changed"))
+    );
+    commit.click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(h.state().1.edit_revision(), opening_revision);
+
+    h.get_by_label("lfo1 cancel synchronized-to-free conversion")
+        .click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.patch(), &opening);
+    assert_eq!(h.state().1.edit_revision(), opening_revision);
+
+    h.state_mut().0.set_lfo_rate_context(
+        crate::vm::forge::lfo::LfoRateContext::new(
+            120.,
+            crate::vm::forge::lfo::LfoTransportState::Stopped,
+        )
+        .unwrap(),
+    );
+    h.state_mut().1.set("lfo1.sync", json!("1/64T")).unwrap();
+    h.run_steps(4);
+    let overflow = h.get_by_label("lfo1 synchronized-to-free conversion preview");
+    assert!(overflow.accesskit_node().is_disabled());
+    assert!(
+        overflow
+            .accesskit_node()
+            .value()
+            .is_some_and(|value| value.contains("leaves the canonical free-rate range"))
+    );
+    overflow.click();
+    h.run_steps(4);
+    assert_eq!(h.state().1.value("lfo1.sync"), Some(json!("1/64T")));
+}
+
+#[test]
 fn compact_performance_macro_strip_wraps_without_shrinking_targets() {
     let mut h = Harness::builder()
         .with_size(vec2(320., 620.))
