@@ -805,6 +805,51 @@ fn note_cell_key(id: ClipId, key: u8, start: i64, base: i64, step: i64) -> Strin
     format!("notes-cell-{id}-{key}-{}", base + column)
 }
 
+// Recompute on demand from the current selection and playback clock. A
+// restored document after Undo can share the old Clip but have new bounds.
+fn compare_rehearsal(s: &Studio) -> anyhow::Result<String> {
+    use rizz_core::{ConstantTempoMap, TimeMap};
+    anyhow::ensure!(
+        s.notes.drag.is_none() && s.notes.create.is_none() && s.notes.stroke.is_none(),
+        "Finish the note gesture first"
+    );
+    let source = current(s).ok_or_else(|| anyhow::anyhow!("Select a MIDI clip first"))?;
+    let group = batch::indices(s, source);
+    anyhow::ensure!(!group.is_empty(), "Select notes to compare first");
+    let span = s.song.ctl.note_span(source, &group)?;
+    let doc = s.song.doc();
+    let relation = if let Some((a, b)) = doc.loop_range() {
+        let map = ConstantTempoMap::new(doc.tempo(), s.song.ctl.render_rate())?;
+        let head = span.frames.start - map.ticks_to_samples(a).get();
+        let tail = map.ticks_to_samples(b).get() - span.frames.end;
+        let state = if doc.loop_enabled() {
+            "Loop"
+        } else {
+            "Loop off"
+        };
+        if head == 0 && tail == 0 {
+            format!("{state} exact")
+        } else {
+            let edge = |frames: i64| {
+                if frames < 0 {
+                    format!("miss {}", frames.unsigned_abs())
+                } else {
+                    format!("spare {frames}")
+                }
+            };
+            format!("{state} · head {} · tail {} frames", edge(head), edge(tail))
+        }
+    } else {
+        "No loop".to_owned()
+    };
+    Ok(format!(
+        "{relation} · {} play · {} hidden · {} shortened",
+        span.playing,
+        group.len() - span.playing,
+        span.shortened
+    ))
+}
+
 // WI-LOOPEDGE-87, extended to grouped attacks. Use the same outward-rounded
 // schedule as Shift+Enter, including any sustain already playing at a slip.
 fn loop_selection(s: &mut Studio) {
@@ -853,6 +898,9 @@ fn note_shortcut(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         match event.key {
             rune::Key::Command('v' | 'V') => batch::paste_across(s),
             rune::Key::Command('l' | 'L') => batch::legato(s),
+            rune::Key::Command('p' | 'P') => {
+                s.notice = compare_rehearsal(s).unwrap_or_else(|e| e.to_string());
+            }
             rune::Key::Command('b' | 'B') => batch::split(s),
             rune::Key::Command('a' | 'A') => batch::select_placement(s, false),
             rune::Key::Command('t' | 'T') => batch::select_placement(s, true),
@@ -2624,7 +2672,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .role("grid")
         .label(format!(
             concat!(
-                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. ",
+                "Piano roll for {}. Arrows select, Enter seeks. Shift+Enter cues the first sounding note of the selection and reports its range. L sets the rehearsal loop to the played selection. Ctrl+Shift+P compares the played selection to the stored loop without seeking. ",
                 "P picks up the primary note's pitch and velocity for step entry. O picks up its onset. Q picks up its written duration as an exact advance and gate. N rests one step. B or C finds the previous or next free step for the full gated voicing. Shift+End continues at an adjacent clip. I subdivides one note into ratchet strikes. R repeats the selected phrase by count and beat interval. ",
                 "Ctrl+Shift+M previews moving the first attack to the step cursor. Ctrl+Shift+F aligns the last release instead. Enter applies, Escape cancels. ",
                 "Ctrl+Shift+R strums simultaneous notes by signed ticks in pitch order, preserving releases. ",

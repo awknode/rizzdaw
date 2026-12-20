@@ -107,6 +107,50 @@ fn notes_gather_keeps_primary_and_doubles_through_group_velocity_and_undo() -> a
 }
 
 #[test]
+fn notes_rehearsal_compares_both_edges_again_after_undo() -> anyhow::Result<()> {
+    let mut rt = selected_pair()?;
+    let initial = rt.state.position;
+    rt.state.song.ctl.set_loop(Some((15601, 16276)), false)?;
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    let inspect = |rt: &mut Runtime<Studio>| {
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('p'),
+            mods: Mods {
+                ctrl: true,
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert_pair_selected(&rt.state);
+        assert_eq!(rt.state.position, initial);
+        assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        rt.state.notice.clone()
+    };
+    let disabled = inspect(&mut rt);
+    assert!(
+        disabled.starts_with("Loop off · head miss 25 · tail spare 50 frames"),
+        "{disabled}"
+    );
+    key(&mut rt, rune::Key::Text("l".into()));
+    assert_eq!(
+        inspect(&mut rt),
+        "Loop exact · 2 play · 0 hidden · 0 shortened"
+    );
+    assert!(rt.state.song.ctl.undo()?);
+    rt.frame(0.016);
+    assert_eq!(inspect(&mut rt), disabled);
+    Ok(())
+}
+
+#[test]
 fn notes_loop_uses_played_group_edges_and_preserves_step_recipe() -> anyhow::Result<()> {
     use rizz_core::Ticks;
     let mut rt = selected_pair()?;
@@ -173,6 +217,10 @@ fn notes_loop_slipped_selection_reports_partial_and_refuses_hidden_only() -> any
     // Source [360,660) intersects [240,600) only. The attack at 720
     // must not stretch the loop to the full placement.
     assert!(rt.state.notice.contains("1/2 notes played · 1 shortened"));
+    assert_eq!(
+        super::compare_rehearsal(&rt.state)?,
+        "Loop exact · 1 play · 1 hidden · 1 shortened"
+    );
     assert_eq!(
         rt.state.song.doc().loop_range(),
         Some((Ticks(15360), Ticks(15600)))
