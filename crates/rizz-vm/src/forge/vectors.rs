@@ -46,9 +46,9 @@ use super::filter::{
     filter_response_required_height, filter1_response_view,
 };
 use super::keybed::{
-    Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedOwner, KeybedPhysicalKey,
-    KeybedPointerButton, keybed_focus_order_valid, keybed_frame, keybed_hit_geometry_valid,
-    keybed_hit_key, keybed_required_height, keybed_view,
+    Keybed, KeybedHoldState, KeybedHoldToken, KeybedIntent, KeybedKeyView, KeybedOwner,
+    KeybedPhysicalKey, KeybedPointerButton, KeybedView, keybed_focus_order_valid, keybed_frame,
+    keybed_hit_geometry_valid, keybed_hit_key, keybed_required_height, keybed_view,
 };
 use super::lfo::{
     LfoControlActivity, LfoPreviewKind, LfoScalarTaper, LfoSectionView, lfo_section_frame,
@@ -5814,10 +5814,18 @@ pub struct KeybedVectorReport {
     pub secondary_release_ignored: bool,
     pub first_release_exact: bool,
     pub second_overlap_hold_retained: bool,
+    pub overlap_owner_summary: String,
+    pub overlap_state_summary: String,
+    pub overlap_accessibility_label: String,
+    pub overlap_readout_exact: bool,
+    pub overlap_release_owner_summary: String,
+    pub overlap_release_readout_exact: bool,
     pub pointer_slide_order_exact: bool,
     pub mixed_same_pitch_tokens_distinct: bool,
     pub mixed_key_edge_transfer_order_exact: bool,
     pub mixed_cancel_once_peer_retained: bool,
+    pub mixed_overlap_state_summary: String,
+    pub mixed_overlap_readout_exact: bool,
     pub physical_note_key: u8,
     pub physical_repeat_no_duplicate: bool,
     pub physical_release_exact: bool,
@@ -5828,13 +5836,21 @@ pub struct KeybedVectorReport {
     pub cancel_exact_once: bool,
     pub pedal_release_deferred_without_noteoff: bool,
     pub sustained_state_accessible: bool,
+    pub sustained_key_state_summary: String,
+    pub sustained_key_accessibility_label: String,
+    pub sustained_readout_exact: bool,
     pub pedal_control_accessible: bool,
     pub retrigger_sustained_new_token_retained: bool,
+    pub sustained_retrigger_state_summary: String,
+    pub sustained_retrigger_readout_exact: bool,
     pub pedal_up_releases_only_sustained_exactly: bool,
     pub pedal_edge_transfer_sustains_without_cutoff: bool,
     pub cancel_bypasses_pedal_exactly_once: bool,
     pub blur_releases_sustained_without_ghosts: bool,
     pub narrow_pedal_control_wraps_valid: bool,
+    pub blur_before_status_text: String,
+    pub blur_after_status_text: String,
+    pub blur_readout_transition_exact: bool,
     pub blur_release_count: usize,
     pub blur_releases_all_exactly_once: bool,
     pub close_after_blur_empty: bool,
@@ -5861,6 +5877,14 @@ fn single_keybed_off(intents: &[KeybedIntent]) -> Result<KeybedHoldToken, String
         [KeybedIntent::NoteOff { token }] => Ok(*token),
         _ => Err("expected exactly one keybed note-off".into()),
     }
+}
+
+fn keybed_key_view(view: &KeybedView, key: u8) -> Result<&KeybedKeyView, String> {
+    view.white_keys
+        .iter()
+        .chain(&view.black_keys)
+        .find(|candidate| candidate.key == key)
+        .ok_or_else(|| format!("keybed view is missing key {key}"))
 }
 
 /// Validate compact/expanded black/white key geometry, octave/velocity state,
@@ -5920,6 +5944,20 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         && key2 == 60
         && velocity1 == 100
         && velocity2 == 100;
+    let overlap_view = keybed_view(&overlap, 420., compact_required_height)?;
+    let overlap_key = keybed_key_view(&overlap_view, 60)?;
+    let overlap_owner_summary = overlap_key.owner_summary.clone();
+    let overlap_state_summary = overlap_key.state_summary.clone();
+    let overlap_accessibility_label = overlap_key.accessibility_label.clone();
+    let overlap_readout_exact = overlap_owner_summary == "pointer 11, pointer 22"
+        && overlap_state_summary == "held by pointer 11, pointer 22"
+        && overlap_accessibility_label == "White key C4 held by pointer 11, pointer 22"
+        && overlap_key.held_count == 2
+        && overlap_key.active_held_count == 2
+        && !overlap_key.sustained
+        && overlap_key
+            .accessibility_help
+            .contains("exact primary-owner release");
     let holds_before_secondary = overlap.held_count();
     let secondary_press_ignored = overlap
         .pointer_down(33, 62, KeybedPointerButton::Secondary)?
@@ -5932,6 +5970,13 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
     let off1 = overlap.pointer_up(11, KeybedPointerButton::Primary);
     let first_release_exact = single_keybed_off(&off1)? == token1 && !overlap.is_held(token1);
     let second_overlap_hold_retained = overlap.is_held(token2) && overlap.held_count() == 1;
+    let overlap_release_view = keybed_view(&overlap, 420., compact_required_height)?;
+    let overlap_release_key = keybed_key_view(&overlap_release_view, 60)?;
+    let overlap_release_owner_summary = overlap_release_key.owner_summary.clone();
+    let overlap_release_readout_exact = overlap_release_owner_summary == "pointer 22"
+        && overlap_release_key.state_summary == "held by pointer 22"
+        && overlap_release_key.held_count == 1
+        && overlap_release_view.status_text == "1 held · C4 velocity 100 token 2 held pointer 22";
 
     let slide_down = overlap.pointer_down(44, 60, KeybedPointerButton::Primary)?;
     let (slide_token, _, _, _) = single_keybed_on(&slide_down)?;
@@ -5960,6 +6005,15 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         && mixed_pointer_token != mixed_physical_token
         && mixed_physical_key == 60
         && mixed.held_count() == 2;
+    let mixed_overlap_view = keybed_view(&mixed, 420., compact_required_height)?;
+    let mixed_overlap_key = keybed_key_view(&mixed_overlap_view, 60)?;
+    let mixed_overlap_state_summary = mixed_overlap_key.state_summary.clone();
+    let mixed_overlap_readout_exact = mixed_overlap_key.owner_summary == "pointer 11, physical A"
+        && mixed_overlap_state_summary == "held by pointer 11, physical A"
+        && mixed_overlap_key.accessibility_label == "White key C4 held by pointer 11, physical A"
+        && mixed_overlap_key.held_count == 2
+        && mixed_overlap_key.active_held_count == 2
+        && !mixed_overlap_key.sustained;
     let mixed_edge = mixed.pointer_move(11, 62)?;
     let mut mixed_pointer_edge_token = None;
     let mixed_key_edge_transfer_order_exact = match mixed_edge.as_slice() {
@@ -6068,6 +6122,16 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
     }) && sustained_view.status_text.contains("1 sustained")
         && sustained_view.pedal_control.active
         && sustained_view.pedal_control.value_text == "Down";
+    let sustained_key = keybed_key_view(&sustained_view, 60)?;
+    let sustained_key_state_summary = sustained_key.state_summary.clone();
+    let sustained_key_accessibility_label = sustained_key.accessibility_label.clone();
+    let sustained_readout_exact = sustained_key_state_summary == "sustained by pointer 11"
+        && sustained_key_accessibility_label == "White key C4 sustained by pointer 11"
+        && sustained_key.held_count == 1
+        && sustained_key.active_held_count == 0
+        && sustained_key.sustained_count == 1
+        && sustained_view.status_text
+            == "1 sustained · C4 velocity 100 token 1 sustained pointer 11";
     let pedal_control_accessible = initial_view.pedal_control.focus_order == 3
         && initial_view.pedal_control.accessibility_label == "Keybed pedal"
         && initial_view.pedal_control.accessibility_value == "Up"
@@ -6083,6 +6147,16 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         && pedal.is_held(retrigger_token)
         && pedal.active_held_count() == 1
         && pedal.sustained_count() == 1;
+    let sustained_retrigger_view = keybed_view(&pedal, 420., compact_required_height)?;
+    let sustained_retrigger_key = keybed_key_view(&sustained_retrigger_view, 60)?;
+    let sustained_retrigger_state_summary = sustained_retrigger_key.state_summary.clone();
+    let sustained_retrigger_readout_exact = sustained_retrigger_state_summary
+        == "held by pointer 11; sustained by pointer 11"
+        && sustained_retrigger_key.held_count == 2
+        && sustained_retrigger_key.active_held_count == 1
+        && sustained_retrigger_key.sustained_count == 1
+        && sustained_retrigger_view.status_text
+            == "1 held, 1 sustained · C4 velocity 100 token 1 sustained pointer 11, C4 velocity 100 token 2 held pointer 11";
     let pedal_up = pedal.set_pedal(false);
     let pedal_up_releases_only_sustained_exactly = matches!(
         pedal_up.as_slice(),
@@ -6120,7 +6194,24 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
     let loss_on = pedal_loss.press_physical(KeybedPhysicalKey::A)?;
     let (loss_token, _, _, _) = single_keybed_on(&loss_on)?;
     let loss_key_up = pedal_loss.release_physical(KeybedPhysicalKey::A);
+    let blur_before_view = keybed_view(&pedal_loss, 420., compact_required_height)?;
     let loss_blur = pedal_loss.blur();
+    let blur_after_view = keybed_view(&pedal_loss, 420., compact_required_height)?;
+    let blur_before_key = keybed_key_view(&blur_before_view, 60)?;
+    let blur_after_key = keybed_key_view(&blur_after_view, 60)?;
+    let blur_before_status_text = blur_before_view.status_text.clone();
+    let blur_after_status_text = blur_after_view.status_text.clone();
+    let blur_readout_transition_exact = blur_before_key.state_summary == "sustained by physical A"
+        && blur_before_status_text == "1 sustained · C4 velocity 100 token 1 sustained physical A"
+        && blur_before_view.pedal_control.value_text == "Down"
+        && blur_after_status_text == "Ready · C4 · velocity 100"
+        && blur_after_view.held_count == 0
+        && blur_after_view.active_held_count == 0
+        && blur_after_view.sustained_count == 0
+        && blur_after_view.held_summary == "No held keybed notes"
+        && blur_after_view.pedal_control.value_text == "Up"
+        && blur_after_key.state_summary.is_empty()
+        && blur_after_key.accessibility_label == "White key C4";
     let blur_releases_sustained_without_ghosts = loss_key_up.is_empty()
         && matches!(
             loss_blur.as_slice(),
@@ -6174,10 +6265,18 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         secondary_release_ignored,
         first_release_exact,
         second_overlap_hold_retained,
+        overlap_owner_summary,
+        overlap_state_summary,
+        overlap_accessibility_label,
+        overlap_readout_exact,
+        overlap_release_owner_summary,
+        overlap_release_readout_exact,
         pointer_slide_order_exact,
         mixed_same_pitch_tokens_distinct,
         mixed_key_edge_transfer_order_exact,
         mixed_cancel_once_peer_retained,
+        mixed_overlap_state_summary,
+        mixed_overlap_readout_exact,
         physical_note_key,
         physical_repeat_no_duplicate,
         physical_release_exact,
@@ -6188,13 +6287,21 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         cancel_exact_once,
         pedal_release_deferred_without_noteoff,
         sustained_state_accessible,
+        sustained_key_state_summary,
+        sustained_key_accessibility_label,
+        sustained_readout_exact,
         pedal_control_accessible,
         retrigger_sustained_new_token_retained,
+        sustained_retrigger_state_summary,
+        sustained_retrigger_readout_exact,
         pedal_up_releases_only_sustained_exactly,
         pedal_edge_transfer_sustains_without_cutoff,
         cancel_bypasses_pedal_exactly_once,
         blur_releases_sustained_without_ghosts,
         narrow_pedal_control_wraps_valid,
+        blur_before_status_text,
+        blur_after_status_text,
+        blur_readout_transition_exact,
         blur_release_count: blur.len(),
         blur_releases_all_exactly_once,
         close_after_blur_empty,
@@ -6222,10 +6329,13 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         || !report.secondary_release_ignored
         || !report.first_release_exact
         || !report.second_overlap_hold_retained
+        || !report.overlap_readout_exact
+        || !report.overlap_release_readout_exact
         || !report.pointer_slide_order_exact
         || !report.mixed_same_pitch_tokens_distinct
         || !report.mixed_key_edge_transfer_order_exact
         || !report.mixed_cancel_once_peer_retained
+        || !report.mixed_overlap_readout_exact
         || report.physical_note_key != 60
         || !report.physical_repeat_no_duplicate
         || !report.physical_release_exact
@@ -6236,8 +6346,10 @@ pub fn validate_keybed_vectors() -> Result<KeybedVectorReport, String> {
         || !report.cancel_exact_once
         || !report.pedal_release_deferred_without_noteoff
         || !report.sustained_state_accessible
+        || !report.sustained_readout_exact
         || !report.pedal_control_accessible
         || !report.retrigger_sustained_new_token_retained
+        || !report.sustained_retrigger_readout_exact
         || !report.pedal_up_releases_only_sustained_exactly
         || !report.pedal_edge_transfer_sustains_without_cutoff
         || !report.cancel_bypasses_pedal_exactly_once
