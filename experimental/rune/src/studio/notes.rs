@@ -168,9 +168,10 @@ pub struct State {
     stamp: Stamp,
     /// Pitch of the next step-inserted note; `None` is middle C (60).
     step_key: Option<u8>,
-    /// Duration of the next step-inserted note in ticks, always one of
+    /// Cursor advance in ticks, always one of
     /// [`GRID_STEPS`]; `None` is an eighth note (480).
     step_duration: Option<i64>,
+    gate: Gate,
     /// Roving cursor of the toolbar composite: the key of the control arrows
     /// last moved to. `None` resolves to the first enabled control.
     toolbar_cursor: Option<String>,
@@ -401,6 +402,43 @@ fn selected_note_index(s: &Studio, clip: &Arc<Clip>) -> Option<usize> {
         .selected
         .as_ref()
         .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i))
+}
+
+// WI-STEPGATE-75: one exact duration for ghosts, carry and publication.
+#[derive(Default, Copy, Clone, PartialEq, Eq)]
+enum Gate {
+    #[default]
+    Full,
+    ThreeQuarter,
+    Half,
+}
+
+impl Gate {
+    fn fraction(self) -> (i64, i64) {
+        match self {
+            Self::Full => (1, 1),
+            Self::ThreeQuarter => (3, 4),
+            Self::Half => (1, 2),
+        }
+    }
+
+    fn ticks(self, advance: i64) -> Option<i64> {
+        let (n, d) = self.fraction();
+        (advance > 0 && advance % d == 0).then(|| advance / d * n)
+    }
+}
+
+fn cycle_gate(s: &mut Studio) {
+    s.notes.gate = match s.notes.gate {
+        Gate::Full => Gate::ThreeQuarter,
+        Gate::ThreeQuarter => Gate::Half,
+        Gate::Half => Gate::Full,
+    };
+    let advance = s.notes.step_duration.unwrap_or(480);
+    s.notice = match s.notes.gate.ticks(advance) {
+        Some(ticks) => format!("Gate {ticks} ticks · advance {advance} ticks"),
+        None => "Gate needs whole ticks · choose another step or gate".into(),
+    };
 }
 
 // WI-CHORD-59. The single-note case uses exactly the same preflight as
@@ -722,6 +760,33 @@ fn pick_step(s: &mut Studio, tx: &mut Tx) -> bool {
     true
 }
 
+// O picks up only the onset. P already owns pitch and velocity here.
+fn pick_onset(s: &mut Studio, tx: &mut Tx) -> bool {
+    let Some(clip) = current(s).cloned() else {
+        return false;
+    };
+    let Some(i) = selected_note_index(s, &clip) else {
+        return false;
+    };
+    let Ok(grid) = Controller::midi_grid(&clip) else {
+        return false;
+    };
+    let Some(n) = grid.notes.get(i) else {
+        return false;
+    };
+    if !s.song.ctl.midi_window(&clip).contains(&n.start) {
+        s.notice = "Attack outside playable ticks · step cursor unchanged".into();
+    } else {
+        position_step(s, &clip, &grid, n.start);
+        s.notice = format!(
+            "Step cursor at tick {} · pitch and velocity unchanged",
+            n.start
+        );
+    }
+    tx.instant();
+    true
+}
+
 fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if note_shortcut(s, event, tx) {
         return true;
@@ -739,6 +804,7 @@ fn grid_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         rune::Key::Enter => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == " " => return activate_note(s, tx),
         rune::Key::Text(ref key) if key == "p" => return pick_step(s, tx),
+        rune::Key::Text(ref key) if key == "o" => return pick_onset(s, tx),
         rune::Key::Text(ref key) if key == "r" => {
             length::repeat(s, tx);
             tx.instant();
@@ -949,18 +1015,16 @@ fn toolbar_model(s: &Studio) -> Vec<(String, bool)> {
         ));
         items.push((
             "notes-step-insert".to_owned(),
-            grid.stamp_fits(
-                &s.song.ctl.midi_window(clip),
-                tick,
-                duration,
-                &step_tones(s),
-            ),
+            s.notes.gate.ticks(duration).is_some_and(|length| {
+                grid.stamp_fits(&s.song.ctl.midi_window(clip), tick, length, &step_tones(s))
+            }),
         ));
         items.push((
             "notes-step-back".to_owned(),
             tick > s.song.ctl.midi_window(clip).start,
         ));
         items.push(("notes-chord".to_owned(), true));
+        items.push(("notes-step-gate".to_owned(), true));
     }
     let velocity = s.notes.new_velocity.unwrap_or(96);
     if !tiers.cramped {
@@ -1051,7 +1115,7 @@ fn toolbar_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let items = toolbar_model(s);
     if let Some(
         old @ ("notes-edge" | "notes-length" | "notes-step-back" | "notes-step-insert"
-        | "notes-chord"),
+        | "notes-chord" | "notes-step-gate" | "notes-scale" | "notes-scale-root"),
     ) = s.notes.toolbar_cursor.as_deref()
         && !items.iter().any(|(key, _)| key == old)
         && matches!(&event.key, rune::Key::Enter | rune::Key::Text(_))
@@ -1116,7 +1180,11 @@ fn step_insert(s: &mut Studio) {
     };
     let tick = step_tick(s, &source);
     let tones = step_tones(s);
-    let duration = s.notes.step_duration.unwrap_or(480);
+    let advance = s.notes.step_duration.unwrap_or(480);
+    let Some(duration) = s.notes.gate.ticks(advance) else {
+        s.notice = "Gate needs whole ticks · nothing written".into();
+        return;
+    };
     if !grid.stamp_fits(&s.song.ctl.midi_window(&source), tick, duration, &tones) {
         s.notice =
             "Step cannot fit in the playable clip · check pitch, capacity and duration".into();
@@ -1127,7 +1195,9 @@ fn step_insert(s: &mut Studio) {
     if !s.notice.is_empty() {
         return;
     }
-    position_step(s, &source, &grid, tick + duration);
+    // Store the full advance even if the shortened last note ends at the
+    // clip cut. Display and carry use the clamped playable position.
+    position_step(s, &source, &grid, tick + advance);
 }
 
 fn step_back(s: &mut Studio) {
@@ -1141,7 +1211,12 @@ fn step_back(s: &mut Studio) {
     let tick = step_tick(s, &source);
     if tick > origin {
         let duration = s.notes.step_duration.unwrap_or(480);
-        position_step(s, &source, &grid, (tick - duration).max(origin));
+        let advanced = s
+            .notes
+            .step_cursor
+            .filter(|&(id, at)| id == source.id() && at > tick && at - tick < duration)
+            .map_or(tick, |(_, at)| at);
+        position_step(s, &source, &grid, (advanced - duration).max(origin));
     }
 }
 
@@ -1256,6 +1331,11 @@ fn activate_toolbar(s: &mut Studio, tx: &mut Tx, key: &str) -> bool {
         }
         "notes-chord" => {
             cycle_stamp(s);
+            tx.instant();
+            true
+        }
+        "notes-step-gate" => {
+            cycle_gate(s);
             tx.instant();
             true
         }
@@ -2627,7 +2707,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let cursor = step_tick(s, clip);
     let tones = step_tones(s);
     let step_duration = s.notes.step_duration.unwrap_or(480);
-    let fits = grid.stamp_fits(&playable, cursor, step_duration, &tones);
+    let gated = s.notes.gate.ticks(step_duration);
+    let fits = gated.is_some_and(|length| grid.stamp_fits(&playable, cursor, length, &tones));
     // The end is inclusive here: the stopped cursor sits exactly on the clip
     // end, and hiding the marker there would erase the visible stop.
     if repeating {
@@ -2670,7 +2751,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 let Some(row) = tone.checked_sub(low).filter(|&r| r < rows) else {
                     continue;
                 };
-                let gw = (step_duration as f32 / grid.step as f32 * cell_w - 2.).max(2.);
+                let gw =
+                    (gated.unwrap_or_default() as f32 / grid.step as f32 * cell_w - 2.).max(2.);
                 let gy = row_h * f32::from(rows - 1 - row);
                 let key = if index == 0 {
                     "notes-step-ghost".to_owned()
@@ -2988,12 +3070,20 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .absolute(574. * u, y - 36. * u),
         );
+        let (num, den) = s.notes.gate.fraction();
+        toolbar=toolbar.child(toolbar_wire(
+            p.control("notes-step-gate",&format!("{num}/{den}"),40.,s.notes.gate!=Gate::Full,cycle_gate)
+                .label(format!("Gate {num}/{den} of the {step_duration} tick advance. Cycle full, three-quarter and half. O picks up the selected note onset.")),
+            "notes-step-gate",cursor_key.as_deref()==Some("notes-step-gate"),p.accent,
+        ).absolute(630.*u,y-36.*u));
         let bar = cursor / BAR + 1;
         let beat = (cursor % BAR) / (BAR / 4) + 1;
         panel = panel.child(
             p.label(
                 if fits {
                     format!("at {bar}.{beat}")
+                } else if gated.is_none() {
+                    "gate fraction".to_owned()
                 } else if playable.is_empty() {
                     "no full tick".to_owned()
                 } else if tones.iter().any(|&key| key > 127) {
@@ -3009,9 +3099,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 600.,
                 if fits { p.dim } else { p.accent },
             )
-            .size(90. * u, 18. * u)
+            .size((w - 990. * u).min(90. * u), 18. * u)
             .truncate()
-            .absolute(630. * u, y - 30. * u),
+            .absolute(676. * u, y - 30. * u),
         );
     }
     if !cramped {
@@ -3043,7 +3133,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     {
         let end = grid.bars * BAR;
         let enabled = |key: &str| items.iter().any(|(name, on)| name == key && *on);
-        let summary_x = if tiers.narrow { 16. } else { 722. } * u;
+        let summary_x = if tiers.narrow { 16. } else { 768. } * u;
         let summary_w = (w - 314. * u - summary_x).max(0.);
         panel = panel.child(
             p.label(

@@ -226,6 +226,90 @@ fn carry(rt: &mut rune::Runtime<Studio>) {
 }
 
 #[test]
+fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyhow::Result<()> {
+    let mut rt = step_runtime()?;
+    let clips = rt.state.song.doc().tracks()[0].clips();
+    let (from, to) = (clips[1].id(), clips[2].id());
+    rt.state
+        .song
+        .ctl
+        .trim_clip(to, rizz_core::edit::TrimEdge::End, -480)?;
+    rt.state.song.ctl.slip_clip(to, 360)?;
+    rt.state.notes.step_cursor = Some((from, 15360));
+    rt.state.notes.step_key = Some(59);
+    rt.state.notes.new_velocity = Some(83);
+    rt.state.notes.stamp = Stamp::Major;
+    rt.frame(0.);
+    let before = rt.state.song.doc().clone();
+    let depth = history(&rt.state);
+    // Top voice 66 meets an attack at 720. With a full eighth it would
+    // overlap; three quarters of that advance releases exactly at 720.
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    carry(&mut rt);
+    assert!(rt.state.notice.contains("occupied"));
+    rt.click("notes-step-gate");
+    rt.frame(0.016);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    carry(&mut rt);
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    let count = step_grid(&rt.state).notes.len();
+    assert!(rt.find("notes-step-ghost-66").is_some());
+    rt.click("notes-step-insert");
+    rt.frame(0.016);
+    assert_eq!(
+        &step_grid(&rt.state).notes[count..],
+        &[59, 63, 66].map(|key| MidiNote {
+            key,
+            start: 360,
+            duration: 360,
+            velocity: 83
+        })
+    );
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 840)));
+    rt.click("notes-step-back");
+    rt.frame(0.016);
+    assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
+    assert_eq!(history(&rt.state), (depth.0 + 1, 0));
+    assert!(rt.state.song.ctl.undo()?);
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
+fn step_gate_final_release_and_onset_pickup_preserve_performance() -> anyhow::Result<()> {
+    assert_eq!(Gate::ThreeQuarter.ticks(481), None);
+    assert_eq!(Gate::Half.ticks(481), None);
+    let mut rt = step_runtime()?;
+    let id = current(&rt.state).unwrap().id();
+    rt.state.notes.step_cursor = Some((id, 15120));
+    rt.state.notes.new_velocity = Some(71);
+    rt.state.notes.step_key = Some(61);
+    rt.state.notes.gate = Gate::Half;
+    rt.frame(0.);
+    rt.click("notes-step-insert");
+    rt.frame(0.016);
+    assert_eq!(note_shape(&rt.state, 61, 15120), Some((240, 240)));
+    assert_eq!(step_tick(&rt.state, current(&rt.state).unwrap()), 15360);
+    rt.click("notes-step-back");
+    rt.frame(0.016);
+    assert_eq!(rt.state.notes.step_cursor, Some((id, 15120)));
+    let before = rt.state.song.doc().clone();
+    rt.click(&cell_key(&rt.state, 64, 240));
+    rt.frame(0.016);
+    rt.update(|_, tx| tx.focus("notes-grid", true));
+    rt.frame(0.016);
+    key(&mut rt, rune::Key::Text("o".into()));
+    assert_eq!(rt.state.notes.step_cursor, Some((id, 240)));
+    assert_eq!(rt.state.notes.step_key, Some(61));
+    assert_eq!(rt.state.notes.new_velocity, Some(71));
+    assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
+    Ok(())
+}
+
+#[test]
 fn chord_stamp_checks_upper_tones_on_carry_and_inserts_exactly_once() -> anyhow::Result<()> {
     let mut rt = step_runtime()?;
     let clips = rt.state.song.doc().tracks()[0].clips();

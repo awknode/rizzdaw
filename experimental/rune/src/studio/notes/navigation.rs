@@ -102,7 +102,11 @@ fn carry_target(s: &Studio) -> Result<(usize, i64), &'static str> {
         Controller::editable_midi_grid(track, dest).map_err(|_| "Next clip needs editable MIDI")?;
     let window = s.song.ctl.midi_window(dest);
     let tick = window.start;
-    let length = s.notes.step_duration.unwrap_or(480);
+    let length = s
+        .notes
+        .gate
+        .ticks(s.notes.step_duration.unwrap_or(480))
+        .ok_or("Gate needs whole ticks")?;
     let tones = step_tones(s);
     if !next.stamp_fits(&window, tick, length, &tones) {
         return Err("Step cannot fit in the next clip");
