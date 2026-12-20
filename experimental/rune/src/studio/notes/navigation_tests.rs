@@ -239,6 +239,14 @@ fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyho
     rt.state.notes.step_key = Some(59);
     rt.state.notes.new_velocity = Some(83);
     rt.state.notes.stamp = Stamp::Major;
+    // Before carry only the root fits at the very top of this octave.
+    rt.state.notes.pitch_rows = Some(12);
+    rt.state.notes.window = Some(Viewport {
+        clip: from,
+        bar: 0,
+        low: 48,
+        zoom: 4,
+    });
     rt.frame(0.);
     let before = rt.state.song.doc().clone();
     let depth = history(&rt.state);
@@ -256,7 +264,21 @@ fn step_gate_carries_to_a_touching_upper_voice_and_keeps_full_spacing() -> anyho
     assert_eq!(rt.state.notes.step_cursor, Some((to, 360)));
     assert!(Arc::ptr_eq(&before, rt.state.song.doc()));
     let count = step_grid(&rt.state).notes.len();
-    assert!(rt.find("notes-step-ghost-66").is_some());
+    let (x, _) = rt.find(&cell_key(&rt.state, 59, 240)).unwrap();
+    let (next, _) = rt.find(&cell_key(&rt.state, 59, 480)).unwrap();
+    let elements = rt.elements();
+    for key in [
+        "notes-step-ghost",
+        "notes-step-ghost-63",
+        "notes-step-ghost-66",
+    ] {
+        let ghost = elements
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap();
+        // 360 ticks cover one and a half cells, inset a point per edge.
+        assert!((ghost.rect[2] + 2. - 1.5 * (next - x)).abs() < 1.1, "{key}");
+    }
     rt.click("notes-step-insert");
     rt.frame(0.016);
     assert_eq!(
