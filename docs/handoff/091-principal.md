@@ -7,14 +7,14 @@ Priority within the [existing queue](091-queue.md); its pins and receipts govern
 | LX-REPLAY-139 | Trace routed graph hashes across save/reopen and varying callback shapes → localize divergent automation and tail samples independently of timing. |
 | LX-VOICEBOUND-169 | Trace retriggers and stolen pedal voices to exact source indices and first divergent sample, checking allocation guards. |
 | LX-KEYBYPASS-216 | Measure dry continuity and detector reset across compressor bypass and re-enable with unequal PDC. |
-| LX-PHRASESHIFT-207 | Move a phrase precisely to the step cursor with preview, source-relative timing and all-or-nothing collision protection. |
+| LX-PHRASEALIGN-225 | Align release edges to a step cursor with exact common shifts and all-or-nothing admission. |
 | LX-UNIFY-123 | Reuse live, scored and host schedule witnesses → localize pedal, retrigger and seek differences → matching dry samples on equivalent schedules. |
-| LX-CUECACHE-217 | Reuse one completed selection across retriggers; invalidate stale work and preserve single-credit delivery. |
-| LX-BUSTAIL-219 | Bound late room decay after group compression and compare serial PCM past the cut. |
+| LX-CUEPRESS-222 | Carry release identity through worker cancellation, queued wait and audible retirement. |
+| LX-ROOMBOUND-224 | Determine minimum safe room continuation and cap under sparse signals and delayed feedback. |
 | LX-PEAKHOLD-218 | Trial hysteresis against strongly coupled glide ownership churn with isolated controls and paired measurements. |
-| LX-REPEATDYN-214 | Integrate velocity increments in repeated phrases with full-group overflow protection. |
-| LX-OCTAVES-215 | Integrate voicing-aware octave offsets with live pitch pickup and guarded carry. |
-| LX-PWM-126 | Use existing lab oracle and corpus → test segment-local warp slope and junction smoothing → alias, retained harmonics and cost, no historical sound migration. |
+| LX-LOOPNOTES-220 | Derive rehearsal loop limits from sample-rounded playback across the whole selection. |
+| LX-GATHER-221 | Preserve primary and duplicate identities when gathering simultaneous attacks across the full pattern. |
+| LX-PWMSTACK-223 | Extend the moving warp oracle to stereo detuned stacks with divergent lane phases and controlled spread. |
 | LX-PDC-127 | Measure nested sends and changing latency against isolated impulse plus musical phase witnesses → correct shared compensation → compare offline trim and live transitions. |
 | LX-RESIDENT-128 | Trace cache pins through collection, history and recovery → bound session growth → cold restore of older saves and unchanged imports. |
 | LX-SPLICE-129 | Trace split, slip, reverse and gain through waveform projection → repair discontinuities → compare sample joins and source hashes. |
