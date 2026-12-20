@@ -4,8 +4,8 @@ use crate::theme::{
     signal::{AQUA, LILAC},
 };
 use crate::vm::forge::peak::{
-    PEAK_INDICATOR_COMPACT_WIDTH, PEAK_INDICATOR_MINIMUM_WIDTH, PeakIndicatorStatus,
-    peak_indicator_required_height, peak_indicator_view,
+    ClippingHoldState, PEAK_INDICATOR_COMPACT_WIDTH, PEAK_INDICATOR_MINIMUM_WIDTH,
+    PeakIndicatorStatus, peak_indicator_required_height, peak_indicator_view,
 };
 use egui::{Align2, RichText, Stroke, Ui, pos2, vec2};
 
@@ -33,6 +33,14 @@ fn describe_wrapped(
         ui.set_max_width(width);
         ui.label(help);
     })
+}
+
+fn clipping_color(state: ClippingHoldState) -> egui::Color32 {
+    match state {
+        ClippingHoldState::Unavailable => theme::TEXT_DIM,
+        ClippingHoldState::Idle => theme::SUCCESS,
+        ClippingHoldState::Clipping => theme::DANGER,
+    }
 }
 
 fn status_color(status: PeakIndicatorStatus) -> egui::Color32 {
@@ -91,6 +99,24 @@ impl Editor {
             theme::medium(11.),
             AQUA,
         );
+        let clip_rect = logical_rect(outer.min, view.frame.clip_bounds);
+        let clip_color = clipping_color(view.clipping);
+        let clip_pill = clip_rect.shrink2(vec2(0., 2.));
+        painter.rect_filled(clip_pill, 7., clip_color.gamma_multiply(0.13));
+        painter.rect_stroke(
+            clip_pill,
+            7.,
+            Stroke::new(1., clip_color.gamma_multiply(0.52)),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            clip_pill.center(),
+            Align2::CENTER_CENTER,
+            view.clipping_text,
+            theme::medium(9.5),
+            clip_color,
+        );
+
         let status_rect = logical_rect(outer.min, view.frame.status_bounds);
         painter.text(
             status_rect.left_center() + vec2(10., 0.),

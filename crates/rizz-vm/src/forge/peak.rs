@@ -23,6 +23,7 @@ pub const PEAK_INDICATOR_RESET_WIDTH: f32 = 132.;
 pub const PEAK_INDICATOR_SPACING: f32 = 6.;
 pub const PEAK_DISPLAY_MIN_DB: f64 = -60.;
 pub const PEAK_DISPLAY_MAX_DB: f64 = 18.;
+pub const PEAK_INDICATOR_CLIP_WIDTH: f32 = 116.;
 
 /// One host-supplied stereo output measurement. Values are linear peak
 /// magnitudes, where `1.0` is full scale. They are not patch parameters and
@@ -84,6 +85,36 @@ pub fn peak_meter_position(level: f32) -> f32 {
 
 pub fn full_scale_meter_position() -> f32 {
     peak_meter_position(1.)
+}
+
+/// Canonical clipping-hold state derived only from host-measured output
+/// peaks. `Idle` means measurement is available and no measured peak has
+/// exceeded full scale since reset; it does not mean silence. `Clipping` is a
+/// sticky presentation latch until explicit reset, except that reset during
+/// an ongoing over-range measurement truthfully remains clipping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum ClippingHoldState {
+    Unavailable,
+    Idle,
+    Clipping,
+}
+
+impl ClippingHoldState {
+    pub fn visual_caption(self) -> &'static str {
+        match self {
+            Self::Unavailable => "clip unavailable",
+            Self::Idle => "clip idle",
+            Self::Clipping => "clip held",
+        }
+    }
+
+    pub fn accessibility_caption(self) -> &'static str {
+        match self {
+            Self::Unavailable => "clipping measurement unavailable",
+            Self::Idle => "clipping idle since reset",
+            Self::Clipping => "clipping held since reset",
+        }
+    }
 }
 
 /// Per-instance held-peak state. Hosts feed one measurement per UI/meter
@@ -148,6 +179,16 @@ impl OutputPeakMeter {
                 .current
                 .is_some_and(|measurement| measurement.maximum() > 1.)
             || self.held.is_some_and(|held| held.maximum() > 1.)
+    }
+
+    pub fn clipping_hold_state(&self) -> ClippingHoldState {
+        if !self.available() {
+            ClippingHoldState::Unavailable
+        } else if self.over_range() {
+            ClippingHoldState::Clipping
+        } else {
+            ClippingHoldState::Idle
+        }
     }
 
     pub fn status(&self) -> PeakIndicatorStatus {
@@ -217,6 +258,7 @@ pub struct PeakIndicatorFrame {
     pub required_height: f32,
     pub compact: bool,
     pub title_bounds: LogicalRect,
+    pub clip_bounds: LogicalRect,
     pub status_bounds: LogicalRect,
     pub meter_bounds: LogicalRect,
     pub value_bounds: LogicalRect,
@@ -240,7 +282,14 @@ pub fn peak_indicator_frame(width: f32, height: f32) -> Result<PeakIndicatorFram
         ));
     }
     let spacing = PEAK_INDICATOR_SPACING;
-    let title_bounds = LogicalRect::new(0., 0., width, PEAK_INDICATOR_TITLE_HEIGHT);
+    let title_width = (width - PEAK_INDICATOR_CLIP_WIDTH - spacing).max(0.);
+    let title_bounds = LogicalRect::new(0., 0., title_width, PEAK_INDICATOR_TITLE_HEIGHT);
+    let clip_bounds = LogicalRect::new(
+        title_bounds.right() + spacing,
+        0.,
+        PEAK_INDICATOR_CLIP_WIDTH,
+        PEAK_INDICATOR_TITLE_HEIGHT,
+    );
     let status_y = title_bounds.bottom() + spacing;
     let status_bounds = LogicalRect::new(0., status_y, width, PEAK_INDICATOR_STATUS_HEIGHT);
     let meter_y = status_bounds.bottom() + spacing;
@@ -278,6 +327,7 @@ pub fn peak_indicator_frame(width: f32, height: f32) -> Result<PeakIndicatorFram
         required_height,
         compact,
         title_bounds,
+        clip_bounds,
         status_bounds,
         meter_bounds,
         value_bounds,
@@ -302,6 +352,8 @@ pub struct PeakResetView {
 pub struct PeakIndicatorView {
     pub frame: PeakIndicatorFrame,
     pub status: PeakIndicatorStatus,
+    pub clipping: ClippingHoldState,
+    pub clipping_text: &'static str,
     pub current_left_position: f32,
     pub current_right_position: f32,
     pub held_left_position: f32,
@@ -322,6 +374,7 @@ pub fn peak_indicator_view(
 ) -> Result<PeakIndicatorView, String> {
     let frame = peak_indicator_frame(width, height)?;
     let status = meter.status();
+    let clipping = meter.clipping_hold_state();
     let current = meter.current();
     let held = meter.held();
     let held_maximum = held.map(OutputLevelMeasurement::maximum).unwrap_or(0.);
@@ -347,16 +400,22 @@ pub fn peak_indicator_view(
     );
     let accessibility_help = match (current, held) {
         (Some(current), Some(held)) => format!(
-            "Read-only measured output feedback. Current left {}, right {}; held peak {}. Measurement is supplied by the host and does not alter audio, gain, resonance, or the patch.",
+            "Read-only measured output feedback. Current left {}, right {}; held peak {}. {}. Measurement is supplied by the host and does not alter audio, gain, resonance, or the patch.",
             format_dbfs(current.left_peak),
             format_dbfs(current.right_peak),
-            format_dbfs(held.maximum())
+            format_dbfs(held.maximum()),
+            clipping.accessibility_caption()
         ),
-        _ => "Read-only measured output feedback is unavailable because the host is not supplying output levels. No patch inference is substituted.".into(),
+        _ => format!(
+            "Read-only measured output feedback is unavailable because the host is not supplying output levels. {}. No patch inference is substituted.",
+            clipping.accessibility_caption()
+        ),
     };
     Ok(PeakIndicatorView {
         frame: frame.clone(),
         status,
+        clipping,
+        clipping_text: clipping.visual_caption(),
         current_left_position: current
             .map(|measurement| peak_meter_position(measurement.left_peak))
             .unwrap_or(0.),

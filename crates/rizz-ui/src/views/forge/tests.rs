@@ -377,6 +377,7 @@ fn peak_indicator_unavailable_state_is_accessible_and_reset_disabled() {
     let indicator = h.get_by_label("Measured output peak indicator, measurement unavailable");
     let help = indicator.accesskit_node().description().unwrap();
     assert!(help.contains("host is not supplying output levels"));
+    assert!(help.contains("clipping measurement unavailable"));
     assert!(help.contains("No patch inference is substituted"));
     let reset = h.get_by_label("Reset held measured output peak");
     assert!(reset.accesskit_node().is_disabled());
@@ -388,13 +389,9 @@ fn peak_indicator_measured_hold_over_reset_and_full_scale_are_read_only() {
     h.state_mut().2 = OutputLevelMeasurement::new(0.5, 0.25).ok();
     h.run_steps(3);
     let indicator = h.get_by_label("Measured output peak indicator, within full scale");
-    assert!(
-        indicator
-            .accesskit_node()
-            .description()
-            .unwrap()
-            .contains("held peak -6.0 dBFS")
-    );
+    let initial_help = indicator.accesskit_node().description().unwrap();
+    assert!(initial_help.contains("held peak -6.0 dBFS"));
+    assert!(initial_help.contains("clipping idle since reset"));
 
     h.state_mut().2 = OutputLevelMeasurement::new(1.412_537_5, 0.25).ok();
     h.run_steps(2);
@@ -404,16 +401,31 @@ fn peak_indicator_measured_hold_over_reset_and_full_scale_are_read_only() {
     let help = indicator.accesskit_node().description().unwrap();
     assert!(help.contains("Current left -12.0 dBFS"));
     assert!(help.contains("held peak +3.0 dBFS"));
+    assert!(help.contains("clipping held since reset"));
     assert!(help.contains("does not alter audio"));
 
     h.get_by_label("Reset held measured output peak").focus();
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    h.get_by_label("Measured output peak indicator, within full scale");
+    let reset_indicator = h.get_by_label("Measured output peak indicator, within full scale");
+    assert!(
+        reset_indicator
+            .accesskit_node()
+            .description()
+            .unwrap()
+            .contains("clipping idle since reset")
+    );
 
     h.state_mut().2 = OutputLevelMeasurement::new(1., 1.).ok();
     h.run_steps(3);
-    h.get_by_label("Measured output peak indicator, at full scale");
+    let full_scale = h.get_by_label("Measured output peak indicator, at full scale");
+    assert!(
+        full_scale
+            .accesskit_node()
+            .description()
+            .unwrap()
+            .contains("clipping idle since reset")
+    );
     assert!(h.state().1.patch()["set"].get("output").is_none());
 }
 
