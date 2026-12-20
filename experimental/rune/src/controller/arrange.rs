@@ -404,15 +404,42 @@ impl DocumentController {
         })
     }
 
-    /// Split at an absolute project tick, returning the right-hand clip ID.
-    pub fn split_clip(&mut self, clip: ClipId, at: i64) -> Result<ClipId> {
+    fn check_split(&self, clip: ClipId, at: i64) -> Result<()> {
         let current = self.arrange_clip(clip, Change::Membership)?;
         self.check_end(current, 0)?;
         ensure!(
             current.start() < Ticks(at) && Ticks(at) < current.end(),
             "split must be inside the clip"
         );
-        self.check_offset(current, at - current.start().get())?;
+        self.check_offset(current, at - current.start().get())
+    }
+
+    /// Run the canonical split against a disposable document once when the
+    /// menu opens. The preview never enters history or the live plan.
+    pub fn preview_split(&self, clip: ClipId, at: i64) -> Result<(Clip, Clip)> {
+        self.check_split(clip, at)?;
+        let new_id = ClipId::new();
+        let preview = rizz_core::edit::apply(
+            self.project(),
+            &EditCommand::SplitClip {
+                clip,
+                at: Ticks(at),
+                new_id,
+            },
+        )?;
+        let track = preview
+            .tracks()
+            .iter()
+            .find(|t| t.clip(clip).is_some())
+            .context("missing split track")?;
+        let left = track.clip(clip).context("missing left clip")?;
+        let right = track.clip(new_id).context("missing right clip")?;
+        Ok((left.as_ref().clone(), right.as_ref().clone()))
+    }
+
+    /// Split at an absolute project tick, returning the right-hand clip ID.
+    pub fn split_clip(&mut self, clip: ClipId, at: i64) -> Result<ClipId> {
+        self.check_split(clip, at)?;
         let new_id = ClipId::new();
         self.edit(EditCommand::SplitClip {
             clip,

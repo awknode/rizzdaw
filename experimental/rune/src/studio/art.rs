@@ -129,10 +129,64 @@ fn short(name: &str, max: usize) -> String {
     )
 }
 
+// WI-SPLITFADE-92: show the two retained fades in playback frames. A
+// document restored by Undo must not resurrect an earlier menu command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SplitRead {
+    clip: rizz_core::ClipId,
+    revision: u64,
+    at: i64,
+    rate: u32,
+    left_in: i64,
+    right_out: i64,
+    right_offset: i64,
+}
+
+impl SplitRead {
+    fn capture(s: &Studio) -> Option<Self> {
+        use crate::edit::FadeEdge;
+        let clip = s.selected()?.id();
+        if s.edit.group.len() > 1 && s.edit.group.contains(&clip) {
+            return None;
+        }
+        let ctl = &s.song.ctl;
+        let (l, r) = ctl.preview_split(clip, s.position).ok()?;
+        let rate = ctl.render_rate();
+        let map = rizz_core::ConstantTempoMap::new(s.song.doc().tempo(), rate).ok()?;
+        let span = |c: &rizz_core::Clip, edge, length| {
+            fade::frames(
+                &map,
+                edge,
+                c.start(),
+                c.end(),
+                length,
+                ctl.audio_clip_frames(c),
+            )
+        };
+        Some(Self {
+            clip,
+            revision: ctl.document_revision(),
+            at: s.position,
+            rate,
+            left_in: span(&l, FadeEdge::In, l.fade_in().get()),
+            right_out: span(&r, FadeEdge::Out, r.fade_out().get()),
+            right_offset: r.source_offset().get(),
+        })
+    }
+
+    fn current(&self, s: &Studio) -> bool {
+        self.revision == s.song.ctl.document_revision()
+            && self.rate == s.song.ctl.render_rate()
+            && self.at == s.position
+            && s.selected().is_some_and(|c| c.id() == self.clip)
+            && !(s.edit.group.len() > 1 && s.edit.group.contains(&self.clip))
+    }
+}
+
 fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
     use ctxmenu::Entry as Menu;
     match s.edit.context.open_target() {
-        Some(ctxmenu::Target::Clip) => {
+        Some(ctxmenu::Target::Clip(preview)) => {
             let Some(clip) = s.selected() else {
                 return Vec::new();
             };
@@ -143,8 +197,22 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
             let editable = !locked && !rizz_engine::freeze::is_frozen(track);
             let multi = s.edit.group.len() > 1 && s.edit.group.contains(&clip.id());
             let position = s.position;
-            let can_split =
-                editable && !multi && clip.start().get() < position && position < clip.end().get();
+            let split = match preview {
+                Some(p) if editable && !multi && p.current(s) => {
+                    let label = format!("Split · in {}f · out {}f", p.left_in, p.right_out);
+                    Menu::item("ctx-clip-split", label, "", true)
+                }
+                _ => {
+                    let label = if position <= clip.start().get() || position >= clip.end().get() {
+                        "Split · playhead outside clip"
+                    } else if preview.is_some() {
+                        "Split · reopen menu"
+                    } else {
+                        "Split unavailable"
+                    };
+                    Menu::item("ctx-clip-split", label, "", false)
+                }
+            };
             let step = s.drag_step_name();
             // The overlap the clip participates in, as either member. Its
             // length is derived geometry — the only length a crossfade can
@@ -161,7 +229,7 @@ fn arrangement_entries(s: &Studio) -> Vec<ctxmenu::Entry> {
                 Menu::item("ctx-clip-duplicate", "Duplicate", "Ctrl+D", editable),
                 Menu::item("ctx-clip-delete", "Delete", "Delete", editable),
                 Menu::separator(),
-                Menu::item("ctx-clip-split", "Split at playhead", "S", can_split),
+                split,
                 Menu::item(
                     "ctx-clip-consolidate",
                     "Consolidate clips",
@@ -313,7 +381,14 @@ fn arrangement_execute(s: &mut Studio, _tx: &mut rune::Tx, key: &str, target: &c
         "ctx-clip-copy" => s.apply_action("copy"),
         "ctx-clip-duplicate" => s.apply_action("duplicate"),
         "ctx-clip-delete" => s.apply_action("delete"),
-        "ctx-clip-split" => s.apply_action("split"),
+        "ctx-clip-split" => match target {
+            ctxmenu::Target::Clip(Some(p))
+                if p.current(s) && SplitRead::capture(s).as_ref() == Some(p) =>
+            {
+                s.apply_action("split")
+            }
+            _ => s.notice = "Split preview changed · reopen the menu".into(),
+        },
         "ctx-clip-consolidate" => super::bounce::consolidate(s),
         "ctx-clip-loop" => s.apply_action("loop-clip"),
         "ctx-clip-crossfade" => super::comp::crossfade(s),
@@ -372,10 +447,11 @@ fn open_clip_menu(
     } else {
         s.select_clip(row, index);
     }
+    let preview = SplitRead::capture(s);
     ctxmenu::open(
         s,
         ctxmenu::Surface::Arrange,
-        ctxmenu::Target::Clip,
+        ctxmenu::Target::Clip(preview),
         anchor,
         "arrangement",
         tx,
@@ -3805,6 +3881,58 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
         assert_eq!(rt.state.song.ctl.document_revision(), revision);
         assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth);
+        Ok(())
+    }
+
+    #[test]
+    fn split_read_keeps_native_offset_and_refuses_an_undone_edit() -> anyhow::Result<()> {
+        let mut rt = inspector_runtime()?;
+        rt.frame(0.);
+        let source = rt.state.song.doc().tracks()[0].clips()[0].clone();
+        let clip = source.id();
+        rt.state
+            .song
+            .ctl
+            .set_fade(clip, 960, 240, source.fade_shape())?;
+        rt.state.position = source.start().get() + 480;
+        let before = rt.state.song.doc().clone();
+        let depth = rt.state.song.ctl.undo_stack().undo_len();
+        let p = SplitRead::capture(&rt.state).expect("eligible cut");
+        assert_eq!((p.left_in, p.right_out), (12000, 6000));
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        rt.state.position += 1;
+        assert!(!p.current(&rt.state));
+        rt.state.position -= 1;
+        rt.state.song.ctl.set_loop(Some((0, 960)), true)?;
+        assert!(rt.state.song.ctl.undo()?);
+        rt.update(|s, tx| {
+            arrangement_execute(
+                s,
+                tx,
+                "ctx-clip-split",
+                &ctxmenu::Target::Clip(Some(p.clone())),
+            )
+        });
+        assert!(rt.state.notice.contains("reopen"));
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
+        let fresh = SplitRead::capture(&rt.state).unwrap();
+        rt.update(|s, tx| {
+            arrangement_execute(
+                s,
+                tx,
+                "ctx-clip-split",
+                &ctxmenu::Target::Clip(Some(fresh.clone())),
+            )
+        });
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), depth + 1);
+        let right = rt.state.selected().unwrap();
+        assert_ne!(right.id(), clip);
+        assert_eq!(right.source_offset().get(), p.right_offset);
+        assert_eq!((right.fade_in().get(), right.fade_out().get()), (0, 240));
+        let left = rt.state.song.doc().tracks()[0].clip(clip).unwrap();
+        assert_eq!((left.fade_in().get(), left.fade_out().get()), (480, 0));
+        assert!(rt.state.song.ctl.undo()?);
+        assert!(std::sync::Arc::ptr_eq(&before, rt.state.song.doc()));
         Ok(())
     }
 
