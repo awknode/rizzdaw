@@ -20,9 +20,18 @@ struct Slice {
 
 struct Phrase<'a> {
     source: &'a DecodedBuffer,
+    trim: Range<usize>,
     reverse: bool,
     hop: usize,
     slices: Vec<Slice>,
+    pitched: Option<PitchClock>,
+}
+
+// Worker-owned only. All slices share one filter history and its compensated
+// output clock. The original file spans remain available for subsequent edits.
+struct PitchClock {
+    pcm: Vec<Box<[f32]>>,
+    edges: Vec<usize>,
 }
 
 impl<'a> Phrase<'a> {
@@ -90,9 +99,11 @@ impl<'a> Phrase<'a> {
         let hop = source.sample_rate().min(384_000) as usize * ms / 1000;
         Ok(Self {
             source,
+            trim,
             reverse,
             hop,
             slices,
+            pitched: None,
         })
     }
 
@@ -105,11 +116,6 @@ impl<'a> Phrase<'a> {
         settings: &Transform,
     ) -> Result<Self, &'static str> {
         settings.validate().map_err(|_| "Invalid transform")?;
-        if settings.pitch_cents() != 0 {
-            // A sinc conversion per slice would restart filter history and
-            // round each slice's phase separately, changing existing audio.
-            return Err("Pitch shifts need a shared resampled clock");
-        }
         let position = |value: u16, length: usize| {
             ((u128::from(value) * length as u128 + 500) / 1000) as usize
         };
@@ -129,35 +135,95 @@ impl<'a> Phrase<'a> {
                 }
             })
             .collect();
-        Self::prepare(
+        let phrase = Self::prepare(
             source,
             trim,
             target,
             settings.reverse,
             settings.mode,
             &anchors,
-        )
+        )?;
+        // A legacy marker is a fraction of the full resampled buffer, not
+        // a rounded file-frame offset. Never round the same marker twice.
+        phrase.with_pitch(settings.pitch_cents(), Some(&settings.markers))
     }
 
-    // A preview of a single slice needs no PCM before or after that slice.
-    fn render(&self, index: usize) -> Result<Vec<Vec<f32>>, &'static str> {
-        let slice = self.slices.get(index).ok_or("Missing slice")?;
+    fn with_pitch(mut self, cents: i16, legacy: Option<&[Marker]>) -> Result<Self, &'static str> {
+        if cents.unsigned_abs() > 1299 || legacy.is_some_and(|m| m.len() + 1 != self.slices.len()) {
+            return Err("Invalid pitch or marker count");
+        }
+        self.pitched = None;
+        if cents == 0 {
+            return Ok(self);
+        }
+        let speed = 2_f64.powf(f64::from(cents) / 1200.);
+        let rate = (speed * 1_000_000.).round() as u32;
+        let length = self.trim.len() as u64;
+        let frames = (length * 1_000_000).div_ceil(u64::from(rate)) as usize;
+        let mut edges = Vec::with_capacity(self.slices.len() + 1);
+        edges.push(0);
+        let mut elapsed = 0;
+        for (i, slice) in self.slices[..self.slices.len() - 1].iter().enumerate() {
+            elapsed += slice.file.len() as u64;
+            let (num, den) = match legacy {
+                Some(markers) => (u64::from(markers[i].source), 1000),
+                None => (elapsed, length),
+            };
+            edges.push(((num * frames as u64 + den / 2) / den) as usize);
+        }
+        edges.push(frames);
+        if edges.windows(2).any(|e| e[1].saturating_sub(e[0]) < 4) {
+            return Err("Pitch shift collapses a warp slice");
+        }
+        let pcm = resample_planar(&self.read_trim(self.trim.clone()), rate, 1_000_000)
+            .map_err(|_| "Could not convert the phrase pitch")?;
+        if pcm
+            .iter()
+            .any(|ch| ch.len() != frames || ch.iter().any(|x| !x.is_finite()))
+        {
+            return Err("Invalid converted phrase");
+        }
+        self.pitched = Some(PitchClock {
+            pcm: pcm.into_iter().map(Vec::into_boxed_slice).collect(),
+            edges,
+        });
+        Ok(self)
+    }
+
+    fn read_trim(&self, file: Range<usize>) -> Vec<Vec<f32>> {
         let mut input = Vec::with_capacity(self.source.num_channels());
         for channel in self.source.channels() {
-            let start = slice.file.start.min(channel.len());
-            let end = slice.file.end.min(channel.len());
-            let mut data = channel[start..end].to_vec();
-            data.resize(slice.file.len(), 0.);
+            let start = file.start.min(channel.len());
+            let end = file.end.min(channel.len());
+            let mut data = Vec::with_capacity(file.len());
+            data.extend_from_slice(&channel[start..end]);
+            data.resize(file.len(), 0.);
             if self.reverse {
                 data.reverse();
             }
             input.push(data);
         }
-        let mut output: Vec<_> = input
+        input
+    }
+
+    fn render(&self, index: usize) -> Result<Vec<Vec<f32>>, &'static str> {
+        let slice = self.slices.get(index).ok_or("Missing slice")?;
+        let local;
+        let planes: Vec<_> = if let Some(clock) = &self.pitched {
+            let span = clock.edges[index]..clock.edges[index + 1];
+            clock
+                .pcm
+                .iter()
+                .map(|channel| &channel[span.clone()])
+                .collect()
+        } else {
+            local = self.read_trim(slice.file.clone());
+            local.iter().map(Vec::as_slice).collect()
+        };
+        let mut output: Vec<_> = planes
             .iter()
             .map(|_| Vec::with_capacity(slice.out.len()))
             .collect();
-        let planes: Vec<_> = input.iter().map(Vec::as_slice).collect();
         segment(&planes, &mut output, slice.out.len(), self.hop);
         if output.iter().flatten().any(|x| !x.is_finite()) {
             return Err("Invalid stretched output");
@@ -292,7 +358,110 @@ fn beatcut_refuses_ambiguous_or_collapsed_maps_before_render() {
         ..Default::default()
     };
     assert!(Phrase::from_transform(&source, 5..69, 64, &settings).is_err());
-    settings.markers.clear();
-    settings.cents = 1;
-    assert!(Phrase::from_transform(&source, 5..69, 64, &settings).is_err());
+    settings.markers[0].source = 63; // Four file frames, two after +12.
+    settings.semitones = 12;
+    assert!(matches!(
+        Phrase::from_transform(&source, 5..69, 64, &settings),
+        Err("Pitch shift collapses a warp slice")
+    ));
+}
+
+#[test]
+fn beatcut_exact_pitch_distinguishes_file_edges_from_fractional_markers() {
+    let mut channel = vec![0.; 5038];
+    channel[37 + 2501] = 1.;
+    let source = DecodedBuffer::new(vec![channel], 48_000).unwrap();
+    for reverse in [false, true] {
+        let anchor = Anchor {
+            file: if reverse { 2537 } else { 2538 },
+            out: 5002,
+        };
+        let phrase =
+            Phrase::prepare(&source, 37..5038, 10002, reverse, Mode::Balanced, &[anchor]).unwrap();
+        // The explicit edge is 2501 frames from the playback origin, not
+        // the 50% fractional marker. Its exact pitched destination is 5002.
+        let pitched = phrase.with_pitch(-1200, None).unwrap();
+        assert_eq!(pitched.pitched.as_ref().unwrap().edges, [0, 5002, 10002]);
+        let settings = Transform {
+            reverse,
+            semitones: -12,
+            ..Default::default()
+        };
+        let whole = process(&source, 37, 5001, 10002, &settings).unwrap();
+        let a = pitched.render(0).unwrap();
+        let b = pitched.render(1).unwrap();
+        assert_eq!(a[0], whole[0][..5002]);
+        assert_eq!(b[0], whole[0][5002..]);
+        assert!(pitched.with_pitch(0, None).unwrap().pitched.is_none());
+    }
+}
+
+#[test]
+fn beatcut_pitched_stereo_uses_one_trim_clock_in_any_render_order() {
+    // A nonperiodic stereo trim with poisoned margins, marker-adjacent
+    // transients and a half-frame tie at the central file boundary.
+    let mut left = vec![f32::NAN; 5039];
+    let mut right = left.clone();
+    for i in 0..5001 {
+        left[37 + i] = ((i * 71 % 193) as f32 - 96.) / 256.;
+        right[37 + i] = ((i * 53 % 227) as f32 - 113.) / 256.;
+    }
+    left[37 + 2500] = 0.95;
+    right[37 + 2501] = -0.91;
+    let source = DecodedBuffer::new(vec![left, right], 44_100).unwrap();
+    for (semitones, cents, edges, bytes) in [
+        (-12, 0, [0, 3331, 5001, 6661, 10002], 80016),
+        (7, 37, [0, 1088, 1634, 2176, 3268], 26144),
+        (-5, -55, [0, 2295, 3446, 4590, 6892], 55136),
+        (12, 99, [0, 787, 1181, 1573, 2362], 18896),
+    ] {
+        for reverse in [false, true] {
+            let settings = Transform {
+                semitones,
+                cents,
+                reverse,
+                mode: Mode::Beats,
+                markers: vec![
+                    Marker {
+                        source: 333,
+                        destination: 275,
+                    },
+                    Marker {
+                        source: 500,
+                        destination: 478,
+                    },
+                    Marker {
+                        source: 666,
+                        destination: 814,
+                    },
+                ],
+            };
+            let p = Phrase::from_transform(&source, 37..5038, 5723, &settings).unwrap();
+            let clock = p.pitched.as_ref().unwrap();
+            assert_eq!(clock.edges, edges);
+            let payload: usize = clock
+                .pcm
+                .iter()
+                .map(|ch| std::mem::size_of_val(&**ch))
+                .sum();
+            assert_eq!(payload, bytes);
+            let expected = process(&source, 37, 5001, 5723, &settings).unwrap();
+            let mut assembled = [vec![f32::NAN; 5723], vec![f32::NAN; 5723]];
+            for i in [2, 0, 3, 1, 2] {
+                let pcm = p.render(i).unwrap();
+                for (ch, data) in pcm.iter().enumerate() {
+                    assert_eq!(data[0], clock.pcm[ch][edges[i]]);
+                    assert_eq!(data.last(), Some(&clock.pcm[ch][edges[i + 1] - 1]));
+                    assembled[ch][p.slices[i].out.clone()].copy_from_slice(data);
+                }
+            }
+            for (actual, reference) in assembled.iter().flatten().zip(expected.iter().flatten()) {
+                assert_eq!(actual.to_bits(), reference.to_bits(), "{settings:?}");
+            }
+            println!(
+                "beatcut pitch={} reverse={reverse} edges={edges:?} retained_pcm_bytes={payload}",
+                settings.pitch_cents()
+            );
+        }
+    }
 }
