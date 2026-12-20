@@ -3,16 +3,22 @@
 //! compensation. Do not run a second transport or change the rehearsal loop.
 use super::*;
 use rizz_core::Clip;
+mod player;
+
+const MAX_CUE_FRAMES: usize = 1_536_000;
 
 struct Cue {
     revision: u64,
     plan: u64,
+    rate: u32,
     samples: [Vec<f32>; 2],
 }
 
 impl Cue {
     fn current(&self, ctl: &DocumentController) -> bool {
-        self.revision == ctl.document_revision() && self.plan == ctl.audio.plan.generation()
+        self.revision == ctl.document_revision()
+            && self.plan == ctl.audio.plan.generation()
+            && self.rate == ctl.render_rate()
     }
 }
 
@@ -33,11 +39,12 @@ fn prepare(
     // Bound memory independently of the amount of history. Never truncate
     // either the cue or its preroll to satisfy the budget.
     ensure!(
-        length > 0 && length <= 1_536_000 && end <= 28_800_000,
+        length > 0 && length <= MAX_CUE_FRAMES && end <= 28_800_000,
         "Selection or its history is too long"
     );
     let revision = ctl.document_revision();
     let plan = ctl.audio.plan.generation();
+    let rate = ctl.render_rate();
     let snapshot = ctl.wav_snapshot();
     thread::Builder::new()
         .name("rune-cue".into())
@@ -76,6 +83,7 @@ fn prepare(
             Ok(Cue {
                 revision,
                 plan,
+                rate,
                 samples,
             })
         })
@@ -85,6 +93,7 @@ fn prepare(
 #[test]
 fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> {
     use rizz_core::{BuiltinKind, edit::DeviceTarget};
+    assert!(rizz_engine::alloc_guard::is_installed());
     let folder = super::tests::Folder::new()?;
     let path = DocumentController::create(&folder.0.join("Cue.rizz"))?;
     let mut ctl = DocumentController::open(path, true)?;
@@ -102,6 +111,9 @@ fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> 
     let original = ctl.project().clone();
     let depth = ctl.undo_stack().undo_len();
     let clip = source(&ctl);
+    let (mut port, mut output) = player::pair();
+    let stream = player::Stream::capture(&ctl, 17);
+    let ticket = port.request(stream);
     let cue = prepare(&ctl, &clip, &[2, 1], ExportProgress::default())?
         .join()
         .unwrap()?;
@@ -116,6 +128,32 @@ fn selected_mix_cue_matches_compensated_master_and_rejects_undo() -> Result<()> 
         assert!(plane.iter().any(|x| x.abs() > 1e-4));
         assert_eq!(plane.as_slice(), &reference.channel(channel)[6145..22995]);
     }
+    assert!(port.publish(ticket, cue, stream));
+    let mut offset = 0;
+    for frames in [1, 257, 31, 192, 193, 194, 89].into_iter().cycle() {
+        let mut block = [[f32::NAN; 257]; 2];
+        let [left, right] = &mut block;
+        let copied = rizz_engine::alloc_guard::assert_no_alloc(|| {
+            output.render(stream, true, &mut left[..frames], &mut right[..frames])
+        });
+        assert_eq!(copied, frames.min(16_850 - offset));
+        for (ch, plane) in block.iter().enumerate() {
+            let first = 6145 + offset;
+            assert_eq!(
+                &plane[..copied],
+                &reference.channel(ch)[first..first + copied]
+            );
+            assert!(plane[copied..frames].iter().all(|&x| x == 0.));
+            assert!(plane[frames..].iter().all(|x| x.is_nan()));
+        }
+        offset += copied;
+        if offset == 16_850 {
+            break;
+        }
+    }
+    let cue = port.collect().expect("complete cue returned to owner");
+    assert!(Arc::ptr_eq(&original, ctl.project()));
+    assert_eq!(ctl.undo_stack().undo_len(), depth);
     let cancel = ExportProgress::default();
     assert!(cancel.cancel());
     assert!(prepare(&ctl, &clip, &[1], cancel)?.join().unwrap().is_err());

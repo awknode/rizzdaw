@@ -1,0 +1,265 @@
+//! Test-only output stage after normal engine processing. A caller must
+//! explicitly grant the whole callback to the cue. A partial stop, playing
+//! transport, wet monitor, or fault always retains its original output.
+use super::{Cue, DocumentController};
+use rizz_engine::alloc_guard;
+use rtrb::{Consumer, Producer, PushError, RingBuffer};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
+#[global_allocator]
+static ALLOC: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
+
+// The editor captures the requested stream before the worker starts. The
+// callback receives a value snapshot, never a document or device handle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Stream {
+    revision: u64,
+    plan: u64,
+    device: u64,
+    rate: u32,
+}
+
+impl Stream {
+    pub(super) fn capture(ctl: &DocumentController, device: u64) -> Self {
+        Self {
+            revision: ctl.document_revision(),
+            plan: ctl.audio.plan.generation(),
+            device,
+            rate: ctl.render_rate(),
+        }
+    }
+}
+
+pub(super) struct Ticket {
+    epoch: u64,
+    stream: Stream,
+}
+struct Packet {
+    ticket: Ticket,
+    cue: Cue,
+    at: usize,
+}
+
+pub(super) struct Port {
+    epoch: Arc<AtomicU64>,
+    send: Producer<Packet>,
+    returned: Consumer<Packet>,
+    outstanding: bool,
+}
+
+pub(super) struct Output {
+    epoch: Arc<AtomicU64>,
+    pending: Consumer<Packet>,
+    retired: Producer<Packet>,
+    active: Option<Packet>,
+}
+
+pub(super) fn pair() -> (Port, Output) {
+    let (send, pending) = RingBuffer::new(1);
+    let (retired, returned) = RingBuffer::new(1);
+    let epoch = Arc::new(AtomicU64::new(0));
+    (
+        Port {
+            epoch: epoch.clone(),
+            send,
+            returned,
+            outstanding: false,
+        },
+        Output {
+            epoch,
+            pending,
+            retired,
+            active: None,
+        },
+    )
+}
+
+impl Port {
+    fn cancel(&self) -> u64 {
+        self.epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+    }
+
+    pub(super) fn request(&self, stream: Stream) -> Ticket {
+        Ticket {
+            epoch: self.cancel(),
+            stream,
+        }
+    }
+
+    // A rejected worker result is dropped here on the editor thread. Only
+    // explicit collection of the previous packet releases publication credit.
+    pub(super) fn publish(&mut self, ticket: Ticket, cue: Cue, now: Stream) -> bool {
+        let [l, r] = &cue.samples;
+        if self.outstanding
+            || ticket.epoch != self.epoch.load(Ordering::Acquire)
+            || ticket.stream != now
+            || cue.revision != now.revision
+            || cue.plan != now.plan
+            || cue.rate != now.rate
+            || l.is_empty()
+            || l.len() != r.len()
+            || l.len() > super::MAX_CUE_FRAMES
+            || !l.iter().chain(r).all(|x| x.is_finite())
+        {
+            return false;
+        }
+        self.outstanding = self.send.push(Packet { ticket, cue, at: 0 }).is_ok();
+        self.outstanding
+    }
+
+    pub(super) fn collect(&mut self) -> Option<Cue> {
+        let packet = self.returned.pop().ok()?;
+        self.outstanding = false;
+        Some(packet.cue)
+    }
+}
+
+impl Output {
+    fn retire(&mut self) {
+        if let Some(packet) = self.active.take()
+            && let Err(PushError::Full(mut packet)) = self.retired.push(packet)
+        {
+            // Defensive under single credit: retry retirement, never replay
+            // a rejected buffer even if the old device identity reappears.
+            packet.at = packet.cue.samples[0].len();
+            self.active = Some(packet);
+        }
+    }
+
+    pub(super) fn render(
+        &mut self,
+        stream: Stream,
+        parked: bool,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> usize {
+        if !parked {
+            // Revoke even an in-flight worker that has not published yet.
+            self.epoch.fetch_add(1, Ordering::AcqRel);
+        }
+        if self.active.is_none() {
+            self.active = self.pending.pop().ok();
+        }
+        let Some(packet) = &mut self.active else {
+            return 0;
+        };
+        let [a, b] = &packet.cue.samples;
+        if !parked
+            || packet.ticket.epoch != self.epoch.load(Ordering::Acquire)
+            || packet.ticket.stream != stream
+            || packet.at >= a.len()
+            || left.len() != right.len()
+        {
+            self.retire();
+            return 0;
+        }
+        let n = left.len().min(a.len() - packet.at);
+        let end = packet.at + n;
+        left[..n].copy_from_slice(&a[packet.at..end]);
+        right[..n].copy_from_slice(&b[packet.at..end]);
+        left[n..].fill(0.);
+        right[n..].fill(0.);
+        packet.at = end;
+        if end == a.len() {
+            self.retire();
+        }
+        n
+    }
+}
+
+#[test]
+fn selected_mix_cue_rejects_late_workers_and_never_overwrites_transport() {
+    assert!(alloc_guard::is_installed());
+    let stream = Stream {
+        revision: 7,
+        plan: 11,
+        device: 13,
+        rate: 48_000,
+    };
+    let cue = || Cue {
+        revision: 7,
+        plan: 11,
+        rate: 48_000,
+        samples: [vec![0.25; 9], vec![-0.5; 9]],
+    };
+    let (mut port, mut output) = pair();
+    let untouched = |out: &mut Output, now, parked| {
+        let mut l = [0.75; 4];
+        let mut r = [-0.25; 4];
+        assert_eq!(
+            alloc_guard::assert_no_alloc(|| out.render(now, parked, &mut l, &mut r)),
+            0
+        );
+        assert_eq!((l, r), ([0.75; 4], [-0.25; 4]));
+    };
+    let late = port.request(stream);
+    untouched(&mut output, stream, false);
+    assert!(!port.publish(late, cue(), stream));
+    let mut malformed = cue();
+    malformed.samples[1].pop();
+    let ticket = port.request(stream);
+    assert!(!port.publish(ticket, malformed, stream));
+    let ticket = port.request(stream);
+    assert!(port.publish(ticket, cue(), stream));
+    // A second request supersedes the queued cue before the first callback.
+    let replacement = port.request(stream);
+    untouched(&mut output, stream, true);
+    assert!(port.collect().is_some());
+    assert!(port.publish(replacement, cue(), stream));
+    let mut left = [0.; 16];
+    let mut right = [-1.; 16];
+    assert_eq!(
+        alloc_guard::assert_no_alloc(|| output.render(stream, true, &mut left, &mut right)),
+        9
+    );
+    assert_eq!(left[..9], [0.25; 9]);
+    assert_eq!(right[..9], [-0.5; 9]);
+    assert_eq!(right[9..], [0.; 7]);
+    assert!(port.collect().is_some());
+    for now in [
+        Stream {
+            revision: 8,
+            ..stream
+        },
+        Stream { plan: 12, ..stream },
+        Stream {
+            rate: 44_100,
+            ..stream
+        },
+        Stream {
+            device: 14,
+            ..stream
+        },
+    ] {
+        let ticket = port.request(stream);
+        assert!(!port.publish(ticket, cue(), now));
+        let ticket = port.request(stream);
+        assert!(port.publish(ticket, cue(), stream));
+        untouched(&mut output, now, true);
+        untouched(&mut output, stream, true);
+        assert!(port.collect().is_some());
+    }
+    for cancel in [true, false] {
+        let ticket = port.request(stream);
+        assert!(port.publish(ticket, cue(), stream));
+        let mut l = [0.; 4];
+        let mut r = [0.; 4];
+        assert_eq!(
+            alloc_guard::assert_no_alloc(|| output.render(stream, true, &mut l, &mut r)),
+            4
+        );
+        assert_eq!((l, r), ([0.25; 4], [-0.5; 4]));
+        if cancel {
+            port.cancel();
+        }
+        untouched(&mut output, stream, cancel);
+        let queued = port.request(stream);
+        assert!(!port.publish(queued, cue(), stream));
+        untouched(&mut output, stream, true);
+        assert!(port.collect().is_some());
+        assert!(port.collect().is_none());
+    }
+}
