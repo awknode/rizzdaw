@@ -196,10 +196,13 @@ fn retire_marker(ext: &mut Extensions, track: &Track, key: &str) -> Result<()> {
 
 impl Draft {
     fn read(ctl: &DocumentController, owner: TrackId) -> Result<Self> {
-        Ok(Self {
-            origin: Origin::capture(ctl, owner)?,
-            next: Arc::new(thaw(ctl.project(), owner, ctl.source(), ctl.render_rate())?),
-        })
+        let origin = Origin::capture(ctl, owner)?;
+        let next = Arc::new(thaw(&origin.before, owner, &origin.source, origin.rate)?);
+        // Print verification covers the backing and the archived recipe,
+        // not availability of the original pattern WAVs in a moved project.
+        // Refuse a broken proposal here and recheck at commit as well.
+        project::admission(&next, origin.rate, &origin.source)?;
+        Ok(Self { origin, next })
     }
 
     fn apply(self, ctl: &mut DocumentController) -> Result<()> {
@@ -229,6 +232,128 @@ impl Draft {
         ctl.history.push("Thaw Forge source", self.next);
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "serialized release: collect frozen source and compare nested master across cold thaw"]
+fn direct_freeze_collected_thaw_requires_local_pattern_and_keeps_nested_mix() -> Result<()> {
+    use crate::{
+        controller::export::{WavDepth, WavRange},
+        mixer::ReturnKind,
+    };
+    use rizz_engine::automation::{Point, Shape};
+
+    let (dir, mut ctl, owner) = phrase()?;
+    let inner = ctl.add_return(ReturnKind::Group)?;
+    let outer = ctl.add_return(ReturnKind::Group)?;
+    ctl.set_mix_output(owner, Some(inner))?;
+    ctl.set_mix_output(inner, Some(outer))?;
+    ctl.set_volume(inner, -6.)?;
+    ctl.set_pan(outer, 0.35)?;
+    ctl.insert_builtin(DeviceTarget::Track(inner), 0, BuiltinKind::Shaper)?;
+    ctl.insert_builtin(DeviceTarget::Track(outer), 0, BuiltinKind::Limiter)?;
+    ctl.edit_rack_macro_lane(
+        owner,
+        7,
+        None,
+        Some(Point {
+            tick: 120,
+            value: 0.35,
+            shape: Shape::Step,
+        }),
+    )?;
+    let live_path = ctl.save_copy()?;
+    drop(ctl);
+    let live = DocumentController::open(&live_path, true)?;
+    let render = |c: &DocumentController| -> Result<_> {
+        let file = c.export_wav_with(WavRange::Ticks(0, 1920), WavDepth::Float32)?;
+        let pcm = rizz_media::decode_file(&file)?.buffer;
+        let samples = [0, 1].map(|i| pcm.channel(i).to_vec());
+        for channel in &samples {
+            assert!(channel.iter().any(|v| v.abs() > 1e-5));
+        }
+        Ok(samples)
+    };
+    let reference = render(&live)?;
+    let compare = |c: &DocumentController| -> Result<()> {
+        for (index, actual) in render(c)?.iter().enumerate() {
+            let expected = &reference[index];
+            assert_eq!(actual.len(), expected.len());
+            assert_eq!(
+                actual
+                    .iter()
+                    .zip(expected)
+                    .position(|(a, b)| a.to_bits() != b.to_bits()),
+                None,
+                "first differing frame, channel {index}"
+            );
+        }
+        Ok(())
+    };
+    let original = live.project().clone();
+    let track = original.track(owner).unwrap();
+    let pattern = track.clips()[0].media();
+    let origin = Origin::capture(&live, owner)?;
+    let prepared = prepare_source(&live, owner)?;
+    let backing = prepared.media.id();
+    let frozen = freeze(&live, &origin, &prepared)?;
+    let mut ext = live.extensions().clone();
+    retire_marker(&mut ext, track, forge_score::LIVE_MIDI_KEY)?;
+    let file = project::publish(live.source(), &dir.0.join("Nested.rizz"), &frozen, &ext)?;
+    prepared.receipt.keep();
+    drop(live);
+    let printed = DocumentController::open(&file, true)?;
+    let collected = printed.collect_copy(&dir.0)?;
+    drop(printed);
+    let mut cold = DocumentController::open(&collected, true)?;
+    let before = cold.project().clone();
+    let depth = cold.undo_stack().undo_len();
+    for id in [pattern, backing] {
+        let media = &before.media()[&id];
+        assert_eq!(media.content_hash(), frozen.media()[&id].content_hash());
+        assert_ne!(media.path_absolute(), frozen.media()[&id].path_absolute());
+        assert_eq!(
+            collected
+                .parent()
+                .unwrap()
+                .join(media.path_relative().unwrap()),
+            Path::new(media.path_absolute())
+        );
+    }
+    compare(&cold)?;
+    let proposal = Draft::read(&cold, owner)?;
+    // Move only this fixture's collected compatibility WAV. A warm cache
+    // or an intact WAV in the original session must not mask the loss.
+    let local = Path::new(before.media()[&pattern].path_absolute());
+    let away = local.with_extension("held");
+    assert!(!away.try_exists()?);
+    fs::rename(local, &away)?;
+    assert!(!local.try_exists()?);
+    let fresh = Draft::read(&cold, owner);
+    let stale = proposal.apply(&mut cold);
+    assert!(fresh.is_err() && stale.is_err());
+    assert!(Arc::ptr_eq(&before, cold.project()));
+    assert!(cold.extensions().tracks[&owner].contains_key(KEY));
+    assert_eq!(cold.undo_stack().undo_len(), depth);
+    let old_live = DocumentController::open(&live_path, true)?;
+    assert_eq!(old_live.project().track(owner), original.track(owner));
+    let old_print = DocumentController::open(&file, true)?;
+    Draft::read(&old_print, owner)?;
+    fs::rename(away, local)?;
+    Draft::read(&cold, owner)?.apply(&mut cold)?;
+    assert_eq!(cold.undo_stack().undo_len(), depth + 1);
+    assert_eq!(cold.project().tracks(), original.tracks());
+    assert_eq!(cold.project().media(), before.media());
+    compare(&cold)?;
+    let reopened = DocumentController::open(cold.save_copy()?, true)?;
+    assert_eq!(reopened.project().tracks(), original.tracks());
+    assert!(cold.undo()?);
+    assert!(Arc::ptr_eq(&before, cold.project()));
+    assert_eq!(cold.undo_stack().undo_len(), depth);
+    Draft::read(&cold, owner)?;
+    assert!(cold.redo()?);
+    assert_eq!(cold.project().tracks(), original.tracks());
+    Ok(())
 }
 
 #[test]
