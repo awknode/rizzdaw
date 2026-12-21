@@ -13777,6 +13777,78 @@ pub fn validate_filter_key_track_vectors(
     })
 }
 
+/// Machine-readable evidence for bend range interaction presentation.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BendRangeVectorReport {
+    pub case_count: usize,
+    pub ranges_exact: bool,
+    pub zero_center_at_every_range: bool,
+    pub sign_symmetry_exact: bool,
+    pub full_deflection_exact: bool,
+    pub invalid_ranges_rejected: bool,
+    pub contract: &'static str,
+    pub sample_text: String,
+}
+
+/// Validate bend range presentation exact in semitones: exact products
+/// across canonical host ranges, zero-center exact at every range, exact
+/// sign symmetry, full deflection landing exactly on the range endpoint,
+/// invalid ranges rejected rather than clamped.
+pub fn validate_bend_range_vectors() -> Result<BendRangeVectorReport, String> {
+    use super::bend::bend_view;
+    use super::control::LogicalRect;
+    let bounds = LogicalRect::default();
+    let ranges = [2., 12., 24., 48.];
+
+    // Exact products across ranges at half deflection.
+    let mut ranges_exact = true;
+    for range in ranges {
+        let view = bend_view(0.5, range, bounds).map_err(|error| error.reason)?;
+        if view.semitone_offset != 0.5 * range || view.cents_offset != 50. * range {
+            ranges_exact = false;
+        }
+    }
+
+    // Zero input rests exactly at the center detent at every range.
+    let mut zero_center_at_every_range = true;
+    for range in ranges {
+        let view = bend_view(0., range, bounds).map_err(|error| error.reason)?;
+        if !view.at_center_detent || view.semitone_offset != 0. {
+            zero_center_at_every_range = false;
+        }
+    }
+
+    // Sign symmetry: up/down magnitudes exactly equal, signs opposite.
+    let up = bend_view(0.75, 12., bounds).map_err(|error| error.reason)?;
+    let down = bend_view(-0.75, 12., bounds).map_err(|error| error.reason)?;
+    let sign_symmetry_exact = up.semitone_offset == -down.semitone_offset
+        && up.bending_up
+        && down.bending_down
+        && !up.bending_down
+        && !down.bending_up;
+
+    // Full deflection lands exactly on the range endpoint.
+    let full = bend_view(1., 24., bounds).map_err(|error| error.reason)?;
+    let full_neg = bend_view(-1., 24., bounds).map_err(|error| error.reason)?;
+    let full_deflection_exact = full.semitone_offset == 24. && full_neg.semitone_offset == -24.;
+
+    // Invalid ranges rejected: zero, negative, non-finite — never clamped.
+    let invalid_ranges_rejected = bend_view(0.5, 0., bounds).is_err()
+        && bend_view(0.5, -2., bounds).is_err()
+        && bend_view(0.5, f64::NAN, bounds).is_err();
+
+    Ok(BendRangeVectorReport {
+        case_count: 14,
+        ranges_exact,
+        zero_center_at_every_range,
+        sign_symmetry_exact,
+        full_deflection_exact,
+        invalid_ranges_rejected,
+        contract: "present pitch bend exact in semitones across canonical host ranges with exact product arithmetic, exact zero center at every range, exact sign symmetry, full deflection landing exactly on the range endpoint and invalid ranges rejected rather than clamped",
+        sample_text: up.text.clone(),
+    })
+}
+
 /// Machine-readable evidence for macro performance-range presentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MacroPairVectorReport {

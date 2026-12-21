@@ -4164,6 +4164,19 @@ fn macro_range_inverted_flagged_without_swapping() {
 }
 
 #[test]
+fn bend_range_products_and_symmetry_exact() {
+    use crate::forge::bend::bend_view;
+    use crate::forge::control::LogicalRect;
+    let up = bend_view(0.75, 12., LogicalRect::default()).expect("view");
+    let down = bend_view(-0.75, 12., LogicalRect::default()).expect("view");
+    assert_eq!(up.semitone_offset, -down.semitone_offset);
+    assert_eq!(up.semitone_offset, 9.);
+    assert!(bend_view(0.5, 0., LogicalRect::default()).is_err());
+    let center = bend_view(0., 48., LogicalRect::default()).expect("view");
+    assert!(center.at_center_detent);
+}
+
+#[test]
 fn matrix_slot_occupancy_distinct_states() {
     use crate::forge::matrix_inspection::{MatrixSlotEnablement, matrix_slot_occupancy_view};
     let bounds = crate::forge::control::LogicalRect::new(0., 0., 320., 18.);
