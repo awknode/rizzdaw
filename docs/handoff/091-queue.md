@@ -140,7 +140,7 @@ Accessible interaction → edit summaries → cross-host vectors. Own task/forge
 | IF-QUERYWRAP-87 | FALLBACK | E | Browser cursor wraparound vectors at both filtered-list ends retaining query and active patch identity. | WI |
 | IF-WARPPAIR-88 | READY | E | Oscillator warp mode and amount presentation exact across both oscillators, distinguishing inert warp amounts when the mode bypasses warping, with endpoints and cancellation vectors. | Hosts |
 | IF-SPREADPAIR-89 | READY | E | Unison spread and blend readout exact across the canonical ratio range, including center detent, endpoints and independence between oscillators. | Hosts |
-| IF-ENVCurve-90 | READY | E | Envelope attack/decay/release curve presentation exact in signed percent, distinguishing linear center from bent segments without quantization. | Hosts |
+| IF-ENVCURVE-90 | READY | E | Envelope attack/decay/release curve presentation exact in signed percent, distinguishing linear center from bent segments without quantization. | Hosts |
 | IF-LFOGLOBAL-91 | READY | E | Per-LFO global/local timing visibility exact across all four LFOs, distinguishing shared timing ownership from independent rates without renumbering. | Plugin |
 | IF-MACROPAIR-92 | READY | E | Macro performance-range presentation exact for paired minimum and maximum wires, including inverted ranges and exact endpoint readout. | Hosts |
 | IF-BENDRANGE-93 | READY | E | Bend range presentation exact in semitones across the canonical range, including signed range interaction with bend display zero. | Hosts |
