@@ -64,6 +64,20 @@ Reconciliation checklist for 0.9.2:
   Linux audit in parallel (RE method from RC4: composition manifest, archive
   integrity, SHA256SUMS, byte-identical repack).
 
+## 5a. Dependency delta facts (owner-measured at abd468f6, adopted)
+
+- Workspace root lock unchanged; Rune lock 476 → 489 packages, zero removals,
+  no source/checksum changes on common records; all 13 added archives SHA-256 matched.
+- Sole new direct dependency: `midir = "=0.11.2"` (MIT). Archived license carries
+  "Copyright (c) 2015 Patrick Reisert and the RtMidi contributors" — verified in the
+  local crate cache; the notices template renders full per-crate license text, so the
+  attribution will appear in generated notices.
+- Gate additions implemented in `scripts/package.ps1` on this branch: `midir` crate row
+  plus explicit `Patrick Reisert` attribution check; negative rejection test on a
+  disposable copy is a packaging-rehearsal step (PowerShell-only, cannot run on Linux).
+- Integrator approval request consumed: docs/changes/CR-draft-092-release.md at
+  abd468f6 — this branch stages exactly that delta for review.
+
 ## 6. Explicitly out of scope
 
 No distribution, no publication, no new features, no 0.9.1 convergence work,
