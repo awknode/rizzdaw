@@ -1102,6 +1102,7 @@ mod x11 {
     const JOIN_ROUND: c_int = 0;
     const GRAB_MODE_ASYNC: c_int = 1;
     const GRAB_SUCCESS: c_int = 0;
+    const GRAB_NOT_VIEWABLE: c_int = 3;
     const CURRENT_TIME: c_ulong = 0;
 
     struct Xlib {
@@ -1538,21 +1539,36 @@ mod x11 {
 
         pub(crate) fn grab_pointer(&self) -> bool {
             let Some(x) = xlib() else { return false };
-            let _serial = x11_serial();
             let mask = (BUTTON_RELEASE_MASK | POINTER_MOTION_MASK | BUTTON_MOTION_MASK) as c_uint;
-            unsafe {
-                (x.grab_pointer)(
-                    self.display,
-                    self.window,
-                    0,
-                    mask,
-                    GRAB_MODE_ASYNC,
-                    GRAB_MODE_ASYNC,
-                    0,
-                    0,
-                    CURRENT_TIME,
-                ) == GRAB_SUCCESS
+            let grab = || {
+                let _serial = x11_serial();
+                unsafe {
+                    (x.grab_pointer)(
+                        self.display,
+                        self.window,
+                        0,
+                        mask,
+                        GRAB_MODE_ASYNC,
+                        GRAB_MODE_ASYNC,
+                        0,
+                        0,
+                        CURRENT_TIME,
+                    )
+                }
+            };
+            let result = grab();
+            if result == GRAB_SUCCESS {
+                return true;
             }
+            if result != GRAB_NOT_VIEWABLE {
+                return false;
+            }
+            // A host can deliver the first click before the window manager
+            // has finished making a newly attached child viewable. Keep the
+            // retry bounded and preserve the existing cancellation behavior
+            // for genuinely unviewable or already-grabbed windows.
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            grab() == GRAB_SUCCESS
         }
 
         pub(crate) fn ungrab_pointer(&self) {
