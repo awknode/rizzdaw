@@ -204,6 +204,63 @@ fn tailcut_key_fan_promotes_only_samples_still_upstream_of_the_new_tap() {
     }
 }
 
+#[test]
+fn tailcut_key_fan_exchanges_opposite_taps_in_one_handover() {
+    assert!(alloc_guard::is_installed());
+    const LATENCY: usize = 640;
+    let frames = CUT + LATENCY + TAIL;
+    for late in [false, true] {
+        let score = fan(true, late, KEY);
+        let reference = fan(false, late, KEY);
+        let hot = reference.oracle(BLOCK).render(frames);
+        let flat = change_tap(&change_tap(&reference, 0), 4)
+            .oracle(BLOCK)
+            .render(frames);
+        // Both detectors have heard the key by CUT+96. The direct right
+        // program still has 32 dry frames upstream at that boundary.
+        let offsets: &[usize] = if late { &[96, 255, 256] } else { &[96] };
+        for (demote, arrival) in [(0, if late { 256 } else { 128 }), (4, 384)] {
+            let old = change_tap(&score, 4 - demote);
+            let new = change_tap(&score, demote);
+            let before = old.plan(BLOCK);
+            let after = new.plan(BLOCK);
+            for plan in [&before, &after] {
+                assert!(plan.report().is_clean(), "{:?}", plan.report());
+                assert_eq!(plan.output_latency(), LATENCY);
+            }
+            assert!(Drain::new(&new, &before, CUT as i64, TAIL).is_none());
+            for &offset in offsets {
+                let swap = CUT + offset;
+                let heard = swap + LATENCY - arrival;
+                let start = if late { swap - 256 } else { CUT };
+                // A cold compressor can only receive key samples that have
+                // not left the key track yet. Its sibling must stop reacting
+                // exactly when the new tap reaches that program's output.
+                let mut expected = fan(false, late, start).oracle(BLOCK).render(frames);
+                let (changed, prior, dry, fresh, silent_key) = if demote == 4 {
+                    (&mut expected.0, &hot.0, &flat.0, &expected.1, &flat.1)
+                } else {
+                    (&mut expected.1, &hot.1, &flat.1, &expected.0, &flat.0)
+                };
+                assert_eq!(
+                    fresh.iter().zip(silent_key).position(|(a, b)| a != b),
+                    (start < CUT).then_some(start + LATENCY)
+                );
+                assert_ne!(prior[heard - 1], dry[heard - 1]);
+                changed[..heard].copy_from_slice(&prior[..heard]);
+                changed[heard..].copy_from_slice(&dry[heard..]);
+                let mut a = Drain::new(&old, &before, CUT as i64, TAIL).unwrap();
+                let mut b = Drain::new(&new, &after, CUT as i64, TAIL).unwrap();
+                let mut out = [vec![0.; frames], vec![0.; frames]];
+                append(&mut a, swap, &mut out, &[127, 1, 193]);
+                exchange(&mut a, &mut b);
+                append(&mut b, frames, &mut out, &[1, 31, 255]);
+                exact(&out[0], &out[1], &expected);
+            }
+        }
+    }
+}
+
 fn append(drain: &mut Drain<'_>, end: usize, out: &mut [Vec<f32>; 2], sizes: &[usize]) {
     let mut at = drain.graph.cursor as usize;
     for &size in sizes.iter().cycle() {
